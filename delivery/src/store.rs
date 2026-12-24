@@ -819,10 +819,12 @@ impl Delivery {
             trust.root_version = self.bootstrap.root_version;
             trust.root_bytes.clone_from(&self.bootstrap.root_bytes);
         }
-        // A new binary can refuse the updates its embedded release replaces. Without a digest,
-        // the floor refuses its own sequence too.
+        // A binary that starts with its embedded release can refuse the updates it replaces.
+        // Without a digest, the floor refuses its own sequence too.
+        let host = crate::feature_host(&self.envelope);
         let floor = self.bootstrap.targets_seq_floor;
         let upgrade_targets = floor > 0
+            && host.is_some_and(|host| host.starts_embedded)
             && trust.targets_seq_floor <= floor
             && (trust.targets_seq_floor, trust.targets_sha256) != (floor, [0; 32]);
         if upgrade_targets {

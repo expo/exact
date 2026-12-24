@@ -49,7 +49,6 @@ internal object IbexNative {
 internal object ExactIbexBoot {
     fun createSessionHandle(
         context: Context,
-        files: ReleaseFiles,
         sharedApp: Long,
         sidArg: Long,
         primaryArg: Boolean,
@@ -62,7 +61,7 @@ internal object ExactIbexBoot {
         measurer: TextMeasurer,
         waker: AuthFenceWaker,
     ): Long {
-        val ibcBytes = files.open("app.ibc").use { it.readBytes() }
+        val ibcBytes = context.releaseFiles().open("app.ibc").use { it.readBytes() }
         check(ibcBytes.isNotEmpty()) { "assets/app.ibc is empty" }
         if (EXACT_WALL_CLOCK) return createWithWallClock(
             plan, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav, keptBytes,

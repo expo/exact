@@ -1,8 +1,9 @@
 package exact.android
 
+import android.content.Context
 import android.util.Log
+import org.json.JSONObject
 import java.io.File
-import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -43,6 +44,8 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
     @Volatile private var session = 0L
     /** Names the launch of the update that runs. 0 for the embedded release. */
     private var boot = 0L
+    /** Identifies this APK (`embedded_bundle_id`). */
+    private var apk = ""
     private val shown = AtomicBoolean()
     private var appHandle = 0L
 
@@ -52,9 +55,11 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
     /** Opens the store and selects a release. Any failure runs the embedded one. */
     private fun launch(): Map<String, ByteArray?>? = try {
         val root = File(app.noBackupFilesDir, "exact-delivery")
-        val prior = PriorExit.read(app)
+        val bootstrap = asset("delivery.json")
+        apk = JSONObject(String(bootstrap)).getString("embedded_bundle_id")
+        val prior = PriorExit.read(app, apk)
         session = DeliveryNative.open(
-            asset("delivery.json"), asset("delivery-assets.json"), root.path, prior.boot, prior.crashed,
+            bootstrap, asset("delivery-assets.json"), root.path, prior.boot, prior.crashed,
         )
         val next = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
@@ -72,7 +77,7 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
     private fun selected(): Map<String, ByteArray?>? {
         boot = DeliveryNative.boot(session)
         // Named before its files are read, so that a kill in between has a report.
-        PriorExit.name(app, boot)
+        PriorExit.name(app, apk, boot)
         val files = DeliveryNative.files(session, PLAN_FILES.joinToString("\n")) ?: return null
         return PLAN_FILES.zip(files).toMap()
     }
@@ -84,7 +89,7 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
     private fun embedded(failure: Throwable): Map<String, ByteArray?>? {
         Log.w(TAG, "Running the embedded release: ${failure.message}")
         boot = 0L
-        runCatching { PriorExit.name(app, boot) }
+        runCatching { PriorExit.name(app, apk, boot) }
         return null
     }
 
@@ -109,7 +114,7 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
         if (appHandle == 0L) {
             Native.ensureLoaded()
             appHandle = if (ROOT_SETTINGS) {
-                createApp(plan, app.getSharedPreferences("exact.state", android.content.Context.MODE_PRIVATE))
+                createApp(plan, app.getSharedPreferences("exact.state", Context.MODE_PRIVATE))
             } else {
                 Native.appCreate(plan)
             }
@@ -136,12 +141,11 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
         }
     }
 
+    /** Runs one [step] of taking an update, whose failure never ends the app. */
     private inline fun attempt(step: () -> Unit) {
         try {
             step()
-        } catch (failure: IOException) {
-            Log.w(TAG, "No update: ${failure.message}")
-        } catch (failure: IllegalStateException) {
+        } catch (failure: Exception) {
             Log.w(TAG, "No update: ${failure.message}")
         }
     }
@@ -151,9 +155,9 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
     }
 }
 
-internal val ExactActivity.delivery get() = (application as ExactDeliveryApplication).delivery
+internal val Context.delivery get() = (applicationContext as ExactDeliveryApplication).delivery
 
-internal fun ExactActivity.releaseFiles(): ReleaseFiles = delivery.files
+internal fun Context.releaseFiles(): ReleaseFiles = delivery.files
 
 internal fun ExactActivity.releaseShown() = delivery.shown()
 

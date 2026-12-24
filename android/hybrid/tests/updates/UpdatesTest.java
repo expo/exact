@@ -20,6 +20,7 @@ public final class UpdatesTest {
         anOpenWindowKeepsItsRelease();
         windowsOpenInTurn();
         endsOfALaunch();
+        aLaunchOfAnotherApk();
         System.out.println("UpdatesTest passed");
     }
 
@@ -38,7 +39,9 @@ public final class UpdatesTest {
         Map<String, byte[]> update = new HashMap<>();
         update.put("app.plan", "new plan".getBytes());
         update.put("app.ibc", null);
+        update.put("vectors.bin", "new icons".getBytes());
         check(read(release(update), "app.plan").equals("new plan"), "the update's plan");
+        check(read(release(update), "vectors.bin").equals("new icons"), "the update's icons");
         String paired = null;
         try {
             paired = read(release(update), "app.ibc");
@@ -143,6 +146,17 @@ public final class UpdatesTest {
         end(ApplicationExitInfo.REASON_UNKNOWN, 0, 0, -1);
         check(PriorExit.Companion.of(7, -5, ApplicationExitInfo.REASON_CRASH, 0).getCrashed() == 0,
             "a clock that moved back leaves a crash a crash");
+    }
+
+    private static void aLaunchOfAnotherApk() {
+        String apk = "a".repeat(64);
+        byte[] name = ("exact.launch " + apk + " 7 1000").getBytes();
+        check(name.length <= 128 - 20, "the system keeps 128 bytes of a name");
+        kotlin.Pair<Long, Long> launch = PriorExit.Companion.launch(name, apk);
+        check(launch.getFirst() == 7 && launch.getSecond() == 1000, "a launch of this APK: " + launch);
+        check(PriorExit.Companion.launch(name, "b".repeat(64)) == null, "another APK's launch is not this one's");
+        check(PriorExit.Companion.launch(null, apk) == null, "a process that ran no update has no name");
+        check(PriorExit.Companion.launch("other".getBytes(), apk) == null, "a name the app chose");
     }
 
     private static void end(int reason, int status, long boot, long crashed) {

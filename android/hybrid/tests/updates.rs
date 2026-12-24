@@ -47,10 +47,8 @@ fn only_the_apk_and_the_store_choose_a_release() {
     let origin = r#"URL(JSONObject(String(bootstrap)).getString("origin"))"#;
     let bootstrap = r#"val bootstrap = app.assets.open("delivery.json").use { it.readBytes() }"#;
     assert!(download.contains(bootstrap) && download.contains(origin));
-    assert!(delivery.contains(r#"DeliveryNative.open("#));
-    assert!(
-        delivery.contains(r#"asset("delivery.json"), asset("delivery-assets.json"), root.path"#)
-    );
+    assert!(delivery.contains(r#"val bootstrap = asset("delivery.json")"#));
+    assert!(delivery.contains(r#"bootstrap, asset("delivery-assets.json"), root.path"#));
 
     let seeded = download.replace(origin, r#"URL(app.intent.getStringExtra("origin"))"#);
     assert_eq!(outside_input(&seeded), Some("intent"));
@@ -83,13 +81,13 @@ fn launch_fault(activity: &str, delivery: &str) -> Option<&'static str> {
         return Some("one check in each launch");
     }
     let selected = part(delivery, "private fun selected()", "\n    }\n");
-    let named = selected.find("PriorExit.name(app, boot)");
+    let named = selected.find("PriorExit.name(app, apk, boot)");
     if named.is_none() || named > selected.find("DeliveryNative.files(") {
         return Some("a kill while the files are read has a report");
     }
     let embedded = part(delivery, "private fun embedded(", "\n    }\n");
     let unnamed = embedded.split_once("boot = 0L\n");
-    if !unnamed.is_some_and(|(_, rest)| rest.contains("PriorExit.name(app, boot)")) {
+    if !unnamed.is_some_and(|(_, rest)| rest.contains("PriorExit.name(app, apk, boot)")) {
         return Some("an update that did not open reports nothing");
     }
     None
@@ -109,9 +107,9 @@ fn a_launch_is_named_first_and_its_first_frame_starts_one_check() {
     for line in [
         "        if (!shown.compareAndSet(false, true)) return\n",
         "                attempt { UpdateDownload(app, session).run() }\n",
-        "        PriorExit.name(app, boot)\n",
+        "        PriorExit.name(app, apk, boot)\n",
         "        boot = 0L\n",
-        "        runCatching { PriorExit.name(app, boot) }\n",
+        "        runCatching { PriorExit.name(app, apk, boot) }\n",
     ] {
         let seeded = without(&delivery, line);
         assert!(launch_fault(&activity, &seeded).is_some(), "{line}");
@@ -146,8 +144,8 @@ host_tool() { shift 4; sort "$1"; }
 #[cfg(unix)]
 #[test]
 fn the_build_hands_over_every_host_feature_it_links() {
-    let plain = "back-to-first-tab=0\ncleartext=0\nclipboard=1\nfonts=0\nfonts=0\nimages=1\n\
-                 keyboard=1\nmaterial-sp=14,16\nopen-url=0\ntier2-text=0\ntier2-text=0\nworld=\n";
+    let plain = "back-to-first-tab=off\ncleartext=0\nclipboard=1\nfonts=0\nfonts=0\nimages=1\n\
+                 keyboard=1\nmaterial-sp=14,16\nnatural-orientation=off\nopen-url=0\ntier2-text=0\ntier2-text=0\nworld=\n";
     assert_eq!(staged(""), (plain.into(), String::new()));
     let (facts, _) = staged(
         "has_fonts=1; has_tier2=1; back_to_first_tab=1; \
@@ -156,8 +154,8 @@ fn the_build_hands_over_every_host_feature_it_links() {
     for fact in [
         "fonts=1",
         "tier2-text=1",
-        "back-to-first-tab=1",
-        "natural-orientation=1",
+        "back-to-first-tab=on",
+        "natural-orientation=on",
     ] {
         assert!(facts.lines().any(|line| line == fact), "{fact}: {facts}");
     }
@@ -277,22 +275,41 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
         )
     };
     assert!(passes(&[&host]).0);
-    let source = read("delivery/ReleaseWindows.kt");
-    let seed = stage.path().join("ReleaseWindows.kt");
-    for (protection, without, reason) in [
+    const WINDOWS: &str = "ReleaseWindows.kt";
+    for (file, protection, without, reason) in [
         (
+            WINDOWS,
             r#"files[name] ?: throw FileNotFoundException("The update has no $name")"#,
             "files[name] ?: return apk.open(name)",
             "never runs with a file of the APK",
         ),
-        (r#"start = "/""#, "start = url", "opens the app without it"),
         (
+            WINDOWS,
+            r#"start = "/""#,
+            "start = url",
+            "opens the app without it",
+        ),
+        (
+            WINDOWS,
             "opened = true",
             "opened = false",
             "an open window keeps its release",
         ),
-        ("synchronized(this) {", "run {", "windows open in turn"),
+        (
+            WINDOWS,
+            "synchronized(this) {",
+            "run {",
+            "windows open in turn",
+        ),
+        (
+            "PriorExit.kt",
+            " || parts[1] != apk",
+            "",
+            "another APK's launch",
+        ),
     ] {
+        let source = read(&format!("delivery/{file}"));
+        let seed = stage.path().join(file);
         assert_eq!(source.matches(protection).count(), 1, "{protection}");
         std::fs::write(&seed, source.replacen(protection, without, 1)).unwrap();
         kotlin(

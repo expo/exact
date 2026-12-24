@@ -16,26 +16,33 @@ internal class PriorExit(val boot: Long, val crashed: Long) {
     companion object {
         private const val LAUNCH = "exact.launch"
 
-        /** Names this launch in the system's report of the process's end. */
-        fun name(app: Context, boot: Long) {
+        /** Names this launch in the system's report of the process's end. [apk] identifies the APK. */
+        fun name(app: Context, apk: String, boot: Long) {
             if (Build.VERSION.SDK_INT < 30) return
-            val name = "$LAUNCH $boot ${System.currentTimeMillis()}"
+            val name = "$LAUNCH $apk $boot ${System.currentTimeMillis()}"
             app.getSystemService(ActivityManager::class.java).setProcessStateSummary(name.toByteArray())
         }
 
-        fun read(app: Context): PriorExit {
+        fun read(app: Context, apk: String): PriorExit {
             if (Build.VERSION.SDK_INT >= 30) {
                 val exits = app.getSystemService(ActivityManager::class.java)
                     .getHistoricalProcessExitReasons(app.packageName, 0, 8)
                 for (exit in exits) {
-                    val name = String(exit.processStateSummary ?: continue).split(' ')
-                    if (name.size != 3 || name[0] != LAUNCH) continue
-                    val boot = name[1].toLongOrNull() ?: continue
-                    val started = name[2].toLongOrNull() ?: continue
+                    val (boot, started) = launch(exit.processStateSummary, apk) ?: continue
                     return of(boot, exit.timestamp - started, exit.reason, exit.status)
                 }
             }
             return PriorExit(0, -1)
+        }
+
+        /**
+         * The number and start of the launch that [name] names. An APK of another channel counts its
+         * launches in a store of its own, so its reports are not for this one.
+         */
+        fun launch(name: ByteArray?, apk: String): Pair<Long, Long>? {
+            val parts = String(name ?: return null).split(' ')
+            if (parts.size != 4 || parts[0] != LAUNCH || parts[1] != apk) return null
+            return Pair(parts[2].toLongOrNull() ?: return null, parts[3].toLongOrNull() ?: return null)
         }
 
         fun of(boot: Long, ranMs: Long, reason: Int, status: Int): PriorExit = when (reason) {

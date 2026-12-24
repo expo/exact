@@ -323,6 +323,22 @@ fn a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces() {
 }
 
 #[test]
+fn a_new_binary_that_keeps_its_update_can_repair_it() {
+    let mut fixture = Fixture::new();
+    let mut store = fixture.open();
+    let update = fixture.install(&mut store, 4, &[("plan", b"plan")]);
+    healthy(&mut store, update);
+    drop(store);
+
+    fixture.envelope.embedded_bundle_id = "a new binary".into();
+    fixture.targets_floor = 4;
+    let mut store = fixture.open();
+    boot(&mut store, update);
+    let signed = fixture.signed(4, &fixture.manifest(&[("plan", b"plan")]));
+    store.stage_update(signed.input(), SCHEMA).unwrap();
+}
+
+#[test]
 fn busy_backgrounding_preserves_the_live_launch_lease() {
     let fixture = Fixture::new();
     let mut store = fixture.open();

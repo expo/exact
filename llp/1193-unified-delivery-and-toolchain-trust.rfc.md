@@ -53,7 +53,7 @@ Create one small, `#![forbid(unsafe_code)]`, **strictly zero-IO** verification c
    - **State struct:** `TrustState { domain, channel, root_version: u64, root_bytes: Vec<u8>, timestamp_seq_floor: u64, targets_seq_floor: u64, targets_sha256: [u8; 32], time_floor: u64 }`.
    - **State owner per consumer:** For `toolchain/`, persisted atomically in the toolchain cache state file beside `.exact/toolchain-checked.json`; for M3 app delivery, persisted atomically inside the update store's App Group partition (`LLP 1192 D4.2`).
    - **Time floor formula (never `expires_at`, never raw OS clock alone):** After each verified role (`root`, `timestamp`, or `targets`), advance `time_floor' = max(time_floor, min(verified_issued_at, now))`.
-   - **Embedded floors:** The first online check of a new binary raises the stored root version and floors to those in its `delivery.json`. A `targets_seq_floor` raised this way has no digest, so that sequence is refused as well as those before it.
+   - **Embedded floors:** The first online check of a new binary raises the stored root version and time floor to those in its `delivery.json`. On a host whose new binary starts with its embedded release (Android, LLP 1030.006), it also raises `targets_seq_floor`. That floor has no digest, so its sequence is refused as well as those before it. The other hosts keep the running update, which must stay repairable, so they keep its floor.
 
 | Check / Transition | Trusted Inputs | Exact Verification Rule | Persistence / Failure Outcome |
 |---|---|---|---|

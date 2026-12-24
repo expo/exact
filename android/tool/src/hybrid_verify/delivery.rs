@@ -1,9 +1,9 @@
 //! What signed updates add to a hybrid APK, and that no other APK has any of it (LLP 1030.006).
 
 use super::{check_platform_needed, verify, HashMap, HashSet, HybridTools, Path, Result};
-use crate::delivery::{apk_id, read, PLAN_FILES};
+use crate::delivery::{apk_id, feature_host, read};
 pub(crate) use crate::delivery::{ASSET as BOOTSTRAP, EMBEDDED};
-use exact_delivery::{encode_hex, Blob, DeliveryBootstrap, ANDROID_HOST, ANDROID_PLAN};
+use exact_delivery::{Blob, DeliveryBootstrap, ANDROID_HOST};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -69,7 +69,7 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     let embedded: BTreeMap<String, Blob> =
         serde_json::from_slice(entry(EMBEDDED)?).map_err(|error| format!("{EMBEDDED}: {error}"))?;
     let mut packaged = BTreeMap::new();
-    for name in PLAN_FILES {
+    for name in feature_host().files.iter().map(|file| file.asset) {
         if let Some(bytes) = apk.entries.get(&*format!("assets/{name}")) {
             let blob = Blob {
                 sha256: Sha256::digest(bytes).into(),
@@ -80,10 +80,8 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     }
     reject_if!(embedded != packaged =>
         "{EMBEDDED} does not name the packaged plan files; rebuild the APK");
-    let plan = embedded.get("app.plan").map(|plan| encode_hex(plan.sha256));
-    let plan = format!("{ANDROID_PLAN}{}", plan.unwrap_or_default());
     let linked = &bootstrap.linked_capabilities;
-    reject_if!(!linked.contains(ANDROID_HOST) || !linked.contains(&plan) =>
+    reject_if!(!linked.contains(ANDROID_HOST) || !feature_host().plan_files(&embedded).is_subset(linked) =>
         "{BOOTSTRAP} does not list the host features of the packaged plan; rebuild the APK");
     let id = apk_id(
         &bootstrap,

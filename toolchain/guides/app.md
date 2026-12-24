@@ -170,7 +170,8 @@ from its APK, which is a ZIP archive:
 
 - Copy `linked_capabilities` from `assets/delivery.json` unchanged. The list
   names the features the candidate's plan selected, its bundled images,
-  fonts and videos with their digests, and the digest of its `app.plan`.
+  fonts and videos with their digests, and the digests of the files in
+  the next step.
 - Copy `assets/delivery-assets.json` as the manifest's `assets`. It names
   `app.plan`, and `app.ibc` and `vectors.bin` if the app has them. Publish
   all of them: the installed app takes none of these files from its APK

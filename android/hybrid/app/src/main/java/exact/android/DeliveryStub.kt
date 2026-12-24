@@ -2,6 +2,7 @@
 
 package exact.android
 
+import android.content.Context
 import android.content.res.AssetManager
 
 /**
@@ -10,7 +11,7 @@ import android.content.res.AssetManager
  */
 internal typealias ReleaseFiles = AssetManager
 
-internal inline fun ExactActivity.releaseFiles(): ReleaseFiles = assets
+internal inline fun Context.releaseFiles(): ReleaseFiles = assets
 
 internal inline fun ExactActivity.openRelease(url: String, open: (ReleaseFiles, String) -> Long): Long =
     open(assets, url)

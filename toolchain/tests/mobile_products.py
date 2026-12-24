@@ -900,6 +900,11 @@ class Products(unittest.TestCase):
                          ("<application ", '<application android:usesCleartextTraffic="true" ')]:
             with self.assertRaises(ValueError):
                 release.android_manifest(xml.replace(old, bad), meta)
+        updates = dict(meta, updates="c" * 40)
+        with self.assertRaisesRegex(ValueError, "update client"):
+            release.android_manifest(xml, updates)
+        client = '<application android:name="exact.android.ExactDeliveryApplication" '
+        release.android_manifest(xml.replace("<application ", client), updates)
         game = dict(meta, world="plant-life")
         vulkan = ('<uses-feature android:name="android.hardware.vulkan.version" '
                   'android:required="true" android:version="0x00401000"/>')
@@ -1057,8 +1062,10 @@ class Products(unittest.TestCase):
                 self.preview(root, {k: v for k, v in meta.items() if k not in ("surface", "world")})
 
     def test_play_carries_the_update_library_of_an_app_with_updates(self):
-        own = {"origin": "https://updates.example/app", "linked_capabilities": ["scanner"]}
-        packaged = own | {"linked_capabilities": ["host.android.v1", "scanner"], "embedded_bundle_id": "0"}
+        own = {"origin": "https://updates.example/app", "grants": ["b", "a"], "linked_capabilities": ["scanner"]}
+        packaged = own | {"grants": ["a", "b"], "linked_capabilities": ["host.android.v1", "scanner"],
+                          "embedded_bundle_id": "0", "targets_seq_floor": 0}
+        embedded = {"app.plan": {"sha256": list(hashlib.sha256(b"plan").digest()), "bytes": 4}}
         (self.app / "delivery.json").write_text(json.dumps(own))
         self.source = release.source_id(self.app)
         root, meta = self.prepared("android")
@@ -1073,6 +1080,7 @@ class Products(unittest.TestCase):
         with ZipFile(proto, "w") as z:
             for name, data in [("AndroidManifest.xml", b"manifest"), ("resources.pb", b"resources"),
                                ("assets/app.plan", b"plan"),
+                               ("assets/delivery-assets.json", json.dumps(embedded).encode()),
                                ("assets/delivery.json", json.dumps(packaged).encode())]:
                 z.writestr(name, data)
 
@@ -1086,13 +1094,21 @@ class Products(unittest.TestCase):
             with ZipFile(root / "base.zip") as z:
                 complete = {n: z.read(n) for n in z.namelist()}
             for missing, reason in ((release.UPDATES, "libexact_delivery"),
+                                    ("assets/delivery-assets.json", "base module lacks assets/delivery-assets"),
                                     ("assets/delivery.json", "base module entry")):
                 with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, reason):
                     self.preview_module(root, meta, {k: v for k, v in complete.items() if k != missing})
-            for key, value in (("origin", "https://other.example/app"), ("linked_capabilities", ["host.android.v1"])):
-                changed = json.dumps(packaged | {key: value}).encode()
-                with self.subTest(changed=key), self.assertRaisesRegex(ValueError, f"{key} in the bundle"):
-                    self.preview_module(root, meta, complete | {"assets/delivery.json": changed})
+            for name, whole, key, value, reason in (
+                    ("delivery", packaged, "origin", "https://other.example/app", "origin in the bundle"),
+                    ("delivery", packaged, "targets_seq_floor", 4, "targets_seq_floor in the bundle"),
+                    ("delivery", packaged, "linked_capabilities", ["host.android.v1"], "host features"),
+                    ("delivery", packaged, "linked_capabilities", ["scanner"], "host features"),
+                    ("delivery", packaged, "embedded_bundle_id", None, "host features"),
+                    ("delivery-assets", embedded, "app.ibc", embedded["app.plan"], "plan files"),
+                    ("delivery-assets", embedded, "app.plan", None, "plan files")):
+                changed = {f"assets/{name}.json": json.dumps(whole | {key: value}).encode()}
+                with self.subTest(changed=key, value=value), self.assertRaisesRegex(ValueError, reason):
+                    self.preview_module(root, meta, complete | changed)
             self.preview_module(root, meta, complete)
             with self.assertRaisesRegex(ValueError, "worker metadata"):
                 self.preview(root, {k: v for k, v in meta.items() if k != "updates"})

@@ -7,7 +7,9 @@
 
 use crate::build::io;
 use crate::{Product, Result};
-use exact_delivery::{encode_hex, DeliveryBootstrap, ANDROID_HOST, ANDROID_PLAN};
+use exact_delivery::{
+    encode_hex, Blob, DeliveryBootstrap, FeatureHost, ANDROID_HOST, FEATURE_HOSTS,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -68,8 +70,12 @@ pub(crate) fn read(path: &Path) -> Result<DeliveryBootstrap> {
 /// The version of what a plan and its bytecode call in the installed library.
 const RUNTIME_ABI: u32 = 1;
 
-/// The files of a hybrid APK that one plan determines. An update replaces them together.
-pub(crate) const PLAN_FILES: [&str; 3] = ["app.plan", "app.ibc", "vectors.bin"];
+/// The host whose `files` are the ones in a hybrid APK that one plan determines. An update
+/// replaces them together.
+pub(crate) fn feature_host() -> &'static FeatureHost {
+    let host = FEATURE_HOSTS.iter().find(|host| host.name == ANDROID_HOST);
+    host.expect("Android has a row")
+}
 
 /// Digests of the embedded files that an update can replace.
 pub(crate) const EMBEDDED: &str = "assets/delivery-assets.json";
@@ -166,21 +172,22 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
         ));
     }
     let mut embedded = BTreeMap::new();
-    for name in PLAN_FILES {
+    for name in feature_host().files.iter().map(|file| file.asset) {
         let path = assets.join(name);
         if path.is_file() {
             let bytes = io(fs::read(path), "read an embedded file")?;
-            let blob = exact_delivery::Blob {
+            let blob = Blob {
                 sha256: Sha256::digest(&bytes).into(),
                 bytes: bytes.len() as u64,
             };
-            embedded.insert(name, blob);
+            embedded.insert(name.to_owned(), blob);
         }
     }
-    let plan = embedded.get("app.plan").ok_or("the APK has no app.plan")?;
-    let plan = encode_hex(plan.sha256);
+    if !embedded.contains_key("app.plan") {
+        return Err("the APK has no app.plan".into());
+    }
     linked.insert(ANDROID_HOST.into());
-    linked.insert(format!("{ANDROID_PLAN}{plan}"));
+    linked.extend(feature_host().plan_files(&embedded));
     // The engine reads the plans of a compiler with its own schema and no others.
     let schema = (exact_plan::FORMAT_DIGEST, exact_schema::SCHEMA_DIGEST);
     linked.insert(format!(
@@ -197,12 +204,20 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
     }
     let packaged = packaged.iter().map(|(name, digest)| (&**name, *digest));
     bootstrap.embedded_bundle_id = Some(apk_id(&bootstrap, packaged));
-    let store = |name: &str, body: serde_json::Result<Vec<u8>>| {
-        let body = body.map_err(|error| format!("serialize {name}: {error}"))?;
-        io(fs::write(assets.join(name), body), "store delivery files")
-    };
-    store("delivery.json", serde_json::to_vec(&bootstrap))?;
-    store("delivery-assets.json", serde_json::to_vec(&embedded))
+    let json = |error| format!("serialize the delivery files: {error}");
+    let bootstrap = serde_json::to_vec(&bootstrap).map_err(json)?;
+    // The device refuses a file over the size limit, and each bundled file adds a line to it.
+    DeliveryBootstrap::parse_for_launch(&bootstrap).map_err(|error| {
+        format!("{error}. The build adds a line for each image, font and video. Bundle fewer of them, or remove {} to build without signed updates.", source.display())
+    })?;
+    let embedded = serde_json::to_vec(&embedded).map_err(json)?;
+    for (name, bytes) in [
+        ("delivery.json", bootstrap),
+        ("delivery-assets.json", embedded),
+    ] {
+        io(fs::write(assets.join(name), bytes), "store delivery files")?;
+    }
+    Ok(())
 }
 
 /// What this APK links and an update cannot bring (LLP 1172.014 E7): each host feature, with
@@ -230,9 +245,12 @@ fn features(
         io(fs::read(path), "read a packaged file").map(|bytes| short(&bytes))
     };
     let mut sources = files(modules)?;
-    if let Some(manifest) = sources.remove("AndroidManifest.xml") {
-        linked.insert(format!("{ANDROID_HOST}.manifest:{}", digest(&manifest)?));
-    }
+    // Without one the host's own manifest is packaged, which grants less.
+    let manifest = match sources.remove("AndroidManifest.xml") {
+        Some(manifest) => digest(&manifest)?,
+        None => "none".into(),
+    };
+    linked.insert(format!("{ANDROID_HOST}.manifest:{manifest}"));
     sources.retain(|name, _| [".kt", ".json"].iter().any(|kind| name.ends_with(kind)));
     let code: Result<String> = sources
         .iter()

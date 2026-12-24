@@ -24,8 +24,11 @@ delivery_assets() {
     [ "$has_delivery" = 1 ] || return 0
     {
         printf 'cleartext=%s\nopen-url=%s\nworld=%s\n' "$allow_cleartext" "$has_open_url" "$world_game"
-        printf 'back-to-first-tab=%s\n' "$back_to_first_tab"
-        [ ! -f "$nv_stage/src/natural-orientation" ] || echo natural-orientation=1
+        # The code has these two compiled in, so an update cannot turn them off either.
+        [ "$back_to_first_tab" = 1 ] && choice=on || choice=off
+        echo "back-to-first-tab=$choice"
+        [ -f "$nv_stage/src/natural-orientation" ] && choice=on || choice=off
+        echo "natural-orientation=$choice"
         set -- $plan_queries --has-clipboard
         for answer in $(cat "$stage/plan-flags"); do
             name=${1#--}
@@ -48,7 +51,11 @@ delivery_library() {
     echo "[2c/6] Building libexact_delivery.so for delivery.json..."
     printf '{\n  global:\n    Java_exact_android_DeliveryNative_*;\n  local:\n    *;\n};\n' > "$stage/delivery.map"
     delivery_map="$root/target/android/delivery.map"
-    cmp -s "$stage/delivery.map" "$delivery_map" || cp "$stage/delivery.map" "$delivery_map"
+    if ! cmp -s "$stage/delivery.map" "$delivery_map"; then
+        # Another build can read the shared file meanwhile.
+        cp "$stage/delivery.map" "$delivery_map.$$"
+        mv "$delivery_map.$$" "$delivery_map"
+    fi
     set --
     delivery_flags="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
     if [ "$profile" = web ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then

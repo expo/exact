@@ -613,6 +613,22 @@ pub struct FeatureHost {
     pub starts_embedded: bool,
 }
 
+impl FeatureHost {
+    /// The capabilities that bind a build's list to the files it made from its plan: the digest
+    /// of the plan, and the name and digest of each other file. They are never a need.
+    pub fn plan_files(&self, assets: &BTreeMap<String, Blob>) -> BTreeSet<String> {
+        let names = self.files.iter().map(|file| file.asset);
+        let names = names.chain([self.asset]);
+        let digest = |name| Some((name, encode_hex(assets.get(name)?.sha256)));
+        let files = names.filter_map(digest);
+        let name = |(name, digest)| match name == self.asset {
+            true => format!("{}{digest}", self.plan),
+            false => format!("{}{name}#{digest}", self.plan),
+        };
+        files.map(name).collect()
+    }
+}
+
 /// An asset that the updates of a [`FeatureHost`] need for one of its features.
 pub struct HostFile {
     pub feature: &'static str,

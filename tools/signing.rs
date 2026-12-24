@@ -225,14 +225,12 @@ fn check_host_plan(app: &DeliveryBootstrap, manifest: &str) -> Result<()> {
         )
         .into());
     }
-    let digest = |blob: &exact_delivery::Blob| exact_delivery::encode_hex(blob.sha256);
-    let plan = manifest.assets.get(asset).map(digest);
     let caps = manifest.linked_capabilities.iter();
-    let mut named = caps.filter_map(|cap| cap.strip_prefix(host.plan));
-    match (named.next(), named.next(), plan) {
-        (Some(named), None, Some(plan)) if named == plan => Ok(()),
-        _ => Err(format!("the host features describe another {asset}; copy linked_capabilities from the build of this {asset}").into()),
+    let named = caps.filter(|cap| cap.starts_with(host.plan));
+    if !manifest.assets.contains_key(asset) || !named.eq(&host.plan_files(&manifest.assets)) {
+        return Err(format!("the host features describe another {asset} or a file built with it; copy linked_capabilities and assets from the build of this {asset}").into());
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -360,6 +358,26 @@ mod tests {
         let error = issue(unlisted).unwrap_err().to_string();
         assert!(error.contains(&format!("with {name}")), "{error}");
         issue(bound(&[plan]))?;
+        // The list also names each file built with the plan, so an older one is refused.
+        for file in host.files.iter().filter(|file| file.asset != asset) {
+            let named = format!(r#""{}{}#{}""#, host.plan, file.asset, encode_hex(plan));
+            let with = |cap: &str, digest: [u8; 32]| {
+                let blob = format!(
+                    r#""{}":{{"sha256":{:?},"bytes":4}}"#,
+                    file.asset,
+                    digest.to_vec()
+                );
+                bound(&[plan])
+                    .replace(r#"],"schema""#, &format!(r#"{cap}],"schema""#))
+                    .replace(r#""assets":{"#, &format!(r#""assets":{{{blob},"#))
+            };
+            let named = format!(",{named}");
+            for refused in [with("", plan), with(&named, other)] {
+                let error = issue(refused).unwrap_err().to_string();
+                assert!(error.contains("a file built with it"), "{error}");
+            }
+            issue(with(&named, plan))?;
+        }
         Ok(())
     }
 }

@@ -176,6 +176,7 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
         "host.android.v1.material-sp:14,16".into(),
         format!("host.android.v1.modules:{}", short(calls.as_bytes())),
         format!("host.android.v1.plan:{}", digest(b"plan")),
+        format!("host.android.v1.plan:app.ibc#{}", digest(b"code")),
         format!(
             "host.android.v1.schema:{:016x}{:016x}",
             exact_plan::FORMAT_DIGEST,
@@ -183,6 +184,39 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
         ),
     ];
     assert_eq!(linked, expected.iter().collect::<Vec<_>>());
+}
+
+#[test]
+fn an_apk_without_a_manifest_of_its_own_says_so() {
+    let staged = Staged::new();
+    std::fs::remove_file(staged.dir.path().join("modules/AndroidManifest.xml")).unwrap();
+    staged.stage(FACTS).unwrap();
+    let json = String::from_utf8(staged.read("delivery.json")).unwrap();
+    assert!(
+        json.contains(r#""host.android.v1.manifest:none""#),
+        "{json}"
+    );
+}
+
+#[test]
+fn a_build_refuses_a_list_that_the_device_could_not_read() {
+    let staged = Staged::new();
+    for image in 0..500 {
+        let path = format!("assets/app_assets/art/{image}.png");
+        std::fs::write(staged.dir.path().join(path), b"image").unwrap();
+    }
+    let error = staged.stage(FACTS).unwrap_err();
+    assert!(error.contains("a line for each image"), "{error}");
+}
+
+#[test]
+fn the_device_reads_every_file_that_an_update_replaces() {
+    let host =
+        include_str!("../../hybrid/app/src/main/java/exact/android/delivery/ReleaseWindows.kt");
+    let files = crate::delivery::feature_host().files.iter();
+    let names: Vec<_> = files.map(|file| format!("{:?}", file.asset)).collect();
+    let list = format!("val PLAN_FILES = listOf({})", names.join(", "));
+    assert!(host.contains(&list), "{list}");
 }
 
 #[test]

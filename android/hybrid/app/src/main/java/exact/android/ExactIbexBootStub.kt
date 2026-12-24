@@ -9,7 +9,6 @@ import android.content.Context
 internal object ExactIbexBoot {
     fun createSessionHandle(
         context: Context,
-        files: ReleaseFiles,
         sharedApp: Long,
         sidArg: Long,
         primaryArg: Boolean,

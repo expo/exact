@@ -247,6 +247,8 @@ def android_input(root, world):
     # The compiler omits the launch manifest for plans without launch requests.
     if "assets/launch.exls" in names:
         required.add("assets/launch.exls")
+    if "updates" in libraries:
+        required.update({"assets/delivery.json", "assets/delivery-assets.json"})
     missing = required - names
     check(not missing, f"base module lacks {', '.join(sorted(missing))}")
     for name in names - required:
@@ -271,13 +273,24 @@ def android_input(root, world):
 
 
 def check_updates(base, own):
-    """The bundle takes updates from the origin and the signed root in the app's own delivery.json."""
+    """The bundle holds the app's own delivery.json, and names the files of the plan it carries."""
     with ZipFile(base) as z:
         packaged = json.loads(z.read("assets/delivery.json"))
-    for key, value in own.items():
-        built = packaged.get(key)
-        same = set(value) <= set(built or ()) if key == "linked_capabilities" else value == built
-        check(same or key == "embedded_bundle_id", f"{key} in the bundle's delivery.json is not the app's")
+        embedded = json.loads(z.read("assets/delivery-assets.json"))
+        plan = [n for n in ("app.plan", "app.ibc", "vectors.bin") if "assets/" + n in z.namelist()]
+        files = {n: z.read("assets/" + n) for n in plan}
+    digests = {n: {"sha256": list(hashlib.sha256(d).digest()), "bytes": len(d)} for n, d in files.items()}
+    check(embedded == digests, "delivery-assets.json does not name the bundle's plan files")
+    # The build writes these two. It also writes the defaults of the fields that the app leaves out.
+    linked, built = "linked_capabilities", "embedded_bundle_id"
+    check({"host.android.v1", *own.get(linked, [])} <= set(packaged.get(linked, [])) and packaged.get(built),
+          "the bundle's delivery.json does not list the app's host features")
+    def field(source, key):
+        value = source.get(key)
+        return (sorted(value) if isinstance(value, list) else value) or None
+
+    for key in sorted((own.keys() | packaged.keys()) - {linked, built}):
+        check(field(own, key) == field(packaged, key), f"{key} in the bundle's delivery.json is not the app's")
 
 
 def android_manifest(xml, meta):
@@ -303,6 +316,9 @@ def android_manifest(xml, meta):
             and int(feature.get(ANDROID + "version", "0"), 0) == 0x401000
             for feature in manifest.findall("uses-feature")),
             "Require Vulkan 1.1 for the world renderer.")
+    if "updates" in meta:
+        check(app.get(ANDROID + "name") == "exact.android.ExactDeliveryApplication",
+              "Rebuild the Play base module. Its manifest does not start the update client.")
 
 
 def android_product(root, meta):

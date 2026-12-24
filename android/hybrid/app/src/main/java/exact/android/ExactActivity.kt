@@ -238,7 +238,7 @@ open class ExactActivity : HapticActivity() {
                 appHandle = sharedApp
                 val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
                 ExactIbexBoot.createSessionHandle(
-                    this@ExactActivity, files, sharedApp, sidArg, primaryArg, rootedArg, url, savedNav,
+                    this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, url, savedNav,
                     plan, keptBytes, initialWindow, measurer, waker,
                 )
             }

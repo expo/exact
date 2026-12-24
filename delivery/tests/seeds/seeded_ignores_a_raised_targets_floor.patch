@@ -1,7 +1,7 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -825,7 +825,7 @@
-         let upgrade_targets = floor > 0
+@@ -827,7 +827,7 @@
+             && host.is_some_and(|host| host.starts_embedded)
              && trust.targets_seq_floor <= floor
              && (trust.targets_seq_floor, trust.targets_sha256) != (floor, [0; 32]);
 -        if upgrade_targets {

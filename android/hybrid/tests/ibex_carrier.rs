@@ -51,7 +51,7 @@ fn non_ibc_boot_and_stub_isolation_contracts_hold() {
         "base Native.kt must carry zero IBC JNI methods (P9)"
     );
     assert!(
-        real.contains("files.open(\"app.ibc\")")
+        real.contains("context.releaseFiles().open(\"app.ibc\")")
             && !real.contains("assets.open")
             && real.contains("IbexNative"),
         "real ExactIbexBoot must read app.ibc of the release that runs fail-closed and call IbexNative"
