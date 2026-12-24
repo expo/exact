@@ -771,7 +771,11 @@ pub(crate) fn script(
     if viewport_lists && !platform {
         runtime.patch(
             "addEventListener('pagehide',event=>{if(event.persisted)return;hidden=true;",
-            "function retireRows(event){if(event.persisted||hidden)return;hidden=true;",
+            concat!(
+                "function retireRows(event){if(event.persisted||hidden)return;hidden=true;",
+                "removeEventListener('pagehide',retireRows);",
+                "r.removeEventListener('exact-retire',retireRows);"
+            ),
         )?;
         runtime.patch(
             "verdict='Accepted';});",

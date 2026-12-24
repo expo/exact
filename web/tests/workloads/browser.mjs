@@ -49,10 +49,13 @@ async function start() {
     },
     async run(name, test, {dev = false, api, mobile = false, twins = false, idle = false, rowCount, transform, entry = '/', refusal = false} = {}) {
       let out;
-      const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
+      const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
         const path = new URL(request.url).pathname;
         if (path === '/') return new Response(Bun.file(join(out, 'index.html')));
-        if (path.startsWith('/regions/')) return new Response(Bun.file(join(out, path)));
+        if (/^\/regions\/[\w-]+\.js$/.test(path)) {
+          const script = Bun.file(join(out, path));
+          if (await script.exists()) return new Response(script);
+        }
         if (path === '/twins') return new Response('<iframe src="/"></iframe><iframe src="/"></iframe>',
           {headers: {'content-type': 'text/html'}});
         if (path === '/note' && api) return api(request);
