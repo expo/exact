@@ -24,7 +24,7 @@ pub use activities::option_type as activity_option_type;
 mod bounds;
 mod calls;
 mod checks;
-pub use checks::style_value;
+pub use checks::{can_unify, style_value};
 mod closed;
 mod collections;
 pub use collections::collection_count_error;
@@ -1213,7 +1213,7 @@ pub fn check_declarations(
     // Built-in host resource shapes (`LLP 1259.004`): registered after `file.shapes` so user
     // declarations shadow cleanly, and excluded from `shapes.declared` so apps cannot construct
     // fake host records.
-    selection::declare_host_shapes(&mut shapes);
+    selection::declare_host_shapes(file, &mut shapes);
     shapes.measure_shapes();
     for s in &file.shapes {
         shapes.bounded(&Ty::Record(s.name.clone()), s.span)?;
@@ -1462,7 +1462,7 @@ fn check_with_sites(
         sink.push(e);
     }
     // A comparison in the expanded root is judged where it was written.
-    if called.components.len() > 1 {
+    if called.components.len() > 1 || !called.components[0].injects.is_empty() {
         types.shapes.expanded_comparison = Some(Arc::default());
     }
     let independent = vnext::check_root(file, &mut types, &expanded, &mut sink);

@@ -5,9 +5,10 @@
 //! Purely syntactic, so both type inference (which needs to see a handler's
 //! real call site through a prop) and lowering run on the same expansion.
 //!
-//! Injects resolve at compile time. Each `children` renders a fresh instance
-//! in the caller's scope, plus the bindings the receiver lists under `slot`.
-//! The region around that outlet owns the instance (LLP 1243.002 D4).
+//! Injects resolve at compile time, from the nearest provider or their own
+//! default. Each `children` renders a fresh instance in the caller's scope,
+//! plus the bindings the receiver lists under `slot`. The region around that
+//! outlet owns the instance (LLP 1243.002 D4).
 
 use crate::ast::{
     Action, Attr, Binding, Component, Expr, File, MutationDecl, Node, Param, ResourceDecl, Stmt,
@@ -15,6 +16,7 @@ use crate::ast::{
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
 use crate::parser::SyntaxError;
+use crate::scope::local_ids;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use use_node::Provided;
@@ -461,6 +463,7 @@ fn expand_once(
     let mut root = Component {
         name: source.name.clone(),
         props: source.props.clone(),
+        binding: source.binding.clone(),
         injects: source.injects.clone(),
         provides: source.provides.clone(),
         slot: source.slot,
@@ -538,6 +541,7 @@ fn expand_once(
         fill: None,
         arms: Vec::new(),
         gates: Vec::new(),
+        slot_keys: Vec::new(),
         row: None,
         row_blocked: false,
         binders: Vec::new(),
@@ -578,8 +582,9 @@ fn expand_once(
             span: None,
         }],
     };
-    let none = BTreeMap::new();
-    let mut subst = Subst::new(&none, &records);
+    let defaults = vnext::root_defaults(app_root, &mut root, &mut ctx);
+    let default_names = defaults.keys().cloned().collect();
+    let mut subst = Subst::new(&defaults, &records).with_value_only(&default_names);
     use_node::root_providers(&mut ctx, &mut subst, app_root);
     // The implicit not-found screen wraps the expanded outlet (LLP 1116.009 D2).
     let outlet_view = routes::expand_outlets(file, &source.view);
@@ -615,8 +620,8 @@ fn expand_once(
         &mut ctx.curried_args,
         &mut ctx.errors,
     );
-    owned::check_task_actions(&root, &owners, &ctx.extra_tasks, &mut ctx.errors);
     root.tasks.extend(ctx.extra_tasks);
+    owned::check_task_actions(&root, &owners, &ctx.requests, &mut ctx.errors);
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
     let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut ctx.errors);
     let errors = ctx.errors;
@@ -669,6 +674,8 @@ struct Ctx<'a> {
     /// What fills `children` here: `Some` inside a slot view that can render
     /// the supplied nodes, `None` elsewhere.
     fill: Option<Rc<Fill>>,
+    /// Keys of rows in slot receivers, in the receivers' substituted scopes.
+    slot_keys: Vec<Expr>,
     /// The region arms enclosing the current site, outermost first.
     arms: Vec<Owner>,
     /// One gate per enclosing arm, in the same order as `arms`.
@@ -747,6 +754,7 @@ struct RouteVisit {
 /// A slot fill expands at each yield in its caller's scope. Each copy
 /// inherits the arm around that yield, including its state lifetime.
 struct Fill {
+    local_ids: bool,
     nodes: Vec<Node>,
     named: BTreeMap<String, Vec<Node>>,
     subst: BTreeMap<String, Expr>,
@@ -841,6 +849,14 @@ fn inline_fill(
     let mut site = Subst::new(&fill.subst, ctx.records)
         .with_value_only(&fill.value_only)
         .with_resources(&fill.resources);
+    let mut copy;
+    let nodes = if fill.local_ids {
+        copy = nodes.clone();
+        local_ids::qualify_fill(&mut copy, ctx.instances.len(), &ctx.slot_keys);
+        &copy
+    } else {
+        nodes
+    };
     let body = inline_nodes(nodes, &mut site, ctx);
     ctx.provides.truncate(fill.provider_depth);
     ctx.provides.extend(hidden);
@@ -953,7 +969,10 @@ fn inline_nodes(
                 args,
                 children,
                 span,
-            } if ctx.retained(name, *span, ctx.popover_child) && !ctx.lifts_state(children) => {
+            } if ctx.retained(name, *span, ctx.popover_child)
+                && !(Node::has_local_id_calls(children) && ctx.parts_fill(name))
+                && !ctx.lifts_state(children) =>
+            {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
             }
             Node::Use { .. } => {

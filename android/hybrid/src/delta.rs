@@ -103,15 +103,6 @@ impl Session {
         }
     }
 
-    #[inline]
-    fn placeholder_role_argb(&self, _dark: bool) -> Option<u32> {
-        #[cfg(exact_dynamic_colours)]
-        if let Some(p) = self.dynamic_colours.palette {
-            return Some(p.role(dynamic_colours::MaterialRole::OnSurfaceVariant, _dark));
-        }
-        None
-    }
-
     // A theme refresh and a full revision use the same scene order and metadata.
     fn whole_entries(&mut self, _gestures: &mut Vec<(u32, String)>) -> Vec<(u32, u8)> {
         self.sent_nodes.clear();
@@ -154,7 +145,7 @@ impl Session {
         let mut gestures = Vec::new();
         let ids = self.whole_entries(&mut gestures);
         #[cfg(all(exact_native, exact_dialogs))]
-        let _ = self.dialogs.update_hidden_roots(&self.snapshot, None, true);
+        self.follow_all_windows();
         self.encode_nodes(rev, generation, true, None, &[], &[], &ids, &gestures, &[]);
     }
 
@@ -249,11 +240,10 @@ impl Session {
             }
         }
 
-        let covered = self.snapshot.cover_roots().collect();
+        #[allow(unused_mut)]
+        let mut covered = self.snapshot.cover_roots().collect();
         #[cfg(all(exact_native, exact_dialogs))]
-        let flipped_dialogs = self
-            .dialogs
-            .update_hidden_roots(&self.snapshot, Some(rev), whole);
+        let flipped_dialogs = self.follow_windows(Some(rev), whole, &mut covered);
         let snapshot = &self.snapshot;
         let mut masks: HashMap<u32, u8> = HashMap::with_capacity(rev.nodes.len() + 16);
         let mut order: Vec<u32> = Vec::with_capacity(rev.nodes.len() + 16);
@@ -278,6 +268,13 @@ impl Session {
             #[cfg(all(exact_native, exact_date_input))]
             if _item.node.kind == Kind::Date as u32 && bit & (MASK_TEXT_STR | MASK_META_STR) != 0 {
                 *entry |= MASK_META_STR | MASK_TEXT_STR;
+            }
+            #[cfg(all(exact_native, exact_select_control))]
+            if let Some(select) = crate::fields::changed_select(snapshot, id, bit) {
+                *masks.entry(select).or_insert_with(|| {
+                    order.push(select);
+                    0
+                }) |= MASK_META_STR | MASK_TEXT_STR;
             }
         };
 
@@ -489,6 +486,8 @@ impl Session {
                 );
                 #[cfg(exact_caret_color)]
                 for id in inv.caret {
+                    #[cfg(exact_dynamic_colours)]
+                    dynamic_colours::update_surface_chain(snapshot, id, &mut self.dynamic_colours);
                     add_mask(id, MASK_META_STR);
                 }
                 for &id in &inv.scheme {
@@ -1078,7 +1077,14 @@ impl Session {
             }
 
             if mask & MASK_TEXT_STR != 0 {
-                push_row_str(&mut buf, self.snapshot.row::<Text>(id));
+                #[cfg(all(exact_native, exact_select_control))]
+                let chosen = crate::fields::chosen_title(&self.snapshot, id);
+                #[cfg(not(all(exact_native, exact_select_control)))]
+                let chosen = None::<String>;
+                match chosen {
+                    Some(title) => push_str(&mut buf, &title),
+                    None => push_row_str(&mut buf, self.snapshot.row::<Text>(id)),
+                }
             }
 
             if mask & MASK_META_STR != 0 {
@@ -1145,7 +1151,10 @@ impl Session {
                     id,
                     dark,
                     false,
-                    self.placeholder_role_argb(dark),
+                    #[cfg(exact_dynamic_colours)]
+                    host_dark,
+                    #[cfg(exact_dynamic_colours)]
+                    self.dynamic_colours.palette.as_ref(),
                 );
             }
         }
@@ -1181,7 +1190,7 @@ impl Session {
             );
             #[cfg(all(exact_native, exact_dialogs))]
             for r in &mut entry_rows {
-                if r.node_id != 0 && self.dialogs.hidden_roots.contains(&r.node_id) {
+                if r.node_id != 0 && self.dialogs.has_own_window(r.node_id) {
                     r.is_back_top = false;
                 }
             }
@@ -1205,7 +1214,7 @@ impl Session {
             );
             #[cfg(all(exact_native, exact_dialogs))]
             for r in &mut entry_rows {
-                if r.node_id != 0 && self.dialogs.hidden_roots.contains(&r.node_id) {
+                if r.node_id != 0 && self.dialogs.has_own_window(r.node_id) {
                     r.is_back_incoming = false;
                 }
             }
@@ -1392,7 +1401,7 @@ fn push_row_str<R>(buf: &mut Vec<u8>, row: Option<&(R, String)>) {
 }
 
 #[inline]
-fn push_str(buf: &mut Vec<u8>, s: &str) {
+pub(crate) fn push_str(buf: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();
     push_u32(buf, bytes.len() as u32);
     buf.extend_from_slice(bytes);

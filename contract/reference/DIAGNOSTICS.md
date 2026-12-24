@@ -510,7 +510,7 @@ component App:
 ```
 
 ```text
-4:15 [syntax-expected] `bind=` is only supported on `input`, `textarea`, and `select`, not `text`
+4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select` or virtualized `list`
 ```
 
 ### `syntax-expected-attr`
@@ -856,6 +856,23 @@ component A:
 
 ```text
 2:7 [syntax-list-type] write `number[]`: a list type is `T[]`, as in TypeScript
+```
+
+### `syntax-local-id`
+
+```contract
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input aria-label="Title"
+      button "Edit" press=edit
+```
+
+```text
+2:20 [syntax-local-id] Bind this localId to one element in this component with `id=fieldID`.
 ```
 
 ### `syntax-map-view`
@@ -2645,7 +2662,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, written as a string literal; given an expression
 ```
 
 ### `type-frame-command`
@@ -4407,7 +4424,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -5441,6 +5458,8 @@ component App:
 ### `route-sizing`
 
 ```text
+Use a positive number literal for form `width` or omit it.
+`…` cannot set a form sheet’s preferred width. Omit `width` to use the platform size.
 use one `sizing="form"` or `sizing="page"` on a modal or modal-on-compact route (route `…`)
 ```
 
@@ -5489,7 +5508,7 @@ component Home:
 ```
 
 ```text
-2:17 [route-split-field] `width=` belongs only on a `split` route (route `home`)
+2:17 [route-split-field] `width` needs a split or a modal with `sizing="form"` (route `home`)
 ```
 
 ### `route-split-leaf`
@@ -5698,6 +5717,9 @@ component App:
 ### `lower-alertdialog`
 
 ```text
+An alert takes one direct checkbox before its buttons, outside `if`, `match` and `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.
+Use a labelled, bound checkbox without `switch`, as in `input type="checkbox" bind=suppress aria-label="Do not ask again"`.
+`…` cannot show a checkbox in a native alert. …
 alertdialog `dialog` `…` cannot take `closedby="…"`: …
 alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (docs/recipes/navigation-stack.md). Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
 alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
@@ -6644,8 +6666,8 @@ component App:
 ### `lower-fn-size`
 
 ```text
-`fn` expansion exceeded … steps: each `fn` call expands inline; move shared work into a `derive`
-`…` expands past … calls: each `fn` call expands inline; move shared work into a `derive`
+`fn` expansion exceeded … steps: move shared work into a `derive`
+`…` expands past … calls: move shared work into a `derive`
 ```
 
 ### `lower-font-duplicate`
@@ -6933,9 +6955,14 @@ component Composer:
 ### `lower-handler-type`
 
 ```text
+A `ListActionEvent` needs string keys. Use a string key or pass the row key to a button action explicitly.
+Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
+Use a `ListActionEvent` on a button in a keyed list row. Outside the row, pass the key explicitly to an action taking a string.
 `reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`
+`…` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`.
 `…` supplies only numeric payload parameters
 `…` takes `…` where `…`'s `…` carries `…`
+`…` takes a `ListActionEvent`. Write one terminal `send` directly at the end of this action. Give it its own mutation. Omit `queue`, `parallel`, local effects and other writes to that mutation, or use a synchronous confirmation action.
 ```
 
 ### `lower-hatch-module`
@@ -7346,6 +7373,7 @@ component App:
 ### `lower-list-virtualized`
 
 ```text
+List `bind` requires `virtualized=true` and one keyed loop.
 `keep-mounted` names rows a virtualized list keeps mounted wherever its window is; it goes on `list virtualized=true`, whose rows are the only ones that unmount
 `reach-margin` sets how far ahead of an edge a virtualized list's `reachstart` and `reachend` fire; it goes on `list virtualized=true`
 `…` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)
@@ -8119,6 +8147,7 @@ component App:
 
 ```text
 child state `…` names a region that was not lowered
+mutation `…` has no enclosing arm
 ```
 
 ## Lowering S to Z
@@ -9139,12 +9168,13 @@ This reference does not list the messages for this ID.
 ```text
 Android cannot load `exact:http`. Use a Contract HTTP source instead.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
-Remove `…` for `…` or choose a supported target. …
+Remove … for `…` or choose a supported target. …
+Use openBrowser from … on … in a standalone app without ….
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `…` does not support the `…` slice on `…`. …
-`…` is not supported on `…`: …
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
+… is not supported on `…`: …
 ```
 
 ### `contract-module-view-unsupported`
@@ -9944,7 +9974,8 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `mouse-detail-target`
 
 ```text
-`…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS.
+On `…` a native … supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page.
+`…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android.
 ```
 
 ### `ndjson-post-target`
@@ -11273,6 +11304,10 @@ This reference does not list the messages for this ID.
 ```text
 `…` on `…`: the watch has no GPU surface or media player; remove it from the watch entry
 ```
+
+### `watch-sync`
+
+This reference does not list the messages for this ID.
 
 ### `watch-tabs`
 

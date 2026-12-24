@@ -18,6 +18,7 @@
 -keep class exact.android.GestureController$StyleSlot
 -keep class exact.android.ProgressKt
 -keep class exact.android.ExactPickerHost
+-keep class exact.android.SelectHost
 -keep class exact.android.ExactActivity {
     public *;
 }
@@ -45,6 +46,9 @@
     public static native <methods>;
 }
 -keep class exact.android.ClipboardNative {
+    public static native <methods>;
+}
+-keep class exact.android.CompositionNative {
     public static native <methods>;
 }
 -keep class exact.android.Native {

@@ -22,10 +22,12 @@ fn enabled(name: &str) -> bool {
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
+    println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_open_url)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paste)");
@@ -144,6 +146,7 @@ fn sides_visit() -> String {
                 Some("sdui") => "#[cfg(any(not(target_os = \"android\"), exact_sdui))] ".into(),
                 Some("tier2_text") => "#[cfg(exact_tier2_text)] ".into(),
                 Some("audio") => "#[cfg(exact_audio)] ".into(),
+                Some("field_decorations") => "#[cfg(exact_field_decorations)] ".into(),
                 Some("hatches") => "#[cfg(exact_hatches)] ".into(),
                 Some(other) => panic!("map the scene feature {other} to its selection"),
             }

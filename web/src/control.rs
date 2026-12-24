@@ -30,7 +30,7 @@ use crate::projection::{
 };
 use crate::sanitize::escape_inline_script;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::EventKind::{Change, Input, Press, Submit};
+use exact_plan::EventKind::{Change, Compositionend, Input, Press, Submit};
 
 /// A request kernel adopts the published models without replaying the source document's input.
 pub(crate) const COLD_MODELS: &str = "for(const [n,v]of controlEarly)n.model=v;controlEarly=null;";
@@ -47,6 +47,41 @@ pub(crate) fn textarea_markup(html: &mut String, value: Option<&str>) {
         }
         html.push_str(&crate::projection::escape(value));
     }
+}
+
+/// Whether the small script can carry every turn of a plan whose text inputs the control writer owns.
+pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
+    let form = crate::active::form(plan);
+    if !(form || plan.regions.is_empty())
+        || !plan.timers.is_empty()
+        || !plan.resources.is_empty()
+        || plan.router.is_some()
+        || !plan.fetches.is_empty()
+        || !plan.mutations.is_empty()
+    {
+        return false;
+    }
+    let mut probe = crate::active::Active::default();
+    let mut census = crate::census::Census::default();
+    plan.nodes.iter().enumerate().all(|(site, node)| {
+        if node.node_type == NodeType::TextInput as u8 {
+            if props::has_prop(plan, site, PropId::Editable) {
+                return false;
+            }
+            if !plan
+                .events(&node)
+                .all(|event| matches!(event, Input | Change) || form && event == Submit)
+            {
+                return false;
+            }
+        }
+        // The form proof already tried the scalar emitter on every node.
+        if !form {
+            let site = exact_plan::NodesId(site as u32);
+            probe.node(plan, site, "", None, false, &mut census);
+        }
+        census.refusals.is_empty()
+    })
 }
 
 pub(crate) fn retain_focus(plan: &Plan) -> bool {
@@ -442,6 +477,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
     node.node_type == NodeType::TextInput as u8
         && bound_value(plan, node)
         && !reads_control(plan, node)
+        && !plan.events(node).any(|event| event == Compositionend)
         && !props::has_prop(plan, site, PropId::Editable)
         && (crate::projection::nodes::controlled(plan)
             || crate::list_window::contains_node(plan, node))
@@ -450,6 +486,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
 #[derive(Clone, Default)]
 pub(crate) struct Hooks {
     input_detail: bool,
+    completion: bool,
     selected: bool,
     retired_events: bool,
     unread: bool,
@@ -473,6 +510,7 @@ pub(crate) struct Hooks {
     pub(crate) text_node: Option<u32>,
     textarea: bool,
     managed_textarea: bool,
+    caret: bool,
     atoms: bool,
     text_writer: bool,
     typed_input: bool,
@@ -662,7 +700,21 @@ impl Hooks {
                 );
                 hooks.unbound_text |= !bound;
                 hooks.text |= reads;
-                hooks.editable |= !reads && bound_value(plan, &node) && editable(plan, site);
+                let completion = events().any(|event| event == Compositionend);
+                hooks.completion |= completion;
+                let offered =
+                    !reads && bound_value(plan, &node) && editable(plan, site, completion);
+                hooks.editable |= offered;
+                let always = |prop, value| {
+                    props::binding(plan, site, prop).and_then(|binding| {
+                        crate::bindings::constant_value(plan, binding.expr)
+                            .or_else(|| crate::bindings::fixed_value(plan, binding.expr))
+                    }) == Some(exact_plan::Value::Bool(value))
+                };
+                hooks.caret |= textarea
+                    && (reads || offered)
+                    && !always(PropId::Editable, false)
+                    && !always(PropId::Disabled, true);
                 continue;
             }
             hooks.other_rows = true;
@@ -774,6 +826,16 @@ impl Hooks {
             return self.text_activation(adopting);
         }
         self.shared_activation(adopting)
+    }
+
+    fn settled_value(&self) -> &'static str {
+        // A final input can precede the DOM end. Only the DOM end has the segment.
+        pick(
+            self.completion,
+            "if(n._composition){if(e.type==='input'){const c=n._composition;\
+             setTimeout(()=>{if(n._composition===c){n._composition=null;finish({})}});return}\
+             if(e.type==='compositionend'&&e.target)n._composition.end(e);}",
+        )
     }
 
     fn editor_input(&self, observed: &str) -> String {
@@ -1044,11 +1106,13 @@ impl Hooks {
             ("paste", include_str!("control/paste.js")),
             ("editor-input", &editor_input),
             ("ime", self.retire_ime(!self.ordinary && adopting)),
+            ("caret", pick(self.caret, "if(n.localName==='textarea')watchCaret(n);")),
             ("start-live", &start_live),
             ("end-live", &end_live),
             ("hold-start", hold_clear),
             ("hold-end", if self.ordinary { hold_clear } else { pick(hold, "if(n._hold?.value!==n.value)n._hold=false;") }),
             ("prior", &format!("{}{prior}", pick(self.text, if !self.ordinary && self.routed { "n._ending=false;n._heard=n.value;" } else { "n._ending=false;n._heard=undefined;" }))),
+            ("settled", self.settled_value()),
             ("commit", &commit),
             ("debt", &debt),
             ("settle", &settle),
@@ -1070,12 +1134,17 @@ impl Hooks {
         } else {
             String::new()
         };
+        let caret = pick(
+            self.caret,
+            crate::events::compact_script(include_str!("control/caret.js")),
+        );
         #[rustfmt::skip]
         let script = [
             pick(self.range_reader, include_str!("range-number.js")),
             &self.text_writer_script()?,
             &choices,
             pick(live_helper, "function controlLive(n){return !n._retired&&n.isConnected&&r.contains(n);}"),
+            &caret,
             &editor,
             &hold_helper,
             pick(self.range_cancel || self.text && self.change, "function controlNextEdit(){this._edit=(this._edit||0)+1;this._cancel=undefined;}"),
@@ -1288,8 +1357,9 @@ impl Hooks {
             format!("c._retired=true;{drop_composing}{drop_hold}{drop_owed}{drop_prior}{drop_offer}")
         };
         if self.drops_controls() {
+            let clear_end = pick(self.completion, "c._composition=null;");
             hooks.listeners.push_str(&format!(
-                "function controlDrop(n){{for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('{targets}'):[])if(c._control){{{clear_node}}}}}"
+                "function controlDrop(n){{for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('{targets}'):[])if(c._control){{{clear_node}{clear_end}}}}}"
             ));
         }
         if self.change && self.routed {

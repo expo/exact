@@ -2997,6 +2997,16 @@ type Feed = {
   rows: number[0],
 }
 ---
+== syntax-local-id
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input aria-label="Title"
+      button "Edit" press=edit
+---
 == syntax-media-unsupported
 component App:
   view:
