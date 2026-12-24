@@ -337,6 +337,7 @@ release window and a virtualized list on the worker.
 
 3. **Single-owner session serialization, synchronous `focusout` enqueue, and field-editor IME fencing:**
    - **One owner thread (main thread in Slice 1, matching iOS `SessionView`):** All `exact_session_*`, `exact_carrier_*`, `exact_session_font_ref`, scroll reports, and input posts run strictly on the main actor / main `DispatchQueue` (with `URLCarrier`'s `wire` queue performing network I/O asynchronously and posting completions back onto the main queue — never concurrently touching the session handle, `P2`/`P12`).
+   - A native popover has its own window. AppKit chains it to the window it was shown from, which for a status item belongs to the menu bar. Follow the popover's window with a responder that hands declined keys to the owning session, also when nothing in the popover has focus. Such a key does not reach a game behind the popover. The status popover exercises send ArrowDown through both a menu bar popover and a zoomed page popover.
    - **Launch keys.** When a window becomes key or a focusable subtree changes, let the session view take keys if the window is still its own first responder. Preserve any live responder, including a field that received autofocus. A plain field earlier in document order must not capture list keys. A worker window can take keyboard focus before it has a scene. Hold its keystrokes through the first scene and deliver them to the resulting responder (LLP 1258.001 D2.1).
    - **Field blur ordering:** Record the field and generation when AppKit ends editing. Enqueue its blur before the next focus, key, shortcut, press or text input, or on the next main loop turn if idle. Drop the pending blur when the field retires. A window losing key status preserves logical focus. No input waits for an engine round trip (P2, LLP 1253.000 D3).
    - **Field borders.** For a field with `appearance="none"`, use the same widths, colors and corner radii as a box. A uniform border stays on the backing layer. A scroll view clears that layer’s background and border when it updates the layer, so a text area paints them again after each update. Keep separate edges in place while their paint, scale and bounds are unchanged. Remove them and any corner mask when restoring the native bezel. The field exercises sample a half-point underline on a password field at 2× before and after resize, a one-point underline on a text area and the distinct bottom color and corner mask of a recipient field across editing and reuse.
@@ -1195,11 +1196,14 @@ count the arguments bound at each use. Only the selected mouse binding
 names the native activation event. A plain button can therefore compile
 without the native event type. On release, send the viewport
 position in points, the Shift, Control, Option and Command bits and
-the release event’s `clickCount` on the shown activation. An Origin
+the release event’s `clickCount`, followed by the point converted into
+the handler’s view on the shown activation (LLP 1190 C10). An Origin
 session posts the activation directly because it already carries the
-displayed target. Space and the accessibility press action supply zero
-for `MouseEvent.detail`. Ordinary buttons, dialog controls and presses
-after pointer capture use the same release sample. A cancelled drag
+displayed target. Space, the accessibility press action and native
+toolbar, menu, status and alert actions have no release sample.
+They supply zero for both points and `MouseEvent.detail`. Ordinary
+buttons, controls in a sheet and presses after pointer capture use
+the same release sample. A cancelled drag
 never creates a press. A worker preserves the activation for module
 calls made by the handler. The pointer exercises cover direct and
 worker delivery, including a following press without a mouse.
@@ -1215,8 +1219,9 @@ A primary mouse press captures the nearest enabled listener under the pointer. A
 Use the paragraph’s line positions for inline links. Each visible fragment
 belongs to its link control even when that control has no frame of its own.
 The viewport hit test chooses the same control for cursor updates and presses.
-Expose the union of a link’s fragments as its accessibility frame. Keep
-paragraph children in document order because their frames can be empty.
+Use the union of a link’s fragments for its accessibility frame and the
+origin of its press coordinates. Keep paragraph children in document
+order because their frames can be empty.
 The two pointer windows check the pointing hand on a box with `cursor="pointer"`,
 a standalone link and both lines of a wrapped link. They check adjacent
 text, activation by mouse and accessibility, and the link’s frame and
@@ -2423,6 +2428,14 @@ its pane for the same entry route and authorization epoch during this
 run. Its frame is stored like that of any named window (LLP 1253.001 D2).
 Closing the window still retires its session.
 
+For `host.macos.workspace`, read the name after the window registry has
+recorded its target. The main window keeps `ExactWorkspace.Layout.1`.
+Append a period and the target name for each named window. Use the same
+suffix for the table's column autosave name. An unnamed window reads the
+main pane widths and table visibility. It uses no column autosave name
+and writes neither setting. Save each chosen width even when
+the window can only display a narrower pane.
+
 The four dimensions in `host.macos.window` measure content in points.
 `width` and `height` set the main window's opening size. Apply `minWidth`
 and `minHeight` to the main window and every named window with
@@ -2537,9 +2550,13 @@ They then check the hit targets and all four edges of a stationary overlay (LLP 
 
 Apply changed `scrollLeft` and `scrollTop` axes after the document and its
 insets settle, before commands such as `scrollIntoView` (LLP 1172.023.000).
-A live gesture keeps the clip until settlement. A scroller under an inert
-ancestor waits until it can report its position. On activation a list
-reports its clip once even if the new request leaves the origin unchanged.
+A live gesture keeps the clip until settlement. A newly mounted, visible
+scroller takes its opening position even under an inert ancestor. Keep
+the write for the report on activation. A hidden page waits, and a retained
+inert scroller keeps the reader's place until activation. Inert scrollers
+reject hits even in blank space. Accessibility hiding alone allows hits.
+On activation a list reports its clip once even if the new request leaves
+the origin unchanged.
 The worker may have prepared different rows while the list was inert.
 When an entry changes or disappears, retry pending writes after inset
 layout. A split can uncover a retained list without moving its frame.
@@ -2581,6 +2598,11 @@ system fonts requested by labels, links and button titles. Match the
 size, weight, slant, digit spacing and family. Resolve additional
 faces normally. Release the lookup table at the end of the pass so
 the next update can use the current system settings.
+
+For the system sans serif design, apply the requested weight between
+400 and 700 on the `wght` axis after choosing the slant. The named
+medium and semibold faces use 510 and 590. Labels, native controls and
+shaped text must agree on the advance (LLP 1186.003).
 
 A list can use a bundled face, an installed family or a stack that falls
 back to a system design. The window and worker resolve the same face,
@@ -2754,10 +2776,14 @@ Only hosts with images include this code.
 
 For remote SVG images, use AppKit’s SVG decoder on the same decode
 queue. Keep the intrinsic size for layout. Rasterize for the requested
-fit and backing scale, with a limit of 4,096 pixels on the longer edge.
-At its natural size a drawing takes two pixels a point.
-The image extension test checks one response at three sizes and samples
-the opaque and transparent parts of the drawing.
+fit and backing scale, with a limit of 4,096 pixels on the longer edge
+and of 40 MiB, so that the decoded cache can keep the bitmap. At its
+natural size a drawing takes two pixels a point, whatever the size of
+the box. A filled box gets a bitmap of its own shape, and a later change
+of fit draws again.
+The image extension test checks one response at five sizes, samples the
+opaque and transparent parts of the drawing, grows a box without another
+decode, and shows a symbol in the same view.
 
 Configure a recycled image with the incoming frame before AppKit places
 the view. Recheck the required pixels on placement, fit changes and
@@ -3077,6 +3103,15 @@ or a row moves into view, request display for the returning labels.
 This applies to both plain labels and shaped glyph lines. A window
 snapshot draws both even outside the preparation margin. The row
 drawing check compares a deferred glyph image with its visible pixels.
+
+A shaped label paints its background and border independently of the
+glyph bitmap. Resolve the box colors in the current appearance and clear
+the box on reuse. Direct drawing and the bitmap use the same antialiased
+stroke weight. For accessibility, map the shaped clusters’ UTF-8 byte
+ranges to UTF-16 ranges and their rectangles to screen coordinates.
+A point in either half of a cluster returns its entire source range.
+Check both directions and the painted layer in
+`macos_appkit_idle_layer_memory_and_pixel_parity`.
 
 On a painted label, reuse square edges and single-color rounded rings
 across size and color changes. Update the mask when the radii change

@@ -338,7 +338,7 @@ pub(crate) fn project(
                     tabs.script
                 };
                 let script = tabs.script.and(shared_script);
-                census.authored_tab_keys = tabs.marks(shared_script);
+                census.tab_keys = tabs.for_script(shared_script);
                 if let Some(script) = script {
                     out.tabs_by_document.insert(file.clone(), script);
                 }
@@ -406,6 +406,10 @@ pub(crate) fn project(
                             file: file.clone(),
                             route_name: plan.str(plan.routes[index].name).to_owned(),
                             has_inline_tabs: out.tabs_by_document.contains_key(file),
+                            moves_focus: out
+                                .tabs_by_document
+                                .get(file)
+                                .is_some_and(|script| script.keys.is_some() || script.menu),
                             has_reactive_each,
                             has_cold_handlers,
                         });
