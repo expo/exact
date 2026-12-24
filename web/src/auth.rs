@@ -205,6 +205,12 @@ pub(crate) fn runtime(
     ] {
         script = script.replacen(from, &to, 1);
     }
+    if !plan.conditional_mutations().is_empty() {
+        script.patch(
+            "m.waiting?.length||m.active.length||",
+            "mutationPending(m)||",
+        )?;
+    }
     if !plan.mutation_failures.is_empty() {
         // A request can fail during preparation, before it reaches accountSend.
         template.after(

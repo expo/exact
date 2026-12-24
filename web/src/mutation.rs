@@ -493,6 +493,9 @@ pub(crate) fn script(
                 !plan.resources.is_empty(),
             )?;
         }
+        if !plan.conditional_mutations().is_empty() {
+            host::mutation_owners(&mut template, preparation_failures)?;
+        }
         if development && !crate::admission::auth::declared(plan) {
             template.patch("crypto.randomUUID()", PREVIEW_ID)?;
         }

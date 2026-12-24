@@ -339,6 +339,46 @@ pub(super) fn failure_actions(
     Ok(())
 }
 
+// Detached sends keep their transport tickets and refresh obligations. Only
+// sends from the current mount can publish a result, run a handler or be cancelled.
+pub(super) fn mutation_owners(template: &mut String, preparation: bool) -> Checked<()> {
+    template.patch_all(&[
+        (
+            "m.pending=!!(m.active.length||m.waiting.length);",
+            "m.pending=mutationPending(m);",
+        ),
+        (
+            "if(mutation.active.length)ended.add(index);mutation.active=[];",
+            "withdraw(mutation);if(mutation.active.length>=64)throw Error('too many outstanding writes');",
+        ),
+        (
+            "if(conclude(mutation,entry.number))",
+            "if(observed(mutation,entry)&&conclude(mutation,entry.number))",
+        ),
+    ])?;
+    template.after(
+        "if(success){for(const r of mutation.refresh)forced.add(r);}",
+        "if(!observed(mutation,entry))return;",
+    )?;
+    if preparation {
+        template.before("if (conclude(m, head.number))", "if (observed(m, head)) {")?;
+        template.after("recordReply(m, failure);", "}")?;
+        template.before(
+            "m.failure = null;m.active.push(head);",
+            "if (observed(m, head)) ",
+        )?;
+    } else {
+        template.patch(
+            "m.active.some(e=>!e.capability)",
+            "m.active.some(e=>!e.capability&&observed(m,e))",
+        )?;
+    }
+    template.push_str(&crate::events::compact_script(include_str!(
+        "mutation-owners.js"
+    )));
+    Ok(())
+}
+
 pub(super) fn request_template(source: &str, writes: bool, scheduled: bool) -> String {
     let source = crate::routes::select_template(source, "scheduled", writes && scheduled);
     crate::routes::select_template(&source, "writes", writes)

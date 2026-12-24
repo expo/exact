@@ -659,7 +659,8 @@ pub(crate) fn wire(
     let extended = extended(plan);
     // A recovery turn can close a dependent read. Reconcile its request
     // even when the decoder needs the extended type checks.
-    let reuse = !plan.mutation_failures.is_empty()
+    let reuse = !plan.conditional_mutations().is_empty()
+        || !plan.mutation_failures.is_empty()
         || !extended
         || request_helpers(plan)
         || keyed(plan)

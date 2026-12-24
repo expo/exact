@@ -461,9 +461,10 @@ pub(crate) fn admit(
     }
 }
 
-/// A clock tick, login or language change can update a route without navigation.
+/// A timer, login, language change or child mutation can update a route without navigation.
 pub(crate) fn live(plan: &Plan) -> bool {
     clock::enabled(plan)
+        || !plan.conditional_mutations().is_empty()
         || auth::declared(plan)
         || crate::texts::enabled(plan)
         || crate::commands::selected(plan).locale

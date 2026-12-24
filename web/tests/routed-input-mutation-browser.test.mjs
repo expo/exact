@@ -579,19 +579,23 @@ test('a detached root cannot run a queued failure handler', async () => {
   });
 }, 30000);
 
+async function signIn(page, show) {
+  let login = 0;
+  await page.route('https://app.test/auth/session', route => route.fulfill({
+    json:{state:'signed-in', subject:'reader' + ++login, error:''},
+    headers:{'Cache-Control':'no-store', 'Exact-Login':'a'.repeat(22) + login},
+  }));
+  await page.goto('https://app.test/');
+  await show('reader1');
+}
+
 test('a new login discards queued failures from the previous login', async () => {
   const manifest = JSON.parse(readFileSync(new URL('./auth-cookie/app.json', import.meta.url)));
   const source = 'type Account = { state: string, subject: string, error: string }\n' +
     invalidSave().replace('  state handled', '  resource account = exactAccount() as shape Account\n  state handled') +
     '      text account.subject\n';
   await exerciseSource(source, [['--dev']], async (page, {show}) => {
-    let login = 0;
-    await page.route('https://app.test/auth/session', route => route.fulfill({
-      json:{state:'signed-in', subject:'reader' + ++login, error:''},
-      headers:{'Cache-Control':'no-store', 'Exact-Login':'a'.repeat(22) + login},
-    }));
-    await page.goto('https://app.test/');
-    await show('reader1');
+    await signIn(page, show);
     expect(await page.evaluate(() => {
       document.querySelector('button').click();
       const queued = document.querySelector('[data-testid=status]').textContent;
@@ -850,3 +854,162 @@ component Amount(value: number, edit: action(number)):
     await show('Amount 3');
   });
 }, 20000);
+
+test('only the sending editor observes a save after closing and reopening', () =>
+  exercise('conditional-editor', async (page, {click, edit}) => {
+    await page.addInitScript(() => {
+      window.saves = [];
+      window.fetch = (url, {signal, body}) => new Promise(resolve => {
+        saves.push({signal, title:JSON.parse(body).title, answer(status, ok) {
+          resolve(Response.json({ok}, {status}));
+        }});
+      });
+    });
+    const title = edit('Title');
+    const status = page.getByTestId('status');
+    const save = async text => {
+      await title.fill(text);
+      await click('Save');
+      expect(await status.textContent()).toBe('true|false|empty');
+    };
+    const reopen = async () => {
+      await click('Edit');
+      expect(await title.count()).toBe(0);
+      await click('Edit');
+      expect(await title.inputValue()).toBe('');
+      expect(await status.textContent()).toBe('false|false|empty');
+    };
+    for (const success of [true, false]) {
+      await page.goto('https://app.test/');
+      await save('A');
+      await reopen();
+      await save('B');
+      expect(await page.evaluate(() => saves.map(s => [s.title, s.signal.aborted])))
+        .toEqual([['A', false], ['B', false]]);
+      await page.evaluate(success => saves[0].answer(success ? 200 : 500, true), success);
+      expect(await title.inputValue()).toBe('B');
+      expect(await status.textContent()).toBe('true|false|empty');
+      await page.evaluate(success => saves[1].answer(success ? 500 : 200, true), success);
+      if (success) {
+        expect(await title.inputValue()).toBe('retry');
+        expect(await status.textContent()).toBe('false|true|empty');
+        await reopen();
+      } else {
+        expect(await title.count()).toBe(0);
+        await click('Edit');
+      }
+      await save('C');
+      await page.evaluate(() => saves[2].answer(200, false));
+      expect(await status.textContent()).toBe('false|false|false');
+      await reopen();
+      await save('D');
+      await click('Clear');
+      expect(await page.evaluate(() => saves[3].signal.aborted)).toBe(true);
+      expect(await status.textContent()).toBe('false|false|empty');
+    }
+  }), 30000);
+
+const editor = readFileSync(new URL('./routes/conditional-editor.contract', import.meta.url), 'utf8');
+
+test('a login change cannot report an earlier editor’s cancellation in the new editor', async () => {
+  const manifest = JSON.parse(readFileSync(new URL('./auth-cookie/app.json', import.meta.url)));
+  const source = 'type Account = { state: string, subject: string, error: string }\n' +
+    editor.replace('  state editing', '  resource account = exactAccount() as shape Account\n  state editing')
+      .replace('      if editing:', '      text account.subject\n      if editing:');
+  await exerciseSource(source, [['--dev']], async (page, {click, show}) => {
+    await page.route('https://example.invalid/**', () => {});
+    await signIn(page, show);
+    await click('Save');
+    await click('Edit');
+    await click('Edit');
+    await page.evaluate(() => {
+      dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
+      dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
+    });
+    await show('reader2');
+    expect(await page.getByTestId('status').textContent()).toBe('false|false|empty');
+  }, manifest);
+}, 30000);
+
+test('retiring an editor drops deferred handlers and keeps outstanding saves bounded', async () => {
+  await exerciseSource(editor, [['--dev']], async page => {
+    await page.route('https://example.invalid/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      exact.deferLanding = true;
+      const press = name => [...document.querySelectorAll('button')].find(b => b.textContent === name).click();
+      const reopen = () => { press('Edit'); press('Edit'); };
+      const reply = (i, status) => exact.deliver(exact.capabilities[i], {status, body:'{"ok":true}'});
+      for (const [i, status] of [200, 500].entries()) {
+        press('Save');
+        reply(i, status);
+        reopen();
+        exact.land();
+      }
+      const title = document.querySelector('input').value;
+      for (let i = 0; i < 64; i++) {
+        press('Save');
+        reopen();
+      }
+      press('Save');
+      const limit = exact.verdict;
+      const first = reply(2, 200);
+      press('Save');
+      const accepted = exact.verdict;
+      press('Clear');
+      return [title, limit, first, accepted, exact.work.length, exact.cancelled, reply(2, 200)];
+    })).toEqual(['', 'CommitRefused', 'Accepted', 'Accepted', 67, [67], 'Consumed']);
+  });
+}, 30000);
+
+test('a queued save keeps its position and refreshes the reopened editor', async () => {
+  const source = `source read() -> string:
+  url "https://save.example/list"
+source write(title: string) -> string:
+  url "https://save.example/{title}"
+  method "POST"
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Editor()
+component Editor:
+  resource latest = read() as shape string
+  mutation saved as shape string queue refreshes latest
+  action save:
+    send saved = write("first")
+    send saved = write("second")
+  view:
+    column:
+      button "Save" press=save
+      text \`\${latest}|\${pending(saved)}|\${match saved { case some(v) => v, case none => "" }}\` testId="status"
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://save.example/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const [toggle, save] = document.querySelectorAll('button');
+      const status = () => document.querySelector('[data-testid=status]').textContent;
+      const reply = (i, value) => exact.deliver(exact.capabilities[i], {status:200, body:JSON.stringify(value)});
+      save.click();
+      toggle.click();
+      toggle.click();
+      const clean = status();
+      document.querySelectorAll('button')[1].click();
+      reply(1, 'old');
+      reply(3, 'refreshed');
+      const first = status();
+      reply(4, 'old');
+      const second = status();
+      reply(6, 'current');
+      return [clean, first, second, status(), exact.work.map(w => new URL(w.url).pathname)];
+    })).toEqual(['|false|', 'refreshed|true|', 'refreshed|true|', 'refreshed|true|current',
+      ['/list', '/first', '/list', '/list', '/second', '/list', '/first', '/list', '/second']]);
+  });
+}, 30000);
