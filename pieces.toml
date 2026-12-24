@@ -5451,6 +5451,7 @@ grow = [
   [8, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
   [10, "Draws remote SVG images at the size and shape their box needs."],
   [10, "Shows the requested rows of a visible list before it accepts input."],
+  [69, "Paints the box of shaped labels and reports their character bounds to accessibility."],
 ]
 
 [[piece]]
