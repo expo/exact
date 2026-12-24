@@ -4355,6 +4355,7 @@ grow = [
   [70, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
   [40, "Password fields keep their length limit and read-only state, menus tell a screen reader whether they are open, and a window finishes saving before the session ends."],
   [49, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [4, "A Windows app opens each window from the plan it inspected when it loaded, and text drawn by the system still finds every pixel of a frame that was one colour."],
 ]
 
 [[piece]]
