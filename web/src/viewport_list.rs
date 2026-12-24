@@ -520,10 +520,30 @@ fn ordered(mut source: String) -> Checked<String> {
     Ok(source.replace(place, &format!("if(ordered)continue;{place}")))
 }
 
+pub(crate) fn cold(plan: &Plan, site: &str) -> Checked<String> {
+    let custom = crate::expr::Helper::Custom.needed(plan);
+    // Compare the entire published style once, including the declarations carried in $css.
+    let style = pick(
+        custom,
+        r#"const css=row.attrs.$css;
+      if(css){
+        let style=row.attrs.style??'';
+        for(const name in css)if(css[name]!==null)style+=name+':'+css[name]+';';
+        equal=style===(node.getAttribute('style')??'');
+      }
+      "#,
+    );
+    let other = pick(custom, "!(css&&(name==='$css'||name==='style'))&&");
+    crate::control_emission::parts(
+        COLD,
+        &[("adopt-site", site), ("style", style), ("other", other)],
+    )
+}
+
 // A passive subtree can reuse its descriptor on the first platform turn.
 // Walk the baked elements once, leaving ranges, controls and metadata to
 // the keyed patcher. An unmatched descendant invalidates its ancestors.
-pub(crate) const COLD: &str = r#"
+const COLD: &str = r#"
 function adopt(parent,rows){
   let cursor=parent.firstElementChild;
   function visit(rows){
@@ -546,7 +566,7 @@ function adopt(parent,rows){
           row.scrollFrame!==undefined||row.inert!==undefined||!coldMatch||
           key!==row.key&&!row.key.startsWith(key+'[')){same=false;continue;}
       let equal=true;
-      for(const name in row.attrs)if(Object.hasOwn(row.attrs,name)&&node.getAttribute(name)!==String(row.attrs[name])){equal=false;break;}
+      /*control.style*/for(const name in row.attrs)if(Object.hasOwn(row.attrs,name)&&/*control.other*/node.getAttribute(name)!==String(row.attrs[name])){equal=false;break;}
       if(equal)node._row=row;
       else same=false;
     }

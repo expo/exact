@@ -311,7 +311,8 @@ pub(crate) fn data_resource_patch<'a>(
 ) -> Result<std::borrow::Cow<'a, str>, String> {
     let step = data_attr_step(plan);
     let css = custom_step(plan);
-    if step.is_empty() && css.is_empty() {
+    // A URL shell without custom properties keeps its plain attribute loop.
+    if css.is_empty() && (plan.router.is_some() || step.is_empty()) {
         return Ok(template.into());
     }
     let anchor = "for(const [name,value] of Object.entries(row.attrs))";

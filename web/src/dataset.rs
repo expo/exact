@@ -114,9 +114,9 @@ fn lower(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
     let mut pairs = pairs.into_iter();
     while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
         let name = word(&key)?;
-        custom |= name.starts_with("--");
         dynamic |= value.value.is_none();
         if let Some(field) = attribute(plan, &name, value)? {
+            custom |= name.starts_with("--");
             fields.push(field);
         }
     }

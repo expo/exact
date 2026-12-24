@@ -507,6 +507,16 @@ fn custom_property_refusals_name_the_declaration_and_remedy() {
 fn custom_property_literals_are_checked_in_components_and_enum_matches() {
     let unused =
         "component App:\n  view:\n    box\ncomponent Other:\n  view:\n    box --ink=some(false)\n";
+    for (attr, hint) in [
+        ("--Name=1", "lowercase"),
+        ("--ink=\"red;\"", "one CSS value"),
+    ] {
+        let svg = unused.replace("box --ink=some(false)", &format!("svg {attr}"));
+        let Err(e) = contract::compile(&svg) else {
+            panic!("accepted {svg}")
+        };
+        assert!(e.message.contains(hint), "{e}");
+    }
     let e = contract::compile(unused).unwrap_err();
     assert!(
         e.message.contains("--ink") && e.message.contains("value ? 1 : 0"),

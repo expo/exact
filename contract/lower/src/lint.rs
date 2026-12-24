@@ -671,14 +671,15 @@ pub fn lint_unused_with_views(
                     attrs,
                     children,
                     ..
-                } if tag != "svg" => {
+                } => {
                     out.extend(attrs.iter().filter(|a| {
                         a.name.starts_with("--")
-                            || matches!(a.value, Expr::Str(..) | Expr::Number(..))
+                            || tag != "svg" && matches!(a.value, Expr::Str(..) | Expr::Number(..))
                     }));
-                    literal(children, out);
+                    if tag != "svg" {
+                        literal(children, out);
+                    }
                 }
-                Node::Element { .. } => {}
                 node => {
                     for list in node.child_lists() {
                         literal(list, out);

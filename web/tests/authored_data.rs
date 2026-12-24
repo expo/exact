@@ -411,6 +411,28 @@ fn literal_custom_properties_need_no_manifest_words_or_script() {
 }
 
 #[test]
+fn absent_custom_property_needs_no_writer_beside_live_data() {
+    let root = tempfile::tempdir().unwrap();
+    let request = prepare(
+        root.path(),
+        &data_manifest(&["tone"], false),
+        r#"component App:
+  state count = 1
+  action change:
+    count = 2
+  view:
+    box --unused=none data-tone=count:
+      button "Change" press=change
+"#,
+        false,
+    );
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{result:?}");
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("$dataValue") && !html.contains("$customWrite"));
+}
+
+#[test]
 fn literal_data_selects_no_live_writer() {
     let root = tempfile::tempdir().unwrap();
     let (mut manifest, _) = source(8, 0, false);
@@ -560,27 +582,76 @@ component App:
     wide = !wide
   view:
     main:
-      column testId="pane" width=(wide ? 200 : 100) --ink=(wide ? none : some("green"))
+      column testId="pane" height=40 width=(wide ? 200 : 100) --ink=(wide ? none : some("green"))
       button "Toggle" press=toggle
       remote-surface testId="slot":
         text "Slot"
 "#;
+    let shell = r#"routes nav:
+  home "/" render=build
+  item "/items/:id" render=request
+component App:
+  view:
+    main:
+      if top(nav).name == "item":
+        box testId="pane" --item=top(nav).params.id
+"#;
     let rows = r#"component App:
   view:
-    list virtualized=true estimated-item-height=40 listStyle="none" height=120 display="block" overflow-y="auto" testId="list":
-      for i in range(120) key=i:
-        row height=40 --idx=i:
-          if i < 60:
-            text `item ${i}` --a=1 --b=i
-          else:
-            text `item ${i}` --b=i
+    main:
+      list virtualized=true estimated-item-height=40 listStyle="none" height=120 display="block" overflow-y="auto" testId="list":
+        for i in range(120) key=i:
+          row height=40 --idx=i:
+            if i < 60:
+              text `item ${i}` height=(i >= 0 ? 40 : 20) --a=1
+            else:
+              text `item ${i}` height=(i >= 0 ? 40 : 20) --b=i
 "#;
-    for (name, source) in [
-        ("split", split.as_str()),
-        ("surface", surface),
-        ("recycle", rows),
+    let recycled = format!("{rows}      remote-surface testId=\"slot\":\n        text \"Slot\"\n");
+    let viewport = r#"type Viewport = {
+  width: number,
+  height: number,
+}
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  state count = 1
+  action add:
+    count = count + 1
+  view:
+    column:
+      text `width ${viewport.width}`
+      button "Add" press=add
+      for i in range(10) key=i:
+        box --n=i height=42:
+          text `row ${i} count ${count}`
+"#;
+    let values = r#"component App:
+  state samples = ["hello!", "red!x", "red!important", "red;position:fixed", "a<b", "a}", "f(]", "a[", "/*", "'x", "green", "'ok!;'", "fn(!)", "a\\!"]
+  state show = true
+  action toggle:
+    show = !show
+  view:
+    main:
+      for sample in samples key=sample:
+        text sample --ink=(show ? sample : "blue")
+      button "Toggle" press=toggle
+"#;
+    for (name, source, development) in [
+        ("split", split.as_str(), false),
+        ("shell", shell, false),
+        ("surface", surface, false),
+        ("surface-dev", surface, true),
+        ("recycle", rows, false),
+        ("surface-recycle", &recycled, false),
+        ("values", values, false),
+        ("viewport", viewport, false),
     ] {
-        let request = prepare(&root.join(name), &data_manifest(&[], false), source, false);
+        let request = prepare(
+            &root.join(name),
+            &data_manifest(&[], false),
+            source,
+            development,
+        );
         let result = build(&request);
         assert_eq!(result.exit_code, 0, "{result:?}");
     }

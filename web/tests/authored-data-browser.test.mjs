@@ -629,25 +629,72 @@ for (const development of modes) test(`custom properties reach a linked styleshe
   }
 });
 
-async function propertyPage(name, selector) {
+async function propertyPage(name, selector, {path = '/', cold = false, init} = {}) {
   const site = join(root, name, 'site');
-  const headers = name === 'surface' ? {
+  const headers = name.startsWith('surface') ? {
     'Content-Security-Policy': (await Bun.file(join(site, 'sdui-csp.json')).json()).policies['index.html'],
   } : {};
+  const shell = name === 'shell' && (await Bun.file(join(site, 'routes.json')).json())
+    .find(row => row.pattern === '/items/:id').document;
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch(request) {
       const {pathname} = new URL(request.url);
-      const file = pathname === '/' ? 'index.html' : pathname === '/order' ? 'order/index.html' : pathname;
-      return new Response(Bun.file(join(site, file)), {headers: pathname === '/' ? headers : {}});
+      const file = pathname === path ? shell || 'index.html' : pathname === '/order' ? 'order/index.html' : pathname;
+      return new Response(Bun.file(join(site, file)), {headers: pathname === path ? headers : {}});
     },
   });
   routeServers.push(server);
   const page = await tab();
-  await page.send('Page.navigate', {url: server.url.href});
+  if (init) {
+    await page.send('Page.enable');
+    await page.send('Page.addScriptToEvaluateOnNewDocument', {source: init});
+  }
+  if (cold) await page.send('Emulation.setScriptExecutionDisabled', {value: true});
+  await page.send('Page.navigate', {url: new URL(path, server.url).href});
   await fixtureReady(page, name, `document.readyState==='complete' && !!document.querySelector('${selector}')`);
   return page;
 }
+
+test('the URL shell publishes its actual path parameter', async () => {
+  const page = await propertyPage('shell', '[data-testid=pane]', {path: '/items/rose'});
+  expect(await page.evaluate("getComputedStyle(document.querySelector('[data-testid=pane]')).getPropertyValue('--item')")).toBe('rose');
+});
+
+test('one custom property rule applies in HTML and on every live write', async () => {
+  const expected = [...Array(10).fill(''), 'green', "'ok!;'", 'fn(!)', 'a\\!'];
+  for (const cold of [true, false]) {
+    const {evaluate} = await propertyPage('values', 'button', {cold});
+    const read = () => evaluate(`[...document.querySelectorAll('main>div')].map(n=>
+      n.style.position || n.style.getPropertyValue('--ink'))`);
+    expect(await read()).toEqual(expected);
+    if (cold) {
+      // Inspect the source attribute too. CSSOM alone can hide a refused declaration.
+      expect(await evaluate("[...document.querySelectorAll('main>div')].map(n=>n.getAttribute('style'))"))
+        .toEqual(expected.map(value => value ? `--ink:${value};` : null));
+      continue;
+    }
+    const toggle = () => evaluate("document.querySelector('button').click()");
+    await toggle();
+    expect(await read()).toEqual(expected.map(() => 'blue'));
+    await toggle();
+    expect(await read()).toEqual(expected);
+  }
+});
+
+test('a viewport list adopts unchanged properties without a first write', async () => {
+  const {evaluate} = await propertyPage('viewport', 'button', {init: `
+    window.writes = 0;
+    const set = CSSStyleDeclaration.prototype.setProperty;
+    CSSStyleDeclaration.prototype.setProperty = function(name, ...args) {
+      if (name === '--n') writes++;
+      return set.call(this, name, ...args);
+    };
+  `});
+  expect(await evaluate("[...document.querySelectorAll('div')].map(n => n.style.getPropertyValue('--n')).filter(Boolean)"))
+    .toEqual(Array.from({length: 10}, (_, i) => String(i)));
+  expect(await evaluate('writes')).toBe(0);
+});
 
 test('a sibling route can introduce a live custom property', async () => {
   const page = await propertyPage('split', 'a');
@@ -661,18 +708,27 @@ test('a sibling route can introduce a live custom property', async () => {
   })()`)).toEqual([true, '1', '2']);
 });
 
-test('custom properties share the document style policy and clear their published value', async () => {
-  const page = await propertyPage('surface', 'button');
-  expect(await page.evaluate(`(() => {
-    const pane=document.querySelector('[data-testid=pane]'), read=()=>[pane.offsetWidth,getComputedStyle(pane).getPropertyValue('--ink')];
-    const initial=read();
-    document.querySelector('button').click();
-    return [initial,read()];
-  })()`)).toEqual([[100, 'green'], [200, '']]);
+for (const name of ['surface', 'surface-dev']) test(`${name} preserves static and live styles with custom properties`, async () => {
+  const {evaluate} = await propertyPage(name, 'button');
+  const read = () => evaluate(`(() => {
+    const pane = document.querySelector('[data-testid=pane]');
+    return [pane.offsetWidth, pane.offsetHeight, getComputedStyle(pane).getPropertyValue('--ink')];
+  })()`);
+  expect(await read()).toEqual([100, 40, 'green']);
+  const editing = name === 'surface-dev';
+  if (editing) {
+    await evaluate(`{
+      const pane = document.querySelector('[data-testid=pane]');
+      document.body.sessionHost.setTokens({[pane.dataset.site]:'height:60px;'}, document.body.exactInspector?.sites ?? []);
+    }`);
+    expect(await read()).toEqual([100, 60, 'green']);
+  }
+  await evaluate("document.querySelector('button').click()");
+  expect(await read()).toEqual([200, editing ? 60 : 40, '']);
 });
 
-test('recycled list items drop properties owned by the previous row', async () => {
-  const page = await propertyPage('recycle', '[data-testid=list]');
+for (const name of ['recycle', 'surface-recycle']) test(`${name} drops custom properties owned by the previous row`, async () => {
+  const page = await propertyPage(name, '[data-testid=list]');
   await page.evaluate(`{
     const list=document.querySelector('[data-testid=list]');
     window.firstRows=new Set([...list.querySelectorAll('*')].filter(n=>n.style.getPropertyValue('--a')));

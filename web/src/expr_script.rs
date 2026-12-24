@@ -24,19 +24,21 @@ pub(crate) fn script(
             .definitions(plan.facts.development, has_equality)?,
     );
     if super::Helper::Custom.needed(plan) {
-        let (adopt, writer) = if census.sdui_document {
+        let adopt = if census.sdui_document {
             use crate::sdui::publish::STYLE_BODY;
             definitions.push_str(&format!("function $sduiStyle(node,value){{{STYLE_BODY}}}"));
             // Retire the published class so removing a live property cannot reveal its initial value.
             definitions.push_str("function $unhoist(node){const c=node.classList[0];if(c?.startsWith('x3s-'))node.classList.remove(c);}");
-            ("$unhoist(node)", "$sduiStyle(node,base);")
-        } else if census.development {
-            (
-                "node._row?.attrs",
-                "hostBindStyle(node,attrs['data-site'],base);",
-            )
+            "$unhoist(node)"
         } else {
-            ("node._row?.attrs", "node.setAttribute('style',base);")
+            "node._row?.attrs"
+        };
+        let writer = if census.development {
+            "hostBindStyle(node,attrs['data-site'],base);"
+        } else if census.sdui_document {
+            "$sduiStyle(node,base);"
+        } else {
+            "node.setAttribute('style',base);"
         };
         definitions.push_str(&crate::control_emission::parts(
             include_str!("custom-write.js"),

@@ -616,7 +616,7 @@ pub(crate) fn script(
     } else if fast_adopt {
         // A matching passive row can skip the first patch entirely.
         adopt_site.push_if(exits, RECORD_EXIT);
-        crate::control_emission::parts(crate::viewport_list::COLD, &[("adopt-site", &adopt_site)])?
+        crate::viewport_list::cold(plan, &adopt_site)?
     } else {
         // Document metadata has no cold child in the keyed pane.
         let head = pick(crate::head::enabled(plan), "if(parent.children.length!==rows.length)rows=rows.filter(row=>!row.attrs?.['data-head']);");
@@ -1169,7 +1169,11 @@ pub(crate) fn script(
         if census.list_windows.recycle && crate::expr::Helper::Custom.needed(plan) {
             windows.after(
                 "function windowReuse(node,row){",
-                "node._customAttrs=node._row=null;",
+                if census.sdui_document {
+                    "node._x3st=node._customAttrs=node._row=null;"
+                } else {
+                    "node._customAttrs=node._row=null;"
+                },
             )?;
             windows.after(
                 "const value=attrs[name];",

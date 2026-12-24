@@ -1378,8 +1378,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         template.before("node.remove();", "if(node!==modeSheet)")?;
     }
     let template = request_mount(&template, plan)?;
-    let runtime = crate::bindings::data_resource_patch(plan, &template)?;
-    let template = crate::head::simple_patch(plan, &runtime, census)?;
+    let template = crate::head::simple_patch(plan, &template, census)?;
     let mut runtime =
         crate::mutation::guard_gates(plan, each_runtime(plan, &template, false)?, false)?;
     if extended {
