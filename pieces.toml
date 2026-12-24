@@ -537,6 +537,7 @@ grow = [
   [260, "Web stylesheets can read a component’s current value before activation and after each change."],
   [24, "Keep the divider in the active split tab. Use the stack entry's visit ID to select the top pane and track its modal, even when two entries have the same URL."],
   [14, "A persisted state may hold a record, which a page reads back only under the fields it was kept with."],
+  [31, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
 ]
 
 [[piece]]
@@ -4220,6 +4221,7 @@ grow = [
   [36, "A local Android build shows the icon of `app.json`."],
   [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
+  [3, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
 ]
 
 [[piece]]
@@ -5563,6 +5565,7 @@ grow = [
   [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
   [44, "Keep a row hovered as the pointer crosses nested AppKit controls and deliver each enter and leave in order, even when a sheet covers the row."],
   [172, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
+  [1, "Apps can report failures with native provider filenames and line numbers, use the Android window clock independently of timers and publish web receipts without native SDK files."],
 ]
 
 [[piece]]
