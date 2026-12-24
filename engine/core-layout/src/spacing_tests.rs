@@ -46,7 +46,7 @@ fn a_covered_box_leaves_no_distance() {
     driver
         .mount(fixed, Some(column), LayoutKind::Container, &tall, "", None)
         .unwrap();
-    driver.place_before(column, fixed, Some(button)).unwrap();
+    driver.place_before(fixed, column, Some(button)).unwrap();
     flush(&mut driver, &mut tops);
     while !driver.commit() {}
     assert_eq!(tops[&button], below);
