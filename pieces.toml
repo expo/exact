@@ -538,6 +538,7 @@ grow = [
   [2, "A web player can show its own element full screen and reset its controls when that ends."],
   [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
+  [39, "Hostless tests catch a lost key when focus moves before a reply arrives."],
 ]
 
 [[piece]]
@@ -1576,6 +1577,7 @@ grow = [
   [212, "Design checks can compare text lines with nearby elements in one presented browser frame without drawing the text again."],
   [137, "Hostless tests can keep a mutation pending while the app handles a second press and then deliver the original reply."],
   [7, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
+  [158, "Hostless tests catch a lost key when focus moves before a reply arrives."],
 ]
 
 [[piece]]
@@ -2358,6 +2360,7 @@ grow = [
   [21, "The scene, plan and wire carry an optional limit, so a plan without one links and sends nothing."],
   [227, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [6, "Move the terminal links out of core-link's crate root. The crate root passed 1,500 lines when two landings met."],
+  [39, "Hostless tests catch a lost key when focus moves before a reply arrives."],
 ]
 
 [[piece]]
