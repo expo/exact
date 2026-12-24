@@ -867,6 +867,21 @@ test('a language picker changes direction with the selected table and reset', as
   }
 }, 60000);
 
+test('the inspector reports the default writing mode without an authored declaration', async () => {
+  const server = publish(fixture, 'default-mode', ['--dev']);
+  const page = await browser.newPage();
+  try {
+    await page.goto(server.url.href);
+    expect(await page.evaluate(() => {
+      const host = document.body.sessionHost;
+      return [host.style('run', 'writing_mode'), host.styleTrace('run', 'writing_mode')[0].value];
+    })).toEqual(['horizontal-tb', 'horizontal-tb']);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+});
+
 test('vertical Japanese text keeps reading order across columns', async () => {
   const app = join(work, 'preview');
   mkdirSync(app);
