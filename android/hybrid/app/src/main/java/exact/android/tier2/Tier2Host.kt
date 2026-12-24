@@ -115,7 +115,12 @@ internal class Tier2Host {
         val doc = nodeDocs[node.id] ?: ExglWire.decodeWire(wire)?.also {
             nodeDocs[node.id] = it
         } ?: return false
-        return renderer.draw(canvas, scene, node, doc, glyphFaces, density, isDarkMode)
+        val cut = node.cutsLine && doc.lines.any { it.originX < 0f || it.originX + it.used > node.width }
+        val save = if (cut) canvas.save() else -1
+        if (cut) canvas.clipRect(0f, 0f, node.shownWidth * density, node.shownHeight * density)
+        val drawn = renderer.draw(canvas, scene, node, doc, glyphFaces, density, isDarkMode)
+        if (cut) canvas.restoreToCount(save)
+        return drawn
     }
 
     fun seedConfig(fontScale: Float, localeTags: String) {

@@ -334,6 +334,7 @@ class CanvasProbe : Instrumentation() {
                 }
             }
             checkGlassPixels(activity)
+            checkInk(activity)
         } finally {
             onMain { activity.finish() }
         }

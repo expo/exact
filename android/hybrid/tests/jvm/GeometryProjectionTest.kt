@@ -246,7 +246,7 @@ internal fun testLabelInsets() {
         canvas.drawLabel(label, 2f, label.shownWidth * 2f, label.shownHeight * 2f, drawGlyphs = {
             if (glyphs) canvas.drawRect(38f, 6f, 104f, 8f, paint)
             glyphs
-        }) { width ->
+        }, overflows = { error("only nowrap text is cut") }) { width ->
             check(!glyphs)
             requireHybridEquals(216f, width, "wrap at the committed content width")
             canvas.drawRect(0f, 0f, 66f, 2f, paint)
@@ -266,6 +266,31 @@ internal fun testLabelInsets() {
     change(24f, true)
     change(null, true)
     check(label.fieldHints == null)
+}
+
+/** The ink of a letter can reach past its advance. Only a nowrap line that does not fit is cut. */
+internal fun testNowrapInk() {
+    val label = SceneNode(1).apply {
+        kind = KIND_TEXT
+        textFlags = 64
+        width = 20f
+        height = 10f
+    }
+    val paint = Paint().apply { color = -1 }
+    fun lastInk(wide: Boolean): Int {
+        val pixels = Bitmap.createBitmap(60, 20, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(pixels)
+        canvas.drawLabel(label, 2f, label.shownWidth * 2f, 20f, drawGlyphs = { false }, overflows = { it == 40f && wide }) {
+            canvas.drawRect(0f, 0f, 46f, 20f, paint)
+        }
+        return (0 until pixels.width).last { pixels.getPixel(it, 6) != 0 }
+    }
+    requireHybridEquals(45, lastInk(wide = false), "ink past the advance of a line that fits")
+    requireHybridEquals(39, lastInk(wide = true), "a line wider than its box")
+    label.textFlags = 64 or 128
+    requireHybridEquals(45, lastInk(wide = true), "an ellipsis already fits the line")
+    label.layoutSample = doubleArrayOf(0.0, 0.0, 15.0, 10.0)
+    requireHybridEquals(29, lastInk(wide = false), "a box that animates cuts its text")
 }
 
 internal fun testNativeViewAndVideoGeometryProjectionParity() {

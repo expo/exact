@@ -2,7 +2,6 @@ package exact.android
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.RenderNode
 import exact.android.images.ImageStore
 import android.os.SystemClock
 import android.view.InputDevice
@@ -840,7 +839,7 @@ class ExactCanvasView(
         if (shouldCache) {
             val rw = ceil(wPx).toInt().coerceAtLeast(1)
             val rh = ceil(hPx).toInt().coerceAtLeast(1)
-            val rn = node.renderNode ?: RenderNode("node-${node.id}").also { node.renderNode = it }
+            val rn = node.renderNode ?: node.newRecording()
             if (node.renderDirty || rn.width != rw || rn.height != rh || !rn.hasDisplayList()) {
                 rn.setPosition(0, 0, rw, rh)
                 val rec = rn.beginRecording(rw, rh)
@@ -1009,7 +1008,7 @@ class ExactCanvasView(
         if (node.kind == KIND_TEXT && wPx > 0f) {
             canvas.drawLabel(node, density, wPx, hPx, drawGlyphs = {
                 scene.tier2.draw(canvas, scene, node, density, isDarkMode)
-            }) { textWidth ->
+            }, overflows = { primitives.overflows(scene, node, it, ink()) }) { textWidth ->
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())
                     node.text.isNotEmpty() -> primitives.drawTextFast(canvas, node, textWidth, ink())
