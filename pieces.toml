@@ -1577,6 +1577,7 @@ grow = [
   [8, "A UIKit link menu rejects commands from a replaced page even when the new page reuses the same link and destination."],
   [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [7, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
 ]
 
 [[piece]]
