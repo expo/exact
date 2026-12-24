@@ -33,7 +33,7 @@ pub enum StopMode {
 pub struct LowerOptions {
     /// True only for an explicit Android publication or check.
     pub android_target: bool,
-    /// Choose native UIKit controls for automatic settings.
+    /// True only for an explicit iOS publication or check.
     pub ios_target: bool,
     /// Admit web-only handlers during a web build or language check.
     pub web_target: bool,
@@ -137,7 +137,6 @@ impl LowerReads {
 #[derive(Default)]
 pub(crate) struct LowerCx {
     pub android_target: bool,
-    /// Choose native UIKit controls for automatic settings.
     pub ios_target: bool,
     pub web_target: bool,
     pub native_scene: bool,
