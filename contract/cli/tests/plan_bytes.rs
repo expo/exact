@@ -107,6 +107,7 @@ fn a_recorded_plan_leaves_out_only_the_current_digests() {
         old[digest] ^= 1;
         assert!(refused(old), "an old digest at byte {digest}");
     }
+    assert!(refused(bytes[1..].to_vec()), "no plan");
     assert!(refused([bytes.clone(), bytes].concat()), "two plans");
 }
 

@@ -1125,7 +1125,7 @@ fn snapshot_constant_data_preserves_delivery() {
         let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
         assert!(html.contains("data-fixed=\"baked\""));
         observed.push(
-            published::files(&request.app, &request.out)
+            published::files(&request.app, &request.out, &result)
                 .into_iter()
                 .map(|(name, bytes)| format!("{name} {:x}", Sha256::digest(bytes)))
                 .collect::<Vec<_>>(),

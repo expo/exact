@@ -5,10 +5,11 @@ use std::{collections::BTreeMap, fs, path::Path};
 #[path = "../../../plan/tests/support/digests.rs"]
 mod digests;
 
-/// Every file under `site`, by its path from there. The `inputs_sha256` of a development site's
-/// provenance record covers `app`'s plan with its header, so it moves with every change of the
-/// plan format. The record here has the digest of the plan without the header's digests there.
-pub fn files(app: &Path, site: &Path) -> BTreeMap<String, Vec<u8>> {
+/// Every file under `site`, which `built` made from `app`, by its path from there. The
+/// `inputs_sha256` of a development site's provenance record covers the plan with its header, so
+/// it moves with every change of the plan format. The record here has the digest of `app`'s plan
+/// without the header's digests in the place of the digest that this build reported.
+pub fn files(app: &Path, site: &Path, built: &exact_op::Envelope) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut dirs = vec![site.to_owned()];
     while let Some(dir) = dirs.pop() {
@@ -25,11 +26,12 @@ pub fn files(app: &Path, site: &Path) -> BTreeMap<String, Vec<u8>> {
     if let Some(record) = files.get_mut("provenance.json") {
         let plan = contract::compile_path(&app.join("app.contract")).unwrap();
         let plan = contract::plan_digest(&digests::without_digests(plan.encode()));
+        let inputs = built.receipt.input["inputs_sha256"].as_str().unwrap();
+        assert_eq!(inputs.len(), plan.len());
+        let field = |digest: &str| format!(r#""inputs_sha256":"{digest}""#);
         let text = std::str::from_utf8(record).unwrap();
-        let (before, after) = text.split_once(r#""inputs_sha256":""#).unwrap();
-        let (inputs, after) = after.split_at(plan.len());
-        assert!(inputs.bytes().all(|digit| digit.is_ascii_hexdigit()) && after.starts_with('"'));
-        *record = format!(r#"{before}"inputs_sha256":"{plan}{after}"#).into_bytes();
+        assert_eq!(text.matches(&field(inputs)).count(), 1, "{text}");
+        *record = text.replace(&field(inputs), &field(&plan)).into_bytes();
     }
     files
 }

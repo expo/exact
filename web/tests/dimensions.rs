@@ -868,16 +868,14 @@ fn plain_length_publications(source: &str) -> BTreeMap<String, String> {
         let site = dir.path().join("site");
         let result = build(&app, &site, development);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        files_by_mode.extend(
-            published::files(&app, &site)
-                .into_iter()
-                .map(|(name, bytes)| {
-                    (
-                        format!("{mode}/{name}"),
-                        format!("{:x}", Sha256::digest(bytes)),
-                    )
-                }),
-        );
+        files_by_mode.extend(published::files(&app, &site, &result).into_iter().map(
+            |(name, bytes)| {
+                (
+                    format!("{mode}/{name}"),
+                    format!("{:x}", Sha256::digest(bytes)),
+                )
+            },
+        ));
     }
     files_by_mode
 }

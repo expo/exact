@@ -927,7 +927,7 @@ fn site_digest(source: &str, manifest: &str, development: bool) -> String {
     });
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let mut hash = Sha256::new();
-    for (name, bytes) in published::files(&app, &site) {
+    for (name, bytes) in published::files(&app, &site, &result) {
         hash.update(format!("{name}\0").as_bytes());
         hash.update(bytes);
     }

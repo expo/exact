@@ -14,6 +14,8 @@ pub fn without_digests(mut bytes: Vec<u8>) -> Vec<u8> {
     let digests = [FORMAT_DIGEST, SCHEMA_DIGEST]
         .map(u64::to_le_bytes)
         .concat();
+    // An envelope holds its plan at an offset that varies. No program under test has these 24
+    // bytes in its data.
     let header = [&prefix[..], &digests].concat();
     let mut plans = (0..bytes.len()).filter(|&at| bytes[at..].starts_with(&header));
     let at = plans
