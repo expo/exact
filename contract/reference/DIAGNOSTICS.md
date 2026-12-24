@@ -77,23 +77,19 @@ component A:
 ### `syntax-child-request-place`
 
 ```contract
-type S = {
-  id: string,
-}
-component A:
-  state ks = ["a"]
+component App:
   view:
     column:
-      for k in ks key=k:
+      for id in [1, 2] key=id:
         Row()
 component Row:
-  resource s = s() as shape S
+  mutation saved as shape string
   view:
-    text s.id
+    text "Ready"
 ```
 
 ```text
-9:9 [syntax-child-request-place] `Row` owns a request (a `resource` or `mutation`), and this use sits in a `for` row, an optional `match` arm or a tab panel, whose instances no root row can own yet: use `Row` outside them or under an `if` or a view `match` arm, or declare the request in the root and pass its value and the actions that send it as props
+5:9 [syntax-child-request-place] `Row` owns mutation `saved`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.
 ```
 
 ### `syntax-persist-derive`
@@ -227,7 +223,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-empty-block`
@@ -2829,7 +2825,7 @@ component A:
 ```
 
 ```text
-5:3 [bake-page-field] exactPage() has no field `focused`. Choose from platform, visibilityState, frozen, onLine, canShare, canShareFiles, canSharePictures, canOpenFiles, hasFocus, navigationType, persisted, restores, iframePartition, name.
+5:3 [bake-page-field] exactPage() has no field `focused`. Choose from platform, visibilityState, frozen, onLine, canShare, canShareFiles, canSharePictures, canOpenFiles, pictureInPictureEnabled, hasFocus, navigationType, persisted, restores, iframePartition, name.
 ```
 
 ### `bake-transport-field`

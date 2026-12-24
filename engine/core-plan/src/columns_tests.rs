@@ -125,6 +125,30 @@ fn binding_ordinals_select_the_named_rules_without_allocating() {
 }
 
 #[test]
+#[cfg(exact_invokers)]
+fn interestfor_tables_and_invoker_selection_follow_the_product() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      button "Help" interestfor="tip"
+      text "More" id="tip" popover="hint"
+"#,
+    )
+    .unwrap();
+    let id = exact_schema::PropId::Interestfor as u16;
+    let selected = cfg!(any(not(exact_core_product), exact_interest));
+    assert_eq!(
+        (
+            catalog::name(catalog::PROPS, id).is_some(),
+            support::carried(id).is_some(),
+            crate::native_tables::uses_invokers(&plan)
+        ),
+        (selected, selected, selected)
+    );
+}
+
+#[test]
 fn decoration_json_rejects_a_non_finite_offset_before_encoding() {
     use exact_plan::Value;
     let encode = |start, end| {
