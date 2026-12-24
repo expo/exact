@@ -193,11 +193,10 @@ pub(crate) fn reachable_length(plan: &Plan) -> bool {
     })
 }
 
-/// Whether the page needs derived values, and whether it links the binding graph. The graph
-/// carries a control only the row patcher writes (a discrete control or a turned multi-line
-/// field); a text field alone is written by the control writer without it.
+/// Whether the page caches derived values and whether it needs the binding graph.
+/// Loops, local state that can unmount and controls written by the row patcher need the graph.
 pub(crate) fn selection(plan: &Plan) -> (bool, bool) {
-    selection_by(plan, graph_controls)
+    selection_by(plan, row_controls_or_local_state)
 }
 
 /// Record on the app whether it caches derives and whether it needs a binding graph.
@@ -217,13 +216,16 @@ pub(crate) fn share_graph(app: &Plan, view: &Plan) {
     let _ = view.facts.binding_instances.set(instances(app));
 }
 
-/// The controls that select the graph: one only the row patcher writes, or any control that
-/// writes on a page where a component's local state can unmount (a slot an arm owns). The graph
-/// keeps that state in its instance and retires it with the arm (`scoped`).
-pub(crate) fn graph_controls(plan: &Plan) -> bool {
+/// The graph retires state owned by a condition or loop. Shared definitions
+/// already track each instance, so their synthetic arms need no graph.
+pub(crate) fn row_controls_or_local_state(plan: &Plan) -> bool {
+    let bodies = std::cell::LazyCell::new(|| plan.component_bodies());
     crate::projection::nodes::discrete_control(plan)
-        || crate::projection::nodes::controlled(plan)
-            && plan.slots.iter().any(|s| s.owner.is_some())
+        || plan
+            .slots
+            .iter()
+            .filter_map(|slot| slot.owner)
+            .any(|arm| !bodies[arm.0 as usize])
 }
 
 pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, bool) {
@@ -291,6 +293,22 @@ pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Valu
     exact_core_eval::run(&steps, plan, &mut scope).ok()
 }
 
+pub(crate) fn attribute_steps(plan: &Plan, attrs: &mut String, guard: &str, sdui: bool) {
+    attrs.insert_str(0, data_attr_step(plan));
+    attrs.insert_str(0, custom_step(plan));
+    attrs.insert_str(0, guard);
+    if sdui {
+        attrs.push_str(&crate::sdui::publish::style_write(plan));
+    }
+}
+
+pub(crate) fn custom_step(plan: &Plan) -> &'static str {
+    pick(
+        crate::expr::Helper::Custom.needed(plan),
+        "if(name==='$css'){$customWrite(node,row.attrs);continue;}if(name==='style'&&row.attrs.$css)continue;",
+    )
+}
+
 pub(crate) fn data_attr_step(plan: &Plan) -> &'static str {
     pick(
         crate::expr::Helper::Data.needed(plan),
@@ -303,14 +321,16 @@ pub(crate) fn data_resource_patch<'a>(
     template: &'a str,
 ) -> Result<std::borrow::Cow<'a, str>, String> {
     let step = data_attr_step(plan);
-    if step.is_empty() {
+    let css = custom_step(plan);
+    // A URL shell without custom properties keeps its plain attribute loop.
+    if css.is_empty() && (plan.router.is_some() || step.is_empty()) {
         return Ok(template.into());
     }
     let anchor = "for(const [name,value] of Object.entries(row.attrs))";
     crate::active::events::replace_once(
         template,
         &format!("{anchor}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);"),
-        &format!("{anchor}{{{step}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}"),
+        &format!("{anchor}{{{css}{step}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}"),
     )
     .map(Into::into)
 }
