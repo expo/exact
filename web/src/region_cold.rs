@@ -483,6 +483,7 @@ pub(super) fn dynamic(
             format!("Object.defineProperty(regionState.slots,{target},{{get:()=>s{i}}});")
         })
         .collect::<String>();
+    bridge.push_if(crate::texts::loads(&cold_plan), "regionState.texts=$texts;");
     let mut retire = "hidden=true;".to_owned();
     if !timers.is_empty() {
         bridge.push_str(&crate::admission::clock::handoff(timers));

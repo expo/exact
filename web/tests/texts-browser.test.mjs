@@ -235,6 +235,15 @@ for (const [kind, source, flags] of [
           const detail = await page.context().newPage();
           await detail.goto(new URL('detail', server.url).href);
           await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
+          // The next page takes over the state together with the loaded language.
+          await detail.goto(server.url.href);
+          await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
+          await detail.getByText('Expand').click();
+          await detail.getByText('Detail').click();
+          await detail.waitForURL('**/detail');
+          await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
+          await detail.getByText('Home').click();
+          await shows(detail, 'More');
         }
         if (kind === 'routed') {
           await page.getByText('Item').click();
