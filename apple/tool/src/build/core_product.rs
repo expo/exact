@@ -340,6 +340,13 @@ impl Selected {
         }
     }
 
+    pub(super) fn apply_plist(&self, opts: &mut exact_apple_stamp::plist::PlistOptions) {
+        self.packages.apply_plist(opts);
+        if self.config.playback.background {
+            opts.add_background_modes(["audio".into()]);
+        }
+    }
+
     /// The property list, which names an observed link's product to the mark it reports: a
     /// signed bundle keeps that name under any identifier.
     pub(super) fn named(&self, plist: String) -> String {

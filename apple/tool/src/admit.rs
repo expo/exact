@@ -247,8 +247,8 @@ pub(crate) fn fresh_entry(
 pub struct Playback {
     pub audio: bool,
     pub video_policy: bool,
-    /// None leaves background audio disabled. Only playback-mix shares the session.
-    pub background_mix: Option<bool>,
+    pub background: bool,
+    pub exclusive: bool,
 }
 
 pub(crate) fn playback(
@@ -285,7 +285,8 @@ pub(crate) fn playback(
     Ok(Playback {
         audio: audio.is_some(),
         video_policy: policy.is_some(),
-        background_mix: background.then_some(session == Some("playback-mix")),
+        background,
+        exclusive: session == Some("playback"),
     })
 }
 

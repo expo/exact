@@ -46,7 +46,7 @@ final class SceneAudioView: UIView {
     if MediaPlayback.background,
       notification?.name == UIScene.didEnterBackgroundNotification
         || notification?.name == UIApplication.didEnterBackgroundNotification,
-      let player, !player.isMuted, player.volume > 0
+      let player, !paused, !player.isMuted, player.volume > 0
     {
       phase = .background
       return
@@ -62,15 +62,20 @@ final class SceneAudioView: UIView {
   }
 
   private func play() {
-    if MediaPlayback.background {
-      do {
-        try AVAudioSession.sharedInstance().setCategory(
-          .playback, options: MediaPlayback.mix ? [.mixWithOthers] : [])
-      } catch {
-        NSLog("Could not configure audio playback: %@", error.localizedDescription)
-      }
+    guard let player else { return }
+    activateIfAudible(player)
+    player.rate = rate
+  }
+
+  private func activateIfAudible(_ player: AVPlayer) {
+    guard MediaPlayback.background, !player.isMuted, player.volume > 0 else { return }
+    let session = AVAudioSession.sharedInstance()
+    do {
+      try session.setCategory(.playback, options: MediaPlayback.mix ? [.mixWithOthers] : [])
+      try session.setActive(true)
+    } catch {
+      NSLog("Could not configure audio playback: %@", error.localizedDescription)
     }
-    player?.rate = rate
   }
 
   func configure(
@@ -90,19 +95,24 @@ final class SceneAudioView: UIView {
     looping = flags & 2 != 0
     self.rate = rate
     let muted = flags & 4 != 0
+    let wasSilent = player.isMuted || player.volume == 0
     if player.isMuted != muted { player.isMuted = muted }
     if player.volume != volume { player.volume = volume }
     if !paused && ended && wasPaused {
       ended = false
       player.seek(to: .zero)
     }
-    let hidden = phase == .background
-    if paused || phase == .suspended || (hidden && (muted || volume == 0)) {
+    // Defer a new Play to the foreground. Leave a system pause on the continuing item alone.
+    if phase == .background && (changed || paused || (player.rate != 0 && (muted || volume == 0))) {
+      phase = .suspended
+    }
+    if paused || phase == .suspended {
       if player.rate != 0 { player.pause() }
-    } else if !ended && !hidden && (changed || wasPaused) {
+    } else if !ended && phase == .foreground && (changed || wasPaused) {
       play()
-    } else if previousRate != rate && player.rate != 0 {
-      player.rate = rate
+    } else if player.rate != 0 {
+      if wasSilent { activateIfAudible(player) }
+      if previousRate != rate { player.rate = rate }
     }
   }
 

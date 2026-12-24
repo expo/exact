@@ -7,9 +7,8 @@ use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
 impl crate::admit::Playback {
     pub fn swift(self) -> String {
-        let mix = self.background_mix;
         format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n}}\n",
-            mix.is_some(), mix.unwrap_or(true), self.video_policy)
+            self.background, !self.exclusive, self.video_policy)
     }
 }
 
@@ -1208,10 +1207,7 @@ fn link_and_finalize(
         opts.build_version.clone_from(build);
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
-    ctx.own.packages.apply_plist(&mut opts);
-    if ctx.own.config.playback.background_mix.is_some() {
-        opts.add_background_modes(["audio".into()]);
-    }
+    ctx.own.apply_plist(&mut opts);
     // The store archive compiles its own --icon before copying the linked files.
     let archive_icon =
         !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");

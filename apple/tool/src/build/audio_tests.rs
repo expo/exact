@@ -173,18 +173,25 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
     foreground["host"] = serde_json::json!({});
     let mut mix = manifest.clone();
     mix["audio_session"] = "playback-mix".into();
+    let check_playback = |selected: &Selected, background: bool, mix: bool| {
+        use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
+        let swift = selected.config.playback.swift();
+        assert!(swift.contains(&format!("background = {background}")));
+        assert!(swift.contains(&format!("mix = {mix}")));
+        let mut opts = PlistOptions::minimal("org.exact.clip", "Clip");
+        selected.apply_plist(&mut opts);
+        let plist = render_info_plist(&opts);
+        assert_eq!(plist.contains("<key>UIBackgroundModes</key>"), background);
+        assert_eq!(plist.contains("<string>audio</string>"), background);
+    };
     let audio = compile("audio \"clip.mp3\"").unwrap();
-    assert_eq!(
-        check(&audio, &manifest, true)
-            .config
-            .playback
-            .background_mix,
-        Some(false)
-    );
-    assert_eq!(
-        check(&audio, &mix, true).config.playback.background_mix,
-        Some(true)
-    );
+    check_playback(&check(&audio, &manifest, true), true, false);
+    check_playback(&check(&audio, &mix, true), true, true);
+    let both = compile(&format!(
+        "audio \"clip.mp3\"\n      video \"clip.mp4\" {policy}=\"pauses\""
+    ))
+    .unwrap();
+    check_playback(&check(&both, &manifest, true), true, false);
     check(&audio, &ambient, false);
     check(&audio, &foreground, true);
     for value in [
@@ -197,12 +204,9 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
         let continues = value.contains("continuesIfPossible");
         check(&plan, &foreground, !continues);
         check(&plan, &ambient, !continues);
-        check(&plan, &mix, true);
+        check_playback(&check(&plan, &mix, true), continues, true);
         let selected = check(&plan, &manifest, true);
-        assert_eq!(
-            selected.config.playback.background_mix,
-            continues.then_some(false)
-        );
+        check_playback(&selected, continues, false);
         let archive =
             selected.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();

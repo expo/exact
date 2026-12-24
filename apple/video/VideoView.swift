@@ -37,6 +37,8 @@ final class SceneVideoView: UIView {
   private var fit: UInt32 = 0
   private var hasCornerClip = false
   private var audioSessionActivated = false
+  private var continuesInBackground = false
+  private var transportObservers: [NSKeyValueObservation] = []
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -87,7 +89,8 @@ final class SceneVideoView: UIView {
   }
 
   var isAudiblyPlaying: Bool {
-    !isPaused && !isMuted && volume > 0 && player != nil
+    guard let player else { return false }
+    return player.rate != 0 && !player.isMuted && player.volume > 0
   }
 
   /// A new `position` seeks to that second. -1 leaves the playhead alone.
@@ -103,6 +106,7 @@ final class SceneVideoView: UIView {
     let interactive = (flags & (1 << 5)) != 0
     let layoutChanged = wantsControls != interactive || self.fit != fit
     wantsControls = interactive
+    continuesInBackground = MediaPlayback.background && flags & 64 != 0
     self.fit = fit
     accessibilityLabel = label.isEmpty ? nil : label
     isAccessibilityElement = !interactive && !label.isEmpty
@@ -136,7 +140,6 @@ final class SceneVideoView: UIView {
       // A position that still waits for an item has not reached the playhead.
       rebuildPlayer(seekTo: seeks ? requested : resumeAt ?? validTime)
     } else if let player {
-      if layoutChanged { updateVideoLayout() }
       if mutedChanged {
         player.isMuted = muted
       }
@@ -167,16 +170,43 @@ final class SceneVideoView: UIView {
           player.play()
         }
       }
+      updatePlayback(player, layoutChanged: layoutChanged)
     }
-    if MediaPlayback.videoPolicy, let player {
-      let continues = MediaPlayback.background && flags & 64 != 0 && !muted && volume > 0
-      let policy: AVPlayerAudiovisualBackgroundPlaybackPolicy =
-        continues ? .continuesIfPossible : .pauses
-      if player.audiovisualBackgroundPlaybackPolicy != policy {
-        player.audiovisualBackgroundPlaybackPolicy = policy
-        if interactive { updateVideoLayout() }
+  }
+
+  private func updatePolicy(_ player: AVPlayer, in scene: UIScene.ActivationState?) -> Bool {
+    let continues = continuesInBackground && !player.isMuted && player.volume > 0
+    let policy: AVPlayerAudiovisualBackgroundPlaybackPolicy =
+      continues ? .continuesIfPossible : .pauses
+    guard player.audiovisualBackgroundPlaybackPolicy != policy else { return false }
+    player.audiovisualBackgroundPlaybackPolicy = policy
+    // A switch can revoke playback after AVFoundation has handled the transition.
+    if !continues && scene == .background { player.pause() }
+    return true
+  }
+
+  private func updatePlayback(_ player: AVQueuePlayer, layoutChanged: Bool = false) {
+    let changed =
+      MediaPlayback.videoPolicy && updatePolicy(player, in: window?.windowScene?.activationState)
+    if layoutChanged || (changed && wantsControls) { updateVideoLayout() }
+
+    // AVKit can change the player without a scene update.
+    guard MediaPlayback.background || MediaPlayback.videoPolicy else { return }
+    guard wantsControls else {
+      transportObservers = []
+      return
+    }
+    guard transportObservers.isEmpty else { return }
+    func observe<T>(_ key: KeyPath<AVQueuePlayer, T>) -> NSKeyValueObservation {
+      player.observe(key) { [weak self] observed, _ in
+        DispatchQueue.main.async {
+          guard let self, self.player === observed, !self.transportObservers.isEmpty else { return }
+          self.updatePlayback(observed)
+          self.ensurePlaybackAudioSessionIfAudible()
+        }
       }
     }
+    transportObservers = [observe(\.rate), observe(\.isMuted), observe(\.volume)]
   }
 
   func clipCorners(from paintLayer: CALayer?, hasClipRect: Bool = false) {
@@ -224,6 +254,7 @@ final class SceneVideoView: UIView {
   }
 
   func stop(keepingDisplay: Bool = false) {
+    transportObservers = []
     if let obs = foregroundObserver {
       NotificationCenter.default.removeObserver(obs)
       foregroundObserver = nil
@@ -421,7 +452,7 @@ final class SceneVideoView: UIView {
       queuePlayer.insert(item, after: nil)
     }
     player = queuePlayer
-    updateVideoLayout()
+    updatePlayback(queuePlayer, layoutChanged: true)
     currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
       [weak self] player, _ in
       DispatchQueue.main.async {
@@ -439,14 +470,11 @@ final class SceneVideoView: UIView {
   }
 
   func ensurePlaybackAudioSessionIfAudible() {
-    // AVKit can start a paused player without another scene update.
-    guard !audioSessionActivated,
-      isAudiblyPlaying || (MediaPlayback.background && wantsControls && player != nil)
-    else { return }
+    guard !audioSessionActivated, isAudiblyPlaying else { return }
     let session = AVAudioSession.sharedInstance()
     do {
       try session.setCategory(.playback, options: MediaPlayback.mix ? [.mixWithOthers] : [])
-      if isAudiblyPlaying { try session.setActive(true) }
+      try session.setActive(true)
       audioSessionActivated = true
     } catch {
       NSLog("Could not configure video playback: %@", error.localizedDescription)

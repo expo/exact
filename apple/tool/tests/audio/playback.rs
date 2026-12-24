@@ -50,7 +50,8 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     let policy = exact_apple_tool::admit::Playback {
         audio: true,
         video_policy: true,
-        background_mix: Some(false),
+        background: true,
+        exclusive: true,
     }
     .swift();
     let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
@@ -66,8 +67,7 @@ fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     let clip = include_bytes!("../../../../host/macos/tests/mail/clip.mp4");
     let probe =
         include_str!("../BackgroundPlayback.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
-    check_simulator_probe(
-        &format!("{policy}{files}\n{audio}\n{video}\n{controls}\n{probe}"),
-        "background playback passed",
-    );
+    let host = format!("{policy}{files}\n{audio}\n{video}\n{controls}")
+        .replace(".setActive(true)", ".recordActivation()");
+    check_simulator_probe(&format!("{host}\n{probe}"), "background playback passed");
 }
