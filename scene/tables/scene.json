@@ -1,5 +1,5 @@
 {
-  "version": 312,
+  "version": 321,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -2583,6 +2583,15 @@
             0,
             2
           ]
+        ],
+        [
+          "preferred",
+          "u32",
+          [
+            0,
+            1
+          ],
+          "Return activates this alert button when enabled, independently of style"
         ]
       ]
     },
@@ -5771,8 +5780,8 @@
   "advisory_version_bit": 524288,
   "field_decorations_version_bit": 2097152,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 321,
-  "admission_version": 322,
+  "native_version": 326,
+  "admission_version": 327,
   "field_traits": {
     "content": [
       [
@@ -6285,6 +6294,8 @@
   },
   "alert_sources": [
     "https://developer.apple.com/documentation/uikit/uialertcontroller",
+    "https://developer.apple.com/documentation/uikit/uialertcontroller/preferredaction",
+    "https://developer.apple.com/documentation/appkit/nswindow/defaultbuttoncell",
     "https://developer.apple.com/documentation/uikit/uialertaction/style-swift.enum",
     "https://developer.apple.com/documentation/uikit/uisheetpresentationcontroller"
   ],
@@ -6458,8 +6469,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 323,
-  "admission_vector_version": 324,
+  "native_vector_version": 328,
+  "admission_vector_version": 329,
   "vector_kinds": [
     {
       "name": "Svg",
