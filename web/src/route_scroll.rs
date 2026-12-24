@@ -64,8 +64,7 @@ fn visit_frame(
     }
     let tab =
         projection(plan, stack.subject, Opcode::Field, 1).filter(|i| i.op == Opcode::LoadItem)?;
-    let scope = Scope::at_arm(plan, stack.arm?);
-    let tabs_id = scope.frame_region(tab.args[0])?;
+    let &(_, tabs_id) = plan.lexical_arms(stack.arm).get(tab.args[0] as usize)?;
     tabs(plan, tabs_id).then_some(Some((tabs_id, tab.args[0])))
 }
 
