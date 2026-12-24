@@ -38,12 +38,12 @@ final class VideoSurface: NSView {
       stalled?("Supply an HTTPS or loopback video URL, mjpeg or avcc, and a quarter turn.")
       return
     }
-    if source != next {
+    if source != next || self.paused != paused {
       disconnect()
       source = next
+      self.paused = paused
       stalledOnce = false
     }
-    self.paused = paused
     self.rotation = Int(rotation)
     layoutPicture()
     reconcile()

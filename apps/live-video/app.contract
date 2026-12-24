@@ -5,6 +5,7 @@ component App:
   state status = "Connecting"
   action toggle:
     paused = !paused
+    status = "Connecting"
   action ready(size: VideoSize):
     status = "Live"
   action report(reason: string):

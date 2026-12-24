@@ -497,8 +497,10 @@ fn live_video_plays_generated_frames() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let viewer = root().join("apps/live-video");
-    for target in [Target::Ios, Target::Web, Target::Android, Target::Linux] {
-        assert!(local::load(&viewer, "local/live-video", target).is_err());
+    for target in Target::ALL.into_iter().filter(|t| *t != Target::Macos) {
+        let reason = local::load(&viewer, "local/live-video", target).unwrap_err();
+        let path = format!("modules/live-video/{}/", target.as_str());
+        assert!(reason.contains(&path), "{reason}");
     }
     let entry = viewer.join("app.contract");
     let contract::PortCompiled::Ordinary(plan, _) =
