@@ -224,7 +224,9 @@ component App:
 data = "data" NAME ":" type-expr [ where ] ( "from" STRING | "=" const-expr ) NL ;
 ```
 
-`data` holds a value fixed when the app compiles, and nothing can assign it (`type-assign-const`). `from "./file.json"` reads a `.json`, `.md` or `.txt` file. After `=`, write a constant value (a literal, negative number, `!bool`, `none`, `some(…)`, list, record constructor or earlier `data` name), not a runtime calculation (`data-const-expr`). See [Data from a file at build time](contract.md#data-from-a-file-at-build-time).
+`data` holds a value fixed when the app compiles, and nothing can assign it (`type-assign-const`). `from "./file.json"` reads a `.json`, `.md` or `.txt` file. After `=`, write a constant value (a literal, negative number, `!bool`, `none`, `some(…)`, list, record constructor or earlier `data` name), not a runtime calculation (`data-const-expr`).
+
+A declaration in a component hides file-level `data` of the same name only in that component. See [Data from a file at build time](contract.md#data-from-a-file-at-build-time).
 
 ### source and api
 
@@ -449,6 +451,7 @@ component Edit(id: number):
 - The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
 - If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`). The target route cannot require path parameters or query parameters without defaults (`route-guard-target-params`), guards cannot cycle (`route-guard-cycle`), and guarded routes cannot use `render=build` or `render=cached` (`route-guard-static-render`).
+- A guard chooses the screen and protects no data. The published files of a web app contain the text of guarded screens, so your server must check who asks before it sends an answer.
 - A `redirect` can capture typed path parameters (`redirect "/old/:id: uint" -> item`) and can appear nested under a route. Its status is 301, 302, 307 or 308, and 302 unless you set it.
 
 Run `exact check web` for your routes. For example, a screen can pass a query parameter to a resource, but the web refuses a [resource that reads the screen’s own state](#restrictions-on-the-web).
@@ -1292,8 +1295,8 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 
 | State | Hosts |
 | --- | --- |
-| `:hover`, `:focus-visible` | Web |
-| `:active` | Web, iOS, Android. iOS and Android accept `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). |
+| `:hover`, `:focus-visible` | Web. The other hosts accept the block and show the resting style. |
+| `:active` | Web, iOS. Android and macOS accept the block and show the resting style. iOS, Android and macOS take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). |
 | `:disabled`, `:checked` | All five |
 
 A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, and native controls accept `:focus-visible` with `outline*` rows. `:hover` and `:focus-visible` require literal rows (`lower-state-literal`), while `:active`, `:disabled` and `:checked` accept expressions on an element (inside a plain `style`, all rows are literals).
