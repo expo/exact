@@ -561,8 +561,8 @@ pub(super) fn stamp_with<'a>(
     let plan_started = Instant::now();
     let editing = compile_session.is_some();
     let failure = |mut errors: Vec<contract::CompileError>| {
-        // An unreadable reference outside the app has no public target.
-        // Keep the full report if the edit host cannot name every missing file.
+        // A single diagnostic can name its input directly. For a group, require
+        // a related file for each error so an outside path cannot hide another error.
         let unreadable = |e: &contract::CompileError| {
             e.id.ends_with("-unreadable")
                 && (errors.len() == 1 || e.related.iter().any(|r| r.file.is_some()))

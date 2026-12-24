@@ -737,6 +737,18 @@ fn replacement_compile_refusal_leaves_no_output() {
         prepared.after
     );
     check_missing_input(&refusal(&missing), &scratch.0, "names.json");
+    let member = prepared
+        .after
+        .replace("  view", "  members \"./b.contract\"\n  view");
+    let pair = member.replace("component App", "component App\n  members \"./a.contract\"");
+    check_missing_input(&refusal(&pair), &scratch.0, "a.contract");
+    let imports = format!("use Card from \"./card.contract\"\n{member}");
+    check_missing_input(&refusal(&imports), &scratch.0, "card.contract");
+    let outside = refusal(&imports.replace("./b.contract", "../b.contract"));
+    assert!(
+        outside.contains("card.contract") && outside.contains("../b.contract"),
+        "{outside}"
+    );
     for input in ["names.json", "tags.json"] {
         let outside = refusal(&missing.replace(&format!("./{input}"), &format!("../{input}")));
         assert!(

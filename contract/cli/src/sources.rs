@@ -912,6 +912,24 @@ impl Loader<'_, '_> {
         self.link_members(path, index)
     }
 
+    fn reference_error(
+        &self,
+        error: CompileError,
+        from: &Origin,
+        unreadable: Option<Unreadable>,
+    ) -> Vec<CompileError> {
+        let target = unreadable
+            .and_then(|target| match target {
+                Unreadable::Path(path) if path.starts_with(from.root(self.app_root)?) => {
+                    home(&path, from, self.app_root)
+                }
+                Unreadable::Path(_) => None,
+                Unreadable::Export(name) => Some(name),
+            })
+            .filter(|name| crate::map::public_path(name));
+        vec![unreadable_target(error, target)]
+    }
+
     /// Load the file unit `index`'s `use` line `u` names.
     fn link_use(
         &mut self,
@@ -937,13 +955,7 @@ impl Loader<'_, '_> {
         )
         .map_err(|(id, message)| {
             let error = use_error(id, format!("{}: {message}", described(u)), u);
-            let target = unreadable
-                .and_then(|target| match target {
-                    Unreadable::Path(path) => home(&path, from, root),
-                    Unreadable::Export(name) => Some(name),
-                })
-                .filter(|name| crate::map::public_path(name));
-            vec![unreadable_target(error, target)]
+            self.reference_error(error, from, unreadable)
         })?;
         if let Origin::Package { name, .. } = &resolved.origin {
             if named_home(
