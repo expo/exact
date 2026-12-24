@@ -446,6 +446,7 @@ grow = [
   [37, "Links, presses, typed text and loops on web sites with several pages show the right page and rows."],
   [16, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [116, "Prerendered pages update their title and metadata after local actions, preserve the previous input on a refused edit and leave unrelated pages free of script."],
+  [40, "Web apps keep drafts, focus and selection with their keyed controls across startup and retries, initialize components from the first accepted sample and deliver early actions once with their original arguments."],
 ]
 
 [[piece]]
@@ -1606,6 +1607,7 @@ grow = [
   [62, "A label or paragraph in a font with a line gap measures and draws at the font's ascent, descent and gap, as it does with an authored line height, and an app without its own fonts links none of it."],
   [6, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
   [16, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
 ]
 
 [[piece]]
@@ -2513,6 +2515,7 @@ grow = [
   [9, "Move the run-time link tables out of the core link library file. A source file holds at most 1,500 lines. engine/core-link/src/lib.rs had 1,497 on main, so the next change to it could not land."],
   [106, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [140, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [219, "The core keeps the text of password fields out of the turn record on every way an action can copy it, and drops edits to a field that the app has made read-only."],
 ]
 
 [[piece]]
