@@ -585,6 +585,7 @@ grow = [
   [24, "The Windows Hello source build locates Cargo offline and rechecks the source after staging so an edit cannot replace the previous executable with a stale build."],
   [17, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [45, "The Windows CLI reports iOS source errors before host requirements, redacts signing inputs and preserves release constraints in offline archive checks."],
+  [9, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
 ]
 
 [[piece]]
@@ -3841,6 +3842,7 @@ grow = [
   [45, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
   [95, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
   [1, "Android text fields use their local colour scheme for the cursor and selection while apps without scoped fields omit the editor tint code."],
+  [132, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
 ]
 
 [[piece]]
