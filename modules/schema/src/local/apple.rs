@@ -11,7 +11,7 @@ const UNSUBSCRIBE: &str = "unsubscribePush";
 /// for target checks and exclude the provider from app source discovery.
 pub fn provider_interface(id: &str) -> &str {
     match id.strip_prefix("local/") {
-        Some(name @ (media::PACKAGE_ID | NOTIFICATIONS | MAPS)) => name,
+        Some(name @ (media::PACKAGE_ID | NOTIFICATIONS | MAPS | translation::PACKAGE_ID)) => name,
         _ => id,
     }
 }
@@ -29,6 +29,7 @@ pub fn bind_apple_calls(file: &mut contract_syntax::File, ios: bool) {
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP) => ios,
             (NOTIFICATIONS, "local", SCHEDULE) => true,
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
+            (translation::PACKAGE_ID, _, _) => true,
             _ => false,
         };
         if linked {
@@ -252,6 +253,24 @@ pub fn apple_provider(
         let folder = root.join("modules/packages/media/swift");
         let sources = ["ExactMedia.swift", "RecordingProvider.swift"].map(|name| folder.join(name));
         (schema, folder, sources.into())
+    } else if matches!(target, Target::Ios | Target::Macos)
+        && provider_interface(id) == translation::PACKAGE_ID
+    {
+        let schema = linked_slice(
+            plan,
+            id,
+            translation::schema(),
+            translation::CALLS,
+            include_bytes!("../../../registry/declarations/translation.json"),
+        )?;
+        let folder = root.join("modules/packages/translation");
+        let sources = schema
+            .slices
+            .iter()
+            .flat_map(|s| s.adapter_sources(target).unwrap())
+            .map(|name| folder.join(name))
+            .collect::<BTreeSet<_>>();
+        (schema, folder, sources.into_iter().collect())
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == NOTIFICATIONS
     {

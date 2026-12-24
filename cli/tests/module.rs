@@ -598,3 +598,36 @@ fn scan_labels_from_bytes_without_camera_access() {
     }
     assert!(local::load(app, "local/scanner", Target::Android).is_err());
 }
+
+#[test]
+fn inline_translation_preserves_the_sentence_and_refuses_other_hosts() {
+    let reader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/translation/tests/reader");
+    let app = tempfile::tempdir().unwrap();
+    for file in ["app.contract", "app.json", "app.test.contract"] {
+        fs::copy(reader.join(file), app.path().join(file)).unwrap();
+    }
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let result = exact_cli::run(&["check".into(), host.into()], app.path());
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
+        } else {
+            assert_ne!(result.exit_code, 0);
+            assert!(
+                result
+                    .findings
+                    .iter()
+                    .any(|f| f.message.contains("@exact/translation")
+                        && f.message.contains("show the original text")),
+                "{host}: {:?}",
+                result.findings
+            );
+        }
+    }
+    let result = exact_cli::run(&["test".into()], app.path());
+    assert_eq!(
+        result.exit_code, 0,
+        "{:?} {}",
+        result.findings, result.result
+    );
+}

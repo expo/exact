@@ -344,3 +344,54 @@ fn authentication_accepts_background_completions() {
         .arg(&executable));
     run(&mut Command::new(executable));
 }
+
+#[test]
+#[ignore = "needs Xcode and macOS 26"]
+fn inline_translation_runs_without_a_presenter_or_a_download_task() {
+    let out = scratch().join("translation");
+    std::fs::create_dir_all(&out).unwrap();
+    let runtime = runtime_module(&out);
+    let sdk = modules_root().join("apple-runtime");
+    let app = out.join("libExactAppModules.a");
+    run(Command::new("xcrun")
+        .args(["swiftc", "-swift-version", "6", "-target", MAC_TARGET, "-I"])
+        .arg(&out)
+        .args([
+            "-parse-as-library",
+            "-emit-library",
+            "-static",
+            "-emit-module",
+        ])
+        .args(["-module-name", "ExactAppModules", "-emit-module-path"])
+        .arg(out.join("ExactAppModules.swiftmodule"))
+        .arg(sdk.join("ExactAppModules.swift"))
+        .arg(sdk.join("ExactSDK.swift"))
+        .arg("-o")
+        .arg(&app));
+    let schema = exact_module_schema::local::translation::schema();
+    let package = modules_root().join("packages/translation");
+    let mut sources = std::collections::BTreeSet::new();
+    for slice in schema.slices.iter().filter(|s| s.name != "prepare") {
+        let file = out.join(format!("{}Bindings.swift", slice.name));
+        let stub = generate_swift6(&schema, &slice.name, "ExactModules").unwrap();
+        std::fs::write(&file, stub.content).unwrap();
+        sources.insert(file);
+        for source in slice
+            .adapter_sources(exact_module_schema::Target::Macos)
+            .unwrap()
+        {
+            sources.insert(package.join(source));
+        }
+    }
+    let probe = out.join("offline");
+    run(Command::new("xcrun")
+        .args(["swiftc", "-swift-version", "6", "-target", MAC_TARGET, "-I"])
+        .arg(&out)
+        .args(sources)
+        .arg(package.join("tests/Offline.swift"))
+        .arg(app)
+        .arg(runtime)
+        .arg("-o")
+        .arg(&probe));
+    run(&mut Command::new(probe));
+}
