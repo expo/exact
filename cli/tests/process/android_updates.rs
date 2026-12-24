@@ -3,14 +3,15 @@ use super::*;
 
 /// `app` builds for Android, and `prepared` plans that from the source checkout.
 pub fn left_out(app: &std::path::Path, prepared: &dyn Fn() -> serde_json::Value) {
-    // A source checkout builds the update library. An installed toolchain has none.
+    // A source checkout on Unix builds the update library. An installed toolchain has none.
     let delivery = app.join("delivery.json");
     std::fs::write(&delivery, r#"{"target": "ios-arm64"}"#).unwrap();
     let plan = prepared();
     let message = plan["findings"][0]["message"].as_str().unwrap();
     assert!(message.contains("for ios-arm64"), "{message}");
     std::fs::write(&delivery, "{}").unwrap();
-    assert_eq!(prepared()["findings"], serde_json::json!([]));
+    let findings = prepared()["findings"].as_array().unwrap().len();
+    assert_eq!(findings, usize::from(cfg!(windows)));
     let toolchain = app.join("toolchain");
     std::fs::create_dir_all(toolchain.join("android/hybrid")).unwrap();
     std::fs::write(toolchain.join("android/hybrid/build.sh"), "").unwrap();
@@ -36,7 +37,7 @@ pub fn left_out(app: &std::path::Path, prepared: &dyn Fn() -> serde_json::Value)
     assert_eq!(warning["id"], "check.warning", "{plan}");
     assert_eq!(warning["actual"], "delivery.json");
     let message = warning["message"].as_str().unwrap();
-    assert!(message.contains("Only a source checkout") && message.contains("app.md"));
+    assert!(message.contains("Android update library") && message.contains("app.md"));
 
     let refused = installed(&["build", "android", "--strict"]);
     assert_eq!(refused["findings"], plan["findings"], "{refused}");

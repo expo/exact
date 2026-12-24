@@ -1130,12 +1130,22 @@ class Products(ActivityRepack, unittest.TestCase):
                 with self.subTest(changed=key, value=value), self.assertRaisesRegex(ValueError, reason):
                     self.preview_module(root, meta, complete | changed)
             self.preview_module(root, meta, complete)
-            self.assertTrue(release.takes_updates(self.app))
-            (self.app / "delivery.json").write_text(json.dumps(own | {"target": "ios-arm64"}))
-            self.assertFalse(release.takes_updates(self.app), "an iOS file asks nothing of the bundle")
-            (self.app / "delivery.json").write_text(json.dumps(own))
             with self.assertRaisesRegex(ValueError, "worker metadata"):
                 self.preview(root, {k: v for k, v in meta.items() if k != "updates"})
+
+    def test_an_update_file_for_ios_asks_nothing_of_a_play_bundle(self):
+        root, meta = self.prepared("android")
+        for target in ("ios-arm64", "android-arm64"):
+            (self.app / "delivery.json").write_text(json.dumps({"target": target}))
+            meta["source"] = release.source_id(self.app)
+            (root / "input.json").unlink(missing_ok=True)
+            approval = release.seal(root, meta)
+            with self.subTest(target=target), patch.dict(release.os.environ, {}, clear=True):
+                if target == "ios-arm64":
+                    self.assertNotIn("updates", release.approve(self.app, root, approval, "android", "", ""))
+                else:
+                    with self.assertRaisesRegex(ValueError, "worker metadata"):
+                        release.approve(self.app, root, approval, "android", "", "")
 
     def declare_apple_purposes(self, meta, purposes):
         manifest = self.app / "app.json"

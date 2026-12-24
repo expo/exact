@@ -737,7 +737,8 @@ fn no_android_updates(app: &Path) -> Option<String> {
         Some(target) if target != "android-arm64" => {
             Some(format!("The file is for {target}, not android-arm64"))
         }
-        _ if cfg!(windows) || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() => {
+        _ if cfg!(windows) => Some("A Windows build has no Android update library".into()),
+        _ if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() => {
             Some("Only a source checkout has the Android update library".into())
         }
         _ => None,
