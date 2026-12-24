@@ -566,7 +566,7 @@ fn build_at(
         hooks.appearance_acceptance = (development || simulator) && app == "apple-appearance";
         let accessibility_fixture = matches!(
             app,
-            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints"
+            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints" | "editor-hints"
         );
         hooks.notes_acceptance = development && app == "notes" && !is_resident;
         hooks.captured_input_acceptance = simulator
@@ -633,7 +633,7 @@ fn build_at(
         flags.nav_chrome |= (own.config.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search
-            || selection::navigation_chrome(&plan)
+            || selection::uikit_navigation_chrome(&plan)
             || hooks.native_tab_bar
             || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
@@ -648,6 +648,9 @@ fn build_at(
             sources.push(fold_sdk_source(&sdk)?);
         }
         sources.swift(flags.nav_chrome, "swift/Chrome");
+        own.config.leading_titles =
+            flags.nav_chrome && (reloadable || selection::leading_titles(&plan));
+        sources.swift(own.config.leading_titles, "swift/LeadingTitle");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
             sources.group(
@@ -667,6 +670,7 @@ fn build_at(
         hooks.accessibility |= hooks.alerts;
         let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
+        own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
@@ -749,7 +753,7 @@ fn build_at(
         let shortcuts = selection::shortcuts(&plan);
         let buttons = shortcuts || own.config.button_hints;
         native_hints |= main_thread_host
-            || selection::native_hints(&plan)
+            || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
             || exact_core_link::plan_uses_button_face(&plan)
@@ -938,7 +942,7 @@ fn build_at(
         if own.config.sheet_return {
             header += "void *exact_clock_shown_list_anchor(void *, const ExactSceneTarget *);\n\
                        void exact_clock_shown_release_anchor(void *);\n\
-                       bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *);\n";
+                       bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *, bool *, bool *);\n";
             registry += include_str!("../../swift/SheetReturn.swift");
         }
         if dialog_owner || (owner.reports_owners() && navigation) {

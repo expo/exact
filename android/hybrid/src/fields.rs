@@ -3,6 +3,8 @@
 
 #[cfg(exact_native)]
 use crate::delta::rgba_to_argb;
+#[cfg(exact_select_control)]
+use exact_core_engine::forms::Choices;
 use exact_scene::Snapshot;
 
 /// Bit shift / mask layout for the packed `FieldHints` trait word emitted inside
@@ -18,6 +20,7 @@ use exact_scene::Snapshot;
 /// - bit  `18`     (1 bit):  `placeholder_coloured` (`0..=1`)
 /// - bit  `19`     (1 bit):  `content_sizing` (`0..=1`)
 /// - bit  `20`     (1 bit):  resolved caret colour follows the placeholder
+/// - bit  `21`     (1 bit):  effective dark scheme for the native editor
 pub const CAP_MASK: u32 = 0x7;
 pub const KEYBOARD_SHIFT: u32 = 3;
 pub const KEYBOARD_MASK: u32 = 0x7;
@@ -31,6 +34,7 @@ pub const SECURE_BIT: u32 = 1 << 17;
 pub const PLACEHOLDER_COLOURED_BIT: u32 = 1 << 18;
 pub const CONTENT_SIZING_BIT: u32 = 1 << 19;
 pub const CARET_COLOURED_BIT: u32 = 1 << 20;
+pub const DARK_FIELD_BIT: u32 = 1 << 21;
 
 /// Unpacked editor traits carried over `delta_buf` (`MASK_META_STR`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -90,8 +94,36 @@ pub const fn unpack_traits(packed: u32, placeholder_color: u32) -> DecodedFieldH
 }
 
 pub(crate) fn field_surface(kind: u32) -> bool {
-    kind == exact_scene::Kind::Field as u32
-        || cfg!(all(exact_native, exact_date_input)) && kind == exact_scene::Kind::Date as u32
+    kind == exact_scene::Kind::Field as u32 || picker(kind)
+}
+
+/// A button that opens an Android picker and names the chosen value.
+pub(crate) fn picker(kind: u32) -> bool {
+    use exact_scene::Kind;
+    cfg!(all(exact_native, exact_date_input)) && kind == Kind::Date as u32
+        || cfg!(all(exact_native, exact_select_control)) && kind == Kind::Select as u32
+}
+
+/// The select whose record a change to `id` renews. Its record carries its options.
+#[cfg(exact_select_control)]
+pub(crate) fn changed_select(scene: &Snapshot, id: u32, bit: u8) -> Option<u32> {
+    use crate::delta::{MASK_CHILDREN, MASK_META_STR, MASK_TEXT_STR};
+    let select = |id: u32| {
+        let kind = scene.item(id)?.node.kind;
+        (kind == exact_scene::Kind::Select as u32).then_some(id)
+    };
+    match select(id) {
+        Some(_) if bit & (MASK_CHILDREN | MASK_META_STR | MASK_TEXT_STR) == 0 => None,
+        Some(id) => Some(id),
+        None => scene.parent(id).and_then(select),
+    }
+}
+
+/// The title of a select's chosen option.
+#[cfg(exact_select_control)]
+pub(crate) fn chosen_title(scene: &Snapshot, id: u32) -> Option<String> {
+    let mut choices = Choices::read(scene, id)?;
+    Some(choices.options.swap_remove(choices.selected?).title)
 }
 
 #[cfg(all(exact_native, exact_date_input))]
@@ -128,6 +160,8 @@ fn caret_color(snapshot: &Snapshot, node: u32, dark: bool) -> Option<u32> {
 
 /// Encode the optional self-framing `FieldHints` tail inside `MASK_META_STR`:
 /// - Tag 0 carries no hints. Tag 2 carries minimum and maximum epoch days (i32::MIN if absent).
+/// - Tag 8 carries a select's chosen index, or -1, then a title, a value and an enabled byte for
+///   each option.
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
 /// - Bit 20 adds a caret ARGB word before margins and insets.
 /// - Tag 3 adds the field's nonzero `FieldInsets` row after the colour words.
@@ -144,6 +178,19 @@ pub fn encode_field_hints(
 ) {
     #[cfg(exact_native)]
     {
+        #[cfg(exact_select_control)]
+        if let Some(choices) = Choices::read(snapshot, node) {
+            buf.push(8);
+            let chosen = choices.selected.map_or(-1, |i| i as i32);
+            buf.extend_from_slice(&chosen.to_le_bytes());
+            buf.extend_from_slice(&(choices.options.len() as u32).to_le_bytes());
+            for option in &choices.options {
+                crate::delta::push_str(buf, &option.title);
+                crate::delta::push_str(buf, &option.value);
+                buf.push(u8::from(option.enabled));
+            }
+            return;
+        }
         #[cfg(exact_date_input)]
         if is_date(snapshot, node) {
             buf.push(2);
@@ -206,6 +253,8 @@ pub fn encode_field_hints(
                 #[cfg(not(all(exact_scene_admission, exact_caret_color)))]
                 let caret: Option<u32> = None;
                 let packed = packed | (u32::from(caret.is_some()) * CARET_COLOURED_BIT);
+                #[cfg(any(exact_field_scheme, not(target_os = "android")))]
+                let packed = packed | (u32::from(dark) * DARK_FIELD_BIT);
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })
                 } else {

@@ -112,9 +112,9 @@ pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
-    dialog_commands_required, haptic_commands_required, has_app_sources, list_seek_required,
-    needs_dialogs, never_wakes, open_url_required, root_font_command_required,
-    surface_resource_reads, uses_range_frame,
+    dialog_commands_required, direct_dialog_commands_required, haptic_commands_required,
+    has_app_sources, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
+    open_url_required, root_font_command_required, surface_resource_reads, uses_range_frame,
 };
 mod mounts;
 mod regions;
@@ -126,7 +126,7 @@ pub use mounts::{ancestor_nodes, ComponentCache, Mounts};
 pub use sites::{
     bound_overflow, bound_overflows, button_box, clock_minutes, enclosing_row, file_inputs,
     handles, mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
-    node_bindings, range_input, range_inputs, BindingKey, Site,
+    node_bindings, permanent_title, range_input, range_inputs, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -152,6 +152,10 @@ pub use state::{
     ReservedRegion, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
+
+/// Internal command carrying the dialog that follows a committed blur.
+#[cfg(any(exact_modal_blur, not(exact_core_product)))]
+pub const BLUR_BEFORE_MODAL: &str = "blurBeforeModal";
 pub use vocab::Column as StyleColumn;
 
 /// The iOS column needs literal colours even when the build host can carry roles.
@@ -222,10 +226,10 @@ pub use links::{
     BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CENTERED_CAPTION, CLIPBOARD_WRITER, CLIPS,
     COMPONENTS, CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS,
     HIDDEN_TEXT, HOST_COMMANDS, HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED,
-    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK,
-    PAGINATED, PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES,
-    SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED, STYLE_MASK, TABS,
-    TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
+    LISTS, LITERAL_COLOURS, MOUNTED_STYLE, MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY,
+    ORIENTATIONLOCK, PAGINATED, PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS,
+    ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED,
+    STYLE_MASK, TABS, TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
 pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
@@ -469,6 +473,11 @@ impl Links {
         }) | (if self.run.is_some() { STATEFUL } else { 0 })
             | (if self.columns.is_some() { CARRIED } else { 0 })
             | (self.property_mask & links::PROPERTY_SELECTION)
+            | (if matches!(self.data, Some(d) if d.mutation_owners) {
+                MUTATION_OWNERS
+            } else {
+                0
+            })
             | (if matches!(self.data, Some(d) if d.schedule) {
                 SCHEDULED
             } else {
@@ -642,6 +651,7 @@ impl Links {
                 .or_else(|| metadata(selected & ROOT_FONT != 0 && key == support::ROOT_FONT_KEY))
                 .or_else(|| metadata(self.decoder.tables.timer_delays && selected & TIMERS != 0 && key == "table.timer_delays"))
                 .or_else(|| metadata(key == "table.refusals" && self.decoder.tables.refusals))
+                .or_else(|| metadata(key == "table.page_targets" && self.data.is_some_and(|d| d.reads_page())))
                 .or_else(|| metadata(key == "table.mutation_failures" && self.data.is_some_and(|d| d.failures)))
                 .or_else(|| metadata(self.admits_pages::<SELECT>() && catalog::PAGE_TABLES.contains(&key)))
                 .or_else(|| terminal.then(|| terminal::lookup(key)).flatten())

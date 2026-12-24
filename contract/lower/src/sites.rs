@@ -110,6 +110,8 @@ pub struct Sites {
     pub grid_reorder: std::collections::BTreeSet<Span>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
+    /// First keyed list selection binding.
+    pub list_selection: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
@@ -122,6 +124,8 @@ pub struct Sites {
     pub textarea_dismissal: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
+    /// First keyframe with independent horizontal and vertical scale.
+    pub scale_pair: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
     pub frame_sizing: std::collections::BTreeSet<Span>,
     /// First tooltip invoker for host admission.
@@ -437,12 +441,14 @@ impl Sites {
             },
             grid_reorder: Default::default(),
             mouse_detail: None,
+            list_selection: None,
             split_read: None,
             share_paths: Default::default(),
             atoms: None,
             backdrop: None,
             textarea_dismissal: None,
             svg_filters: Default::default(),
+            scale_pair: None,
             frame_sizing: Default::default(),
             interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),

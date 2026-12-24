@@ -34,6 +34,7 @@ extern crate alloc;
 use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
 mod components;
 mod defaults;
+mod fetch_body;
 mod mutation_failures;
 mod sheets;
 mod timers;
@@ -333,7 +334,7 @@ pub enum PlanError {
     TimerDelay {
         timer: u32,
     },
-    /// A mutation's result slot is row-owned, but mutation results are global.
+    /// A mutation's result slot must have at most one live owner.
     MutationSlotOwned {
         mutation: u32,
         slot: u32,
@@ -545,6 +546,7 @@ impl Plan {
     ) -> Result<(), PlanError> {
         self.validate_unsettled_in(code)?;
         self.validate_list_maxima()?;
+        self.validate_page_target()?;
         self.validate_sheet_routes()?;
         let activity = !self.activity_slots.is_empty();
         if self.snapshot_entry.is_empty() {
@@ -964,7 +966,7 @@ impl Plan {
     pub fn validate_mutation_slot(&self, mutation: MutationsId) -> Result<(), PlanError> {
         let row = self.mutation(mutation);
         let slot = self.slot(row.slot);
-        if slot.owner.is_some() {
+        if !self.single_mutation_owner(slot.owner) {
             return Err(PlanError::MutationSlotOwned {
                 mutation: mutation.0,
                 slot: row.slot.0,
@@ -1236,7 +1238,7 @@ impl Plan {
     /// The bit a platform holds in a `hatches` row's mask (LLP
     /// 1075.003.000.001 §4.3), in the order the manifest's names are listed.
     pub fn hatch_platform_bit(platform: &str) -> u16 {
-        ["ios", "tvos", "macos", "web", "linux", "windows", "android"]
+        page::PLATFORMS
             .iter()
             .position(|p| *p == platform)
             .map_or(0, |i| 1 << i)

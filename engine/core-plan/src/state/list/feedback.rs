@@ -44,7 +44,7 @@ pub(crate) enum WindowReader<'a> {
 }
 
 impl<'a> WindowReader<'a> {
-    fn new(state: Option<&'a State>) -> Option<Self> {
+    pub(super) fn new(state: Option<&'a State>) -> Option<Self> {
         let region = state?.region.as_ref()?;
         if let Some(windows) = region.windows() {
             return Some(Self::Forest(windows));
@@ -111,7 +111,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     pub(super) fn mounted_lists(&self) -> impl Iterator<Item = (SlotId, &List)> {
-        let (single, forest) = match self.window_reader() {
+        WindowReader::lists(self.window_reader())
+    }
+}
+
+impl<'a> WindowReader<'a> {
+    pub(super) fn lists(reader: Option<Self>) -> impl Iterator<Item = (SlotId, &'a List)> {
+        let (single, forest) = match reader {
             Some(WindowReader::Single(id, list, _)) => (Some((id, list)), None),
             Some(WindowReader::Forest(windows)) => (None, Some(windows)),
             None => (None, None),
@@ -120,7 +126,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .into_iter()
             .chain(forest.into_iter().flat_map(Windows::lists))
     }
+}
 
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn list(&self, id: SlotId) -> Option<&List> {
         self.window_reader()?.get(id).map(|(list, _)| list)
     }
@@ -565,6 +573,33 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.list(id).is_some_and(|l| l.remeasure)
     }
 
+    /// An earlier refill for slow UIKit samples inside the ordinary quiet interval.
+    /// Edge retention can keep the same mounted rows through the next refill.
+    pub fn window_coast_interval(&self, id: SlotId) -> Option<(f64, f64)> {
+        let list = self.list(id)?;
+        let (height, _, _) = list.port?;
+        let [above, below] = list.lead_mult;
+        if above == below
+            || above.min(below) != 1.
+            || list.retain_rows
+            || list.options.estimate > height - height * QUIET_MARGIN
+            || !self.state.as_ref()?.region.as_ref()?.uikit
+        {
+            return None;
+        }
+        let index = list.index.borrow();
+        let at = list.quiet_origin.unwrap_or(list.offset) + index.leading();
+        let travel = height * crate::lists::quiet_fling_travel(above.max(below));
+        let mut rows = list.mounted_row_indices();
+        if above > below && rows.next()? > 0 {
+            Some((at - travel, f64::INFINITY))
+        } else if below > above && rows.next_back()? + 1 < index.len() {
+            Some((f64::NEG_INFINITY, at + travel))
+        } else {
+            None
+        }
+    }
+
     /// Scroll offset interval along the main axis over which the currently mounted,
     /// measured window keeps its buffer and crosses no active end-edge threshold.
     pub fn window_quiet_interval(&self, id: SlotId) -> Option<(f64, f64)> {
@@ -891,6 +926,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &self.plan,
             state.columns::<SELECT>(),
             self.styles.as_deref(),
+            state.theme.as_ref(),
             region.descriptions,
             &refused_style,
         );
@@ -1021,9 +1057,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Ok(feedback)
     }
 
-    pub fn list_item_top(&self, id: SlotId, ident: &str) -> Option<f64> {
+    /// Only a live index can confirm deletion (Some(None)). A missing
+    /// window or unavailable geometry gives no answer.
+    pub fn list_item_top(&self, id: SlotId, ident: &str) -> Option<Option<f64>> {
         let index = self.list(id)?.index.borrow();
-        Some(index.prefix(index.position(ident)?)? + index.leading())
+        let Some(position) = index.position(ident) else {
+            return Some(None);
+        };
+        Some(Some(index.prefix(position)? + index.leading()))
     }
 }
 

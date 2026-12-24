@@ -40,7 +40,7 @@ component Signup:
 
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
-- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android accepts the switch and `select` above but does not draw native widgets for them yet, and refuses the range (`input.range`). See [Controls on each host](controls.md).
+- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android accepts the switch but does not draw a native widget for it yet, and refuses the range (`input.range`). See [Controls on each host](controls.md).
 - The web, iOS and Linux refuse `input type="radio"`. Use a `select` for one choice among several.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
 
@@ -113,6 +113,38 @@ component Notes:
       if deleted:
         text "Deleted" role="status"
 ```
+
+On iOS and macOS, add one input to turn the alert into a rename prompt. Call `selectText("name")` when the field first gets focus. At that point the native editor is ready. Typing replaces the name, and placing the caret between letters lets you edit it.
+
+```contract
+component Rename:
+  state saved = "Practice"
+  state draft = "Practice"
+  state selected = false
+
+  action selectOnce:
+    if !selected:
+      selected = true
+      selectText("name")
+
+  action save:
+    saved = draft
+
+  action reset:
+    draft = saved
+    selected = false
+
+  view:
+    column:
+      text saved
+      button "Rename" command="show-modal" commandfor="rename"
+      dialog id="rename" role="alertdialog" aria-label="Rename deck" close=reset:
+        input id="name" bind=draft focus=selectOnce aria-label="Deck name"
+        button "Save" press=save command="close" commandfor="rename"
+        button "Cancel" command="close" commandfor="rename"
+```
+
+The `selected` flag keeps a later focus in the same prompt from selecting the name again. Save copies the draft before `close` runs. Both Save and Cancel reset the flag and restore the draft from the saved name, ready for the next opening.
 
 A menu is a `column popover="auto" role="menu"` of buttons, which a button's `popovertarget` opens. Each item closes it with `popovertarget` and `popovertargetaction="hide"`.
 
