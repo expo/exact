@@ -399,6 +399,11 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "repair::a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces",
         "an APK must refuse an update that its own release replaces",
     ),
+    (
+        "seeded_raises_the_floor_of_a_kept_update",
+        "repair::a_new_binary_that_keeps_its_update_can_repair_it",
+        "a kept update must stay repairable",
+    ),
     #[cfg(target_os = "linux")]
     (
         "seeded_reads_blob_checkpoints_twice",

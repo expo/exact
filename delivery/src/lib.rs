@@ -452,7 +452,25 @@ fn feature_host(envelope: &BinaryEnvelope) -> Option<&'static FeatureHost> {
     hosts.find(|host| envelope.linked_capabilities.contains(host.name))
 }
 
+/// Checks a manifest with its assets, which the receipt of an installed release leaves out.
 fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
+    check_needs(manifest, envelope)?;
+    let host = feature_host(envelope);
+    let lacks = |file: &&HostFile| {
+        let kept = file.kept && envelope.linked_capabilities.contains(file.feature);
+        let needs = kept || manifest.linked_capabilities.contains(file.feature);
+        needs && !manifest.assets.contains_key(file.asset)
+    };
+    if let Some(file) = host.and_then(|host| host.files.iter().find(lacks)) {
+        return Err(Error::Envelope(format!(
+            "capability {} without {}",
+            file.feature, file.asset
+        )));
+    }
+    Ok(())
+}
+
+fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
     let host = feature_host(envelope);
     if manifest.target != envelope.target {
         return Err(Error::Envelope(format!(
@@ -484,17 +502,6 @@ fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Resul
         .or(unlisted.map(|host| host.name))
     {
         return Err(Error::Envelope(format!("capability {cap}")));
-    }
-    let lacks = |file: &&HostFile| {
-        let kept = file.kept && envelope.linked_capabilities.contains(file.feature);
-        let needs = kept || manifest.linked_capabilities.contains(file.feature);
-        needs && !manifest.assets.contains_key(file.asset)
-    };
-    if let Some(file) = host.and_then(|host| host.files.iter().find(lacks)) {
-        return Err(Error::Envelope(format!(
-            "capability {} without {}",
-            file.feature, file.asset
-        )));
     }
     if !manifest.schema.reads(manifest.schema.writes)
         || manifest.schema.writes < envelope.min_schema_version

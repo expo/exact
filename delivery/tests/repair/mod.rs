@@ -335,7 +335,10 @@ fn a_new_binary_that_keeps_its_update_can_repair_it() {
     let mut store = fixture.open();
     boot(&mut store, update);
     let signed = fixture.signed(4, &fixture.manifest(&[("plan", b"plan")]));
-    store.stage_update(signed.input(), SCHEMA).unwrap();
+    assert!(
+        store.stage_update(signed.input(), SCHEMA).is_ok(),
+        "a kept update must stay repairable"
+    );
 }
 
 #[test]

@@ -6,9 +6,9 @@ use crate::boot::{Launch, LaunchOwner, PriorTermination};
 use crate::directory::Directory;
 use crate::record::{self, BootRecord, Release, SignedStage, Stage, TrustCheckpoint, TrustRecord};
 use crate::{
-    blob_index, check_envelope, verify_blob, verify_head, ActiveRelease, BinaryEnvelope, Blob,
-    BlobDigest, BundleManifest, EmbeddedAssets, EmbeddedBundle, Error, Generation,
-    QuarantinedRelease, ReleaseId, Result, Schema, SignedUpdate,
+    blob_index, check_envelope, check_needs, verify_blob, verify_head, ActiveRelease,
+    BinaryEnvelope, Blob, BlobDigest, BundleManifest, EmbeddedAssets, EmbeddedBundle, Error,
+    Generation, QuarantinedRelease, ReleaseId, Result, Schema, SignedUpdate,
 };
 use exact_trust::{
     sha256_bytes, verify_release, verify_root_chain, FreshnessPolicy, RingEd25519Verifier,
@@ -984,7 +984,7 @@ impl Delivery {
 
     fn compatible(&self, release: Release, receipt: &BundleManifest, schema: Option<u32>) -> bool {
         schema.is_none_or(|schema| release.schema.reads(schema))
-            && check_envelope(receipt, &self.envelope).is_ok()
+            && check_needs(receipt, &self.envelope).is_ok()
     }
 
     fn release_receipt(&self, release: Release) -> Result<BundleManifest> {
