@@ -760,6 +760,7 @@ grow = [
   [1, "A card can tilt and move from one drag sample while the Windows checker tells authors to omit rotation where it cannot be drawn."],
   [20, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
   [8, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [7, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
 ]
 
 [[piece]]
@@ -1647,6 +1648,7 @@ grow = [
   [235, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [2, "Record a front-camera take with microphone audio on iOS. Write both tracks to one MP4 on the capture clock."],
   [14, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [417, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
 ]
 
 [[piece]]
@@ -2565,6 +2567,7 @@ grow = [
   [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
   [29, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [8, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [2, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
 ]
 
 [[piece]]
