@@ -829,6 +829,7 @@ fn open(
         page.cold.mounted = true;
         page.cold.discrete |= kind == 1;
     }
+    let mut custom = String::new();
     let mut row_id = String::new();
     if *live && census.split_regions {
         page.region_site(site);
@@ -948,6 +949,14 @@ fn open(
         };
         let result = (|| -> Result<(), Box<Diagnostic>> {
             match id {
+                PropId::Dataset => {
+                    let fields = crate::expr::dataset::attributes(Some(plan), value, &mut custom)
+                        .map_err(needs)?;
+                    if !custom.is_empty() {
+                        census.local_insets |= styles::reads_local_inset(&custom);
+                    }
+                    attrs.push_str(&fields);
+                }
                 PropId::ImageSource if inline_symbol => {
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
@@ -1212,12 +1221,13 @@ fn open(
                 .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
             page.html.push('"');
         }
-    } else if !css.is_empty() {
+    } else if !css.is_empty() || !custom.is_empty() {
         if share && hoist == Hoist::Site {
             page.html.push_str(&census.css_sheet.html_attr(&css));
         } else {
             let css = styles::html_css(&css, styles::HtmlCss::Attribute);
-            page.html.push_str(&format!(" style=\"{css}\""));
+            page.html
+                .push_str(&format!(" style=\"{css}{}\"", escape(&custom)));
         }
     }
     // Group the attributes shared across rows before the item identifier.
