@@ -344,10 +344,6 @@ pub(super) fn project<const MOTION: bool>(
             {
                 delegated.extend(item.children.iter().copied());
                 let title = caption();
-                if role==Role::Menuitem && scene.row::<exact_scene::Label>(node).is_none() {
-                    name=item.children.iter().filter(|&&id|scene.row::<Authored>(id).is_none_or(|(a,_)|a.state & (state::HIDDEN | state::DISPLAYNONE) == 0))
-                        .filter_map(|&id|scene.row::<Text>(id).map(|(_,text)|text.as_str())).collect::<Vec<_>>().join(" ");
-                }
                 if name.is_empty() {
                     name = title.clone();
                 }
@@ -483,7 +479,8 @@ pub(super) fn project<const MOTION: bool>(
             rect.y -= origin.y;
         }
         let style_node = if matches!(kind, Kind::Button | Kind::Pressable) {
-            item.children.first().copied().unwrap_or(node)
+            let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
+            shown.next().copied().unwrap_or(node)
         } else {
             node
         };

@@ -4,6 +4,8 @@ use super::*;
 #[path = "pickers.rs"]
 mod pickers;
 
+#[path = "captions.rs"]
+mod captions;
 #[path = "composition.rs"]
 mod composition;
 #[path = "ground_fills.rs"]
@@ -516,7 +518,7 @@ fn seeded_ground_keeps_the_snapshot_node_and_paints_only_its_viewport() {
 }
 
 fn counter() -> (Host<(), impl Http>, Target) {
-    let host = booted(
+    let plan = contract::compile(
         r#"component App:
   state n = 0
   action advance:
@@ -528,18 +530,15 @@ fn counter() -> (Host<(), impl Http>, Target) {
       button(press=advance):
         text("Keep    gaps", white-space="pre")
 "#,
-    );
-    let go = target(&host, "go");
-    (host, go)
-}
-
-fn booted(source: &str) -> Host<(), impl Http> {
-    let plan = contract::compile(source).unwrap();
+    )
+    .unwrap();
     #[cfg(feature = "reader-trial")]
     let provider = reader::Documents::default();
     #[cfg(not(feature = "reader-trial"))]
     let provider = ();
-    Host::boot(plan, "/", (), provider, (240, 96)).unwrap()
+    let host = Host::boot(plan, "/", (), provider, (240, 96)).unwrap();
+    let go = target(&host, "go");
+    (host, go)
 }
 
 fn target(host: &Host<(), impl Http>, id: &str) -> Target {
@@ -713,36 +712,6 @@ fn seeded_caption_uses_the_text_that_its_styles_cover() {
     assert_eq!(button.title, "Café 0");
     assert_eq!(button.name, "Advance");
     assert!(frames[0].controls.iter().any(|c| c.title == "Keep    gaps"));
-}
-
-#[test]
-fn seeded_captions_and_menu_names_leave_hidden_text_out() {
-    let host = booted(
-        r##"component App:
-  state n = 0
-  action advance:
-    n = n + 1
-  view:
-    column:
-      button press=advance testId="plain":
-        text "Save"
-      button press=advance testId="first":
-        text "Cancel" color="#ff0000" display="none"
-        text "Save"
-      button press=advance role="menuitem" testId="item":
-        text "a draft" color="#ff0000" display="none"
-        text "Save"
-"##,
-    );
-    let targets = ["plain", "first", "item"].map(|id| target(&host, id));
-    let frames = replies(host, [Action::End]);
-    let [plain, first, item] = targets.map(|target| {
-        let all = &frames[0].controls;
-        all.iter().find(|c| c.target == target).unwrap()
-    });
-    assert_eq!([&*plain.name, &*first.name, &*item.name], ["Save"; 3]);
-    assert_eq!((&*item.title, &*plain.title), ("Save", "Save"));
-    assert!(item.runs == plain.runs);
 }
 
 #[test]
