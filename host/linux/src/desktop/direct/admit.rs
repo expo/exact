@@ -163,7 +163,8 @@ fn binding(p: &Plan, kind: Option<NodeType>, b: &Binding) -> bool {
                 | Virtualized
                 | ListRows
                 | ListItemKey
-                | ReachMargin => true,
+                | ReachMargin
+                | ScrollDocument => true,
                 _ => false,
             }
         }),

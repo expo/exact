@@ -53,6 +53,7 @@ replace(router, location) -> Router
 text.replaceAll(find, with) -> string
 reset(r, url) -> Router
 round(n) -> number  (half up)
+scrollMetrics(id) -> option<ScrollMetrics>
 searchParam(entry, name) -> string
 select(router, tabName) -> Router
 sharedFiles(entry, name) -> SharedFiles

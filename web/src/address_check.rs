@@ -72,7 +72,9 @@ pub(crate) fn url_arguments(plan: &Plan) -> Result<BTreeMap<StrId, Vec<usize>>, 
 pub(crate) fn carries(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
-        Length | IsEmpty | Depth | Includes | StartsWith | EndsWith | IndexOf => false,
+        Length | IsEmpty | Depth | Includes | StartsWith | EndsWith | IndexOf | ScrollMetrics => {
+            false
+        }
         PerformanceNow | FormatTime | ToString | Floor | Max | Min | Open | Push | Replace
         | Back | Select | Go | Reset | Stack | Top | Params | SearchParam | EncodeURIComponent
         | EncodeRouteSegment | Trim | First | T | Map | Filter | Join | FormatDate
