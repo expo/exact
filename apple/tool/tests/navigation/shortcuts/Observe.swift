@@ -27,7 +27,7 @@ final class Observe: XCTestCase {
     XCTAssertEqual(count.label, "Count 2 Home 1")
     if #available(iOS 27, *) {
       let rows = menu("Study", afterGo: true)
-      XCTAssertEqual(rows.map(\.label), ["Close, , k"])
+      XCTAssertEqual(rows.map(\.label), [keyed("Close", "k")])
       rows.first?.tap()
       XCTAssertTrue(app.buttons["Reveal"].exists)
     } else {
@@ -49,7 +49,6 @@ final class Observe: XCTestCase {
     }
     func checkMenu(_ expected: [String], activate: Bool = false) {
       guard #available(iOS 27, *) else { return }
-      // SpringBoard appends the key only when the menu shows the shortcut.
       let matches = menu("Shortcuts").filter { row in
         ["Share", "Body", "Popup"].contains(row.label.components(separatedBy: ",")[0])
       }
@@ -62,11 +61,11 @@ final class Observe: XCTestCase {
     }
     press("Share 1 Body 0 Field 1", "missing header key command")
     if #available(iOS 27, *) {
-      checkMenu(["Share, , s"], activate: true)
+      checkMenu([keyed("Share", "s")], activate: true)
       XCTAssertEqual(status.label, "Share 2 Body 0 Field 1")
     }
     app.buttons["Use body"].tap()
-    checkMenu(["Body, , s"])
+    checkMenu([keyed("Body", "s")])
     press("Share 0 Body 1 Field 2", "missing body key command")
     checkMenu([])
     press("Share 0 Body 1 Field 3", "disabled command fired")
@@ -74,17 +73,22 @@ final class Observe: XCTestCase {
       app.buttons["Open sheet"].tap()
       XCTAssertTrue(app.buttons["Popup"].exists)
       // Find Next owns Command-G. It must leave the other menu shortcuts available.
-      checkMenu(["Popup, , p"], activate: true)
+      checkMenu([keyed("Popup", "p")], activate: true)
       let actions = menu("File").filter {
         ["Start", "Finish", "Another deck", "Dismiss"].contains(
           $0.label.components(separatedBy: ",")[0])
       }
-      XCTAssertEqual(actions.map(\.label), ["Dismiss, , j"])
+      XCTAssertEqual(actions.map(\.label), [keyed("Dismiss", "j")])
       actions.first?.tap()
       XCTAssertFalse(app.buttons["Popup"].exists)
       XCTAssertEqual(status.label, "Share 1 Body 1 Field 3")
       checkMenu([])
     }
+  }
+
+  // From iOS 27.3, SpringBoard appends the key to the label of a row that shows its shortcut.
+  private func keyed(_ label: String, _ key: String) -> String {
+    if #available(iOS 27.3, *) { "\(label), , \(key)" } else { label }
   }
 
   @MainActor private func menu(_ title: String, afterGo: Bool = false) -> [XCUIElement] {
@@ -122,7 +126,7 @@ final class Observe: XCTestCase {
     func choose(_ title: String, _ command: String, enabled: Bool = false) {
       let rows = menu(title)
       if title == "Study" {
-        XCTAssertEqual(rows.map(\.label), ["Reveal", "Grade, , k", "Undo"])
+        XCTAssertEqual(rows.map(\.label), ["Reveal", keyed("Grade", "k"), "Undo"])
         if rows.count == 3 {
           XCTAssertEqual(rows[1].isEnabled, enabled)
           XCTAssertEqual(rows[1].frame.minY, rows[0].frame.maxY, accuracy: 1)
@@ -169,7 +173,8 @@ final class Observe: XCTestCase {
     func check(_ first: Bool) {
       let rows = menu("File").filter { $0.label.hasPrefix("Start") || $0.label.hasPrefix("Finish") }
       XCTAssertEqual(
-        rows.map(\.label), first ? ["Start, , j", "Finish"] : ["Start", "Finish, , j"])
+        rows.map(\.label),
+        first ? [keyed("Start", "j"), "Finish"] : ["Start", keyed("Finish", "j")])
       XCTAssertEqual(rows.map(\.isEnabled), [first, !first])
       dismissMenu(app)
     }
@@ -197,7 +202,7 @@ final class Observe: XCTestCase {
     }
     func grade(_ enabled: Bool, count: Int) {
       let rows = menu("Study")
-      XCTAssertEqual(rows.map(\.label), ["Reveal", "Grade, , k", "Undo"])
+      XCTAssertEqual(rows.map(\.label), ["Reveal", keyed("Grade", "k"), "Undo"])
       guard rows.count == 3 else { return }
       XCTAssertEqual(rows[1].isEnabled, enabled)
       if keyboard {
@@ -239,7 +244,7 @@ final class Observe: XCTestCase {
     app.buttons["Reveal"].tap()
     app.typeKey("k", modifierFlags: [.command, .shift])
     menu("Edit").first { $0.label == "Find" }?.tap()
-    XCTAssertTrue(system.collectionViews.buttons["Find Next, , g"].exists)
+    XCTAssertTrue(system.collectionViews.buttons[keyed("Find Next", "g")].exists)
     dismiss()
     app.typeKey("g", modifierFlags: .command)
     XCTAssertTrue(app.staticTexts["Grades 2"].exists)
