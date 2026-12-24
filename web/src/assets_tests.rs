@@ -184,7 +184,7 @@ component App:
   view:
     column:
       image "stamp" alt="Stamp" width=32 height=16 object-fit="contain" color="#008000" -exact-tint-color="currentColor"
-      image (colored ? "seal" : "stamp") testId="choice" width=32 height=16 object-fit="contain" color="#008000" style=[colored ? none : Ink]
+      image (colored ? "seal" : "stamp") alt="Choice" width=32 height=16 object-fit="contain" color="#008000" style=[colored ? none : Ink]
       button "Change" press=flip
 "##;
     let (dir, mut options) = crate::regressions_tests::fixture(source);
@@ -204,7 +204,9 @@ component App:
         let html = fs::read_to_string(options.out.join("index.html")).unwrap();
         assert_eq!(fs::read_to_string(options.out.join(&asset)).unwrap(), svg);
         assert!(html.contains(r#"aria-label="Stamp""#));
-        assert!(html.contains(&format!(r#"mask="url(/{asset})"#)));
+        assert!(html.contains(&format!(
+            r#"mask="url(/{asset}) center/var(--exact-mask-size) no-repeat""#
+        )));
         assert!(html.contains(&format!(r#"<image href="/{asset}""#)));
         assert!(!html.contains("<circle"));
     }
@@ -228,10 +230,86 @@ component App:
         assert!(!options.out.exists());
     }
     fs::write(app.join("app.json"), manifest).unwrap();
+    fs::write(path.join("badge.svg"), svg.replace("width=", "x=")).unwrap();
+    crate::regressions_tests::refused(&options, "needs a width and height in pixels");
+}
+
+#[test]
+fn seeded_template_names_keep_the_image_checks() {
+    let (dir, mut options) =
+        crate::regressions_tests::fixture("component App:\n  view: text \"\"\n");
+    let app = options.app.clone();
+    fs::create_dir_all(app.join("assets")).unwrap();
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#;
+    fs::write(app.join("assets/badge.svg"), svg).unwrap();
     fs::write(
-        app.join("app.contract"),
-        source.replace("seal", "/photo.png"),
+        app.join("app.json"),
+        r#"{"app":{"name":"Badges","id":"dev.exact.badges"},"web_image_templates":{"stamp":"assets/badge.svg","icons/seal":"assets/badge.svg","icons/badge":"assets/badge.svg","assets/plain":"assets/badge.svg"}}"#,
     )
     .unwrap();
-    crate::regressions_tests::refused(&options, "template image mask");
+    let mut write = |image: &str| {
+        let source = format!(
+            r#"component App:
+  state on = false
+  state name = "stamp"
+  action flip:
+    on = !on
+  action edit(value: string):
+    name = value
+  view:
+    column:
+      input value=name input=edit aria-label="Name"
+      button aria-label="Change" press=flip:
+        {image}
+"#
+        );
+        fs::write(app.join("app.contract"), source).unwrap();
+    };
+    const TINT: &str = r#"-exact-tint-color="currentColor""#;
+    for (image, why) in [
+        (
+            r#"image (on ? "symbol:add" : "symbol:sf/missing-glyph")"#.into(),
+            "no licensed portable web glyph",
+        ),
+        (
+            r#"image (on ? "stamp" : "symbol:sf/missing-glyph")"#.into(),
+            "no licensed portable web glyph",
+        ),
+        (
+            r#"image (on ? "symbol:add" : "/photo.png") alt="Badge""#.into(),
+            "separate image nodes",
+        ),
+        (
+            format!(r#"image (on ? "stamp" : "/photo.png") alt="Badge" {TINT}"#),
+            "template image mask",
+        ),
+        (
+            format!(r#"image ("icons/" + (on ? "photo.png" : "seal")) alt="Badge" {TINT}"#),
+            "template image mask",
+        ),
+        (
+            format!(r#"image name alt="Badge" {TINT}"#),
+            "template image mask",
+        ),
+        (r#"image name"#.into(), "no text alternative"),
+    ] {
+        write(&image);
+        crate::regressions_tests::refused(&options, why);
+    }
+    for image in [
+        r#"image (on ? "stamp" : "icons/seal")"#.to_owned(),
+        format!(r#"image ("icons/" + (on ? "badge" : "seal")) alt="Badge" {TINT}"#),
+        r#"image name alt="Badge""#.into(),
+        r#"image "assets/plain" alt="Badge""#.into(),
+        r#"image (on ? "assets/plain" : "stamp") alt="Badge""#.into(),
+    ] {
+        write(&image);
+        for fragment in [None, Some("App".to_owned())] {
+            options.fragment = fragment;
+            options.out = dir.path().join("site");
+            let result = crate::build(&options);
+            assert_eq!(result.exit_code, 0, "{image}: {:?}", result.findings);
+        }
+        options.fragment = None;
+    }
 }

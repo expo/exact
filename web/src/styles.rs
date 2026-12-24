@@ -500,11 +500,10 @@ pub(crate) fn node_styles(
             }
         };
         if id == StyleId::TintColor
-            && node.node_type == exact_kernel_style::NodeType::Image
             && node.style.mask.has(id)
-            && !plan.facts.templates.is_empty()
+            && super::props::artwork::templated(plan, &plan.node(exact_plan::NodesId(site)))
         {
-            declaration.push_str(super::props::artwork::TINT);
+            declaration.push_str(&super::props::artwork::tint(&declaration));
         }
         if split_dyn.is_some_and(|s| s.contains(&id)) {
             dyn_css.push_str(&declaration);

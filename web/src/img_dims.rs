@@ -405,6 +405,7 @@ mod tests {
                 &plan,
                 &app_canon,
                 None,
+                &serde_json::Value::Null,
                 cached,
                 false,
                 &mut std::path::Path::canonicalize,

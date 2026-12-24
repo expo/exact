@@ -667,6 +667,7 @@ impl<'p> Plan<'p> {
         plan.facts.effects.clone_from(&self.facts.effects);
         plan.facts.indexed.clone_from(&self.facts.indexed);
         plan.facts.url_input.clone_from(&self.facts.url_input);
+        plan.facts.templates.clone_from(&self.facts.templates);
         plan.facts
             .viewport_reads
             .clone_from(&self.facts.viewport_reads);

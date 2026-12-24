@@ -564,11 +564,9 @@ pub(crate) fn fixed_markup(plan: &Plan, binding: &exact_plan::BindingsRow) -> bo
 
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
-        || plan.view_nodes().any(|(id, node)| {
-            node.node_type == exact_kernel_style::NodeType::Image as u8
-                && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
-                    .any(|code| crate::active::depends(plan, code))
-        })
+        || plan
+            .view_nodes()
+            .any(|(id, node)| artwork::changing(plan, id, &node))
         || plan.view_bindings().any(|b| {
             (b.kind == exact_plan::BindingKind::Prop
                 && matches!(
@@ -1019,7 +1017,9 @@ pub(crate) fn expression_scoped(
             _ => Err("a changing input type needs text or password in every arm".into()),
         })?;
     }
-    if id == PropId::ImageSource && artwork::dynamic(plan, code) {
+    if id == PropId::ImageSource
+        && artwork::dynamic(plan, &plan.node(exact_plan::NodesId(site as u32)))
+    {
         plan.facts.live_rows.borrow_mut().symbols = true;
         return artwork::live_source(plan, site, code, scope, retained()?);
     }

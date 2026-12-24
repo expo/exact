@@ -4,7 +4,7 @@ use crate::expr::{self, Scope};
 use crate::projection::escape;
 use crate::resource::quote;
 use exact_core_engine::{DevStyleSnapshot, SsrNode};
-use exact_kernel_style::NodeType;
+use exact_kernel_style::{NodeType, StyleId};
 use exact_plan::{Code, NodesId, NodesRow};
 use exact_scene::Role;
 use std::collections::BTreeMap;
@@ -17,6 +17,75 @@ pub(crate) enum SymbolControl {
 
 pub(crate) fn is_symbol(plan: &Plan, source: &str) -> bool {
     source.starts_with("symbol:") || plan.facts.templates.contains_key(source)
+}
+
+/// The kinds of source an image can select.
+#[derive(Default)]
+struct Sources {
+    symbol: bool,
+    template: bool,
+    url: bool,
+    /// Some names exist only at run time.
+    open: bool,
+    /// The refusal for a listed symbol without web artwork.
+    missing: Option<String>,
+}
+
+impl Sources {
+    fn of(plan: &Plan, node: &NodesRow, code: Code) -> Self {
+        let mut found = Self::default();
+        if let Ok(Some(source)) = crate::lowering::text(plan, code) {
+            found.add(plan, &source);
+            return found;
+        }
+        // Keep the probe's expression helpers out of the publication.
+        let probe = plan.unselected();
+        let mut scope = Scope::at_arm(&probe, node.arm);
+        scope.finite_items = true;
+        scope.string_choices = true;
+        found.open = expr::finite(&probe, code, &scope, &mut |value| {
+            found.add(plan, value.as_str().unwrap_or_default());
+            Ok(String::new())
+        })
+        .is_err();
+        found
+    }
+
+    fn add(&mut self, plan: &Plan, source: &str) {
+        if plan.facts.templates.contains_key(source) {
+            self.template = true;
+        } else if source.starts_with("symbol:") {
+            self.symbol = true;
+            self.missing = self.missing.take().or(symbol(plan, source).err());
+        } else {
+            self.url = true;
+        }
+    }
+
+    fn only_artwork(&self) -> bool {
+        (self.symbol || self.template) && !self.url && !self.open
+    }
+}
+
+/// Whether an image can show a declared template.
+pub(crate) fn templated(plan: &Plan, node: &NodesRow) -> bool {
+    !plan.facts.templates.is_empty()
+        && node.node_type == NodeType::Image as u8
+        && crate::plan::first_prop(plan, node, PropId::ImageSource).is_some_and(|b| {
+            let sources = Sources::of(plan, node, b.expr);
+            sources.template || sources.open
+        })
+}
+
+/// Whether an update can change more than this image's URL and alternative.
+pub(crate) fn changing(plan: &Plan, site: usize, node: &NodesRow) -> bool {
+    let name = templated(plan, node)
+        .then(|| crate::plan::first_prop(plan, node, PropId::ImageSource))
+        .flatten();
+    node.node_type == NodeType::Image as u8
+        && role_inputs(plan, NodesId(site as u32))
+            .chain(name.map(|b| b.expr))
+            .any(|code| crate::active::depends(plan, code))
 }
 
 fn widget(role: &str) -> bool {
@@ -165,7 +234,7 @@ pub(crate) fn decorative(plan: &Plan, site: usize, initial: Option<bool>) -> boo
         }
     }
     // Unmounted rows and changing bindings also need the live emitter's
-    // decision. Keep the probe's expression helpers out of the publication.
+    // decision.
     let probe = plan.unselected();
     let mut scope = Scope::at_arm(&probe, node.arm);
     scope.finite_items = true;
@@ -173,8 +242,8 @@ pub(crate) fn decorative(plan: &Plan, site: usize, initial: Option<bool>) -> boo
     symbol_control(&probe, id)
         .live(&probe, &scope)
         .is_ok_and(|hidden| hidden.as_deref() == Some("true"))
-        && crate::projection::nodes::plan_element_in(&probe, &node, Some(&scope))
-            .is_ok_and(|(tag, _)| tag == "svg")
+        && crate::plan::first_prop(plan, &node, PropId::ImageSource)
+            .is_some_and(|b| Sources::of(plan, &node, b.expr).only_artwork())
 }
 
 impl SymbolControl {
@@ -338,8 +407,16 @@ pub(crate) fn template(url: &str, (width, height): (u32, u32)) -> Symbol {
     }
 }
 
-pub(crate) const TINT: &str =
-    "--exact-original:none;--exact-template:currentColor;--exact-mask-size:contain;";
+/// Fill a template with its tint. `css` is the tint's own declaration, or empty
+/// when the tint is the text color. A template keeps the value itself because a
+/// live `color` on the same image can replace that declaration.
+pub(crate) fn tint(css: &str) -> String {
+    let ink = css
+        .strip_prefix("color:")
+        .and_then(|css| css.strip_suffix(';'))
+        .unwrap_or("currentColor");
+    format!("--exact-original:none;--exact-template:{ink};--exact-mask-size:contain;")
+}
 
 /// Portable web artwork is declared in the schema under the repository's MIT licence.
 /// Opaque platform names with no web row remain a named build refusal.
@@ -379,11 +456,14 @@ pub(crate) fn symbol(plan: &Plan, source: &str) -> Result<Symbol, String> {
     })
 }
 
-/// A design with portable icons can construct icon names from live data.
-/// Literal sources still go through the static symbol and URL checks.
-pub(crate) fn dynamic(plan: &Plan, code: exact_plan::Code) -> bool {
-    (!plan.icons.is_empty() || !plan.facts.templates.is_empty())
-        && !matches!(crate::lowering::text(plan, code), Ok(Some(_)))
+/// A design with portable icons or template images can construct their names
+/// from live data. Literal sources, and choices that name neither, still go
+/// through the static symbol and URL checks.
+pub(crate) fn dynamic(plan: &Plan, node: &NodesRow) -> bool {
+    crate::plan::first_prop(plan, node, PropId::ImageSource).is_some_and(|b| {
+        !matches!(crate::lowering::text(plan, b.expr), Ok(Some(_)))
+            && (!plan.icons.is_empty() || templated(plan, node))
+    })
 }
 
 pub(super) fn live_source(
@@ -395,22 +475,27 @@ pub(super) fn live_source(
 ) -> Result<String, String> {
     let src = format!("$symbolSource({value})");
     let id = NodesId(site as u32);
-    let hidden = symbol_control(plan, id).live(plan, scope)?;
-    let tinted = !plan.facts.templates.is_empty()
-        && crate::plan::first_style(plan, &plan.node(id), exact_kernel_style::StyleId::TintColor)
-            .is_some();
-    if hidden.is_some() || tinted {
-        let (mut symbol, mut url) = (false, false);
-        let finite = expr::finite(plan, code, scope, &mut |v| {
-            let art = v.as_str().is_some_and(|s| is_symbol(plan, s));
-            symbol |= art;
-            url |= !art;
-            Ok(String::new())
-        });
-        if tinted && url && finite.is_ok() {
+    if !plan.facts.templates.is_empty() {
+        let node = plan.node(id);
+        let sources = Sources::of(plan, &node, code);
+        // The page checks an icon name that is built from live data.
+        let listed = plan.icons.is_empty();
+        if crate::plan::first_style(plan, &node, StyleId::TintColor).is_some()
+            && (sources.url || sources.open && listed)
+        {
             return Err(super::RASTER_TINT.into());
         }
-        if let Some(test) = hidden.filter(|_| symbol || finite.is_err()) {
+        if let Some(why) = sources.missing.filter(|_| listed) {
+            return Err(why);
+        }
+    }
+    if let Some(test) = symbol_control(plan, id).live(plan, scope)? {
+        let mut symbol = false;
+        let finite = expr::finite(plan, code, scope, &mut |v| {
+            symbol |= v.as_str().is_some_and(|s| is_symbol(plan, s));
+            Ok(String::new())
+        });
+        if symbol || finite.is_err() {
             return Ok(format!(
                 "...((src,h)=>Array.isArray(src)?{{src,'aria-hidden':h}}:{{src}})({src},{test})"
             ));
@@ -420,13 +505,10 @@ pub(super) fn live_source(
 }
 
 pub(crate) fn wrap(plan: &Plan, node: &NodesRow, row: String) -> String {
-    if node.node_type != NodeType::Image as u8
-        || !crate::plan::first_prop(plan, node, PropId::ImageSource)
-            .is_some_and(|b| dynamic(plan, b.expr))
-    {
+    if node.node_type != NodeType::Image as u8 || !dynamic(plan, node) {
         return row;
     }
-    let tinted = crate::mode::style(plan, node, exact_kernel_style::StyleId::TintColor).is_some();
+    let tinted = crate::mode::style(plan, node, StyleId::TintColor).is_some();
     format!("$symbolRow({row},{tinted})")
 }
 

@@ -642,6 +642,7 @@ fn prepare_inner(
         &plan,
         app,
         standalone.then_some(manifest),
+        &manifest["web_image_templates"],
         census.asset_cache.as_deref(),
         !census.edit_only,
         resolve,

@@ -147,7 +147,7 @@ pub(crate) fn hashed_path(name: &str, digest: &str) -> String {
     }
 }
 
-pub(crate) fn local_asset(source: &str) -> Option<(&str, &str)> {
+fn local_asset(source: &str) -> Option<(&str, &str)> {
     let path = source.strip_prefix('/').unwrap_or(source);
     path.starts_with("assets/").then_some(())?;
     Some(path.split_at(path.find(['?', '#']).unwrap_or(path.len())))
@@ -920,7 +920,8 @@ fn dynamic_asset_sources(plan: &Plan, seeds: &[(Code, Option<ArmsId>)]) -> Vec<S
 pub(crate) fn collect(
     plan: &Plan,
     app: &Path,
-    manifest: Option<&serde_json::Value>,
+    page: Option<&serde_json::Value>,
+    templates: &serde_json::Value,
     installed: Option<&Cache>,
     emit: bool,
     resolve: &mut crate::ResolveInput,
@@ -940,13 +941,17 @@ pub(crate) fn collect(
                 continue;
             }
             match crate::lowering::text(plan, binding.expr) {
+                // A template name can look like a path.
+                Ok(Some(source)) if templates.get(&source).is_some() => {}
                 Ok(Some(source)) => sources.push(source),
                 _ => dynamic_seeds.push((binding.expr, node.arm)),
             }
         }
     }
     if !dynamic_seeds.is_empty() {
-        sources.extend(dynamic_asset_sources(plan, &dynamic_seeds));
+        let mut found = dynamic_asset_sources(plan, &dynamic_seeds);
+        found.retain(|source| templates.get(source).is_none());
+        sources.extend(found);
     }
     let fonts: BTreeSet<_> = plan
         .faces
@@ -1032,23 +1037,21 @@ pub(crate) fn collect(
         }
         Ok(())
     };
-    if let Some(m) = manifest {
+    if let Some(m) = page {
         head::emit(plan, m, &mut result, &mut add)?;
-        if let Some(files) = m["web_image_templates"].as_object() {
-            for (name, value) in files {
-                let file = value
-                    .as_str()
-                    .expect("the manifest admits local template paths");
-                add(&mut result, file)?;
-                let asset = &result.fingerprints[file];
-                let dims = asset
-                    .dims
-                    .flatten()
-                    .ok_or_else(|| format!("Image template {file} needs a width and height"))?;
-                let art = crate::projection::props::artwork::template(&asset.published_path, dims);
-                result.templates.insert(name.clone(), art);
-            }
-        }
+    }
+    for (name, value) in templates.as_object().into_iter().flatten() {
+        let file = value
+            .as_str()
+            .expect("the manifest admits local template paths");
+        add(&mut result, file)?;
+        let asset = &result.fingerprints[file];
+        let dims = asset
+            .dims
+            .flatten()
+            .ok_or_else(|| format!("Image template {file} needs a width and height in pixels"))?;
+        let art = crate::projection::props::artwork::template(&asset.published_path, dims);
+        result.templates.insert(name.clone(), art);
     }
     for row in &plan.icons {
         if let Some(file) = exact_core_plan::icons::icon_of(plan, row).and_then(icon_file) {

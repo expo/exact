@@ -1,4 +1,5 @@
 //! Finite style alternatives for the live template and their build-time declarations.
+use crate::projection::props::artwork;
 use crate::{
     census::Census,
     expr::Scope,
@@ -372,12 +373,10 @@ impl Site<'_> {
                 css.text
             };
             if style == StyleId::TintColor
-                && !plan.facts.templates.is_empty()
                 && !exact_plan_kernel_helpers::bridge::unsets(b.id, value)
-                && plan.node(exact_plan::NodesId(node_site as u32)).node_type
-                    == exact_kernel_style::NodeType::Image as u8
+                && artwork::templated(plan, &plan.node(exact_plan::NodesId(node_site as u32)))
             {
-                css.push_str(crate::projection::props::artwork::TINT);
+                css.push_str(&artwork::tint(&css));
             }
             Ok(quote(&css))
         };
