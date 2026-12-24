@@ -524,6 +524,7 @@ grow = [
   [65, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
   [18, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
   [86, "Give a covered web page no room beside the page on top. An `outlet` draws the pages of a stack one after another."],
+  [117, "A page that adopts its published markup without comparing it has to know from its history entry and its address that the markup is what the view would draw."],
 ]
 
 [[piece]]
