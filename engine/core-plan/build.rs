@@ -52,6 +52,10 @@ macro_rules! admission {
     ) => {
         fn styles() -> Vec<StyleId> {
             let inline = product::inline_sides();
+            println!("cargo:rustc-check-cfg=cfg(exact_inline_sides)");
+            if inline {
+                println!("cargo:rustc-cfg=exact_inline_sides");
+            }
             StyleId::ALL.into_iter()
                 .filter(|id| inline || ![$(StyleId::$side),*].contains(id))
                 .collect()
