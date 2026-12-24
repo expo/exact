@@ -1,4 +1,4 @@
-//! Resolve a flat shortcut menu in the opener's current visit (LLP 1197 D1).
+//! Resolve a flat shortcut menu in the opener's visit or the window (LLP 1197 D1).
 use super::*;
 use exact_core_engine::terminal_menus::Occurrence;
 

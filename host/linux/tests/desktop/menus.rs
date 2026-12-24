@@ -214,10 +214,10 @@ fn seeded_disabled_or_ambiguous_target_must_not_dispatch() {
 }
 
 #[test]
-fn a_button_in_a_visit_opens_and_closes_a_window_menu() {
+fn a_button_in_any_visit_opens_and_closes_a_window_menu() {
     let source = r#"routes nav:
-  tab home "/"
-  tab saved "/saved"
+  home "/"
+  item "/item"
 component App:
   state count = 0
   action choose:
@@ -227,32 +227,41 @@ component App:
       main navigationBack="back" width="100%" flex=1:
         for e in stack(nav) key=e.id:
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
-            button "Open" popovertarget="shared" testId="open"
+            button "Open" popovertarget="shared" testId=`open-${e.name}`
+            link "Next" href="/item" testId=`next-${e.name}`
       text `Chosen ${count}` testId="count"
       column id="shared" popover="auto" role="menu" position="absolute":
         button "Choose" role="menuitem" press=choose popovertarget="shared" popovertargetaction="hide" testId="choice"
 "#;
     let mut host = menu_host(source, (390, 410));
-    for (action, visible, count) in [
-        ("open", true, "Chosen 0"),
-        ("choice", false, "Chosen 1"),
-        ("open", true, "Chosen 1"),
-        ("Escape", false, "Chosen 1"),
-    ] {
-        if action == "Escape" {
-            host.key(exact_linux::Key::Named("Escape")).unwrap();
-        } else {
-            host.press(host.find(action).unwrap()).unwrap();
+    for (count, page) in ["home", "item"].into_iter().enumerate() {
+        for (action, visible, count) in [
+            (format!("open-{page}"), true, count),
+            ("choice".into(), false, count + 1),
+            (format!("open-{page}"), true, count + 1),
+            ("Escape".into(), false, count + 1),
+        ] {
+            if action == "Escape" {
+                host.key(exact_linux::Key::Named("Escape")).unwrap();
+            } else {
+                host.press(host.find(&action).unwrap()).unwrap();
+            }
+            host.frame().unwrap();
+            assert_eq!(
+                host.text("count").as_deref(),
+                Some(&*format!("Chosen {count}"))
+            );
+            assert_eq!(
+                host.stage()
+                    .controls
+                    .iter()
+                    .any(|c| Some(c.node) == host.find("choice")),
+                visible,
+                "{page} {action}"
+            );
         }
+        host.press(host.find(&format!("next-{page}")).unwrap())
+            .unwrap();
         host.frame().unwrap();
-        assert_eq!(host.text("count").as_deref(), Some(count));
-        assert_eq!(
-            host.stage()
-                .controls
-                .iter()
-                .any(|c| Some(c.node) == host.find("choice")),
-            visible,
-            "{action}"
-        );
     }
 }

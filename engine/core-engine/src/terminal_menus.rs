@@ -78,9 +78,10 @@ impl TerminalCompanion {
         })
     }
 
-    /// A repeated id in another mounted visit is independent. The opener of a
-    /// menu also reaches the window's own menus. Within the same surface
-    /// ambiguity disables the action, even for a hidden root.
+    /// A repeated id in another mounted visit is independent. The window's own
+    /// menus, and a sheet around the whole stack, are in reach of every visit.
+    /// Within the same surface ambiguity disables the action, even for a hidden
+    /// root.
     pub fn resolve_id(
         &self,
         scene: &Snapshot,
@@ -91,16 +92,13 @@ impl TerminalCompanion {
         if id.is_empty() {
             return None;
         }
-        let opens = self
-            .nodes
-            .get(&from.node)
-            .is_some_and(|m| m.popover.is_some() || m.context_popover.is_some());
+        let drags = self.nodes.get(&from.node).is_some_and(|m| m.height_drag);
         let mut candidates = self.nodes.iter().filter_map(|(&n, m)| {
             if m.id.as_deref() != Some(id) || covered(n) {
                 return None;
             }
             let to = self.mounted(scene, n)?;
-            let shared = opens && to.visit.is_none() && self.menu_root(n);
+            let shared = to.visit.is_none() && (drags || self.menu_root(n));
             ((from.visit == to.visit || shared) && from.surface == to.surface).then_some(to)
         });
         let first = candidates.next()?;
