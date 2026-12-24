@@ -273,9 +273,14 @@ mod native {
                 "component App:\n  view:\n    column width=372 background-color=\"#ffffff\":\n      {text}\n"
             ))
         };
-        let joined =
-            page("text width=372 font-size=24:\n        strong \"Find \"\n        text \"Ticket\"");
-        assert!(joined == page("text \"Find Ticket\" width=372 font-size=24 font-weight=700"));
+        let paragraph = |first: &str| {
+            page(&format!(
+                "text width=372 font-size=24:\n        {first}\n        text \"Ticket\""
+            ))
+        };
+        let strong = paragraph("strong \"Find \"");
+        assert!(strong == paragraph("text \"Find \" font-weight=700"));
+        assert!(strong != paragraph("text \"Find \""));
     }
 
     #[test]
@@ -296,17 +301,14 @@ mod native {
     }
 
     #[test]
-    fn seeded_directwrite_takes_the_font_of_an_empty_first_run() {
+    fn seeded_directwrite_takes_the_line_height_of_an_empty_first_run() {
         let page = |text: &str| {
             render(&format!(
                 "component App:\n  view:\n    column width=372 background-color=\"#ffffff\":\n      text {text}\n"
             ))
         };
-        let font = "font-size=32 font-weight=700";
-        let joined = page(&format!(
-            "width=372:\n        text \"\" {font}\n        text \"Ticket\""
-        ));
-        assert!(joined == page(&format!("\"Ticket\" width=372 {font}")));
+        let joined = page("width=372:\n        text \"\" line-height=3\n        text \"Ticket\"");
+        assert!(joined == page("\"Ticket\" width=372 line-height=3"));
         assert!(joined != page("\"Ticket\" width=372"));
     }
 

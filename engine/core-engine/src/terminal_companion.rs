@@ -169,7 +169,7 @@ fn presentation<const SPARSE: bool>(
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
     // A field needs the type for its placeholder and editor. An empty run can give its
-    // paragraph the font, and a paragraph of runs its wrapping.
+    // paragraph the line height, and a paragraph of runs its wrapping.
     if let Some(layout) = row.layout.filter(|_| !SPARSE || typed || row.text != "") {
         let text = layout.text;
         let size = text.size(layout.font_size);
