@@ -1798,6 +1798,7 @@ grow = [
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
   [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
+  [153, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
 ]
 
 [[piece]]
@@ -2777,6 +2778,7 @@ grow = [
   [48, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
   [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
   [8, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
+  [120, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
 ]
 
 [[piece]]
@@ -5644,11 +5646,11 @@ path = "engine/list-index"
 check = "cargo test -p exact-list-index"
 seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
 interface = "engine/list-index/src/lib.rs"
-ceiling = 900
+ceiling = 905
 
 [[piece]]
 path = "engine/scroll-placement"
 check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
-ceiling = 329
+ceiling = 371
