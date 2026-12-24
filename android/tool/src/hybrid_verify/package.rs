@@ -244,7 +244,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
          SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
          ExactPickerHostStubKt CaretStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         FieldSchemeStubKt ExactDynamicPaletteStubKt
-         ExactLocalCallsStubKt ExactWallClockStubKt PreferredLanguagesStubKt InstalledVersionStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
+         ExactLocalCallsStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
          ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()
         .chain(placement.then_some("PlacementStub"))
