@@ -226,7 +226,7 @@ fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
 }
 
 fn recording(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, String)> {
-    let mut schema = local::recording_schema(plan, id, exact_pkg_media::schema())?;
+    let mut schema = local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android)?;
     let config = crate::hybrid_verify::app_config(root)?;
     let slice = &schema.slices[0];
     let permission = slice
