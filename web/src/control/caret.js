@@ -14,7 +14,7 @@ function watchCaret(n){
 function caretView(n){
   const mirror=document.createElement('div'),style=getComputedStyle(n),{clientWidth:width,clientHeight:height}=n;
   for(const name of ['fontFamily','fontSize','fontStyle','fontWeight','lineHeight','letterSpacing','wordSpacing','tabSize','direction','textAlign','textIndent','textTransform','whiteSpace','wordBreak','overflowWrap','padding'])mirror.style[name]=style[name];
-  Object.assign(mirror.style,{position:'fixed',visibility:'hidden',display:'block',boxSizing:'border-box',width:width+'px',left:0,top:0});
+  Object.assign(mirror.style,{position:'fixed',visibility:'hidden',display:'block',boxSizing:'border-box',border:0,margin:0,width:width+'px',left:0,top:0});
   return {mirror,width,height,top:n.scrollTop};
 }
 function caretLine(n,{mirror}){
@@ -30,11 +30,11 @@ function keepCaret(n){
   if(!n.isConnected)caretResize.unobserve(n);
   if(!n.clientHeight)return;
   const seen=n._caret,view=caretView(n);
-  if(seen&&(seen.width!==view.width||seen.height!==view.height)&&n.scrollHeight>view.height){
-    const old=caretLine(n,seen),middle=old&&old[0]+old[1]/2-seen.top;
-    if(middle>=0&&middle<seen.height){
-      const [line,size]=caretLine(n,view);
-      n.scrollTop=Math.min(line,Math.max(n.scrollTop,line+size-view.height));
+  if(seen&&!n.readOnly&&(seen.mirror.style.cssText!==view.mirror.style.cssText||seen.height!==view.height)&&n.scrollHeight>view.height){
+    const old=caretLine(n,seen),line=caretLine(n,view),middle=old&&old[0]+old[1]/2-seen.top;
+    if(line&&middle>=0&&middle<seen.height){
+      const top=Math.min(line[0],Math.max(n.scrollTop,line[0]+line[1]-view.height));
+      n.scrollTo({top,behavior:'instant'});
     }
   }
   view.top=n.scrollTop;

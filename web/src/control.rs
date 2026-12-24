@@ -567,9 +567,10 @@ impl Hooks {
                 let offered = !reads && bound_value(plan, &node) && editable(plan, site);
                 hooks.editable |= offered;
                 let always = |prop, value| {
-                    props::binding(plan, site, prop)
-                        .and_then(|binding| crate::bindings::constant_value(plan, binding.expr))
-                        == Some(exact_plan::Value::Bool(value))
+                    props::binding(plan, site, prop).and_then(|binding| {
+                        crate::bindings::constant_value(plan, binding.expr)
+                            .or_else(|| crate::bindings::fixed_value(plan, binding.expr))
+                    }) == Some(exact_plan::Value::Bool(value))
                 };
                 hooks.caret |= textarea
                     && (reads || offered)
