@@ -15,6 +15,9 @@ pub(super) fn source_readers(
     plan: &Plan,
     admission: &exact_core_plan::Admission,
 ) {
+    if !plan.visit_inputs.is_empty() {
+        selectors.push_str(".with_visit_inputs()");
+    }
     if !plan.resource_pages.is_empty() {
         selectors.push_str(".with_pages()");
     }
