@@ -8,6 +8,33 @@ fn opaque(size: u32) -> Pixmap {
     image
 }
 
+fn assert_primary_rejected(primary: Option<Pixmap>) {
+    let app = tempfile::tempdir().unwrap();
+    opaque(1024).save_png(app.path().join("alt.png")).unwrap();
+    let mut manifest = json!({"alternate_icons":[{"name":"Alt","icons":[{"src":"alt.png"}]}]});
+    if let Some(image) = primary {
+        image.save_png(app.path().join("primary.png")).unwrap();
+        manifest["icons"] = json!([{"src":"primary.png","sizes":"1024x1024"}]);
+    }
+    let Err(error) = catalog(app.path(), &manifest, false) else {
+        panic!("accepted alternate icons without a usable primary icon");
+    };
+    assert!(
+        error.contains("opaque 1024x1024 PNG") && error.contains("AppIcon"),
+        "{error}"
+    );
+}
+
+#[test]
+fn seeded_missing_primary_icon() {
+    assert_primary_rejected(None);
+}
+
+#[test]
+fn seeded_transparent_primary_icon() {
+    assert_primary_rejected(Some(Pixmap::new(1024, 1024).unwrap()));
+}
+
 fn assert_rejected(image: Pixmap, mut icon: Value) {
     let app = tempfile::tempdir().unwrap();
     image.save_png(app.path().join("alt.png")).unwrap();
