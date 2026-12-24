@@ -304,6 +304,12 @@ extension ExactMacAppDelegate {
     until("playback past the authored time") { player.currentTime().seconds > 2.5 }
     press("play")
     until("a pause that keeps the playhead, \(live())") { player.rate == 0 }
+    let pausedAt = player.currentTime().seconds
+    press("loop")
+    until("loop change after playback advanced to \(pausedAt), \(live())") {
+      player.actionAtItemEnd == .pause && player.currentItem?.status == .readyToPlay
+        && abs(player.currentTime().seconds - pausedAt) < 0.05
+    }
     press("untime")
     let settled = Date().addingTimeInterval(0.2)
     until("the main loop") { Date() > settled }
