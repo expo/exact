@@ -4299,7 +4299,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1063
+ceiling = 1065
 
 [[piece]]
 path = "host/windows/app"
