@@ -168,8 +168,7 @@ function placeNow(apply){
  }
 }
 /*}else{*//*}scroll-task*//*private-offsets{*/const filtered=saved&&!captures.get(historyEntry().key)?.scroll;
-/*}else{*//*}private-offsets*//*kept{*/const kept=new Set();
-/*scroll-task{*/if(!task)/*}else{*//*}scroll-task*/r._kept=saved?null:Object.assign(kept,{visit:routeTop()[0],nodes:()=>[document.scrollingElement??r,...routeScrollers()]});
+/*}else{*//*}private-offsets*//*kept{*/const kept=r._kept=/*scroll-task{*/task||/*}else{*//*}scroll-task*/saved?null:Object.assign(new Map(),{visit:routeTop()[0],nodes:()=>[document.scrollingElement??r,...routeScrollers()]});
 /*}else{*//*}kept*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*/
  /*private-offsets{*/if(left===undefined){
    let offsets=node._offsets;
@@ -178,7 +177,8 @@ function placeNow(apply){
    top=offsets?.scrollTop??0;
  }
  /*}else{*//*}private-offsets*/const p=node!==window?node:document.scrollingElement,move=(a,b,n)=>a!==b&&(Math.abs(b)<=n||live&&Math.sign(b)*n!==a);
- /*kept{*/if(kept.has(p)&&kept.visit===routeTop()[0])return;
+ /*kept{*/const [x,y]=kept?.visit===routeTop()[0]&&kept.get(p)||[];
+ [left,top]=[x?p.scrollLeft:left,y?p.scrollTop:top];
  /*}else{*//*}kept*//*scroll-task{*/if(task){const x=p.scrollLeft,y=p.scrollTop;if(x!==left||y!==top)(undo??=[]).push([p,x,y]);}/*}else{*//*}scroll-task*/
  if(/*scroll-task{*/task||/*}else{*/!restore&&node!==window||/*}scroll-task*/move(p.scrollLeft,left,p.scrollWidth-p.clientWidth)||move(p.scrollTop,top,p.scrollHeight-p.clientHeight))node.scrollTo({left,top,behavior:'instant'});
 }

@@ -11,6 +11,7 @@ const commands = {
   row: 'scrollIntoView("rows", 30, block="start")',
   enter: 'scrollIntoView("rows", 30, block="start")\n    focus("row-30")',
   field: 'focus("deep")',
+  search: 'focus("search")\n    scrollBy("results", 0, 90)',
 };
 const names = Object.keys(commands);
 const each = line => names.map(name => line(name) + '\n').join('');
@@ -22,16 +23,27 @@ const source = `routes nav
   notfound Page
     render=build
 component App
+  state found = false
   provide
-${each(name => `    ${name} = ${name}`)}${each(name => `  action ${name}\n${name === 'show' ? '' : '    nav = push(nav, path("far"))\n'}    ${commands[name]}`)}  view
+    found = found
+    find = find
+${each(name => `    ${name} = ${name}`)}  action find
+    found = true
+${each(name => `  action ${name}\n${name === 'show' ? '' : '    nav = push(nav, path("far"))\n'}    ${commands[name]}`)}  view
     column
       outlet
 component Page
   inject
+    found: bool
+    find: action
 ${each(name => `    ${name}: action`)}  view
     column
-${each(name => `      button "${name}" press=${name} testId="${name}"`)}      column id="box" testId="box" height=120 overflow-y="auto"
-        box height=300 flex-shrink=0
+${each(name => `      button "${name}" press=${name} testId="${name}"`)}      input id="search" value="" focus=find aria-label="Search"
+      if found
+        column id="results" testId="results" height=120 overflow-y="auto"
+          box height=600 flex-shrink=0
+      column id="box" testId="box" height=120 width=200 overflow="auto"
+        box height=300 width=600 flex-shrink=0
         text "Mark" id="mark"
         box height=300 flex-shrink=0
       list id="rows" testId="rows" virtualized=true estimated-item-height=40 height="200px"
@@ -79,16 +91,17 @@ const press = command => `${root}.querySelector('${byTestId(command)}').click()`
 const run = ({evaluate}, command) => evaluate(`(async()=>{
   ${press(command)};
   await release();
-  const top = box => Math.round(${root}.querySelector(box).scrollTop);
-  return [top('${byTestId('box')}'), top('${byTestId('rows')}'), scrollY > 2000, document.activeElement.id.split('@')[0]];
+  const top = box => Math.round(${root}.querySelector(box)?.scrollTop ?? 0);
+  return [top('${byTestId('box')}'), top('${byTestId('rows')}'), top('${byTestId('results')}'), scrollY > 2000, document.activeElement.id.split('@')[0]];
 })()`);
 
 const cases = {
-  reveal: [300, 0, false, ''],
-  nudge: [90, 0, false, ''],
-  row: [0, 1200, false, ''],
-  enter: [0, 1200, false, 'row-30'],
-  field: [0, 0, true, 'deep'],
+  reveal: [300, 0, 0, false, ''],
+  nudge: [90, 0, 0, false, ''],
+  row: [0, 1200, 0, false, ''],
+  enter: [0, 1200, 0, false, 'row-30'],
+  field: [0, 0, 0, true, 'deep'],
+  search: [0, 0, 90, false, 'search'],
 };
 
 export function registerScrollCommands({modes, page, publisher, temp}) {
@@ -102,24 +115,26 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
     });
 
   test('the frame that places a page undoes a scroll that the turn did not mark', async () => {
-    for (const [command, [, , , focused]] of Object.entries(cases))
+    for (const [command, place] of Object.entries(cases))
       await page('release', source, async p => {
         await p.evaluate('release().then(hold)');
-        expect(await run(p, command), command).toEqual([0, 0, false, focused]);
-      }, {seed:html => held(html).replace('kept.add(node)', '0')});
+        expect(await run(p, command), command).toEqual([0, 0, 0, false, place.at(-1)]);
+      }, {seed:html => held(html).replace('kept.set(', '[].push(')});
   });
 
-  test('a box that the command left alone starts at the top of the new page', async () => {
-    await page('release', source, async p => {
-      await p.evaluate(`release().then(()=>{
-        hold();
-        ${press('row')};
-        ${root}.querySelector('${byTestId('box')}').scrollTop = 200;
-        return release();
-      })`);
-      const top = box => p.evaluate(`Math.round(${root}.querySelector('${byTestId(box)}').scrollTop)`);
-      expect([await top('box'), await top('rows')]).toEqual([0, 1200]);
-    }, {seed:held});
+  test('the frame places the boxes and axes that no command moved', async () => {
+    for (const [command, place] of [['row', [0, 0]], ['nudge', [0, 200]]])
+      await page('release', source, async p => {
+        expect(await p.evaluate(`(async()=>{
+          await release();
+          hold();
+          ${press(command)};
+          const box = ${root}.querySelector('${byTestId('box')}');
+          box.scrollTo(150, 200);
+          await release();
+          return [box.scrollLeft, box.scrollTop];
+        })()`), command).toEqual(place);
+      }, {seed:held});
   });
 
   test('a scroll does not reach the page that the user returns to', async () => {
