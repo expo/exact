@@ -2567,6 +2567,7 @@ grow = [
   [29, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [8, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [5, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
+  [109, "Native apps resolve fixed Forma colours in both appearances, update text and paint together and preserve sharp transitions in gradients with wide-colour stops."],
 ]
 
 [[piece]]
