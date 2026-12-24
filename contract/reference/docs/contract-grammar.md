@@ -309,7 +309,9 @@ preferred languages, in order. Android tries its display language first. For
 each language, Exact tries the full tag and then shorter prefixes, so someone who
 prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
 match ends the search, even when it is the base table. If no language matches,
-Exact uses the base table. Terminal apps do not read the person's languages.
+Exact uses the base table. Some apps do not read this list yet: terminal apps,
+apps with an account collection on Apple platforms and Linux, and Linux apps
+with `app.ts` or HTTP data.
 
 On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
 available table among `de-AT`, `de` and the base table. On macOS the switch
