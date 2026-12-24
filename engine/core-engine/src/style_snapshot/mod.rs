@@ -384,26 +384,6 @@ impl DevScope<'_> {
         index.lookup(query, &list, key.as_str()?)
     }
 
-    /// Answer an at-read derive from the index. The reader can stand in a row below the
-    /// derive's owner, so the key reads only the frames up to the owner.
-    fn owned_lookup(&mut self, derive: u32) -> Option<Value> {
-        let row = self.plan.unsettled_body(derive)?;
-        if self.tracked_reads.is_some() || self.state.index.lookups.is_empty() {
-            return None;
-        }
-        let end = row.owner.map_or(Some(0), |arm| {
-            let region = Some(self.plan.arm(arm).region.0);
-            Some(self.frames.iter().rposition(|f| f.region() == region)? + 1)
-        })?;
-        let mut owner = DevScope {
-            frames: &self.frames[..end],
-            extra_derives: self.extra_derives,
-            tracked_reads: None,
-            ..*self
-        };
-        owner.lookup(row.body)
-    }
-
     fn frame_at(&self, depth: u16, pc: usize) -> Result<&FrameKind, Trap> {
         row_or_bound_frame_at(self.frames, depth).ok_or(Trap::BadScope { pc, depth })
     }
@@ -1444,7 +1424,7 @@ pub fn project_document(
             .next()
             .filter(|_| plan.str(row.source) == exact_plan_analysis::viewport::SOURCE)
     };
-    let settle = plan.resources.iter().any(|r| viewport_gate(r).is_some());
+    let settle = plan.resources.iter().any(|r| r.gate.len != 0);
     let overrides =
         |s: &exact_plan::SlotsRow, name: &str| s.owner.is_none() && plan.str(s.name) == name;
     eval.init_slots(|i, row| Some(SlotsId(i as u32)) != plan.router && !(settle && row.late));
@@ -1455,8 +1435,8 @@ pub fn project_document(
             }
         }
     }
-    if settle {
-        // As at mount, gates see the opening slots and earlier answers. Late slots see settled rows.
+    if plan.resources.iter().any(|r| viewport_gate(r).is_some()) {
+        // As at mount, gates see the opening slots and earlier answers.
         for i in resource_evaluation_order(plan)? {
             let row = &plan.resources[i];
             let Some(gate) = viewport_gate(row) else {
@@ -1468,6 +1448,23 @@ pub fn project_document(
                 eval.current_resources[i] = false;
             }
         }
+    }
+    if settle {
+        // The overrides and the closed viewports can outdate a derive.
+        eval.cached_derives.get_mut().fill(None);
+        for (i, row) in plan.resources.iter().enumerate() {
+            // A gate that opening state holds closed asks for nothing. The app settles the others,
+            // and the web restores the flags of the platform's own answers.
+            let gate = row.gate.iter().next().map(|gate| plan.arg(gate).expr);
+            let closed = !exact_plan::runner_owned_source(plan.str(row.source))
+                && gate.is_some_and(|gate| {
+                    index::opens_alike(plan, gate)
+                        && eval.eval_in(plan, gate, &[]) == Ok(Value::Bool(false))
+                });
+            eval.pending_resources[i] &= !closed;
+        }
+        // Late slots see settled rows.
+        eval.cached_derives.get_mut().fill(None);
         eval.init_slots(|_, row| {
             row.late && !slot_overrides.iter().any(|(name, _)| overrides(row, name))
         });

@@ -108,6 +108,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         defaults: !plan.declared_defaults().is_empty(),
         functions: plan.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0,
         live: plan.has_live_sources(),
+        rereads: plan.has_http_context(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -256,6 +257,9 @@ fn link_product<const EMIT: bool>(
     native::require_presenters(p, native_target)?;
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
+    if module_development || p.has_http_context() {
+        out.push_str(exact_plan::code_links::REREADS);
+    }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }

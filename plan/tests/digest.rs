@@ -143,13 +143,14 @@ fn paginated_opcodes_negotiate_with_their_table() {
 #[test]
 fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     use exact_plan::code_links::Archive;
-    for bits in 0..32 {
+    for bits in 0..64 {
         let code = Archive {
             paged: bits & 1 != 0,
             defaults: bits & 2 != 0,
             functions: bits & 4 != 0,
             live: bits & 8 != 0,
-            shared_derives: bits & 16 != 0,
+            rereads: bits & 16 != 0,
+            shared_derives: bits & 32 != 0,
         };
         assert_eq!(Archive::parse(&code.to_string()), Some(code));
     }

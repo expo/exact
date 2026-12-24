@@ -7,6 +7,14 @@ pub(super) const RESOURCE: &str = "origin.plan";
 const ARCHIVE: &str = "exact_apple_origin";
 pub(super) const START: &str = "_exact_apple_origin_start";
 
+impl OriginArchive {
+    pub(crate) fn with_updates(mut self, updates: bool) -> Self {
+        self.code.paged |= updates;
+        self.code.rereads |= updates;
+        self
+    }
+}
+
 /// Both the registry reader and the nested account reader use this archive's code storage.
 pub(super) fn select_code(cargo: &mut std::process::Command, archive: OriginArchive) {
     cargo.env("EXACT_ORIGIN_CODE", archive.code.to_string());

@@ -230,11 +230,6 @@ impl OriginArchive {
             collection: OriginCollection::for_plan(&opened).check(opened)?,
         })
     }
-
-    pub(crate) fn with_updates(mut self, updates: bool) -> Self {
-        self.code.paged |= updates;
-        self
-    }
 }
 
 impl OriginCollection {

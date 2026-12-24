@@ -24,6 +24,11 @@ pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 
+/// Select coalesced HTTP reads for a fixed product or a session archive.
+pub const REREADS: &str = "// HTTP rereads\n";
+/// Marker after the optional live source marker in an archive.
+pub const REREAD_SUFFIX: &str = "+rereads";
+
 /// Final archive marker for repeated reads of a child derive.
 pub const SHARED_SUFFIX: &str = "+shared";
 
@@ -45,16 +50,19 @@ pub struct Archive {
     pub functions: bool,
     /// Read live sources again when their inputs change.
     pub live: bool,
+    /// Repeat a pending HTTP read when its context changes.
+    pub rereads: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 4] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 5] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
             (&mut self.live, LIVE_SUFFIX),
+            (&mut self.rereads, REREAD_SUFFIX),
             (&mut self.shared_derives, SHARED_SUFFIX),
         ]
     }

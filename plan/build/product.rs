@@ -13,6 +13,7 @@ pub struct Selection {
     pub field_defaults: bool,
     pub functions: bool,
     pub live: bool,
+    pub rereads: bool,
     pub shared_derives: bool,
     pub zones: bool,
 }
@@ -29,6 +30,7 @@ impl Selection {
             field_defaults: links.contains(code_links::FIELD_DEFAULTS),
             functions: links.contains(code_links::FUNCTIONS),
             live: links.contains(code_links::LIVE_READS),
+            rereads: links.contains(code_links::REREADS),
             shared_derives: code_links::shares_derives(links),
             zones: links.contains("calls::utc_offset_at")
                 || links.contains("lower: exact_core_eval::lower"),
@@ -49,6 +51,10 @@ pub fn selected(plan: &str) -> Selection {
     println!("cargo:rustc-check-cfg=cfg(exact_live_reads)");
     if selection.live {
         println!("cargo:rustc-cfg=exact_live_reads");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_rereads)");
+    if selection.rereads {
+        println!("cargo:rustc-cfg=exact_rereads");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_shared_derives)");
     if selection.shared_derives {
@@ -72,6 +78,7 @@ fn readers(plan: &str) -> Selection {
         field_defaults: code.defaults,
         functions: code.functions,
         live: code.live,
+        rereads: code.rereads,
         shared_derives: code.shared_derives,
         zones,
     };
@@ -101,6 +108,7 @@ fn readers(plan: &str) -> Selection {
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
+        let rereads = std::env::var_os("CARGO_CFG_EXACT_NO_REREADS").is_none();
         let zones = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
         return whole(
             Archive {
@@ -108,6 +116,7 @@ fn readers(plan: &str) -> Selection {
                 defaults,
                 functions,
                 live,
+                rereads,
                 shared_derives: true,
             },
             zones,
