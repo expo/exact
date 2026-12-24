@@ -3641,7 +3641,7 @@
           "u32",
           [
             0,
-            2
+            3
           ]
         ],
         [
@@ -6267,6 +6267,11 @@
     "dark"
   ],
   "scope_accents": [
+    "inherit",
+    "auto",
+    "rgba"
+  ],
+  "scope_carets": [
     "inherit",
     "auto",
     "rgba",

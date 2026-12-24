@@ -1122,7 +1122,10 @@ component App:
         words[MaterialRole::Primary as usize] = color as i32;
         words[DYNAMIC_ROLE_COUNT + MaterialRole::Primary as usize] = night as i32;
         assert!(session.set_dynamic_palette(&words).unwrap());
-        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let delta = session
+            .take_and_acknowledge_delta()
+            .unwrap_or_else(|| panic!("palette {step}: {}", session.last_error()));
+        scene.apply(&delta);
         let [device, scoped, native, flip] =
             ["device", "scoped", "native", "flip"].map(|id| scene.by_test_id(id).unwrap());
         assert_eq!(scene.nodes[&device].caret_color, Some(color));

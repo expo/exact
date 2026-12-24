@@ -1,7 +1,9 @@
 //! Android control and surface paint (LLP 1172.001, LLP 1053.000, LLP 1069.011).
 
-#[cfg(all(exact_scene_admission, any(exact_caret_color, exact_dynamic_colours)))]
+#[cfg(all(exact_scene_admission, exact_dynamic_colours))]
 use exact_scene::ScopeAccent;
+#[cfg(all(exact_scene_admission, exact_caret_color))]
+use exact_scene::ScopeCaret;
 #[cfg(exact_native)]
 use exact_scene::{ButtonFace, Material, Node, Snapshot};
 #[cfg(all(exact_native, exact_scene_admission))]
@@ -143,7 +145,7 @@ pub(crate) fn collect_scope_invalidations(
     for &id in reparented_roots {
         let scope = snapshot.row::<ColourScope>(id).map(|(s, _)| s);
         #[cfg(exact_caret_color)]
-        if scope.is_none_or(|s| s.caret == ScopeAccent::Inherit as u32) {
+        if scope.is_none_or(|s| s.caret == ScopeCaret::Inherit as u32) {
             caret_roots.push(id);
         }
         if scope.is_none_or(|s| s.scheme == ScopeScheme::Inherit as u32) {
@@ -172,7 +174,7 @@ pub(crate) fn collect_scope_invalidations(
             continue;
         }
         #[cfg(exact_caret_color)]
-        if prev.caret[0] != ScopeAccent::Inherit as u32 {
+        if prev.caret[0] != ScopeCaret::Inherit as u32 {
             caret_roots.push(id);
         }
         if prev.scheme != ScopeScheme::Inherit as u32 {
@@ -242,7 +244,7 @@ pub(crate) fn collect_scope_invalidations(
     #[cfg(exact_caret_color)]
     let caret = walk(
         caret_roots,
-        |s| s.caret != ScopeAccent::Inherit as u32,
+        |s| s.caret != ScopeCaret::Inherit as u32,
         &mut |snap, id| snap.row::<exact_scene::FieldHints>(id).is_some(),
     );
     #[cfg(all(exact_dynamic_colours, exact_caret_color))]

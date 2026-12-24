@@ -111,12 +111,12 @@ pub(crate) fn uses_insets(snapshot: &Snapshot, id: u32) -> bool {
 
 #[cfg(all(exact_native, exact_scene_admission, exact_caret_color))]
 fn caret_scope(snapshot: &Snapshot, node: u32) -> Option<&exact_scene::ColourScope> {
-    use exact_scene::{ColourScope, ScopeAccent};
+    use exact_scene::{ColourScope, ScopeCaret};
     std::iter::successors(Some(node), |&id| snapshot.parent(id))
         .take(crate::MAX_SCENE_DEPTH)
         .filter_map(|id| snapshot.row::<ColourScope>(id))
         .map(|(scope, _)| scope)
-        .find(|scope| scope.caret != ScopeAccent::Inherit as u32)
+        .find(|scope| scope.caret != ScopeCaret::Inherit as u32)
 }
 
 #[cfg(all(
@@ -127,7 +127,7 @@ fn caret_scope(snapshot: &Snapshot, node: u32) -> Option<&exact_scene::ColourSco
 ))]
 pub(crate) fn caret_role(snapshot: &Snapshot, node: u32) -> Option<exact_scene::ColourRole> {
     let scope = caret_scope(snapshot, node)?;
-    (scope.caret == exact_scene::ScopeAccent::Role as u32)
+    (scope.caret == exact_scene::ScopeCaret::Role as u32)
         .then(|| exact_scene::ColourRole::of(scope.caret_light))?
 }
 
@@ -138,10 +138,10 @@ fn caret_color(
     dark: bool,
     #[cfg(exact_dynamic_colours)] palette: Option<&crate::dynamic_colours::DynamicPalette>,
 ) -> Option<u32> {
-    use exact_scene::ScopeAccent;
+    use exact_scene::ScopeCaret;
     let scope = caret_scope(snapshot, node)?;
     #[cfg(exact_dynamic_colours)]
-    if scope.caret == ScopeAccent::Role as u32 {
+    if scope.caret == ScopeCaret::Role as u32 {
         use crate::dynamic_colours::{effective_accent_argb, resolve_role_argb, AccentTextSurface};
         return resolve_role_argb(
             exact_scene::ColourRole::of(scope.caret_light)?,
@@ -151,7 +151,7 @@ fn caret_color(
             AccentTextSurface::Unbacked,
         );
     }
-    (scope.caret == ScopeAccent::Rgba as u32).then(|| {
+    (scope.caret == ScopeCaret::Rgba as u32).then(|| {
         rgba_to_argb(if dark {
             scope.caret_dark
         } else {
