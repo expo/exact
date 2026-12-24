@@ -77,6 +77,16 @@ pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
     sources.swift(image_load, "swift/ImageLoad");
 }
 
+impl swift_hooks::SwiftHooks {
+    pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
+        self.image_data = self.images && (reloadable || uses_image_data(plan));
+        self.image_cache_only =
+            self.images && (reloadable || contract::cache_only_image(plan).is_some());
+        self.image_edges = self.images && (reloadable || uses_edges(plan));
+        self.symbol_paint = self.images && (reloadable || uses_symbol_paint(plan));
+    }
+}
+
 impl core_product::Selected {
     pub(super) fn image_readers(
         &self,
@@ -373,6 +383,17 @@ let titles: @convention(c) (
     }
 
     #[test]
+    fn cache_reader_follows_the_loading_choice() {
+        let plan = contract::compile(include_str!("../../tests/images/offline.contract")).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_image_readers(&plan, false);
+        assert!(!hooks.image_cache_only);
+        hooks.images = true;
+        hooks.select_image_readers(&plan, false);
+        assert!(hooks.image_cache_only);
+    }
+
+    #[test]
     fn image_data_decoder_follows_the_image_source() {
         use crate::build::swift_hooks::SwiftHooks;
         for (expression, selected) in [
@@ -401,12 +422,13 @@ let titles: @convention(c) (
             );
             let plan = contract::compile(&source).unwrap();
             let mut links = String::new();
-            SwiftHooks {
+            let mut hooks = SwiftHooks {
                 images: true,
-                image_data: uses_image_data(&plan),
                 ..Default::default()
-            }
-            .emit(&mut links);
+            };
+            hooks.select_image_readers(&plan, false);
+            assert!(!hooks.image_cache_only);
+            hooks.emit(&mut links);
             assert_eq!(
                 links.contains("Data(base64Encoded:"),
                 selected,
