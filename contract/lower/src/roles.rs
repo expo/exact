@@ -18,9 +18,7 @@ pub(crate) fn literals<'a, E>(
             literals(yes, visit)?;
             literals(no, visit)
         }
-        Expr::EnumMatch { arms, .. } => arms
-            .iter()
-            .try_for_each(|arm| literals(&arm.body, visit)),
+        Expr::EnumMatch { arms, .. } => arms.iter().try_for_each(|arm| literals(&arm.body, visit)),
         Expr::Let { body, .. } => literals(body, visit),
         Expr::Str(text, span) => visit(Some(text), *span),
         _ => visit(None, value.span()),
