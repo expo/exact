@@ -1702,6 +1702,7 @@ grow = [
   [26, "Hold a bare macOS field's text still while it is edited. A field with `outline: none` and no bezel moved its text by 3 points while it was edited."],
   [297, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
   [1, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [5, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
 ]
 
 [[piece]]
@@ -2643,6 +2644,7 @@ grow = [
   [13, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
   [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
   [105, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
+  [56, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
 ]
 
 [[piece]]
