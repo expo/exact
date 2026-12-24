@@ -36,15 +36,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let words = SELECT & PROPERTY_WORDS != 0;
     let commands = SELECT & HOST_COMMANDS != 0;
     let one_way_url = commands && url_opener(host, apple, preview);
-    let native = !cfg!(exact_core_no_std) && !links.native.is_some_and(|t| t.style_snapshot);
+    #[cfg(not(exact_core_no_std))]
+    let native = !links.native.is_some_and(|t| t.style_snapshot);
     let support = |a: &mut Admission, duplicate_layout: bool| {
         let control_host = controls().then_some(host);
         for (key, &n) in &a.used {
             if (duplicate_layout && key == "style-binding.duplicate-computed")
                 || (apple && key == "command.stopPropagation" && code::non_key_stop(p))
                 || code::conditional_wheel_veto(p, host, key)
-                // Native panes are placed by their left edge; a logical inset would win over it.
-                || (native && key.starts_with("style.inset_inline_"))
                 || !links.supports::<DATA, SELECT>(key, &lookup, p.router.is_some(), control_host)
             {
                 Admission::set_count(&mut a.missing, key, n);
@@ -813,7 +812,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         regions::in_forest(p, *span, n)
     };
     let mut horizontal_ports = None;
-    let mut glyph_sites = None;
+    let (mut glyph_sites, mut split) = (None, None);
     let mut offsets = bound_styles.and_then(|s| Some((s.offsets?, s.parse, Default::default())));
     // When the style checks own the index, text-only products retain its destructor.
     let index = (SELECT & COMPONENTS != 0).then(Default::default);
@@ -1160,6 +1159,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let painted_leaf = android_motion
             && is_leaf(i)
             && matches!(name, Some("Text" | "Image" | "View" | "Pressable"));
+        #[cfg(not(exact_core_no_std))]
+        let box_moves = || {
+            painted_leaf
+                || name == Some("View")
+                    && !sites::own_window(p, &n)
+                    && !sites::authored_scroller(p, &n)
+        };
         for id in n.bindings.iter() {
             let checked = binding(id);
             if !checked.node_check {
@@ -1199,7 +1205,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             #[cfg(not(exact_core_no_std))]
             if android_motion {
-                if let Some(key) = presentation::android_motion_refusal(p, &b, painted_leaf) {
+                let refusal = presentation::android_motion_refusal(p, &b, painted_leaf, box_moves);
+                if let Some(key) = refusal {
                     mark(AdmissionSite::Binding(id), key, true);
                 }
             }
@@ -1284,7 +1291,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
                     && selectable_text::<SELECT>(p, node_id, host)
-                    && is_leaf(i)
+                    && (is_leaf(i)
+                        || !uikit
+                            && !split
+                                .get_or_insert_with(|| sites::split_paragraphs(&opt_outs.mounts))
+                                .contains(&node_id))
                     && sites::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
             {
                 mark(location, &format!("value.{bname}"), true);

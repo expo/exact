@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {countDoors} from './route-loading/literal-browser.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 function exercise(fixture, run) {
@@ -54,7 +55,23 @@ async function exerciseSource(source, builds, run, manifest = edits) {
 }
 
 test('a button moves a keyed stack without a navigate handler and Back restores input', async () => {
-  const source = `routes nav:
+  const pages = [`        column navigationKey=visit.id.toString() testId=visit.name:
+          if visit.name == "home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+          else:
+            text "About"
+`, `        if visit.name == "home":
+          column navigationKey=visit.id.toString() testId="home":
+            button press=add:
+              text \`Count \${count}\`
+            button "Open" press=open
+        else:
+          column navigationKey=visit.id.toString():
+            text "About"
+`];
+  for (const panes of pages) await exerciseSource(`routes nav:
   home "/" render=build
   about "/about" render=build
   notfound render=build
@@ -67,15 +84,7 @@ component App:
   view:
     main navigationKey=top(nav).id.toString():
       for visit in stack(nav) key=visit.id:
-        column navigationKey=visit.id.toString() testId=visit.name:
-          if visit.name == "home":
-            button press=add:
-              text \`Count \${count}\`
-            button "Open" press=open
-          else:
-            text "About"
-`;
-  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+${panes}`, [[], ['--dev']], async (page, {click, show}) => {
     await page.goto('https://app.test/');
     await click('Count 0');
     await click('Open');
@@ -88,6 +97,31 @@ component App:
     await page.waitForURL('https://app.test/');
     await click('Count 1');
     await show('Count 2');
+  });
+}, 20000);
+
+test('the selected tab receives clicks and restores focus inside its page', async () => {
+  await exercise('tab-outlet', async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name:'More'}).click();
+    const about = page.getByRole('heading', {name:'About'}).and(page.locator(':focus'));
+    await about.waitFor();
+    // With no saved control, traversal falls back to the page heading.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.goBack();
+    await page.getByRole('link', {name:'More'}).and(page.locator(':focus')).waitFor();
+    await page.goForward();
+    await about.waitFor();
+    await click('Ask');
+    await click('Close');
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.getByRole('tab', {name:'Search'}).click();
+    await show('Find');
+    expect(await page.getByText('About', {exact:true}).isVisible()).toBe(false);
+    await page.goBack();
+    await show('About');
+    await page.goForward();
+    await show('Find');
   });
 }, 20000);
 
@@ -768,6 +802,83 @@ component App:
   });
 }, 30000);
 
+test('a split route uses its own list arguments after request navigation', async () => {
+  const source = `routes nav:
+  home "/" render=request
+  other "/other" render=request
+  notfound render=build
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button "Add" press=add
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        Badge(paths=["First path", "First end"], count=n)
+        Badge(paths=["First path", "First end"], count=n)
+      else:
+        link "Home" href="/"
+        Badge(paths=["Second path", "Second end"], count=n)
+        Badge(paths=["Second path", "Second end"], count=n)
+
+component Badge(paths: string[], count: number):
+  view:
+    text \`\${first(paths) ?? ""} \${count}\`
+`;
+  await exerciseSource(source, [[]], async (page, {click}) => {
+    await page.addInitScript(countDoors);
+    await page.goto('https://app.test/');
+    await page.waitForFunction(() => self.doors > 0);
+    const follow = async (link, back) => {
+      await page.getByRole('link', {name:link}).click();
+      await page.getByRole('link', {name:back}).waitFor();
+    };
+    await follow('Other', 'Home');
+    await click('Add');
+    expect(await page.getByText('Second path 1', {exact:true}).count()).toBe(2);
+    await follow('Home', 'Other');
+    expect(await page.getByText('First path 1', {exact:true}).count()).toBe(2);
+  });
+}, 30000);
+
+test('a split route reads the fields kept for each folded derive', async () => {
+  const source = `type Pair = { a: string, b: string }
+type Book = { pair: Pair, content: string }
+routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+component App:
+  state n = 0
+  derive book = Book(pair=Pair(a="First", b="Second"), content="${'x'.repeat(1250)}")
+  derive d0 = book.pair
+  derive d1 = d0
+  action add:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      button \`\${d0.a} \${n}\` press=add
+      if top(nav).name == "home":
+        link d0.a href=path("other")
+      elif top(nav).name == "other":
+        text \`\${d1.b} \${n}\` testId="other"
+`;
+  await exerciseSource(source, [[]], async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name: 'First'}).click();
+    await page.getByTestId('other').waitFor();
+    await click('First 0');
+    await show('First 1');
+    expect(await page.getByTestId('other').innerText()).toBe('Second 1');
+  });
+}, 30000);
+
 test('a split route refuses non-finite arithmetic in a failure handler', async () => {
   // The second handler marks the end of the first attempt and makes the retry finite.
   const source = `routes nav:
@@ -954,6 +1065,53 @@ component Editor:
       cancel.click();
       return [before, exact.cancelled, exact.work.map(w => new URL(w.url).pathname)];
     })).toEqual([3, [3], ['/list', '/first', '/last', '/list']]);
+  });
+}, 30000);
+
+test('an editor reads its list again after it cancels its save', async () => {
+  const source = `source read() -> string:
+  url "https://save.example/list"
+source write(title: string) -> string:
+  url "https://save.example/{title}"
+  method "POST"
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Editor()
+component Editor:
+  resource latest = read() as shape string
+  mutation saved as shape string refreshes latest
+  action save:
+    send saved = write("editor")
+  action clear:
+    saved = none
+  view:
+    column:
+      button "Save" press=save
+      button "Clear" press=clear
+      text latest
+`;
+  await exerciseSource(source, [['--dev']], async page => {
+    await page.route('https://save.example/**', () => {});
+    await page.goto('https://app.test/');
+    expect(await page.evaluate(() => {
+      const {exact} = document.body;
+      const press = i => document.querySelectorAll('button')[i].click();
+      const cancel = () => {
+        press(1);
+        press(2);
+      };
+      cancel();
+      press(0);
+      press(0);
+      cancel();
+      return exact.work.map(w => new URL(w.url).pathname);
+    })).toEqual(['/list', '/editor', '/list', '/list', '/editor', '/list']);
   });
 }, 30000);
 
