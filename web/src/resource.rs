@@ -723,6 +723,14 @@ impl<'a> NodeContext<'a> {
                             scroll_frame = format!(",scrollFrame:items[{index}][0]");
                         }
                         let value = keep(census, value)?;
+                        crate::routes::split::form_attrs(
+                            plan,
+                            node_site,
+                            b.expr,
+                            scope,
+                            &value,
+                            form_attrs.as_mut().unwrap_or(&mut attrs),
+                        );
                         inert = format!(",inert:{value}!=={outlet}");
                         always_shown = outlet_literal.is_some_and(|key| {
                             crate::routes::split::literal_value(plan, b.expr) == Some(key)

@@ -618,10 +618,26 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
     swift_sources!(swift; selected.dialogs || !selected.route_heights.is_empty() => [include_str!("../swift/SheetHeight.swift")]);
     let captured = selected.captured.is_some() && !selected.origin;
     if captured && selected.route_sheets {
+        if selected.form_widths.is_empty() {
+            swift.push_str(r#"struct MacFormWidth {
+  @inline(__always) mutating func open(_ route: UInt32, _ width: CGFloat, _ parent: NSWindow) -> CGFloat { width }
+  @inline(__always) mutating func fit(_ sheet: MacRouteSheet, _ pane: AppRoutePane, _ size: inout CGSize) {}
+}
+"#);
+        } else {
+            swift.push_str(include_str!("../swift/FormWidth.swift"));
+            swift.push_str(
+                "private func formWidth(_ route: UInt32) -> CGFloat? {\n  switch route {\n",
+            );
+            for (route, width) in &selected.form_widths {
+                writeln!(swift, "  case {route}: return {width:?}").unwrap();
+            }
+            swift.push_str("  default: return nil\n  }\n}\n");
+        }
         if selected.route_heights.is_empty() {
             swift.push_str(r#"struct MacRouteHeight {
   @inline(__always) mutating func open(_ route: UInt32, _ height: CGFloat, _ parent: NSWindow) -> CGFloat { height }
-  @inline(__always) func fit(_ sheet: MacRouteSheet, _ pane: NSView, _ id: ExactContentOwnerId) {}
+  @inline(__always) func fit(_ sheet: MacRouteSheet, _ pane: NSView, _ id: ExactContentOwnerId, _ size: inout CGSize) {}
 }
 "#);
         } else {

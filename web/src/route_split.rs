@@ -235,13 +235,75 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
-pub(crate) fn sheet_style(plan: &Plan) -> &'static str {
-    if plan.router.is_some()
-        && crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent)
-    {
-        include_str!("route-sheet.css")
-    } else {
-        ""
+fn forms<'a>(plan: &'a Plan<'a>) -> impl Iterator<Item = (&'a str, f64, bool)> {
+    plan.route_sheet_sizes
+        .iter()
+        .filter(|s| s.width > 0.)
+        .map(|s| {
+            let route = &plan.routes[s.route.0 as usize];
+            (
+                plan.str(route.name),
+                s.width,
+                plan.sheet_stops(route).next() == Some("fit-content"),
+            )
+        })
+}
+
+fn has_sheet(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && (forms(plan).next().is_some()
+            || crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent))
+}
+
+pub(crate) fn sheet_style(plan: &Plan) -> String {
+    use std::fmt::Write;
+    if !has_sheet(plan) {
+        return String::new();
+    }
+    let css = include_str!("route-sheet.css");
+    if forms(plan).next().is_none() {
+        return css.replace("var(--sheet-width,35rem)", "35rem");
+    }
+    let mut out = css.to_owned();
+    for (_, width, _) in forms(plan) {
+        let _ = writeln!(
+            out,
+            r#"[data-sheet-width="{width}"]{{--sheet-width:{width}px}}"#
+        );
+    }
+    out
+}
+
+pub(crate) fn form_attrs(
+    plan: &Plan,
+    site: usize,
+    code: exact_plan::Code,
+    scope: &crate::expr::Scope,
+    key: &str,
+    attrs: &mut Vec<String>,
+) {
+    if !owns_modal_presentation(plan, site) {
+        return;
+    }
+    let mut rows = serde_json::Map::new();
+    for (name, width, fitted) in forms(plan) {
+        let mut row = serde_json::json!({"data-sheet-width": width.to_string()});
+        if fitted && !props::has_prop(plan, site, PropId::NavigationDetent) {
+            row["navigationdetent"] = "fit-content".into();
+        }
+        rows.insert(name.to_owned(), row);
+    }
+    if !rows.is_empty() {
+        let forms = serde_json::Value::Object(rows);
+        let entry = crate::route_scroll::entry_depth(plan, code).and_then(|depth| {
+            crate::route_scroll::entries(plan, scope.frame_region(depth)?, false)?;
+            scope.row_item(plan, depth)
+        });
+        let name = match entry {
+            Some(item) => format!("{item}[1]"),
+            None => format!("(id=>nav.stack.find(v=>String(v[0])===id)?.[1])({key})"),
+        };
+        attrs.push(format!("...({forms})[{name}]"));
     }
 }
 
@@ -259,6 +321,7 @@ pub(crate) fn modal_escape_js(plan: &Plan) -> String {
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).
 pub(crate) fn append_cold_modal_attrs(
     plan: &Plan,
+    runner: &DevStyleSnapshot,
     site: usize,
     node: &exact_core_engine::SsrNode<'_>,
     attrs: &mut String,
@@ -270,6 +333,26 @@ pub(crate) fn append_cold_modal_attrs(
             .is_some_and(|v| matches!(v, "modal" | "sheet" | "fullscreen"))
     {
         attrs.push_str(" data-route-modal=\"\"");
+        if let Some(key) = node
+            .props
+            .str(PropId::NavigationKey)
+            .filter(|_| forms(plan).next().is_some())
+        {
+            let name = selected_stack(plan, runner)
+                .and_then(|stack| {
+                    stack
+                        .iter()
+                        .find(|visit| visit_key(visit).as_deref() == Some(key))
+                })
+                .and_then(visit_route_name);
+            if let Some((_, width, fit)) = forms(plan).find(|(route, _, _)| Some(*route) == name) {
+                attrs.push_str(&format!(r#" data-sheet-width="{width}""#));
+                attrs.push_if(
+                    fit && !props::has_prop(plan, site, PropId::NavigationDetent),
+                    " navigationdetent=\"fit-content\"",
+                );
+            }
+        }
         attrs.push_if(
             node.props.str(PropId::AccessibilityRole).is_none(),
             " role=\"dialog\" aria-modal=\"true\"",
@@ -309,7 +392,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         plan.facts.container_units.get(),
         "container-type:inline-size;",
     );
-    let sheet = !embed && !sheet_style(plan).is_empty();
+    let sheet = !embed && has_sheet(plan);
     let sheet_ex = pick(
         sheet,
         ",:has(+[data-route-top=true][navigationpresentation=modal])",

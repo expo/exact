@@ -130,8 +130,12 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(pointer, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.part_style, HtmlCss::StyleElement).as_ref());
     let whole = census.embed.is_none() && census.fragment.is_none();
-    let sheets = pick(whole, routes::split::sheet_style(plan));
-    layout_css.push_str(sheets);
+    let sheets = if whole {
+        routes::split::sheet_style(plan)
+    } else {
+        String::new()
+    };
+    layout_css.push_str(&sheets);
     layout_css.push_str(html_css(&page.animation_style, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());

@@ -245,7 +245,7 @@ fn form_width_is_a_positive_literal_on_supported_hosts() {
         let checked = session.check_target(&path, Some(host), &mut Default::default());
         let built = contract::check_plan_target(&plan, host, Some(&map), &path);
         let saved = contract::check_plan_target(&plan, host, None, &path);
-        if host == "ios" {
+        if matches!(host, "ios" | "macos" | "web") {
             checked.unwrap();
             built.unwrap();
             saved.unwrap();

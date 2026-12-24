@@ -42,6 +42,17 @@ extension ExactMacAppDelegate {
         host.bounds == document && sheet.sheetParent === window && host.routeSheets.front === sheet)
     }
     fit(240, top: 0, bottom: 0)
+    func presenterWidth(_ width: CGFloat, expected: CGFloat) {
+      window.setContentSize(CGSize(width: width, height: window.contentView!.frame.height))
+      until("form width \(expected) in \(width)") {
+        host.bounds.width == width && pane.bounds.width == expected
+          && form.bounds.width == expected && !host.routeSheets.probePending
+      }
+    }
+    precondition(document.width > 640)
+    presenterWidth(document.width, expected: 640)
+    presenterWidth(420, expected: 420)
+    presenterWidth(document.width, expected: 640)
     pane.additionalSafeAreaInsets = .init(top: 9, left: 13, bottom: 17, right: 0)
     fit(240, top: 9, bottom: 17)
     press("edge")
@@ -93,12 +104,15 @@ extension ExactMacAppDelegate {
     let width = pane.bounds.width - 80
     sheet.setContentSize(CGSize(width: width, height: 288))
     until("native width") { form.bounds.width == width && !host.routeSheets.probePending }
+    presenterWidth(720, expected: width)
+    presenterWidth(document.width, expected: width)
     press("choose")
     until("nested half") {
       guard let child = view("options")?.window, child.sheetParent === sheet,
         let body = child.contentView
       else { return false }
-      return body.bounds.height == 144 && view("options")?.frame == body.bounds
+      return body.bounds.height == 144 && body.bounds.width == width
+        && view("options")?.frame == body.bounds
         && view("done")?.window === child && pane.bounds.height == 288
     }
     press("done")

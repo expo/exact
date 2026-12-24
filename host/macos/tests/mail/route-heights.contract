@@ -1,7 +1,7 @@
 routes nav:
   home "/":
-    form "/form" modal detents="fit-content large":
-      options "/form/options" modal detents="50%,large"
+    form "/form" modal sizing="form" width=640 detents="fit-content large":
+      options "/form/options" modal sizing="form" detents="50%,large"
 component App:
   state rows = range(80)
   state tall = false

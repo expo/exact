@@ -1176,6 +1176,59 @@ component App:
       }
     });
 
+    test(`a routed form regains its preferred width (dev=${dev})`, async () => {
+      const source = `use Sheet from "./body.contract"
+routes nav:
+  home "/":
+    results "/results" modal sizing="form" width=640 detents="fit-content"
+    plain "/plain" modal sizing="form" detents="fit-content"
+component App:
+  action show(url: string):
+    nav = push(nav, url)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigationBack="back" navigate=follow:
+      for entry in stack(nav) key=entry.id:
+        if entry.name == "home":
+          column navigationKey=entry.id.toString():
+            button "Results" press=show("/results")
+            button "Plain" press=show("/plain")
+        else:
+          column navigationKey=entry.id.toString() navigationPresentation="modal":
+            Sheet()
+`;
+      const config = {name:'Results',app:{id:'dev.exact.results',name:'Results'},web_routes:{client_shell:true}};
+      const {result,out} = build(`form-width-${dev}`, source, dev, {
+        'app.json':JSON.stringify(config),
+        'body.contract':readFileSync(join(import.meta.dir,'../dimensions/sheet-stop.contract'),'utf8'),
+      });
+      expect(result.exitCode,result.stdout.toString()).toBe(0);
+      await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+        const resize = width => page.setViewportSize({width,height:900});
+        await resize(1024);
+        await page.goto(url.href);
+        const dialog = page.getByRole('dialog');
+        await page.getByRole('button',{name:'Results'}).click();
+        const wide = await dialog.boundingBox();
+        expect(wide.width).toBe(640);
+        await resize(420);
+        const narrow = await dialog.boundingBox();
+        expect(narrow.width).toBe(420);
+        expect(narrow.height).toBeGreaterThan(wide.height);
+        await resize(1024);
+        expect(await dialog.boundingBox()).toEqual(wide);
+        await page.keyboard.press('Escape');
+        await page.getByRole('button',{name:'Plain'}).click();
+        const plain = await dialog.boundingBox();
+        expect(plain.width).toBe(560);
+        await resize(420);
+        expect((await dialog.boundingBox()).width).toBe(420);
+        await resize(1024);
+        expect(await dialog.boundingBox()).toEqual(plain);
+      }, path => path.startsWith('/assets/') ? new Response(Bun.file(join(out,path))) : undefined);
+    });
+
     test(`a bound split yields to modal sheets (dev=${dev})`, async () => {
       const source = `routes nav:
   home "/"

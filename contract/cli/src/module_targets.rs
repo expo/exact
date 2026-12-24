@@ -147,7 +147,7 @@ pub fn check_plan_target(
 }
 
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (target != "ios").then(|| name_error(
+    (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",
         format!("`{target}` cannot set a form sheet’s preferred width. Omit `width` to use the platform size."),
         span,
