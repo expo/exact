@@ -21,13 +21,17 @@ fn plain_dialog_header_selects_the_row_solver_only_on_uikit() {
         buttons: false,
         bound_edges: &[],
     });
+    let flex = |host| {
+        let report = missing.admit_on(host, &plan, |_, _| {}).unwrap();
+        report.missing.get("layout.solver.flex").copied()
+    };
+    assert_eq!(flex(AdmissionHost::UIKit), Some(1));
+    assert_eq!(flex(AdmissionHost::Portable), Some(1));
+    assert_eq!(flex(AdmissionHost::AndroidCanvas), None);
+    let current = missing.admit(&plan).unwrap();
     assert_eq!(
-        missing
-            .admit(&plan)
-            .unwrap()
-            .missing
-            .get("layout.solver.flex"),
-        Some(&1)
+        current.missing.get("layout.solver.flex").copied(),
+        flex(AdmissionHost::CURRENT)
     );
     let appkit = emit_appkit(&plan, false, false, true, false).unwrap();
     assert!(!appkit.contains(".with_sheet_headers()"));
@@ -282,10 +286,17 @@ fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
 #[test]
 fn android_links_refuse_missing_canvas_effects() {
     for (style, reason) in [
-        (r#"transition="translate -exact-spring()""#, "translate"),
+        (r#"transition="translate 1s, color 1s""#, "translate"),
+        (
+            r#"transform-origin="top left" scale=1.2 transition="translate 1s""#,
+            "translate",
+        ),
         (r#"transition="all 1s, translate 0s, rotate 0s""#, "opacity"),
         (r#"transition="all 1s, translate 0s, opacity 0s""#, "rotate"),
-        (r#"transition=(on ? "opacity 2s" : "none")"#, "opacity"),
+        (
+            r#"transition=(on ? "opacity 2s steps(2)" : "none")"#,
+            "opacity",
+        ),
         ("transition=timing", "literal"),
         (r#"border-right-style="dashed""#, "solid"),
     ] {
@@ -304,6 +315,28 @@ fn android_links_refuse_missing_canvas_effects() {
             let message = require_presenters(&plan, Some(target)).expect_err(style);
             assert!(message.contains(reason), "{style} received {message}");
         }
+    }
+}
+
+#[test]
+fn android_links_refuse_a_transition_on_a_dragged_photo() {
+    let plan = contract::compile(
+        r#"component App:
+  state width = 0
+  action measure(cw: number, ch: number, pw: number, ph: number):
+    width = cw
+  action place(x: number, y: number, scale: number, vx: number, vy: number, vs: number):
+    width = x
+  view:
+    column overflow="hidden":
+      column id="photo" transition="translate 1s":
+        column transformDragFor="photo" transformgeometry=measure transformrelease=place
+"#,
+    )
+    .unwrap();
+    for target in android_targets() {
+        let message = require_presenters(&plan, Some(target)).unwrap_err();
+        assert!(message.contains("translate"), "{message}");
     }
 }
 
@@ -344,6 +377,48 @@ fn links_without_a_refresh_presenter_refuse_either_attribute_and_suggest_a_butto
                 "{error}"
             );
         }
+    }
+}
+
+#[test]
+fn android_link_checks_both_animation_bindings() {
+    for key in ["animation", "-exact-exit-animation"] {
+        let source = format!("view {key}=`breathe 1s ${{count}}ms`");
+        let refusal = emit_android(&feedback_plan(&source)).unwrap_err();
+        assert!(refusal.contains("complete animation string"), "{refusal}");
+    }
+}
+
+#[test]
+fn open_and_baked_button_families_preserve_explicit_inheritance() {
+    let plan = contract::compile(
+        r#"component App:
+  state fam = "inherit"
+  view:
+    button "Go" appearance="auto" font-family=fam
+"#,
+    )
+    .unwrap();
+    let binding = plan
+        .bindings
+        .iter()
+        .find(|b| b.is_style(StyleId::FontFamily))
+        .unwrap();
+    for family in ["inherit", "unset", ""] {
+        let value = exact_plan::Value::str(family);
+        let inherited = Some(exact_core_plan::Declaration::Set(
+            exact_core_plan::StyleValue::Auto,
+        ));
+        assert_eq!(
+            crate::parse_style(&plan, &binding, &value),
+            inherited,
+            "{family}"
+        );
+        assert_eq!(
+            exact_core_plan::parse_scalar_open(&plan, &binding, &value),
+            inherited,
+            "{family}"
+        );
     }
 }
 
@@ -518,4 +593,29 @@ component Inbox:
         }
     }
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn grouped_header_records_its_named_font_reader() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        header:
+          text "Card"
+        row:
+          text "Amount"
+"#,
+    )
+    .unwrap();
+    let mut named = false;
+    each_uikit_style(&plan, &mut |id, key| {
+        if key == "named font" {
+            let value = exact_core_plan::literal_value(&plan, &plan.binding(id)).unwrap();
+            named |= value.as_str() == Some("-exact-grouped-header-font");
+        }
+    })
+    .unwrap();
+    assert!(named);
 }

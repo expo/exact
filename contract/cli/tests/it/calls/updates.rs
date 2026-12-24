@@ -105,3 +105,12 @@ fn unrelated_calls_keep_their_own_locals_between_edits() {
     let lean = contract::lean::lean(source, "SaveDraft").unwrap();
     assert_eq!(lean.matches("(.call \"save\"").count(), 2);
 }
+
+/// `key=` needs a frame, and separate frame dispatches would lose the first edit.
+#[test]
+fn a_keyed_component_cannot_edit_one_record_through_two_props() {
+    let source = DRAFT
+        .replace("  state draft =", "  state editor = \"a\"\n  state draft =")
+        .replace("second=trimBack)", "second=trimBack) key=editor");
+    assert_eq!(refused(&source).id, "lower-component-key");
+}
