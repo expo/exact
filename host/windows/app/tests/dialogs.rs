@@ -248,6 +248,36 @@ fn seeded_an_action_chooses_the_focus_in_the_dialog_it_opens() {
 }
 
 #[test]
+fn seeded_a_dialog_leaves_the_page_behind_it_where_it_was() {
+    let mut display = open(
+        r##"component App:
+  view:
+    column align-items="start":
+      button commandfor="ask" command="show-modal" testId="open" height=30:
+        text "Open"
+      scroll height=100 width=200:
+        column:
+          dialog id="ask" aria-label="Ask":
+            button testId="first":
+              text "First"
+            button testId="second":
+              text "Second"
+          box height=600 flex-shrink=0
+"##,
+    );
+    let offset =
+        |display: &Display<Standard>| display.host.presented().unwrap().scrollers[0].offset;
+    send(&mut display, Input::Wheel(100, 80, 300.));
+    assert_eq!(offset(&display), 300.);
+    click(&mut display, "open");
+    assert_eq!(display.host.focus(), display.host.find("first"));
+    key(&mut display, "Tab");
+    assert_eq!(display.host.focus(), display.host.find("second"));
+    key(&mut display, "Escape");
+    assert_eq!(offset(&display), 300.);
+}
+
+#[test]
 fn seeded_a_dialog_shows_the_field_it_focuses() {
     let mut display = open(
         r##"component App:

@@ -16,6 +16,12 @@ where
         let mut at = self.snapshot.parent(node);
         while let Some(scroller) = at {
             at = self.snapshot.parent(scroller);
+            // An open dialog is painted over the page that holds it, which must stay.
+            #[cfg(feature = "dialogs")]
+            {
+                let id = self.companion.node(scroller).and_then(|m| m.id.as_ref());
+                at = at.filter(|_| id.is_none_or(|id| !self.companion.open_modals.contains(id)));
+            }
             let Some((clip, most)) = self.port(scroller) else {
                 continue;
             };
