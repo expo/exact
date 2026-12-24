@@ -79,29 +79,44 @@ pub(crate) fn page_in_flow(plan: &Plan) -> bool {
     })
 }
 
-/// Before a navigation moves any page, record the size of each page in the flow: a covered page
-/// keeps it, for its own lists and scrollers. A page under a modal is inert and still in the flow.
-pub(crate) fn hold_pages(plan: &Plan) -> &'static str {
-    pick(
-        page_in_flow(plan),
-        "if(r._nav!==nav){r._nav=nav;\
-         for(const n of r.querySelectorAll('[data-route-pane],[data-route-top]')){const s=getComputedStyle(n);\
-         if(s.position!=='fixed'){n._held=`;--exact-page-w:${s.width};--exact-page-h:${s.height}`;\
-         if(n.inert)n.style.cssText+=n._held;}}}",
-    )
+/// Whether a page can lie under a modal: inert, but shown and still in the flow.
+fn has_overlay(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.kind == exact_plan::BindingKind::Prop
+            && b.id == exact_kernel_style::PropId::NavigationPresentation as u16
+            && crate::routes::split::literal_value(plan, b.expr)
+                .is_none_or(|v| matches!(v, "modal" | "sheet"))
+    })
 }
-/// The box of a covered page: out of the flow, in the size that it had.
-pub(crate) fn covered_box(covered: &str) -> String {
-    // `fixed` keeps it out of the scroll range as well. A page that the script has not measured
-    // keeps its own styles. A fallback of `revert-layer` would drop them.
+
+/// Before a navigation moves any page, record the size of each page in the flow: a covered page
+/// keeps it, for its own lists and scrollers. Every page has an inline style, which the patch
+/// writes again when the page returns. A page under a modal is inert and must not keep the size
+/// there, nor may a list beside its detail, so an app with modals or a split holds it in properties
+/// that only the covering style reads.
+pub(crate) fn hold_pages(plan: &Plan) -> String {
+    if !page_in_flow(plan) {
+        return String::new();
+    }
+    let (size, under_modal) = if has_overlay(plan) || crate::routes::split::selected(plan) {
+        (
+            "--exact-page-w:${s.width};--exact-page-h:${s.height}",
+            "if(n.inert)n.style.cssText+=n._box;",
+        )
+    } else {
+        (
+            "width:${s.width}!important;height:${s.height}!important",
+            "",
+        )
+    };
     format!(
-        ":where({covered}){{inset-inline:0}}{covered}{{position:fixed!important}}\
-         {covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
-         height:var(--exact-page-h)!important}}"
+        "if(r._nav!==nav){{r._nav=nav;\
+         for(const n of r.querySelectorAll('[data-route-pane],[data-route-top]')){{const s=getComputedStyle(n);\
+         if(s.position!=='fixed'){{n._box=`;{size}`;{under_modal}}}}}}}"
     )
 }
 // The patch has just written the page's styles again.
-const HOLD_SIZE: &str = "if(row.inert&&node._held)node.style.cssText+=node._held;";
+const HOLD_SIZE: &str = "if(row.inert&&node._box)node.style.cssText+=node._box;";
 
 // Cancelling an inherited transition can start another one level down.
 // Count descendants only when a second pass is necessary.
@@ -156,43 +171,55 @@ pub(crate) fn is_tabpanel(plan: &Plan, site: usize) -> bool {
         .is_some_and(|role| role == "tabpanel")
 }
 
+/// Gives a covered page the size that `hold_pages` recorded in properties.
+fn held_size(covered: &str) -> String {
+    format!(
+        "{covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
+         height:var(--exact-page-h)!important}}"
+    )
+}
+
+/// Takes a covered page of a split out of the flow.
+pub(crate) fn split_cover(plan: &Plan, covered: &str) -> String {
+    if !page_in_flow(plan) {
+        return String::new();
+    }
+    let size = held_size(covered);
+    format!(":where({covered}){{inset-inline:0}}{covered}{{position:fixed!important}}{size}")
+}
+
 // Normal declarations in the first layer yield to authored table collapse.
 // Important declarations there keep later layers from delaying the clip.
 pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
     plan.facts.covering_css.get_or_init(|| {
         // A modal leaves its immediate presenter inert but visible. A retained
         // modal in another tab is itself inert and must reveal nothing.
-        let overlay = plan.bindings.iter().any(|b| {
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel_style::PropId::NavigationPresentation as u16
-                && crate::routes::split::literal_value(plan, b.expr)
-                    .is_none_or(|v| matches!(v, "modal" | "sheet"))
-        });
+        let overlay = has_overlay(plan);
         let covered = if overlay {
             r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#
         } else {
             r#"[data-route-pane=""][inert]"#
         };
-        let tabs = plan_has_tabpanel(plan);
         let inactive = r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert])))"#;
+        // `fixed` keeps a covered page out of the scroll range as well. A page that the script has
+        // not measured keeps its own styles; a fallback of `revert-layer` would drop them.
+        let flow = page_in_flow(plan);
+        let out = "position:fixed!important;";
+        let clip = "clip-path:polygon(0 0)!important";
         let mut panel = String::new();
-        if tabs {
-            panel = format!("{inactive}{{pointer-events:none!important}}");
+        if plan_has_tabpanel(plan) {
+            let place = pick(flow, &format!("{out}{clip};")).to_owned();
+            panel = format!("{inactive}{{{place}pointer-events:none!important}}");
         }
-        let mut css = format!(
-            "@layer{{:where({covered}){{visibility:hidden}}\
+        if flow && overlay {
+            panel.push_str(&held_size(covered));
+        }
+        let (inset, out) = (pick(flow, ";inset-inline:0"), pick(flow, out));
+        format!(
+            "@layer{{:where({covered}){{visibility:hidden{inset}}}\
              [data-route-pane]{{transition-behavior:normal!important}}\
-             {covered}{{clip-path:polygon(0 0)!important}}{panel}}}"
-        );
-        if page_in_flow(plan) {
-            css.push_str(&format!("@layer{{{}}}", covered_box(covered)));
-            if tabs {
-                css.push_str(&format!(
-                    "@layer{{{inactive}{{position:fixed!important;clip-path:polygon(0 0)!important}}}}"
-                ));
-            }
-        }
-        css
+             {covered}{{{out}{clip}}}{panel}}}"
+        )
     })
 }
 

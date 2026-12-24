@@ -473,11 +473,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     let sheet = sheet_selector(plan).filter(|_| !embed);
     let sheet_ex = sheet.map_or_else(String::new, |s| format!(",:has(+[data-route-top=true]{s})"));
     // A covered page takes no room beside the page on top (LLP 1172.007.000 D6).
-    let cover = |selector: &str| {
-        crate::output::page_in_flow(plan)
-            .then(|| crate::output::covered_box(selector))
-            .unwrap_or_default()
-    };
+    let cover = |selector: &str| crate::output::split_cover(plan, selector);
     if !plan.route_splits.is_empty() {
         #[derive(Default)]
         struct Layout {

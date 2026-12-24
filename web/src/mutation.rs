@@ -996,7 +996,7 @@ pub(crate) fn script(
         routes.push_str(&runtime);
         let hold = pick(
             crate::output::page_in_flow(plan),
-            "if(node._held&&row.attrs['data-route-top']===false)node.style.cssText+=node._held;",
+            "if(node._box&&row.attrs['data-route-top']===false)node.style.cssText+=node._box;",
         );
         inert = format!("if(!row.split){{{inert}}}{hold}");
     }
