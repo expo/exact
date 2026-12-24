@@ -5405,7 +5405,7 @@ grow = [
   [168, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
   [13, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [9, "A label on macOS wraps between words when its column gives it the narrowest width, instead of breaking inside them."],
-  [56, "Draw remote SVG images on macOS. A remote SVG left its box empty, because ImageIO cannot read one."],
+  [56, "Draws and edits the text of a bare field at its authored inset, and brings the caret back when the field narrows."],
 ]
 
 [[piece]]
