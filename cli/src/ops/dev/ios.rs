@@ -1,32 +1,15 @@
-//! Choose the iOS development host before resolving or booting a simulator.
-use super::{stamped_bundle_id, Resident, DEV_SESSION};
+//! Build simulator bundles for apps with linked Swift providers.
+use super::stamped_bundle_id;
 use crate::ops::release;
 use exact_apple_stamp::{
     stamp::{assemble, StampRequest, StampedProduct, Tools},
     SdkTarget,
 };
 use exact_apple_tool::{
-    build::{dev_host, module_pack, resident},
-    sign, Failure, Result,
+    build::{dev_host, module_pack},
+    sign, Result,
 };
 use std::path::Path;
-
-pub(super) enum Host {
-    Resident,
-    Modules,
-}
-
-pub(super) fn preflight(app: &Path) -> Result<Host> {
-    match Resident::preflight_interactive(DEV_SESSION, app) {
-        Ok(()) => Ok(Host::Resident),
-        Err(Failure::ResidentSwift { .. })
-            if cfg!(target_os = "macos") && resident::simulator_plan(app)?.module_link =>
-        {
-            Ok(Host::Modules)
-        }
-        Err(error) => Err(error),
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Modules {

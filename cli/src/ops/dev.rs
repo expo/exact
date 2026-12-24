@@ -9,7 +9,7 @@ mod terminal;
 pub(super) mod watch;
 
 use exact_apple_tool::{
-    build::resident::{Publication, Resident},
+    build::resident::{InteractiveHost, Publication, Resident},
     interactive::{self, HumanSimulator, Selection},
 };
 use exact_diag::{ids, Diagnostic};
@@ -282,7 +282,8 @@ fn run_id() -> String {
 
 fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
     if host == Some("ios") {
-        let host = match ios::preflight(app) {
+        let mut runner = IosRunner::new(app.to_owned());
+        let host = match runner.preflight(io::stderr()) {
             Ok(host) => host,
             Err(error) => return Outcome::refused(vec![launch_refusal(app, error)]),
         };
@@ -293,8 +294,8 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
             Err(err) => return Outcome::refused(vec![refused(err, Some("--sim <udid|name>"))]),
         };
         return stamp_ios_once(app, &sim, remember, |out| match host {
-            ios::Host::Resident => Resident::launch(DEV_SESSION, out, app).map(drop),
-            ios::Host::Modules => ios::Modules::default().build(app, out).map(drop),
+            InteractiveHost::Resident => Resident::launch(DEV_SESSION, out, app).map(drop),
+            InteractiveHost::Modules => runner.modules.build(app, out).map(drop),
         });
     }
     if host == Some("macos") {
@@ -385,6 +386,7 @@ struct IosRunner {
     modules: ios::Modules,
     current_dir: Option<PathBuf>,
     active_sim: Option<HumanSimulator>,
+    warned_split: bool,
     launched_pid: Option<u32>,
     log_child: Option<Child>,
     logs_enabled: bool,
@@ -401,10 +403,28 @@ impl IosRunner {
             modules: ios::Modules::default(),
             current_dir: None,
             active_sim: None,
+            warned_split: false,
             launched_pid: None,
             log_child: None,
             logs_enabled: false,
         }
+    }
+
+    fn preflight(&mut self, mut warnings: impl Write) -> exact_apple_tool::Result<InteractiveHost> {
+        let preview = Resident::preflight_interactive(DEV_SESSION, &self.app)?;
+        if preview.omits_split && !self.warned_split {
+            let source =
+                exact_diag::render_argv(&[self.app.join("app.contract").display().to_string()]);
+            writeln!(
+                warnings,
+                "exact dev (iOS) warning: The prebuilt host lacks the split presenter. \
+                 Even a wide iPad will show one column.\n\
+                 To preview the split, run this command from the root of an Exact checkout.\n\
+                 cargo run --locked -p exact-apple-tool -- build simulator --app {source} core"
+            )?;
+        }
+        self.warned_split = preview.omits_split;
+        Ok(preview.host)
     }
 
     fn launch(
@@ -413,7 +433,7 @@ impl IosRunner {
         force_pick: bool,
         term: &mut Option<TerminalGuard>,
     ) -> exact_apple_tool::Result<()> {
-        let host = ios::preflight(&self.app)?;
+        let host = self.preflight(io::stderr())?;
         let Some((chosen, remember)) = resolve_simulator(&self.app, sim_arg, force_pick, term)?
         else {
             eprintln!("exact dev: simulator selection cancelled");
@@ -430,11 +450,11 @@ impl IosRunner {
         if self.active_sim.is_none() {
             return Ok(());
         }
-        let host = ios::preflight(&self.app)?;
+        let host = self.preflight(io::stderr())?;
         self.stamp_and_launch(host)
     }
 
-    fn stamp_and_launch(&mut self, host: ios::Host) -> exact_apple_tool::Result<()> {
+    fn stamp_and_launch(&mut self, host: InteractiveHost) -> exact_apple_tool::Result<()> {
         let Some(sim) = self.active_sim.clone() else {
             return Err("no iOS Simulator selected".into());
         };
@@ -449,13 +469,13 @@ impl IosRunner {
             sim.os_label()
         );
         let (publication, pid) = match host {
-            ios::Host::Resident => {
+            InteractiveHost::Resident => {
                 let publication = Resident::launch(DEV_SESSION, &gen_dir, &self.app)?;
                 interactive::boot_and_raise(&sim)?;
                 let pid = interactive::launch_interactive(&sim, &publication, DEFAULT_IOS_URL)?;
                 (Some(publication), pid)
             }
-            ios::Host::Modules => {
+            InteractiveHost::Modules => {
                 let product = self.modules.build(&self.app, &gen_dir)?;
                 interactive::boot_and_raise(&sim)?;
                 let pid = interactive::launch_bundle(

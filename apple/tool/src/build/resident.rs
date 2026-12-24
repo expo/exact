@@ -3,6 +3,19 @@ use super::*;
 use exact_apple_stamp::classify::{self, ClassifyRequest, DevelopmentHost, Target};
 use publication::Output;
 pub use publication::Publication;
+
+#[derive(Debug)]
+pub enum InteractiveHost {
+    Resident,
+    Modules,
+}
+
+#[derive(Debug)]
+pub struct InteractivePreview {
+    pub host: InteractiveHost,
+    pub omits_split: bool,
+}
+
 pub struct Resident;
 impl Resident {
     pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
@@ -22,13 +35,32 @@ impl Resident {
         Ok(())
     }
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
-        Self::preflight_plan(session, app, false).map(|(_, worker)| worker)
+        let (manifest, plan, map) = Self::source_plan(session, app)?;
+        check_swift(app, &manifest, &plan)?;
+        Self::preflight_plan(app, manifest, &plan, &map)
     }
-    /// The interactive simulator host has neither a socket client to answer requests
-    /// nor a network transport (LLP 1199 D3).
-    pub fn preflight_interactive(session: &str, app: &Path) -> Result<()> {
-        Self::preflight_plan(session, app, true).map(drop)
+    pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
+        let (manifest, plan, map) = Self::source_plan(session, app)?;
+        Self::check_interactive(&plan)?;
+        let host = match check_swift(app, &manifest, &plan) {
+            Ok(()) => {
+                Self::preflight_plan(app, manifest, &plan, &map)?;
+                InteractiveHost::Resident
+            }
+            Err(Failure::ResidentSwift { .. })
+                if cfg!(target_os = "macos") && simulator_plan(app)?.module_link =>
+            {
+                InteractiveHost::Modules
+            }
+            Err(error) => return Err(error),
+        };
+        // Both templates fix the window hooks before stamping (LLP 1212.000 D2).
+        Ok(InteractivePreview {
+            host,
+            omits_split: !plan.route_splits.is_empty(),
+        })
     }
+    /// Neither interactive host has a socket client or a network transport (LLP 1199 D3).
     pub(super) fn check_interactive(plan: &exact_plan::Plan) -> Result<()> {
         reject_if!(exact_core_plan::has_app_sources(plan) =>
             Failure::environment("interactive iOS mode does not yet host app-source carriers; run `exact open ios /` for a deterministic carrier session"));
@@ -62,21 +94,17 @@ impl Resident {
         Ok((manifest, plan, map))
     }
     fn preflight_plan(
-        session: &str,
         app: &Path,
-        interactive: bool,
-    ) -> Result<(exact_plan::Plan, Option<PathBuf>)> {
-        let (manifest, plan, map) = Self::source_plan(session, app)?;
-        if interactive {
-            Self::check_interactive(&plan)?;
-        }
-        check_swift(app, &manifest, &plan)?;
+        manifest: contract::Manifest,
+        plan: &exact_plan::Plan,
+        map: &contract::SourceMap,
+    ) -> Result<Option<PathBuf>> {
         let id = manifest.id;
-        haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
+        haptics::Patterns::for_plan(app, &manifest.json, plan)?;
         let mut admission = Admission::default();
-        let canvas = crate::selection::resident_canvas(&plan, app, None)?;
-        inspect(&plan, &map, app, canvas, &mut admission);
-        let names = exact_core_plan::app_sources(&plan);
+        let canvas = crate::selection::resident_canvas(plan, app, None)?;
+        inspect(plan, map, app, canvas, &mut admission);
+        let names = exact_core_plan::app_sources(plan);
         let worker = if names.is_empty() {
             None
         } else {
@@ -94,7 +122,7 @@ impl Resident {
             }
         };
         admission.finish()?;
-        Ok((plan, worker))
+        Ok(worker)
     }
     pub fn launch(session: &str, out: &Path, app: &Path) -> Result<Publication> {
         Self::launch_with(session, out, app, |_| Ok(()))
@@ -216,7 +244,7 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     ))
 }
 
-pub fn simulator_plan(app: &Path) -> Result<classify::PlanClassification> {
+fn simulator_plan(app: &Path) -> Result<classify::PlanClassification> {
     use exact_apple_stamp::{host_manifest::HostPackManifest, SdkTarget};
 
     let sdk = SdkTarget::Simulator;
