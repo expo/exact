@@ -477,6 +477,7 @@ grow = [
   [24, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [92, "A conditional editor can close while accepted saves finish and refresh their resources without changing a reopened editor."],
   [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
+  [74, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -1691,6 +1692,7 @@ grow = [
   [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
   [286, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
   [13, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [37, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -2626,6 +2628,7 @@ grow = [
   [201, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
   [67, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [3, "Let apps with a game world build for release again. A release product leaves out the workspace table's code unless the app has such a table."],
+  [31, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
