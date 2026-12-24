@@ -88,7 +88,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
+| iOS | `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
 | Android | `getCurrentPosition`, `geolocationPermission`, `startAudioRecording` and `stopAudioRecording` |
 | macOS | `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
