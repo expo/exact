@@ -223,6 +223,10 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
 pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Result<(), String> {
     use super::{style::math, style_entries};
     let mut gaps = Vec::new();
+    let links = product_styles(false, true, AdmissionHost::UIKit);
+    if let Some(styles) = links.styles {
+        require_lengths(p, styles.parse, &mut gaps)?;
+    }
     let result = style_entries::<false>(
         p,
         &exact_core_plan::bound_overflows(p).0,
@@ -231,7 +235,7 @@ pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Re
         style_choices(p),
         false,
         false,
-        product_styles(false, true, AdmissionHost::UIKit),
+        links,
         AdmissionHost::UIKit,
         &mut gaps,
         |index, case, math| {
