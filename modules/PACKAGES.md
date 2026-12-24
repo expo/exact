@@ -479,7 +479,7 @@ component App:
 The web supports local reminders and Web Push. Standalone macOS apps
 without collections support `scheduleLocal`. Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
-`host.linux.updates` and `host.linux.drawing`. Standalone iOS apps without
+`host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. Standalone iOS apps without
 collections, Canvas drawers or `worlds` support both `scheduleLocal` and
 registration with Apple Push Notification service (APNs).
 

@@ -215,7 +215,8 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
     .unwrap();
     let build = || super::compile(root, false, None);
     let module = root.join("preview.ts");
-    fs::write(&module, "export const preview = (s: string) => s.trim();").unwrap();
+    let preview = "export const preview = (s: string) => s.trim();";
+    fs::write(&module, preview).unwrap();
     if exact_js_ts_build::Tools::resolve().is_err() {
         assert!(build().err().unwrap().contains("EXACT_TS_TOOLS_DIR"));
         return;
@@ -229,29 +230,36 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
     assert_eq!(presenter.runner(), runner);
     assert!(super::needs_verification(presenter, false));
     assert!(!super::can_prelaunch(presenter));
-    if path == "fixtures/local" {
-        let manifest = root.join("app.json");
-        let mut json: serde_json::Value =
-            serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-        json["packages"] = serde_json::json!(["@exact/notifications"]);
-        json["grants"] = serde_json::json!(["notifications.deliver"]);
-        fs::write(manifest, json.to_string()).unwrap();
-        let body = source
-            .replace(
-                "  action add:",
-                r#"  action remind:
+    fs::write(
+        &module,
+        "export const preview = (s: string): string => s.length;",
+    )
+    .unwrap();
+    assert!(build().err().unwrap().contains("app.ts"));
+    fs::write(&module, preview).unwrap();
+    let manifest = root.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["packages"] = serde_json::json!(["@exact/notifications"]);
+    json["grants"] = serde_json::json!(["notifications.deliver"]);
+    fs::write(manifest, json.to_string()).unwrap();
+    let body = source
+        .replace(
+            "  action add:",
+            r#"  action remind:
     post(id="one", title=summary, tapUrl="/")
   action add:"#,
-            )
-            .replace(
-                "      text summary",
-                r#"      button "Remind" press=remind"#,
-            );
-        fs::write(
-            root.join("app.contract"),
-            format!("use scheduleLocal as post from \"@exact/notifications\"\n{body}"),
         )
-        .unwrap();
+        .replace(
+            "      text summary",
+            r#"      button "Remind" press=remind"#,
+        );
+    fs::write(
+        root.join("app.contract"),
+        format!("use scheduleLocal as post from \"@exact/notifications\"\n{body}"),
+    )
+    .unwrap();
+    if path == "fixtures/local" {
         let (linked, plan, _) = build().unwrap();
         assert_eq!(linked.provider(&plan), super::api::Provider::Providers);
         assert!(super::debian_dependencies(&linked, &plan, false)
@@ -262,13 +270,13 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
         assert!(decode(&bytes, [0; 32]).is_err());
         let (_, decoded) = decode(&bytes, Sha256::digest(&bytes).into()).unwrap();
         assert_eq!(decoded, plan);
+    } else {
+        let reason = build().err().unwrap();
+        assert!(
+            reason.contains("scheduleLocal") && reason.contains("account partition"),
+            "{reason}"
+        );
     }
-    fs::write(
-        module,
-        "export const preview = (s: string): string => s.length;",
-    )
-    .unwrap();
-    assert!(build().err().unwrap().contains("app.ts"));
 }
 
 #[test]
