@@ -302,9 +302,7 @@ pub(crate) fn emit_cold_boot(
     presses: bool,
     first: &crate::tx_patch::First,
 ) {
-    if let Some(reopen) = &first.reopen {
-        js.push_str("if(");
-        js.push_str(reopen);
+    if first.begin(js, "") {
         js.push_str("turn(()=>{});}finally{coldPatch=false;}");
     } else if first.kept {
         js.push_str("const keptBoot=keptHasAny();if(keptBoot){coldPatch=true;try{patch(r,view());}finally{coldPatch=false;}turn(()=>{});}else{coldPatch=true;try{turn(()=>{});}finally{coldPatch=false;}}");

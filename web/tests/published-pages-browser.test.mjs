@@ -7,6 +7,8 @@ import {webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 let browser, dir;
+// While this is a promise, a page gets its last script only after it resolves.
+let scripts = null;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'exact-published-pages-'));
@@ -28,6 +30,16 @@ function publish(name, source, dev) {
   return out;
 }
 
+function late(html) {
+  const at = html.lastIndexOf('<script'), wait = scripts, text = new TextEncoder();
+  return new ReadableStream({async start(body) {
+    body.enqueue(text.encode(html.slice(0, at) + `<!--${' '.repeat(4096)}-->`));
+    await wait;
+    body.enqueue(text.encode(html.slice(at)));
+    body.close();
+  }});
+}
+
 // Publishes `source` in both modes and runs `check` on the page at `path`. A page may not report
 // an error.
 function published(title, name, source, path, check) {
@@ -37,6 +49,8 @@ function published(title, name, source, path, check) {
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
         const {pathname} = new URL(request.url);
         const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html')));
+        if (scripts && file.type.startsWith('text/html')) return new Response(late(await file.text()), {
+          headers: {'content-type': file.type}});
         if (await file.exists()) return new Response(file);
         const missing = Bun.file(join(site, '404.html'));
         return new Response(await missing.exists() ? missing : null, {status: 404});
@@ -777,6 +791,7 @@ routes nav:
   home "/" render=build:
     item "/item" render=build
   other "/other" render=build
+  thing "/things/:id"
   notfound render=build
 
 component App:
@@ -827,14 +842,42 @@ published('a reloaded page shows the stack of its history entry', 'reloaded-stac
     document.querySelector('[data-testid=page]').published])).toEqual([true, true]);
 });
 
+published('a reloaded page keeps what was typed before it started', 'reloaded-draft', trusted(
+  `  state draft = ""
+  action edit(value: string):
+    draft = value`,
+  `      input value=draft input=edit aria-label="Draft" placeholder="Draft"
+      text draft testId="draft"
+      text top(nav).name testId="page"`), '/', async page => {
+  await page.getByRole('link', {name: 'Item'}).click();
+  await page.waitForURL('**/item');
+  let start;
+  scripts = new Promise(done => { start = done; });
+  try {
+    await page.reload({waitUntil: 'commit'});
+    await page.getByLabel('Draft').pressSequentially('typed');
+  } finally {
+    scripts = null;
+    start();
+  }
+  await page.waitForLoadState();
+  await page.getByLabel('Draft').pressSequentially('!');
+  await page.waitForFunction(() => document.querySelector('[data-testid=draft]').textContent === 'typed!');
+  expect(await page.getByTestId('page').textContent()).toBe('item');
+});
+
 published('a page opens with what its view reads of the address', 'opened-address', trusted(
-  '', '      text `${top(nav).url} ${searchParam(top(nav), "q")} ${top(nav).fragment}` testId="address"'), '/other', async (page, mode) => {
+  '  state first = top(nav).url',
+  `      text \`\${first} \${searchParam(top(nav), "q")} \${top(nav).fragment}\` testId="address"
+      if top(nav).name == "thing":
+        text top(nav).params.id testId="part"`), '/other', async (page, mode) => {
   const shown = async path => {
     await page.goto(new URL(path, page.url()).href);
-    return await page.getByTestId('address').textContent();
+    return [await page.getByTestId('address').textContent(), ...await page.getByTestId('part').allTextContents()];
   };
-  for (const [path, text] of [['/other', '/other  '], ['/item#part', '/item  part'],
-    ['/other?q=blue', '/other?q=blue blue '], ['/no/such/page', '/no/such/page  ']]) {
-    expect(await shown(path), mode).toBe(text);
+  for (const [path, ...text] of [['/other', '/other  '], ['/item#part', '/item  part'],
+    ['/other?q=blue', '/other?q=blue blue '], ['/things/42', '/things/42  ', '42'],
+    ['/no/such/page', '/no/such/page  ']]) {
+    expect(await shown(path), mode).toEqual(text);
   }
 });

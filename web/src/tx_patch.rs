@@ -32,41 +32,63 @@ pub(crate) fn frame_step(plan: &Plan) -> &'static str {
 pub(crate) struct First {
     pub kept: bool,
     /// The condition under which a routed page does not trust the markup.
-    pub reopen: Option<String>,
+    reopen: Option<String>,
 }
 
 impl First {
     /// The history entry of a page can record a router with another address or another stack than
-    /// the markup shows. Nor does the markup know a reply that the browser kept, the parameters,
-    /// the query and the fragment that a view reads, or a path that was not found. The elements
-    /// then take their row keys by site, and the patch compares every value. A split document
-    /// selects its rows before this point.
+    /// the markup shows. Nor does the markup know a reply that the browser kept, a parameter, a
+    /// query, a fragment, or a path that was not found. A split document selects its rows before
+    /// this point.
     pub fn new(plan: &Plan, boot: &mut crate::tx_lazy::Boot, routed: bool, kept: bool) -> Self {
         let reopens = routed && !plan.facts.tx_split;
-        boot.reads_address = reopens && crate::url_inputs::in_view(plan);
-        let address = optional(boot.reads_address, || {
-            let lost = plan
-                .route_index()
-                .fallback()
-                .map(|i| plan.str(plan.routes[i].name));
-            format!(
-                "||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={})(routeTop())",
-                crate::resource::quote(lost.unwrap_or_default())
-            )
-        });
+        boot.reads_address = reopens && crate::url_inputs::opens(plan);
         let stored = pick(kept, "||keptHasAny()");
+        let lost = plan
+            .route_index()
+            .fallback()
+            .map(|i| plan.str(plan.routes[i].name));
+        let lost = crate::resource::quote(lost.unwrap_or_default());
         let reopen = reopens.then(|| {
-            format!("historyEntry().getState()?.router{stored}{address})adopt(r,view());else coldPatch=true;try{{")
+            format!("historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
         });
         Self { kept, reopen }
     }
 
-    /// Rows of one site take its elements in their order. `mount` is for each element that stays.
-    pub fn adoption(first: &Option<Self>, mount: &str) -> String {
-        let reopens = first.as_ref().is_some_and(|first| first.reopen.is_some());
-        optional(reopens, || {
-            format!("function adopt(parent,rows){{const old={{}},site=k=>parseInt(k?.slice(1));for(const node of parent.children)(old[site(node.dataset.k)]??=[]).push(node);for(const row of rows){{const node=old[site(row.key)]?.shift();if(node){{node.dataset.k=row.key;{mount}if(row.children)adopt(node,row.children);}}}}}}")
-        })
+    pub fn reopens(&self) -> bool {
+        self.reopen.is_some()
+    }
+
+    /// Print what precedes the first turn. Its first patch adopts the elements by position. Where
+    /// the page does not trust them, a second patch then compares every value of the same rows.
+    pub fn begin(&self, js: &mut String, moved: &str) -> bool {
+        let Some(reopen) = &self.reopen else {
+            return false;
+        };
+        js.extend(["reopened=", moved, reopen, ";"]);
+        js.push_str("if(reopened){const both=patch;patch=(...at)=>{patch=both;patch(...at);coldPatch=false;patch(...at);reopened=false;};}coldPatch=true;try{");
+        true
+    }
+
+    /// Positions agree only between an element and a row of one site. A button can lack its site.
+    pub fn compare(first: &Option<Self>, mut dom: String) -> Result<String, String> {
+        if !first.as_ref().is_some_and(Self::reopens) {
+            return Ok(dom);
+        }
+        dom.patch(
+            "let coldPatch=false;",
+            "let coldPatch=false,reopened=false;const site=k=>parseInt(k.slice(1)),stays=(n,row)=>n.dataset.k?site(n.dataset.k)===site(row.key):n.localName===row.tag;",
+        )?;
+        dom.patch(
+            "if(k.length===live.length){",
+            "if(k.length===live.length&&(!reopened||live.every((row,i)=>stays(k[i],row)))){",
+        )?;
+        for same in ["if(parent._rows===rows)", "if(node&&node._row===row)"] {
+            if dom.contains(same) {
+                dom.patch(same, &same.replacen('(', "(!reopened&&", 1))?;
+            }
+        }
+        Ok(dom)
     }
 }
 
