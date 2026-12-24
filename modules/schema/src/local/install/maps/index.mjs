@@ -56,11 +56,14 @@ class MapView {
     this.events = events;
     this.markers = new Map();
     this.host = element.ownerDocument.createElement('div');
-    this.host.style.height = '100%';
+    this.host.style.cssText = 'position:relative;height:100%';
     element.append(this.host);
     const root = this.host.attachShadow({ mode: 'open' });
     const style = element.ownerDocument.createElement('style');
-    style.textContent = css;
+    style.textContent = css + `
+      .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right {
+        bottom: var(--map-bottom, 0px);
+      }`;
     const container = element.ownerDocument.createElement('div');
     container.style.height = '100%';
     root.append(style, container);
@@ -82,11 +85,15 @@ class MapView {
     }
   }
 
-  setProps({ styleUrl, center, zoomLevel, polygons = [], polylines = [], markers = [] }) {
+  setProps({ styleUrl, center, zoomLevel, cameraPaddingBottom, polygons = [], polylines = [], markers = [] }) {
+    const padding = cameraPaddingBottom ?? 0;
     let next, pins, overlays;
     try {
       if (!styleUrl.trim()) throw Error('Set styleUrl to a MapLibre style URL');
       if (zoomLevel < -2 || zoomLevel > 22) throw Error('Set zoomLevel between -2 and 22');
+      if (!Number.isFinite(padding) || padding < 0) {
+        throw Error('Set cameraPaddingBottom to a nonnegative distance in CSS pixels');
+      }
       next = position(center);
       pins = keyed(markers.map(item => ({ ...item, point: position(item.coordinate) })));
       const ordered = [...polygons, ...polylines].sort((a, b) => a.zIndex - b.zIndex);
@@ -106,12 +113,65 @@ class MapView {
     const camera = {};
     if (!same(this.center, next)) camera.center = next;
     if (this.zoom !== zoomLevel) camera.zoom = zoomLevel;
+    if (padding !== (this.padding ?? 0)) {
+      this.padding = padding;
+      if (padding && !this.edge) this.watchEdge();
+      if (!padding) this.stopWatching();
+      this.pad(camera);
+    }
     if (Object.keys(camera).length) this.map.jumpTo(camera);
     this.center = next;
     this.zoom = zoomLevel;
     this.overlays = overlays;
     if (this.styleState === 'ready') this.draw();
     this.setMarkers(pins);
+  }
+
+  pad(camera) {
+    const { bottom, height } = this.host.getBoundingClientRect();
+    const safe = this.edge?.offsetHeight ?? 0;
+    const gap = Math.max(0, this.host.ownerDocument.defaultView.innerHeight - bottom);
+    const inset = Math.min(this.padding + Math.max(0, safe - gap), Math.max(0, height - 1));
+    if (inset === this.inset) return;
+    this.inset = inset;
+    this.host.style.setProperty('--map-bottom', inset + 'px');
+    camera.padding = { bottom: inset };
+  }
+
+  watchEdge() {
+    const edge = this.edge = this.host.ownerDocument.createElement('div');
+    edge.style.cssText = 'position:absolute;bottom:0;width:100%;height:env(safe-area-inset-bottom,0px);visibility:hidden';
+    this.host.shadowRoot.append(edge);
+    const refresh = () => {
+      if (this.edge !== edge) return;
+      const camera = {};
+      this.pad(camera);
+      if (camera.padding) this.map.jumpTo(camera);
+    };
+    this.resize = new ResizeObserver(() => {
+      if (this.edge !== edge) return;
+      this.moves?.disconnect();
+      // Observe the strip against the safe viewport. A scroll or a sibling
+      // growing can move the map without changing its size.
+      const safe = edge.offsetHeight;
+      if (safe) {
+        this.moves = new IntersectionObserver(refresh, {
+          rootMargin: '0px 0px -' + safe + 'px',
+          threshold: Array.from({ length: safe + 1 }, (_, i) => i / safe),
+        });
+        this.moves.observe(edge);
+      }
+      refresh();
+    });
+    this.resize.observe(edge);
+    this.resize.observe(this.host);
+  }
+
+  stopWatching() {
+    this.moves?.disconnect();
+    this.resize?.disconnect();
+    this.edge?.remove();
+    this.edge = this.moves = this.resize = null;
   }
 
   setMarkers(pins) {
@@ -174,6 +234,7 @@ class MapView {
   }
 
   destroy() {
+    this.stopWatching();
     this.setMarkers(new Map());
     this.map?.remove();
     this.host.remove();

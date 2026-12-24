@@ -17,14 +17,20 @@ import MapKit
     let full = visible(world)!
     precondition(full.bounds.west == -180 && full.bounds.east == 180 && full.zoom == 0)
     let phone = visible(world, CGSize(width: 390, height: 320))!
-    let map = MapInstance(events: ExactNativeEvents(emit: { _, _ in }, onIntrinsicSize: { _ in }))
+    var regions = [MapRegion]()
+    let map = MapInstance(
+      events: ExactNativeEvents(
+        emit: { _, text in
+          struct Event: Decodable { let args: [MapRegion] }
+          regions += try! JSONDecoder().decode(Event.self, from: Data(text.utf8)).args
+        }, onIntrinsicSize: { _ in }))
     defer { map.destroy() }
-    try map.update(.init(center: phone.center, zoom: phone.zoom))
+    try map.update(.init(center: phone.center, zoom: phone.zoom, cameraPaddingBottom: nil))
     precondition(phone.zoom == 0 && phone.bounds == full.bounds)
     let close = visible(MKMapRect(x: 0, y: 0, width: 1, height: 1))!
     precondition(close.zoom == 22)
     for zoom in [-1.0, 23.0] {
-      try map.update(.init(center: phone.center, zoom: zoom))
+      try map.update(.init(center: phone.center, zoom: zoom, cameraPaddingBottom: nil))
     }
 
     // Two moves in a row: the app's answer to the first arrives after the second.
@@ -42,12 +48,63 @@ import MapKit
     }
     let first = move(20)
     let second = move(40)
-    try map.update(.init(center: first.center, zoom: first.zoom))
+    try map.update(.init(center: first.center, zoom: first.zoom, cameraPaddingBottom: nil))
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
-    try map.update(.init(center: second.center, zoom: second.zoom))
+    try map.update(.init(center: second.center, zoom: second.zoom, cameraPaddingBottom: nil))
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
-    try map.update(.init(center: MapCenter(latitude: 10, longitude: 60), zoom: second.zoom))
+    try map.update(
+      .init(
+        center: MapCenter(latitude: 10, longitude: 60), zoom: second.zoom, cameraPaddingBottom: nil)
+    )
     precondition(abs(camera.centerCoordinate.longitude - 60) < 0.001)
+
+    // A store card can open after a pan, before the app echoes the new camera.
+    _ = NSApplication.shared
+    let window = NSWindow(
+      contentRect: map.view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.contentView = map.view
+    map.view.layoutSubtreeIfNeeded()
+    let panned = move(65)
+    let anchor = camera.centerCoordinate
+    let scale = camera.visibleMapRect.size.width / camera.bounds.width
+    func check(_ inset: CGFloat) {
+      map.view.layoutSubtreeIfNeeded()
+      precondition(camera.frame == map.view.bounds)
+      let displayed = MapRegion.visible(
+        center: camera.centerCoordinate, rect: camera.visibleMapRect, size: camera.bounds.size)
+      precondition(regions.last == displayed)
+      precondition(camera.safeAreaInsets.bottom == inset)
+      let point = camera.convert(anchor, toPointTo: camera)
+      precondition(abs(point.y - (camera.bounds.height - inset) / 2) < 0.1)
+      precondition(
+        abs(camera.visibleMapRect.size.height / scale - (camera.bounds.height - inset)) < 0.1)
+    }
+    let props = ["center": #"{"latitude":10,"longitude":60}"#, "zoom": String(second.zoom)]
+    func pad(_ value: String) throws {
+      var padded = props
+      padded["cameraPaddingBottom"] = value
+      try map.setProps(padded)
+    }
+    let before = regions.count
+    try pad("88")
+    check(88)
+    try pad("88")
+    precondition(regions.count == before + 1)
+    do {
+      try pad("-1")
+      preconditionFailure("Negative padding was accepted")
+    } catch {
+      check(88)
+    }
+    map.view.additionalSafeAreaInsets.bottom = 34
+    check(122)
+    map.view.frame.size.height = 360
+    check(122)
+    try map.setProps(props)
+    check(34)
+    map.view.additionalSafeAreaInsets.bottom = 0
+    check(0)
+    precondition(abs(camera.centerCoordinate.longitude - panned.center.longitude) < 0.001)
 
     let half = MKMapRect(x: width / 2, y: 0, width: width / 2, height: width)
     let edge = visible(half)!

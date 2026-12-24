@@ -13,6 +13,12 @@ final class Observe: XCTestCase {
     app.buttons["Filter"].tap()
     XCTAssertTrue(app.buttons["Filtered"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.staticTexts["Panned"].exists)
+    // At zoom 12 here the 320 pt viewport spans 0.043° of latitude.
+    // The 88 pt card leaves 0.031° around the panned center.
+    app.buttons["Show store"].tap()
+    XCTAssertTrue(app.staticTexts["Nearby"].waitForExistence(timeout: 10))
+    app.buttons["Close"].tap()
+    XCTAssertTrue(app.staticTexts["Panned"].waitForExistence(timeout: 10))
     app.buttons["Recenter"].tap()
     XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 10))
     app.buttons["Cross"].tap()
