@@ -232,8 +232,7 @@ open class ExactActivity : HapticActivity() {
         )
 
         postBoot {
-            val h = openRelease { files, start ->
-                val plan = files.open("app.plan").use { it.readBytes() }
+            val h = openRelease { plan, start ->
                 if (owner.isClosed()) return@postBoot false
                 val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
                 appHandle = sharedApp
@@ -250,7 +249,8 @@ open class ExactActivity : HapticActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
-                sized = initialWindow
+                // `run` keeps the captures in the order of their first use, which R8 packs best.
+                run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
                 themeState.applyToSession(h)
@@ -277,7 +277,7 @@ open class ExactActivity : HapticActivity() {
                     }
                 }
                 sessionHandle = h
-                reserved.join()
+                run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()
             }

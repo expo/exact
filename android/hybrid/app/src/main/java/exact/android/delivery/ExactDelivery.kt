@@ -154,5 +154,5 @@ internal fun Context.releaseFiles(): ReleaseFiles = delivery.files
 
 internal fun ExactActivity.releaseShown() = delivery.shown()
 
-internal inline fun ExactActivity.openRelease(open: (ReleaseFiles, String?) -> Long): Long =
-    delivery.windows.open(open)
+internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long =
+    delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }

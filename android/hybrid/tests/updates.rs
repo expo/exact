@@ -53,11 +53,11 @@ fn only_the_apk_and_the_store_choose_a_release() {
     let seeded = download.replace(origin, r#"URL(app.intent.getStringExtra("origin"))"#);
     assert_eq!(outside_input(&seeded), Some("intent"));
 
-    // The activity reads the plan and what goes with it from the selected release alone.
+    // The activity takes the plan from the selected release and opens none itself.
     let activity = read("ExactActivity.kt");
-    let plan = r#"files.open("app.plan")"#;
-    assert_eq!(activity.matches("\"app.plan\"").count(), 1);
-    assert!(activity.contains(plan));
+    let open = r#"windows.open { files, start -> open(files.open("app.plan")"#;
+    assert!(activity.contains("openRelease { plan, start ->") && delivery.contains(open));
+    assert!(!activity.contains("app.plan"));
 }
 
 /// What the host must do once, and in this order.
