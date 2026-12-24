@@ -254,6 +254,15 @@ fn seeded_the_bar_on_top_takes_the_press() {
     let [outer, inner] = offsets(&display);
     assert!(outer > 0., "{outer}");
     assert_eq!(inner, 0.);
+    // The outer track shows nothing here, so the inner thumb takes the press.
+    let mut display = open(NESTED);
+    send(&mut display, Wheel(100, 100, 300.));
+    send(&mut display, Down(194, 90));
+    send(&mut display, Move(194, 100));
+    send(&mut display, Up(194, 100));
+    let [outer, inner] = offsets(&display);
+    assert_eq!(outer, 0.);
+    assert!(inner > 300., "{inner}");
 }
 
 #[test]
@@ -310,4 +319,61 @@ fn seeded_a_key_rests_on_a_snap_position() {
     assert_eq!(offsets(&display).1, 150.);
     send(&mut display, Stroke("ArrowDown", Default::default(), false));
     assert_eq!(offsets(&display).1, 300.);
+}
+
+#[test]
+fn seeded_a_key_goes_on_from_the_control_that_the_focus_shows() {
+    let mut display = open(
+        r##"component App:
+  state n = 0
+  action more:
+    n = n + 1
+  view:
+    scroll width=200 height=200 scroll-snap-type="y mandatory":
+      column width=200:
+        box width=200 height=200 flex-shrink=0 scroll-snap-align="start"
+        column height=600 flex-shrink=0 scroll-snap-align="start" align-items="start":
+          button press=more height=40 testId="second":
+            text "Second"
+"##,
+    );
+    send(&mut display, Stroke("Tab", Default::default(), false));
+    let shown = offsets(&display).1;
+    assert!(shown > 0. && shown < 100., "{shown}");
+    send(&mut display, Stroke("ArrowDown", Default::default(), false));
+    assert_eq!(offsets(&display).1, 200.);
+}
+
+#[test]
+fn seeded_a_sideways_key_passes_a_strip_on_its_last_stop() {
+    let mut display = open(
+        r##"component App:
+  view:
+    column align-items="start":
+      scroll width=100 height=40 overflow="scroll" scroll-snap-type="x mandatory":
+        row:
+          box width=100 height=40 flex-shrink=0 scroll-snap-align="start"
+          box width=100 height=40 flex-shrink=0 scroll-snap-align="start"
+          box width=20 height=40 flex-shrink=0
+      scroll width=100 height=40 overflow="scroll":
+        row:
+          box width=300 height=40 flex-shrink=0
+"##,
+    );
+    let across = |display: &Display<()>| {
+        let shown = &display.host.presented().unwrap().scrollers;
+        shown.iter().map(|s| s.across).collect::<Vec<_>>()
+    };
+    send(
+        &mut display,
+        Stroke("ArrowRight", Default::default(), false),
+    );
+    assert_eq!(across(&display), [100., 0.]);
+    send(
+        &mut display,
+        Stroke("ArrowRight", Default::default(), false),
+    );
+    let shown = across(&display);
+    assert_eq!(shown[0], 100.);
+    assert!(shown[1] > 0., "{shown:?}");
 }

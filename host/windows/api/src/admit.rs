@@ -4,6 +4,7 @@
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
 use exact_core_plan::{native_tables::literal_string, AdmissionSite, StyleColumn};
+use exact_kernel_style::StyleValue;
 use exact_plan::{BindingKind, BindingsRow, EventKind, FetchesRow, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
 use sha2::{Digest, Sha256};
@@ -448,16 +449,11 @@ impl Report<'_> {
             }
             _ => (),
         }
-        // The generic stacks come first in the plan (LLP 1019 D1).
         if style == StyleId::FontFamily {
-            let generic = |v: &Value| match v {
-                Value::Number(n) => *n < 8.,
-                // A token names a family that the plan declares.
-                _ => !exact_core_link::plan_uses_custom_fonts(self.plan),
-            };
             // A name the page computes can be any installed font.
-            let values = exact_core_plan::literal_values(self.plan, b);
-            if !values.is_some_and(|all| all.iter().all(generic)) {
+            let choice = || exact_core_plan::matched_literals(self.plan, b).map(Vec::from);
+            let values = exact_core_plan::literal_values(self.plan, b).or_else(choice);
+            if !values.is_some_and(|all| all.iter().all(|v| generic_family(self.plan, v))) {
                 self.refuse(FONT.into(), Some(site));
             }
         }
@@ -496,6 +492,29 @@ fn css(style: StyleId) -> String {
         out.push(ch.to_ascii_lowercase());
     }
     out
+}
+
+/// Whether a `font-family` value names no installed or packaged font. A literal is a stack
+/// of the plan (LLP 1019 D1). One read through a derive is still the text that was written.
+fn generic_family(plan: &Plan, value: &Value) -> bool {
+    if let Value::Number(n) = value {
+        let stack = plan.stacks.get(*n as usize);
+        return stack.is_some_and(|s| {
+            let mut members = s.members.iter();
+            members.all(|id| plan.stack_member(id).family.is_none())
+        });
+    }
+    // No value and a CSS-wide word both leave the default font.
+    let Some(text) = value.as_str() else {
+        return true;
+    };
+    let mut theme = plan.theme.iter();
+    let token = theme.find(|row| row.kind == 6 && plan.str(row.name) == text);
+    let names = token.map_or(text, |row| plan.str(row.value));
+    StyleValue::text_unsets(names, StyleId::FontFamily)
+        || names
+            .split(',')
+            .all(|name| exact_core_plan::generic_font_stack(name.trim()).is_some())
 }
 
 const FONT: &str =

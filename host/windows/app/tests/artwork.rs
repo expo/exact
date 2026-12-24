@@ -112,6 +112,9 @@ fn seeded_a_symbol_takes_its_size_from_font_and_its_colour_from_the_page() {
 #[test]
 fn seeded_a_plain_button_fits_its_caption_and_symbol() {
     let source = r##"component App:
+  state on = false
+  action flip:
+    on = !on
   view:
     column width=200 align-items="start":
       button testId="text":
@@ -122,9 +125,13 @@ fn seeded_a_plain_button_fits_its_caption_and_symbol() {
       button testId="after":
         text "Add"
         image "symbol:add"
+      button testId="blank":
+        text (on ? "New" : "")
+        image "symbol:add"
+        text "Add"
       button testId="icon" aria-label="Add one":
         image "symbol:add"
-      button testId="long":
+      button press=flip testId="long":
         text "A much longer caption"
 "##;
     let display = open(source);
@@ -154,6 +161,7 @@ fn seeded_a_plain_button_fits_its_caption_and_symbol() {
     };
     let icon = columns("icon");
     assert!(columns("both").starts_with(&icon));
+    assert!(columns("blank").starts_with(&icon));
     assert!(columns("after").ends_with(&icon));
 }
 

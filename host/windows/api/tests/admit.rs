@@ -98,11 +98,36 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
     }
     let family = |value: &str| {
         refused(&plan(&format!(
-            "component App:\n  state on = true\n  state name = \"Georgia\"\n  action go:\n    on = !on\n  view:\n    button press=go:\n      text \"Go\" font-family={value}\n"
+            r#"component App:
+  state on = true
+  state name = "Georgia"
+  state choice: string? = none
+  derive derived = on ? "serif" : "system-ui, monospace"
+  derive named = on ? "Georgia" : "serif"
+  action go:
+    on = !on
+    choice = some("a")
+  view:
+    button press=go:
+      text "Go" font-family={value}
+"#
         )))
     };
-    assert_eq!(family("(on ? \"serif\" : \"monospace\")"), "");
-    assert!(family("name").contains("generic font"));
+    for value in [
+        r#"(on ? "serif" : "monospace")"#,
+        r#""system-ui, sans-serif""#,
+        r#"(match choice { case some(v) => "serif", case none => "monospace" })"#,
+        "derived",
+    ] {
+        assert_eq!(family(value), "", "{value}");
+    }
+    for value in [
+        "name",
+        "named",
+        r#"(match choice { case some(v) => "Georgia", case none => "serif" })"#,
+    ] {
+        assert!(family(value).contains("generic font"), "{value}");
+    }
 }
 
 #[test]

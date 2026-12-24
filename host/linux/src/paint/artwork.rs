@@ -101,7 +101,8 @@ pub(super) fn icon<const HARDWARE: bool>(
             break (id, pixel(symbol.side));
         }
         let item = view.snapshot.item(id)?;
-        last |= Kind::of(item.node.kind) == Some(Kind::Text);
+        let words = view.snapshot.row::<Text>(id);
+        last |= words.is_some_and(|(_, text)| !text.trim().is_empty());
         stack.extend(item.children.iter().rev());
     };
     finish::<HARDWARE>(frame, batch, native);

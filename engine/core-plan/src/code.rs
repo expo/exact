@@ -506,6 +506,12 @@ mod domain {
         Some(values)
     }
 
+    /// The two literals of a `match` on an option whose arms are literals.
+    pub fn matched_literals(p: &Plan, row: &BindingsRow) -> Option<[Value; 2]> {
+        let (steps, ret) = decode(&p.code_at(row.expr))?;
+        keywords::matched(p, &steps, ret).map(|(_, pair)| pair)
+    }
+
     pub(super) fn alternative_body(p: &Plan, id: u32) -> Option<exact_plan::Code> {
         let row = p.derives.get(id as usize)?;
         // The evaluator substitutes the caller's argument for a component prop.
@@ -819,7 +825,8 @@ mod domain {
 }
 
 pub use domain::{
-    display_toggles, literal_numbers, literal_values, optional_displays, plain_list_border,
+    display_toggles, literal_numbers, literal_values, matched_literals, optional_displays,
+    plain_list_border,
 };
 pub(crate) use domain::{external_slot, local_display_guard, value_expr, values as binding_values};
 

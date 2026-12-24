@@ -162,7 +162,10 @@ where
                 #[cfg(feature = "pointing")]
                 if self.snaps(id, crate::bars::Axis::Down) {
                     let by = by(self.port(id).unwrap().0.height);
-                    return self.travel(id, crate::bars::Axis::Down, by);
+                    let Some(rest) = self.destination(id, crate::bars::Axis::Down, by) else {
+                        continue;
+                    };
+                    return self.place(id, crate::bars::Axis::Down, rest);
                 }
                 return self.user_scroll(id, next, most);
             }
