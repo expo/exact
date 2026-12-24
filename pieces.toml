@@ -468,6 +468,7 @@ grow = [
   [29, "An app can place a scroll box itself on Back and Forward, so a carousel with a bound offset does not jump to an earlier card."],
   [25, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [25, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
+  [106, "Web popups can stay open when focus moves between their controls, even when those controls have no IDs."],
 ]
 
 [[piece]]
