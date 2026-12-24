@@ -453,6 +453,7 @@ grow = [
   [55, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
   [1, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [70, "A shared web component hands its handler's event to the action its caller gave it, so the action can cancel the event."],
+  [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
 ]
 
 [[piece]]
@@ -1629,7 +1630,7 @@ grow = [
   [147, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [115, "UIKit clips bordered scrollers at the padding edge without moving a mask during a bounce and keeps material-backed rows, negative margins, paging and keyboard clearance aligned."],
   [11, "Apps keep a retiring sheet visible during page transfers and receive one dismissal for the original visit even when UIKit retries or a dialog reopens."],
-  [11, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
+  [33, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
 ]
 
 [[piece]]
@@ -5206,7 +5207,7 @@ grow = [
   [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [67, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
-  [28, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
+  [70, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
 ]
 
 [[piece]]
