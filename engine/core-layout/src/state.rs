@@ -44,6 +44,8 @@ impl CoreLayoutDriver {
             env: _,
             env_before: _,
             covered: _,
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            spacing,
             math,
             math_slot: _,
             inset_changes: _,
@@ -147,6 +149,11 @@ impl CoreLayoutDriver {
                 "lines {:?} runs {:?}",
                 inline.lines, inline.run_children
             );
+        }
+        system_spacing! {
+            if let Some(spacing) = spacing {
+                let _ = writeln!(out, "spaced {:?}", spacing.taken);
+            }
         }
         for (kind, computed, solved) in styled {
             let _ = writeln!(out, "styled {kind:?} {computed:?}\n  {solved:?}");

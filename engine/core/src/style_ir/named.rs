@@ -405,6 +405,14 @@ impl FontStart {
             _ => (self.leading != 0).then_some(value * font),
         }
     }
+    /// The line height that the text style of the size supplies, in points.
+    pub fn named_line_height(self, font: f32) -> Option<f32> {
+        let named = matches!(
+            self.leading_kind,
+            LeadingKind::Fallback | LeadingKind::Shorthand
+        );
+        self.line_height(font).filter(|_| named)
+    }
     pub(crate) fn leading_flags(self) -> u8 {
         match self.leading_kind {
             LeadingKind::Fallback => 0,

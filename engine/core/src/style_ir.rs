@@ -306,6 +306,11 @@ impl StylePropId {
                 )
             }
             Self::FONT_SIZE if v.named_font().is_some() => true,
+            Self::ROW_GAP | Self::COLUMN_GAP | Self::GAP
+                if SYSTEM_SPACING && v == StyleValue::SYSTEM_GAP =>
+            {
+                true
+            }
             Self::GAP
             | Self::ROW_GAP
             | Self::COLUMN_GAP
@@ -344,6 +349,9 @@ impl StylePropId {
         }
     }
 }
+
+/// Whether the distances of SwiftUI's stacks are linked. A product without them says so.
+pub const SYSTEM_SPACING: bool = cfg!(all(target_vendor = "apple", not(exact_no_system_spacing)));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleOperand {

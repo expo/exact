@@ -27,6 +27,7 @@ pub(super) fn lower(
         use exact_kernel_style::style::relative::Unit;
         return match unit {
             Unit::Hairline if p.border_width_side().is_some() => Some(V::Hairline),
+            Unit::System if exact_core::style_ir::SYSTEM_SPACING => Some(V::SYSTEM_GAP),
             Unit::Em if p.accepts_font_relative(n) => Some(V::Em(n.to_bits())),
             Unit::Rem if p.accepts_font_relative(n) => Some(V::Rem(n.to_bits())),
             _ => None,

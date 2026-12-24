@@ -176,6 +176,15 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        if let Some(span) = sites
+            .system_spacing
+            .filter(|_| !matches!(target, "ios" | "macos"))
+        {
+            errors.push(refusal(
+                "lower-attr-value", span,
+                format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
+            ));
+        }
         if target == "web" {
             return self.resolve_refusals(errors);
         }

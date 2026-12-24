@@ -1085,7 +1085,7 @@ component Panel(shown: bool)
 }
 
 #[test]
-fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
+fn origin_archive_selects_the_catalog_reader_and_spacing_from_the_envelope() -> Result<()> {
     let app = App::new(
         "languages",
         &ORIGIN.replace("    column:", "    column:\n      text t(\"title\")"),
@@ -1098,7 +1098,12 @@ fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
             format!(r#"{{"title":"{text}"}}"#),
         )?;
     }
-    for (app, localized) in [(App::new("plain-origin", ORIGIN), false), (app, true)] {
+    let spaced = ORIGIN.replace("    column:", "    column gap=\"-exact-system\":");
+    for (app, selects) in [
+        (App::new("plain-origin", ORIGIN), "plain"),
+        (app, "-localized"),
+        (App::new("spaced-origin", &spaced), "-spacing"),
+    ] {
         let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
         let (_, selected) = origin::Origin::select(
             &app.source(),
@@ -1125,12 +1130,16 @@ fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
         for args in [origin, account] {
-            assert_eq!(
-                args.iter().any(|s| s.contains("exact_localized")),
-                localized
-            );
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
-            assert_eq!(dir[1].ends_with("-localized"), localized, "{dir:?}");
+            for (suffix, flag, set) in [
+                ("-localized", "exact_localized", true),
+                ("-spacing", "exact_no_system_spacing", false),
+            ] {
+                let selected = selects == suffix;
+                let has = args.iter().any(|s| s.contains(flag));
+                assert_eq!(has == set, selected, "{selects} {flag}");
+                assert_eq!(dir[1].ends_with(suffix), selected, "{dir:?}");
+            }
         }
     }
     Ok(())

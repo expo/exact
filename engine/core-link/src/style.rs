@@ -515,7 +515,9 @@ fn set(
         if lower.contains("color(--")
             || text.contains("-exact-platform-color(")
             || (box_property.is_some_and(|p| {
-                p.border_width_side().is_none() || lower.trim() != "-exact-hairline"
+                let whole = lower.trim();
+                (p.border_width_side().is_none() || whole != "-exact-hairline")
+                    && whole != exact_kernel_style::spacing::NAME
             }) && lower.contains("-exact-")
                 && !lower.contains("env(-exact-")
                 && !lower.contains("var(--exact-safe-area-inset-")

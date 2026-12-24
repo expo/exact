@@ -57,6 +57,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     flags.extend(cfgs([
         (plan.literal_colours, "exact_no_scene_colours"),
         (plan.appkit_host, "exact_host_appkit"),
+        (!plan.system_spacing, super::NO_SYSTEM_SPACING),
         (
             plan.appkit_host && plan.mac_type_select,
             "exact_mac_type_select",
@@ -216,6 +217,9 @@ pub(super) fn command(
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
     }
+    if selected.system_spacing {
+        directory.as_mut_os_string().push("-spacing");
+    }
     let directory = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
@@ -232,6 +236,7 @@ pub(super) fn command(
     flags.extend(cfgs([
         (hooks.press_detail, "exact_press_detail"),
         (selected.localized, "exact_localized"),
+        (!selected.system_spacing, super::NO_SYSTEM_SPACING),
     ]));
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
