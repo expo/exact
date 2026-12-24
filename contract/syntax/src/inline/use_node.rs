@@ -85,8 +85,8 @@ pub(super) fn bind_injects<'a>(
             .rev()
             .find(|b| b.name == p.name && (action || b.origin != Origin::Fallback));
         let value = match provided {
-            // A type around a provided name would make it a computed argument.
-            Some(b) if action || !typed && !untyped_leaf(&b.value) => b.value.clone(),
+            // Outside the type check, a type would make a name a computed argument.
+            Some(b) if action || !typed => b.value.clone(),
             Some(b) => ascribe_input(p, b.value.clone(), typed),
             None => match ctx.file.filled_default(&c.name, &p.name) {
                 Some(default) => ascribe_input(p, default, typed),
