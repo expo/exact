@@ -688,6 +688,7 @@ grow = [
   [1, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],
   [13, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
+  [3, "`exact check ios` warns about an HTTP source or `app.ts` that `exact dev ios` refuses beside a canvas or the app's own Swift."],
 ]
 
 [[piece]]
@@ -5428,6 +5429,10 @@ grow = [
   [56, "Draws and edits the text of a bare field at its authored inset, and brings the caret back when the field narrows."],
   [56, "Draw remote SVG images on macOS. A remote SVG left its box empty, because ImageIO cannot read one."],
   [99, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
+  [31, "An app with its own Swift or `app.ts` keeps its macOS development host when an edit uses another feature, and an app with persisted state uses the shared host."],
+  [8, "A `textarea` on macOS draws its own background, border and corners."],
+  [2, "A pill on macOS has round ends with no line beside them in a snapshot."],
+  [10, "An `image` on macOS shows an SVG file from `assets/`."],
 ]
 
 [[piece]]
