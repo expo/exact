@@ -342,7 +342,7 @@ fn seeks_video(plan: &Plan) -> bool {
                 }
                 let ends = matches!(
                     ins.op,
-                    O::Command | O::StoreSlot | O::Pop | O::BindLocal | O::DropLocal
+                    O::Command | O::Send | O::StoreSlot | O::Pop | O::BindLocal | O::DropLocal
                 );
                 starts = ends || matches!(ins.op, O::Jump | O::JumpIfFalse);
                 let target = if ends { first.take() } else { None };

@@ -60,6 +60,8 @@ fn foreground_audio_symbols_are_absent_from_hello() {
         for token in ["SceneAudioView", "OBJC_CLASS_$_AVPlayer", "ExactAppFiles"] {
             assert_eq!(symbols.contains(token), selected, "{app}: {token}");
         }
+        let reports = app == "audio-restored";
+        assert_eq!(symbols.contains("reportAudio"), reports, "{app}");
         assert!(!symbols.contains("SceneVideoView"));
     }
 }

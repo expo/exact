@@ -69,13 +69,15 @@ import AVFoundation
     looping = flags & 2 != 0
     (self.rate, self.position) = (rate, position)
     if pressedPlay { held = false }
-    if stops { held = true }
+    if stops {
+      held = true
+      stopped()
+    }
     if changed && !source.isEmpty {
       guard let url = Self.url(source, bundle: bundle) else { return send(.mediaerror) }
       install(url)
     }
     guard let player else { return }
-    if stops { stopped() }
     let muted = flags & 4 != 0
     let wasSilent = !Self.isAudible(player)
     if player.isMuted != muted { player.isMuted = muted }
