@@ -71,7 +71,7 @@ fn seeded_only_a_library_can_name_the_api_it_targets() {
     ] {
         let mut errors = Vec::new();
         let input = (source.to_owned(), xml.into());
-        manifest(input, 29, &mut Requests::new(), &mut errors);
+        manifest(input, 29, &mut Requests::new(), &mut false, &mut errors);
         assert_eq!(errors.len(), refused, "{source}: {errors:?}");
     }
 }
