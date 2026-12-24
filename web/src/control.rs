@@ -26,6 +26,7 @@ use crate::projection::{
     nodes::{bound_value, managed_text, needs_control, reads_control, textarea},
     props,
 };
+use crate::sanitize::escape_inline_script;
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind::{Change, Input, Press, Submit};
 
@@ -229,10 +230,8 @@ pub(crate) fn cold_doors(
     }
     if active && (cold.actions() || cold.reader) {
         admission::writer();
-        let mut script = format!(
-            "<script>{{const s=document.currentScript,r={};",
-            root.as_deref().unwrap_or("s.parentNode")
-        );
+        let parent = escape_inline_script(root.as_deref().unwrap_or("s.parentNode"));
+        let mut script = format!("<script>{{const s=document.currentScript,r={parent};");
         script.push_if(cold.actions(), "const q=r._log=[];");
         let sample = pick(cold.ordered(), "sample();");
         if cold.ordered() {
@@ -350,6 +349,7 @@ pub(crate) fn cold_doors(
         html.insert_str(0, &owned(&script));
     } else if retain_focus || !login.is_empty() {
         if let Some(root) = root {
+            let root = escape_inline_script(&root);
             html.push_str(&format!(
                 "<script>(()=>{{const r={root};document.currentScript?.remove();"
             ));

@@ -117,10 +117,12 @@ pub(crate) fn document(
     }
     // A deferred route drops its early recorder. Keep the guard ahead of
     // the fields and let later route templates share it on this root.
-    let guard = split_guard(plan);
-    let script = format!(
-        "<script>{{const s=document.currentScript,r=s.parentNode;{guard}s.remove()}}</script>"
-    );
+    let script = [
+        "<script>{const s=document.currentScript,r=s.parentNode;",
+        &split_guard(plan),
+        "s.remove()}</script>",
+    ]
+    .concat();
     page.html.insert_str(0, &script);
 }
 
