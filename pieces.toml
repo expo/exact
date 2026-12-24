@@ -2532,6 +2532,7 @@ grow = [
   [39, "A host can list every literal that a page may give a style, and ask whether a list holds only the rows near its port."],
   [22, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
   [79, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
+  [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
 ]
 
 [[piece]]
@@ -3875,6 +3876,7 @@ grow = [
   [5, "Compile Android apps that show no image. An Android app without images did not compile."],
   [3, "Keep the Android motion encoder in a file of its own. android/hybrid/src/delta.rs is at the 1,500-line limit, so the next change to it cannot land."],
   [79, "An Android select opens the system menu and delivers the choice."],
+  [112, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
 ]
 
 [[piece]]
