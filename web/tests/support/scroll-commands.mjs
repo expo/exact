@@ -3,13 +3,14 @@ import {mkdtempSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {byTestId} from './dialog-regressions.mjs';
 
-// Each command opens the other page and then reveals something on it. `show` stays.
+// Each command opens the other page and then scrolls something on it. `show` stays.
 const commands = {
   show: 'scrollIntoView("mark", block="start")',
   reveal: 'scrollIntoView("mark", block="start")',
+  nudge: 'scrollBy("box", 0, 90)',
   row: 'scrollIntoView("rows", 30, block="start")',
   enter: 'scrollIntoView("rows", 30, block="start")\n    focus("row-30")',
-  clip: 'scrollIntoView("clipped", block="nearest")\n    scrollBy("clip", 0, 90)',
+  field: 'focus("deep")',
 };
 const names = Object.keys(commands);
 const each = line => names.map(name => line(name) + '\n').join('');
@@ -33,13 +34,11 @@ ${each(name => `      button "${name}" press=${name} testId="${name}"`)}      co
         box height=300 flex-shrink=0
         text "Mark" id="mark"
         box height=300 flex-shrink=0
-      column id="clip" testId="clip-box" height=120 overflow="hidden"
-        box height=300 flex-shrink=0
-        text "Clipped" id="clipped"
-        box height=300 flex-shrink=0
       list id="rows" testId="rows" virtualized=true estimated-item-height=40 height="200px"
         for row in range(60) key=row
           button row.toString() press=show id=\`row-\${row}\` height="40px"
+      box height=3000 flex-shrink=0
+      button "Deep" press=show id="deep"
 `;
 
 // A page long enough that its navigation code loads with the first link.
@@ -72,59 +71,52 @@ ${paragraphs('Second')}`;
 const head = `<head><script>{const frame=requestAnimationFrame,held=[];
   globalThis.hold=()=>{globalThis.requestAnimationFrame=run=>held.push(run)};
   globalThis.release=()=>{globalThis.requestAnimationFrame=frame;for(const run of held.splice(0))frame(run);
-    return new Promise(done=>frame(()=>frame(done)))};hold();
-  const reveal=Element.prototype.scrollIntoView;globalThis.reveals=0;
-  Element.prototype.scrollIntoView=function(options){reveals++;reveal.call(this,options)}}</script>`;
+    return new Promise(done=>frame(()=>frame(done)))};hold()}</script>`;
 const held = html => html.replace('<head>', head);
 
 const root = `(document.getElementById('host')?.shadowRoot ?? document)`;
-const run = ({evaluate}, command, box) => evaluate(`(async()=>{
-  ${root}.querySelector('${byTestId(command)}').click();
+const press = command => `${root}.querySelector('${byTestId(command)}').click()`;
+const run = ({evaluate}, command) => evaluate(`(async()=>{
+  ${press(command)};
   await release();
-  return [Math.round(${root}.querySelector('${byTestId(box)}').scrollTop), document.activeElement.id];
+  const top = box => Math.round(${root}.querySelector(box).scrollTop);
+  return [top('${byTestId('box')}'), top('${byTestId('rows')}'), scrollY > 2000, document.activeElement.id.split('@')[0]];
 })()`);
 
-const cases = [['reveal', 'box', 300, ''], ['row', 'rows', 1200, ''], ['enter', 'rows', 1200, 'row-30']];
+const cases = {
+  reveal: [300, 0, false, ''],
+  nudge: [90, 0, false, ''],
+  row: [0, 1200, false, ''],
+  enter: [0, 1200, false, 'row-30'],
+  field: [0, 0, true, 'deep'],
+};
 
 export function registerScrollCommands({modes, page, publisher, temp}) {
   for (const mode of modes)
-    test(`${mode} a reveal keeps its place on the page that it opened`, async () => {
-      for (const [command, box, place, focused] of cases)
+    test(`${mode} a command that scrolls keeps its place on the page that it opened`, async () => {
+      for (const [command, place] of Object.entries(cases))
         await page(mode, source, async p => {
           await p.evaluate('release().then(hold)');
-          expect(await run(p, command, box), command).toEqual([place, focused]);
+          expect(await run(p, command), command).toEqual(place);
         }, {seed:held});
     });
 
-  test('the placement undoes a reveal that is not repeated', async () => {
-    for (const [command, box] of cases)
+  test('the frame that places a page undoes a scroll that the turn did not mark', async () => {
+    for (const [command, [, , , focused]] of Object.entries(cases))
       await page('release', source, async p => {
         await p.evaluate('release().then(hold)');
-        expect((await run(p, command, box))[0], command).toBe(0);
-      }, {seed:html => held(html).replace('r._reveals?.push(', 'void(')});
+        expect(await run(p, command), command).toEqual([0, 0, false, focused]);
+      }, {seed:html => held(html).replace('kept.set(node,now)', '0')});
   });
 
-  test('a reveal is repeated once, and not after input or a placement that moved nothing', async () => {
-    const reveal = `${root}.querySelector('${byTestId('reveal')}').click()`;
-    const input = `dispatchEvent(new WheelEvent('wheel'))`;
-    for (const [action, count, box] of [
-      [reveal, 2, 'box'],
-      [`${reveal};${input}`, 1, 'box'],
-      [`${root}.querySelector('${byTestId('clip')}').click()`, 1, 'clip-box'],
-    ])
-      await page('release', source, async p => {
-        expect(await p.evaluate(`(async()=>{
-          await release();
-          hold();
-          ${action};
-          const node = ${root}.querySelector('${byTestId(box)}'), place = node.scrollTop;
-          await release();
-          return [reveals, place > 0, node.scrollTop - place];
-        })()`), action).toEqual([count, true, 0]);
-      }, {seed:held});
+  test('a box that the command left alone starts at the top of the new page', async () => {
+    await page('release', source, async p => {
+      await p.evaluate(`release().then(()=>{${root}.querySelector('${byTestId('box')}').scrollTop=200;hold()})`);
+      expect(await run(p, 'row')).toEqual(cases.row);
+    }, {seed:held});
   });
 
-  test('a reveal does not reach the page that the user returns to', async () => {
+  test('a scroll does not reach the page that the user returns to', async () => {
     await page('release', source, async p => {
       expect(await p.evaluate(`(async()=>{
         const box = () => ${root}.querySelector('${byTestId('box')}');
@@ -132,7 +124,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
         box().scrollTop = 200;
         await release();
         hold();
-        ${root}.querySelector('${byTestId('reveal')}').click();
+        ${press('reveal')};
         await navigation.back().finished;
         await release();
         return box().scrollTop;
@@ -140,7 +132,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
     }, {seed:held});
   });
 
-  test('a reveal works before and after the navigation code loads', async () => {
+  test('a command works before and after the navigation code loads', async () => {
     await page('release', deferredSource, async p => {
       const loaded = `performance.getEntriesByType('resource').length`;
       const follow = name => p.evaluate(`(async()=>{
@@ -149,12 +141,13 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
         while (link.isConnected) await new Promise(done => setTimeout(done));
         await release();
       })()`);
+      const show = `(${press('show')},${root}.querySelector('${byTestId('box')}').scrollTop)`;
       const before = await p.evaluate(loaded);
-      expect((await run(p, 'show', 'box'))[0]).toBe(300);
+      expect(await p.evaluate(show)).toBe(300);
       await follow('/second');
       expect(await p.evaluate(loaded), 'the link loads the navigation code').toBeGreaterThan(before);
       await follow('/');
-      expect((await run(p, 'show', 'box'))[0]).toBe(300);
+      expect(await p.evaluate(show)).toBe(300);
     }, {seed:held});
   });
 
@@ -171,7 +164,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
       <script type=module>import {mount} from '/index.js';mount(document.getElementById('host'));globalThis.mounted=true</script>`;
     await page('release', {html, output:resolve(output)}, async p => {
       await p.evaluate(`new Promise(done=>{const wait=()=>globalThis.mounted?done():setTimeout(wait);wait()})`);
-      expect((await run(p, 'show', 'box'))[0]).toBe(300);
+      expect((await run(p, 'show'))[0]).toBe(300);
     });
   });
 }
