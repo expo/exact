@@ -1219,7 +1219,7 @@ pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
 
 /// Whether an update can move an element that can hold focus. Placement compares siblings from
 /// the first, so an element keeps its place while it and its ancestors come before every row.
-/// An embed puts its style sheet before the root, so the first update moves the root.
+/// A fragment has its style sheet before the root, so the first update moves the root.
 fn can_move_focus(plan: &Plan, embedded: bool) -> bool {
     use NodeType::*;
     let moves = |node: &exact_plan::NodesRow| {
@@ -1241,7 +1241,8 @@ fn can_move_focus(plan: &Plan, embedded: bool) -> bool {
                             PropId::from_wire(b.id),
                             Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor)
                         )
-                }) || crate::projection::props::dialog(plan, &node);
+                }) || crate::projection::props::dialog(plan, &node)
+                    || crate::press_keys::widget(plan, &node);
                 holds
                     && (embedded
                         || moves(&node)
