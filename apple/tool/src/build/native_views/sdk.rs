@@ -50,9 +50,92 @@ fn unique(map: &mut BTreeMap<String, PathBuf>, path: &Path, kind: &str) -> Resul
     Ok(())
 }
 
+// SwiftPM reports the root directory in packageKind. All other evaluated
+// fields, including deployment requirements, participate in the comparison.
+fn library_manifest(mut manifest: serde_json::Value) -> Option<String> {
+    if !manifest["dependencies"].as_array()?.is_empty() {
+        return None;
+    }
+    let [product] = manifest["products"].as_array()?.as_slice() else {
+        return None;
+    };
+    if !matches!(
+        product["type"]["library"][0].as_str()?,
+        "automatic" | "static"
+    ) {
+        return None;
+    }
+    for target in manifest["targets"].as_array()? {
+        if !matches!(target["type"].as_str()?, "regular" | "test")
+            || !target["resources"].as_array()?.is_empty()
+            || !target["settings"].as_array()?.is_empty()
+            || !target["path"].is_null()
+            || !target["sources"].is_null()
+        {
+            return None;
+        }
+    }
+    manifest.as_object_mut()?.remove("packageKind");
+    Some(exact_apple_stamp::host_manifest::sha256_hex(
+        &serde_json::to_vec(&manifest).ok()?,
+    ))
+}
+
 impl Graph {
     pub(super) fn has_packages(&self) -> bool {
         !self.packages.is_empty()
+    }
+
+    /// Only a self-contained library can move with the provider. Leave the
+    /// original graph intact when SwiftPM needs inputs outside the snapshot.
+    pub(super) fn stage_library(
+        &mut self,
+        mut stage: impl FnMut(&Path) -> crate::Result<PathBuf>,
+    ) -> Option<String> {
+        if self.packages.len() != 1 {
+            return None;
+        }
+        let package = self.packages.values_mut().next()?;
+        let manifest = package.join("Package.swift");
+        let copy = stage(&manifest).ok()?;
+        let root = copy.parent()?;
+        let mut pending = vec![package.clone()];
+        while let Some(dir) = pending.pop() {
+            for path in entries(&dir).ok()? {
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path != manifest {
+                    if dir != *package && path.extension()? != "swift" {
+                        return None;
+                    }
+                    stage(&path).ok()?;
+                }
+            }
+        }
+
+        // A manifest can compute its inputs from its location. Check that
+        // SwiftPM evaluates the same package before and after staging.
+        let inspect = |dir: &Path| {
+            let output = crate::run_in(
+                dir,
+                "xcrun",
+                &strings(&[
+                    "swift",
+                    "package",
+                    "--scratch-path",
+                    root.join(".build").to_str()?,
+                    "dump-package",
+                ]),
+            )
+            .ok()?;
+            library_manifest(serde_json::from_str(&output).ok()?)
+        };
+        let digest = inspect(package)?;
+        if digest != inspect(root)? {
+            return None;
+        }
+        *package = root.to_owned();
+        Some(digest)
     }
 
     pub(super) fn select(&mut self, provider: &Path) -> Result<(), String> {
@@ -432,6 +515,37 @@ fn apply_setting(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn seeded_simulator_library_needs_no_external_build_or_embedding_steps() {
+    use serde_json::json;
+    let manifest = json!({
+        "dependencies": [],
+        "products": [{"type":{"library":["automatic"]}}],
+        "targets": [{"type":"regular","resources":[],"settings":[]}]
+    });
+    assert!(library_manifest(manifest.clone()).is_some());
+    let mut dynamic = manifest.clone();
+    dynamic["products"][0]["type"]["library"][0] = json!("dynamic");
+    assert!(library_manifest(dynamic).is_none());
+    for (name, value) in [
+        ("type", json!("binary")),
+        ("type", json!("plugin")),
+        ("resources", json!([{"path":"Media"}])),
+        (
+            "settings",
+            json!([{"tool":"swift","kind":{"unsafeFlags":[]}}]),
+        ),
+        ("path", json!("../Other")),
+        ("sources", json!([".hidden.swift"])),
+        ("settings", json!(null)),
+    ] {
+        let mut changed = manifest.clone();
+        changed["targets"][0][name] = value;
+        assert!(library_manifest(changed).is_none(), "{name}");
+    }
 }
 
 #[cfg(test)]

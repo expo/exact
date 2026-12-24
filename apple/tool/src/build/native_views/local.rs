@@ -584,15 +584,13 @@ impl Packages {
         self.views = true;
     }
 
-    // Only plain providers have a closed input set. SwiftPM, frameworks and
-    // resource bundles need the complete build and embedding steps on every save.
     pub(in crate::build) fn simulator_inputs(
         &mut self,
         app: &Path,
         work: &Path,
     ) -> crate::Result<Option<Vec<(String, String)>>> {
-        use exact_apple_stamp::{fs_confined::read_no_follow, host_manifest::sha256_hex};
-        if !self.can_reuse_host() || !self.shares_compiler_work() {
+        use exact_apple_stamp::host_manifest::sha256_hex;
+        if !self.can_reuse_host() {
             return Ok(None);
         }
         for provider in &self.providers {
@@ -612,16 +610,32 @@ impl Packages {
 
         let mut inputs = Vec::new();
         let snapshot = work.join("inputs");
+        let stage = |path: &Path, inputs: &mut Vec<_>| -> crate::Result<PathBuf> {
+            let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
+            let bytes =
+                exact_apple_stamp::fs_confined::read_no_follow(path).map_err(|e| e.to_string())?;
+            inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
+            // Compile the bytes we compared even if the author saves again.
+            let copy = snapshot.join(relative);
+            fs::create_dir_all(copy.parent().unwrap())?;
+            fs::write(&copy, bytes)?;
+            Ok(copy)
+        };
+        if self.graph.has_packages() {
+            if self.lock.is_symlink() {
+                return Ok(None);
+            }
+            let Some(manifest) = self.graph.stage_library(|path| stage(path, &mut inputs)) else {
+                return Ok(None);
+            };
+            inputs.push(("Swift package manifest".into(), manifest));
+            if self.lock.try_exists()? {
+                stage(&self.lock, &mut inputs)?;
+            }
+        }
         for provider in &mut self.providers {
             for path in &mut provider.sources {
-                let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
-                let bytes = read_no_follow(path).map_err(|e| e.to_string())?;
-                inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
-                // Compile the bytes we compared even if the author saves again.
-                let copy = snapshot.join(relative);
-                fs::create_dir_all(copy.parent().unwrap())?;
-                fs::write(&copy, bytes)?;
-                *path = copy;
+                *path = stage(path, &mut inputs)?;
             }
             provider.directory = snapshot.join(
                 provider

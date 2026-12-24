@@ -116,3 +116,93 @@ fn toolchain_providers_take_the_full_link_without_copying_into_the_app() {
         .is_none());
     assert!(!work.path().join("inputs").exists());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "asks SwiftPM to evaluate a local package"]
+fn seeded_simulator_reuse_tracks_the_swift_package_beyond_the_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let module = app.join("modules/meter");
+    let package = module.join("ios/SDK/MeterKit");
+    let manifest = package.join("Package.swift");
+    let source = package.join("Sources/MeterKit/Reading.swift");
+    let lock = app.join("modules/Package.resolved");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.meter","name":"Meter"},"packages":["local/meter"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  async read() -> string\n",
+    )
+    .unwrap();
+    fs::write(module.join("ios/Meter.swift"), "import MeterKit").unwrap();
+    let library = r#"// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "MeterKit",
+  products: [.library(name: "MeterKit", targets: ["MeterKit"])],
+  targets: [.target(name: "MeterKit")])
+"#;
+    fs::write(&manifest, library).unwrap();
+    fs::write(&source, "public let reading = 1").unwrap();
+    fs::write(&lock, r#"{"pins":[],"version":2}"#).unwrap();
+    let inputs = |label: &str| {
+        let entry = app.join("app.contract");
+        fs::write(
+            &entry,
+            format!(
+                r#"use read from "local/meter"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read()
+  view:
+    button "{label}" press=start
+"#
+            ),
+        )
+        .unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let mut packages = native_views::local::ios(&plan, app).unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let key = packages.simulator_inputs(app, work.path()).unwrap();
+        (key, work)
+    };
+    let (initial, work) = inputs("Read");
+    let first = initial.expect("a self-contained Swift library can reuse the executable");
+    let again = || inputs("Read again").0;
+    assert_eq!(first, again().unwrap());
+    fs::write(&source, "public let reading = 2").unwrap();
+    let copy = |p: &Path| {
+        work.path()
+            .join("inputs")
+            .join(p.strip_prefix(app).unwrap())
+    };
+    assert_eq!(
+        fs::read_to_string(copy(&source)).unwrap(),
+        "public let reading = 1"
+    );
+    let changed = again().unwrap();
+    assert_ne!(first, changed);
+    fs::write(&lock, r#"{"pins":[], "version":2}"#).unwrap();
+    assert_ne!(changed, again().unwrap());
+    fs::write(
+        &manifest,
+        library.replace(
+            "  targets:",
+            r#"  dependencies: [.package(path: "../Other")], targets:"#,
+        ),
+    )
+    .unwrap();
+    assert!(again().is_none());
+    let relocated = library.replacen(
+        r#"Package(name: "MeterKit""#,
+        r##"Package(name: #filePath.contains("/inputs/") ? "Other" : "MeterKit""##,
+        1,
+    );
+    fs::write(&manifest, relocated).unwrap();
+    assert!(again().is_none());
+}
