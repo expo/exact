@@ -581,6 +581,7 @@ grow = [
   [18, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
   [24, "The Windows Hello source build locates Cargo offline and rechecks the source after staging so an edit cannot replace the previous executable with a stale build."],
   [17, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
+  [195, "Building an app for Windows replaces only folders and archives that an earlier build made, keeps the last release when an archive fails, refuses names that Windows reserves, and follows every file an app imports."],
 ]
 
 [[piece]]
@@ -4117,6 +4118,7 @@ grow = [
   [66, "Apply one UTF-16 replacement to the accepted Windows draft and restore its selection on undo and redo (LLP 1197 D2)."],
   [46, "Check a Windows edit target and byte limit and select the next original match in the same undo group (LLP 1197 D2)."],
   [353, "Reconcile typing with app writes by revision and give fields the page's fonts, colours and scale (LLP 1271.002 D3 and D4)."],
+  [1, "The editor over a field follows the text size chosen in the system's settings."],
 ]
 
 [[piece]]
@@ -4124,14 +4126,14 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 987
+ceiling = 1013
 
 [[piece]]
 path = "host/windows/app"
 check = "cargo test -p exact-windows-app --features script"
 seeded = "cargo test -p exact-windows-app --features script seeded_"
 interface = "host/windows/app/src/lib.rs"
-ceiling = 435
+ceiling = 441
 
 [[piece]]
 path = "host/windows/raster"
@@ -4298,6 +4300,7 @@ grow = [
   [160, "Follow the system's text size, contrast theme, clock and zone (LLP 1271.004 D2 and LLP 1271.005 D4)."],
   [108, "Keep an app's sample rows on this computer (LLP 1271.004 D4)."],
   [94, "Offer a select's options in a system menu (LLP 1271.002 D5)."],
+  [36, "Password fields keep their length limit and read-only state, menus tell a screen reader whether they are open, and a window finishes saving before the session ends."],
 ]
 
 [[piece]]
@@ -4592,6 +4595,7 @@ grow = [
   [93, "Read the date, zone, locale and platform for an app (LLP 1271.004 D2)."],
   [206, "A server can compile a Contract once and export stills or video frames with matching pixels and accessibility trees without opening a display."],
   [37, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
+  [62, "A dialog opened by an action gives the focus back to its button, focus stays inside an open dialog, and blur leaves any control."],
 ]
 
 [[piece]]
