@@ -17,26 +17,33 @@ fn a_video_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
         format!("{start}{}\nfi\n", rest.split_once("\nfi\n").unwrap().0)
     };
     let script = format!(
-        "root=$1 has_video=$2 has_images=$3 has_video_controls=0 has_image_events=0\n\
+        "root=$1 has_video=$2 has_images=$3 has_background_video=$4 has_video_controls=0 has_image_events=0\n\
          has_image_sizes=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
          set --\n{}{}printf '%s\\n' \"$@\"",
         block("video"),
         block("images")
     );
-    for (video, images, expected) in [
-        ("1", "0", &["AppFiles.kt"][..]),
-        ("0", "1", &["AppFiles.kt", "AppImages.kt"]),
-        ("1", "1", &["AppFiles.kt", "AppImages.kt"]),
-        ("0", "0", &[]),
+    for (video, images, service, expected) in [
+        ("1", "0", "0", &["AppFiles.kt"][..]),
+        ("1", "0", "1", &["AppFiles.kt"]),
+        ("0", "1", "0", &["AppFiles.kt", "AppImages.kt"]),
+        ("1", "1", "0", &["AppFiles.kt", "AppImages.kt"]),
+        ("0", "0", "0", &[]),
     ] {
         let run = std::process::Command::new("sh")
             .args(["-euc", &script, "sh"])
             .arg(format!("{hybrid}/../.."))
-            .args([video, images])
+            .args([video, images, service])
             .output()
             .unwrap();
         assert!(run.status.success(), "{run:?}");
         let sources = String::from_utf8(run.stdout).unwrap();
+        assert_eq!(sources.contains("PlaybackService.kt"), service == "1");
+        assert_eq!(
+            sources.contains("PlaybackServiceStub.kt"),
+            video == "1" && service == "0"
+        );
+        assert_eq!(sources.contains("MediaSource.kt"), video == "1");
         let names: Vec<_> = sources
             .lines()
             .filter_map(|path| path.rsplit('/').next())
@@ -295,6 +302,32 @@ component App
             0,
             "file:// URI must never be classified as bundled"
         );
+    }
+
+    #[cfg(exact_now_playing)]
+    #[test]
+    fn a_story_sends_the_policy_and_title_with_the_same_item() {
+        let plan = compile_plan(
+            r#"
+component App:
+  view:
+    video "assets/clip.mp4" paused=false audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
+      metadata=MediaMetadata(title="Chapter one", artist="Reader", album="Stories", artwork="")
+"#,
+        );
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let frame = session.take_and_acknowledge_delta().unwrap();
+        let video = crate::wire::Mirror::default().apply(&frame).video.unwrap();
+        let item = &video.upserts[0];
+        assert_eq!(item.flags, 16 | 64 | 128);
+        assert_eq!(item.src, "assets/clip.mp4\0Chapter one\0Reader\0Stories");
     }
 
     #[cfg(exact_android_canvas)]
@@ -564,7 +597,6 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         "MediaPlayer",
         "TextureView",
         "LAYER_TYPE_HARDWARE",
-        "openFd(assetPath)",
         "VIDEO_TAIL_MAGIC",
     ] {
         assert!(

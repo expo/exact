@@ -77,6 +77,7 @@ internal object VideoPlaybackTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        backgroundStory()
         whilePaused()
         whilePlaying()
         afterTheEnd()
@@ -99,6 +100,48 @@ internal object VideoPlaybackTest {
         val still = clip.canvas.edges.behind.single()
         check(still(2) && !still(3)) { "the list that shows the video, and no other, stays still" }
         clip.leaveAndReturn { check(!still(2)) { "a list whose video is off screen stretches" } }
+    }
+
+    private fun backgroundStory() {
+        val clip = Clip { row(64) }
+        val player = clip.player
+        player.prepare()
+        player.take()
+        clip.host.onPause()
+        clip.told("", "Home paused the selected story")
+        val view = clip.layout.getChildAt(0) as TextureView
+        view.surfaceTextureListener.onSurfaceTextureDestroyed(SurfaceTexture())
+        check(!player.released)
+        clip.host.remote(false)
+        clip.told("pause", "notification Pause")
+        clip.row(64 or 128, file = "clip.mp4\u0000New title\u0000Reader\u0000")
+        clip.told("", "a new title restarted the story")
+        clip.host.remote(true)
+        clip.told("start", "notification Play")
+        view.surfaceTextureListener.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
+        clip.host.onResume()
+        check(MediaPlayer.latest === player)
+        clip.told("", "reattaching restarted the story")
+        clip.host.onPause()
+        clip.host.loseFocus()
+        clip.host.onResume()
+        clip.told("pause", "focus loss must survive return")
+        check(!clip.host.owns(player))
+        clip.row(65)
+        clip.row(64)
+        clip.host.onPause()
+        clip.row(0)
+        clip.host.onResume()
+        clip.told("start pause", "switch off while hidden")
+        clip.host.onDestroy()
+        check(player.released)
+        for ((flags, volume) in listOf(68 to 1f, 64 to 0f, 0 to 1f)) {
+            val feed = Clip { row(flags, volume) }
+            feed.player.prepare()
+            feed.player.take()
+            feed.host.onPause()
+            feed.told("pause", "muted or unselected")
+        }
     }
 
     private fun whilePaused() {
@@ -346,5 +389,30 @@ internal class ExactVideoControls(
     companion object {
         const val ENABLED = true
         lateinit var latest: ExactVideoControls
+    }
+}
+
+internal const val BACKGROUND_VIDEO = true
+
+/** Stand in for Android focus and notification delivery. */
+internal open class StoryHost {
+    private var current: MediaPlayer? = null
+    lateinit var remote: (Boolean) -> Unit
+
+    fun claim(context: Context, player: MediaPlayer, transport: (Boolean) -> Unit): Boolean {
+        current = player
+        remote = transport
+        return true
+    }
+    fun publish(context: Context, player: MediaPlayer, spec: ExactVideoHost.VideoSpec, playing: Boolean) {
+        check(owns(player))
+    }
+    fun owns(player: MediaPlayer?) = player != null && player === current
+    fun releaseStory(player: MediaPlayer?) {
+        if (owns(player)) current = null
+    }
+    fun loseFocus() {
+        remote(false)
+        releaseStory(current)
     }
 }

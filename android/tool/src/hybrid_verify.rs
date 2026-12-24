@@ -487,6 +487,60 @@ pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
     Ok(())
 }
 
+/// Remove only the three host declarations added after the library manifest preview.
+/// The remaining tree must still match that preview, including other services.
+pub(crate) fn playback_tree(tree: &str) -> Result<String> {
+    let mut expected = BTreeSet::from([
+        "exact.android.PlaybackService",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+    ]);
+    let mut rest = String::new();
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let service = line.starts_with("          E: service ");
+        if !service && !line.starts_with("      E: uses-permission ") {
+            rest.push_str(line);
+            continue;
+        }
+        let indent = if service { "           " } else { "       " };
+        let mut block = line.to_owned();
+        while let Some(row) = lines.next_if(|r| r.starts_with(indent)) {
+            block.push_str(row);
+        }
+        let element = if service {
+            "          E: service "
+        } else {
+            "      E: uses-permission "
+        };
+        let attr = |key| verify::attribute(&block, element, key);
+        let names = attr("name(0x01010003)");
+        let Some([value]) = names.as_deref() else {
+            rest.push_str(&block);
+            continue;
+        };
+        let name = verify::quoted(value).unwrap_or_default();
+        if !expected.contains(name) {
+            rest.push_str(&block);
+            continue;
+        }
+        let valid = if service {
+            name == "exact.android.PlaybackService"
+                && block.lines().count() == 5
+                && attr("exported(0x01010010)") == Some(vec!["false"])
+                && attr("stopWithTask(0x0101036a)") == Some(vec!["true"])
+                && attr("foregroundServiceType(0x01010599)") == Some(vec!["0x00000002"])
+        } else {
+            name.starts_with("android.permission.") && block.lines().count() == 2
+        };
+        reject_if!(!valid => "Unexpected background video declaration for {name}. Rebuild the APK.");
+        expected.remove(name);
+    }
+    reject_if!(!expected.is_empty() || rest.contains("\"exact.android.PlaybackService\"") =>
+        "Missing or duplicate background video declarations. Rebuild the APK.");
+    Ok(rest)
+}
+
 /// Separate the library subtrees from the launcher protocol audit. Hash the same
 /// AAPT2 output at preview and verification, including nested filters and metadata.
 pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
@@ -1248,6 +1302,20 @@ pub(crate) fn verify_hybrid_with(
     };
     delivery::check(&apk, tools)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
+    let playback = exact_core_link::android_background_video(
+        &decoded_plan,
+        expected
+            .manifest
+            .as_ref()
+            .map_or(Some("playback"), |m| m.json["audio_session"].as_str()),
+    )?;
+    reject_if!(dex_classes.contains("exact.android.PlaybackService") != playback =>
+        "PlaybackService in DEX disagrees with the video policy. Rebuild the APK.");
+    let tree = if playback {
+        playback_tree(&tree)?
+    } else {
+        tree
+    };
     let (components, host) = component_tree(&tree);
     native_views::check_release_class(
         &dex_classes,

@@ -485,11 +485,11 @@ On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume` and
 `playbackRate`. Omit event handlers and either omit `controls` or set it
 to the literal `false`.
 
-### Keep listening in the background on iOS
+### Keep listening in the background
 
-By default, leaving the app pauses playback. To keep audio playing in
-a standalone iOS app, include these settings in `app.json`. Choose
-`playback-mix` instead of `playback` to mix with other apps.
+By default, leaving the app pauses playback. For a standalone app on
+iOS and Android, set `audio_session` to `playback` in `app.json`. iOS
+also needs the `audio` background mode.
 
 ```json
 {
@@ -498,21 +498,21 @@ a standalone iOS app, include these settings in `app.json`. Choose
 }
 ```
 
-These settings cover every `audio` element. On each `video` that should
-keep playing, also set `audiovisualBackgroundPlaybackPolicy`. Bind it
-to a switch to let the listener choose.
+On iOS these settings cover every `audio` element. On both hosts, set
+`audiovisualBackgroundPlaybackPolicy` on each `video` that should keep
+playing. This button lets the listener choose.
 
 ```contract
 component App:
   state background = true
-  action changeBackground(on: bool):
-    background = on
+  action toggleBackground:
+    background = !background
   view:
-    column:
+    column gap=12:
       video "assets/clip.mp4" controls=true paused=false
         audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
         metadata=MediaMetadata(title="Chapter one", artist="Story reader", album="Stories", artwork="")
-      input type="checkbox" switch checked=background change=changeBackground aria-label="Background playback"
+      button (background ? "Pause on Home" : "Keep playing on Home") press=toggleBackground
 ```
 
 Only `continuesIfPossible` requests background playback. Muted and
@@ -521,9 +521,14 @@ With `playback`, the last audible background player to start takes
 Now Playing and the system Play and Pause buttons. This works with or
 without video controls. Set `metadata` on the audio or video for the
 title, artist and album. The title defaults to the app name. Artwork
-is ignored. With `playback-mix`, the app leaves the buttons to other
-players. On the web the policy has no effect. Omit it on Android and
-desktop hosts.
+is ignored.
+
+Android adds a media playback service only when a video can continue.
+Playback starts in the foreground. Pause keeps the notification controls
+for five minutes. Losing audio focus pauses the story until you play it
+again. For an iOS-only app, choose `playback-mix` to mix with other apps
+and leave them the system buttons. Omit the policy on desktop hosts.
+For static web, omit both the policy and `metadata`.
 
 ## Show a live activity
 

@@ -142,7 +142,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         }
         #[cfg(any(not(exact_core_product), exact_native))]
         "prop.audiovisualBackgroundPlaybackPolicy"
-            if VIDEO_POLICY && host == crate::AdmissionHost::UIKit =>
+            if VIDEO_POLICY && (host == crate::AdmissionHost::UIKit || canvas) =>
         {
             Some(Column(
                 crate::vocab::PropId::AudiovisualBackgroundPlaybackPolicy as u16,

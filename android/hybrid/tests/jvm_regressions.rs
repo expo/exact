@@ -347,9 +347,10 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             let mut sub = Vec::new();
             collect_files(&p, "kt", None, &mut sub);
             stub_kt.extend(sub.into_iter().filter(|f| {
-                f.file_name()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|n| n.ends_with("Stub.kt") && n != "ExactVideoControlsStub.kt")
+                f.file_name().and_then(|s| s.to_str()).is_some_and(|n| {
+                    n.ends_with("Stub.kt")
+                        && !matches!(n, "ExactVideoControlsStub.kt" | "PlaybackServiceStub.kt")
+                })
             }));
         }
     }
@@ -930,6 +931,8 @@ object PlainStubParityTest {
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
+    stub_video_kt.push(java.join("video/PlaybackServiceStub.kt"));
+    stub_video_kt.push(java.join("media/MediaSource.kt"));
     stub_video_kt.push(java.join("images/AppFiles.kt"));
     stub_video_kt.push(java.join("GestureController.kt"));
     stub_video_kt.push(java.join("transforms/ExactTransforms.kt"));

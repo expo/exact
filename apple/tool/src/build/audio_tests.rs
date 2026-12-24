@@ -335,11 +335,7 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
         assert!(crate::admit_ios_plan(&plan, dir.path(), true).is_err());
         exact_core_link::admit_ios(&plan, false).unwrap();
         let links = exact_core_link::dynamic(StyleColumn::Web);
-        for host in [
-            AdmissionHost::AndroidCanvas,
-            AdmissionHost::AppKit,
-            AdmissionHost::Portable,
-        ] {
+        for host in [AdmissionHost::AppKit, AdmissionHost::Portable] {
             let result = links.admit_on(host, &plan, |_, _| {}).unwrap();
             assert!(
                 result.missing.contains_key(&format!("prop.{policy}")),

@@ -1452,3 +1452,33 @@ fn hybrid_entry_diagnostics() {
         "assets/launch.exls is empty (violates P9)"
     );
 }
+
+#[test]
+fn only_the_private_playback_service_belongs_to_the_video_host() {
+    use crate::hybrid_verify::playback_tree;
+    let tree = r#"      E: uses-permission (line=3)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.FOREGROUND_SERVICE"
+      E: uses-permission (line=4)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      E: application (line=5)
+          E: service (line=6)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="exact.android.PlaybackService"
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+            A: http://schemas.android.com/apk/res/android:stopWithTask(0x0101036a)=true
+            A: http://schemas.android.com/apk/res/android:foregroundServiceType(0x01010599)=0x00000002
+"#;
+    assert_eq!(
+        playback_tree(tree).unwrap(),
+        "      E: application (line=5)\n"
+    );
+    for (old, new) in [
+        ("false", "true"),
+        ("0x00000002", "0x00000004"),
+        ("PlaybackService", "AnotherService"),
+        ("_MEDIA_PLAYBACK", "_OTHER"),
+        ("=true", "=true\n              E: intent-filter (line=7)"),
+    ] {
+        assert!(playback_tree(&tree.replace(old, new)).is_err(), "{old}");
+    }
+    assert!(playback_tree(&tree.repeat(2)).is_err());
+}

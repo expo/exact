@@ -1067,6 +1067,29 @@ fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
 }
 
 #[test]
+fn only_a_continuing_video_selects_the_android_playback_service() {
+    use exact_core_link::android_background_video;
+    let source = r#"
+component App:
+  state background = true
+  view:
+    video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(android_background_video(&plan, Some("playback")), Ok(true));
+    for session in [None, Some("ambient"), Some("playback-mix")] {
+        let error = android_background_video(&plan, session).unwrap_err();
+        assert!(
+            error.contains("audio_session")
+                && error.contains("audiovisualBackgroundPlaybackPolicy")
+        );
+    }
+    let foreground =
+        contract::compile(&source.replace("continuesIfPossible", "automatic")).unwrap();
+    assert_eq!(android_background_video(&foreground, None), Ok(false));
+}
+
+#[test]
 fn logical_bar_lengths_emit_distinct_controller_operands() {
     let source = r#"
 component App

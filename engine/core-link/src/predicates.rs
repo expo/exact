@@ -569,6 +569,39 @@ pub fn plan_uses_video(p: &Plan) -> bool {
     video_nodes(p).next().is_some()
 }
 
+/// A closed choice of foreground policies does not need the playback service.
+pub fn may_continue_video(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node_bindings(plan, node)
+        .filter(|b| b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy))
+        .last()
+        .is_some_and(|b| {
+            let mut continues = false;
+            let closed = exact_core_plan::closed_string_words(plan, &b, |word| {
+                continues |= word == "continuesIfPossible";
+            });
+            !closed || continues
+        })
+}
+
+pub fn android_background_video(plan: &Plan, session: Option<&str>) -> Result<bool, &'static str> {
+    let background = video_nodes(plan).any(|node| may_continue_video(plan, &node));
+    if background && session != Some("playback") {
+        return Err("For audiovisualBackgroundPlaybackPolicy to continue on Android, set audio_session to playback in app.json or use pauses.");
+    }
+    Ok(background)
+}
+
+pub fn app_background_video(plan: &Plan, path: &std::path::Path) -> Result<bool, String> {
+    if !plan_uses_video(plan) {
+        return Ok(false);
+    }
+    android_background_video(
+        plan,
+        crate::native::app_manifest(path)?["audio_session"].as_str(),
+    )
+    .map_err(String::from)
+}
+
 /// Whether a video in `p` can ask a host for native playback controls (`P9`).
 pub fn plan_uses_video_controls(p: &Plan) -> bool {
     video_control_sites(p).next().is_some()

@@ -35,6 +35,7 @@ pub fn check(
             .arg(&out)
             .arg(app.join("video/ExactVideoHost.kt"))
             .arg(app.join("video/VideoGeometry.kt"))
+            .arg(app.join("media/MediaSource.kt"))
             .arg(app.join("images/AppFiles.kt"))
             .arg(&test)
             .output()
