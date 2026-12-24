@@ -6,7 +6,6 @@ use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Outcome, Request};
-use exact_toolchain_api::DistributionProfile;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -78,6 +77,7 @@ fn check_standalone(
 
 fn diag_id_for(error: &contract::CompileError) -> Id {
     match (error.is_warning(), error.id.as_str()) {
+        (true, "lower-field-invisible") => ids::LOWER_FIELD_INVISIBLE,
         (true, "lower-termination-bound") => ids::LOWER_TERMINATION_BOUND,
         (true, _) => ids::CHECK_WARNING,
         (false, "analyze-read-after-assign") => ids::ANALYZE_READ_AFTER_ASSIGN,
@@ -690,7 +690,7 @@ fn check_report(
             );
         }
         if !is_origin {
-            findings.extend(admit::app_grants(&ctx));
+            findings.extend(admit::app_module(&ctx, request.verb));
         }
         let previous = findings.len();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {
