@@ -656,6 +656,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // The order a trigger's menu shows its rows in (LLP 1115 §2).
         "menuOrder" => Prop(MenuOrder),
         "buttonStyle" => Prop(ButtonStyle),
+        "-exact-sizing-titles" => Prop(TextReservation),
         "listStyle" => Prop(ListStyle),
         "toolbarPlacement" => Prop(ToolbarPlacement),
         "navigationTabAccessory" => Prop(ToolbarPlacement),
@@ -1099,7 +1100,7 @@ pub(crate) fn validate_list(
     {
         return super::err(
             "lower-list-virtualized",
-            format!("`{}` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted, LLP 1070)", estimate.name),
+            format!("`{}` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)", estimate.name),
             estimate.span,
         );
     }

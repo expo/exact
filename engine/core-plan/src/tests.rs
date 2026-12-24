@@ -574,6 +574,7 @@ component App:
     positive.insert("table.mutation_failures".into());
     positive.insert("table.page_targets".into());
     positive.insert("table.functions".into());
+    positive.insert("table.time_zones".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -608,6 +609,7 @@ component App:
             }
         }
         let mut expected = positive.clone();
+        assert!(expected.remove("style.writing_mode"));
         if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
         }

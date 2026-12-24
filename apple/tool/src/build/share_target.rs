@@ -96,23 +96,17 @@ pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> V
         rule["NSExtensionActivationSupportsWebURLWithMaxCount"] = 1.into();
         rule["NSExtensionActivationSupportsWebPageWithMaxCount"] = 1.into();
     }
-    let mut info = json!({
-        "CFBundleIdentifier": format!("{}.share", opts.bundle_id),
-        "CFBundleName": "ExactShare",
-        "CFBundleDisplayName": opts.display_name.as_ref().unwrap_or(&opts.bundle_name),
-        "CFBundlePackageType": "XPC!",
-        "CFBundleExecutable": "ExactShare",
-        "CFBundleShortVersionString": opts.short_version,
-        "CFBundleVersion": opts.build_version,
-        "MinimumOSVersion": opts.minimum_os,
-        "UIDeviceFamily": opts.device_family,
-        "ExactShareGroup": app.application_groups[0],
-        "NSExtension": {
+    let mut info = publication::extension_info(
+        opts,
+        "ExactShare",
+        "share",
+        json!({
             "NSExtensionPointIdentifier": "com.apple.share-services",
             "NSExtensionPrincipalClass": "ExactShare.Controller",
             "NSExtensionAttributes": {"NSExtensionActivationRule": rule}
-        }
-    });
+        }),
+    );
+    info["ExactShareGroup"] = json!(app.application_groups[0]);
     if !parts.is_empty() {
         info["ExactShareParts"] = json!(parts);
         info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"] =
@@ -121,22 +115,137 @@ pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> V
     info
 }
 
+pub fn check_handler(
+    manifest: &Value,
+    map: &contract::SourceMap,
+    compile: bool,
+    development: bool,
+) -> std::result::Result<(), String> {
+    handler(manifest, map, compile, development).map(drop)
+}
+
+/// Keep the extension's entry independent of the window's imports and grants (LLP 1172.016 E2).
+pub(crate) fn handler(
+    manifest: &Value,
+    map: &contract::SourceMap,
+    compile: bool,
+    development: bool,
+) -> std::result::Result<Option<Vec<u8>>, String> {
+    use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest, PublicEnv};
+    let target = &manifest["share_target"];
+    let Some(name) = target.get("handle") else {
+        return Ok(None);
+    };
+    let field = &target["params"]["text"];
+    let refuse = |why: &str| {
+        format!(
+            "Export {name} from share.ts for share_target.handle. {why} \
+             Remove `share_target.handle` from app.json to save every share."
+        )
+    };
+    let Some(export) = name.as_str().filter(|s| !s.is_empty() && !s.contains('\0')) else {
+        return Err(refuse("Use a nonempty function name."));
+    };
+    if !parts(target).is_empty()
+        || field
+            .as_str()
+            .is_none_or(|s| s.is_empty() || s.contains('\0'))
+    {
+        return Err(refuse(
+            "Map only params.text to a nonempty field name without a null character.",
+        ));
+    }
+    let dir = map.compiled_app_root();
+    if !dir.join("share.ts").is_file() {
+        return Err(refuse("Place share.ts beside app.contract."));
+    }
+    if !compile {
+        return Ok(None);
+    }
+    let types = format!(
+        r#"
+export type ShareReply =
+  | {{outcome: "done" | "refused", message: string}}
+  | {{outcome: "open", message: null}};
+export type TypeScriptSources = {{
+  {name}: (share: {{ {field}: string }}) => ShareReply | Promise<ShareReply>
+}};
+"#
+    );
+    let mut env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+    env.include_reads(dir, "app.ts")
+        .map_err(|e| refuse(&e.to_string()))?;
+    let mode = if development {
+        BuildMode::Development {
+            skip_typecheck: false,
+        }
+    } else {
+        BuildMode::Release
+    };
+    let bundle = build_app(
+        &BuildRequest {
+            app_dir: dir,
+            entry_file: "share.ts",
+            contract_dts: &types,
+            expected_sources: &[export.into()],
+            dep_root: None,
+            grants: Default::default(),
+            mode,
+        },
+        &env,
+    )
+    .map_err(|e| refuse(&e.to_string()))?;
+    if bundle.needs_host_capabilities() {
+        return Err(refuse(
+            "Use only local computation. Return open for work that needs the app.",
+        ));
+    }
+    compile_to_ibc(&bundle)
+        .map(Some)
+        .map_err(|e| refuse(&e.to_string()))
+}
+
+fn link_handler(ctx: &swift_link::SwiftLinkInputs<'_>, args: &mut Vec<String>) -> Result<()> {
+    let archive = SessionArchive {
+        development: ctx.options.development,
+        ..Default::default()
+    }
+    .build(
+        catalogue::target(ctx.options.simulator),
+        "rust-share",
+        "session",
+    )?;
+    let sources = root().join("apple/share");
+    args.extend(strings(&[
+        "-import-objc-header",
+        &sources.join("Handle.h").display().to_string(),
+        &sources.join("Handle.swift").display().to_string(),
+        &sources.join("Deadline.swift").display().to_string(),
+        &archive.display().to_string(),
+        "-Xlinker",
+        "-dead_strip",
+    ]));
+    Ok(())
+}
+
 pub(super) fn package(
     ctx: &swift_link::SwiftLinkInputs<'_>,
     opts: &PlistOptions,
     app: &Entitlements,
 ) -> Result<()> {
     let bundle = ctx.bundle.join(EXTENSION);
-    fs::create_dir_all(&bundle)?;
     let target = &ctx.manifest.json["share_target"];
-    let info = info(target, opts, app);
-    let plist = bundle.join("Info.plist");
-    fs::write(&plist, serde_json::to_vec(&info).unwrap())?;
-    run(
-        "/usr/bin/plutil",
-        &strings(&["-convert", "binary1", &plist.display().to_string()]),
-    )?;
+    let mut info = info(target, opts, app);
+    if ctx.share_bytecode.is_some() {
+        info["ExactShareHandler"] = target["handle"].clone();
+        info["ExactShareField"] = target["params"]["text"].clone();
+    }
+    publication::prepare_extension(&bundle, &info)?;
     let mut args = swift_link::optimized_module("ExactShare", "5", ctx.sdk, ctx.triple);
+    if let Some(code) = ctx.share_bytecode {
+        fs::write(bundle.join("share.ibc"), code)?;
+        link_handler(ctx, &mut args)?;
+    }
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     args.extend(strings(&[
         "-application-extension",
@@ -166,28 +275,5 @@ pub(super) fn package(
     let sections = swift_link::entitle_simulator(&mut args, &bundle, simulator, &extension)?;
     run_swift(&args, ctx.swift_cache_root)?;
     sections.remove()?;
-    run(
-        "xcrun",
-        &strings(&["strip", &executable.display().to_string()]),
-    )?;
-    if simulator {
-        publication::sign_simulator(&bundle)?;
-    }
-    Ok(())
-}
-
-pub(super) fn signing_inputs(
-    out: &Path,
-    app: &Entitlements,
-) -> Result<BTreeMap<PathBuf, Entitlements>> {
-    let mut extensions = BTreeMap::new();
-    let file = out.join("share-entitlements.plist");
-    if !app.application_groups.is_empty() {
-        let extension = app.share_extension();
-        fs::write(file, extension.plist(false))?;
-        extensions.insert(EXTENSION.into(), extension);
-    } else if file.try_exists()? {
-        fs::remove_file(file)?;
-    }
-    Ok(extensions)
+    publication::finish_extension(&bundle, &executable, simulator)
 }

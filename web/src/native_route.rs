@@ -144,6 +144,7 @@ impl RouteRecord {
             activation_script: !page.activation.is_empty(),
             shape_script: !page.shape_data.is_empty(),
             fixed_script: page.has_inline_script
+                || page.measures_bar
                 || !page.request_head.html.is_empty()
                 || page.host_head.contains("<script")
                 || has_viewport_script,
@@ -547,17 +548,6 @@ pub(crate) fn prove(
         boot,
         persist_refusal,
     } = invariants(plan);
-    for guard in plan
-        .route_guards
-        .iter()
-        .filter(|g| g.route.0 as usize == selected_route)
-    {
-        if let Some(reason) =
-            check_expr_reason(plan, guard.predicate, None, persisted, &boot.slots, None)
-        {
-            return Proof::Refused(reason);
-        }
-    }
     if let Some(reason) = persist_refusal {
         return Proof::Refused(reason.clone());
     }
@@ -572,6 +562,23 @@ pub(crate) fn prove(
             Err(_) => return Proof::Refused(Reason::BootFailed),
         },
     };
+    // A page without a script can only show its own route. A page whose Markdown no live view can
+    // draw asks its own guards alone.
+    let own = |guard: &&exact_plan::RouteGuardsRow| guard.route.0 as usize == selected_route;
+    let asked: Vec<_> = crate::regions::opening_guards(plan, selected_route).collect();
+    let live = asked.iter().all(own) || crate::regions::has_live_view(plan, runner);
+    for guard in asked.into_iter().filter(|guard| live || own(guard)) {
+        if let Some(reason) =
+            check_expr_reason(plan, guard.predicate, None, persisted, &boot.slots, None)
+        {
+            return Proof::Refused(reason);
+        }
+        if !matches!(runner.eval_root(guard.predicate), Ok(Value::Bool(true))) {
+            return Proof::Refused(Reason::Unproved {
+                why: "route redirect",
+            });
+        }
+    }
     if let Some(task) = active_timer_task(plan, &runner) {
         return Proof::Refused(Reason::Timer { task });
     }

@@ -102,6 +102,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             functions: mask & 4096 != 0,
             field_defaults: mask & 2048 != 0,
             live_reads: mask & 8192 != 0,
+            rereads: mask & 4096 != 0,
             app_http: mask & 1024 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
@@ -152,6 +153,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             !selected.field_defaults
         );
         assert_eq!(flags.contains("exact_no_live_reads"), !selected.live_reads);
+        assert_eq!(flags.contains("exact_no_rereads"), !selected.rereads);
         for flag in [
             "exact_vectors",
             "exact_typography",
@@ -487,4 +489,22 @@ fn popover_side_skips_uikit_menus() {
     assert!(!crate::selection::popover_side(&menu));
     let links = exact_core_link::emit_uikit(&menu, false, false, true, false).unwrap();
     assert!(!links.contains("PaintOp::popover_side"));
+}
+
+#[test]
+fn share_handler_has_its_own_archive_and_device_size_flags() {
+    for (target, shipping) in [
+        ("aarch64-apple-ios", true),
+        ("aarch64-apple-ios-sim", false),
+    ] {
+        let (_, _, args) =
+            SessionArchive::default().recipe("private", target, "rust-share", "session");
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--target-dir", "private/rust-share"]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--features", "share-handler"]));
+        assert_eq!(args.iter().any(|arg| arg.contains("mergefunc")), shipping);
+    }
 }

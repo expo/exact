@@ -188,12 +188,35 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
     }
 }
 
+/// A style that moves no box in a session with no presenter, which measures every font alike.
+/// A style that would move one stays refused, because an authored test can measure it.
+pub(crate) fn moves_no_box(key: &str) -> bool {
+    key == "value.style.outline_style"
+        || key
+            .strip_prefix("style.")
+            .and_then(crate::vocab::StyleId::from_name)
+            .is_some_and(|id| !id.affects_layout() || id.name().starts_with("font_"))
+}
+
 pub(crate) fn binding(kind: exact_plan::BindingKind, id: u16) -> Option<Lower> {
     let rows = match kind {
         exact_plan::BindingKind::Prop => PROP_RULES,
         exact_plan::BindingKind::Style => STYLE_RULES,
     };
     SUPPORT.get(*rows.get(id as usize)? as usize).map(|r| r.1)
+}
+
+/// A style index past SUPPORT names a missing rule by its byte offset in UNLINKED_STYLES.
+/// This keeps one copy of the names already present in admission keys.
+pub(crate) fn style_name(id: u16) -> Option<&'static str> {
+    let index = *STYLE_RULES.get(id as usize)? as usize;
+    if let Some(row) = SUPPORT.get(index) {
+        return row.0.strip_prefix("style.");
+    }
+    UNLINKED_STYLES
+        .get(index - SUPPORT.len()..)?
+        .split_once('\0')
+        .map(|(name, _)| name)
 }
 
 pub(crate) fn node(id: u8) -> Option<Lower> {

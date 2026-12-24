@@ -1287,6 +1287,9 @@ fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
     admission::check(|_| true);
 }
 
+#[path = "build_ios/controls.rs"]
+mod controls;
+
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;
 
@@ -1443,6 +1446,25 @@ component App:
             .to_string()
             .contains("share_target")
     );
+    let mut handled = manifest.clone();
+    handled["share_target"]["handle"] = "submitShared".into();
+    fs::write(dir.join("app.json"), handled.to_string()).unwrap();
+    for command in ["check", "check --strict", "check ios", cmd, "check web"] {
+        refuses(command, "share_target.handle");
+    }
+    refuses("build web", "share_target.handle");
+    for host in ["android", "macos", "windows", "linux"] {
+        refuses(&format!("check {host}"), "share_target.handle");
+        refuses(&format!("build {host} --plan"), "share_target.handle");
+    }
+    fs::write(
+        dir.join("share.ts"),
+        "export function submitShared() {return false}",
+    )
+    .unwrap();
+    assert_eq!(run(cmd).result["build_mode"], "local-xcode");
+    refuses("check ios", "share.ts");
+    refuses("check --strict", "share.ts");
     manifest["worlds"] = serde_json::json!({"world": "exact-game-plant-life"});
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     for command in ["check ios", cmd] {
