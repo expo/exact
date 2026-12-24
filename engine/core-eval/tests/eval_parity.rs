@@ -65,6 +65,13 @@ fn a_call_in_a_nested_derive_can_rule_out_sharing() {
         let body = b.code(body);
         let outer = b.derive("outer", ty, body);
         b.set_derive_unsettled(outer, None);
+        let mut reader = Asm::new();
+        reader
+            .load_derive(outer)
+            .load_derive(outer)
+            .simple(Opcode::Add);
+        let reader = b.code(reader);
+        b.derive("reader", ty, reader);
         let plan = b.finish().unwrap();
         assert_eq!(
             exact_core_eval::shares(&plan),

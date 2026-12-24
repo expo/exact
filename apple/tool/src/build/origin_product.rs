@@ -9,12 +9,7 @@ pub(super) const START: &str = "_exact_apple_origin_start";
 
 /// Both the registry reader and the nested account reader use this archive's code storage.
 pub(super) fn select_code(cargo: &mut std::process::Command, archive: OriginArchive) {
-    let mut code =
-        exact_plan::code_links::archive(archive.paged_code, archive.field_defaults).to_owned();
-    if archive.live_reads {
-        code.push_str(exact_plan::code_links::LIVE_SUFFIX);
-    }
-    cargo.env("EXACT_ORIGIN_CODE", code);
+    cargo.env("EXACT_ORIGIN_CODE", archive.code.to_string());
 }
 
 /// Link the Notebook origin product for SDK qualification and size recording.

@@ -804,7 +804,21 @@ fn a_product_links_shared_values_only_for_a_derive_that_can_keep_one() {
     );
     // A prop is an at-read row too, and a sum costs no more than finding a kept value.
     let sum = child.replace("range(9).filter(k => k > n).at(0) ?? 0", "n + 1");
-    for (source, shares) in [(root, false), (child, true), (sum, false)] {
+    let once = "component App:\n  state n = 1\n  view:\n    let ids = range(n)\n    text `${ids.length}`\n";
+    for (source, shares) in [
+        (root, false),
+        (child, true),
+        (sum, false),
+        (once.into(), false),
+        (
+            once.replace("ids.length", "range(2).map(i => ids.length + i).length"),
+            true,
+        ),
+        (
+            once.replace("ids.length", "range(2).map(i => i).length + ids.length"),
+            false,
+        ),
+    ] {
         let plan = contract::compile(&source).unwrap();
         assert_eq!(exact_core_eval::shares(&plan), shares, "{source}");
         let mut bodies = BTreeSet::new();

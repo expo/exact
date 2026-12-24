@@ -39,9 +39,48 @@ fn repeatable(call: Stdlib) -> bool {
         )
 }
 
+/// A lone load in an ordinary binding cannot reuse its result. A load in
+/// a callback, an arm or another derive can run again at the same site.
+fn readers(plan: &Plan) -> Vec<Option<bool>> {
+    use exact_plan::bytecode::instructions_of;
+    let mut loads = alloc::vec![0u8; plan.derives.len()];
+    plan.each_step_body(&mut |body| {
+        for step in instructions_of(plan.code_at(body)).flatten() {
+            if step.op == Opcode::LoadDerive {
+                if let Some(n) = loads.get_mut(step.args[0] as usize) {
+                    *n = n.saturating_add(1);
+                }
+            }
+        }
+    });
+    for node in plan.nodes.iter().filter(|n| n.arm.is_none()) {
+        for id in node.bindings.iter() {
+            let code = plan.code_at(plan.binding(id).expr);
+            let mut end = 0;
+            for step in instructions_of(code).flatten() {
+                if matches!(step.op, Opcode::Map | Opcode::Filter) {
+                    end = end.max(step.args[0] as usize);
+                } else if step.op == Opcode::LoadDerive && step.pc >= end {
+                    if let Some(n @ 1) = loads.get_mut(step.args[0] as usize) {
+                        *n = 0;
+                    }
+                }
+            }
+        }
+    }
+    loads
+        .into_iter()
+        .map(|n| (n == 0).then_some(false))
+        .collect()
+}
+
 /// Whether a plan has a derive whose value readers can share.
 pub fn shares(plan: &Plan) -> bool {
-    (0..plan.derives.len() as u32).any(|derive| candidate(plan, derive))
+    plan.derives.iter().any(|d| d.unsettled)
+        && readers(plan)
+            .iter()
+            .enumerate()
+            .any(|(i, v)| v.is_none() && candidate(plan, i as u32))
 }
 
 #[cfg(exact_shared_derives)]
@@ -66,7 +105,7 @@ mod cache {
         fn get(&self, plan: &Plan, derive: u32) -> bool {
             let mut found = self.0.borrow_mut();
             if found.is_empty() {
-                found.resize(plan.derives.len(), None);
+                *found = readers(plan);
             }
             *found[derive as usize].get_or_insert_with(|| candidate(plan, derive))
         }

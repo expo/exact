@@ -217,27 +217,22 @@ pub(crate) enum OriginCollection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OriginArchive {
     pub collection: OriginCollection,
-    pub paged_code: bool,
-    pub field_defaults: bool,
-    pub live_reads: bool,
+    pub code: exact_plan::code_links::Archive,
     pub localized: bool,
 }
 
 impl OriginArchive {
     pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
         let opened = open_collection(envelope)?;
-        let paged_code = opened.plan().needs_code_paging();
         Ok(Self {
             localized: opened.plan().locale.is_some(),
-            field_defaults: !opened.plan().declared_defaults().is_empty(),
-            live_reads: opened.plan().has_live_sources(),
+            code: exact_core_link::archive_code(opened.plan()),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
-            paged_code,
         })
     }
 
     pub(crate) fn with_updates(mut self, updates: bool) -> Self {
-        self.paged_code |= updates;
+        self.code.paged |= updates;
         self
     }
 }

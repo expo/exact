@@ -1081,9 +1081,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
             crate::selection::OriginArchive {
                 collection: crate::selection::OriginCollection::Flat,
                 localized: false,
-                paged_code: false,
-                field_defaults: false,
-                live_reads: false,
+                code: Default::default(),
             },
             &Default::default(),
         ),

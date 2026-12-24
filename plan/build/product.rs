@@ -62,16 +62,17 @@ pub fn selected(plan: &str) -> Selection {
 }
 
 fn readers(plan: &str) -> Selection {
-    let whole = |flat, field_defaults, functions, live, zones| Selection {
-        flat,
+    use code_links::Archive;
+    let whole = |code: Archive, zones| Selection {
+        flat: !code.paged,
         url: true,
         digest: true,
         normalize: true,
         page: true,
-        field_defaults,
-        functions,
-        live,
-        shared_derives: true,
+        field_defaults: code.defaults,
+        functions: code.functions,
+        live: code.live,
+        shared_derives: code.shared_derives,
         zones,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
@@ -79,31 +80,38 @@ fn readers(plan: &str) -> Selection {
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
     println!("cargo:rerun-if-changed={plan}/build/product.rs");
     if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
-        let live = storage.strip_suffix(code_links::LIVE_SUFFIX);
-        let code = live.unwrap_or(&storage);
-        let base = code.strip_suffix(code_links::FUNCTION_SUFFIX);
-        for paged in [false, true] {
-            for defaults in [false, true] {
-                if base.unwrap_or(code) == code_links::archive(paged, defaults) {
-                    return whole(!paged, defaults, base.is_some(), live.is_some(), true);
-                }
-            }
-        }
-        panic!("regenerate the archive with flat or paged code");
+        let code =
+            Archive::parse(&storage).expect("regenerate the archive with flat or paged code");
+        return whole(code, true);
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
         // Hello emits its links in the final crate, after its plan dependencies build.
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
             println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
             if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return whole(false, false, false, false, false);
+                return whole(
+                    Archive {
+                        paged: true,
+                        ..Default::default()
+                    },
+                    false,
+                );
             }
         }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
         let zones = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
-        return whole(false, defaults, functions, live, zones);
+        return whole(
+            Archive {
+                paged: true,
+                defaults,
+                functions,
+                live,
+                shared_derives: true,
+            },
+            zones,
+        );
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());

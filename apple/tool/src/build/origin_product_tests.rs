@@ -46,10 +46,8 @@ fn origin_archive_matches_the_swift_press_reader() {
         hooks.emit(&mut swift);
         let selected = crate::selection::OriginArchive {
             collection: OriginCollection::Flat,
-            paged_code: false,
+            code: Default::default(),
             localized: false,
-            field_defaults: false,
-            live_reads: false,
         };
         let catalogue = if press_detail { "rust-native" } else { "rust" };
         let (_, args) = origin_product::command(

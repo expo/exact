@@ -332,6 +332,9 @@ component App:
     .unwrap();
     fs::write(&plan, shared.encode()).unwrap();
     assert_eq!(code(&stage()), "paged+functions");
+    let repeated = contract::compile("component App:\n  state n = 2\n  view:\n    column:\n      let ids = range(n)\n      text `${ids.length}`\n      text `${ids.length}!`\n").unwrap();
+    fs::write(&plan, repeated.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+shared");
     use sha2::{Digest, Sha256};
     let snapshot = Path::new(
         command
