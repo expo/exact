@@ -367,6 +367,17 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
     ))
 }
 
+/// Resize can queue a frame before the outgoing panes report their scrolls.
+/// Requeue the same callback so a pending pageshow still refreshes the viewport.
+pub(crate) fn order_scroll(plan: &Plan, runtime: &mut String) -> Checked<&'static str> {
+    if sampled_fields(plan.viewport_reads()).next().is_none() {
+        return Ok("");
+    }
+    runtime.after("platformFrame=requestAnimationFrame(", "viewportUpdate=")?;
+    runtime.push_str("let viewportUpdate;function viewportAfterScroll(){if(platformFrame!==null){cancelAnimationFrame(platformFrame);platformFrame=requestAnimationFrame(viewportUpdate)}}");
+    Ok("viewportAfterScroll()")
+}
+
 pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String> {
     if !platforms(plan) {
         return Ok(runtime);
@@ -472,16 +483,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     if projected || scalar_resize {
         crate::expr::Helper::Equal.require(plan);
     }
-    // A resize can queue its frame before scroll events on the outgoing layout.
-    // Deliver those coalesced offsets while their nodes still own the events.
-    let scroll = resize
-        && plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Scroll);
-    runtime.push_if(scroll, "let beforeResize;function scrollFrame(send){if(platformFrame===null)requestAnimationFrame(send);else(beforeResize??=[]).push(send)}");
     runtime.push_str(PLATFORM_SAMPLE_START);
-    runtime.push_if(scroll, "if(beforeResize){const batch=beforeResize;beforeResize=null;for(const send of batch)send()}");
     if projected {
         runtime.push_if(plan.facts.development, PLATFORM_SAMPLE_COUNT);
         runtime.push_str("const facts=platformMeasure();if(!first&&equal(facts,platformFacts)");

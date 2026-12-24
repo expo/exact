@@ -21,7 +21,7 @@ pub(crate) use topology::paint_guard;
 mod viewport_rows;
 use viewport_rows::platform_wire;
 pub(crate) use viewport_rows::{
-    platform_row, preserve_viewport_rows, viewport_admit, viewport_field,
+    order_scroll, platform_row, preserve_viewport_rows, viewport_admit, viewport_field,
 };
 
 /// A fixed view with no handlers or gates asks once and only renders on reply.
