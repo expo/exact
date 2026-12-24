@@ -613,6 +613,7 @@ grow = [
   [9, "An iOS Simulator build in a source clone without a host pack names the command that works."],
   [2, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [199, "The edit loop of Windows and Linux desktop apps ends when the person closes the window, prints each reason for an invalid edit once and keeps a window whose app did not change."],
+  [67, "The CLI names openBrowser when a chosen host cannot present a source link and preserves build requirements for apps that only list the package."],
 ]
 
 [[piece]]
