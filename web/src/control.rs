@@ -385,6 +385,7 @@ pub(crate) struct Hooks {
     pub(crate) text_node: Option<u32>,
     textarea: bool,
     managed_textarea: bool,
+    atoms: bool,
     text_writer: bool,
     typed_input: bool,
     unbound_text: bool,
@@ -453,6 +454,14 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
 }
 
 impl Hooks {
+    fn textarea_targets(&self) -> &'static str {
+        if self.atoms {
+            "input,select,textarea,[data-exact-editor]"
+        } else {
+            "input,select,textarea"
+        }
+    }
+
     fn delivery(&self, text_only: bool) -> String {
         let detail = pick(self.input_detail, "raw:e,field:n,");
         let payload = format!("{{target:p,{detail}stopPropagation:()=>e.stopPropagation()}}");
@@ -489,6 +498,7 @@ impl Hooks {
     ) -> Self {
         let any_prop = |prop| (0..plan.nodes.len()).any(|site| props::has_prop(plan, site, prop));
         let mut hooks = Self {
+            atoms: plan.facts.replies.atoms,
             selected: crate::projection::nodes::controlled(plan),
             input_detail: plan.handlers.iter().any(|h| {
                 matches!(h.event, Input | Change)
@@ -1113,7 +1123,7 @@ impl Hooks {
             let observed = pick(gestures && self.text && self.input, "if(n._control===2)n._observed=e?.type==='input'&&e.target===n?e:p.value;");
             format!("{last}for(const [n,p] of pending){{{observed}{input}{change}}}")
         });
-        let targets = if self.textarea { "input,select,textarea" } else { "input,select" };
+        let targets = if self.textarea { self.textarea_targets() } else { "input,select" };
         let open = if early && self.ordinary {
             "let controlRestored;function controlSnapshot(e){".into()
         } else if early {
@@ -1174,7 +1184,8 @@ impl Hooks {
         let peers = if self.other_rows && !self.gesture_targets.is_empty() {
             "if(n._control===1){controlSnapshot(e,[...controlFields()].filter(other=>other!==n));return;}".to_owned()
         } else { String::new() };
-        let observations = observations.replace("/*control.gesture-events*/", gesture_events)
+        let observations = observations.replace("/*control.targets*/", self.textarea_targets())
+            .replace("/*control.gesture-events*/", gesture_events)
             .replace("/*control.choice-peers*/", &peers)
             .replace("/*control.fields*/", if self.gesture_targets.is_empty() { "[]" } else { "controlFields()" })
             .replace("/*control.arguments*/",if self.freeze_gestures {
@@ -1254,7 +1265,8 @@ impl Hooks {
         let value = if unbound_line {
             "row.attrs.value===undefined?undefined:String(row.attrs.value)".into()
         } else if self.textarea {
-            format!("node.localName==='textarea'?String(row.attrs.value??'').replace(/\\r\\n?/g,'\\n'):{value}")
+            let tag = if self.atoms { "row.tag" } else { "node.localName" };
+            format!("{tag}==='textarea'?String(row.attrs.value??'').replace(/\\r\\n?/g,'\\n'):{value}")
         } else {
             value
         };
@@ -1348,11 +1360,11 @@ impl Hooks {
             hooks.listeners.push_str(&format!("function controlListen(n,row){{{editable}}}"));
         }
         let targets = if self.single_line() {
-            "'input'"
+            "input"
         } else if self.textarea {
-            "'input,select,textarea'"
+            self.textarea_targets()
         } else {
-            "'input,select'"
+            "input,select"
         };
         let drop_composing = pick(self.text || self.editable, "c.composing=false;");
         let drop_offer = pick(self.change, "controlOffer(c,null);");
@@ -1371,11 +1383,11 @@ impl Hooks {
         if self.drops_controls() {
             let clear_end = pick(self.completion, "c._composition=null;");
             hooks.listeners.push_str(&format!(
-                "function controlDrop(n){{for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll({targets}):[])if(c._control){{{clear_node}{clear_end}}}}}"
+                "function controlDrop(n){{for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('{targets}'):[])if(c._control){{{clear_node}{clear_end}}}}}"
             ));
         }
         if self.change && self.routed {
-            hooks.listeners.push_str(&format!("function controlInside(n,run){{if(n._offer)run(n);for(const c of n.querySelectorAll({targets}))if(c._offer)run(c);}}"));
+            hooks.listeners.push_str(&format!("function controlInside(n,run){{if(n._offer)run(n);for(const c of n.querySelectorAll('{targets}'))if(c._offer)run(c);}}"));
         }
         hooks
     }
