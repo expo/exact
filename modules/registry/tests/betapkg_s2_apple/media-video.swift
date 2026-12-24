@@ -86,8 +86,12 @@ struct Probe {
       try movie.append(frame(time), video: true, at: ms(time + 1000))
       try movie.append(packet(time), video: false, at: ms(time + 1000))
     }
-    let duration = try await movie.finish()
-    checks.that(abs(duration - 1000) <= 25, "a delayed packet truncated the take")
+    let session = ExactMediaSession()
+    let outputFile = try await movie.finish(in: session)
+    checks.that(abs(outputFile.durationMs - 1000) <= 25, "a delayed packet truncated the take")
+    let path = outputFile.path!
+    let file = try await session.readFile(path)
+    checks.that(try file == Data(contentsOf: url), "the lease returned different movie bytes")
     let asset = AVURLAsset(url: url)
     let tracks = try await asset.load(.tracks)
     checks.that(tracks.count == 2, "the MP4 needs two tracks")
@@ -115,12 +119,13 @@ struct Probe {
     for at in [4800, 42000] {
       checks.that(decoded[at..<(at + 2400)].contains { $0 > 8000 }, "missing enabled sound")
     }
-    try FileManager.default.removeItem(at: url)
+    try await session.removeFile(path)
+    checks.that(!FileManager.default.fileExists(atPath: url.path), "the deleted movie survived")
     let silent = try MovieWriter(url: url)
     try silent.append(frame(0), video: true, at: ms(0))
-    let incomplete = try? await silent.finish()
+    let incomplete = try? await silent.finish(in: session)
     checks.that(incomplete == nil, "published a movie with no microphone track")
-    try? FileManager.default.removeItem(at: url)
+    checks.that(!FileManager.default.fileExists(atPath: url.path), "a partial take survived")
     checks.finish()
   }
 }

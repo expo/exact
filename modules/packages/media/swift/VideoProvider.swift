@@ -219,17 +219,6 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         done.resume(returning: movie)
       }
     }
-    do {
-      let duration = try await encoder.finish()
-      let path = "app:/tmp/\(url.lastPathComponent)"
-      let output = RecordingOutput(
-        durationMs: duration,
-        fragmentedMp4: ExactMediaSession.topLevelBoxes(of: url).contains("moof"), path: path)
-      try session.publish(url, as: path)
-      return output
-    } catch {
-      try? FileManager.default.removeItem(at: url)
-      throw error
-    }
+    return try await encoder.finish(in: session)
   }
 }

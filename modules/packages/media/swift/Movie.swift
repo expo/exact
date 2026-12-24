@@ -106,7 +106,23 @@ final class MovieWriter {
     else { throw writer.error ?? invalidTake }
   }
 
-  func finish() async throws -> Int64 {
+  func finish(in session: ExactMediaSession) async throws -> RecordingOutput {
+    let url = writer.outputURL
+    do {
+      let duration = try await finalize()
+      let path = "app:/tmp/\(url.lastPathComponent)"
+      let output = RecordingOutput(
+        durationMs: duration,
+        fragmentedMp4: ExactMediaSession.topLevelBoxes(of: url).contains("moof"), path: path)
+      try session.publish(url, as: path)
+      return output
+    } catch {
+      try? FileManager.default.removeItem(at: url)
+      throw error
+    }
+  }
+
+  private func finalize() async throws -> Int64 {
     guard writer.status == .writing else { throw invalidTake }
     video.markAsFinished()
     audio.markAsFinished()

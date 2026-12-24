@@ -8,7 +8,7 @@ pub const PROBES: &[Probe] = &[
         swift: "media-video.swift",
         support: &[],
         rust_core: None,
-        checks: 13,
+        checks: 16,
     },
     Probe {
         name: "media-audio",

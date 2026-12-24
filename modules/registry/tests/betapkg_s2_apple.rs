@@ -2,8 +2,8 @@
 //!
 //! Every Swift slice of the thirteen Beta packages typechecks alone with
 //! `-swift-version 6 -warnings-as-errors` against the `iphonesimulator` SDK, from the sources
-//! the slice declares and the protocol `generate_swift6` emits; each package with two slices
-//! typechecks both in one module from `generate_swift6_package`. A behavioural probe per
+//! the slice declares and the protocol `generate_swift6` emits; each package with several slices
+//! typechecks them in one module from `generate_swift6_package`. A behavioural probe per
 //! package (`betapkg_s2_apple/<package>.swift`) is linked with its adapter, its generated
 //! interface and the runtime, and runs on a Simulator device this test creates and deletes.
 //! Clipboard and local-server link their Rust core, built for the Simulator. Each seed removes
@@ -85,7 +85,7 @@ pub const SLICES: &[Slice] = &[
         dir: "media",
         slice: "video",
         schema: exact_pkg_media::schema,
-        swift: &["swift/Movie.swift"],
+        swift: &["swift/ExactMedia.swift", "swift/Movie.swift"],
     },
     Slice {
         dir: "media",
