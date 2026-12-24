@@ -221,27 +221,17 @@ impl Origin {
         let declaration = compiled.plan.declaration();
         let name = &declaration.name;
         let range = locate(&compiled.map);
-        match declaration.authority {
-            SERVED => {
-                return Err(refusal(
-                    source,
-                    range,
-                    format!("Apple builds do not yet carry the served collection `{name}`."),
-                ));
+        let message = match (declaration.authority, target) {
+            (SERVED, _) => {
+                format!("Apple builds do not yet carry the served collection `{name}`.")
             }
-            ORIGIN => {}
-            other => {
-                return Err(format!("unexpected authority {other} for collection `{name}`").into())
-            }
-        }
-        let message = match target {
-            Target::Resident => {
+            (ORIGIN, Target::Resident) => {
                 format!("Apple's resident host does not yet carry the collection `{name}`.")
             }
-            Target::Core => {
+            (ORIGIN, Target::Core) => {
                 format!("The Apple incremental-core product does not yet carry the collection `{name}`.")
             }
-            Target::Standalone(app_dir, compile_only) => {
+            (ORIGIN, Target::Standalone(app_dir, compile_only)) => {
                 let plan = compiled.plan.plan();
                 if !crate::selection::app_drawers_requested(plan, app_dir, compile_only) {
                     let archive = OriginArchive::for_envelope(&compiled.envelope)
@@ -262,6 +252,9 @@ impl Origin {
                     ));
                 }
                 format!("Apple Canvas products do not yet carry the collection `{name}`.")
+            }
+            (other, _) => {
+                return Err(format!("unexpected authority {other} for collection `{name}`").into())
             }
         };
         Err(refusal(source, range, message))

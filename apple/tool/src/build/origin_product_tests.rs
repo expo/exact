@@ -67,6 +67,7 @@ const RELEASE: Options = Options {
 
 const CONSTRUCTOR: &[u8] = b"18exact_apple_origin11open_styled";
 const IDENTIFIERS: &[u8] = b"_exact_origin_view_identifiers";
+const SCROLL_INPUT: &[u8] = b"_exact_origin_view_scrolled";
 const ORDINARY_CONSTRUCTORS: &[&[u8]] = &[b"_exact_clock_shown_create", b"_exact_session_create"];
 /// The projected specialisation by its live symbols' mangled parts: the origin's projected
 /// advance and the store's ordered staging (`stage_ordered::<true>`). The fold inlines away.
@@ -246,11 +247,9 @@ fn check_live(app: &str, map: &[u8], collection: Option<OriginCollection>) -> Re
         )
         .into());
     }
-    if origin && !names.iter().any(|name| scroll_input(name)) {
-        return Err(format!("{app}: selected origin constructor has no scroll input").into());
-    }
     let registry = [
         IDENTIFIERS,
+        SCROLL_INPUT,
         b"_exact_apple_origin_product_links".as_slice(),
         b"_exact_origin_links_lists",
     ];
@@ -289,10 +288,6 @@ fn check_live(app: &str, map: &[u8], collection: Option<OriginCollection>) -> Re
         .into());
     }
     Ok(())
-}
-
-fn scroll_input(name: &[u8]) -> bool {
-    contains(name, b"exact_engine_host") && name.ends_with(b"4Host12scroll_input")
 }
 
 fn contains(bytes: &[u8], part: &[u8]) -> bool {
@@ -661,10 +656,13 @@ fn the_origin_carrier_links_scrolling_input() -> Result<()> {
         fs::read(product.bundle.join(origin_product::RESOURCE)).map_err(|e| e.to_string())?;
     check_map("notebook", &map, Some(&envelope))?;
     check_origin_clock(&map, "exact_origin_view_open", false)?;
-    // A release compiled with INPUTS=false loses this host entry.
-    let (missing, kept): (Vec<_>, Vec<_>) = map
-        .split_inclusive(|&byte| byte == b'\n')
-        .partition(|line| scroll_input(line.strip_suffix(b"\n").unwrap_or(line)));
+    let (missing, kept): (Vec<_>, Vec<_>) =
+        map.split_inclusive(|&byte| byte == b'\n')
+            .partition(|line| {
+                line.strip_suffix(b"\n")
+                    .unwrap_or(line)
+                    .ends_with(SCROLL_INPUT)
+            });
     assert_eq!(
         missing.len(),
         1,
@@ -672,7 +670,7 @@ fn the_origin_carrier_links_scrolling_input() -> Result<()> {
     );
     refuse(
         check_map("notebook", &kept.concat(), Some(&envelope)),
-        "notebook: selected origin constructor has no scroll input",
+        "notebook: 0 live _exact_origin_view_scrolled entries",
     );
     Ok(())
 }
