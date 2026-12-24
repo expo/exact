@@ -505,7 +505,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       sheet.detents = detents
       controller.configuredSheet = sheet
     }
-    if row.kind == 1 { controller.watchOutside(row.closedby == 2) }
+    controller.watchOutside(row.closedby == 2)
     let visible = row.grabber == 1 || (row.grabber == 0 && sheet.detents.count > 1)
     if sheet.prefersGrabberVisible != visible { sheet.prefersGrabberVisible = visible }
   }
@@ -918,13 +918,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       banner.frame = container.bounds
       banner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       container.addSubview(banner)
-    } else if dialog?.kind == 1 {
+    } else if let controller = controller as? ContentController {
       withAnimationsEnabled(animate) {
         owner.present(controller, animated: animate) { [weak self, weak controller, weak owner] in
           guard let self, let controller, self.controllers[id] === controller,
             controller.presentingViewController != nil, !controller.isBeingDismissed
           else { return }
-          (controller as? ContentController)?.watchOutside(self.row(id)?.closedby == 2)
+          controller.watchOutside(self.row(id)?.closedby == 2)
+          guard self.row(id)?.kind == 1 else { return }
           self.focusSheet("show", controller.view)
           if let content = owner?.viewIfLoaded as? SceneContent {
             self.auditDialogInnerCover(content)

@@ -77,6 +77,20 @@ final class Observe: XCTestCase {
     XCTAssertTrue(opener.waitForExistence(timeout: 5))
   }
 
+  func testAdaptivePopover() {
+    let app = app("release")
+    app.launchArguments = ["--dialog-access-witness", "compact"]
+    app.launch()
+    XCTAssertEqual(app.windows.firstMatch.frame.width, 320)
+    app.buttons["Open panel"].tap()
+    let panel = app.staticTexts["Panel content"]
+    XCTAssertTrue(panel.waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(panel.frame.minY, app.frame.height / 3)
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2)).tap()
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Closed 1"].waitForExistence(timeout: 5))
+  }
+
   func testDevelopmentDialog() { walk(app("development")) }
   func testReleaseDialog() { walk(app("release")) }
   func sheet(_ flavor: String, seed: String? = nil) {
