@@ -391,9 +391,12 @@ fn image_extension_links_data_only_for_inline_rasters() {
         assert_eq!(swift.contains("Data(base64Encoded:"), enabled);
         assert!(swift.contains("cacheOnlyImage(_ kind: UInt32) -> Bool { false }"));
     }
-    let plan = contract::compile(include_str!(
-        "../../../apple/tool/tests/images/offline.contract"
-    ))
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    image "https://cards.example/cover.png" loading="only-if-cached"
+"#,
+    )
     .unwrap();
     let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
     assert!(swift.contains("cacheOnlyImage(_ kind: UInt32) -> Bool { kind == 3 }"));
