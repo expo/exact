@@ -3,7 +3,7 @@ use crate::events::Template;
 use crate::routes::back_or_select;
 use crate::{expr::Scope, mode::dom_parent, plan::Plan};
 use exact_plan::bytecode::{instructions, Instruction};
-use exact_plan::{Code, NodesId, Opcode, RegionKind, RegionsId, Stdlib};
+use exact_plan::{ArmsId, Code, NodesId, Opcode, RegionKind, RegionsId, Stdlib};
 
 fn projection(plan: &Plan, code: Code, op: Opcode, arg: u64) -> Option<Instruction> {
     let [base, project] = crate::plan::pair(plan, code)?;
@@ -17,8 +17,14 @@ fn item_key(plan: &Plan, code: Code) -> bool {
 
 pub(super) fn router_projection(plan: &Plan, code: Code, op: Opcode, arg: u64) -> bool {
     let router = plan.router.map(|id| u64::from(id.0));
-    projection(plan, code, op, arg)
-        .is_some_and(|load| load.op == Opcode::LoadSlot && Some(load.args[0]) == router)
+    let source = projection(plan, code, op, arg).and_then(|load| {
+        if load.op != Opcode::LoadDerive {
+            return Some(load);
+        }
+        let d = &plan.derives[load.args[0] as usize];
+        crate::plan::direct_source(plan, d.body, d.owner)
+    });
+    source.is_some_and(|load| load.op == Opcode::LoadSlot && Some(load.args[0]) == router)
 }
 
 pub(crate) fn router_tabs(plan: &Plan, id: RegionsId) -> bool {
@@ -38,18 +44,24 @@ pub(super) fn entry_tabs(plan: &Plan, id: RegionsId) -> Option<Option<RegionsId>
     Some(entry_frame(plan, id)?.map(|(tabs, _)| tabs))
 }
 
+type TabFrame = (RegionsId, u64);
+
 // A direct stack has no tab. For a tab stack, keep the same lexical depth
 // its subject uses, including any intervening loops or conditionals.
-pub(super) fn entry_frame(plan: &Plan, id: RegionsId) -> Option<Option<(RegionsId, u64)>> {
+pub(super) fn entry_frame(plan: &Plan, id: RegionsId) -> Option<Option<TabFrame>> {
     let stack = plan.region(id);
     (stack.kind == RegionKind::Each && item_key(plan, stack.key)).then_some(())?;
     if router_projection(plan, stack.subject, Opcode::Call, Stdlib::Stack as u64) {
         return Some(None);
     }
-    let tab =
-        projection(plan, stack.subject, Opcode::Field, 1).filter(|i| i.op == Opcode::LoadItem)?;
-    let &(_, tabs_id) = plan.lexical_arms(stack.arm).get(tab.args[0] as usize)?;
-    router_tabs(plan, tabs_id).then_some(Some((tabs_id, tab.args[0])))
+    let tab = tab_source(plan, stack.subject, stack.arm)?;
+    router_tabs(plan, tab.0).then_some(Some(tab))
+}
+
+pub(super) fn tab_source(plan: &Plan, subject: Code, arm: Option<ArmsId>) -> Option<TabFrame> {
+    let tab = projection(plan, subject, Opcode::Field, 1).filter(|i| i.op == Opcode::LoadItem)?;
+    let &(_, tabs_id) = plan.lexical_arms(arm).get(tab.args[0] as usize)?;
+    Some((tabs_id, tab.args[0]))
 }
 
 pub(crate) fn private_paths(plan: &Plan) -> bool {
@@ -185,7 +197,7 @@ function placeNow(apply){
 /*}else{*//*}kept*/if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
 const listPath=saved?.nodes?.length&&routeSplitShown?routePath(routeSplitPane):null;
 const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((key,i)=>key===path[i]);};
-/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*/if(saved||!restore)place(window,left,top);/*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(scrollX!==/*control.window-reached*/))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
+/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*//*document-scroll{*//*page-header{*/dispatchEvent(new Event('exact-page'));/*}else{*//*}page-header*/const page=saved||restore?null:[...r.querySelectorAll('$page')].find(n=>n.getClientRects().length);if(saved||!restore)place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top);/*}else{*/if(saved||!restore)place(window,left,top);/*}document-scroll*//*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(scrollX!==/*control.window-reached*/))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
 function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(/*scroll-peers{*/event/*}else{*//*}scroll-peers*/){/*scroll-peers{*/
  if(event&&scrollWait()){
    const pane=event.target.closest?.(/*split-top{*/scrollers/*}else{*//*retained-scroll{*/scrollers/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*//*own-boxes*/);
@@ -427,6 +439,7 @@ pub(crate) fn scroll_session(
     let carry = split && task && carry;
     let offsets = !kinds.is_empty() && crate::projection::props::offsets(plan);
     let runtime = select_template(&runtime, "bound-offsets", offsets);
+    let runtime = crate::page_scroll::session(plan, &runtime);
     let runtime = select_template(&runtime, "split-placement", carry);
     let runtime = select_template(&runtime, "scroll-task", task);
     let runtime = select_template(&runtime, "split-decl", columns);
@@ -529,3 +542,54 @@ pub(crate) fn scalar_session(plan: &Plan) -> bool {
 #[cfg(test)]
 #[path = "route_scroll_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod document_scroll_offset_tests {
+    #[test]
+    fn scroll_document_emits_attribute_and_targets_scrolling_element() {
+        let src = r#"routes nav
+  home "/" render=build
+  detail "/detail" render=build
+  notfound render=build
+component App
+  state offset = 120
+  derive cur = top(nav)
+  action follow(u: string)
+    nav = go(nav, u)
+  action jump
+    offset = 360
+  view
+    column navigationKey=`${cur.id}` navigate=follow
+      if cur.name == "home"
+        scroll document height=400 scrollTop=offset
+          button press=jump
+            text "Jump"
+          link href=path("detail")
+            text "Detail"
+      else
+        scroll document height=400 scrollTop=offset
+          text "Detail"
+"#;
+        let (_dir, request) = crate::regressions_tests::fixture(src);
+        let built = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(built.files.get("index.html").unwrap()).unwrap();
+        assert!(
+            html.contains("data-exact-scroll-document"),
+            "scroll document=true must emit data-exact-scroll-document"
+        );
+        assert!(
+            html.contains("scrollOffsets(node,row.attrs,true);"),
+            "SSR adoption must pass adopting=true to scrollOffsets"
+        );
+        assert!(
+            html.contains("port=page?document.scrollingElement:node"),
+            "scrollOffsets must move the window for the page"
+        );
+        assert!(
+            html.contains(
+                "place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top)"
+            ),
+            "a forward move must open the page at its bound offsets"
+        );
+    }
+}

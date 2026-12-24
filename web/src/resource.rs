@@ -217,7 +217,7 @@ pub(crate) fn view(
     nested(plan, parent, arm, census, &scope, split)
 }
 
-pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs, shows_visits};
+pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs};
 
 // Only the traversal keeps a frame per view site. Finish lowering bindings before
 // descending and format the parent row after its children have registered their helpers.
@@ -904,6 +904,7 @@ impl<'a> NodeContext<'a> {
                 Ok(event) if node.node_type == NodeType::Video as u8 => {
                     census.media.recorded.player_event(event)
                 }
+                Ok(event) if node.node_type == NodeType::Text as u8 => events::on_text(plan, event),
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
                     let kind = props::literal(plan, node_site, PropId::Type).unwrap_or_default();
                     crate::active::events::on_control(event, &kind)
@@ -930,8 +931,8 @@ impl<'a> NodeContext<'a> {
             {
                 let (prefix, early) =
                     events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
-                capture = early;
-                body = prefix + &body;
+                capture = props::idref::field::read_authored(plan, &early);
+                body = props::idref::field::read_authored(plan, &prefix) + &body;
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
