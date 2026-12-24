@@ -291,6 +291,35 @@ component Shell
   };
 
   for (const mode of modes) {
+    test(`${mode} opening a dialog leaves a scrolled page where it is`, async () => {
+      const blur = 'backgroundMaterial="progressive-blur"';
+      const dialogs = {modal:'', choices:'popover="auto"', aside:'', blurred:blur, written:'position="absolute"'};
+      const source = `component App
+  view
+    column
+      box height=2000
+${Object.entries(dialogs).map(([id, written]) => `      dialog id="${id}" aria-label="${id}" ${written}
+        button "Ok"
+`).join('')}      box height=2000
+`;
+      await page(mode, source, async ({evaluate}) => {
+        const open = (id, call) => evaluate(`(() => {
+          const dialog = document.getElementById('${id}');
+          scrollTo(0, 1800);
+          dialog.${call}();
+          const {x, y, width, height} = dialog.getBoundingClientRect();
+          const read = {position:getComputedStyle(dialog).position, scrolled:scrollY, box:[x, y, width, height]};
+          dialog.${call === 'showPopover' ? 'hidePopover' : 'close'}();
+          return read;
+        })()`);
+        for (const [id, call] of [['modal', 'showModal'], ['blurred', 'showModal'], ['choices', 'showPopover']])
+          expect(await open(id, call), id).toMatchObject({position:'fixed', scrolled:1800});
+        const written = await open('written', 'show');
+        expect(written.position).toBe('absolute');
+        for (const id of ['aside', 'blurred']) expect(await open(id, 'show'), id).toEqual(written);
+      });
+    });
+
     test(`${mode} nested modal and popover read viewport edges while open`, async () => {
       const edges = 'padding-top="var(--exact-safe-area-inset-top)" padding-right="var(--exact-safe-area-inset-right)" padding-bottom="var(--exact-safe-area-inset-bottom)" padding-left="var(--exact-safe-area-inset-left)"';
       const source = `component App
