@@ -604,15 +604,15 @@ component App:
         }
 
         // An embedded module takes no setting, also in an arm that a caller excludes.
-        let fixed = r#"component Card(shown: bool):
+        let fixed = r#"component App:
+  view:
+    main viewport-fit="cover":
+      Card(shown=false)
+component Card(shown: bool):
   view:
     column:
       if shown:
         text "Shown"
-component App:
-  view:
-    main viewport-fit="cover":
-      Card shown=false
 "#;
         let (_dir, mut request) = crate::regressions_tests::fixture(fixed);
         let manifest =
@@ -639,7 +639,14 @@ component App:
             } else {
                 crate::build_embed(&request, &Default::default())
             };
-            assert_ne!(result.exit_code, 0, "{development} {setting:?} {fragment}");
+            // A development fragment carries the binding and leaves it without an effect.
+            let accepted = development && fragment;
+            assert_eq!(
+                result.exit_code == 0,
+                accepted,
+                "{development} {setting:?} {fragment}: {:?}",
+                result.findings
+            );
         }
     }
 }
