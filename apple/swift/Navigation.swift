@@ -1451,6 +1451,15 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
 { nil }
 
 @MainActor func routePresentationOwner(
+  _ host: SessionView, _ container: UIView, _ starting: Bool
+) -> UIViewController? {
+  guard let entry = host.entryByNode[UInt32(clamping: container.tag)],
+    let owner = routePresentationOwner(host, entry, starting), owner.viewIfLoaded === container
+  else { return nil }
+  return owner
+}
+
+@MainActor func routePresentationOwner(
   _ host: SessionView, _ entry: ExactSceneEntry, _ starting: Bool
 ) -> UIViewController? {
   guard let page = host.controllers[entry.visit], let nav = page.navigationController,

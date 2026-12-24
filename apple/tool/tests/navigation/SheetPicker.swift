@@ -29,6 +29,12 @@ extension NavigationChecks {
         guard let scene = host.snapshot else { return false }
         return scene.all.contains { scene.text($0) == value }
       }
+      @MainActor func toggleBanner(_ buttonName: String, on page: UIViewController?, open: Bool)
+        async -> Bool
+      {
+        press(buttonName)
+        return await waitUntil { ready(page) && (button("Pick")?.window != nil) == open }
+      }
       let root = host.window?.rootViewController
       press("Expand")
       guard await waitUntil({ ready(root?.presentedViewController) && host.window == nil }),
@@ -46,8 +52,7 @@ extension NavigationChecks {
       guard await waitUntil({ ready(root) && root?.presentedViewController == nil }) else {
         return check(false, "full-screen route did not close")
       }
-      press("Banner")
-      guard await waitUntil({ ready(root) && button("Pick")?.window != nil }) else {
+      guard await toggleBanner("Banner", on: root, open: true) else {
         return check(false, "missing banner")
       }
       press("Pick")
@@ -60,8 +65,7 @@ extension NavigationChecks {
           ready(root) && root?.presentedViewController == nil && shows("cancelled")
         })
       else { return check(false, "banner did not receive cancellation") }
-      press("Banner")
-      guard await waitUntil({ ready(root) && button("Pick")?.window == nil }) else {
+      guard await toggleBanner("Banner", on: root, open: false) else {
         return check(false, "banner did not close")
       }
       press("Open form")
@@ -70,6 +74,20 @@ extension NavigationChecks {
       else { return check(false, "form did not settle") }
       guard await waitUntil({ ready(form) && shows("Root refused") }) else {
         return check(false, "covered root did not report a refusal")
+      }
+      guard await toggleBanner("Show banner", on: form, open: true) else {
+        return check(false, "missing sheet banner")
+      }
+      press("Pick")
+      guard await waitUntil({ ready(form.presentedViewController) || shows("busy") }),
+        let picker = form.presentedViewController, let done = control("Done", in: picker.view)
+      else { return check(false, "missing sheet banner picker, busy=\(shows("busy"))") }
+      done.sendActions(for: .touchUpInside)
+      guard
+        await waitUntil({ ready(form) && form.presentedViewController == nil && shows("96 px") })
+      else { return check(false, "sheet banner lost its reply") }
+      guard await toggleBanner("Show banner", on: form, open: false) else {
+        return check(false, "sheet banner did not close")
       }
       press("Options")
       guard await waitUntil({ ready(form.presentedViewController) }),
@@ -148,6 +166,16 @@ extension NavigationChecks {
         await waitUntil {
           ready(form) && form.presentedViewController == nil && shows("busy")
         }, "missing error for detached presenter")
+      guard await toggleBanner("Show banner", on: form, open: true) else {
+        return check(false, "sheet banner did not reopen")
+      }
+      press("Dismiss form")
+      guard await waitUntil({ ready(root) && root?.presentedViewController == nil }) else {
+        return check(false, "form did not close")
+      }
+      check(
+        await toggleBanner("Banner", on: root, open: true),
+        "dismissed form kept the banner open")
     }
   }
 }

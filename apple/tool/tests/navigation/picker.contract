@@ -54,8 +54,10 @@ component App:
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
             text (failed(covered) ? "Root refused" : "Root waiting")
             text errorCode
+            button "Show banner" popovertarget="banner"
             button press=options:
               text "Options"
+            button "Dismiss form" press=close
         if e.name == "options":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
             column height=40
