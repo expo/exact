@@ -571,6 +571,7 @@ grow = [
   [49, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
   [7, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
   [11, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
+  [40, "The Windows CLI reports iOS source errors before host requirements, redacts signing inputs and preserves release constraints in offline archive checks."],
 ]
 
 [[piece]]
