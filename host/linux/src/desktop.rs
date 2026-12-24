@@ -3,7 +3,7 @@
 pub mod account;
 #[cfg(feature = "documents")]
 mod documents;
-#[cfg(feature = "script")]
+#[cfg(any(feature = "script", all(feature = "notifications", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
@@ -32,6 +32,8 @@ pub mod editor;
 mod facts;
 #[cfg(feature = "commands")]
 mod forms;
+#[cfg(feature = "notifications")]
+mod reminders;
 #[cfg(feature = "facts")]
 pub use facts::run_facts;
 mod gesture;
@@ -680,8 +682,13 @@ pub fn run_providers(
         capabilities: release.linux_capabilities(&schemas)?,
         ..Default::default()
     };
-    let mut calls =
-        crate::providers::Services::start(&plan, packages, grants, data_dir(&app).ok().as_deref())?;
+    let mut calls = crate::providers::Services::start(
+        &plan,
+        packages,
+        grants,
+        data_dir(&app).ok().as_deref(),
+        exact_module_schema::Target::Linux,
+    )?;
     let views = views::Registry::bind(&plan, &calls, factories)?;
     if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(&plan) {
         return Err("Linux clipboard writer and application disagree".into());
@@ -690,8 +697,61 @@ pub fn run_providers(
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return Ok(());
     }
+    #[cfg(feature = "notifications")]
+    let (receiver, entry) = {
+        let mut entry = entry;
+        let service = std::env::args_os().nth(1).is_some_and(|s| s == "--dbus");
+        let receiver = if exact_module_schema::local::routed_reminders(&plan) {
+            let Some(receiver) = reminders::Receiver::register(&app, &plan, &mut entry, service)?
+            else {
+                return Ok(());
+            };
+            Some(receiver)
+        } else if service {
+            return Err("D-Bus activation requires a reminder with tapUrl.".into());
+        } else {
+            None
+        };
+        (receiver, entry)
+    };
+    #[cfg(all(
+        feature = "notifications",
+        any(feature = "origin", feature = "commands")
+    ))]
+    let commands =
+        api::providers::ReminderLinks::for_app(&app, &plan).is_some_and(|row| row.commands());
+    #[cfg(all(feature = "notifications", any(feature = "origin", feature = "script")))]
+    if let Some(api::Payload::Providers(data)) = &app.payload {
+        #[cfg(feature = "script")]
+        if let Some(code) = &data.module {
+            calls.application = Some(script::Worker::open(plan.clone(), code.clone(), None)?);
+        }
+        #[cfg(feature = "origin")]
+        if let Some(envelope) = data.envelope()? {
+            let mut options = Options::collection(commands, &plan, dev);
+            options.entry = entry;
+            options.editors = editors;
+            options.reminders = receiver;
+            return window(app.name.clone(), options, move |font, channels| {
+                origin::run(
+                    data_dir(&app)?,
+                    app,
+                    envelope,
+                    catalogue,
+                    font,
+                    channels,
+                    dev,
+                    Some(calls),
+                )
+            });
+        }
+    }
     use api::providers::Transport;
     let options = Options {
+        #[cfg(feature = "notifications")]
+        reminders: receiver,
+        #[cfg(all(feature = "notifications", feature = "commands"))]
+        commands: commands.then(|| commands::Policy::read(&plan)),
         views,
         editors,
         entry,
@@ -772,6 +832,8 @@ fn show<const MOTION: bool, H: Http + 'static>(
 
 #[derive(Default)]
 struct Options {
+    #[cfg(feature = "notifications")]
+    reminders: Option<reminders::Receiver>,
     #[cfg(feature = "wayland-desktop")]
     first: Option<direct::First>,
     #[cfg(feature = "wayland-desktop")]
@@ -1192,6 +1254,8 @@ async fn session(
     });
     #[cfg(feature = "origin")]
     let mut dismissed = None;
+    #[cfg(feature = "notifications")]
+    let (mut reminders, mut listener) = (options.reminders, None);
     let mut result = loop {
         let next = select(closed.next(), frames.next());
         #[cfg(feature = "providers")]
@@ -1220,6 +1284,10 @@ async fn session(
         }
         // The worker needs its viewport before it can accept preference changes.
         if matches!(&event, Either::Right((Some(Ok(_)), _))) {
+            #[cfg(feature = "notifications")]
+            if let Some(receiver) = reminders.take() {
+                listener = Some(receiver.listen(&window, state.input.clone()));
+            }
             observer.get_or_init(|| appearance::Watch::start(&window, &state.input, system));
         }
         match event {
@@ -1256,6 +1324,10 @@ async fn session(
             Either::Right((None, _)) => break Err("desktop worker closed".to_string()),
         }
     };
+    #[cfg(feature = "notifications")]
+    if let Some(task) = listener {
+        task.abort();
+    }
     if let Some(parent) = parent {
         parent.destroy();
     }

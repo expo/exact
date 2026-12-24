@@ -4,7 +4,7 @@ use super::{err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError,
 use contract_syntax::{
     class, Attr, Component, Expr, File, Node, Owner, Span, TypeExpr, UnOp, HOST_COMMANDS,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 mod commands;
 use commands::{into_view_args, picker_args, root_font_size_args, save_file_args, share_args};
@@ -180,56 +180,6 @@ pub(super) fn call_arity<P: std::fmt::Display>(
     )
 }
 
-/// Describe unknown props and declared choices after the first unknown is found.
-pub(super) fn unknown_props(component: &Component, args: &[Attr], span: Span) -> TypeError {
-    let mut seen = BTreeSet::new();
-    let unknown = args
-        .iter()
-        .filter(|arg| !component.props.iter().any(|prop| prop.name == arg.name))
-        .filter(|arg| seen.insert(arg.name.as_str()))
-        .map(|arg| format!("`{}`", arg.name))
-        .collect::<Vec<_>>();
-    let noun = if unknown.len() == 1 { "prop" } else { "props" };
-    let choices = if component.props.is_empty() {
-        "this component declares no props".to_owned()
-    } else {
-        let names = component
-            .props
-            .iter()
-            .map(|prop| format!("`{}`", prop.name))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("available props: {names}")
-    };
-    // One misspelling of one prop the call leaves out is named outright.
-    let hint = match unknown.as_slice() {
-        [_] => {
-            let given = args
-                .iter()
-                .find(|a| !component.props.iter().any(|p| p.name == a.name));
-            let missing = component
-                .props
-                .iter()
-                .filter(|p| !args.iter().any(|a| a.name == p.name))
-                .map(|p| p.name.as_str());
-            given
-                .and_then(|a| contract_syntax::suggestion(&a.name, missing))
-                .map(|name| format!("; did you mean `{name}`?"))
-                .unwrap_or_default()
-        }
-        _ => String::new(),
-    };
-    TypeError::new(
-        "type-unknown-prop",
-        format!(
-            "`{}` has no {noun} {}; {choices}{hint}",
-            component.name,
-            unknown.join(", ")
-        ),
-        span,
-    )
-}
-
 impl Shapes {
     pub(super) fn unknown_type(&self, name: &str, span: Span) -> TypeError {
         let primitives = ["number", "string", "bool", "unit", "action"];
@@ -244,10 +194,15 @@ impl Shapes {
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        let message = if name == "boolean" {
-            format!("unknown type `boolean`: write `bool` instead; known named types: {names}")
-        } else {
-            format!("unknown type `{name}`; known named types: {names}")
+        let message = match name {
+            "boolean" => {
+                format!("unknown type `boolean`: write `bool` instead; known named types: {names}")
+            }
+            "sizing" => {
+                "`sizing` is the type of one prop, `style: sizing?`, which lets a call size the component"
+                    .into()
+            }
+            _ => format!("unknown type `{name}`; known named types: {names}"),
         };
         TypeError::new("type-unknown", message, span)
     }
@@ -259,7 +214,10 @@ impl Shapes {
             .map(|(name, _)| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        let hint = if fields.is_empty() {
+        let hint = if crate::selection::is_character(shape, field) {
+            "its type is the built-in `CharacterRange`: rename the app's type of that name"
+                .to_owned()
+        } else if fields.is_empty() {
             "this shape declares no fields".to_owned()
         } else {
             format!("available fields: {names}")
@@ -655,7 +613,7 @@ pub(super) fn check_command(
     if name == "close" && args.len() > 1 {
         return err(
             "type-close",
-            "`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id` (LLP 1101.001 P5); nothing else",
+            "`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`; nothing else",
             span,
         );
     }
@@ -825,12 +783,7 @@ fn check_view_element(
     sink: &mut Sink,
 ) {
     for p in positional {
-        // `scroll document` and `input switch` are words, not names
-        // (LLP 1048.003 D4, LLP 1069.001 D1).
-        if !contract_syntax::is_scroll_document(tag, p)
-            && !contract_syntax::is_input_switch(tag, p)
-            && !contract_syntax::is_input_multiple(tag, p)
-        {
+        if !contract_syntax::is_positional_keyword(tag, p) {
             sink.keep(infer(p, scope, shapes));
         }
     }

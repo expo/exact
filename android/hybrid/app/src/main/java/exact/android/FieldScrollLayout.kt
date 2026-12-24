@@ -13,12 +13,16 @@ import exact.android.ExactFieldHost.ExactEditText
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Whether a frame can move an editor between two scenes. */
+internal const val FIELD_MOTION = GESTURE_TRANSFORMS || LAYOUT_MOTION
+
 // Walk from the editor toward the surface. Each viewport clips in editor
 // coordinates, before its own position is added to the running origin.
 internal class FieldPlacement {
     var x = 0f
     var y = 0f
     var scale = 1f
+    var alpha = 1f
     var portScale = 1f
     var port = 0
     var portX = 0f
@@ -33,6 +37,7 @@ internal class FieldPlacement {
         transformFor: (Int) -> GestureController.TransformState? = { null },
     ): Boolean {
         scale = 1f
+        alpha = 1f
         x = 0f
         y = 0f
         port = 0
@@ -42,9 +47,10 @@ internal class FieldPlacement {
         bottom = field.height
         var node = field
         for (depth in 0 until scene.nodes.size) {
+            val sample = if (GESTURE_TRANSFORMS) transformFor(node.id) else null
+            alpha *= sample.opacityOr(node.opacity) * (sample?.opacity ?: 1f)
             if (node.id == root) return true
             if (node.isDialogRoot) return false
-            val sample = if (GESTURE_TRANSFORMS) transformFor(node.id) else null
             if (sample != null) {
                 val factor = sample.scale
                 if (factor <= 0f) return false
@@ -56,7 +62,7 @@ internal class FieldPlacement {
             y += node.shownY + scene.transforms.dy(node)
             if (node.parentId == 0) return root == 0
             node = scene.nodes[node.parentId] ?: return false
-            if (node.isCovered || node.opacity <= 0f) return false
+            if (node.isCovered) return false
             if (node.isScrollable) {
                 if (port == 0) {
                     port = node.id
@@ -66,13 +72,17 @@ internal class FieldPlacement {
                 }
                 x -= (node.scrollX * density).roundToInt() / density
                 y -= (scene.shownScrollY(node) * density).roundToInt() / density
-                intersect(0f, 0f, node.width, node.height)
+                intersect(0f, 0f, node.shownWidth, node.shownHeight)
             } else if (node.clipEnabled) {
-                intersect(node.clipX, node.clipY, node.clipW, node.clipH)
+                intersect(node.clipX, node.clipY, node.shownClipW, node.shownClipH)
             }
         }
         return false
     }
+
+    /** Whether the node still shows where, and as much of it as, it did at [other]. */
+    fun sameAs(other: FieldPlacement) = x == other.x && y == other.y && left == other.left &&
+        top == other.top && right == other.right && bottom == other.bottom
 
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
         left = maxOf(left, (l - x) / scale)
@@ -369,7 +379,7 @@ internal fun ExactFieldHost.promptStackHeightDp(dialogNodeId: Int): Float {
     var count = 0
     for (id in found) {
         val node = scene.nodes[id] ?: continue
-        if (node.inert || node.isCovered || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
+        if (node.inert || node.isCovered || node.width <= 0f || node.height <= 0f) continue
         if (count > 0) total += 8f
         total += node.height.coerceAtLeast(44f)
         count++

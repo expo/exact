@@ -12,9 +12,10 @@ use std::sync::Arc;
 mod calls;
 pub(crate) mod local_ids;
 mod motion;
+mod styles;
 mod summary;
 pub(crate) use calls::fill_shape_field_defaults;
-pub use calls::record_call;
+pub use calls::{qualify_data, record_call};
 use motion::{literal_roles, Part};
 pub use summary::{
     component_sources, component_sources_with_commands, sources, summary, FileRefSummary,
@@ -138,6 +139,8 @@ pub struct Scope {
     /// The program-unique names that are build-time `data` bindings (`LLP 1234`):
     /// value identifiers that live in `Kind::Call` and are rescoped across `use`.
     pub data_bindings: Arc<HashSet<String>>,
+    /// The program-unique names of components that take `style: sizing?`.
+    pub sized: Arc<HashSet<String>>,
 }
 
 impl Scope {
@@ -451,6 +454,7 @@ struct Rewriter<'a> {
     callable: Vec<bool>,
     /// Every binding seen, when collecting them.
     seen: Option<&'a mut Seen>,
+    data: Option<&'a HashSet<String>>,
     defaults: Option<&'a calls::Defaults>,
     command: Option<&'a mut dyn FnMut(&str)>,
     targets: Option<local_ids::Targets<'a>>,
@@ -469,6 +473,7 @@ impl<'a> Rewriter<'a> {
             bound: HashMap::new(),
             callable: Vec::new(),
             seen,
+            data: None,
             defaults: None,
             command: None,
             targets: None,
@@ -857,7 +862,7 @@ impl<'a> Rewriter<'a> {
                         self.scope.refused.borrow_mut().push(SyntaxError {
                             id: "contract-use-missing",
                             message: format!(
-                                "`{name}` is a shape declared in `{file}`, and this file's `{name}` is a `fn`; rename one, then name the shape in a `use` (LLP 1091 D1)"
+                                "`{name}` is a shape declared in `{file}`, and this file's `{name}` is a `fn`; rename one, then name the shape in a `use`"
                             ),
                             span: *span,
                         });
@@ -1016,7 +1021,11 @@ impl<'a> Rewriter<'a> {
                     if let Some(to) = self.scope.get(Kind::Component, tag) {
                         *tag = to.to_owned();
                     }
-                    self.exprs(positional)?;
+                    for value in positional {
+                        if !is_positional_keyword(tag, value) {
+                            self.expr(value)?;
+                        }
+                    }
                     self.element_attrs(Some(tag), attrs)?;
                     self.nodes(children)?;
                 }
@@ -1028,9 +1037,14 @@ impl<'a> Rewriter<'a> {
                 } => {
                     self.scope.rename(Kind::Component, name, *span)?;
                     // A component's argument is a value: `class`, `animation`
-                    // and the like are the child's props, not its style rows.
+                    // and the like are the child's props. A size names styles.
+                    let sized = self.scope.sized.contains(name);
                     for arg in args.iter_mut() {
-                        self.expr(&mut arg.value)?;
+                        if sized && arg.name == "style" {
+                            self.style_list(&mut arg.value)?;
+                        } else {
+                            self.expr(&mut arg.value)?;
+                        }
                     }
                     self.region_nodes(Some(name), children)?;
                 }
@@ -1144,8 +1158,7 @@ impl<'a> Rewriter<'a> {
                 {
                     continue
                 }
-                "class" => self.class(&mut a.value)?,
-                STYLE_LIST_ATTR => {
+                "class" | STYLE_LIST_ATTR => {
                     self.style_list(&mut a.value)?;
                     continue;
                 }
@@ -1157,50 +1170,14 @@ impl<'a> Rewriter<'a> {
                 "surface" if tag == Some("canvas") => {
                     if let Expr::Call(_, args, _) = &mut a.value {
                         self.exprs(args)?;
-                        continue;
                     }
+                    continue;
                 }
                 _ => {}
             }
             self.expr(&mut a.value)?;
         }
         Ok(())
-    }
-
-    /// `class=Name` and `class=(c ? A : B)` name styles (LLP 1017 P6).
-    fn class(&mut self, value: &mut Expr) -> R {
-        match value {
-            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
-            Expr::Ternary(_, yes, no, _) => {
-                self.class(yes)?;
-                self.class(no)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// `style=[Base, cond ? Mod : none, chip(active)]` renames referenced styles across files.
-    fn style_list(&mut self, value: &mut Expr) -> R {
-        match value {
-            Expr::List(items, _) => {
-                for item in items {
-                    self.style_list(item)?;
-                }
-                Ok(())
-            }
-            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
-            Expr::Call(name, args, span) => {
-                self.scope.rename(Kind::Style, name, *span)?;
-                self.exprs(args)
-            }
-            Expr::Ternary(cond, yes, no, _) => {
-                self.expr(cond)?;
-                self.style_list(yes)?;
-                self.style_list(no)
-            }
-            Expr::None(_) => Ok(()),
-            other => self.expr(other),
-        }
     }
 
     /// The keyframes an `animation` literal names, where it is written (D5).
@@ -1284,7 +1261,7 @@ impl<'a> Rewriter<'a> {
                             return Err(SyntaxError {
                                 id: "contract-animation-ambiguous",
                                 message: format!(
-                                    "`{t}` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `{t}` here is keyframes another file's `{t}` renamed; quote the name (`'{bare}'`) or name the keyframes otherwise (LLP 1091 D5)"
+                                    "`{t}` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `{t}` here is keyframes another file's `{t}` renamed; quote the name (`'{bare}'`) or name the keyframes otherwise"
                                 ),
                                 span,
                             });
@@ -1410,7 +1387,9 @@ impl<'a> Rewriter<'a> {
         match e {
             Expr::Ident(name, span) => {
                 if !self.local(name) {
-                    if let Some(to) = self.scope.get(Kind::Call, name) {
+                    if self.data.is_some_and(|data| data.contains(name)) {
+                        name.push('@');
+                    } else if let Some(to) = self.scope.get(Kind::Call, name) {
                         if self.scope.data_bindings.contains(to) && to != name {
                             *name = to.to_owned();
                         }

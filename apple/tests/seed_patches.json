@@ -507,8 +507,8 @@
       "file": "Applier.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "        acknowledgement == nil\n      #endif\n    }\n  #endif\n",
-      "replace": "        acknowledgement == nil\n      #endif\n    }\n    var seed: String { seedOverride ?? argument(\"--applier-seed\") ?? \"\" }\n  #endif\n"
+      "find": "        acknowledgement == nil\n      #endif\n    }\n",
+      "replace": "        acknowledgement == nil\n      #endif\n    }\n    var seed: String { seedOverride ?? argument(\"--applier-seed\") ?? \"\" }\n"
     },
     {
       "file": "Applier.swift",
@@ -649,8 +649,8 @@
         "keeps-failure"
       ],
       "infrastructure": false,
-      "find": "    failure?.removeFromSuperview()\n    failure = nil\n",
-      "replace": "    if !seeded(\"keeps-failure\") {\n      failure?.removeFromSuperview()\n      failure = nil\n    }\n"
+      "find": "    failure = nil\n",
+      "replace": "    if !seeded(\"keeps-failure\") { failure = nil }\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -1260,8 +1260,8 @@
         "alert-loses-action"
       ],
       "infrastructure": false,
-      "find": "    guard let captured = s.nativeTarget(id) else { return false }\n    host.nativeInput(captured, .activate, value: detail == 0 ? \"\" : \"0,0,0,\\(detail)\")\n",
-      "replace": "    guard let captured = s.nativeTarget(id) else { return false }\n    if !host.seeded(\"alert-loses-action\") { host.nativeInput(captured, .activate, value: detail == 0 ? \"\" : \"0,0,0,\\(detail)\") }\n"
+      "find": "    guard let captured = s.nativeTarget(id) else { return false }\n    host.nativeInput(captured, .activate, value: value)\n",
+      "replace": "    guard let captured = s.nativeTarget(id) else { return false }\n    if !host.seeded(\"alert-loses-action\") { host.nativeInput(captured, .activate, value: value) }\n"
     },
     {
       "file": "Dialogs.swift",

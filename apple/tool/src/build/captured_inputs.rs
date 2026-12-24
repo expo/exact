@@ -328,7 +328,12 @@ impl super::swift_hooks::SwiftHooks {
             header && self.field && self.window_host && !self.worker_engine && !self.canvas;
         let detail = self.header_search && self.owner.search_detail;
         let search_insets = self.search_field && self.padded_fields;
-        sources.swift(self.owner.inspector && self.window_host, "panes/Inspector");
+        let resize = self.resizable_split();
+        sources.swift(
+            self.window_host && (self.owner.inspector || resize),
+            "panes/Inspector",
+        );
+        sources.swift(resize, "panes/SplitResize");
         sources.swift(self.header_search, "search/HeaderSearch");
         sources.swift(self.header_search, "search/SearchFont");
         let controls = self.owner.search_controls || self.owner.reloadable;
@@ -338,7 +343,7 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(scopes && self.header_search, "controls/HeaderScopes");
         sources.swift(scopes, "controls/SearchSegments");
         sources.swift(detail, "search/SearchResults");
-        sources.swift(keyboard, "swift/KeyboardHost");
+        sources.swift(keyboard, "keyboard/KeyboardHost");
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
         sources.swift(self.field_decorations, "controls/DecoratedTextArea");

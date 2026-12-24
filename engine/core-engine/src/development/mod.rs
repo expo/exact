@@ -20,6 +20,7 @@ mod focus;
 mod menus;
 mod named;
 mod offline_images;
+mod unlaid;
 mod viewport;
 
 type Mount = (SlotId, u32);
@@ -38,6 +39,10 @@ pub struct Detail {
     pub target: Option<String>,
     /// The action the node's handler for the input names.
     pub handler: Option<String>,
+    /// A change action that committed after input in the same turn.
+    pub change_handler: Option<String>,
+    /// A wired control accepted its current value without running either action.
+    pub repeated_control: bool,
     /// Each write's value before the turn, in the turn's order; none at launch.
     pub old: Vec<Option<String>>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
@@ -111,7 +116,7 @@ impl Locations {
     }
 }
 
-type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 2];
+type Admissions = [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 3];
 
 /// An app compiled once: its plan and its development source map, from which
 /// [`CoreEngine::compiled`] builds each engine without recompiling.
@@ -498,13 +503,21 @@ impl CoreEngine {
         let writer = app.clipboard_writer()?;
         let test = matches!(mode, Mode::Authored);
         let hostless = test && exact_core_plan::lists::uses_window(plan);
-        let index = usize::from(hostless);
-        let start = |column, native, cache: &Admissions| {
+        // A preview reports the styles that it cannot show, so its admission is its own.
+        let (tables, index) = match mode {
+            Mode::Preview => (&NativeTables::PREVIEW, 2),
+            _ => (&NativeTables::UNPAINTED, usize::from(hostless)),
+        };
+        let links = |column, native| {
             let mut links = exact_core_link::development(plan, column, accounts)
                 .with_clipboard_writer(writer)
                 .with_wakelock(true)
                 .with_orientationlock(!accounts);
             links.native = Some(native);
+            links
+        };
+        let start = |column, native, cache: &Admissions| {
+            let mut links = links(column, native);
             if let Some(regions) = &mut links.regions {
                 regions.hostless_lists = hostless;
             }
@@ -522,12 +535,13 @@ impl CoreEngine {
                     .clone()
             })
         };
-        let portable = start(StyleColumn::Web, &NativeTables::PREVIEW, &app.portable);
+        let portable = start(StyleColumn::Web, tables, &app.portable);
         // A failed boot after successful admission must remain visible to the verifier.
         let refused = matches!(mode, Mode::Verification) && app.preview_refused();
         let mut engine = match portable {
             Err(_) if test || refused => {
-                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)?
+                start(StyleColumn::Ios, &NativeTables::UIKIT_TEST, &app.native)
+                    .map_err(|why| app.unlaid_styles(links(StyleColumn::Web, tables), why))?
             }
             result => result?,
         };
@@ -690,17 +704,14 @@ where
         match (kind, control) {
             (Input, _) if authored && root && listens(Navigate) => Navigate,
             (Press, Some(Kind::Field)) if authored => Focus,
-            (Press, Some(Kind::Checkbox | Kind::Switch)) if self.hostless_input() => {
+            (Press, Some(Kind::Checkbox | Kind::Switch | Kind::Radio)) if self.hostless_input() => {
                 self.edit_kind(id).unwrap_or(kind)
             }
             _ => kind,
         }
     }
 
-    pub(super) fn dev_aim_input(
-        &self,
-        event: &Event,
-    ) -> Option<(Option<String>, Option<String>, Vec<(String, String)>)> {
+    pub(super) fn dev_aim_input(&self, event: &Event) -> Option<(Detail, Vec<(String, String)>)> {
         self.inspect.dev.as_ref()?;
         let session = self.session.as_ref()?;
         let (node, kind) = match event {
@@ -739,7 +750,7 @@ where
         let old = self.snapshot_slots(session);
         let reader = session.reader();
         let Some(id) = reader.resolve(node) else {
-            return Some((None, None, old));
+            return Some((Detail::default(), old));
         };
         let target = reader
             .get(id)
@@ -755,7 +766,14 @@ where
         let handler = session
             .handler(id, kind)
             .map(|action| self.plan.str(self.plan.action(action).name).to_string());
-        Some((target, handler, old))
+        Some((
+            Detail {
+                target,
+                handler,
+                ..Detail::default()
+            },
+            old,
+        ))
     }
 
     pub(super) fn dev_snapshot_slots(&self) -> Option<Vec<(String, String)>> {
@@ -796,8 +814,7 @@ where
 
     pub(super) fn describe_last_turn(
         &mut self,
-        target: Option<String>,
-        handler: Option<String>,
+        input: Detail,
         old_slots: Vec<(String, String)>,
         secure: bool,
     ) {
@@ -807,8 +824,10 @@ where
         let Some(detail) = dev.details.get_mut(&turn.index) else {
             return;
         };
-        detail.target = target;
-        detail.handler = handler;
+        detail.target = input.target;
+        detail.handler = input.handler.filter(|_| turn.verdict != Verdict::Dropped);
+        detail.change_handler = input.change_handler;
+        detail.repeated_control = input.repeated_control;
         detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {

@@ -696,6 +696,7 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let plain = omitted();
     assert!(plain.contains("StatusBarStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
+    assert!(plain.contains("HitSlopStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -933,6 +934,16 @@ fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
         assert_eq!(has("scheme/AppScheme.kt"), selected);
         assert_eq!(has("AppSchemeStub.kt"), !selected);
         assert_eq!(features.jni_map().contains("SchemeNative_take;"), selected);
+    }
+}
+
+#[test]
+fn a_button_that_names_its_titles_selects_their_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {
+        let plan = hello_plan(dir.path(), &format!(r#"button "Show"{titles}"#));
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_sizing_titles"), selected);
     }
 }
 
@@ -1365,6 +1376,21 @@ fn image_sizing_can_become_automatic() {
                 .contains(&"--cfg=exact_android_image_sizes"),
             "{style}"
         );
+    }
+}
+
+#[test]
+fn only_hit_slop_ships_its_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (style, reads) in [("", false), (r#" -exact-hit-slop="0 0 0 4px""#, true)] {
+        let body = format!("button \"Add\"{style}");
+        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("geometry/HitSlop.kt"), reads);
+        assert_eq!(has("HitSlopStub.kt"), !reads);
     }
 }
 

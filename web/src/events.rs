@@ -54,6 +54,7 @@ pub(crate) enum Disposition {
 }
 
 const POINTER_ARGS: &[&str] = &["pointerPayload(e)"];
+const TEXT_POINTER_ARGS: &[&str] = &["pointerPayload(e,true)"];
 const INTERSECTION_ARGS: &[&str] = &["[e.isIntersecting,e.intersectionRatio]"];
 const TRANSFORM_RELEASE_ARGS: &[&str] = &[
     "e.detail[0]",
@@ -69,6 +70,18 @@ const PAN_RELEASE_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]"];
 const MEDIA_TIME_ARGS: &[&str] = &["Number.isFinite(e.target?.currentTime)?e.target.currentTime:0"];
 const MEDIA_DURATION_ARGS: &[&str] = &["Number.isFinite(e.target?.duration)?e.target.duration:0"];
 const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.target)"];
+// Dispatch on the handler so the browser inverts the entire transform chain,
+// even when a descendant received the click.
+macro_rules! press_point {
+    ($target:literal) => {
+        concat!(
+            "((t,m)=>(t.dispatchEvent(m),[m.offsetX,m.offsetY]))(",
+            $target,
+            ",new MouseEvent('exactoffset',{clientX:e.clientX,clientY:e.clientY}))"
+        )
+    };
+}
+
 const MOUSE_ARGS: &[&str] =
     &["[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0]"];
 pub(crate) const WITHIN: &str = "FocusEvent.within";
@@ -204,6 +217,12 @@ pub(crate) fn on_control(mut row: Lowered, kind: &str) -> Lowered {
     }
     row
 }
+pub(crate) fn on_text(plan: &Plan, mut row: Lowered) -> Lowered {
+    if row.carried == Carried::Fixed(POINTER_ARGS) && plan.names_character() {
+        row.carried = Carried::Fixed(TEXT_POINTER_ARGS);
+    }
+    row
+}
 pub(crate) fn extended(kind: EventKind) -> bool {
     matches!(
         disposition(kind),
@@ -304,7 +323,8 @@ pub(crate) fn parameters(
         };
         return Ok((String::new(), capture));
     }
-    let prefix = arguments(row, count, window)?
+    let offsets = count > 0 && plan.reads_mouse_offsets(h);
+    let prefix = arguments(row, count, window, offsets)?
         .iter()
         .enumerate()
         .map(|(i, v)| format!("const p{}={v};", authored + i))
@@ -318,9 +338,16 @@ pub(crate) fn arguments(
     row: Lowered,
     count: usize,
     window: bool,
+    offsets: bool,
 ) -> Result<Vec<&'static str>, String> {
     const INPUT_DETAIL: &str = "e.selection??((v,t)=>[e.target.value??t.value,!!(e.target.checked??t.checked),t.selectionStart??0,t.selectionEnd??0,t.selectionDirection??'none',v.inputType??'',v.data??null,!!v.cancelable,!!(v.isComposing||t.composing||t._eventComposing)])(e.raw??e,e.field??e.target)";
     let values: &[&str] = match row.carried {
+        // A turn that loads another route can retry after currentTarget clears.
+        Carried::Fixed(_) if offsets => &[concat!(
+            "[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0,...(e.detail?e._point??=",
+            press_point!("e.currentTarget??e.target"),
+            ":[0,0])]"
+        )],
         Carried::Fixed(values) => values,
         Carried::Focus => &[FOCUS_IDS],
         Carried::Composition => &[crate::control_emission::PAYLOAD, "[e.data]"],
@@ -471,9 +498,20 @@ pub(crate) fn keyboard(kind: EventKind) -> bool {
     )
 }
 
-/// A held press needs the original click's count, point and modifiers.
-/// Keep the native click shortcut for plans without a press record.
-pub(crate) fn replay_click(mouse: bool) -> &'static str {
+/// Capture before activation can move the handler. A child may have its own role.
+pub(crate) fn hold_point(offsets: bool) -> String {
+    optional(offsets, || {
+        let point = press_point!("h");
+        format!(
+            "if(e.detail){{const h=e.target.closest?.('[data-exact-point]');if(h)e._point={point};}}"
+        )
+    })
+}
+
+pub(crate) fn replay_click(mouse: bool, offsets: bool) -> &'static str {
+    if offsets {
+        return "dispatchEvent(Object.assign(new MouseEvent('click',e),{_point:e._point}))";
+    }
     choose(mouse, "dispatchEvent(new MouseEvent('click',e))", "click()")
 }
 
@@ -527,6 +565,7 @@ pub(crate) fn runtime_for_plan(
     multi: bool,
     input: bool,
     early: String,
+    press_keys: bool,
     fieldset: bool,
 ) -> String {
     runtime_for(
@@ -539,10 +578,12 @@ pub(crate) fn runtime_for_plan(
             retired_events: hover(plan),
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
+            press_keys,
             layout_pan: layout_pan(plan),
             fieldset,
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
+            character: plan.names_character(),
             early_media: early,
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
@@ -585,7 +626,9 @@ fn runtime_for(
     removal.push_if(resize, include_str!("resize.js"));
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
         let owner = pick(pointers, "e.currentTarget===window?activePointer.node:");
-        removal.push_str(&include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner));
+        let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
+        removal.push_str(&select_template(&payload, "character", hooks.character));
+        removal.push_if(hooks.character, include_str!("character-range.js"));
     }
     removal.push_if(pointers, include_str!("pointer.js"));
     let ownership = retire && (routed || owned);
@@ -833,7 +876,8 @@ fn runtime_for(
              n.addEventListener('compositionend',end);return;}",
         ));
     }
-    if kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select) {
+    let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
+    if selects {
         removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
         removal.push_str(&select_template(
             include_str!("selection.js"),
@@ -842,6 +886,10 @@ fn runtime_for(
         ));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
+    removal.push_if(
+        selects || hooks.character,
+        include_str!("reader-selection.js"),
+    );
     out.push_if(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
@@ -916,7 +964,13 @@ fn runtime_for(
     // The attachments finish first.
     out.push_str(&hooks.early_media);
     out.push_str("n.addEventListener(row.event[0],");
-    out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
+    // A short key handler stops propagation implicitly. A stopped key still
+    // gets its default action unless the handler canceled it.
+    if hooks.press_keys && (kinds.contains(&Key) || kinds.contains(&EventKind::Keycapture)) {
+        out.push_str("e=>{run(e);if(e.cancelBubble&&e.type==='keydown')(n.closest('[data-exact-tabs],[data-exact-inst]')??n.getRootNode())._exactPress?.(e)}");
+    } else {
+        out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
+    }
     out.push_str(",row.event[1]==='Capture');}");
     removal + &out
 }
@@ -974,9 +1028,10 @@ pub(crate) fn wire(
     runtime: &str,
     anchor: &str,
     early: String,
+    press_keys: bool,
     fieldset: bool,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(plan, multi, true, early, fieldset);
+    let helper = runtime_for_plan(plan, multi, true, early, press_keys, fieldset);
     if helper.is_empty() {
         return Ok(runtime.into());
     }

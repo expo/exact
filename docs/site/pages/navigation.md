@@ -44,7 +44,7 @@ component App:
 
 component Mail:
   view:
-    column testId="inbox" navigationScroll="mail-list" display="flex" flex-direction="column":
+    column testId="inbox" navigationScroll="mail-list" position="absolute" inset=0 display="flex" flex-direction="column":
       header display="flex" align-items="center" padding="8px 16px":
         text "Inbox" role="heading" aria-level=1 flex=1
         link href=path("compose") aria-label="New message" testId="new":
@@ -57,7 +57,7 @@ component Mail:
 
 component Message(id: string):
   view:
-    column testId="message":
+    column testId="message" position="absolute" inset=0:
       header padding="8px 16px":
         text "Message" role="heading" aria-level=2
       for m in mails().filter(x => x.id == id) key=m.id:
@@ -72,18 +72,20 @@ component Compose:
   action cancel:
     nav = back(nav)
   view:
-    column testId="compose" navigationPresentation="modal":
+    column testId="compose" navigationPresentation="modal" position="absolute" inset=0:
       header display="flex" align-items="center" padding="8px 16px":
         button "Cancel" id="back" press=cancel testId="cancel"
         text "New message" role="heading" aria-level=2 flex=1
-      textarea value="" aria-label="Message" height=200
+      textarea value="" aria-label="Message" placeholder="Message" height=200
 
 component Search:
   view:
-    column testId="search":
+    column testId="search" position="absolute" inset=0:
       header padding="8px 16px":
         text "Search" role="heading" aria-level=1
 ```
+
+The screens of a stack share the `outlet`. Give the outermost element of each one `position="absolute"` and `inset=0`, as here. On the web, the screen below keeps its place in the layout, so a screen without them starts beneath it, after a blank gap.
 
 This app passes `exact check` on the web, iOS, macOS and Android. For Linux, remove `split width=320 minWidth=700 empty=NoMessage`, the route's `modal` and the column's `navigationPresentation="modal"`.
 
@@ -134,8 +136,9 @@ component App:
   action follow(url: string):
     nav = go(nav, url)
   view:
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
-      outlet
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        outlet
       row role="tablist":
         button role="tab" aria-controls="panel-photos" aria-selected=(nav.tab == "photos") press=pick("photos"):
           text "Photos"
@@ -144,7 +147,7 @@ component App:
 
 component Photos:
   view:
-    column:
+    column position="absolute" inset=0:
       header:
         text "Photos" role="heading" aria-level=1
       link "Open the lake photo" href=path("photo", "lake")
@@ -155,13 +158,13 @@ component Photo(id: string):
     bar = "none"
     tab-bar = false
   view:
-    column:
+    column position="absolute" inset=0:
       header:
         text id role="heading" aria-level=2
 
 component Albums:
   view:
-    column:
+    column position="absolute" inset=0:
       header:
         text "Albums" role="heading" aria-level=1
 ```
@@ -177,6 +180,8 @@ Back removes the top screen and does nothing on the first one. iOS adds the edge
 On Android, Back on the first screen of any tab leaves the app.
 
 On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
+
+On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. The Linux host refuses the word. On the other platforms it changes nothing.
 
 ## Tabs
 
@@ -213,8 +218,17 @@ tab mail "/" split width=320 minWidth=700 empty=NoMessage Mail:
 | --- | --- | --- |
 | `width` | The list's width | 320 |
 | `minWidth` | The window width at which the split opens | 600 |
-| `minPane`, `maxPane` | How narrow and wide the list can get. On the web they add a divider to drag. | |
+| `minPane`, `maxPane` | The smallest and largest list widths. Set both to allow resizing. | |
 | `empty` | A component for the detail side while nothing is open. It can have no state. | Blank |
+
+For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=Empty:` starts the list at 440 points. Drag its edge to give the list between 390 and 610 points. The article wraps to fit the remaining space. Opening another article keeps the chosen width. A smaller window can temporarily narrow the list.
+
+| Host | List width |
+| --- | --- |
+| Web | Drag the divider. |
+| iPadOS 26 or later | Drag the edge between two columns in a regular-width window. |
+| macOS | Drag the divider or use Tab to focus it and press Left or Right. Double-click to return to `width`. |
+| Earlier iPadOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
 
 **On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also read `splitCollapsed`, the host cannot report the split state, so the preview refuses to launch.
 

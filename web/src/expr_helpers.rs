@@ -123,6 +123,15 @@ helpers! {
     Finite => include_str!("finite.js"),
     FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
+    UtcOffsetAt => include_str!("utc-offset-at.js"),
+    ZoneNames => r"function $namedOffset(ms,z){return /^[a-z0-9_+\/-]+$/i.test(z)&&$zones.has(z.toLowerCase())?$utcOffsetAt(ms,z):null}",
+    PressRole => concat!(
+        "function $pressRole(role,index){",
+        r"const r=(role||'').split(/[ \t\n\r\f]+/).find(t=>$knownRole.test(t))?.toLowerCase();",
+        "const a={role,'data-exact-press':r==='link'?'link':''};",
+        "if(index)a.tabindex=$tabStop.test(r)?0:null;return a}",
+    ),
+    CalendarAdd => include_str!("calendar-add.js"),
     CalendarDiff => include_str!("calendar-diff.js"),
     Date => include_str!("format-date.js"),
     Weekday => concat!(
@@ -166,14 +175,31 @@ pub(crate) fn call_form(
     if f == Stdlib::Slice && known(2) == Some(Value::Number(f64::MAX)) {
         return (Disposition::Lowered("$slice({0},{1})"), Some(Slice));
     }
+    if f == Stdlib::UtcOffsetAt {
+        let Some(zone) = known(1) else {
+            return (
+                Disposition::Lowered("$namedOffset({0},{1})"),
+                Some(ZoneNames),
+            );
+        };
+        let names = contract_lower::formats::TZ_NAMES;
+        if !zone
+            .as_str()
+            .is_some_and(|z| names.iter().any(|name| name.eq_ignore_ascii_case(z)))
+        {
+            return (Disposition::Lowered("({0},null)"), None);
+        }
+    }
     let helper = match f {
         Stdlib::Slice => Some(Slice),
         Stdlib::ParseNumber => Some(Number),
         Stdlib::ToFixed => Some(Fixed),
         Stdlib::FormatNumber => Some(Decimal),
         Stdlib::Range => Some(Range),
+        Stdlib::CalendarAdd => Some(CalendarAdd),
         Stdlib::CalendarDiff => Some(CalendarDiff),
         Stdlib::FormatTime => Some(Time),
+        Stdlib::UtcOffsetAt => Some(UtcOffsetAt),
         Stdlib::FormatDate => Some(Date),
         Stdlib::FormatDay => Some(Day),
         Stdlib::SortBy => Some(Sort),
@@ -185,7 +211,7 @@ pub(crate) fn call_form(
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Helpers {
-    bits: u32,
+    bits: u64,
     mapped: bool,
 }
 
@@ -197,6 +223,7 @@ impl Helpers {
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
+            ZoneNames => self.with(UtcOffsetAt),
             Weekday => self.with(Date),
             _ => self,
         }
@@ -226,7 +253,15 @@ impl Helpers {
                 continue;
             }
             match helper {
+                ZoneNames => {
+                    let names = contract_lower::formats::TZ_NAMES
+                        .join(" ")
+                        .to_ascii_lowercase();
+                    definitions.push_str(&format!("const $zones=new Set('{names}'.split(' '));"));
+                    definitions.push_str(helper.source());
+                }
                 Data => definitions.push_str(&super::dataset::definitions()),
+                PressRole => definitions.push_str(&crate::press_keys::live_role()),
                 Range => {
                     let limited = self.has(RangeLimit);
                     if limited {

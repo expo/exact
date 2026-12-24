@@ -36,15 +36,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let words = SELECT & PROPERTY_WORDS != 0;
     let commands = SELECT & HOST_COMMANDS != 0;
     let one_way_url = commands && url_opener(host, apple, preview);
-    let native = !cfg!(exact_core_no_std) && !links.native.is_some_and(|t| t.style_snapshot);
+    #[cfg(not(exact_core_no_std))]
+    let native = !links.native.is_some_and(|t| t.style_snapshot);
     let support = |a: &mut Admission, duplicate_layout: bool| {
         let control_host = controls().then_some(host);
         for (key, &n) in &a.used {
             if (duplicate_layout && key == "style-binding.duplicate-computed")
                 || (apple && key == "command.stopPropagation" && code::non_key_stop(p))
                 || code::conditional_wheel_veto(p, host, key)
-                // Native panes are placed by their left edge; a logical inset would win over it.
-                || (native && key.starts_with("style.inset_inline_"))
                 || !links.supports::<DATA, SELECT>(key, &lookup, p.router.is_some(), control_host)
             {
                 Admission::set_count(&mut a.missing, key, n);
@@ -78,8 +77,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         Default::default()
     };
     for (key, n) in p.section_counts() {
-        // The publisher handles control looks in CSS, outside the session.
-        if theme::skips_table(links, key) || DOCUMENT && key == "table.looks" {
+        if theme::skips_table(links, key) {
             continue;
         }
         record(key, n);
@@ -306,11 +304,28 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     use selected::{BindingPage, CheckedBinding};
     // Candidate indices can outlive a page. Only a full match in the current
     // page permits reuse, including the property and any deferred refusal.
-    let (count, slot) = p.bindings.fact_slots();
+    let (facts, shared) = p.bindings.fact_slots();
+    // A host that shows the resting style reads no look, so a look's rows need no support. A
+    // resting row can hold the same facts, so check each row alone.
+    let ignores_looks = !DOCUMENT && !p.looks.is_empty();
+    let mut looks = p.looks.iter().flat_map(|l| l.bindings.iter()).peekable();
+    let count = if ignores_looks {
+        p.bindings.len()
+    } else {
+        facts
+    };
+    let slot = |id: BindingsId| {
+        if ignores_looks {
+            id.0 as usize
+        } else {
+            shared(id)
+        }
+    };
     let shared_slots = count < p.bindings.len();
     let mut pages = Vec::<BindingPage>::with_capacity(count.div_ceil(PAGE));
-    let mut repeated = (SELECT & BOUND_STYLE != 0 && p.bindings.cacheable_len() != 0)
-        .then(|| exact_plan::BindingCache::new(count));
+    let mut repeated =
+        (SELECT & BOUND_STYLE != 0 && !ignores_looks && p.bindings.cacheable_len() != 0)
+            .then(|| exact_plan::BindingCache::new(count));
     let mut next = 0;
     let mut implied_count = 0;
     let mut refused_layout = 0;
@@ -352,6 +367,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     for (index, b) in p.bindings.iter().enumerate() {
         let id = BindingsId(index as u32);
         let switch_size = SELECT & LISTS != 0 && implicit_control_size(&b);
+        let look = ignores_looks && looks.next_if_eq(&id).is_some();
         if b.kind == BindingKind::Style && !b.written {
             site(AdmissionSite::Binding(id), "style-binding.implied");
             implied_count += usize::from(!switch_size);
@@ -412,9 +428,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         // Grouped switches share the button size ordinal. Count their rule
         // only as implied metadata, separate from any button on the same page.
-        let key = rule_key(b.kind, b.id) | (u128::from(switch_size) << 24);
+        let key =
+            rule_key(b.kind, b.id) | (u128::from(switch_size) << 24) | (u128::from(look) << 25);
         let (rule_idx, _) = rules.get_or_insert_with(key, || {
-            let key = if switch_size {
+            let key = if look {
+                "table.looks".into()
+            } else if switch_size {
                 "style-binding.implied".into()
             } else {
                 binding_name(&b)
@@ -813,7 +832,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         regions::in_forest(p, *span, n)
     };
     let mut horizontal_ports = None;
-    let mut glyph_sites = None;
+    let (mut glyph_sites, mut split) = (None, None);
     let mut offsets = bound_styles.and_then(|s| Some((s.offsets?, s.parse, Default::default())));
     // When the style checks own the index, text-only products retain its destructor.
     let index = (SELECT & COMPONENTS != 0).then(Default::default);
@@ -1160,6 +1179,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let painted_leaf = android_motion
             && is_leaf(i)
             && matches!(name, Some("Text" | "Image" | "View" | "Pressable"));
+        #[cfg(not(exact_core_no_std))]
+        let box_moves = || {
+            painted_leaf
+                || name == Some("View")
+                    && !sites::own_window(p, &n)
+                    && !sites::authored_scroller(p, &n)
+        };
         for id in n.bindings.iter() {
             let checked = binding(id);
             if !checked.node_check {
@@ -1199,7 +1225,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             #[cfg(not(exact_core_no_std))]
             if android_motion {
-                if let Some(key) = presentation::android_motion_refusal(p, &b, painted_leaf) {
+                let refusal = presentation::android_motion_refusal(p, &b, painted_leaf, box_moves);
+                if let Some(key) = refusal {
                     mark(AdmissionSite::Binding(id), key, true);
                 }
             }
@@ -1284,7 +1311,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
                     && selectable_text::<SELECT>(p, node_id, host)
-                    && is_leaf(i)
+                    && (is_leaf(i)
+                        || !uikit
+                            && !split
+                                .get_or_insert_with(|| sites::split_paragraphs(&opt_outs.mounts))
+                                .contains(&node_id))
                     && sites::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
             {
                 mark(location, &format!("value.{bname}"), true);

@@ -23,7 +23,10 @@ exact --static-web build apps/hello --out target/site/left --fragment left --jso
 The output destination must be new, or a directory that an earlier build
 from the same app folder wrote there. An added or edited file makes the
 build refuse, and so can a removed one. The build also needs the hidden
-`.exact-build-*.json` record left beside the directory by that build. Any
+`.exact-build-*.json` record left beside the directory by that build. It names
+the source files and the published files with their SHA-256, and holds no source
+text and no absolute path. The text is kept in the app's `.exact/web-sources`,
+where a later `--previous` build reads it to name the lines that changed. Any
 other existing path is refused, so a build does not replace unrelated files.
 A build stages all its files beside the destination and renames the complete
 directory into place. A rebuild first moves the old site aside, and tries to
@@ -231,6 +234,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.rust-bake-reply` | Answer each query with exactly one plan value. Arguments and replies are bounded at 16 MiB. |
 | `web.rust-bake-history` | Answer the same query with the same reply every time. The build asks a fresh instance and a retained one and refuses when their replies differ. |
 | `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
+| `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. A page behind a route guard carries the view of every route, because the guard can open another page. An app with a guard on one route therefore cannot list another. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
 | `web.motion-ignored` (warning) | The browser skips a layout transition or an exit without independent scale factors. The change takes effect immediately. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
@@ -257,6 +261,15 @@ passes the original value to the runner.
 Contract's grouped sheet supplies the section and action layout. Publication
 reads its neutral metrics for `inset-grouped`, `grouped` and `plain`. Authored
 styles take precedence.
+
+To get a trailing forward chevron automatically, give a `link` row an
+`href` and a single `text` child for its title. You can put a `symbol:`
+image before the title, even inside an `if`. A leading checkmark or
+forward chevron suppresses the automatic chevron.
+
+Exact checks the row at build time. It ignores children with a literal
+`display="none"`. An extra child, such as a subtitle or your own trailing
+chevron, prevents the automatic chevron even when an `if` hides it.
 
 On an `inset-grouped` list, set `cardInset` to a nonnegative number literal
 to fix both side margins of each card. Header and footer padding defaults
@@ -637,8 +650,10 @@ while the count is zero. When the count changes, the browser adds or removes
 the attribute on the same button.
 
 A covered entry's content is `inert`. Its
-navigation key differs from its outlet's. Only documents with entries carry the
-patch's `inert` assignment.
+navigation key differs from its outlet's. It takes no room beside the entry on
+top, and keeps its size, state and scroll positions. In a split, it still keeps
+its place in the flow. Only documents with entries carry the patch's `inert`
+assignment.
 
 The reset stylesheet supplies zero block margins to promoted headings and
 content-box sizing to pressable buttons that need those defaults. Each rule
@@ -884,6 +899,16 @@ The screen-only rule uses visibility:hidden and preserves the snapshot's box. It
 style lives in the head, outside the patcher's children. The first turn's return,
 an activation error, or a 1,000 ms timer removes the rule. Without script and in
 print the snapshot remains visible. Equal answers show the snapshot immediately.
+
+In a standalone release page, CSS can also answer a style choice that compares
+the viewport's `width` or `height` with an integer breakpoint using `<`, `<=`,
+`>` or `>=`. Write the comparison in the style itself with the dimension first,
+and give each result as a literal value (a nonnegative number for `width` or
+`height` styles). A block such as `@media (min-width: 768px)` over a literal
+base value is such a choice. The first paint then uses the matching value,
+except that choices for the `width` and `height` styles apply at activation
+when another expression reads either dimension. If every read of the two
+dimensions becomes a CSS rule, they need no resize listener.
 
 ## Lengths and paint
 

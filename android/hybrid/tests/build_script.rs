@@ -567,7 +567,7 @@ stage="$root/with space"
 nv_stage="$root/modules"
 mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh
+touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/plan-features.sh
 chmod +x jdk/bin/java jdk/bin/javac
 world_game=""
 kotlin_compiler_cp="$root/compiler.jar"
@@ -601,7 +601,7 @@ printf old > "$nv_stage/exact-native-api.jar"
 host_product classes load
 test "$(cat "$stage/app-classes.jar")" = host
 test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh; do
+for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/plan-features.sh; do
     printf changed > "$file"
     miss "$file"
     : > "$file"
@@ -852,4 +852,50 @@ echo "$f"
             );
         }
     }
+}
+
+/// The script asks about the plan once and reads the answers in the same order.
+#[cfg(unix)]
+#[test]
+fn a_plan_with_sizing_titles_selects_their_layout() {
+    let script = include_str!("../build.sh");
+    assert!(script.contains("\n. \"$root/android/hybrid/plan-features.sh\"\n"));
+    let questions = include_str!("../plan-features.sh");
+    let flags = &script[script.find("for option in").unwrap()..];
+    let flags = &flags[..flags.find("\ndone").unwrap()];
+    let stage = std::env::temp_dir().join(format!("exact-plan-flags-{}", std::process::id()));
+    std::fs::create_dir(&stage).unwrap();
+    let build = |asked: &str| {
+        let probe = format!(
+            r#"set -eu
+plan_answers() {{
+    for question in "$@"; do
+        case "$question" in --*) [ "$question" = "{asked}" ] && printf '1 ' || printf '0 ' ;; esac
+    done
+    echo
+}}
+rustflags= app_dir=app
+{questions}
+{flags}
+done
+printf '%s' "$rustflags""#
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe])
+            .env("stage", &stage)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let built = ["--has-sizing-titles", "--has-select", ""].map(build);
+    std::fs::remove_dir_all(&stage).unwrap();
+    assert_eq!(
+        built,
+        [
+            "--cfg exact_sizing_titles ",
+            "--cfg exact_select_control ",
+            ""
+        ]
+    );
 }
