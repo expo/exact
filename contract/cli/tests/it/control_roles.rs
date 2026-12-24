@@ -432,6 +432,12 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
         std::fs::write(&path, invalid).unwrap();
         refused("macos");
     }
+    let bottom = view.replace(
+        r#"toolbarPlacement="search""#,
+        r#"toolbarPlacement=(all ? "bottom" : "")"#,
+    );
+    std::fs::write(&path, bottom).unwrap();
+    check("web").unwrap();
     let scopes = r#"component App:
   state scope = "one"
   action choose(value: string):
@@ -448,9 +454,20 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
         check(host).unwrap();
     }
     refused("web");
+    std::fs::write(
+        &path,
+        scopes.replace("value=scope change=choose", "bind=scope"),
+    )
+    .unwrap();
+    check("ios").unwrap();
+    refused("android");
     for invalid in [
         scopes.replace("value=\"one\"", "value=\"all\""),
         scopes.replace("change=choose", ""),
+        scopes.replace(
+            r#"toolbarPlacement="search""#,
+            r#"toolbarPlacement=(scope == "one" ? "search" : "")"#,
+        ),
         scopes.replace("select value", "select multiple=true value"),
     ] {
         std::fs::write(&path, invalid).unwrap();

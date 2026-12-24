@@ -748,8 +748,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "wrong_reader",
-            "row.large == 1, row.scroll == id, row.bar != 2",
-            "row.large == 1, row.bar != 2",
+            "row.title_mode == 1, row.scroll == id, row.bar != 2",
+            "row.title_mode == 1, row.bar != 2",
             "unselected list moved under the bar",
         ),
         (
@@ -856,6 +856,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "Shortcuts.swift",
         "ArrangementBar.swift",
         "ChromeReadout.swift",
+        "LeadingTitle.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
     ]
@@ -933,9 +934,10 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("detail_search");
     let header = root.join("apple/swift/HeaderSearch.swift");
-    let controls = root.join("apple/swift/SearchControls.swift");
+    let controls = root.join("apple/controls/SearchControls.swift");
     let options = root.join("apple/scene/SearchOptions.swift");
-    let segments = root.join("apple/swift/SearchSegments.swift");
+    let segments = root.join("apple/controls/SearchSegments.swift");
+    let scopes = root.join("apple/controls/HeaderScopes.swift");
     let field = include_str!("../../swift/Field.swift");
     let offsets = &field[field.find("extension TextInputView {").unwrap()
         ..field.find("extension Snapshot {").unwrap()];
@@ -1004,7 +1006,7 @@ extension SessionView {{
     let build = |field: &Path| {
         compile_swift(
             &[
-                &seed, field, &controls, &options, &segments, &margins, &probe,
+                &seed, field, &controls, &options, &segments, &scopes, &margins, &probe,
             ],
             &[],
             &bin,
@@ -1033,6 +1035,16 @@ extension SessionView {{
     let defaults = fs::read_to_string(&header).unwrap();
     let changed = tmp.path().join("HeaderSearch.swift");
     for (from, to, failure) in [
+        (
+            "row.flags & (1 << 8) == 0",
+            "false",
+            "plain search stayed pinned",
+        ),
+        (
+            "if item.hidesSearchBarWhenScrolling != hides",
+            "if old == nil",
+            "retained search ignored sticky",
+        ),
         (
             "item.flags & 8 == 0",
             "true",

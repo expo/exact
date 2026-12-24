@@ -252,11 +252,9 @@ impl SwiftHooks {
         swift_sources! { out;
             chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) { BarPop.settle(host, accepted) }\n"];
             chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n"];
-            menus => [
-                "@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> UIImage? {\n",
-                swift(contexts && images, "var ids = [id] + scene.children(id)\nreturn host.buttonSymbol(scene, &ids)?.1\n", "return nil\n"),
-                "}\n"
-            ] else "@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
+            menus && images => [include_str!("../../../swift/MenuSymbol.swift")];
+            menus && !images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?) { (nil, nil) }\n"];
+            !menus => ["@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
             !(menus && contexts) => ["@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
         }
     }
@@ -300,7 +298,7 @@ pub(super) struct LayoutPan {
     selection: bool,
 }
 
-pub(super) fn layout_pan(plan: &exact_plan::Plan, reloadable: bool) -> Option<LayoutPan> {
+pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     use exact_core_plan::presentation::{hears_pan, resolve};
     use exact_core_plan::{handles, mount_parents, node_bindings, selection_binding};
     // A region, component or slot can add children beyond the static node tree.
@@ -315,8 +313,7 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan, reloadable: bool) -> Option<La
     hears_pan(plan).then(|| LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
         axis: resolve(plan).iter().any(|(_, row)| row.touch & 6 == 6),
-        selection: reloadable
-            || exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
+        selection: exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
     })
 }
 
@@ -369,6 +366,7 @@ pub(super) struct SwiftHooks {
     pub background_calls: bool,
     pub menu_interactions: bool,
     pub select_control: bool,
+    pub live_options: bool,
     pub slider: bool,
     pub slider_text: bool,
     pub switch_control: bool,
@@ -1060,9 +1058,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         if !self.header_search {
             super::captured_inputs::no_header_search(out);
         } else if !self.owner.search_controls && !self.owner.reloadable {
+            out.push_str("@inline(__always) func searchControlUpdate(_: Snapshot, _: Set<UInt32>, _: Set<UInt32>) -> Bool { false }\n");
             out.push_str("extension SearchEvents { @inline(__always) func syncSearchControls(_ host: SessionView, _ bar: UISearchBar, _ scene: Snapshot) {} }\n");
         } else if !self.select_control {
-            out.push_str("extension SessionView { @inline(__always) func deliverSelectValue(_ id: UInt32, _ value: String) {} }\n");
+            out.push_str("extension SearchEvents { @inline(__always) func syncSearchScopes(_: SessionView, _: UISearchBar, _: Snapshot, _: ExactSceneChromeItem?) {} }\n");
         }
         window_hooks::emit_owner_hooks(out, self);
         out.when(self.ibex_carrier && !self.app_http, super::APP_HTTP_STUB);

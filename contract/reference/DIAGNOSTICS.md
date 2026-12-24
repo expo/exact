@@ -223,7 +223,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-empty-block`
@@ -1784,6 +1784,35 @@ component A:
 9:32 [type-resource-for-key] `got`'s elements are `R`: add `key=r.<its id field>`, a string, number or bool no two elements share
 ```
 
+### `type-option-option`
+
+```contract
+type Reply = {
+  read: option<number?>,
+}
+component A:
+  view:
+    text "a"
+```
+
+```text
+2:9 [type-option-option] `option<option<number>>` holds `option<number>` directly inside an option, and `some(none)` would be `none` on the web: hold the inner option in a record field instead; declare `type Maybe = { value: option<number> }` and write `Maybe` for the inner `option<number>`
+```
+
+### `type-collection-shape`
+
+```contract
+collection notes: Note key id origin:
+  order (id)
+component A:
+  view:
+    text "a"
+```
+
+```text
+1:19 [type-collection-shape] `notes` needs a declared row shape; declare `type Note = { id: string }` and add the row's other fields
+```
+
 ## Analysis
 
 ### `analyze-unknown-action`
@@ -2811,6 +2840,20 @@ component A:
 
 ```text
 6:5 [contract-sequence-body] `every(…)` is not `play`: a sequence body is one `play(tracks, bpm=…)`: the tracks, then `bpm=` (or `clock=`), `from=`, `countIn=`, `clockOut=` and `ended=` by name
+```
+
+### `contract-timeline-unknown`
+
+```contract
+style Waiting:
+  animation-timeline=Pending
+component A:
+  view:
+    text "a" class=Waiting
+```
+
+```text
+2:3 [contract-timeline-unknown] `animation-timeline=Pending` in `style Waiting`: no `timeline Pending` is declared or used
 ```
 
 ## First frame

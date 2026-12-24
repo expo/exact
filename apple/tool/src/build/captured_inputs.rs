@@ -328,12 +328,11 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.header_search, "swift/HeaderSearch");
         sources.swift(self.header_search, "swift/SearchFont");
         let controls = self.owner.search_controls || self.owner.reloadable;
-        sources.swift(
-            controls && (self.header_search || self.select_control),
-            "scene/SearchOptions",
-        );
-        sources.swift(controls && self.header_search, "swift/SearchControls");
-        sources.swift(controls && self.select_control, "swift/SearchSegments");
+        let scopes = controls && self.select_control;
+        sources.swift(controls && self.header_search, "controls/SearchControls");
+        sources.swift(scopes, "scene/SearchOptions");
+        sources.swift(scopes && self.header_search, "controls/HeaderScopes");
+        sources.swift(scopes, "controls/SearchSegments");
         sources.swift(detail, "swift/SearchResults");
         sources.swift(keyboard, "swift/KeyboardHost");
         sources.swift(self.textarea, "swift/TextArea");

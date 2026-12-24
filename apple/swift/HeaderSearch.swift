@@ -31,7 +31,6 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
   weak var host: SessionView?
   var id: UInt32 = 0
   var generation: UInt32 = 0
-  var scopes: (node: UInt32, generation: UInt32)?
 
   var disabledObservation: NSKeyValueObservation?
   weak var editor: UISearchTextField?
@@ -351,7 +350,7 @@ func prepareHeaderSearch(
 ) {
   guard
     changed || revision.header.whole != 0 || !revision.chrome.isEmpty
-      || replacedSearchRoot(host, scene)
+      || replacedSearchRoot(host, scene) || searchControlUpdate(scene, touched, gates)
       || revision.removals.contains(where: { $0.table == SceneTable.chrome.rawValue })
   else { return }
   defer { bindSearchPanes(host, scene, &geometry) }
@@ -367,6 +366,10 @@ func prepareHeaderSearch(
           let row: ExactSceneChromeItem = scene.row(id, .chromeitem),
           row.route == entry.node, row.header == chrome.header
         else { continue }
+        let hides = row.flags & (1 << 8) == 0
+        if item.hidesSearchBarWhenScrolling != hides {
+          item.hidesSearchBarWhenScrolling = hides
+        }
         field = node
         break
       }
@@ -405,7 +408,6 @@ func prepareHeaderSearch(
     search.searchBar.delegate = search.events
     search.delegate = search.events
     controller.definesPresentationContext = true
-    item.hidesSearchBarWhenScrolling = false
     #if NATIVE_HINTS
       // A tab stack can receive its item before the tab bar attaches.
       // UIKit can then place search in a toolbar that never appears.
@@ -420,9 +422,6 @@ func prepareHeaderSearch(
     if host.views[id] != nil { host.remove(id) }
     search.events.bind(editor, host, scene)
     search.events.syncSearchControls(host, search.searchBar, scene)
-    if #available(iOS 16.0, *), search.events.scopes != nil {
-      search.scopeBarActivation = .onSearchActivation
-    }
     // The initial toolbar placement can finish after this scene application.
     let route = entry.node
     DispatchQueue.main.async { [weak controller, weak search] in
@@ -431,7 +430,7 @@ func prepareHeaderSearch(
         nav.topViewController === controller, !nav.isNavigationBarHidden,
         controller.navigationItem.searchController === search, !search.isActive,
         let chrome: ExactSceneChrome = host.snapshot?.row(route, .chrome),
-        chrome.large == 1, chrome.scroll != 0,
+        chrome.title_mode == 1, chrome.scroll != 0,
         let scroll = host.views[chrome.scroll] as? UIScrollView,
         !scroll.isTracking, !scroll.isDecelerating,
         abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 0.5

@@ -58,7 +58,8 @@ component App:
             header inert=blocked:
               h2 "Mail"
               input id="q" type="search" value=query input=changeQuery focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
-              button "All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=decks testId="scope"
+              button aria-label="All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=decks testId="scope":
+                image "symbol:sf/folder" width=20 height=20
             text searches testId="searches"
             input value="" input=changeQuery blur=move aria-label="Previous" testId="prior"
             button press=disable testId="block":

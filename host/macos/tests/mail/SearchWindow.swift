@@ -71,6 +71,8 @@ extension ExactMacAppDelegate {
       "かな", selectedRange: NSRange(location: 2, length: 0),
       replacementRange: NSRange(location: 0, length: 0))
     let candidate = editor.markedRange()
+    let action = window.toolbar!.items.first { $0.label == "All decks" }
+    check(action?.image != nil || scope()?.image != nil)
     check(candidate.length == 2 && scope()?.state == .off)
     scope()?.performClick(nil)
     until("search all decks") { scope()?.state == .on }
@@ -199,6 +201,10 @@ extension ExactMacAppDelegate {
     check(choices.label(forSegment: 1) == "All Collections")
     check(choices.selectedSegment == 0)
     check(choices.accessibilityLabel() == "Search in")
+    let control = window.toolbar!.items.first { $0.view === choices }
+    guard control?.label == "Search in", control?.toolTip == "Search in" else {
+      fatalError("scope label \(control?.label ?? "-") tooltip \(control?.toolTip ?? "-")")
+    }
     until("mounted page search") { search()?.searchField.window === window }
     guard let local = find("local"), let page = search()?.searchField else {
       fatalError("page search")

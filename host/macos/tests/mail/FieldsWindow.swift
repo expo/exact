@@ -232,18 +232,18 @@ extension ExactMacAppDelegate {
     guard let finish = host.views[find("finish")!] as? SceneControlView,
       [preview, finish].allSatisfy({ $0.acceptsFirstResponder && !$0.needsPanelToBecomeKey })
     else { fatalError("button click would take the editor's focus") }
+    func mouse(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
+    }
     func click(_ preview: SceneControlView) {
       window.layoutIfNeeded()
       let point = preview.convert(NSPoint(x: preview.bounds.midX, y: preview.bounds.midY), to: nil)
       precondition(preview.acceptsPointerPress(at: point))
-      func mouse(_ type: NSEvent.EventType) -> NSEvent {
-        NSEvent.mouseEvent(
-          with: type, location: point, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
-      }
-      preview.mouseDown(with: mouse(.leftMouseDown))
-      preview.mouseUp(with: mouse(.leftMouseUp))
+      preview.mouseDown(with: mouse(.leftMouseDown, at: point))
+      preview.mouseUp(with: mouse(.leftMouseUp, at: point))
     }
     let selection = NSRange(location: 0, length: 1)
     editor.setSelectedRange(selection)
@@ -999,6 +999,32 @@ extension ExactMacAppDelegate {
       searches += all ? "all" : "one"
       until("cleared search") { text("searches") == searches }
     }
+    // AppKit dispatches segment clicks only in an ordered window.
+    window.orderBack(nil)
+    guard let filter = host.views[find("filter-query")!] as? NSTextField,
+      let locations = host.views[find("locations")!] as? NSSegmentedControl,
+      window.makeFirstResponder(filter), let draft = filter.currentEditor() as? NSTextView
+    else { fatalError("missing inline scopes") }
+    draft.setMarkedText(
+      "かな", selectedRange: NSRange(location: 2, length: 0),
+      replacementRange: NSRange(location: 0, length: draft.string.utf16.count))
+    window.layoutIfNeeded()
+    let point = locations.convert(
+      NSPoint(x: locations.bounds.width * 0.75, y: locations.bounds.midY), to: nil)
+    // AppKit can finish tracking inside mouseDown or on the next window event.
+    NSApp.postEvent(mouse(.leftMouseUp, at: point), atStart: true)
+    window.sendEvent(mouse(.leftMouseDown, at: point))
+    if let up = window.nextEvent(
+      matching: .leftMouseUp, until: .distantPast, inMode: .eventTracking, dequeue: true)
+    {
+      window.sendEvent(up)
+    }
+    until("proposed scope") { text("proposed") == "out" }
+    guard filter.currentEditor() === draft, draft.markedRange().length == 2 else {
+      fatalError("inline scope changed the marked range to \(draft.markedRange())")
+    }
+    guard locations.selectedSegment == 0 else { fatalError("declined scope stayed selected") }
+    draft.insertText("仮名", replacementRange: draft.markedRange())
     host.checkInterruptedEditor()
     print("Checked field transitions and Tab order, worker=\(macCoreOffMain)")
   }

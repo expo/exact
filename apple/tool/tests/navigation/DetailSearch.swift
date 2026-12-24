@@ -16,7 +16,7 @@ struct ExactContentOwnerId {
 
 struct ExactSceneChrome {
   let header: UInt32 = 11
-  let large: UInt32 = 0
+  let title_mode: UInt32 = 0
   let scroll: UInt32 = 0
 }
 func exact_session_set_search_selection(
@@ -34,6 +34,9 @@ struct ExactSceneControllerMargins {
   var additional_top: Float = 0, additional_left: Float = 0
   var additional_bottom: Float = 0, additional_right: Float = 0
 }
+func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
+  ("All decks", "", "Search all decks")
+}
 enum Table { case chrome, chromeitem, controllermargins }
 final class Snapshot {
   var entries = [ExactSceneEntry()]
@@ -45,13 +48,21 @@ final class Snapshot {
   var generation: UInt32 = 1
   var fieldGeneration: UInt32 = 1
   var scope: UInt32?
+  var wrapped = false
+  var allowed = true
+  var first = "Current Collection"
   var selected = "current"
+  func parent(_ id: UInt32) -> Int64 {
+    if id == 14 || id == 15 { return 13 }
+    return wrapped ? 16 : 11
+  }
   func children(_ id: UInt32) -> [UInt32] {
     if id == 13 { return [14, 15] }
+    if id == 11 && wrapped { return [16] }
     return scope == nil ? [12] : [12, 13]
   }
   func text(_ id: UInt32) -> String {
-    id == 13 ? selected : id == 14 ? "Current Collection" : "All Collections"
+    id == 13 ? selected : id == 14 ? first : "All Collections"
   }
   func node(_ id: UInt32) -> ExactContentOwnerId? {
     ExactContentOwnerId(
@@ -99,14 +110,13 @@ final class SessionView: UIView {
   var editable = true
   var fieldValues = [UInt32: String]()
   var edits = [String]()
-  func searchControlSpec(_ id: UInt32) -> (String, String, String) {
-    ("All decks", "", "Search all decks")
-  }
+  func chromeSideText(_ table: Table, _ id: UInt32) -> String { "" }
   var choices = [String]()
+  var decline = false
   func deliverSelectValue(_ id: UInt32, _ value: String) {
     precondition(id == 13)
     choices.append(value)
-    snapshot!.selected = value
+    if !decline { snapshot!.selected = value }
   }
   func dispatchPress(_ id: UInt32, generation: UInt32, snapshot: Snapshot) {
     precondition(id == 13 && generation == snapshot.generation)
@@ -168,9 +178,10 @@ extension Snapshot {
     [13: "Search in", 14: "current", 15: "all"][id] ?? "Search"
   }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
-  func subtree(_ ids: [UInt32]) -> [UInt32] { fields }
+  func subtree(_ ids: [UInt32]) -> [UInt32] { scope == nil ? fields : fields + [13, 14, 15] }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
-    presenterLive && generation == node(id)?.generation && searchFlags & 2 == 0
+    (id != 13 || allowed) && presenterLive && generation == node(id)?.generation
+      && searchFlags & 2 == 0
   }
 }
 struct Revision {
@@ -254,12 +265,29 @@ func checkSearchClear() {
   func refresh() {
     prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
   }
-  scene.scope = 256
+  func delta(_ id: UInt32) {
+    var change = Revision()
+    change.header.whole = 0
+    var edits: Set<UInt32> = [id]
+    var barriers: Set<UInt32> = id == 11 ? [id] : []
+    prepareHeaderSearch(host, scene, change, false, &edits, &barriers, &geometry)
+  }
+  scene.scope = 2048
+  scene.wrapped = true
+  refresh()
+  precondition(field.leftView is SearchAction, "wrapped action")
+  scene.wrapped = false
   refresh()
   guard let scope = field.leftView as? UIButton else { fatalError("missing search action") }
   // UIKit asks for the class bundle while building an accessibility snapshot.
   precondition(Bundle(for: type(of: scope)) == .main)
   precondition(scope.accessibilityLabel == "Search all decks" && !scope.isSelected)
+  scene.allowed = false
+  delta(11)
+  precondition(!scope.isEnabled, "inert action")
+  scene.allowed = true
+  delta(11)
+  precondition(scope.isEnabled, "re-enabled action")
   for all in [true, false] {
     field.text = ""
     field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
@@ -279,7 +307,41 @@ func checkSearchClear() {
   scope.sendActions(for: .touchUpInside)
   precondition(field.leftView !== scope)
   field.text = ""
-  scene.scope = 256 | 1024
+  scene.scope = 2048 | 1024
+  scene.wrapped = true
+  refresh()
+  precondition(bar.scopeButtonTitles?.count == 2, "wrapped scopes")
+  scene.wrapped = false
+  refresh()
+  if #available(iOS 16.0, *) {
+    precondition(controller.scopeBarActivation == .onSearchActivation, "late activation")
+  }
+  scene.first = "Local"
+  delta(14)
+  precondition(bar.scopeButtonTitles?.first == "Local", "option edit")
+  scene.first = "Current Collection"
+  scene.selected = "all"
+  delta(13)
+  precondition(bar.selectedScopeButtonIndex == 1, "app selection")
+  scene.selected = "current"
+  scene.allowed = false
+  delta(11)
+  precondition(bar.scopeButtonTitles == nil, "blocked scope bar")
+  scene.allowed = true
+  delta(11)
+  precondition(bar.scopeButtonTitles?.count == 2)
+  scene.allowed = false
+  bar.selectedScopeButtonIndex = 1
+  events.searchBar?(bar, selectedScopeButtonIndexDidChange: 1)
+  precondition(bar.selectedScopeButtonIndex == 0 && host.choices.isEmpty, "stale header choice")
+  scene.allowed = true
+  host.decline = true
+  bar.selectedScopeButtonIndex = 1
+  events.searchBar?(bar, selectedScopeButtonIndexDidChange: 1)
+  precondition(
+    bar.selectedScopeButtonIndex == 0 && host.choices == ["all"], "declined header choice")
+  host.choices.removeAll()
+  host.decline = false
   refresh()
   precondition(
     bar.scopeButtonTitles == ["Current Collection", "All Collections"], "missing scopes")
@@ -306,6 +368,14 @@ func checkSearchClear() {
     inline.selectedSegmentIndex == 1 && inline.titleForSegment(at: 0) == "Current Collection")
   field.text = ""
   field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+  host.decline = true
+  inline.selectedSegmentIndex = 0
+  inline.sendActions(for: .valueChanged)
+  precondition(
+    inline.selectedSegmentIndex == 1 && host.choices == ["all", "current"], "declined inline choice"
+  )
+  host.choices.removeLast()
+  host.decline = false
   inline.selectedSegmentIndex = 0
   inline.sendActions(for: .valueChanged)
   precondition(host.choices == ["all", "current"], "missing inline choice")
@@ -317,6 +387,15 @@ func checkSearchClear() {
   inline.selectedSegmentIndex = 1
   inline.sendActions(for: .valueChanged)
   precondition(host.choices == ["all", "current"])
+  host.views[13] = inline
+  inline.removeOptions()
+  precondition(inline.numberOfSegments == 0)
+  inline.insertSegment(withTitle: "Other", at: 0, animated: false)
+  inline.insertSegment(withTitle: "All", at: 1, animated: false)
+  inline.selectedSegmentIndex = 1
+  inline.sendActions(for: .valueChanged)
+  precondition(host.choices == ["all", "current"], "recycled scope still sends choices")
+  host.views[13] = nil
   host.edits.removeAll()
   field.text = ""
   let reference = UISearchController(searchResultsController: nil)
@@ -349,6 +428,15 @@ func checkSearchClear() {
   precondition(field.delegate?.textFieldShouldClear?(field) == false)
   host.editable = true
   enter("e")
+  let item = source.navigationItem
+  precondition(item.hidesSearchBarWhenScrolling, "plain search stayed pinned")
+  for sticky in [true, false] {
+    scene.searchFlags = 4 | (sticky ? 1 << 8 : 0)
+    prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
+    precondition(item.hidesSearchBarWhenScrolling == !sticky, "retained search ignored sticky")
+    precondition(item.searchController === controller && bar.searchTextField === field)
+    precondition(field.text == "e", "changing sticky lost the edit")
+  }
   // The sidebar clear button asks for a clear, then cancels presentation
   // before the bar reports its empty value. A separate Cancel skips the ask.
   precondition(field.delegate?.textFieldShouldClear?(field) != false)
