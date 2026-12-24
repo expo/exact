@@ -701,6 +701,11 @@ pub(crate) fn attribute(
         _ => value.as_str().ok_or_else(bad)?.to_string(),
     };
     let text = printer.static_text(plan, text, namespace)?;
+    if printer == Printer::Tokens && text.contains("Mod+") {
+        if let Some(plan) = plan {
+            return Ok(crate::shortcuts::markup(plan, &text));
+        }
+    }
     Ok(html_attribute(name, &text))
 }
 
@@ -1020,6 +1025,11 @@ pub(crate) fn expression_scoped(
             Ok(format!("{{{}}}", attributes(source)?))
         })?;
         return Ok(format!("...({choices})"));
+    }
+    if id == PropId::AccessibilityKeyShortcuts {
+        if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
+            return Ok(script_attribute("aria-keyshortcuts", &keys));
+        }
     }
     if is_reference(id) {
         let (name, printer) = row(id, tag, ns)?;

@@ -120,6 +120,67 @@ pub(crate) fn check_menu_remove(attrs: &[Attr], root: bool) -> Result<(), LowerE
     Ok(())
 }
 
+pub(crate) fn shortcut(value: &mut Expr, command: Option<&'static str>) -> Result<(), LowerError> {
+    if let Expr::Str(text, span) = value {
+        for chord in text.split_whitespace() {
+            if let Err(why) = contract_analyze::split_chord(chord, "Mod") {
+                return err(
+                    "lower-attr-value",
+                    format!("`aria-keyshortcuts` {why}"),
+                    *span,
+                );
+            }
+        }
+        if let Some(key) = command.filter(|_| text.contains("Mod+")) {
+            *text = text.replace("Mod+", &format!("{key}+"));
+        }
+    } else if let Some(key) = command.filter(|_| !matches!(value, Expr::None(_))) {
+        *value = computed_shortcuts(value.clone(), key);
+    }
+    Ok(())
+}
+
+// Resolve a computed list one chord at a time. Dropping a mixed chord
+// before substitution keeps Mod+Control from becoming a plain Control.
+fn computed_shortcuts(mut value: Expr, command: &str) -> Expr {
+    use contract_syntax::BinOp;
+    let span = value.span();
+    let text = |s: &str| Expr::Str(s.into(), span);
+    let call = |name: &str, args| Expr::Call(name.into(), args, span);
+    let chord = Expr::Ident("$chord".into(), span);
+    let has = |name| call("includes", vec![chord.clone(), text(name)]);
+    let mixed = Expr::Binary(
+        BinOp::Or,
+        Box::new(has("Control+")),
+        Box::new(has("Meta+")),
+        span,
+    );
+    let key = text(&format!("{command}+"));
+    let replaced = call("replaceAll", vec![chord.clone(), text("Mod+"), key]);
+    let resolved = Expr::Ternary(
+        Box::new(mixed),
+        Box::new(text("")),
+        Box::new(replaced),
+        span,
+    );
+    let body = Expr::Ternary(
+        Box::new(has("Mod+")),
+        Box::new(resolved),
+        Box::new(chord),
+        span,
+    );
+    let map = Expr::Arrow {
+        params: vec!["$chord".into()],
+        body: Box::new(body),
+        span,
+    };
+    for space in ["\t", "\r", "\n", "\x0c"] {
+        value = call("replaceAll", vec![value, text(space), text(" ")]);
+    }
+    let list = call("split", vec![value, text(" ")]);
+    call("join", vec![call("map", vec![list, map]), text(" ")])
+}
+
 /// LLP 1021 §5.3.3: a root's chord for File ▸ Close Window, the one host item
 /// that takes a declared chord, `close-window=chord` (one `aria-keyshortcuts`
 /// chord with `Meta`, not one of the host's or the system's standard chords)
@@ -144,7 +205,7 @@ pub(crate) fn check_menu_keys(attrs: &[Attr], root: bool) -> Result<(), LowerErr
         if !valid {
             return err("lower-menu-keys", format!(
                 "`-exact-menu-keys` belongs to a root and takes a literal whitespace-separated list of id=chord, each id once, \
-                 the chord `none` or one `aria-keyshortcuts` chord with Meta (`Meta+Shift+W`) that is not one of the host's or \
+                 the chord `none` or one `aria-keyshortcuts` chord with Meta or Mod (`Meta+Shift+W`) that is not one of the host's or \
                  the system's own (⌘Q, ⌘W, ⌘H, ⌘M, ⌘-comma and the like); the ids: {}",
                 IDS.join(", ")
             ), attr.span);
@@ -162,10 +223,7 @@ type MenuChord = (Vec<&'static str>, String);
 /// character, a named key or `F1` to `F35`, after any of `Meta`, `Control`,
 /// `Alt` and `Shift`, which may repeat, as the host lets them.
 fn menu_chord(chord: &str) -> Option<MenuChord> {
-    let (held, key) = match chord.strip_suffix("++") {
-        Some(held) => (held, "Plus"),
-        None => chord.rsplit_once('+')?,
-    };
+    let (held, key) = contract_analyze::split_chord(chord, "Meta").ok()?;
     const NAMED: &[&str] = &[
         "Enter",
         "Tab",
@@ -193,14 +251,11 @@ fn menu_chord(chord: &str) -> Option<MenuChord> {
     }
     let mut modifiers = Vec::new();
     for name in ["Meta", "Control", "Alt", "Shift"] {
-        if held.split('+').any(|m| m == name) {
+        if held.contains(&name) {
             modifiers.push(name);
         }
     }
-    let all_known = held
-        .split('+')
-        .all(|m| matches!(m, "Meta" | "Control" | "Alt" | "Shift"));
-    if !all_known || !modifiers.contains(&"Meta") {
+    if !modifiers.contains(&"Meta") {
         return None;
     }
     let key = if key == "+" {

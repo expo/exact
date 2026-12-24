@@ -276,7 +276,7 @@ fn a_field_keeps_its_typing_from_a_plain_chord_and_not_from_a_control_chord() {
 
 #[test]
 fn a_chord_is_its_modifiers_exactly_and_a_held_one_presses_once() {
-    let mut host = boot(FORM);
+    let mut host = boot(&FORM.replace("Control+S", "Mod+S"));
     host.key_down(CONTROL, false).unwrap();
     host.key_down(SHIFT, false).unwrap();
     strike(&mut host, S);
@@ -490,4 +490,19 @@ fn a_long_field_matches_the_full_line_clipped_at_the_caret() {
             "{name} differs from the clipped line"
         );
     }
+}
+
+#[test]
+fn computed_shortcuts_ignore_bad_chords_and_keep_the_rest_of_the_list() {
+    let source = FORM
+        .replace(
+            "state log",
+            "state keys = \"Mod+Control+H Mod+S\"\n  state log",
+        )
+        .replace("aria-keyshortcuts=\"Control+S\"", "aria-keyshortcuts=keys");
+    let mut host = boot(&source);
+    chord(&mut host, CONTROL, H);
+    assert_eq!(text(&host, "log"), "");
+    chord(&mut host, CONTROL, S);
+    assert_eq!(text(&host, "log"), "save;");
 }

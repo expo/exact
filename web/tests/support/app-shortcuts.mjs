@@ -93,3 +93,64 @@ export async function appShortcuts(build, visit, engine, dev) {
     await press(['ArrowRight'], [3,9,8]);
   });
 }
+
+export async function platformShortcuts(build, visit) {
+  const source = `component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      button "Run" aria-keyshortcuts="Mod+K" press=add
+      input aria-label="Editor"
+      link "Help" href="https://example.com" aria-keyshortcuts=(n == 0 ? "Shift+Mod+H /" : "Mod+J /")
+      text n.toString() testId="count"
+`;
+  const manifest = {
+    name:'Keys', app:{id:'dev.exact.keys',name:'Keys'},
+    web_shortcuts:{in_editors:['Mod+K'],repeat:['Mod+K']},
+  };
+  const publish = key => {
+    const {result,out} = build('keys-'+key, source.replaceAll('Mod+',key+'+'), false,
+      {'app.json':JSON.stringify(manifest).replaceAll('Mod+',key+'+')});
+    expect(result.exitCode, result.stdout.toString()+result.stderr.toString()).toBe(0);
+    return readFileSync(join(out,'index.html'),'utf8');
+  };
+  expect(publish('Meta')).not.toContain('navigator.platform');
+  const html = publish('Mod');
+  expect(html).not.toMatch(/\bMod\b|<(button|a) [^>]*aria-keyshortcuts/);
+  for (const [platform, expected, hint] of [
+    ['MacIntel','Meta'], ['iPad','Meta'], ['Win32','Control'], ['Win32','Meta','macOS'],
+  ]) {
+    await visit(html, async (page,url) => {
+      await page.addInitScript(({platform,hint}) => {
+        Object.defineProperty(navigator,'platform',{value:platform});
+        Object.defineProperty(navigator,'userAgentData',{value:hint && {platform:hint}});
+      }, {platform,hint});
+      await page.goto(url.href);
+      const chord = role => page.getByRole(role).getAttribute('aria-keyshortcuts');
+      const count = () => page.getByTestId('count').textContent();
+      expect(await chord('button')).toBe(expected+'+K');
+      expect(await chord('link')).toBe('Shift+'+expected+'+H /');
+      await page.keyboard.press(expected === 'Meta' ? 'Control+k' : 'Meta+k');
+      expect(await count()).toBe('0');
+      await page.keyboard.press(expected+'+k');
+      expect(await count()).toBe('1');
+      expect(await chord('link')).toBe(expected+'+J /');
+      const link = page.getByRole('link');
+      await link.evaluate(node => node.addEventListener('click', event => {
+        event.preventDefault();
+        node.dataset.clicked = 'yes';
+      }));
+      await page.keyboard.press(expected+'+j');
+      expect(await link.getAttribute('data-clicked')).toBe('yes');
+      await page.getByRole('textbox').focus();
+      await page.keyboard.down(expected);
+      await page.keyboard.down('k');
+      await page.keyboard.down('k');
+      await page.keyboard.up('k');
+      await page.keyboard.up(expected);
+      expect(await count()).toBe('3');
+    });
+  }
+}

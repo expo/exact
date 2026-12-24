@@ -142,3 +142,108 @@ fn a_chord_windows_never_delivers_warns_in_an_app_with_a_windows_host() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn the_target_sets_the_command_key_in_button_and_link_plans() {
+    use exact_core_plan::native_tables::literal_string;
+    use exact_kernel_style::PropId;
+    let dir = app("plans", None);
+    let path = dir.join("app.contract");
+    std::fs::write(
+        &path,
+        r#"component App:
+  view:
+    column:
+      button "Run" aria-keyshortcuts="Mod+K"
+      link "Help" href="https://example.com" aria-keyshortcuts="Shift+Mod+Plus /"
+"#,
+    )
+    .unwrap();
+    for (host, key) in [
+        ("ios", "Meta"),
+        ("macos", "Meta"),
+        ("linux", "Control"),
+        ("android", "Control"),
+        ("windows", "Control"),
+    ] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, host).unwrap()
+        else {
+            panic!("expected an ordinary plan")
+        };
+        let values: Vec<_> = plan
+            .bindings
+            .iter()
+            .filter(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == PropId::AccessibilityKeyShortcuts as u16
+            })
+            .map(|b| literal_string(&plan, b.expr).unwrap())
+            .collect();
+        assert_eq!(
+            values,
+            [format!("{key}+K"), format!("Shift+{key}+Plus /")],
+            "{host}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn literal_shortcuts_name_the_bad_chord_and_the_allowed_modifiers() {
+    for chord in ["Ctrl+K", "Cmd+K", "Mod+Control+K", "Meta+Shift+Mod+K"] {
+        let source = format!(
+            "component App:\n  view:\n    button \"Run\" aria-keyshortcuts=\"/ {chord}\"\n"
+        );
+        let problem = contract::compile(&source).err().expect("invalid shortcut");
+        for name in [chord, "Mod", "Control", "Alt", "Shift", "Meta"] {
+            assert!(problem.message.contains(name), "{problem}");
+        }
+    }
+}
+
+#[test]
+fn windows_reservations_and_game_bindings_see_the_command_key() {
+    let dir = app(
+        "keys",
+        Some(r#"{"app":{"id":"com.exact.keys","name":"Keys"},"host":{"windows":{}}}"#),
+    );
+    let path = dir.join("app.contract");
+    std::fs::write(&path, "component App:\n  view:\n    button \"Run\" aria-keyshortcuts=\"Meta+K Mod+k Mod+Escape\"\n").unwrap();
+    std::fs::create_dir(dir.join(".shells")).unwrap();
+    std::fs::write(
+        dir.join(".shells/keys.json"),
+        r#"{"world":{"KeyK":["jump"]}}"#,
+    )
+    .unwrap();
+    let warnings = contract::shortcut_findings(&path).unwrap();
+    assert!(
+        warnings.iter().any(|e| e.message.contains("opening Start")),
+        "{warnings:?}"
+    );
+    assert!(!warnings
+        .iter()
+        .any(|e| e.id == "analyze-shortcut-meta-only"));
+    assert!(warnings
+        .iter()
+        .any(|e| e.message.contains("KeyK") && e.message.contains("Control")));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn shortcut_policy_reports_the_entry_to_correct() {
+    let dir = app(
+        "policy",
+        Some(r#"{"web_shortcuts":{"repeat":["Mod+K","Cmd+K"],"in_editors":["Control+Mod+K"]}}"#),
+    );
+    let problems = contract::Manifest::read_diagnostics(&dir).unwrap_err();
+    for at in ["/web_shortcuts/repeat/1", "/web_shortcuts/in_editors/0"] {
+        assert!(
+            problems
+                .iter()
+                .any(|e| e.pointer == at && e.remedy.contains("Mod")),
+            "{problems:?}"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

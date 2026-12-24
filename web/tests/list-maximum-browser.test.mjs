@@ -19,7 +19,9 @@ import { routeSlides } from './routes/slide.mjs';
 import { registerSiblingPaths } from './support/sibling-paths.mjs';
 import { unmatchedLinks } from './support/unmatched-links.mjs';
 import { registerTileReorder } from './support/tile-reorder.mjs';
-import { appShortcuts } from './support/app-shortcuts.mjs';
+import { appShortcuts, platformShortcuts } from './support/app-shortcuts.mjs';
+
+test('shortcuts use the reader’s command key', () => platformShortcuts(build, visit));
 
 for (const engine of ['chromium','firefox']) for (const dev of [false,true]) {
   test(`the app routes unclaimed shortcuts in ${engine} (dev=${dev})`, async () => {

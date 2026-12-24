@@ -799,6 +799,7 @@ fn compile_loaded_lowered_with_holes(
                 &file,
                 &app_root,
                 Some(manifest),
+                host,
             ));
             let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
             own.extend(fallbacks.map(CompileError::warning));
@@ -1188,6 +1189,7 @@ fn compile_file_as_shared<'a>(
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
+        shortcut_modifier: contract_analyze::shortcut_modifier(host),
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,

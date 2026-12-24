@@ -442,9 +442,7 @@ pub(crate) fn project_plan<'p>(
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page);
     }
-    if let Some(policy) = &plan.facts.shortcuts {
-        crate::shortcuts::publish(policy, plan, &mut page);
-    }
+    crate::shortcuts::publish(plan, &mut page);
     page.close_root();
     crate::routes::requests::join_constant_launch(&mut page, context.census);
     page.tail = page.html.len() - tail;
