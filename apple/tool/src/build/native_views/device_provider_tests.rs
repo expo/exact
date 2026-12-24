@@ -98,6 +98,30 @@ fn installed(check: impl Fn(&str, &Packages)) {
         assert!(selected.calls && selected.views);
         check(host, &selected);
     }
+
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let (_, example) = guide.split_once("### Read a picked file in place").unwrap();
+    let app = tempfile::tempdir().unwrap();
+    for (lang, file) in [
+        ("contract", "app.contract"),
+        ("json", "app.json"),
+        ("text", "modules/dictionary/module.contract"),
+        ("swift", "modules/dictionary/ios/Dictionary.swift"),
+    ] {
+        let path = app.path().join(file);
+        let (_, source) = example.split_once(&format!("```{lang}\n")).unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source.split_once("```").unwrap().0).unwrap();
+    }
+    let entry = app.path().join("app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let pkg = ios(&plan, app.path()).unwrap();
+    assert!(pkg.picked_files && pkg.calls);
+    check("ios", &pkg);
 }
 
 #[test]
