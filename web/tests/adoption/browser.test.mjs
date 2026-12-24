@@ -831,7 +831,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const guard = 'if(t===n&&e instanceof Event&&e.isTrusted)';
     const edit = mode === 'release'
       ? editSource(guard + 'press(e);', (seeded ? 'if(false)' : guard) + '{window.delivered++;press(e);}')
-      : editSource('acts.get(n)?.call(n,e);', 'if(acts.get(n))window.delivered++;acts.get(n)?.call(n,e);');
+      : editSource('acts.get(n)?.call(n,e);', '{if(acts.get(n))window.delivered++;acts.get(n)?.call(n,e);}');
     const origin = site(published.dirs.get('literalMode/'+mode),'script',edit.apply);
     const page = await (await browserFor(engine,'none')).newPage();
     try {

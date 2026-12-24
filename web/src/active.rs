@@ -1218,7 +1218,8 @@ pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
 
 /// Whether an update can move an element that can hold focus. Placement compares siblings from
 /// the first, so an element keeps its place while it and its ancestors come before every row.
-fn can_move_focus(plan: &Plan) -> bool {
+/// An embed puts its style sheet before the root, so the first update moves the root.
+fn can_move_focus(plan: &Plan, embedded: bool) -> bool {
     use NodeType::*;
     let moves = |node: &exact_plan::NodesRow| {
         node.arm.is_some() || plan.rows_before(node.parent, node.order)
@@ -1241,7 +1242,8 @@ fn can_move_focus(plan: &Plan) -> bool {
                         )
                 }) || crate::projection::props::dialog(plan, &node);
                 holds
-                    && (moves(&node)
+                    && (embedded
+                        || moves(&node)
                         || exact_core_plan::ancestor_nodes(plan, node.parent, node.arm)
                             .into_iter()
                             .any(|id| moves(&plan.node(id))))
@@ -1250,8 +1252,8 @@ fn can_move_focus(plan: &Plan) -> bool {
 }
 
 /// A new key can replace a row even when the list itself is constant.
-pub(crate) fn focus_placement(plan: &Plan) -> bool {
-    if plan.regions.is_empty() || !can_move_focus(plan) {
+pub(crate) fn focus_placement(plan: &Plan, embedded: bool) -> bool {
+    if plan.regions.is_empty() || !can_move_focus(plan, embedded) {
         return false;
     }
     let mut changes = false;

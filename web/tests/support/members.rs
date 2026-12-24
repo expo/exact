@@ -22,6 +22,13 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
     {
         page += &std::fs::read_to_string(module.unwrap().path()).unwrap();
     }
+    let callbacks = member_callbacks(&page);
+    let supplied = |callback: &&str| callback.starts_with('j') || callback.starts_with("()=>[");
+    if callbacks.is_empty() || !callbacks.iter().all(supplied) {
+        return Some(format!(
+            "{name}: covered panes read members by {callbacks:?}"
+        ));
+    }
     // Only an arm's own version tests the visit before it tests `m`.
     let per_arm = page.contains("?m?");
     (per_arm == ordinary).then(|| {
@@ -30,6 +37,31 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
             !ordinary
         )
     })
+}
+
+/// The member callback of each covered pane, the fourth argument after its key.
+fn member_callbacks(page: &str) -> Vec<&str> {
+    let callback = |(at, _)| {
+        let args = &page[at + ",k,".len()..];
+        let (mut depth, mut quote, mut start, mut skipped) = (0, None, 0, 0);
+        for (i, c) in args.char_indices() {
+            match c {
+                _ if quote.is_some() => quote = quote.filter(|&open| open != c),
+                '"' | '\'' | '`' => quote = Some(c),
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth > 0 => depth -= 1,
+                ',' | ')' if depth == 0 => {
+                    if skipped == 3 {
+                        return &args[start..i];
+                    }
+                    (skipped, start) = (skipped + 1, i + 1);
+                }
+                _ => {}
+            }
+        }
+        ""
+    };
+    page.match_indices(",k,!(").map(callback).collect()
 }
 
 #[test]
@@ -48,6 +80,12 @@ fn seeded_member_readers_on_the_wrong_page_are_refused() {
             assert!(member_reader_failure(other, out)
                 .unwrap()
                 .starts_with(other));
+            let page = out.join("index.html");
+            let html = std::fs::read_to_string(&page).unwrap();
+            let callback = format!(",{},items)", member_callbacks(&html)[0]);
+            assert_eq!(html.matches(&callback).count(), 1, "{callback}");
+            std::fs::write(&page, html.replace(&callback, ",null,items)")).unwrap();
+            assert!(member_reader_failure(own, out).unwrap().contains("null"));
         });
     }
 }

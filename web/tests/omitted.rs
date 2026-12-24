@@ -255,6 +255,15 @@ fn port_refused(app: &Path) -> bool {
     envelope.findings.iter().any(collections::port)
 }
 
+/// The recorded apps that no longer publish. A new app needs no line here.
+fn lost_publications(recorded: &str, actual: &ReleaseRows) -> Vec<String> {
+    recorded
+        .lines()
+        .filter(|app| !actual.contains_key(*app))
+        .map(|app| format!("{app}: published before, refused now"))
+        .collect()
+}
+
 /// Publish every app of the repository. `EXACT_OMITTED_RELEASE_EXPORT` writes the digest of each
 /// file to that path; `EXACT_OMITTED_RELEASE_CONTROL` compares every byte with such a file.
 #[test]
@@ -310,18 +319,20 @@ fn release_publications_select_their_window_keys() {
     );
     eprintln!("release window key selection: {documents} documents");
     assert!(key_failures.is_empty(), "{}", key_failures.join("\n"));
-    assert!(
-        actual.len() >= 25,
-        "accepted publication floor: {}",
-        actual.len()
-    );
-    if let Some(path) = std::env::var_os("EXACT_OMITTED_RELEASE_EXPORT") {
-        fs::write(path, serde_json::to_vec_pretty(&actual).unwrap()).unwrap();
-    }
+    let recorded = include_str!("omitted-release.txt");
+    assert_eq!(lost_publications(recorded, &actual), Vec::<String>::new());
+    let app = recorded.lines().next().unwrap();
+    let mut seeded = actual.clone();
+    seeded.remove(app).unwrap();
+    assert_eq!(lost_publications(recorded, &seeded).len(), 1, "{app}");
     if let Some(path) = std::env::var_os("EXACT_OMITTED_RELEASE_CONTROL") {
         let control = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         let failures = release_failures(&control, &actual);
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+    // Written last, so that a run never compares with its own export.
+    if let Some(path) = std::env::var_os("EXACT_OMITTED_RELEASE_EXPORT") {
+        fs::write(path, serde_json::to_vec_pretty(&actual).unwrap()).unwrap();
     }
 }
 

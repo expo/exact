@@ -6,7 +6,7 @@ struct Written<'a> {
     source: &'a str,
     lengths: &'a [&'a str],
     unreached: &'a str,
-    /// The largest release document, in bytes. `None` for a page that activates.
+    /// The largest release document, in bytes. `None` for a page that needs its script.
     raw: Option<usize>,
 }
 
@@ -22,14 +22,15 @@ impl Written<'_> {
                     failures.push(format!("{what}, development={development}"));
                 }
             };
-            let copies = 1 + usize::from(document.contains("<script"));
+            // Development always sends the script.
+            let copies = 1 + usize::from(development || self.raw.is_none());
+            check(document.contains("<script") == (copies == 2), "script");
             for length in self.lengths {
                 let found = document.matches(&format!("{length};")).count();
                 check(found == copies, &format!("{length}: {found} of {copies}"));
             }
             check(!document.contains(self.unreached), self.unreached);
             if let (Some(raw), false) = (self.raw, development) {
-                check(copies == 1, "a release script");
                 check(
                     document.len() <= raw,
                     &format!("{} of {raw} B", document.len()),
@@ -84,6 +85,15 @@ fn seeded_lengths_that_nothing_changes_are_written_out() {
     seed(&plain, "\"8px\"", "\"9px\"");
     let grown = seed(&plain, "authored env(", "authored  env(");
     assert_eq!(grown, ["420 of 419 B, development=false"]);
+    // Without the button nothing changes, and release omits the script.
+    let button = "      button press=toggle:\n        text \"Toggle\"\n";
+    let action = "  action toggle:\n    tall = !tall\n";
+    let still = row.source.replace(action, "");
+    let still = Written {
+        source: &still,
+        ..row
+    };
+    assert_eq!(seed(&still, button, "")[0], "script, development=false");
     // A handler that writes the state binds the length and activates the page.
     let written = r#"  action change:
     size = 20

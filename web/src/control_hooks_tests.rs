@@ -1261,8 +1261,13 @@ fn a_lowered_input_hands_over_the_value_of_its_control() {
 }
 
 fn keeps_focus(source: &str, development: bool) -> bool {
+    keeps_focus_in(None, source, development)
+}
+
+fn keeps_focus_in(fragment: Option<&str>, source: &str, development: bool) -> bool {
     let (_temp, mut request) = crate::regressions_tests::fixture(source);
     request.development = development;
+    request.fragment = fragment.map(str::to_owned);
     let result = crate::build(&request);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     std::fs::read_to_string(request.out.join("index.html"))
@@ -1272,12 +1277,13 @@ fn keeps_focus(source: &str, development: bool) -> bool {
 
 #[test]
 fn only_a_changing_list_pays_to_keep_focus_in_place() {
-    let publish = |view: &str| {
+    let publish_in = |fragment, view: &str| {
         let source = format!(
             "component App:\n  state n = 0\n  state rows = [\"a\", \"b\"]\n  action press(key: string):\n    n = n + 1\n    rows = rows.concat([key])\n  view:\n    column:\n{view}      text `${{n}}`\n      text `${{rows.length}}`\n"
         );
-        [false, true].map(|development| keeps_focus(&source, development))
+        [false, true].map(|development| keeps_focus_in(fragment, &source, development))
     };
+    let publish = |view: &str| publish_in(None, view);
     let input = "input keydown=press aria-label=\"Name\"";
     let list = |rows: &str| format!("      for row in {rows} key=row:\n        text `${{row}}`\n");
     let after = |rows: &str| publish(&format!("{}      {input}\n", list(rows)));
@@ -1289,6 +1295,9 @@ fn only_a_changing_list_pays_to_keep_focus_in_place() {
     assert_eq!(publish(&format!("      {input}\n{rows}")), [false; 2]);
     let nested = format!("      column:\n        {input}\n");
     assert_eq!(publish(&format!("{nested}{rows}")), [false; 2]);
+    // The style sheet of an embed stands before the root.
+    let embed = publish_in(Some("embed"), &format!("{nested}{rows}"));
+    assert_eq!(embed, [true; 2]);
     assert_eq!(publish(&format!("{rows}{nested}")), [true; 2]);
     let row = format!("      for row in rows key=row:\n        {input}\n");
     assert_eq!(publish(&row), [true; 2]);

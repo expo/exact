@@ -1055,19 +1055,57 @@ fn covered_members_fixture_publishes() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The document with the same letters for the name of each module. A name is a digest of the
-/// module, whose letters alone move the Brotli size of the scripts that list it.
-fn without_module_names(root: &Path, file: &str) -> String {
+/// The document with a fixed name for each module, in the order the document lists them. A name is
+/// a digest of the module, whose letters alone move the Brotli size of the scripts that list it.
+fn with_fixed_module_names(root: &Path, file: &str) -> String {
     let mut html = script_bytes::activation::document(root, file);
-    for module in std::fs::read_dir(root.join("regions"))
+    let mut modules: Vec<_> = std::fs::read_dir(root.join("regions"))
         .into_iter()
         .flatten()
-    {
-        let module = module.unwrap().path();
-        let name = module.file_stem().unwrap().to_str().unwrap();
-        html = html.replace(name, &"module".repeat(8)[..name.len()]);
+        .filter_map(|module| {
+            let name = module.unwrap().file_name().into_string().unwrap();
+            let name = name.strip_suffix(".js")?.to_owned();
+            // The integrity of a module spells the same digest in the other base64 alphabet.
+            let integrity = name.replace('-', "+").replace('_', "/");
+            Some((html.find(&name)?, name, integrity))
+        })
+        .collect();
+    modules.sort();
+    for (index, (_, name, integrity)) in modules.iter().enumerate() {
+        let fixed = fixed_name(index, name.len());
+        html = html.replace(name, &fixed).replace(integrity, &fixed);
     }
     html
+}
+
+fn fixed_name(index: usize, len: usize) -> String {
+    use sha2::{Digest, Sha256};
+    let bytes = (0..).flat_map(|part| Sha256::digest(format!("{index} {part}")));
+    bytes
+        .map(char::from)
+        .filter(char::is_ascii_alphanumeric)
+        .take(len)
+        .collect()
+}
+
+#[test]
+fn seeded_module_costs_its_name_in_a_documents_scripts() {
+    let site = tempfile::tempdir().unwrap();
+    std::fs::create_dir(site.path().join("regions")).unwrap();
+    let sizes = |modules: &[char]| {
+        let mut map = String::new();
+        for letter in modules {
+            let name = letter.to_string().repeat(43);
+            std::fs::write(site.path().join(format!("regions/{name}.js")), "").unwrap();
+            map += &format!("\"/regions/{name}.js\":\"sha256-{name}=\",");
+        }
+        let html = format!("<script type=\"importmap\">{map}</script>");
+        std::fs::write(site.path().join("index.html"), html).unwrap();
+        script_sizes(&with_fixed_module_names(site.path(), "index.html"))
+    };
+    let two = sizes(&['a', 'b']);
+    assert_eq!(two, sizes(&['c', 'd']));
+    assert!(sizes(&['a', 'b', 'e'])[0] > two[0] + 30);
 }
 
 #[derive(serde::Deserialize)]
@@ -1093,7 +1131,7 @@ impl RedoScriptRatchet {
             .remove(name)
             .or_else(|| limits.release_ceilings.remove(name))
             .unwrap_or_else(|| base.iter().map(|bytes| bytes + 130).collect());
-        let sizes = script_sizes(&without_module_names(root, file));
+        let sizes = script_sizes(&with_fixed_module_names(root, file));
         if matches!(
             name,
             "member-selector-12-release" | "member-selector-distinct-16-release"
