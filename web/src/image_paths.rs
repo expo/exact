@@ -86,6 +86,7 @@ impl<'a> Routes<'a> {
 
     fn reaches_asset(&self, plan: &Plan, url: &str, file: impl Fn(&str) -> Option<bool>) -> bool {
         let (path, query) = location(url);
+        let search = &url[path.len()..];
         let mut path = path.to_owned();
         // Fetch follows at most 20 redirects, including aliases made by URL normalization.
         for _ in 0..=20 {
@@ -115,7 +116,8 @@ impl<'a> Routes<'a> {
                 return false;
             }
             if let Some(asset) = file(&decoded[1..]) {
-                return asset;
+                // webRequestURL checks the whole request target before serving a file.
+                return asset && !search.contains('\\') && !search.contains("%00");
             }
             if self.patterns.is_empty() || path.ends_with('/') {
                 return false;

@@ -137,9 +137,13 @@ if ((await serve(path)).found.route !== '/proxy/assets/red.png/index.html' ||
     assert!(crate::check_source(&entry, &direct).is_empty());
     let proxy = routed.replace("r%65d", "../proxy/assets/r%65d");
     assert!(crate::check_source(&entry, &proxy).is_empty());
+    let encoded = proxy.replace("?v=1", "?q=%5C");
+    assert!(crate::check_source(&entry, &encoded).is_empty());
     fs::write(assets.join("green.html"), "green").unwrap();
     for broken in [
         proxy.replace("?v=1", ""),
+        proxy.replace("?v=1", "?q=%00"),
+        proxy.replace("?v=1", r"?q=\\"),
         direct
             .replace(".png?v", ".html?v")
             .replace("green.png", "green.html"),
