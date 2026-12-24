@@ -160,7 +160,8 @@ fn a_line_follows_the_font_and_not_the_editor() {
     assert!(grown[1] > first[1] / 1.5 * 2., "{first:?} {grown:?}");
 }
 
-/// A host that draws a box's inside itself gets the padding that layout resolved.
+/// A host that draws a box's inside itself gets the padding that layout resolved. The platform's
+/// button does not inherit a line height, so its line is the normal one of its font.
 #[test]
 fn a_host_reads_the_padding_that_a_line_gives() {
     let source = r#"component App
@@ -168,16 +169,20 @@ fn a_host_reads_the_padding_that_a_line_gives() {
   action press
     pressed = true
   view
-    column line-height="24px" padding-left="1lh" padding-top=4 testId="box"
+    column line-height="20px" padding-left="1lh" padding-top=4 testId="box"
       button "Go" appearance="auto" press=press padding-left="2lh" testId="go"
 "#;
     let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    let inputs = exact_core_engine::HostInputs {
+        platform: Box::new(Faces(std::rc::Rc::new(std::cell::Cell::new(1.5)))),
+        ..host(VIEWPORT)
+    };
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     present(&mut engine, &mut scene);
     let node = find(&mut engine, "box").unwrap();
-    assert_eq!(engine.terminal_padding(node), Some([4., 0., 0., 24.]));
+    assert_eq!(engine.terminal_padding(node), Some([4., 0., 0., 20.]));
     #[cfg(exact_native)]
     {
         let node = find(&mut engine, "go").unwrap();
