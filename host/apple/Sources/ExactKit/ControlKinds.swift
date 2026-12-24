@@ -177,12 +177,19 @@ package enum DateValue {
     }
 
     /// The wall clock's fields in the picker's zone-free representation,
-    /// using the same reference day as parsed bounds for a time-only input.
+    /// using the same reference day as parsed bounds for a time-only input,
+    /// held within the bounds. A time whose `max` is before its `min` has a
+    /// range that wraps at midnight (HTML's reversed range): the wall clock
+    /// in it, else the nearer bound.
     package static func initial(_ kind: String, now: Date = Date(), timeZone: TimeZone = .current,
                         minimum: Date? = nil, maximum: Date? = nil) -> Date {
         let f = formatter(kind == "date" ? "yyyy-MM-dd" : kind == "time" ? "HH:mm" : "yyyy-MM-dd'T'HH:mm")
         f.timeZone = timeZone
         var value = parse(kind, f.string(from: now))!
+        if kind == "time", let minimum, let maximum, maximum < minimum {
+            guard value > maximum, value < minimum else { return value }
+            return value.timeIntervalSince(maximum) < minimum.timeIntervalSince(value) ? maximum : minimum
+        }
         if let minimum { value = max(value, minimum) }
         if let maximum { value = min(value, maximum) }
         return value
@@ -234,6 +241,10 @@ package struct ButtonFace: Equatable {
     /// Whether the node is a button at all; the rest is empty when not.
     var button = true
     package var title: String?
+    /// Spoken title when an `aria-hidden` inline run makes it differ from `title` (including `""`).
+    package var spokenTitle: String?
+    /// The spoken title of the button's text face: `spokenTitle` when it differs from `title`, else `title`.
+    package var accessibleTitle: String? { spokenTitle ?? title }
     var subtitle: String?
     var placement: String?
     package var rows = ButtonFaceRows()
@@ -253,11 +264,13 @@ package struct ButtonFace: Equatable {
     /// A tab's text badge (LLP 1075.003 §9.9): the text of the filled box beside
     /// its face, which the kernel reads from the tab's children.
     var badge: String?
-    /// A tab or bar button's badge metadata (dot or text + authored colors, #2489).
+    /// A tab or bar button's badge metadata (dot or text + authored colors/style, #2489, #3417).
     package struct ItemBadge: Equatable {
         package var text: String?
+        package var accessibilityText: String?
         package var background: BatchValue
         package var foreground: BatchValue?
+        package var style: NodeStyle = [:]
     }
     package var itemBadge: ItemBadge?
     package var style: String?
@@ -272,6 +285,7 @@ package struct ButtonFace: Equatable {
         guard let o = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return }
         button = o["button"] as? Bool ?? true
         title = o["title"] as? String
+        spokenTitle = o["spokenTitle"] as? String
         subtitle = o["subtitle"] as? String
         placement = o["placement"] as? String
         rows = ButtonFaceRows(o["rows"] as? [String: Any] ?? [:])
@@ -288,10 +302,14 @@ package struct ButtonFace: Equatable {
         fits = o["fits"] as? Bool ?? true
         badge = o["badge"] as? String
         if let ib = o["itemBadge"] as? [String: Any], let bg = ib["background"] {
+            let text = ib["text"] as? String
+            let spoken: String? = ib.keys.contains("accessibilityText") ? ib["accessibilityText"] as? String : text
             itemBadge = ItemBadge(
-                text: ib["text"] as? String,
+                text: text,
+                accessibilityText: spoken,
                 background: ButtonFaceRows.decode(bg),
-                foreground: ib["foreground"].map(ButtonFaceRows.decode)
+                foreground: ib["foreground"].map(ButtonFaceRows.decode),
+                style: (ib["style"] as? [String: Any] ?? [:]).mapValues(ButtonFaceRows.decode)
             )
         }
         style = o["style"] as? String

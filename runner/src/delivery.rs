@@ -48,6 +48,14 @@ pub fn production(json: &str) -> bool {
         == Some("\"production\"")
 }
 
+/// The binary's baked `inputs.grantCeiling` string from `compat.json`, if present.
+/// Read directly from `inputs` so unrelated fields such as a literal
+/// `$serde_json::private::RawValue` key ID are never parsed as `serde_json::Value`.
+pub fn grant_ceiling(json: &str) -> Option<String> {
+    let raw = member(json, "inputs").and_then(|inputs| member(inputs, "grantCeiling"))?;
+    serde_json::from_str::<String>(raw).ok()
+}
+
 /// Every field the runner can fill, by the name a declared shape gives it.
 /// A shape that names anything else is refused at bake (`bake-delivery-field`).
 pub const FIELDS: [&str; 12] = [
@@ -106,6 +114,11 @@ pub struct Delivery {
     pub refused_reason: String,
     /// Candidate stream `seq` of the last refusal (`0` when unknown or none).
     pub refused_seq: u64,
+    /// The web's sign-in callback page when app.json moves it
+    /// (`host.web.authCallback` on `app.origin`), `compat.json`'s
+    /// `inputs.webAuthCallback`: a web popup's return, which no native
+    /// carrier takes (`auth::web_return`).
+    pub web_callback: Option<String>,
 }
 
 impl Default for Delivery {
@@ -125,6 +138,7 @@ impl Default for Delivery {
             sunset: None,
             interpreted: Vec::new(),
             refused_reason: String::new(),
+            web_callback: None,
             refused_seq: 0,
         }
     }
@@ -177,6 +191,12 @@ impl Delivery {
         {
             out.executors = executors;
         }
+        if let Some(page) = member(json, "inputs")
+            .and_then(|inputs| member(inputs, "webAuthCallback"))
+            .and_then(|rest| string_at(rest).map(|(s, _)| s))
+        {
+            out.web_callback = Some(page);
+        }
         if let Some(seq) = member(json, "embedded")
             .and_then(|embedded| member(embedded, "seq"))
             .and_then(|seq| seq.trim().parse::<u64>().ok())
@@ -208,8 +228,10 @@ impl Delivery {
 }
 
 /// One immediate JSON object member, bounded to its value. Nested publisher
-/// receipts and asset objects cannot supply the binary's own sequence.
-fn member<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+/// receipts and asset objects cannot supply the binary's own sequence, and
+/// unrelated keys such as a literal `$serde_json::private::RawValue` are
+/// skipped without invoking `serde_json::Value`.
+pub fn member<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     let mut rest = json.trim().strip_prefix('{')?;
     loop {
         rest = rest.trim_start();
@@ -319,10 +341,68 @@ mod tests {
     }
 
     #[test]
+    fn the_moved_web_callback_is_read_from_compat() {
+        let compat = r#"{"inputs":{"webAuthCallback":"https://app.example/oauth/callback"}}"#;
+        assert_eq!(
+            Delivery::default()
+                .with_compat(compat)
+                .web_callback
+                .as_deref(),
+            Some("https://app.example/oauth/callback")
+        );
+        assert_eq!(Delivery::default().with_compat("{}").web_callback, None);
+    }
+
+    #[test]
     fn only_the_binarys_own_production_trust_is_production() {
         assert!(production(
             r#"{"id":"a","inputs":{"app":"x","trust":"production"},"embedded":{"trust":"production"}}"#
         ));
+        assert_eq!(
+            grant_ceiling(COMPAT),
+            Some("net.fetch https://a/\"x\"".into())
+        );
+        assert_eq!(grant_ceiling(r#"{"inputs":{"grantCeiling":null}}"#), None);
+        assert_eq!(grant_ceiling("not json"), None);
+        let raw_id = "$serde_json::private::RawValue";
+        let composite = format!("MLDSA65-Ed25519-SHA512:{}", "A".repeat(2644));
+        let with_release = serde_json::json!({
+            "inputs": {
+                "grantCeiling": "net.fetch https://api.example.com",
+                "keys": { "release": &composite }
+            },
+            "embedded": { "trust": "production" }
+        })
+        .to_string();
+        let with_raw_id = serde_json::json!({
+            "inputs": {
+                "grantCeiling": "net.fetch https://api.example.com",
+                "keys": { raw_id: &composite }
+            },
+            "embedded": { "trust": "production" }
+        })
+        .to_string();
+        let with_raw_id_first = format!(
+            r#"{{"inputs":{{"keys":{{{raw_id:?}:{composite:?}}},"grantCeiling":"net.fetch https://api.example.com"}},"embedded":{{"trust":"production"}}}}"#
+        );
+        let wrapped_inputs = serde_json::json!({
+            "inputs": { raw_id: r#"{"grantCeiling":"net.fetch https://evil.example"}"# },
+            "embedded": { "trust": "production" }
+        })
+        .to_string();
+        assert_eq!(
+            grant_ceiling(&with_release),
+            Some("net.fetch https://api.example.com".into())
+        );
+        assert_eq!(
+            grant_ceiling(&with_raw_id),
+            Some("net.fetch https://api.example.com".into())
+        );
+        assert_eq!(
+            grant_ceiling(&with_raw_id_first),
+            Some("net.fetch https://api.example.com".into())
+        );
+        assert_eq!(grant_ceiling(&wrapped_inputs), None);
         // An updater-free (L=0) production binary: no trust in its cohort.
         assert!(production(
             r#"{"id":"a","inputs":{"store":{"L":"0"},"trust":null},"embedded":{"seq":0,"trust":"production"}}"#

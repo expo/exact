@@ -2,17 +2,17 @@ import { writePrivacyManifest } from './privacy.mjs';
 // @ref LLP 1126.001 WP17 — watch complications use the snapshot driver and their own store.
 import { resolve, relative } from 'node:path';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync, copyFileSync, cpSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
 import { buildBake, bakeOutput, developmentBuildEnv, HOST_DEV, appleExecutableName, awaitBuildOutput } from '../../scripts/app.mjs';
 import { appleAssets, plistFile } from './assets.mjs';
 import { unclaimedNote } from '../../scripts/links.mjs';
 import { WATCH_MINIMUM_OS } from './toolchain.mjs';
 import { appleProduction, stripProductionExecutable } from './link.mjs';
 import { reportBuilt } from '../../scripts/help.mjs';
-import { copyStaticTreeIfPresent } from '../web/serve.mjs';
+import { packageStaticTrees } from '../web/serve.mjs';
 import { ensureWatchSDK, distributionToolchain } from './sdk.mjs';
 import { platformWidgetEntries, prepareWidgetCore, sharedWidgetCore, placeCoreFramework, packageWidgets, widgetId } from './widgets.mjs';
-import { installedProfiles, profilesFor, iosProfile, byExpiry, profileMisfit, METHODS } from './devices.mjs';
+import { installedProfiles, profilesFor, iosProfile, byExpiry, profileMisfit, receiptIdentity, METHODS } from './devices.mjs';
 import { extensionKinds } from './extensions.mjs';
 import { fileURLToPath } from 'node:url';
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url))), pkg = resolve(root, 'host/apple');
@@ -58,20 +58,59 @@ export function watchInfo(app, { appInfo, group, entries, live, generation, icon
 }
 /** The profiles a signed device build embeds in the watch app and, with complications, in its widget extension:
  * each for its own App ID, granting the watch's App Group, of the iPhone app's profile's (`like`) team, prefix and
- * method, naming the phone or, for an archive, the app's devices; the longest-lived. Or a refusal naming what to
- * register. Empty for an app with no watch app. `installed` is the decoded profiles, which a test replaces. */
+ * method, naming the phone or, for an archive, the app's devices; the longest-lived. Or a refusal naming the
+ * requirements and the profiles checked. Empty for an app with no watch app. `installed` is the decoded profiles. */
 export function watchProfiles({ app, udid, like, installed = installedProfiles() }) {
   if (!watchCompanion(app)) return [];
   const watch = `${app.id}.watchkitapp`, group = `group.${watch}`;
   const sharesSecrets = app.manifest.watch?.sync?.secrets?.length > 0;
+  const devices = like.devices.length && udid ? [udid] : like.devices;
+  const keychainGrants = prefix => [`${prefix}.${watch}`, `${prefix}.*`];
+  const describeGrants = ([exact, wildcard]) => `${exact} or the wildcard ${wildcard}`;
+  const requirements = [
+    ['must be unexpired', p => profileMisfit(p)],
+    ['must target iOS', p => iosProfile(p) ? null : `targets ${p.platforms.join(', ')}, not iOS`],
+    [`must belong to the iPhone app's team ${like.team}`, p => p.team === like.team ? null : "team differs from the iPhone app's"],
+    [`must share the iPhone app's App ID prefix (${like.prefix})`, p => p.prefix === like.prefix ? null : "App ID prefix differs from the iPhone app's"],
+    [`must use the ${METHODS[like.method]} signing method`, p => p.method === like.method ? null : `uses the ${METHODS[p.method]} signing method`],
+    ...(devices.length ? [[udid ? `must include this phone (${udid})` : `must include every device named by the iPhone app's profile (${devices.join(', ')})`, p => {
+      const missing = devices.filter(device => !p.devices.includes(device));
+      if (!missing.length) return null;
+      return udid ? 'does not include this phone' : `lacks coverage for required device IDs (${missing.join(', ')})`;
+    }]] : []),
+    [`must grant the App Group ${group}`, p => p.groups.includes(group) ? null : `does not grant the App Group ${group}`],
+    ...(sharesSecrets ? [[`must grant the Keychain group for its own App ID prefix (${describeGrants(keychainGrants(like.prefix))} with a matching prefix)`, p => {
+      const grants = keychainGrants(p.prefix);
+      return grants.some(grant => p.keychain?.includes(grant)) ? null : `does not grant the Keychain group ${describeGrants(grants)}`;
+    }]] : []),
+  ];
   const ids = [watch, ...(watchEntries(app, () => {}).length ? [widgetId({ id: watch })] : [])];
-  return ids.map(id => {
-    const candidates = profilesFor(id, installed).filter(iosProfile).sort(byExpiry);
-    const why = candidates.map(p => [p, profileMisfit(p, udid, like) ?? (!p.groups.includes(group) ? `does not grant the App Group ${group}` : (!sharesSecrets || (p.keychain ?? []).some(k => k === `${p.prefix}.*` || k === `${p.prefix}.${watch}`)) ? null : `does not grant the Keychain group ${p.prefix}.${watch}`)]);
-    const found = why.find(([, reason]) => !reason)?.[0];
-    if (found) return found;
-    throw new Error(`host/apple: the watch app needs a ${METHODS[like.method]} profile for ${id} as the iPhone app's (${like.name}) is, granting the App Group ${group}: ${why.length ? why.map(([p, reason]) => `"${p.name}" ${reason}`).join('; ') : 'none on this Mac is for it'}. In the Apple Developer portal, register the App ID ${id} with App Groups (${group}) and Keychain Sharing (${like.prefix}.${watch}), make a ${METHODS[like.method]} profile for it of team ${like.team}${udid ? ' that includes this phone' : ''}, and install it; or leave the watch app out with --extensions.`);
-  });
+  const selected = [];
+  for (const id of ids) {
+    const candidates = profilesFor(id, installed).sort(byExpiry);
+    const evaluated = candidates.map(p => [p, requirements.map(([, mismatch]) => mismatch(p)).filter(Boolean)]);
+    const found = evaluated.find(([, failures]) => !failures.length)?.[0];
+    if (found) {
+      selected.push(found);
+      continue;
+    }
+
+    const role = id === watch ? 'Watch app' : 'Complication';
+    const explicit = p => p.appId === `${p.prefix}.${id}`;
+    const describe = p => `"${p.name}" (App ID prefix ${p.prefix}, team ${p.team})`;
+    const [watchProfile] = selected;
+    throw new Error([
+      `host/apple: no installed profile for ${id} meets every requirement.`,
+      'Requirements',
+      ...requirements.map(([requirement]) => `  - ${requirement}.`),
+      `iPhone app profile (${app.id}): ${describe(like)}.`,
+      ...(watchProfile ? [`Watch app profile (${watch}): ${describe(watchProfile)}.`] : []),
+      ...(!candidates.some(explicit) ? [`${role} profile (${id}): none installed.`] : []),
+      ...evaluated.map(([p, failures]) => `${role} ${explicit(p) ? 'profile' : 'wildcard candidate'} (${id}): ${describe(p)} — ${failures.join(', ')}.`),
+      `New App IDs use the team ID (${like.team}) as their App ID prefix. Existing App IDs retain their prefix.`,
+    ].join('\n'));
+  }
+  return selected;
 }
 export function watchEntitlements({ id, group, keychain, profile, device = false }) {
   return {
@@ -139,7 +178,7 @@ export function embedWatch(app, { parent, namespace, device = false, production,
   const release = awaitBuildOutput(app, `${swiftRoot}.lock`, (owner) => console.log(`host/apple: waiting for the watch Swift build of ${owner}`));
   try {
     const prepared = prepareWidgetCore({ directory: resolve(pkg, '.build/widget-core'), swiftBuildRoot: swiftRoot, swiftArgs, triple, platform: 'watchos', device, swiftc });
-    const shared = sharedWidgetCore({ app: watch, prepared, libDir, crate, env: swiftEnv, runApple });
+    const shared = sharedWidgetCore({ app: watch, prepared, libDir, crate, env: swiftEnv, runApple, nativeLibs: baked.nativeLibs ?? [] });
     // A simulator reads entitlements from each link's __TEXT; a device from the signature, under the profile's App ID.
     const group = `group.${watch.id}`, [appProfile, extensionProfile] = signing?.profiles ?? [];
     const keychain = app.manifest.watch?.sync?.secrets?.length > 0
@@ -153,7 +192,7 @@ export function embedWatch(app, { parent, namespace, device = false, production,
     mkdirSync(resolve(bundle, 'plans'), { recursive: true });
     for (const entry of entries) copyFileSync(resolve(output, `plans/${entry.kind}.plan`), resolve(bundle, `plans/${entry.kind}.plan`));
     if (live) copyFileSync(resolve(output, 'plans/watch.plan'), resolve(bundle, 'plans/watch.plan'));
-    for (const name of ['assets', 'deck']) copyStaticTreeIfPresent(resolve(app.dir, name), resolve(bundle, name));
+    packageStaticTrees(app.dir, bundle, ['assets', 'deck']);
     const appInfo = JSON.parse(runApple('plutil', ['-convert', 'json', '-o', '-', resolve(parent, 'Info.plist')], { read: true }).stdout);
     const icon = appleAssets(app, bundle, { platform: 'watchos', device, kept: { dir: resolve(directory, 'assets'), stamp: swiftc } });
     const info = watchInfo(app, { appInfo, group, entries, live, generation: createHash('sha256').update(JSON.stringify([baked.compat.id, baked.graph.artifacts])).digest('hex'), icon,
@@ -168,7 +207,7 @@ export function embedWatch(app, { parent, namespace, device = false, production,
     packageWatch({ bin, bundle, app: watch, shared, directory, sdk, triple, device, entitlements: entitlements(widgetId(watch), extensionProfile), profile: extensionProfile ?? null, entitled: entitlementPath,
       sign, runApple, production, entries, privacyManifests: (baked.binary.privacyManifests ?? []).slice(0, 1), symbols });
     writeFileSync(resolve(directory, 'receipt.json'), receipt(app, { platform: device ? 'watchos' : 'watchos-simulator', target, sdk, bundle, compatibilityId: baked.compat.id, build: baked,
-      identity: signing?.identity ?? 'ad-hoc', profile: appProfile ? { name: appProfile.name, team: appProfile.team, expires: appProfile.expires } : null }));
+      identity: receiptIdentity(signing?.identity) ?? 'ad-hoc', profile: appProfile ? { name: appProfile.name, team: appProfile.team, expires: appProfile.expires } : null }));
     console.log(`host/apple: ${bundle}; watch group ${group}; ${entries.map(e => `${e.kind} [${e.families.join(', ')}]`).join('; ')}`);
     return bundle;
   } finally { release(); }

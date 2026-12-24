@@ -52,6 +52,10 @@ enum Field {
     Time2Digit12Periods,
     Time2Digit23,
     Time2Digit23Periods,
+    WeekdaysShort,
+    WeekdaysNarrow,
+    Months,
+    MonthsShort,
 }
 
 struct Record<'a>(Vec<&'a str>);
@@ -153,7 +157,20 @@ pub(super) fn formatting(
             let style = style(2)?;
             let wall = super::date_wall(args.first()?, num(1)?);
             match (style, wall) {
-                (_, None) if matches!(style, "medium" | "month-year" | "month-day" | "iso") => {
+                (_, None)
+                    if matches!(
+                        style,
+                        "medium"
+                            | "month-year"
+                            | "month-day"
+                            | "weekday"
+                            | "weekday-short"
+                            | "weekday-narrow"
+                            | "month"
+                            | "month-short"
+                            | "iso"
+                    ) =>
+                {
                     String::new()
                 }
                 ("medium", Some(wall)) => date(&r, wall, Field::Medium, Field::MediumNames),
@@ -161,6 +178,11 @@ pub(super) fn formatting(
                     date(&r, wall, Field::MonthYear, Field::MonthYearNames)
                 }
                 ("month-day", Some(wall)) => date(&r, wall, Field::MonthDay, Field::MonthDayNames),
+                ("weekday", Some(wall)) => weekday(&r, wall, Field::Weekdays),
+                ("weekday-short", Some(wall)) => weekday(&r, wall, Field::WeekdaysShort),
+                ("weekday-narrow", Some(wall)) => weekday(&r, wall, Field::WeekdaysNarrow),
+                ("month", Some(wall)) => month(&r, wall, Field::Months),
+                ("month-short", Some(wall)) => month(&r, wall, Field::MonthsShort),
                 // `toISOString`'s, in every locale.
                 ("iso", Some(wall)) => super::date(wall, super::Style::Iso),
                 _ => return None,
@@ -175,10 +197,18 @@ pub(super) fn formatting(
         }
         Stdlib::FormatNumber => {
             let n = num(0)?;
-            match (style(1)?, args.get(2).and_then(Value::as_number)) {
-                ("compact", _) => compact(&r, n),
-                ("decimal", Some(d)) => styled_digits(&r, n, super::digits(d, 100)? as usize),
-                (other, _) => styled(&r, n, other, style(2).unwrap_or(""))?,
+            match style(1)? {
+                "compact" => compact(&r, n),
+                "decimal" => match num(2) {
+                    Some(d) => match super::digits(d, 100) {
+                        Some(d) => styled_digits(&r, n, d as usize),
+                        None => String::new(),
+                    },
+                    None => styled(&r, n, "decimal", "")?,
+                },
+                "percent" => styled(&r, n, "percent", "")?,
+                "currency" => styled(&r, n, "currency", style(2)?)?,
+                _ => return None,
             }
         }
         _ => return None,
@@ -221,7 +251,9 @@ fn styled(r: &Record<'_>, n: f64, style: &str, code: &str) -> Option<String> {
             (r.get(Field::Percent), "", 0, 0, 2)
         }
         "currency" => {
-            let i = CURRENCIES.iter().position(|c| c.0 == code)?;
+            let Some(i) = CURRENCIES.iter().position(|c| c.0 == code) else {
+                return Some(String::new());
+            };
             let digits = CURRENCIES[i].2 as usize;
             let mut item = r.item(Field::Currencies, i).split('\u{1d}');
             let (template, symbol) = (item.next()?, item.next()?);
@@ -283,16 +315,22 @@ fn compact(r: &Record<'_>, n: f64) -> String {
     let kept = &kept[..kept.iter().rposition(|&d| d != b'0').map_or(0, |i| i + 1)];
     let int: &[u8] = if int.is_empty() { b"0" } else { &int };
     let body = r.body(int, kept, 2);
-    let template = match shown {
+    let (template, own) = match shown {
         Some(_) => {
             let other = parts.next().unwrap_or("{#}");
+            let rest: Vec<&str> = parts.collect();
             let category = category(r, int, kept);
-            parts
-                .find_map(|p| p.strip_prefix(category))
-                .unwrap_or(other)
+            match rest.iter().find_map(|p| p.strip_prefix(category)) {
+                Some(form) => (form, None),
+                // `other`'s negative of its own (`sw`'s `elfu -{#}`), after `-`.
+                None => (other, rest.iter().find_map(|p| p.strip_prefix('-'))),
+            }
         }
-        None => "{#}",
+        None => ("{#}", None),
     };
+    if let Some(own) = own.filter(|_| n < 0.0) {
+        return own.replace("{#}", &body);
+    }
     let positive = template.replace("{#}", &body);
     if n < 0.0 {
         r.signed(r.get(Field::DecimalStyle), true)
@@ -389,6 +427,16 @@ fn fill(r: &Record<'_>, template: &str, wall: f64, names: &str, periods: &str) -
 
 fn date(r: &Record<'_>, wall: f64, template: Field, names: Field) -> String {
     fill(r, r.get(template), wall, r.get(names), "")
+}
+
+fn weekday(r: &Record<'_>, wall: f64, field: Field) -> String {
+    let days = (wall / 86_400_000.0).floor() as i64;
+    r.item(field, (days + 4).rem_euclid(7) as usize).to_owned()
+}
+
+fn month(r: &Record<'_>, wall: f64, field: Field) -> String {
+    let (_, month, _) = civil((wall / 86_400_000.0).floor() as i64);
+    r.item(field, month as usize - 1).to_owned()
 }
 
 /// The short time, or with `two_digit` the two-digit hour's, in the hour

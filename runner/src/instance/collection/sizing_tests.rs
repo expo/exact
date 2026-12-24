@@ -66,6 +66,30 @@ fn starts(r: &Runner<NoData>) -> Vec<(usize, f64, f64)> {
 }
 
 #[test]
+fn malformed_geometry_names_the_mounted_list_without_changing_it() {
+    let mut r = boot(STRIP);
+    let valid = report(&r, 0.0, None);
+    let view = valid.view;
+    let site = r.plan_site_of(view).unwrap();
+    let before = r.collections();
+    let bad = CollectionFeedback {
+        port_main: f64::NAN,
+        ..valid.clone()
+    };
+    let err = r.collection_feedback(bad).unwrap_err();
+    assert_eq!(
+        format!("{err:?}"),
+        format!(
+            "Instance(Collection(\"invalid collection feedback\")) in view {view} (site {})",
+            site.0
+        )
+    );
+    assert_eq!(r.collections(), before);
+    assert!(!r.is_poisoned());
+    r.collection_feedback(valid).unwrap();
+}
+
+#[test]
 fn a_row_lists_items_start_where_css_lays_them_with_its_gap() {
     let mut r = boot(STRIP);
     r.collection_feedback(report(&r, 0.0, None)).unwrap();
@@ -431,5 +455,442 @@ fn a_list_opens_at_its_end_only_on_a_port_with_a_size() {
     assert!(
         !r.collections()[0].pending,
         "opened once its port has a size and its rows are measured"
+    );
+}
+
+const EXTENT_OVERFLOW: &str = "collection height exceeds finite geometry";
+
+fn assert_collection_refusal(
+    error: crate::RunnerError,
+    reason: &str,
+    site: NodesId,
+    view: Option<ViewId>,
+) -> ViewId {
+    let crate::RunnerError::Instance(InstanceError::Collection {
+        message,
+        view: Some((actual_view, actual_site)),
+    }) = error
+    else {
+        panic!("expected a located collection refusal, got {error:?}");
+    };
+    assert_eq!(message, reason);
+    assert_eq!(actual_site, site);
+    if let Some(view) = view {
+        assert_eq!(actual_view, view);
+    }
+    actual_view
+}
+
+#[test]
+fn creation_refusals_name_the_list() {
+    let vertical = "estimated-item-height=estimate";
+    for (estimate, count, options, reason) in [
+        (
+            "0",
+            1,
+            vertical,
+            "estimated item height must be positive and finite",
+        ),
+        ("1e308", 3, vertical, EXTENT_OVERFLOW),
+        ("1e40", 100, vertical, EXTENT_OVERFLOW),
+        (
+            "1e308",
+            1,
+            "display=\"flex\" overflow-x=\"scroll\" overflow-y=\"hidden\" estimated-item-width=estimate gap=gapSize",
+            "row height must be finite and nonnegative",
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state estimate = {estimate}
+  state gapSize = 1e308
+  view
+    list virtualized=true initial-item-count=1 height=100 {options}
+      for x in range({count}) key=x
+        view width=40 height=40 flex-shrink=0
+"#,
+        ))
+        .unwrap();
+        let error = Runner::boot(
+            plan,
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .err()
+        .expect("list creation should fail");
+        assert_collection_refusal(error, reason, NodesId(0), Some(1));
+    }
+}
+
+#[test]
+fn update_refusals_name_the_list() {
+    // A new estimate can overflow an unmounted segment on resize. A data
+    // update can overflow the index before it gets to spacer generation.
+    for (estimate, rows, action) in [("40", "100", "resize"), ("1e308", "count", "grow")] {
+        let mut r = boot(&format!(
+            r#"component App
+  state estimate = {estimate}
+  state count = 1
+  action resize
+    estimate = 1e40
+  action grow
+    count = 3
+  view
+    list virtualized=true initial-item-count=1 estimated-item-height=estimate height=100
+      for x in range({rows}) key=x
+        text `${{x}}`
+"#,
+        ));
+        let view = r.collections()[0].view;
+        let error = r.act(action, vec![]).expect_err("list update should fail");
+        assert_collection_refusal(
+            error,
+            EXTENT_OVERFLOW,
+            r.plan_site_of(view).unwrap(),
+            Some(view),
+        );
+        assert!(matches!(
+            r.act(action, vec![]),
+            Err(crate::RunnerError::Poisoned)
+        ));
+    }
+}
+
+#[test]
+fn typography_invalidation_refusal_names_the_list() {
+    let mut r = boot(
+        r#"component App
+  state estimate = 40
+  state size = 16
+  action resize
+    estimate = 1e308
+  action retype
+    size = 20
+  view
+    list virtualized=true estimated-item-height=estimate height=200 font-size=size
+      for x in range(3) key=x
+        text `${x}`
+"#,
+    );
+    let view = r.collections()[0].view;
+    let site = r.plan_site_of(view).unwrap();
+    for _ in 0..2 {
+        let mut feedback = report(&r, 0.0, Some(0.0));
+        feedback.port_main = 200.0;
+        assert_eq!(feedback.measurements.len(), 3);
+        feedback.measurements[2].size = 40.0;
+        r.collection_feedback(feedback).unwrap();
+    }
+    r.act("resize", vec![]).unwrap();
+    let error = r
+        .act("retype", vec![])
+        .expect_err("invalidated heights overflow");
+    assert_collection_refusal(error, EXTENT_OVERFLOW, site, Some(view));
+}
+
+#[test]
+fn nested_restoration_refusal_names_the_inner_list() {
+    // A fully mounted bootstrap creates no spacer. Restoration checks the native extent.
+    let mut r = boot(
+        r#"component App
+  state estimate = 40
+  action blow
+    estimate = 2e37
+  view
+    list virtualized=true estimated-item-height=100 height=320
+      for outer in range(100) key=outer
+        column height=100
+          if outer == 0
+            list virtualized=true initial-item-count=32 estimated-item-height=estimate height=80
+              for x in range(32) key=x
+                text `${x}`
+"#,
+    );
+    let inner = r
+        .collections()
+        .into_iter()
+        .find(|c| c.parent.is_some())
+        .unwrap();
+    let inner_site = r.plan_site_of(inner.view).unwrap();
+    let mut feedback = report(&r, 160.0, None);
+    feedback.view = inner.view;
+    feedback.revision = inner.revision;
+    feedback.scroll_sequence = inner.scroll_sequence + 1;
+    feedback.port_main = 80.0;
+    r.collection_feedback(feedback).unwrap();
+    r.collection_feedback(report(&r, 3000.0, None)).unwrap();
+    assert!(r.collection(inner.view).is_none());
+    assert!(r.kept_positions_json().contains("\"key\":\"n:"));
+    r.act("blow", vec![]).unwrap();
+    let outer_view = r.collections()[0].view;
+    let err = r.collection_feedback(report(&r, 0.0, None)).err().unwrap();
+    let restored_view = assert_collection_refusal(err, EXTENT_OVERFLOW, inner_site, None);
+    assert_ne!(restored_view, outer_view);
+    assert_ne!(restored_view, inner.view);
+}
+
+#[test]
+fn traversal_refusals_name_the_collection_being_operated_on() {
+    use crate::instance::rare::ListState;
+
+    // Revision overflow exercises exits that otherwise need a failed index
+    // mutation. The document read has its own consistency checks.
+    for operation in [
+        "measure", "feedback", "wake", "reveal", "seek", "edit", "snap", "document",
+    ] {
+        let mut h = Harness::new(100, false, false);
+        let view = h.snapshot().view;
+        let Child::Node(node) = &mut h.tree.children[0] else {
+            panic!("expected the list at the root");
+        };
+        let site = node.node;
+        let collection = node.collection_mut().unwrap();
+        collection.revision = u64::MAX;
+        let mut u = Update::new(env_with(&h.plan, &h.slots, h.strings), &h.sites, &mut h.ids);
+        let mut reason = "collection generation exhausted";
+        let error = match operation {
+            "measure" => {
+                h.kernel
+                    .compute_layout(view, exact_kernel::Offer::definite(640.0, 320.0))
+                    .unwrap();
+                h.tree.measure_laid_out(&mut u, &h.kernel).unwrap_err()
+            }
+            "feedback" => {
+                let mut feedback = h.feedback(1600.0);
+                feedback.revision = u64::MAX;
+                h.try_send_filled(feedback, CollectionFill::default())
+                    .unwrap_err()
+            }
+            "wake" => h.tree.wake_collection_edge(view).unwrap_err(),
+            "reveal" => h
+                .tree
+                .reveal_collection_index(&mut u, view, 90)
+                .unwrap_err(),
+            "seek" => h
+                .tree
+                .scroll_into_view(
+                    &mut u,
+                    &IntoView {
+                        list: String::new(),
+                        view: Some(view),
+                        row: None,
+                        key: Value::Number(90.0),
+                        block: Align::Start,
+                        inline: Align::Nearest,
+                        smooth: false,
+                        offset: None,
+                    },
+                    &mut None,
+                )
+                .unwrap_err(),
+            "edit" => h
+                .tree
+                .edit_collection(view, &mut u, |c, _, _| c.bump_revision())
+                .unwrap_err(),
+            "document" => {
+                collection.children.push(0);
+                reason = "a list child is neither a spacer nor a row";
+                ListState::document_children(collection, &h.plan)
+                    .err()
+                    .unwrap()
+            }
+            "snap" => {
+                reason = "scroll geometry must be finite and nonnegative";
+                h.tree
+                    .collection_snap(&mut u, &h.kernel, view, [f64::NAN, 1.0, 0.0, 1.0, 1.0])
+                    .unwrap_err()
+            }
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            error,
+            InstanceError::Collection {
+                message: reason.into(),
+                view: Some((view, site))
+            },
+            "{operation}"
+        );
+    }
+}
+
+/// Before the kernel has a mounted row's box, a jump reads its margins from
+/// its bindings and the `@media` rows that matched: a logical pair where the
+/// row's own direction places it.
+#[test]
+fn a_jump_reads_a_logical_margin_where_the_rows_direction_places_it() {
+    let jump = |row: &str| {
+        let source = format!("component App\n  view\n    list virtualized=true display=\"flex\" width=320 height=100 estimated-item-width=150\n      for n in range(40) key=n\n        view width=130 height=100 {row}\n");
+        let mut h = Harness::from_parts(contract::compile(&source).unwrap(), vec![]);
+        h.send(h.feedback(0.0));
+        let view = h.snapshot().view;
+        let mut ids = Ids::default();
+        let mut u = Update::new(env_with(&h.plan, &h.slots, h.strings), &h.sites, &mut ids);
+        let request = IntoView {
+            list: String::new(),
+            view: Some(view),
+            row: None,
+            key: Value::Number(1.0),
+            block: Align::Start,
+            inline: Align::Start,
+            smooth: false,
+            offset: None,
+        };
+        h.tree
+            .scroll_into_view(&mut u, &request, &mut None)
+            .unwrap();
+        h.snapshot().correction.map(|c| c.offset)
+    };
+    let rtl = |margin: &str| jump(&format!("direction=\"rtl\" {margin}"));
+    assert_eq!(rtl("margin-inline-start=20"), Some(150.0));
+    assert_eq!(rtl("margin-right=20"), Some(150.0));
+    assert_eq!(rtl("margin-inline-end=20"), rtl("margin-left=20"));
+    let media = "\n          @media (max-width: 100000px)\n            direction=\"rtl\"";
+    assert_eq!(jump(&format!("margin-inline-start=20{media}")), Some(150.0));
+    assert_eq!(
+        jump(&format!("margin-inline-end=20{media}")),
+        rtl("margin-left=20")
+    );
+}
+
+#[test]
+fn detached_kernel_and_trailing_byte_feedback_refusals_keep_view_and_site() {
+    let plan = contract::compile(STRIP).unwrap();
+    let mut detached = Runner::boot(
+        plan.clone(),
+        NoData,
+        Kernel::detached(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let valid = report(&detached, 0.0, None);
+    let view = valid.view;
+    let site = detached.plan_site_of(view).unwrap();
+    let suffix = format!(" in view {view} (site {})", site.0);
+
+    let nan_err = detached
+        .collection_feedback(CollectionFeedback {
+            port_main: f64::NAN,
+            ..valid.clone()
+        })
+        .unwrap_err();
+    assert_eq!(
+        format!("{nan_err:?}"),
+        format!("Instance(Collection(\"invalid collection feedback\")){suffix}")
+    );
+
+    let mut trailing = valid.encode().unwrap();
+    trailing.push(0);
+    let trailing_err = detached.collection_feedback_bytes(&trailing).unwrap_err();
+    assert_eq!(
+        format!("{trailing_err:?}"),
+        format!("Instance(Collection(\"malformed collection feedback\")){suffix}")
+    );
+
+    let mut attached = boot(STRIP);
+    let attached_valid = report(&attached, 0.0, None);
+    let attached_view = attached_valid.view;
+    let attached_site = attached.plan_site_of(attached_view).unwrap();
+    let mut attached_trailing = attached_valid.encode().unwrap();
+    attached_trailing.push(0);
+    let err = attached
+        .collection_feedback_bytes(&attached_trailing)
+        .unwrap_err();
+    assert_eq!(
+        format!("{err:?}"),
+        format!(
+            "Instance(Collection(\"malformed collection feedback\")) in view {attached_view} (site {})",
+            attached_site.0
+        )
+    );
+}
+
+#[test]
+fn in_collection_row_reads_virtualized_value_not_presence() {
+    let rows_for = |outer_virt: bool| {
+        let outer_est = if outer_virt {
+            " estimated-item-height=250"
+        } else {
+            ""
+        };
+        let source = format!(
+            "component App\n  state items = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]\n  view\n    list virtualized={outer_virt} height=600{outer_est}\n      for row in [1] key=row\n        list virtualized=true height=200 estimated-item-height=50\n          for item in items key=item\n            text \"${{item}}\"\n"
+        );
+        let r = boot(&source);
+        let inner = r.collections().into_iter().last().unwrap();
+        inner.rows.len()
+    };
+    // Inside a virtualized outer list, bootstrap rows cap to ceil(200/50) + 1 = 5.
+    assert_eq!(rows_for(true), 5);
+    // Inside a `virtualized=false` outer list, the default bootstrap extent applies
+    // (ceil(512/50) = 11) rather than the nested collection-row cap.
+    assert_eq!(rows_for(false), 11);
+}
+
+#[test]
+fn scroll_restoration_evaluates_in_plan_binding_order_with_other_options() {
+    let make_trapping = |source: &str, targets: &[(exact_plan::BindingKind, u16)]| {
+        let mut plan = contract::compile(source).unwrap();
+        let trap = plan
+            .bindings
+            .iter()
+            .find(|b| {
+                b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_kernel::StyleId::Opacity as u16
+            })
+            .expect("opacity binding holding trap expression")
+            .expr;
+        for b in plan.bindings.to_mut().iter_mut() {
+            if targets.contains(&(b.kind, b.id)) {
+                b.expr = trap;
+            }
+        }
+        plan
+    };
+
+    let plan = make_trapping(
+        "component App\n  state bad = -1\n  view\n    list virtualized=true height=200 scroll-restoration=\"manual\" estimated-item-height=40 opacity=(range(bad).length)\n      for x in [1, 2] key=x\n        text `${x}`\n",
+        &[
+            (exact_plan::BindingKind::Prop, exact_kernel::PropId::ScrollRestoration as u16),
+            (exact_plan::BindingKind::Prop, exact_kernel::PropId::EstimatedItemHeight as u16),
+        ],
+    );
+    let err = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .err()
+    .expect("expected boot error");
+    let text = format!("{err:?}");
+    assert!(
+        text.contains("list option scrollRestoration"),
+        "scroll-restoration before estimated-item-height must trap first: {text}"
+    );
+
+    let swapped = make_trapping(
+        "component App\n  state bad = -1\n  view\n    list virtualized=true height=200 scroll-behavior=\"smooth\" scroll-restoration=\"manual\" opacity=(range(bad).length)\n      for x in [1, 2] key=x\n        text `${x}`\n",
+        &[
+            (exact_plan::BindingKind::Style, exact_kernel::StyleId::ScrollBehavior as u16),
+            (exact_plan::BindingKind::Prop, exact_kernel::PropId::ScrollRestoration as u16),
+        ],
+    );
+    let err = Runner::boot(
+        swapped,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .err()
+    .expect("expected boot error");
+    let text = format!("{err:?}");
+    assert!(
+        text.contains("list option scroll-behavior"),
+        "scroll-behavior before scroll-restoration must trap first: {text}"
     );
 }

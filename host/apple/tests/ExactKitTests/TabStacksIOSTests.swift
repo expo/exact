@@ -64,11 +64,11 @@ final class TabStacksIOSTests: XCTestCase {
         let style = list.style
         p.apply(wireBatch([["op": "style", "id": Int(list.id), "style": ["appearance": "none", "written": ["appearance"]]]]))
         XCTAssertFalse(tabs.tabBar.accessibilityElementsHidden, "suppression leaves the app's bar setting alone")
-        XCTAssertTrue(sequence(first: tabs.tabBar as UIView, next: \.superview)
-            .dropFirst().prefix(while: { $0 !== tabs.view }).contains { $0.accessibilityElementsHidden })
+        let unread = { sequence(first: tabs.tabBar as UIView, next: \.superview).prefix(while: { $0 !== tabs.view }).filter(\.accessibilityElementsHidden) }
+        XCTAssertFalse(unread().isEmpty)
         list.applyStyle(style)
         p.navigationHost.sync(wireBatch([]))
-        XCTAssertFalse(tabs.tabBar.accessibilityElementsHidden, "the native tabs are reachable when shown again")
+        XCTAssertTrue(unread().isEmpty, "the native tabs are reachable when shown again: \(unread())")
     }
 
     func testTabBarSuppressionPreservesAppAccessibilitySettings() throws {
@@ -109,6 +109,29 @@ final class TabStacksIOSTests: XCTestCase {
             tabs.view.layoutIfNeeded()
             XCTAssertEqual(bar.accessibilityElementsHidden, appHidden, "showing preserves an app write made while hidden")
         }
+    }
+
+    /// Under a vertical bar (the iPhone Duo) UIKit sets a pushed route's Back beside the tabs, in a view that one of
+    /// the tab bar's wrappers holds too.
+    func testBackInAVerticalBarStaysReadWhileItsRouteHidesTheTabBar() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("isTabBarHidden requires iOS 18") }
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit sets a vertical bar as in an app only in a scene's window") }
+        let session = try fixture("vertical-bar-back", plan: "EXACT_FIXTURE_PLAN"), navigation = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(navigation.tabController)
+        guard tabs.tabBar.traitCollection.placesVerticalBar else { throw XCTSkip("this phone has no vertical bar") }
+        // Chat hides the tablist over Detail, which shows it
+        for (button, route) in [("detail", "route-detail"), ("detail-chat", "route-chat")] {
+            try press(session, button)
+            waitFor("\(route) is pushed") { navigation.activeRoute?.node.props["testId"] == route && !navigation.inTransition }
+        }
+        waitFor("Chat hides the tab bar") { tabs.isTabBarHidden }
+        tabs.view.setNeedsLayout()
+        tabs.view.layoutIfNeeded()
+        let bar = try XCTUnwrap(navigation.primaryNavigation).navigationBar
+        let back = try XCTUnwrap(bar.drawnBackControl(), "the route shows UIKit's Back")
+        XCTAssertFalse(back.isDescendant(of: bar), "Back is in the vertical bar")
+        let unread = sequence(first: back as UIView, next: \.superview).filter(\.accessibilityElementsHidden)
+        XCTAssertTrue(unread.isEmpty, "VoiceOver still reaches Back while the tab bar is hidden: \(unread)")
     }
 
     func testAClippedProjectedPanelKeepsContentBesideItsContainer() throws {
@@ -205,6 +228,50 @@ final class TabStacksIOSTests: XCTestCase {
         waitFor("popped to the root") { nav.viewControllers.count == 1 && nav.transitionCoordinator == nil && !navigation.changing }
         XCTAssertTrue(nav.isNavigationBarHidden)
         XCTAssertEqual(root.view.convert(root.view.bounds, to: nil), frame, "the root is where it was")
+    }
+
+    /// The app's Back to a root whose tablist is hidden, from a route that hides it too, leaves the tab bar hidden for the
+    /// whole pop, and the navigation bar leaves sideways with its route. As UIKit starts the pop it
+    /// holds the popped route in `viewControllers`, before the root (iOS 27.2).
+    func testAnAppsPopToARootWhoseTablistIsHiddenKeepsTheTabBarHidden() throws {
+        try popToHiddenTablistRoot(by: "back-detail", removed: true)
+    }
+
+    /// The same pop made by naming the root while Detail stays declared: no route is removed.
+    func testAnAppsPopToARootWhoseTablistIsHiddenKeepsTheTabBarHiddenWhenTheRouteStays() throws {
+        try popToHiddenTablistRoot(by: "root-detail", removed: false)
+    }
+
+    private func popToHiddenTablistRoot(by testId: String, removed: Bool) throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("isTabBarHidden requires iOS 18") }
+        let session = try fixture("hidden-tablist", plan: "EXACT_HIDDEN_TABLIST_PLAN")
+        let navigation = session.presenter.navigationHost
+        let (tabs, nav, _) = try barless(session)
+        let settled = { nav.transitionCoordinator == nil && !navigation.changing }
+        UIView.setAnimationsEnabled(true)
+        defer { UIView.setAnimationsEnabled(false) }
+        waitFor("the hidden tablist hides the tab bar") { tabs.isTabBarHidden && settled() }
+        try press(session, "open")
+        waitFor("Detail is pushed") { nav.viewControllers.count == 2 && settled() }
+        XCTAssertFalse(nav.isNavigationBarHidden, "Detail shows UIKit's bar")
+        let bar = nav.navigationBar, width = bar.bounds.width
+        var shown = false, lowest = bar.frame.minY, sideways: CGFloat = 0
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in
+            shown = shown || !tabs.isTabBarHidden
+            let frame = (bar.layer.presentation() ?? bar.layer).frame
+            (lowest, sideways) = (min(lowest, frame.minY), max(sideways, frame.minX))
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        defer { timer.invalidate() }
+        try press(session, testId)
+        XCTAssertNotNil(nav.transitionCoordinator, "the pop animates")
+        waitFor("popped to the root") { nav.viewControllers.count == 1 && settled() }
+        XCTAssertEqual(session.presenter.views.values.contains { $0.props["testId"] == "route-detail" }, !removed, "Detail stays declared only when the pop keeps it")
+        XCTAssertFalse(shown, "the tab bar stayed hidden")
+        XCTAssertTrue(tabs.isTabBarHidden)
+        // On the Duo the bar can reach the top edge as it leaves sideways with its route
+        XCTAssertGreaterThanOrEqual(lowest, -0.5, "the navigation bar stayed below the top edge")
+        XCTAssertGreaterThan(sideways, width / 2, "the navigation bar left with its route")
     }
 
     /// A refused write to an inactive tab keeps the agent waiting and is

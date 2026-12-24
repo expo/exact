@@ -46,7 +46,7 @@ final class MetalCanvasView: UIView {
         let resized = metalLayer.frame.size != .zero && metalLayer.frame.size != bounds.size
         metalLayer.frame = bounds
         // A canvas at rest draws again at its new size; after a layout nothing else asks for a frame.
-        if resized { (superview as? NodeView)?.canvases?.session?.frames.requestCanvas() }
+        if resized { canvasMetalOwner?.canvases?.session?.frames.requestCanvas() }
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -54,7 +54,7 @@ final class MetalCanvasView: UIView {
         guard metalLayer.contentsScale != scale else { return }
         metalLayer.contentsScale = scale
         // A resting canvas draws again at its new scale.
-        (superview as? NodeView)?.canvases?.session?.frames.requestCanvas()
+        canvasMetalOwner?.canvases?.session?.frames.requestCanvas()
     }
     /// The canvas's first frame is with the compositor: the layer shows it.
     func reveal() {
@@ -160,6 +160,7 @@ final class CanvasesHost {
         var id: UInt32 = 0
         var presentable = true
         var wants = false
+        var blurring = false
         /// The box (points and scale) its last render drew at.
         var drawnBox: SIMD3<Float>?
         var offscreenBox: SIMD3<Float>?
@@ -380,7 +381,7 @@ final class CanvasesHost {
         let h = UInt32(max(1, (Float(metal.bounds.height) * scale).rounded()))
         let ptr = Unmanaged.passUnretained(layer).toOpaque()
         let bytes = Array(e.name.utf8)
-        AudioSession.prepareForSurface()
+        AudioSession.prepareForOutput()
         e.id = bytes.withUnsafeBufferPointer { m.create($0.baseAddress, bytes.count, ptr, w, h) }
         e.presentable = e.id != 0
         if e.id == 0 { FileHandle.standardError.write(Data("exact gpu: \(m.error())\n".utf8)); return }
@@ -435,15 +436,25 @@ final class CanvasesHost {
     /// disappeared or reordered.
     nonisolated(unsafe) static var postLayoutChanged: () -> Void = { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
 
+    private var placementScratch = [Float](repeating: 0, count: 10)
+
     /// After a frame, where the surface put each child (LLP 1014 D5): the
     /// homography on the child, `nil` for the kernel's frame.
     private func readPlacements(_ m: GpuModule, _ e: Entry) {
         guard e.each, let overlay = e.view.overlay else { return }
-        var h = [Float](repeating: 0, count: 10)
-        let children = overlay.subviews.compactMap { $0 as? NodeView }
+        let views = overlay.subviews
+        guard !views.isEmpty || !(overlay.accessibilityElements?.isEmpty ?? true) else { return }
+        let children = views.compactMap { $0 as? NodeView }
         for (i, child) in children.enumerated() {
-            let outcome = h.withUnsafeMutableBufferPointer { m.placement(e.id, UInt32(i), $0.baseAddress, $0.count) }
-            child.placement = outcome == 1 ? h.map { Double($0) } : nil
+            let outcome = placementScratch.withUnsafeMutableBufferPointer { m.placement(e.id, UInt32(i), $0.baseAddress, $0.count) }
+            if outcome == 1 {
+                var vals = [Double]()
+                vals.reserveCapacity(10)
+                for f in placementScratch { vals.append(Double(f)) }
+                child.placement = vals
+            } else {
+                child.placement = nil
+            }
             child.placementHidden = outcome == 2
             child.followPlacement()
         }
@@ -612,12 +623,15 @@ final class CanvasesHost {
     /// what a canvas nested under a canvas painted through its surface paints
     /// into its ancestor's capture, since its Metal layer is not seen there.
     func readback(view: NodeView) -> UIImage? {
-        guard let e = live(view.id), let m = e.module, e.presentable, e.view === view, let metal = view.canvasMetal else { return nil }
-        let scale = CGFloat(metal.metalLayer.contentsScale)
-        let w = Int((metal.bounds.width * scale).rounded()), h = Int((metal.bounds.height * scale).rounded())
+        guard let e = live(view.id), let m = e.module, e.presentable, e.view === view, let metal = view.canvasMetal,
+              metal.bounds.width > 0, metal.bounds.height > 0 else { return nil }
+        let scale = Float(metal.metalLayer.contentsScale)
+        let drawScale = scale * m.effectiveRenderScale(e.id)
+        let w = max(1, Int((Float(metal.bounds.width) * drawScale).rounded()))
+        let h = max(1, Int((Float(metal.bounds.height) * drawScale).rounded()))
         guard let bitmap = Bitmap.blank(width: w, height: h), let data = bitmap.bytes else { return nil }
         let at = frameNow ?? session?.now() ?? 0
-        let r = m.readback(e.id, Float(metal.bounds.width), Float(metal.bounds.height), Float(scale), at, data.assumingMemoryBound(to: UInt8.self), w * h * 4)
+        let r = m.readback(e.id, Float(metal.bounds.width), Float(metal.bounds.height), scale, at, data.assumingMemoryBound(to: UInt8.self), w * h * 4)
         defer { messages(e) }
         e.readAt = at
         if r == 3 { rendered(e, 3); return nil }

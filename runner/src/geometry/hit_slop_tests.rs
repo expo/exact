@@ -2,23 +2,16 @@
 //! point past its edge without moving, the front box still wins where boxes
 //! overlap, and a clip above it or on it cuts the slop.
 use super::*;
-use crate::{DataError, DataSource, Runner};
+use crate::Runner;
 use exact_kernel::Offer;
 
-struct NoData;
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
-
-fn boot(body: &str) -> Runner<NoData> {
+fn boot(body: &str) -> Runner<()> {
     let source = format!(
         "component App\n  view\n    column id=\"page\" position=\"relative\" width=200 height=200\n{body}"
     );
     let mut r = Runner::boot(
         contract::compile(&source).unwrap(),
-        NoData,
+        (),
         Kernel::with_monospace(),
         Default::default(),
         "/",
@@ -31,7 +24,7 @@ fn boot(body: &str) -> Runner<NoData> {
     r
 }
 
-fn hit(r: &Runner<NoData>, x: f64, y: f64) -> Value {
+fn hit(r: &Runner<()>, x: f64, y: f64) -> Value {
     let scrolled = Scrolled::default();
     GeometryEnv::new(r.kernel(), &scrolled, &KERNEL, &[])
         .read(
@@ -55,7 +48,7 @@ fn a_slop_takes_points_past_the_box_and_moves_nothing() {
     };
     let plain = boot(&body(""));
     let r = boot(&body(" -exact-hit-slop=\"10px 4px 0 6px\""));
-    let frame = |r: &Runner<NoData>| {
+    let frame = |r: &Runner<()>| {
         let view = view_of(r.kernel(), "small").unwrap();
         kernel_frame(r.kernel(), &Scrolled::default(), view)
     };
@@ -136,15 +129,20 @@ fn a_negative_or_percentage_slop_is_refused() {
 }
 
 /// LLP 1123 D9: a slop that reads the safe area where the box is reaches as
-/// far as its owner's inset, not the document's 0.
+/// far as its own safe-area observation, not the document's 0.
 #[test]
 fn a_slop_reads_the_boxes_own_inset() {
     let mut r = boot(
         "      box id=\"small\" position=\"absolute\" left=40 top=40 width=20 height=20 -exact-hit-slop-top=\"var(--exact-safe-area-inset-top)\"\n",
     );
     let page = r.roots()[0];
-    let local = Some([12.0, 0.0, 0.0, 0.0]);
-    r.kernel_mut().set_local_insets(page, local).unwrap();
+    // `page` sits at y=0..200 and `small` at y=40..60; a 52px session top band leaves 12px on `small`.
+    r.kernel_mut()
+        .set_session_band([52.0, 0.0, 0.0, 0.0])
+        .unwrap();
+    r.kernel_mut()
+        .compute_layout(page, Offer::definite(200., 200.))
+        .unwrap();
     assert_eq!(hit(&r, 50.0, 30.0), at("small"), "12 above it");
     assert_eq!(hit(&r, 50.0, 27.0), at("page"), "and no further");
 }

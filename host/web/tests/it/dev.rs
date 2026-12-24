@@ -579,6 +579,222 @@ fn output_facts_hold_across_boot_and_resize() {
     }
 }
 
+/// LLP 1069.000 D1: `anyPointer` and `anyHover` ride `exact_set_any_input` beside the full
+/// preferences word; an identical desktop resize after boot commits nothing, and mixed
+/// answers hold across boot and resize.
+#[test]
+fn output_facts_any_input_holds_across_boot_and_resize() {
+    let source = "shape Viewport\n  pointer: string\n  hover: string\n  anyPointer: string[]\n  anyHover: string\ncomponent App\n  resource viewport = exactViewport() as shape Viewport\n  view\n    text viewport.anyHover\n";
+    let plan = contract::bake(contract::compile(source).unwrap(), NoData)
+        .unwrap()
+        .encode();
+    let facts = |bridge: &mut exact_web::abi::Bridge<NoData>| {
+        let n = bridge.input_write(br#"{"op":"state"}"#);
+        let len = bridge.agent(n);
+        let state: serde_json::Value =
+            serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
+        state["resources"]["viewport"].clone()
+    };
+    let commits = |bridge: &mut exact_web::abi::Bridge<NoData>| {
+        let n = bridge.input_write(br#"{"op":"perf"}"#);
+        let len = bridge.agent(n);
+        let perf: serde_json::Value =
+            serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
+        perf["seq"].as_u64().unwrap()
+    };
+
+    // Desktop boot: word 0 with mouse queries (no coarse, fine, hover -> 6).
+    let mut desktop = exact_web::abi::Bridge::new();
+    desktop.set_links(exact_web::HostLinks::ALL);
+    desktop.set_any_input(6);
+    desktop.set_preferences(0);
+    desktop.boot(&plan, NoData, 600.0, 400.0, "/");
+    assert_eq!(facts(&mut desktop)["pointer"], "fine");
+    assert_eq!(facts(&mut desktop)["hover"], "hover");
+    assert_eq!(
+        facts(&mut desktop)["anyPointer"],
+        serde_json::json!(["fine"])
+    );
+    assert_eq!(facts(&mut desktop)["anyHover"], "hover");
+    let after_boot = commits(&mut desktop);
+    desktop.set_any_input(6);
+    desktop.resize(600.0, 400.0, 0, 0.0);
+    assert_eq!(
+        commits(&mut desktop),
+        after_boot,
+        "unchanged desktop resize after boot must not recommit"
+    );
+    desktop.set_any_input(0);
+    desktop.resize(600.0, 400.0, 0, 0.0);
+    assert_eq!(
+        commits(&mut desktop),
+        after_boot,
+        "equivalent desktop reading must not recommit"
+    );
+
+    // Mixed answers across boot and resize.
+    let mut bridge = exact_web::abi::Bridge::new();
+    bridge.set_links(exact_web::HostLinks::ALL);
+    bridge.set_any_input(1); // coarse present beside primary none (0xff has bits 5,6,7 set)
+    bridge.set_preferences(0xff);
+    bridge.boot(&plan, NoData, 600.0, 400.0, "/");
+    assert_eq!(facts(&mut bridge)["pointer"], "none");
+    assert_eq!(
+        facts(&mut bridge)["anyPointer"],
+        serde_json::json!(["coarse"])
+    );
+    assert_eq!(facts(&mut bridge)["anyHover"], "none");
+
+    // Primary fine + hover (0) keeping any_input = 1 (coarse): mixed ["coarse", "fine"] and "hover".
+    bridge.resize(600.0, 400.0, 0, 0.0);
+    assert_eq!(facts(&mut bridge)["pointer"], "fine");
+    assert_eq!(
+        facts(&mut bridge)["anyPointer"],
+        serde_json::json!(["coarse", "fine"])
+    );
+    assert_eq!(facts(&mut bridge)["anyHover"], "hover");
+
+    // Primary coarse + no hover (32|128) with fine + hover (6): mixed ["coarse", "fine"] and "hover".
+    bridge.set_any_input(6);
+    bridge.resize(600.0, 400.0, 32 | 128, 0.0);
+    assert_eq!(facts(&mut bridge)["pointer"], "coarse");
+    assert_eq!(
+        facts(&mut bridge)["anyPointer"],
+        serde_json::json!(["coarse", "fine"])
+    );
+    assert_eq!(facts(&mut bridge)["anyHover"], "hover");
+
+    // Primary coarse + no hover (32|128) with hover only (4): ["coarse"] and "hover".
+    bridge.set_any_input(4);
+    bridge.resize(600.0, 400.0, 32 | 128, 0.0);
+    assert_eq!(
+        facts(&mut bridge)["anyPointer"],
+        serde_json::json!(["coarse"])
+    );
+    assert_eq!(facts(&mut bridge)["anyHover"], "hover");
+
+    // A plan whose viewport resource declares neither `anyPointer` nor `anyHover`
+    // (as Interaction Gallery's `media`) skips commits on secondary-only input changes
+    // while keeping the current device reading.
+    let interaction_like = concat!(
+        "shape Media\n  prefersReducedMotion: bool\n  pointer: string\n",
+        "component App\n  resource media = exactViewport() as shape Media\n  view\n",
+        "    text media.pointer\n",
+    );
+    let interaction_plan = contract::bake(contract::compile(interaction_like).unwrap(), NoData)
+        .unwrap()
+        .encode();
+    let mut gallery = exact_web::abi::Bridge::new();
+    gallery.set_links(exact_web::HostLinks::ALL);
+    gallery.set_any_input(6);
+    gallery.set_preferences(0);
+    gallery.boot(&interaction_plan, NoData, 600.0, 400.0, "/");
+    let media = |bridge: &mut exact_web::abi::Bridge<NoData>| {
+        let n = bridge.input_write(br#"{"op":"state"}"#);
+        let len = bridge.agent(n);
+        let state: serde_json::Value =
+            serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
+        state["resources"]["media"].clone()
+    };
+    assert_eq!(
+        media(&mut gallery),
+        serde_json::json!({"prefersReducedMotion": false, "pointer": "fine"})
+    );
+    let gallery_seq = commits(&mut gallery);
+    gallery.set_any_input(7);
+    gallery.resize(600.0, 400.0, 0, 0.0);
+    assert_eq!(
+        commits(&mut gallery),
+        gallery_seq,
+        "secondary input change must not commit a plan declaring neither anyPointer nor anyHover"
+    );
+    assert_eq!(
+        media(&mut gallery),
+        serde_json::json!({"prefersReducedMotion": false, "pointer": "fine"})
+    );
+    // Primary pointer change still commits once.
+    gallery.set_any_input(1);
+    gallery.resize(600.0, 400.0, 32 | 128, 0.0);
+    assert_eq!(commits(&mut gallery), gallery_seq + 1);
+    assert_eq!(media(&mut gallery)["pointer"], "coarse");
+
+    // An arm-owned child that declares `anyPointer` (gated so it is not hoisted to root)
+    // proves the skipped secondary change kept the device reading, commits once while
+    // mounted, and stops committing again once unmounted.
+    let primary_only_source = concat!(
+        "shape Media\n  prefersReducedMotion: bool\n  pointer: string\n",
+        "shape Any\n  anyPointer: string[]\n",
+        "component App\n  resource media = exactViewport() as shape Media\n  state show = false\n",
+        "  action toggle\n    show = !show\n  view\n    column\n      button press=toggle testId=\"toggle\"\n        text media.pointer\n",
+        "      if show\n        Child(active=show)\n",
+        "component Child\n  props\n    active: bool\n  resource vp = exactViewport() when active as shape Any\n  view\n",
+        "    text `${vp.anyPointer.includes(\"coarse\")}` testId=\"child-coarse\"\n",
+    );
+    let primary_plan = contract::bake(contract::compile(primary_only_source).unwrap(), NoData)
+        .unwrap()
+        .encode();
+    let mut primary = exact_web::abi::Bridge::new();
+    primary.set_links(exact_web::HostLinks::ALL);
+    primary.set_any_input(6);
+    primary.set_preferences(0);
+    primary.boot(&primary_plan, NoData, 600.0, 400.0, "/");
+    let find_node = |bridge: &mut exact_web::abi::Bridge<NoData>, test_id: &str| {
+        let n = bridge.input_write(br#"{"op":"tree"}"#);
+        let len = bridge.agent(n);
+        let tree: serde_json::Value =
+            serde_json::from_slice(bridge.output_bytes(len as usize)).unwrap();
+        tree["nodes"]
+            .as_array()
+            .and_then(|nodes| {
+                nodes
+                    .iter()
+                    .find(|node| node["props"]["testId"].as_str() == Some(test_id))
+            })
+            .cloned()
+    };
+    assert_eq!(
+        media(&mut primary),
+        serde_json::json!({"prefersReducedMotion": false, "pointer": "fine"})
+    );
+    let seq = commits(&mut primary);
+    // Attaching a secondary touchscreen while the mouse stays primary commits nothing.
+    primary.set_any_input(7);
+    primary.resize(600.0, 400.0, 0, 0.0);
+    assert_eq!(
+        commits(&mut primary),
+        seq,
+        "secondary input change must not commit without a live anyPointer/anyHover reader"
+    );
+    assert_eq!(
+        media(&mut primary),
+        serde_json::json!({"prefersReducedMotion": false, "pointer": "fine"})
+    );
+    // Mounting the child sees the kept secondary touchscreen reading immediately.
+    let toggle = find_node(&mut primary, "toggle").unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    primary.dispatch(toggle, 0, 0, 0.0);
+    assert_eq!(
+        find_node(&mut primary, "child-coarse").unwrap()["props"]["text"].as_str(),
+        Some("true")
+    );
+    let after_mount = commits(&mut primary);
+    // Detaching the secondary touchscreen while the child is live commits once.
+    primary.set_any_input(6);
+    primary.resize(600.0, 400.0, 0, 0.0);
+    assert_eq!(commits(&mut primary), after_mount + 1);
+    assert_eq!(
+        find_node(&mut primary, "child-coarse").unwrap()["props"]["text"].as_str(),
+        Some("false")
+    );
+    // Unmounting the child stops secondary-only commits again.
+    primary.dispatch(toggle, 0, 0, 0.0);
+    let after_unmount = commits(&mut primary);
+    primary.set_any_input(7);
+    primary.resize(600.0, 400.0, 0, 0.0);
+    assert_eq!(commits(&mut primary), after_unmount);
+}
+
 /// LLP 1039 D9: a rotation's size and the page's geometry reach the runner
 /// in one `exact_resize` and one commit, so a branch both decide, which
 /// holds before and after, is never torn down between them; the geometry
@@ -1134,3 +1350,142 @@ fn an_event_beside_another_session_crosses_under_its_own_roles() {
     assert!(out.contains("\"1\""), "{out}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[cfg(unix)]
+#[path = "../../../../contract/cli/tests/it/nonblocking_output.rs"]
+mod nonblocking_output;
+
+#[cfg(unix)]
+#[test]
+fn exact_dev_delivers_all_refusals_on_a_nonblocking_stderr_pipe() {
+    let dir = super::TestDir::new("exact-dev-nonblocking-stderr");
+    let src = dir.join("app.contract");
+    let out = dir.join("app.plan");
+    std::fs::write(&src, nonblocking_output::many_contract_errors()).unwrap();
+
+    nonblocking_output::assert_nonblocking_matches_blocking(
+        || {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_exact-dev"));
+            cmd.arg(&src).arg(&out).arg("--once");
+            cmd
+        },
+        nonblocking_output::Stream::Stderr,
+    );
+}
+
+#[test]
+fn resident_wasm_compiler_refuses_listed_input_and_keeps_previous_plan() {
+    let dir = super::TestDir::new("exact-dev-listed-refusal");
+    let pkg = dir.join("node_modules/@scratch/listed");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"@scratch/listed","version":"1.0.0","exports":{".":"./exact.json"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"com.example.devlisted","name":"DevListed"}}"#,
+    )
+    .unwrap();
+    let src = dir.join("app.contract");
+    let out = dir.join("app.plan");
+    let receipt = dir.join("bake.json");
+    std::fs::write(
+        &src,
+        "use peek from \"@scratch/listed\"\ncomponent App\n  resource r = peek() as shape string\n  view\n    text r\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &receipt,
+        r#"{"trust":"development","compat":{"inputs":{"app":"com.example.devlisted","platform":"web"}},"graph":{"artifacts":[{"name":"app.plan","requires":{}}]}}"#,
+    )
+    .unwrap();
+
+    // 1. Scalar `"origin": "input"` builds cleanly and writes app.plan + bake.json.
+    std::fs::write(
+        pkg.join("exact.json"),
+        r#"{"kind":"interface","name":"@scratch/listed","names":[{"source":"peek","answers":"string","origin":"input"}]}"#,
+    )
+    .unwrap();
+    let first = std::process::Command::new(env!("CARGO_BIN_EXE_exact-dev"))
+        .args([src.to_str().unwrap(), out.to_str().unwrap(), "--once"])
+        .env("EXACT_DEV_BAKE", &receipt)
+        .env_remove("EXACT_BAKE_SNAPSHOT")
+        .output()
+        .unwrap();
+    assert!(
+        first.status.success(),
+        "scalar origin should build:\n{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let prev_plan = std::fs::read(&out).unwrap();
+    let prev_receipt = std::fs::read_to_string(&receipt).unwrap();
+
+    // 2. Editing to listed `"origin": {"input": ["window"]}` is refused with web-listed-input,
+    //    leaving app.plan and bake.json unchanged so the previous plan stays active.
+    std::fs::write(
+        pkg.join("exact.json"),
+        r#"{"kind":"interface","name":"@scratch/listed","names":[{"source":"peek","answers":"string","origin":{"input":["window"]}}]}"#,
+    )
+    .unwrap();
+    let refused = std::process::Command::new(env!("CARGO_BIN_EXE_exact-dev"))
+        .args([src.to_str().unwrap(), out.to_str().unwrap(), "--once"])
+        .env("EXACT_DEV_BAKE", &receipt)
+        .env_remove("EXACT_BAKE_SNAPSHOT")
+        .output()
+        .unwrap();
+    assert!(
+        !refused.status.success(),
+        "resident wasm compiler must refuse listed input"
+    );
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("web-listed-input") && stderr.contains("@scratch/listed.peek"),
+        "expected web-listed-input on stderr:\n{stderr}"
+    );
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        prev_plan,
+        "previous app.plan must stay active"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&receipt).unwrap(),
+        prev_receipt,
+        "bake.json must not record requires.listedInput after refusal"
+    );
+
+    // 3. Standalone exact-dev without EXACT_DEV_BAKE still refuses listed input unless
+    //    EXACT_BAKE_SNAPSHOT=1 is set.
+    let standalone = std::process::Command::new(env!("CARGO_BIN_EXE_exact-dev"))
+        .args([src.to_str().unwrap(), out.to_str().unwrap(), "--once"])
+        .env_remove("EXACT_DEV_BAKE")
+        .env_remove("EXACT_BAKE_SNAPSHOT")
+        .output()
+        .unwrap();
+    assert!(
+        !standalone.status.success(),
+        "standalone exact-dev without EXACT_DEV_BAKE must refuse listed input"
+    );
+    let standalone_err = String::from_utf8_lossy(&standalone.stderr);
+    assert!(
+        standalone_err.contains("web-listed-input")
+            && standalone_err.contains("@scratch/listed.peek"),
+        "expected web-listed-input on stderr:\n{standalone_err}"
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), prev_plan);
+
+    let snapshot = std::process::Command::new(env!("CARGO_BIN_EXE_exact-dev"))
+        .args([src.to_str().unwrap(), out.to_str().unwrap(), "--once"])
+        .env_remove("EXACT_DEV_BAKE")
+        .env("EXACT_BAKE_SNAPSHOT", "1")
+        .output()
+        .unwrap();
+    assert!(
+        snapshot.status.success(),
+        "snapshot exact-dev must admit listed input:\n{}",
+        String::from_utf8_lossy(&snapshot.stderr)
+    );
+}
+
+mod inputs;

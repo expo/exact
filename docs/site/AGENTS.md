@@ -13,6 +13,10 @@ section. Run `bun exact.mjs verify` when the features work, and `verify ios|andr
 phone app. When an iPhone app is ready to try, run `bun exact.mjs share` and send its link;
 repeat for each change the person should see. `bun exact.mjs help` lists the verbs, including
 app.json's `"commands"`.
+To look at your changes in the native app, keep `bun exact.mjs dev --ios` (or `--android`, `--mac`)
+running: a saved Contract or TypeScript change reloads the running app in place, in seconds, keeping
+its state where it can. Its first run takes a few minutes. Rebuild with that platform's `--run` only
+when native code changed.
 `bun exact.mjs update` refreshes files. Native verbs (`ios`, `mac`, `linux`, `android`, `windows`)
 name their platform in app.json on first use and build in a generated workspace;
 `update --without <platform>` stops shipping it.
@@ -38,14 +42,15 @@ between the edit and the full build removes the generated Markdown and indexes.
 
 ## Publishing
 
-`.github/workflows/docs.yml` builds the site after a push to `main` that changes `docs/` and
-publishes that build to the Cloudflare Pages project `exact-docs`. For a pull request with the
-`docs-preview` label it only builds, and `docs-preview-publish.yml` publishes that build at
+`.github/workflows/docs.yml` builds the site after a push to `main` that changes `docs/` or the
+root `package.json` (see "Versioned docs and major-version cutover") and publishes that build to
+the Cloudflare Pages project `exact-docs`. For a pull request with the `docs-preview` label it
+only builds, and `docs-preview-publish.yml` publishes that build at
 `https://pr-<number>.exact-docs.pages.dev` until the pull request closes or loses the label
 (`docs-preview-cleanup.yml`). A job that builds runs the branch's code and holds no secret; a job
 that holds the Cloudflare token uploads a build's files without running them.
 `bun run build:pages` makes what is uploaded: `dist.pages`, which is `dist` with each page at
-`<path>.html` (Pages redirects `/start` to `/start/` for a `start/index.html`), a `_headers` within
+`<path>.html` (Pages redirects `/docs/start` to `/docs/start/` for a `docs/start/index.html`), a `_headers` within
 Pages' 100 rules, and the worker. It sets `SITE_PUBLISH=1`, so `tools/gen.ts` leaves out the pages
 `constants/navigation.ts` marks `hidden`: `/_components`, which only the tests open. `bun run build`
 keeps them: run it, not `build:pages`, before `bun exact.mjs test web`. The worker (`worker/index.ts`) answers a request that prefers
@@ -59,6 +64,42 @@ JSON 404 when the request prefers JSON, and so does a missing `.json` path when 
 `_routes.json` keeps the build's files away from the worker by pattern, and its JSON files by path, so a
 missing `.json` path such as `/openapi.json` still reaches it. `bun
 run test:worker` tests the worker, and `bun run test:pages` the tree under `wrangler pages dev`.
+
+The worker also answers `/ask` with [NLWeb v0.55](https://github.com/nlweb-ai/website/blob/main/NLWEBSPEC.md)
+(`worker/ask.ts`). `POST /ask` with `{"query": {"text": "<question>"}}`, or `GET /ask?query=<question>`,
+sends the question, in lower case with single spaces, to the search index (see Search) and returns its
+first 10 records as `TechArticle` results. Every word of the question but English stop words must match
+(`removeWordsIfNoResults: "none"`), so a question the docs do not cover gets no results rather than
+unrelated pages. These searches use the worker's own key (`workerKey`: search only, 3000 queries an hour
+from one address). Algolia sees the worker's Cloudflare addresses, not the callers', so the limit caps what
+`/ask` can spend apart from the search dialog's key. The searches stay out of the index's analytics
+(`analytics: false`). With
+`"prefer": {"streaming": true}`, or `Accept: text/event-stream` when `prefer.streaming` is absent, the
+same results come as server-sent `start`, `result` and `complete` events. A malformed or empty query gets
+an `INVALID_QUERY` failure with a 400, and a body over 16384 bytes the same failure with a 413, refused on
+its `Content-Length` or as soon as that much has been read. No match gets a `NO_RESULTS` failure, and a
+search error an `INTERNAL_ERROR` failure. A failure never repeats the question. The answer to a GET stays
+in Cloudflare's cache (the Cache API) for five minutes under its normalized question; a failed search is
+not kept. Every response carries `X-Robots-Tag: noindex`, and any origin can call it.
+
+The worker also answers `/mcp`, a read-only MCP server over Streamable HTTP (`worker/mcp.ts`), with the tools
+`search_docs` (the search index, see Search), `get_page_markdown` (a page's `.md`) and `get_site_overview`
+(`llms.txt`). `search_docs` asks the index as the site's WebMCP `search_docs` does (`removeWordsIfNoResults:
+"lastWords"`, English stop words removed), so a query that matches no page returns an empty list. It searches
+through `/ask`'s code (`searchIndex` in `worker/ask.ts`), so it spends the same key's hourly limit as `/ask` and
+stays out of the analytics, and its sections for a query stay in the Cache API for five minutes. The server keeps
+no session. A request whose `_meta` names protocol version `2026-07-28` needs no handshake, and its
+`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers must match its body. An `initialize` request selects
+an earlier version: `2025-11-25`, `2025-06-18` or `2025-03-26`. A `2025-03-26` client may batch up to 10 requests
+and notifications, never `initialize`, and gets the answers as server-sent events. A request whose `Content-Type`
+is not `application/json` gets a 415, so an HTML form elsewhere cannot have a browser show an answer, and no error
+message repeats what the caller sent. A body over 16384 bytes gets a 413, as at `/ask`. A GET or DELETE gets a
+405, and every response carries `X-Robots-Tag: noindex`. Any origin can call it; an `Origin` header that is not an
+origin gets a 403. `/mcp/server-card` is its [Server
+Card](https://github.com/modelcontextprotocol/ext-server-card), which names the server at the host that serves it
+and carries an `ETag`, and `tools/postbuild.ts` lists the card in the agent catalog. The server's version is the
+date and commit the site was built from, which `tools/pages.ts` sets (`0.0.0` in the unit tests); its name and
+tools are in `worker/mcp.ts`, and `pages/agents.md` describes them for readers.
 
 `constants/redirects.ts` holds the redirects. A moved page goes in `redirects`. A page split from a
 guide takes its path from its heading, so renaming the heading moves the page. The routes block in
@@ -82,10 +123,13 @@ test, the platform checks, the feedback step and what to report.
 ## Search
 
 The search dialog (Cmd+K) asks the Algolia app and index in `constants/search.ts` with its
-search-only key, so it works the same locally and on the deployed site. As on docs.expo.dev,
-the index is the Algolia Crawler's: it crawls the deployed site from `sitemap.xml` on a schedule
-and writes DocSearch records (`hierarchy.lvl0` to `lvl6`, `content`, `url`), so nothing here
-holds a write key. Its configuration lives in the Algolia dashboard (Data sources, Crawler).
+search-only key, so it works the same locally and on the deployed site. The key allows only
+`search`, only on `exact_docs`, with 3000 queries an hour from one address and 20 hits a query
+(Algolia dashboard, API Keys). The dialog and the WebMCP tools ask for 20 hits at most, the key's
+cap. As on docs.expo.dev, the index is the Algolia Crawler's: it crawls the deployed site from
+`sitemap.xml` on a schedule and writes DocSearch records (`hierarchy.lvl0` to `lvl6`, `content`,
+`url`), so nothing here holds a write key. Its configuration lives in the Algolia dashboard (Data
+sources, Crawler).
 
 The dialog groups hits by `hierarchy.lvl0`, as docs.expo.dev groups its own by section: the
 reader's section first, then the others by name. A heading names the section's tab before the
@@ -162,7 +206,10 @@ section of a split guide. A page with none takes its first sentence of 40 charac
 section with no such sentence takes the first sentence of each item of its list, as many as fit in
 180 characters. A sentence over 180 characters ends at its last full stop that fits, or is cut.
 `bun run build` stops when two pages share a description, or when one is under 40 characters or
-ends with a colon. It names each page whose description is cut and carries on.
+ends with a colon. It also stops when the text under a page's title repeats its description: every
+sentence of it is in the page's first paragraph or list, or in what follows up to the next heading. A
+description taken from that text always repeats it, so such a page needs a written one. The build
+names each page whose description is cut and carries on.
 
 ## Titles
 
@@ -173,6 +220,25 @@ long, so `bun run build` stops when a `<title>` is wider. Write a shorter title 
 heading, the path and the JSON-LD headline keep the heading. The build also stops when a key names
 no page, and when two pages share a `<title>`, as two guides' sections with one heading do: give one
 of them its own title in `headTitles`, and its own description in its guide's `sectionDescriptions`.
+
+A recipe's heading is "Recipe: " and a phrase in lower case, as "Recipe: a remembered setting". A
+phrase that starts with a name, as "Recipe: Android push through Expo" does, keeps the name's capital
+once `RECIPE_TITLE_NAMES` in `tools/gen.ts` lists it. `bun run build` stops on any other recipe heading.
+
+## Head tags
+
+The page route's `head` in `app.contract` gives the title, description, share image and canonical
+link, and the runtime keeps their tags in step when a link opens another page. `tools/postbuild.ts`
+writes the other tags into each page's HTML: the page's Markdown link and JSON-LD, `llms-txt`,
+`og:locale` and `twitter:site` on every page, and `og:site_name` (`exact.expo.dev` on `/` and
+`Exact Documentation` on `/docs` and `/docs/*`). The runtime never changes those (and keeps the
+first-loaded page's `og:site_name` across client-side navigations), so postbuild also writes each
+page's Markdown link, JSON-LD and `og:site_name` to `assets/head/<path>.json` (`assets/head.json`
+for the root page), and `assets/page-head.js`, which `host.web.head` loads, updates those tags once
+the path changes. A new tag that differs by page needs the same. `tests/browser.test.mjs`
+compares every head tag but the style sheets, after a link and after Back, with a direct load of the
+page. Postbuild also writes `scrollbar.css` into every page's head as a `<style>`, so no style sheet
+request holds back the first paint.
 
 ## Markdown parity
 
@@ -188,3 +254,59 @@ A link's text names what it opens, as "[Drags on iOS](...)" does, not "more" or 
 `tools/seo-check.ts` stops the build on a link whose whole text is one of the phrases that
 Lighthouse's `link-text` audit fails (`LIGHTHOUSE_VAGUE_LINK_TEXTS`), and it skips the links
 Lighthouse skips: a fragment of the same page, `mailto:`, `javascript:` and `rel="nofollow"`.
+
+## Audits and scorers
+
+Fix what an audit (Lighthouse, afdocs, an agent-readiness score) finds when the fix serves readers
+or agents: static files such as `llms.txt` and the Markdown copies, headers, and metadata. Do not add
+a live endpoint, or anything else that someone must keep running, only to earn a score's points.
+
+## Versioned docs and major-version cutover
+
+Latest docs always build from top-level `docs/` to `/docs/...` (`/docs` is the docs home page, `/`
+is a minimal placeholder linking to it, and `/docs/latest` plus `/docs/latest/*` 301 redirect to
+`/docs` and `/docs/:splat`).
+Archived versions live under `docs/versions/<id>/` and are registered in `constants/versions.ts`,
+which also records `CURRENT_DOCS_VERSION`. `tools/gen.ts` fails whenever root `package.json`'s
+`"name"` differs from `CURRENT_DOCS_VERSION`, whether or not earlier versions are archived, so a
+major version bump cannot land before the outgoing version is archived and `CURRENT_DOCS_VERSION`
+names the new one. A version id starts with a lowercase letter, and no two ids may give the same
+route prefix (`exact2` and `exact-2` both give `exact2`). There is no manual feature flag: the
+version switcher dropdown renders only when `archivedVersions` is non-empty.
+
+Before (or right after) replacing top-level `docs/` for a major version (for example, freezing Exact 2
+when Exact 3 lands on `main`):
+
+1. Snapshot the outgoing docs from `docs/site/`:
+   ```bash
+   # Before replacing docs/ and root package.json (pass --next exact3 in the same cutover commit that updates package.json):
+   bun run snapshot-version exact2 --label "Exact 2"
+
+   # Or after docs/ and root package.json have already been overwritten by exact3:
+   bun --cwd docs/site run snapshot-version exact2 --from-git --next exact3
+   ```
+   `--from-git` finds the last git commit whose root `package.json` `"name"` matched `exact2` (or pass
+   `--from-ref <ref>` explicitly). This copies top-level `docs/*.md` (excluding `diary.md` and
+   `issues.md`), `docs/recipes/`, `docs/site/prompts/`, and a stripped, frozen `navigation.ts` into
+   `docs/versions/exact2/`, registers `exact2` in `constants/versions.ts` with the commit it copied
+   from, and updates `CURRENT_DOCS_VERSION` to `exact3`. An archived page's link to a file that is
+   not one of its pages, such as `../contract/README.md`, opens that file on GitHub at the recorded
+   commit.
+2. Replace top-level `docs/` and `constants/navigation.ts` with the new Latest docs, and add any
+   moved-page redirects in `constants/redirects.ts`.
+3. Rebuild and commit the updated routes block in `app.contract`:
+   ```bash
+   bun run build
+   ```
+   The build emits `/docs/exact2/...` pages, `/docs/exact2/llms.txt`, `version`/`archived` frontmatter
+   on archived `.md` mirrors, `<meta name="robots" content="noindex, follow">`, and one wildcard
+   `X-Robots-Tag: noindex` rule for `/docs/exact2/*` in `_headers` (`/assets/markdown/*`, the
+   copies the app reads, is `noindex` for every version), while keeping `sitemap.xml`,
+   `sitemap.md`, and `/llms.txt` scoped to Latest (with a single footnote line in `/llms.txt` linking
+   to `/docs/exact2/llms.txt`). Files under `docs/versions/` are outside `scripts/caps.mjs`'s recipe
+   caps and Rust doc-test scans (`contract/cli/tests/it/docs.rs`).
+4. Update the Algolia Crawler configuration in the Algolia dashboard to exclude archived paths:
+   add `"!https://exact.expo.dev/docs/exact2/**"` so Cmd+K, `/ask`, and `/mcp` `search_docs` stay
+   Latest-only.
+5. Pause `exact-docs-watcher` during the cutover, then reset its cursor once the new Latest docs land
+   on `main`.

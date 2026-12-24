@@ -111,7 +111,7 @@ pub(crate) fn callback(message: u32, wparam: usize, lparam: isize) -> Option<Cal
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) enum Does {
-    Press,
+    Press { keyboard: bool },
     Menu { keyboard: bool },
     Nothing,
 }
@@ -123,7 +123,7 @@ pub(crate) enum Does {
 pub(crate) fn does(event: Event, press: bool, menu: bool, disabled: bool) -> Does {
     match event {
         _ if disabled => Does::Nothing,
-        Event::Select { .. } if press => Does::Press,
+        Event::Select { keyboard } if press => Does::Press { keyboard },
         Event::Select { keyboard } if menu => Does::Menu { keyboard },
         Event::Menu if menu => Does::Menu { keyboard: false },
         _ => Does::Nothing,
@@ -176,7 +176,7 @@ pub(crate) fn guid_owner(compat: &str) -> Option<String> {
     if !exact_runner::delivery::production(compat) {
         return None;
     }
-    serde_json::from_str::<serde_json::Value>(compat)
+    exact_painted::compat_json(compat)
         .ok()?
         .pointer("/inputs/app")?
         .as_str()
@@ -313,10 +313,12 @@ pub(crate) fn key(vk: u32) -> Option<String> {
 }
 
 /// A wheel notch's `delta` (`WHEEL_DELTA` is 120) in points down the menu,
-/// at the person's lines per notch and WinUI's 16-point line.
+/// at the person's lines per notch and WinUI's 16-point line. A notch is at
+/// most the menu's visible `page`: `u32::MAX` is `WHEEL_PAGESCROLL`, one
+/// screen at a time, as the main window's wheel reads it.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn wheel(delta: i16, lines: u32) -> f32 {
-    -f32::from(delta) / 120. * lines as f32 * 16.
+pub(crate) fn wheel(delta: i16, lines: u32, page: f32) -> f32 {
+    -f32::from(delta) / 120. * (lines as f32 * 16.).min(page.max(0.))
 }
 
 #[cfg(windows)]

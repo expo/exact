@@ -43,7 +43,7 @@ use value::{grows, sized};
 
 use crate::{err, swipe_rows, tags, LowerError};
 use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
-use exact_kernel::StyleId;
+use exact_kernel::{PropId, StyleId};
 use std::collections::HashSet;
 
 /// The colours the sheet writes that are one role on every platform (LLP
@@ -69,6 +69,8 @@ const SUBHEADLINE: &str = "-exact-subheadline";
 
 use crate::metrics::grouped as metric;
 use actions::{action_cell, disclosure};
+use cell::over;
+pub(crate) use cell::row;
 use lines::{stack_lines, stack_of_lines};
 use title::{title_button, title_face};
 
@@ -78,11 +80,16 @@ use title::{title_button, title_face};
 pub(crate) const MARK: &str = "ua:";
 const BUTTON_CONTEXT: &str = "ua:button-context";
 const SEPARATED: &str = "ua:grouped-row-separator";
+const PLAIN_LABEL: &str = "ua:grouped-plain-label";
 
-/// Whether the sheet asks for the platform's separator under this row: the
-/// lowering sets `groupedRowSeparator`, which no author can write.
-pub(crate) fn row_separator(attrs: &[Attr]) -> bool {
-    attrs.iter().any(|a| a.name == SEPARATED)
+/// The sheet's flags for row presentation.
+pub(crate) fn row_flags(attrs: &[Attr]) -> impl Iterator<Item = PropId> + '_ {
+    [
+        (SEPARATED, PropId::GroupedRowSeparator),
+        (PLAIN_LABEL, PropId::GroupedPlainLabel),
+    ]
+    .into_iter()
+    .filter_map(|(mark, prop)| attrs.iter().any(|a| a.name == mark).then_some(prop))
 }
 
 /// Rows and their detail accessories belong to the grouped list's press
@@ -135,7 +142,10 @@ pub(crate) fn split(attrs: &[Attr]) -> (Vec<Attr>, Option<Vec<Attr>>) {
         .partition(|a| a.name.starts_with(MARK));
     let sheet = sheet
         .into_iter()
-        .filter(|a| ![BUTTON_CONTEXT, SEPARATED, actions::ACTION_MARK].contains(&a.name.as_str()))
+        .filter(|a| {
+            ![BUTTON_CONTEXT, SEPARATED, PLAIN_LABEL, actions::ACTION_MARK]
+                .contains(&a.name.as_str())
+        })
         .map(|a| Attr {
             name: a.name[MARK.len()..].to_owned(),
             ..a
@@ -185,6 +195,7 @@ pub(crate) fn sections(
     style: &'static str,
     children: &[Node],
     class: ClassRows<'_>,
+    constants: &crate::keyframes::Context<'_>,
     declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Vec<Node>, LowerError> {
     children
@@ -194,72 +205,11 @@ pub(crate) fn sections(
             // Only a section written first: one under control flow may
             // share its body with others, or come after nothing.
             let first = i == 0 && matches!(child, Node::Element { .. });
-            over(child, &mut |node| {
-                section(style, node, first, class, declaration_arms)
+            over(child, constants, &mut |node, constants| {
+                section(style, node, first, class, constants, declaration_arms)
             })
         })
         .collect()
-}
-
-/// `node` with `f` applied to each element it is or holds through `if`,
-/// `for` and `match`.
-fn over(
-    node: &Node,
-    f: &mut dyn FnMut(&Node) -> Result<Node, LowerError>,
-) -> Result<Node, LowerError> {
-    let all = |nodes: &[Node], f: &mut dyn FnMut(&Node) -> Result<Node, LowerError>| {
-        nodes
-            .iter()
-            .map(|n| over(n, f))
-            .collect::<Result<Vec<_>, _>>()
-    };
-    Ok(match node {
-        Node::Element { .. } => f(node)?,
-        Node::When {
-            tag,
-            cond,
-            then,
-            otherwise,
-            span,
-        } => Node::When {
-            tag: *tag,
-            cond: cond.clone(),
-            then: all(then, f)?,
-            otherwise: all(otherwise, f)?,
-            span: *span,
-        },
-        Node::Each {
-            tag,
-            var,
-            index,
-            list,
-            key,
-            body,
-            span,
-        } => Node::Each {
-            tag: *tag,
-            var: var.clone(),
-            index: index.clone(),
-            list: list.clone(),
-            key: key.clone(),
-            body: all(body, f)?,
-            span: *span,
-        },
-        Node::Match {
-            tag,
-            subject,
-            some,
-            none,
-            span,
-        } => Node::Match {
-            tag: *tag,
-            subject: subject.clone(),
-            some: (some.0.clone(), all(&some.1, f)?),
-            none: all(none, f)?,
-            span: *span,
-        },
-        Node::Use { .. } | Node::Children { .. } => node.clone(),
-    })
 }
 
 fn is(node: &Node, name: &str) -> bool {
@@ -317,6 +267,7 @@ fn section(
     node: &Node,
     first: bool,
     class: ClassRows<'_>,
+    constants: &crate::keyframes::Context<'_>,
     declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Node, LowerError> {
     let Node::Element {
@@ -496,6 +447,7 @@ fn section(
     if let Some(a) = attrs
         .iter()
         .chain(&classed)
+        .filter(|a| contract_syntax::media::base_attr(&a.name) == a.name)
         .find(|a| !tags::rows(a).iter().all(|row| drawn(a, row)))
     {
         return err(
@@ -574,11 +526,15 @@ fn section(
             _ => None,
         };
         if let (false, true, Some(card)) = (footer, custom, card) {
+            // A logical side is its start or end, which is where the
+            // sheet's unsaid card margin stands in either direction.
             let says = |side: &str| {
+                let logical = if side == "left" { "start" } else { "end" };
                 attrs.iter().any(|a| {
                     a.name == "padding"
                         || a.name == "padding-inline"
                         || a.name == format!("padding-{side}")
+                        || a.name == format!("padding-inline-{logical}")
                 })
             };
             for side in ["left", "right"] {
@@ -656,14 +612,14 @@ fn section(
         group.extend(shadow::card(attrs, &authored));
         group.push(shadow::mark(true, span));
     }
-    let mut styled = |n: &Node| {
+    let mut styled = |n: &Node, constants: &crate::keyframes::Context<'_>| {
         Ok(swipe_rows::grouped(n, &|n, swiped| {
-            row(n, !cardless, swiped, class)
+            row(n, !cardless, swiped, class, constants)
         }))
     };
     let body = rows
         .iter()
-        .map(|r| over(r, &mut styled))
+        .map(|r| over(r, constants, &mut styled))
         .collect::<Result<Vec<_>, _>>()?;
     let mut out: Vec<Node> = children[..head].iter().map(|h| label(h, false)).collect();
     out.push(Node::Element {
@@ -777,6 +733,27 @@ fn grown_field(node: &Node) -> Option<Node> {
     Some(node)
 }
 
+pub(super) fn action_ink(span: Span) -> Expr {
+    mv("action-color", span)
+}
+
+pub(super) fn label_ink(span: Span) -> Expr {
+    Expr::Str(LABEL.into(), span)
+}
+
+/// A grouped row's ink colour: `TERTIARY` while disabled, the destructive ink
+/// while destructive, otherwise `plain`.
+pub(super) fn row_tint(attrs: &[Attr], plain: Expr, span: Span) -> Expr {
+    let ink = flagged(
+        attrs,
+        "destructive",
+        mv("destructive-color", span),
+        plain,
+        span,
+    );
+    by_flag(attrs, "disabled", TERTIARY, ink, span)
+}
+
 /// `yes` where the boolean attribute `name` is true, else `otherwise`; a
 /// bound one chooses as it changes.
 fn by_flag(attrs: &[Attr], name: &str, yes: &str, otherwise: Expr, span: Span) -> Expr {
@@ -818,16 +795,13 @@ fn s_val(value: &str, span: Span) -> Expr {
     Expr::Str(value.into(), span)
 }
 
-/// A grouped list's row: the sheet's rows, without the look of an element
-/// that yields it to the row (`row_look`). A swipe's content is a custom row.
-pub(crate) fn row(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> Node {
-    match crate::row_look::yielded(node) {
-        Some(own) => styled(&own, separated, swiped, class),
-        None => styled(node, separated, swiped, class),
-    }
-}
-
-fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> Node {
+fn styled(
+    node: &Node,
+    authored_parts: Option<&[Node]>,
+    separated: bool,
+    swiped: bool,
+    class: ClassRows<'_>,
+) -> Node {
     let Node::Element {
         tag,
         attrs,
@@ -862,29 +836,20 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     // label's in the Mac's form, whose button says it); a disabled row is the
     // tertiary label's grey, its symbols too, as UIKit draws one
     // (`GroupedListIOS.swift`).
-    let tint = |plain: Expr| -> Expr {
-        let ink = flagged(
-            attrs,
-            "destructive",
-            mv("destructive-color", span),
-            plain,
-            span,
-        );
-        by_flag(attrs, "disabled", TERTIARY, ink, span)
-    };
-    let label = || Expr::Str(LABEL.into(), span);
+    let tint = |plain: Expr| -> Expr { row_tint(attrs, plain, span) };
+    let label = || label_ink(span);
     // @ref LLP 1116.019 D6 — a `button` row that is an action cell (a title,
     // a symbol before it at most, nothing at its trailing edge) is in the
     // platform's action ink: the tint in UIKit's list, as SwiftUI's
     // `List { Button }` and a hand-built action cell draw it. The kernel
     // reads the same shape (`GroupedRow::action`). A row that says whether
-    // it is selected is a choice, whose mark comes and goes: never one.
-    let choice = attrs.iter().any(|a| a.name == "aria-selected");
-    let acting = tag == "button" && !choice && action_cell(children);
-    let ink = if acting {
-        mv("action-color", span)
-    } else {
-        label()
+    // it is selected is a choice, whose mark comes and goes: never one;
+    // `aria-selected=none` (and a dynamic `option<bool>` when `none`) leaves
+    // the prop absent and stays an action cell.
+    let action = actions::classify(tag == "button", action_cell(children), attrs);
+    let ink = match &action {
+        Some(actions::RowAction::Static(true)) => action_ink(span),
+        _ => label(),
     };
     // A destructive `button` row's shape, where the platform's form shows
     // its push button: the button's height, its title at the button's
@@ -963,7 +928,14 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
             panel: *panel,
         };
     }
-    let content = cell::texts(children.iter().filter(|c| !hidden(c)).collect(), false);
+    let content = cell::texts(
+        authored_parts
+            .unwrap_or(children)
+            .iter()
+            .filter(|c| !hidden(c))
+            .collect(),
+        false,
+    );
     let subtitle_column = match content.as_slice() {
         [Node::Element {
             tag,
@@ -1064,7 +1036,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     }
     // A card-less section's rows draw no separator (§6.2).
     sheet.extend(separator(separated, span));
-    sheet.extend(actions::mark(tag == "button", acting, span));
+    sheet.extend(actions::mark(action, span));
     // The title grows to push a value to the far edge; a push button's is
     // as wide as its words.
     let title_grow = || {
@@ -1314,7 +1286,7 @@ fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
                 if title {
                     tint(Expr::Str(LABEL.into(), at))
                 } else {
-                    Expr::Str(SECONDARY.into(), at)
+                    value::ink(at)
                 }
             };
             let choose = |c: &Expr, a: Expr, b: Expr| {

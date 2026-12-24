@@ -6,9 +6,13 @@
 // is the page's, on `globalThis`, because the builds copy these modules; it
 // is armed by the carrier's startup script and its `faults`
 // operation, and a production bake has neither.
+import { faultOperationError } from './agent-parameters.js';
+export { faultOperationError };
+
 const AGENT_ADMITTED = true; // false in a release, as the release gate writes it (agent-gate.mjs, LLP 1069.007 D2)
 
-function parseWebFixtureHeaders(raw, verb) {
+function parseFixtureHeaders(raw, verb, options) {
+  const allowSetCookie = options?.allowSetCookie === true;
   const bad = msg => { throw new Error(`${verb}: ${msg}`); };
   let pairs;
   if (Array.isArray(raw)) {
@@ -29,7 +33,7 @@ function parseWebFixtureHeaders(raw, verb) {
   const checked = [];
   for (const [name, value] of pairs) {
     const lower = name.toLowerCase();
-    if (['set-cookie', 'set-cookie2'].includes(lower))
+    if (!allowSetCookie && ['set-cookie', 'set-cookie2'].includes(lower))
       bad('set-cookie and set-cookie2 headers cannot be exposed on the web host; scope cookie tests to native hosts');
     if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) || typeof value !== 'string' || /[^\t\x20-\x7e\x80-\xff]/.test(value))
       bad('invalid header name or value');
@@ -40,11 +44,11 @@ function parseWebFixtureHeaders(raw, verb) {
   return { checked, hasDup };
 }
 
-export function fixtureResponse(response) {
+export function fixtureResponse(response, options) {
   if (!response || !Number.isInteger(response.status) || response.status < 200 || response.status > 599 || [301, 302, 303, 307, 308].includes(response.status)) throw new Error('answer fetch: status must be 200 through 599, excluding redirects');
   if (typeof response.body !== 'string' || new TextEncoder().encode(response.body).length > 64 * 1024) throw new Error('answer fetch: body must be text of at most 64 KiB');
   if ([204, 205, 304].includes(response.status) && response.body) throw new Error('answer fetch: this status takes no body');
-  const { checked, hasDup } = parseWebFixtureHeaders(response.headers, 'answer fetch');
+  const { checked, hasDup } = parseFixtureHeaders(response.headers, 'answer fetch', options);
   const headers = hasDup ? checked.map(([k, v]) => [k, v]) : Object.fromEntries(checked);
   const after = response.afterMs;
   if (after !== undefined && (!Number.isInteger(after) || after < 0 || after > 0xffffffff)) throw new Error('answer fetch: invalid delay in milliseconds');
@@ -166,7 +170,7 @@ export function decodeBase64(input) {
   return new Uint8Array(out);
 }
 
-export function fixtureStream(stream) {
+export function fixtureStream(stream, options) {
   const bad = msg => { throw new Error(`answer stream: ${msg}`); };
   if (!stream || typeof stream !== 'object' || Array.isArray(stream)) bad('fixture must be an object');
   const status = stream.status;
@@ -174,7 +178,7 @@ export function fixtureStream(stream) {
   const streaming = status >= 200 && status <= 299 && status !== 204 && status !== 205;
   const buffered = [204, 205, 304].includes(status) || (status >= 400 && status <= 599);
   if (!streaming && !buffered) bad('redirect and 3xx statuses other than 304 are refused');
-  const { checked, hasDup } = parseWebFixtureHeaders(stream.headers, 'answer stream');
+  const { checked, hasDup } = parseFixtureHeaders(stream.headers, 'answer stream', options);
   const normPairs = [];
   let explicitCt = null;
   for (const [name, value] of checked) {
@@ -238,23 +242,71 @@ export function fixtureStream(stream) {
 }
 
 const isFailureResponse = response => !response || response.status >= 400;
-const isFailureEntry = f => f.family === 'hold' ? false : f.family === 'source' ? !f.hasAnswer : f.stream ? f.stream.body !== undefined && f.stream.status >= 400 : isFailureResponse(f.response);
+const isFailureEntry = f => f.family === 'hold' || f.family === 'holdSource' ? false : f.family === 'source' ? !f.hasAnswer : f.stream ? f.stream.body !== undefined && f.stream.status >= 400 : isFailureResponse(f.response);
+
+const families = ['fetch', 'hold', 'source', 'stream'];
+const rowKeys = ['family', 'prefix', 'times', 'left', 'hits', 'armed', 'failureHits', 'method',
+  'response', 'stream', 'hasAnswer', 'answer', 'message', 'parked'];
+const payloadKeys = new Set(['status', 'headers', 'body', 'afterMs', 'hold', 'source', 'answer', 'message', 'stream']);
+const badKind = key => Object.assign(new Error(`fault entry kind \`${key}\` is unavailable`), { faultEntryKind: true });
+
+const escapesPrefix = f => (f.family ?? 'fetch') === 'fetch' && !f.response && !f.stream && typeof f.prefix === 'string' && /[\t\n]/.test(f.prefix);
+
+export function faultPrefixPayload(prefix, payload, options) {
+  if (prefix || !payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const allowHoldSource = options?.allowHoldSource === true;
+  const unknown = Object.keys(payload).find(key => key !== 'prefix' && !payloadKeys.has(key) && !(allowHoldSource && key === 'holdSource'));
+  if (unknown !== undefined) throw badKind(unknown);
+  return Object.keys(payload).length === 1 && typeof payload.prefix === 'string' && /[\t\n]/.test(payload.prefix) ? payload.prefix : null;
+}
+
+export function faultPayloadKind(payload, options) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return 'fetch';
+  const allowHoldSource = options?.allowHoldSource === true;
+  const unknown = Object.keys(payload).find(key => !payloadKeys.has(key) && !(allowHoldSource && key === 'holdSource'));
+  if (unknown !== undefined) throw badKind(unknown);
+  if (allowHoldSource && Object.hasOwn(payload, 'holdSource')) {
+    if (payload.holdSource !== true || Object.keys(payload).length !== 1) throw new Error('hold source: invalid launch fixture');
+    return 'holdSource';
+  }
+  return payload.hold === true ? 'hold' : payload.source === true ? 'source'
+    : payload.stream !== undefined && payload.status === undefined ? 'stream' : 'fetch';
+}
 
 /** Launch lines carry the current table through a reload. */
-export const faultSpecOf = faults => (faults ?? []).map(f => [
-  f.prefix,
-  f.times ?? '-',
-  f.left ?? '-',
-  f.hits,
-  f.armed ? 1 : 0,
-  f.family === 'hold'
-    ? JSON.stringify({ hold: true })
-    : f.family === 'source'
-      ? JSON.stringify({ source: true, ...(f.hasAnswer ? { answer: f.answer } : f.message !== undefined ? { message: f.message } : {}) })
-      : f.stream ? JSON.stringify({ stream: f.stream }) : f.response ? JSON.stringify(f.response) : '',
-  f.failureHits ?? (isFailureEntry(f) ? f.hits : 0),
-  ...(f.method === undefined ? [] : [f.method]),
-].join('\t')).join('\n');
+export const faultSpecOf = (faults, options) => {
+  const allowHoldSource = options?.allowHoldSource === true;
+  return (faults ?? []).map(f => {
+    if (f.family !== undefined && !families.includes(f.family) && !(allowHoldSource && f.family === 'holdSource')) throw badKind(f.family);
+    const unknown = Object.keys(f).find(key => !rowKeys.includes(key));
+    if (unknown !== undefined) throw badKind(unknown);
+    if (f.family === 'holdSource') {
+      if (typeof f.prefix !== 'string' || !f.prefix || /[\0\t\r\n]/.test(f.prefix)) throw new Error('hold source needs a source name without NUL, tabs or newlines');
+      if (f.times != null || f.left != null) throw new Error('hold source does not take a count');
+      if (f.method !== undefined) throw new Error('answer fetch: invalid method in launch fixture');
+      if (f.response !== undefined || f.stream !== undefined || f.hasAnswer || f.answer !== undefined || f.message !== undefined) throw new Error('hold source: invalid launch fixture');
+    }
+    const escapePrefix = escapesPrefix(f);
+    return [
+      escapePrefix ? '' : f.prefix,
+      f.times ?? '-',
+      f.left ?? '-',
+      f.hits,
+      f.armed ? 1 : 0,
+      escapePrefix
+        ? JSON.stringify({ prefix: f.prefix })
+        : f.family === 'hold'
+          ? JSON.stringify({ hold: true })
+          : f.family === 'holdSource'
+            ? JSON.stringify({ holdSource: true })
+            : f.family === 'source'
+              ? JSON.stringify({ source: true, ...(f.hasAnswer ? { answer: f.answer } : f.message !== undefined ? { message: f.message } : {}) })
+              : f.stream ? JSON.stringify({ stream: f.stream }) : f.response ? JSON.stringify(f.response) : '',
+      f.failureHits ?? (isFailureEntry(f) ? f.hits : 0),
+      ...(f.method === undefined ? [] : [f.method]),
+    ].join('\t');
+  }).join('\n');
+};
 
 function fixtureMethod(method, verb = 'answer fetch') {
   if (method === undefined) return undefined;
@@ -262,14 +314,20 @@ function fixtureMethod(method, verb = 'answer fetch') {
   return method.toUpperCase();
 }
 
-function tableFits(entries) {
+const tableBytes = (entries, options) => {
   // Keep room for hit counts to grow without making a later reload fail.
   const growth = entries.reduce((n, f) => n + 20 - String(f.hits).length - String(f.failureHits ?? 0).length, 0);
-  if (entries.some(f => f.response || f.stream || f.hasAnswer || f.family === 'hold') && new TextEncoder().encode(faultSpecOf(entries)).length + growth + 1 > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB');
+  return entries.length ? new TextEncoder().encode(faultSpecOf(entries, options)).length + growth + 1 : 0;
+};
+function tableFits(entries, options) {
+  const extra = options?.extraBytes ?? 0;
+  const hasPayload = options?.extraHasPayload === true
+    || entries.some(f => f.response || f.stream || f.family === 'source' || f.family === 'hold' || f.family === 'holdSource' || escapesPrefix(f));
+  if (hasPayload && tableBytes(entries, options) + extra > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB');
 }
 
 /** Launch lines are a prefix and optional count; reload also carries left, hits, armed, response/stream/hold and cumulative failureHits. */
-export function parseFaults(spec) {
+export function parseFaults(spec, options) {
   const count = field => {
     if (field === undefined || field === '-') return null;
     if (!/^\d+$/.test(field)) throw new Error(`fail fetch: \`${field}\` is not a count`);
@@ -278,53 +336,58 @@ export function parseFaults(spec) {
   const entries = [];
   for (const line of String(spec).split('\n')) {
     if (!line.trim()) continue;
-    const [prefix, times, left, hits, armed, payload, failures, method, ...extra] = line.split('\t');
+    let [prefix, times, left, hits, armed, payload, failures, method, ...extra] = line.split('\t');
+    if (!prefix && payload) {
+      const encodedPrefix = faultPrefixPayload(prefix, JSON.parse(payload), options);
+      if (encodedPrefix !== null) { prefix = encodedPrefix; payload = ''; }
+    }
     if (!prefix) throw new Error('fail fetch: each line names a non-empty prefix');
+    let obj = null, jsonError = null;
+    if (payload) {
+      try { obj = JSON.parse(payload); } catch (e) { jsonError = e; }
+    }
+    // Check payload kind before count and method validation so unknown entry kinds name the kind.
+    const family = obj !== null ? faultPayloadKind(obj, options) : 'fetch';
     const n = count(times);
-    if (n === 0) throw new Error('fail fetch: `times` is a positive integer');
+    if (n === 0 && family !== 'holdSource') throw new Error('fail fetch: `times` is a positive integer');
     const normMethod = fixtureMethod(method);
     if (extra.length || normMethod !== undefined && !payload) throw new Error('answer fetch: invalid method in launch fixture');
-    let parsedResponse = null, parsedStream = null, isSource = false, isHold = false, sourceMessage, hasAnswer = false, sourceAnswer;
-    if (payload) {
-      const obj = JSON.parse(payload);
-      if (obj && typeof obj === 'object' && obj.hold === true) {
-        isHold = true;
-      } else if (obj && typeof obj === 'object' && obj.source === true) {
-        if (normMethod !== undefined) throw new Error('answer fetch: invalid method in launch fixture');
-        if (Object.hasOwn(obj, 'answer')) {
-          isSource = true;
-          hasAnswer = true;
-          sourceAnswer = obj.answer;
-        } else {
-          if (obj.message !== undefined && obj.message !== null && typeof obj.message !== 'string') throw new Error('fail source: message must be a string');
-          isSource = true;
-          if (typeof obj.message === 'string') sourceMessage = obj.message;
-        }
-      } else if (obj && typeof obj === 'object' && obj.stream !== undefined && obj.status === undefined) {
-        parsedStream = fixtureStream(obj.stream);
-        if (normMethod === 'HEAD' && parsedStream.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule');
-      } else parsedResponse = fixtureResponse(obj);
-    }
-    const family = isHold ? 'hold' : isSource ? 'source' : parsedStream ? 'stream' : 'fetch';
-    const at = entries.findIndex(f => (f.family ?? 'fetch') === family && f.prefix === prefix && f.method === normMethod);
+    if (jsonError) throw jsonError;
+    let response, stream, sourceMessage, hasAnswer = false;
+    if (family === 'holdSource') {
+      if (normMethod !== undefined) throw new Error('answer fetch: invalid method in launch fixture');
+      if (n !== null || (left !== undefined && count(left) !== null)) throw new Error('hold source does not take a count');
+      if (/[\0\r]/.test(prefix)) throw new Error('hold source needs a source name without NUL, tabs or newlines');
+    } else if (family === 'source') {
+      if (normMethod !== undefined) throw new Error('answer fetch: invalid method in launch fixture');
+      hasAnswer = Object.hasOwn(obj, 'answer');
+      if (!hasAnswer && obj.message != null) {
+        if (typeof obj.message !== 'string') throw new Error('fail source: message must be a string');
+        sourceMessage = obj.message;
+      }
+    } else if (family === 'stream') {
+      stream = fixtureStream(obj.stream, options);
+      if (normMethod === 'HEAD' && stream.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule');
+    } else if (family === 'fetch' && payload) response = fixtureResponse(obj, options);
+    const at = entries.findIndex(f => (f.family ?? 'fetch') === family && (family === 'source' ? f.prefix === prefix : sameFaultPrefix(f.prefix, prefix)) && f.method === normMethod);
     if (at >= 0) entries.splice(at, 1);
     const hitCount = count(hits) ?? 0;
-    const defaultFailures = isHold ? 0 : isSource ? (hasAnswer ? 0 : hitCount) : parsedStream ? (parsedStream.body !== undefined && parsedStream.status >= 400 ? hitCount : 0) : (isFailureResponse(parsedResponse) ? hitCount : 0);
+    const defaultFailures = isFailureEntry({ family, response, stream, hasAnswer }) ? hitCount : 0;
     entries.push({
-      ...(isHold ? { family: 'hold' } : isSource ? { family: 'source' } : parsedStream ? { family: 'stream' } : {}),
+      ...(family === 'fetch' ? {} : { family }),
       prefix,
       ...(normMethod === undefined ? {} : { method: normMethod }),
-      ...(hasAnswer ? { hasAnswer: true, answer: sourceAnswer } : sourceMessage === undefined ? {} : { message: sourceMessage }),
+      ...(hasAnswer ? { hasAnswer: true, answer: obj.answer } : sourceMessage === undefined ? {} : { message: sourceMessage }),
       times: n,
       left: left === undefined ? n : count(left),
       hits: hitCount,
       failureHits: count(failures) ?? defaultFailures,
       armed: armed !== '0',
-      ...(parsedResponse ? { response: parsedResponse } : {}),
-      ...(parsedStream ? { stream: parsedStream } : {}),
+      ...(response ? { response } : {}),
+      ...(stream ? { stream } : {}),
     });
   }
-  tableFits(entries);
+  tableFits(entries, options);
   return entries;
 }
 
@@ -333,33 +396,96 @@ function launchTable() {
   if (!(AGENT_ADMITTED && ['', '1'].includes(params.get('agent')))) return [];
   if (!params.has('failFetch')) return [];
   const spec = globalThis.__exactLaunchFaults;
-  if (typeof spec !== 'string' || !spec) throw new Error('fetch fixtures are missing from the browser carrier');
-  return parseFaults(spec);
+  if (typeof spec !== 'string' || !spec) {
+    if (globalThis.__exactRender) return [];
+    throw Object.assign(new Error('fetch fixtures are missing from the browser carrier'), { launchFault: true });
+  }
+  try { return parseFaults(spec); }
+  catch (error) {
+    if (error.faultEntryKind) error.message += ' on the web';
+    throw Object.assign(error, { launchFault: true });
+  }
 }
 
 const state = () => {
-  const s = globalThis.__exactFaults ??= { entries: launchTable(), log: null, pending: [], parked: [] };
+  const s = globalThis.__exactFaults ??= { entries: launchTable(), log: null, pending: [], parked: [], fetches: [] };
   s.parked ??= [];
+  s.fetches ??= [];
   return s;
 };
 const live = f => f.armed && f.left !== 0;
 const RENDER_ORIGIN = 'http://render.invalid';
-function prefixMatchLen(url, prefix, allowRender = false) {
-  if (!prefix.startsWith('/')) return url.startsWith(prefix) ? prefix.length : -1;
+const SCHEME_PREFIX = /^(?:https?|wss?):\/{0,2}$/i;
+
+/** Normalize an HTTP(S)/WS(S) URL's scheme and authority through WHATWG URL origin parsing
+ * (lowercased scheme/host, compressed IPv6, default port omitted), preserving the raw path/query/fragment. */
+export function splitCanonicalNetUrl(input) {
+  if (typeof input !== 'string') return null;
+  const sep = input.indexOf('://');
+  if (sep < 0) return null;
+  const scheme = input.slice(0, sep).toLowerCase();
+  if (!['http', 'https', 'ws', 'wss'].includes(scheme)) return null;
+  const after = input.slice(sep + 3);
+  const slash = after.search(/[/?#]/);
+  const end = slash < 0 ? after.length : slash;
+  const authority = after.slice(0, end);
+  if (!authority || authority.endsWith(':') || authority.includes('@') || /[\t\n\f\r \\]/.test(authority)) return null;
+  let url;
+  try { url = new URL(`${scheme}://${authority}`); } catch { return null; }
+  if (url.protocol !== `${scheme}:` || !url.hostname || url.username || url.password) return null;
+  const defaultPort = scheme === 'https' || scheme === 'wss' ? '443' : '80';
+  const port = url.port && url.port !== defaultPort ? `:${url.port}` : '';
+  return [`${scheme}://${url.hostname.toLowerCase()}${port}`, after.slice(end)];
+}
+
+export function faultPrefixKey(prefix) {
+  const parsed = splitCanonicalNetUrl(prefix);
+  return parsed ? parsed[0] + parsed[1] : prefix;
+}
+
+const sameFaultPrefix = (a, b) => a === b || faultPrefixKey(a) === faultPrefixKey(b);
+
+function netPrefixMatchLen(url, prefix) {
+  const parsedUrl = splitCanonicalNetUrl(url);
+  if (parsedUrl) {
+    let normalized = null;
+    try { normalized = splitCanonicalNetUrl(new URL(url).href); } catch {}
+    const [urlOrigin, urlRest] = normalized ?? parsedUrl;
+    const parsedPrefix = splitCanonicalNetUrl(prefix);
+    if (parsedPrefix) {
+      const [prefixOrigin, prefixRest] = parsedPrefix;
+      if (urlOrigin === prefixOrigin && urlRest.startsWith(prefixRest)) return prefixOrigin.length + prefixRest.length;
+    } else if (SCHEME_PREFIX.test(prefix) && urlOrigin.startsWith(prefix.toLowerCase())) return prefix.length;
+  }
+  return url.startsWith(prefix) ? prefix.length : -1;
+}
+
+export const urlMatchesPrefix = (url, prefix) => url.startsWith(prefix) || netPrefixMatchLen(url, prefix) >= 0;
+
+export function prefixMatchLen(url, prefix, allowRender = false) {
+  if (!prefix.startsWith('/')) return netPrefixMatchLen(url, prefix);
   const origin = globalThis.location?.origin;
-  if (origin && origin !== 'null' && url.startsWith(origin + prefix)) return origin.length + prefix.length;
-  if (allowRender && url.startsWith(RENDER_ORIGIN + prefix)) return RENDER_ORIGIN.length + prefix.length;
-  return -1;
+  if (origin && origin !== 'null') {
+    const length = netPrefixMatchLen(url, origin + prefix);
+    if (length >= 0) return length;
+  }
+  return allowRender ? netPrefixMatchLen(url, RENDER_ORIGIN + prefix) : -1;
 }
 function longest(url, answers = true, method = 'GET', family = 'fetch') {
   const upper = String(method ?? 'GET').toUpperCase();
-  let best, bestLen = -1;
+  let best, bestLen = -1, bestHasMethod = false;
   for (const rule of state().entries) {
     if ((rule.family ?? 'fetch') !== family) continue;
     if (!live(rule) || !answers && rule.response || rule.method !== undefined && rule.method !== upper) continue;
     const len = prefixMatchLen(url, rule.prefix, false);
     if (len < 0) continue;
-    if (!best || len > bestLen || len === bestLen && rule.method !== undefined) { best = rule; bestLen = len; }
+    const hasMethod = rule.method !== undefined;
+    // Match the native runner's priority: match length, method specificity, then table order.
+    if (!best || len > bestLen || (len === bestLen && (hasMethod || !bestHasMethod))) {
+      best = rule;
+      bestLen = len;
+      bestHasMethod = hasMethod;
+    }
   }
   return best;
 }
@@ -377,20 +503,24 @@ export const matchHold = (url, method = 'GET') => AGENT_ADMITTED && longest(Stri
 /** Select a matching stream fixture (`answer stream`) without consuming it. */
 export const matchStreamFault = (url, method = 'GET') => AGENT_ADMITTED && longest(String(url), true, method, 'stream');
 
+/** Strip query and fragment from a URL before writing it to the fault journal. */
+const logUrl = url => String(url).split(/[?#]/, 1)[0];
+
 /** Count the selected entry only when it supplies the request's outcome. */
 export function countFault(url, entry, timedOut = false) {
   entry.hits += 1;
   if (timedOut || isFailureResponse(entry.response)) entry.failureHits = (entry.failureHits ?? 0) + 1;
   if (entry.left !== null) entry.left -= 1;
-  say(timedOut ? `fetch timed out (driver fixture): ${url}` : entry.response ? `fetch answered (driver fixture): ${url}` : faultMessage(url));
+  const logged = logUrl(url);
+  say(timedOut ? `fetch timed out (driver fixture): ${logged}` : entry.response ? `fetch answered (driver fixture): ${logged}` : faultMessage(logged));
   return entry.response ?? true;
 }
 
 /** Credit a virtual timeout arranged while a fetch was parked under `hold fetch` (once per timed-out request). */
 export function countHoldTimeout(entry, url) {
-  const target = state().entries.find(f => f.family === 'hold' && f.prefix === entry.prefix && f.method === entry.method) ?? entry;
+  const target = state().entries.find(f => f.family === 'hold' && sameFaultPrefix(f.prefix, entry.prefix) && f.method === entry.method) ?? entry;
   if (target) target.failureHits = (target.failureHits ?? 0) + 1;
-  say(`fetch timed out while held (driver fault): ${url}`);
+  say(`fetch timed out while held (driver fault): ${logUrl(url)}`);
 }
 
 function pruneParked() {
@@ -406,7 +536,7 @@ export function parkFetch(runtime, wait, rule, url, method, exactDeadlineAt, tim
   if (!clock) throw new Error('hold fetch requires the session clock');
   const s = state();
   rule.hits += 1;
-  say(`fetch held (driver fault): ${url}`);
+  say(`fetch held (driver fault): ${logUrl(url)}`);
   if (signal?.aborted) return Promise.reject(signal.reason);
   if (safe && isLetGo?.()) return Promise.reject(Object.assign(new Error('the answer was let go while held'), { kind: 'Aborted' }));
   const { call, kind, loose } = wait ?? {};
@@ -494,30 +624,30 @@ export function parkFetch(runtime, wait, rule, url, method, exactDeadlineAt, tim
 /** Count a stream fixture match on the current live rule for (prefix, method) (buffered >= 400 also increments failureHits). */
 export function countStreamFault(url, entry) {
   const method = entry.method === undefined ? undefined : entry.method.toUpperCase();
-  const target = state().entries.find(f => f.family === 'stream' && f.prefix === entry.prefix && f.method === method) ?? entry;
+  const target = state().entries.find(f => f.family === 'stream' && sameFaultPrefix(f.prefix, entry.prefix) && f.method === method) ?? entry;
   target.hits += 1;
   if (entry.stream?.body !== undefined && entry.stream.status >= 400) target.failureHits = (target.failureHits ?? 0) + 1;
-  say(`stream answered (driver fixture): ${url}`);
+  say(`stream answered (driver fixture): ${logUrl(url)}`);
   return entry.stream;
 }
 
 /** Record an arranged mid-stream `fail` or virtual idle timeout so `expect no failures` treats it as arranged. */
 export function countStreamFailure(entry, url) {
   if (entry) entry.failureHits = (entry.failureHits ?? 0) + 1;
-  say(`stream failed (driver fixture): ${url}`);
+  say(`stream failed (driver fixture): ${logUrl(url)}`);
 }
 
 /** Credit a stream fixture hit and/or arranged failure against the exact `(stream, prefix, method)` ledger entry. */
 export function countStreamCreditByPrefix(prefix, method, url, countHit, countFailure) {
   const upper = method == null ? undefined : String(method).toUpperCase();
-  const entry = state().entries.find(f => f.family === 'stream' && f.prefix === prefix && f.method === upper);
+  const entry = state().entries.find(f => f.family === 'stream' && sameFaultPrefix(f.prefix, prefix) && f.method === upper);
   if (countHit) {
     if (entry) entry.hits += 1;
-    say(`stream answered (driver fixture): ${url ?? prefix}`);
+    say(`stream answered (driver fixture): ${logUrl(url ?? prefix)}`);
   }
   if (countFailure) {
     if (entry) entry.failureHits = (entry.failureHits ?? 0) + 1;
-    if (!countHit) say(`stream failed (driver fixture): ${url ?? prefix}`);
+    if (!countHit) say(`stream failed (driver fixture): ${logUrl(url ?? prefix)}`);
   }
 }
 
@@ -585,14 +715,16 @@ export function takeSourceFault(source) {
 }
 
 /** Consume a live `answer source` fixture, decoding against `globalThis.__exactSourceTypes` when available. */
-export function takeSourceAnswer(source) {
+export function takeSourceAnswer(source, reader) {
   if (!AGENT_ADMITTED) return null;
   const entry = state().entries.find(f => f.family === 'source' && f.hasAnswer && live(f) && f.prefix === source);
   if (!entry) return null;
   entry.hits += 1;
   if (entry.left !== null) entry.left -= 1;
   say(`source answered (driver fixture): ${source}`);
-  const schema = globalThis.__exactSourceTypes?.[source]?.[1];
+  const typeEntry = globalThis.__exactSourceTypes?.[source];
+  const readers = typeEntry?.[2];
+  const schema = reader !== undefined && readers && Object.hasOwn(readers, reader) ? readers[reader] : typeEntry?.[1];
   const value = schema !== undefined ? decodeSourceValue(entry.answer, schema) : structuredClone(entry.answer);
   return { value };
 }
@@ -608,21 +740,194 @@ export const faultMatches = url => AGENT_ADMITTED && state().entries.length > 0 
 
 export const faultMessage = url => `fetch failed (driver fault): ${url}`;
 
+const MAX_CAPTURE_BODY_BYTES = 64 * 1024;
+const CREDENTIAL_HEADERS = new Set(['authorization', 'proxy-authorization', 'cookie']);
+// The platform operations a matched request's capture uses (#3518), taken as this module loads, before app code runs,
+// so an app that replaces one (a `TextEncoder` hook, a typed array's own `byteLength`) changes neither the record nor
+// the answer. A production build writes AGENT_ADMITTED false and takes none.
+const platform = AGENT_ADMITTED ? platformOperations() : null;
+
+function platformOperations() {
+  const uncurry = fn => fn ? Function.prototype.call.bind(fn) : null;
+  const getter = (proto, name) => uncurry(Object.getOwnPropertyDescriptor(proto, name)?.get);
+  const typed = Object.getPrototypeOf(Uint8Array.prototype), view = DataView.prototype;
+  const form = typeof URLSearchParams === 'function' ? URLSearchParams.prototype : null;
+  const encoder = new TextEncoder(), encode = uncurry(TextEncoder.prototype.encode);
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }), decode = uncurry(TextDecoder.prototype.decode);
+  return {
+    encode: text => encode(encoder, text),
+    decode: bytes => decode(decoder, bytes),
+    Uint8: Uint8Array,
+    isView: ArrayBuffer.isView,
+    bufferLength: getter(ArrayBuffer.prototype, 'byteLength'),
+    typedBuffer: getter(typed, 'buffer'), typedOffset: getter(typed, 'byteOffset'), typedLength: getter(typed, 'byteLength'),
+    viewBuffer: getter(view, 'buffer'), viewOffset: getter(view, 'byteOffset'), viewLength: getter(view, 'byteLength'),
+    set: uncurry(Uint8Array.prototype.set),
+    formText: uncurry(form?.toString),
+    formEntries: uncurry(form?.entries),
+    formNext: form && uncurry(Object.getPrototypeOf(new URLSearchParams().entries()).next),
+  };
+}
+
+// A credential header keeps presence only. The map has no prototype, so a header named `__proto__` is kept as natively.
+function captureHeaders(headers) {
+  const out = Object.create(null);
+  for (const [rawName, rawValue] of headers) {
+    const name = String(rawName).toLowerCase();
+    if (CREDENTIAL_HEADERS.has(name)) { out[name] = null; continue; }
+    const val = String(rawValue).replace(/^[ \t]+|[ \t]+$/g, '');
+    out[name] = Object.hasOwn(out, name) ? `${out[name]}, ${val}` : val;
+  }
+  return out;
+}
+
+function captureBodyBytes(bytes) {
+  if (bytes.byteLength > MAX_CAPTURE_BODY_BYTES) return { body: null, bodyOverLimit: true, bodyBytes: bytes.byteLength };
+  try { return { body: platform.decode(bytes) }; }
+  catch { return { body: null, bodyBinary: true, bodyBytes: bytes.byteLength }; }
+}
+
+function captureBodyString(text) {
+  // Every UTF-16 code unit encodes to at least one UTF-8 byte, so skip allocating when length already exceeds the cap.
+  if (text.length > MAX_CAPTURE_BODY_BYTES) return { body: null, bodyOverLimit: true };
+  return captureBodyBytes(platform.encode(text));
+}
+
+function tryUrlSearchParams(value) {
+  const { formText, formEntries, formNext } = platform;
+  if (!formText || typeof value !== 'object' || value === null) return null;
+  let iter;
+  try { iter = formEntries(value); } catch { return null; }
+  try {
+    let minLen = 0, first = true;
+    for (;;) {
+      const step = formNext(iter);
+      if (step.done) break;
+      const pair = step.value;
+      minLen += (first ? 0 : 1) + pair[0].length + 1 + pair[1].length;
+      first = false;
+      if (minLen > MAX_CAPTURE_BODY_BYTES) return { body: null, bodyOverLimit: true };
+    }
+    return captureBodyString(formText(value));
+  } catch {
+    return { body: null, bodyUnreadable: 'URLSearchParams body is not captured' };
+  }
+}
+
+// A BufferSource's bytes, copied through the platform's own getters; null for any other body.
+function tryBinaryBody(value) {
+  const p = platform;
+  if (typeof value !== 'object' || value === null) return null;
+  let buffer = value, byteOffset = 0, byteLength;
+  if (p.isView(value)) {
+    try { buffer = p.typedBuffer(value); byteOffset = p.typedOffset(value); byteLength = p.typedLength(value); }
+    catch { buffer = p.viewBuffer(value); byteOffset = p.viewOffset(value); byteLength = p.viewLength(value); }
+  } else {
+    try { byteLength = p.bufferLength(value); } catch { return null; }
+  }
+  if (byteLength > MAX_CAPTURE_BODY_BYTES) return { body: null, bodyOverLimit: true, bodyBytes: byteLength };
+  try {
+    const bytes = new p.Uint8(byteLength);
+    p.set(bytes, new p.Uint8(buffer, byteOffset, byteLength));
+    return captureBodyBytes(bytes);
+  } catch {
+    return { body: null, bodyUnreadable: 'bytes body is not captured' };
+  }
+}
+
+/** Synchronously snapshot a matched `answer fetch` request from bytes already in memory. Never opens a stream reader,
+ * reads a file or Blob, calls a getter of the app's body or awaits, and never throws: a request it cannot read is
+ * recorded as such, and the fixture answers it as it would unrecorded. */
+export function captureSyncRequest(request, syncBody) {
+  try {
+    const snap = { method: String(request.method).toUpperCase(), headers: captureHeaders(request.headers), body: '' };
+    if (request.body == null) return snap;
+    if (typeof syncBody === 'string') return Object.assign(snap, captureBodyString(syncBody));
+    const known = tryUrlSearchParams(syncBody) ?? tryBinaryBody(syncBody);
+    if (known) return Object.assign(snap, known);
+    // A browser reads these only asynchronously; natively the prelude has made them bytes, which are recorded.
+    let reason = 'stream or Request body is not captured';
+    if (typeof Blob === 'function' && syncBody instanceof Blob) reason = 'Blob or file body is not captured';
+    else if (typeof FormData === 'function' && syncBody instanceof FormData) reason = 'FormData body is not captured';
+    else if (typeof ReadableStream === 'function' && syncBody instanceof ReadableStream) reason = 'ReadableStream body is not captured';
+    return Object.assign(snap, { body: null, bodyUnreadable: reason });
+  } catch {
+    return { unreadable: true };
+  }
+}
+
+export const nextFetchSeq = () => AGENT_ADMITTED && !globalThis.__exactRender
+  ? (globalThis.__exactFetchSeq = (globalThis.__exactFetchSeq ?? 0) + 1)
+  : 0;
+
+export function recordFetch(entry, snapshot, seq) {
+  if (!AGENT_ADMITTED || !entry || !snapshot) return null;
+  const s = state();
+  const method = entry.method === undefined ? undefined : entry.method.toUpperCase();
+  let rec = s.fetches.find(r => sameFaultPrefix(r.prefix, entry.prefix) && r.method === method);
+  if (rec) {
+    rec.times += 1;
+    if (seq >= rec.lastSeq) { rec.lastSeq = seq; rec.last = snapshot; }
+  } else {
+    rec = { prefix: entry.prefix, ...(method === undefined ? {} : { method }), times: 1, lastSeq: seq, last: snapshot };
+    s.fetches.push(rec);
+  }
+  return rec;
+}
+
+/** `state.fetches` (#3518): each `answer fetch` fixture's count, and with `reveal` its last request. A request may carry
+ * a secret anywhere, so only the test runner's revealed read, which it compares and never prints, sees one. */
+export const fetchesJson = reveal => state().fetches.map(({ lastSeq: _, last, ...rest }) => reveal
+  ? { ...rest, last: last.unreadable ? last : { ...last, headers: { ...last.headers } } }
+  : rest);
+
 /** The table as `state.faults` shows it. */
 export const faultsJson = () => {
   pruneParked();
   const s = state();
   return s.entries.map(f => f.family === 'hold'
-    ? { ...f, parked: s.parked.filter(p => !p.done && p.rulePrefix === f.prefix && p.ruleMethod === f.method).length }
+    ? { ...f, parked: s.parked.filter(p => !p.done && sameFaultPrefix(p.rulePrefix, f.prefix) && p.ruleMethod === f.method).length }
     : { ...f });
 };
 
-/** Rendered answers affected by this test, including a prefix disarmed before reload. */
-export function checkpointFaults(checkpoint) {
+/** Remaining `source` rules as launch lines (or `null` when none), mirroring `Faults::source_spec`. */
+export function sourceFaultSpec() {
+  if (!AGENT_ADMITTED) return null;
+  const sources = state().entries.filter(f => f.family === 'source');
+  return sources.length ? `${faultSpecOf(sources)}\n` : null;
+}
+
+/** Whether the table holds a `source` rule for `source`, mirroring `Faults::has_source_rule`. */
+export function hasSourceRule(source) {
+  return AGENT_ADMITTED && state().entries.some(f => f.family === 'source' && f.prefix === source);
+}
+
+/** Non-source page rules' serialized bytes including hit-count growth, for bounding wasm's combined table. */
+export const pageFaultBytes = () => AGENT_ADMITTED ? tableBytes(state().entries.filter(f => f.family !== 'source')) : 0;
+
+/** Rendered answers affected by this test, including a prefix disarmed before reload. A source rule the render carried
+ * (`faults`, source rules only) settled its own rows there, which are not asked again; `restore` puts what remains of
+ * each in this page's table, for the JS target's asks. The wasm runner takes the carried rules itself, and only when
+ * the checkpoint is its logic's and location's, so its merge keeps the bound there. */
+export function checkpointFaults(checkpoint, restore = false) {
   if (!AGENT_ADMITTED) return [];
   const entries = state().entries;
-  const fromUrls = (checkpoint.urls ?? []).flatMap((urls, k) => urls.some(url => entries.some(f => f.family !== 'source' && prefixMatchLen(url, f.prefix, true) >= 0)) ? [k] : []);
-  const sources = new Set(entries.filter(f => f.family === 'source').map(f => f.prefix));
+  if (checkpoint.faults !== undefined && typeof checkpoint.faults !== 'string')
+    throw new Error('faults: expected a string');
+  const carried = checkpoint.faults === undefined ? [] : parseFaults(checkpoint.faults);
+  if (checkpoint.faults !== undefined && (!carried.length || carried.some(f => f.family !== 'source')))
+    throw new Error('faults: only source rules are allowed in a checkpoint');
+  if (checkpoint.urls !== undefined && !(Array.isArray(checkpoint.urls) && checkpoint.urls.every(u => Array.isArray(u) && u.every(s => typeof s === 'string'))))
+    throw new Error('urls: invalid list');
+  if (restore && carried.length) {
+    // Merged by source name as `Faults::for_checkpoint` (runner/src/runner/faults.rs) merges, within the table's bound.
+    const next = [...entries.filter(f => f.family !== 'source' || !carried.some(c => c.prefix === f.prefix)), ...carried];
+    tableFits(next);
+    entries.splice(0, entries.length, ...next);
+  }
+  const count = Array.isArray(checkpoint.answers) ? checkpoint.answers.length : Infinity;
+  const fromUrls = (checkpoint.urls ?? []).flatMap((urls, k) => k < count && urls.some(url => entries.some(f => f.family !== 'source' && prefixMatchLen(url, f.prefix, true) >= 0)) ? [k] : []);
+  const sources = new Set(entries.filter(f => f.family === 'source' && !carried.some(c => c.prefix === f.prefix)).map(f => f.prefix));
   if (!sources.size || !Array.isArray(checkpoint.answers)) return fromUrls;
   const fromSources = checkpoint.answers.flatMap((row, k) => Array.isArray(row) && sources.has(row[1]) ? [k] : []);
   return [...new Set([...fromUrls, ...fromSources])];
@@ -630,26 +935,48 @@ export function checkpointFaults(checkpoint) {
 
 /** The wasm checkpoint's digest carries driver boot facts separately from the rendered bytes. */
 export function drivenCheckpoint(text) {
+  const entries = AGENT_ADMITTED ? state().entries : [];
   const split = text.indexOf('\n');
-  const affected = checkpointFaults(JSON.parse(text.slice(split + 1)));
-  return `${text.slice(0, split)} driven:${affected.join(',')}${text.slice(split)}`;
+  if (split < 0) return text;
+  let affected = [], other = 0;
+  try {
+    const cp = JSON.parse(text.slice(split + 1));
+    affected = checkpointFaults(cp);
+    if (cp?.faults !== undefined) other = tableBytes(entries.filter(f => f.family !== 'source'));
+  } catch {
+    // Leave unreadable checkpoints to `read_checkpoint` (host/web/src/page.rs), which logs and boots fresh.
+  }
+  const suffix = other ? `;${other}` : '';
+  return `${text.slice(0, split)} driven:${affected.join(',')}${suffix}${text.slice(split)}`;
 }
 
-/** The agent's `faults` operation: `{fail, times?}` / `{answer}` / `{answerStream}` / `{answerSource}` arms, `{pass}` / `{passStream}` / `{passSource}` disarms; the reply is the table. */
-export function faultOp(req) {
+/** Apply a fault operation or read the current table with `{}`. */
+export function faultOp(req, options) {
+  const refused = faultOperationError(req);
+  if (refused) return refused;
   const { entries } = state();
+  const fits = next => tableFits(options?.excludeSource ? next.filter(f => f.family !== 'source') : next, options);
   if (req.answerSource !== undefined) {
     if (typeof req.answerSource !== 'string' || !req.answerSource || /[\t\r\n]/.test(req.answerSource)) return { malformed: true, error: 'answer source needs a source name without tabs or newlines' };
-    if (!Object.hasOwn(req, 'value')) return { malformed: true, error: 'answer source needs a JSON value' };
+    if (!Object.hasOwn(req, 'value') || req.value === undefined) return { malformed: true, error: 'answer source needs a JSON value' };
     const types = globalThis.__exactSourceTypes;
     if (types) {
       if (!Object.hasOwn(types, req.answerSource)) return { error: `answer source ${req.answerSource}: the app has no source \`${req.answerSource}\`` };
-      try { decodeSourceValue(req.value, types[req.answerSource][1]); } catch (e) { return { malformed: true, error: `answer source ${req.answerSource}: ${e.message}` }; }
+      const typeEntry = types[req.answerSource];
+      const readers = typeEntry[2];
+      const names = readers ? Object.keys(readers) : [];
+      if (names.length) {
+        for (const name of names) {
+          try { decodeSourceValue(req.value, readers[name]); } catch (e) { return { malformed: true, error: `answer source ${req.answerSource}: ${e.message}, as \`${name.split('#')[0]}\` reads it` }; }
+        }
+      } else {
+        try { decodeSourceValue(req.value, typeEntry[1]); } catch (e) { return { malformed: true, error: `answer source ${req.answerSource}: ${e.message}` }; }
+      }
     }
     const same = f => f.family === 'source' && f.prefix === req.answerSource;
     const next = entries.filter(f => !same(f));
     next.push({ family: 'source', prefix: req.answerSource, hasAnswer: true, answer: req.value, times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.failSource !== undefined) {
     if (typeof req.failSource !== 'string' || !req.failSource || /[\t\r\n]/.test(req.failSource)) return { malformed: true, error: 'fail source needs a source name without tabs or newlines' };
@@ -658,7 +985,7 @@ export function faultOp(req) {
     const same = f => f.family === 'source' && f.prefix === req.failSource;
     const next = entries.filter(f => !same(f)), times = req.times ?? null;
     next.push({ family: 'source', prefix: req.failSource, ...(typeof req.message === 'string' ? { message: req.message } : {}), times, left: times, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.passSource !== undefined) {
     const matching = entries.filter(f => f.family === 'source' && f.prefix === req.passSource);
@@ -672,61 +999,61 @@ export function faultOp(req) {
       method = fixtureMethod(req.method, 'answer stream');
       if (method === 'HEAD' && stream.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule');
     } catch (e) { return { malformed: true, error: e.message }; }
-    const same = f => f.family === 'stream' && f.prefix === req.answerStream && f.method === method;
+    const same = f => f.family === 'stream' && sameFaultPrefix(f.prefix, req.answerStream) && f.method === method;
     const next = entries.filter(f => !same(f));
     next.push({ family: 'stream', prefix: req.answerStream, ...(method === undefined ? {} : { method }), times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true, stream });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.passStream !== undefined) {
-    const matching = entries.filter(f => f.family === 'stream' && f.prefix === req.passStream);
+    const matching = entries.filter(f => f.family === 'stream' && sameFaultPrefix(f.prefix, req.passStream));
     if (!matching.length) return { error: `pass stream "${req.passStream}": no stream fixture was armed for it` };
     for (const rule of matching) rule.armed = false;
   } else if (req.answer !== undefined) {
     if (typeof req.answer !== 'string' || !req.answer || /[\t\r\n]/.test(req.answer)) return { malformed: true, error: 'answer fetch needs a URL prefix without tabs or newlines' };
     let response, method;
     try { response = fixtureResponse(req.response); method = fixtureMethod(req.method); } catch (e) { return { malformed: true, error: e.message }; }
-    const same = f => (f.family ?? 'fetch') === 'fetch' && f.prefix === req.answer && f.method === method;
+    const same = f => (f.family ?? 'fetch') === 'fetch' && sameFaultPrefix(f.prefix, req.answer) && f.method === method;
     const next = entries.filter(f => !same(f));
     next.push({ prefix: req.answer, ...(method === undefined ? {} : { method }), times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true, response });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.fail !== undefined) {
     if (typeof req.fail !== 'string' || !req.fail) return { malformed: true, error: 'fail fetch needs a URL prefix' };
     if (req.times !== undefined && !(Number.isInteger(req.times) && req.times >= 1 && req.times <= 0xffffffff)) return { malformed: true, error: 'fail fetch: `times` is a positive integer' };
-    const same = f => (f.family ?? 'fetch') === 'fetch' && f.prefix === req.fail && f.method === undefined;
+    const same = f => (f.family ?? 'fetch') === 'fetch' && sameFaultPrefix(f.prefix, req.fail) && f.method === undefined;
     const next = entries.filter(f => !same(f)), times = req.times ?? null;
     next.push({ prefix: req.fail, times, left: times, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.hold !== undefined) {
     if (typeof req.hold !== 'string' || !req.hold || /[\t\r\n]/.test(req.hold)) return { malformed: true, error: 'hold fetch needs a URL prefix without tabs or newlines' };
     let method;
     try { method = fixtureMethod(req.method, 'hold fetch'); } catch (e) { return { malformed: true, error: e.message }; }
-    const same = f => f.family === 'hold' && f.prefix === req.hold && f.method === method;
+    const same = f => f.family === 'hold' && sameFaultPrefix(f.prefix, req.hold) && f.method === method;
     const next = entries.filter(f => !same(f));
     next.push({ family: 'hold', prefix: req.hold, ...(method === undefined ? {} : { method }), times: null, left: null, hits: 0, failureHits: entries.find(same)?.failureHits ?? 0, armed: true });
-    try { tableFits(next); } catch (e) { return { malformed: true, error: e.message }; }
+    try { fits(next); } catch (e) { return { malformed: true, error: e.message }; }
     entries.splice(0, entries.length, ...next);
   } else if (req.release !== undefined) {
     if (typeof req.release !== 'string' || !req.release || /[\t\r\n]/.test(req.release)) return { malformed: true, error: 'release fetch needs a URL prefix without tabs or newlines' };
     let method;
     try { method = fixtureMethod(req.method, 'release fetch'); } catch (e) { return { malformed: true, error: e.message }; }
     pruneParked();
-    const matching = entries.filter(f => f.family === 'hold' && f.prefix === req.release && f.armed && (method === undefined || f.method === method));
+    const matching = entries.filter(f => f.family === 'hold' && sameFaultPrefix(f.prefix, req.release) && f.armed && (method === undefined || f.method === method));
     for (const rule of matching) rule.armed = false;
-    const toRelease = state().parked.filter(p => !p.done && prefixMatchLen(p.url, req.release, false) >= 0 && (method === undefined || p.method === method));
+    const toRelease = state().parked.filter(p => !p.done && (sameFaultPrefix(p.rulePrefix, req.release) || prefixMatchLen(p.url, req.release, false) >= 0) && (method === undefined || p.method === method));
     if (!matching.length && !toRelease.length) return { error: `release fetch "${req.release}" matched no armed hold or parked fetch` };
     for (const p of toRelease) p.release();
   } else if (req.pass !== undefined) {
-    const matching = entries.filter(f => (f.family ?? 'fetch') === 'fetch' && f.prefix === req.pass);
+    const matching = entries.filter(f => (f.family ?? 'fetch') === 'fetch' && sameFaultPrefix(f.prefix, req.pass));
     if (!matching.length) return { error: `pass fetch "${req.pass}": no fault was armed for it` };
     for (const rule of matching) rule.armed = false;
   }
   return { faults: faultsJson() };
 }
 
-// The wasm host's glue loads this file after paint for the agent's `faults` (glue.js `loadAfterPaint`).
+// The wasm host's staged loader reads the helpers from `exact`.
 if (AGENT_ADMITTED && globalThis.exact) {
-  globalThis.exact.faults = { faultOp, countStreamFailureByPrefix, countStreamCreditByPrefix };
+  globalThis.exact.faults = { faultOp, faultsJson, fetchesJson, pageFaultBytes, countStreamFailureByPrefix, countStreamCreditByPrefix };
   globalThis.exact.drivenCheckpoint = drivenCheckpoint;
 }

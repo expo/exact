@@ -36,6 +36,7 @@ pub mod size_cache;
 mod table;
 pub(crate) mod text_item;
 mod titles;
+pub use hoist::LayoutAnchor;
 pub use publication::compute;
 pub(crate) use publication::overflow_extent;
 
@@ -71,6 +72,11 @@ pub struct LayoutReceipt {
     pub updated: Vec<NodeKey>,
     /// Leaves whose resolved exclusions changed bitwise, in preorder (LLP 1043.000 D4).
     pub flow_changed: Vec<NodeKey>,
+    /// Boxes under this root that the kernel restyled in place outside a commit since the last
+    /// receipt: observations, captures, native targets, owner segments, container units,
+    /// environment and viewport changes, control fonts, or bar items (LLP 1123 D5, D9, D16). One
+    /// whose frame stayed is in no other list, and a host draws and hits it again by these.
+    pub restyled: Vec<NodeKey>,
     /// Intersecting auto-height paragraphs that auto-height flow refused, in
     /// preorder; each names its `FlowRefusal` (LLP 1043.000 §8).
     pub flow_skipped: Vec<NodeKey>,
@@ -112,6 +118,14 @@ pub fn link_grid_layout() {
     taffy::link_grid();
 }
 
+type MeasureFn<'a> = dyn FnMut(
+        LayoutInput,
+        NodeId,
+        Option<&mut MeasureContext>,
+        &taffy::Style,
+    ) -> taffy::tree::LayoutOutput
+    + 'a;
+
 /// The engine tree. Measured leaves retain their height proof and bounded offers.
 /// A copy is a trial's (`Kernel::measure_block`): laid out and dropped.
 #[derive(Clone)]
@@ -151,6 +165,7 @@ pub struct LayoutTree {
     pub(crate) boundary_replays: usize,
     // Derived heights only. Retain capacity across frames and owner changes.
     presented_heights: Vec<(NodeKey, NodeId, f32)>,
+    pub(crate) height_slots: IdMap<NodeKey, Option<usize>>,
     // Slots whose MeasureContext carries flow shapes, and leaves whose shapes
     // did not reach a fixed point in the last settle (a defect, journalled).
     flowing: IdSet<u32>,
@@ -351,6 +366,11 @@ impl LayoutTree {
         self.taffy.grid_origin(node)
     }
 
+    /// A scroll container's padded in-flow bounds in its padding box's frame (patch 101).
+    pub(crate) fn inflow_bounds(&self, node: NodeId) -> Option<taffy::geometry::Rect<f32>> {
+        self.taffy.inflow_bounds(node)
+    }
+
     /// An empty tree. It lays out a grid once [`link_grid_layout`] has run.
     pub fn new() -> Self {
         // Frames are CSS pixel geometry, not a host's raster grid. Rounding
@@ -383,6 +403,7 @@ impl LayoutTree {
             #[cfg(test)]
             boundary_replays: 0,
             presented_heights: Vec::new(),
+            height_slots: IdMap::default(),
             flowing: IdSet::default(),
             unsettled: IdSet::default(),
             shared: Interner::default(),
@@ -563,37 +584,35 @@ impl LayoutTree {
                 .get_or_insert_with(|| "presented height has no engine node".into());
             return;
         }
-        for i in 0..self.presented_heights.len() {
-            let (key, node, _) = self.presented_heights[i];
-            if !samples.iter().any(|p| p.node == key) {
-                if let Some(slot) = arena.resolve(key) {
-                    self.write_style(node, taffy_style(arena, slot));
-                }
+        let mut active = std::mem::take(&mut self.presented_heights);
+        self.height_slots.clear();
+        self.height_slots
+            .extend(samples.iter().map(|p| (p.node, None)));
+        let mut kept = 0;
+        active.retain(|&(key, node, _)| {
+            if let Some(at) = self.height_slots.get_mut(&key) {
+                *at = Some(kept);
+                kept += 1;
+                return true;
             }
-        }
-        self.presented_heights
-            .retain(|(key, _, _)| samples.iter().any(|p| p.node == *key));
+            if let Some(slot) = arena.resolve(key) {
+                self.write_style(node, taffy_style(arena, slot));
+            }
+            false
+        });
         for p in samples {
             let node = arena.taffy(p.node.index).expect("preflighted engine node");
             let next = (p.node, node, p.px);
-            let existing = self
-                .presented_heights
-                .iter()
-                .position(|(key, _, _)| *key == p.node);
-            if existing.is_some_and(|i| self.presented_heights[i] == next) {
-                continue;
+            match self.height_slots[&p.node] {
+                Some(i) if active[i] == next => continue,
+                Some(i) => active[i] = next,
+                None => active.push(next),
             }
-            // Replace directly: restoring first would dirty twice and could
-            // momentarily reinstall an obsolete authored target.
             let mut style = taffy_style(arena, p.node.index);
             style.size.height = taffy::style::Dimension::length(p.px);
             self.write_style(node, style);
-            if let Some(i) = existing {
-                self.presented_heights[i] = next;
-            } else {
-                self.presented_heights.push(next);
-            }
         }
+        self.presented_heights = active;
     }
 
     /// A content region trial does not compose with height projections yet.
@@ -1158,8 +1177,7 @@ impl LayoutTree {
                             let shared = || crate::control::shared_size(arena, slot);
                             arena.intrinsic(slot).or_else(shared).unwrap_or_else(|| {
                                 kind.map_or((0.0, 0.0), |kind| {
-                                    let font = crate::generated::StyleId::FontSize;
-                                    kind.default_size(arena.computed_source(slot, font).font_size)
+                                    crate::control::default_size(arena, slot, kind)
                                 })
                             })
                         };
@@ -1319,30 +1337,25 @@ impl LayoutTree {
                 Baselines::from_first(first_baseline.map(|b| b + inset.top + offset));
             output
         };
+        let measure: &mut MeasureFn<'_> = &mut measure;
         let _held = replay::replay(
             &mut self.taffy,
             &baselines_unread,
             &mut self.absolute,
             boundaries,
-            &mut measure,
+            measure,
         )?;
         #[cfg(test)]
         {
             self.boundary_replays = _held;
         }
-        // `&mut measure`, as the boundaries take it: one measure type, so the
-        // engine's algorithms compile once (by value, every app carried two
-        // copies; LLP 1047.001).
+        // `&mut dyn FnMut`, shared with boundary replay and grid text items:
+        // one measure type, so the engine's algorithms compile once (LLP 1047.001).
         let result = self
             .taffy
-            .compute_layout_with_measure(root, available, &mut measure);
+            .compute_layout_with_measure(root, available, &mut *measure);
         result.map_err(|e| LayoutError::Engine(format!("compute_layout: {e:?}")))?;
-        replay::check(
-            &self.taffy,
-            (root, available),
-            &mut self.absolute,
-            &mut measure,
-        );
+        replay::check(&self.taffy, (root, available), &mut self.absolute, measure);
         self.fitting.extend(fitted);
         self.provisional_chrome |= provisional_button;
         if let Some(view) = invalid_button {

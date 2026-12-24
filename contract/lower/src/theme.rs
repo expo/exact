@@ -16,17 +16,24 @@ pub(crate) mod packages;
 use bind::Lowering;
 pub(crate) use bind::{bind, fold, profiles, Refusals, Sink};
 pub(crate) mod retained;
+mod row_index;
 pub mod rows;
 pub(crate) mod scan;
 mod scheme;
 pub(crate) use scheme::one_scheme_tokens;
+mod whole;
+pub(crate) use whole::{
+    authored_literals_in, column_rule_width_missing_token, custom_prop_token_error,
+    reconcile_split_errors, shorthand_unknown_token, style_value_leaves,
+    vertical_align_missing_token, whole_token_errors_leaf, WholeLiterals,
+};
 
 use crate::{LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, File, Span};
 use exact_forma as forma;
 use exact_kernel::style::{roles, theme};
 use exact_kernel::{Color, ColorValue};
-pub(crate) use scan::{literal_leaves, words};
+pub(crate) use scan::literal_leaves;
 
 /// One resolved entry: the names it answers to and the colour text it
 /// stands for, which names no entry.
@@ -63,7 +70,7 @@ fn kind_code(kind: forma::Kind) -> Option<u8> {
 }
 
 /// The kernel's kind for a kind, as [`kind_code`].
-fn kernel_kind(kind: forma::Kind) -> Option<exact_kernel::style::theme::Kind> {
+pub(super) fn kernel_kind(kind: forma::Kind) -> Option<exact_kernel::style::theme::Kind> {
     use exact_kernel::style::theme::Kind;
     Some(match kind {
         forma::Kind::Color => Kind::Color,
@@ -226,9 +233,10 @@ impl Lowerer<'_> {
         file: &File,
         root: &Component,
         bindable: bool,
-        asset_root: Option<&std::path::Path>,
+        dirs: crate::Roots<'_>,
+        params: Vec<crate::params::ParamToken>,
     ) -> exact_kernel::style::theme::ThemeScope {
-        crate::icons::clear(asset_root);
+        crate::icons::clear(dirs.manifest);
         ROLES.with(|r| r.borrow_mut().clear());
         crate::control_roles::note_accent(None);
         AXES.with(|axes| axes.borrow_mut().clear());
@@ -240,10 +248,10 @@ impl Lowerer<'_> {
         MOTION.with(|m| m.borrow_mut().clear());
         // The components' params, tokens of the design (D15): an app with
         // params and no design has one of them alone.
-        let params = crate::params::tokens(file);
         PARAMS.with(|p| *p.borrow_mut() = params.clone());
-        SHOWN.with(|p| *p.borrow_mut() = params.clone());
-        let found = self.design(file).or_else(|| {
+        let designed = self.design(file);
+        whole::record_known(file, &params, designed.as_ref().map(|(d, _)| d));
+        let found = designed.or_else(|| {
             (!params.is_empty()).then(|| (forma::Design::default(), Origin::Inline(Vec::new())))
         });
         let Some((mut design, origin)) = found else {
@@ -317,10 +325,12 @@ impl Lowerer<'_> {
         crate::params::add_to(&mut design, &kinded, &identities);
         let scope = self.types.component_scope(root, &self.types.components[0]);
         let typing = rows::Typing::new(scope.clone(), self.types.shapes.clone());
-        let declared = std::sync::Arc::new(rows::Declared::new(
-            self.declared_fonts.clone(),
-            self.font_files.clone(),
-        ));
+        let declared = std::sync::Arc::new(
+            rows::Declared::new(self.declared_fonts.clone(), self.font_files.clone()).with_assets(
+                dirs.assets.map(std::path::Path::to_path_buf),
+                file.package_designs.clone(),
+            ),
+        );
         let mut said = retained::scan(
             file,
             root,
@@ -407,7 +417,7 @@ impl Lowerer<'_> {
         };
         // Each SVG under the assets of the root whose file writes it (stage 13).
         let home = |icon: &forma::Icon| {
-            crate::icons::Home::of(icon, asset_root, &file.package_designs, &kinded)
+            crate::icons::Home::of(icon, dirs.assets, &file.package_designs, &kinded)
         };
         let refused = crate::icons::declare(
             &folding.icons,
@@ -505,6 +515,12 @@ impl Lowerer<'_> {
             )
         } else if d.line >= SYNTHETIC {
             let s = &synthetic[(d.line - SYNTHETIC) as usize];
+            let subject = d
+                .message
+                .strip_prefix('`')
+                .and_then(|rest| rest.find('`').map(|end| format!("`{}`", &rest[..end])))
+                .unwrap_or_else(|| s.expr.clone());
+            self.refused_synthetic.push((s.span, d.id, subject));
             (s.span, format!("`{}`: {}", s.expr, d.message))
         } else {
             (
@@ -554,8 +570,50 @@ thread_local! {
     /// The app's components' params as tokens while its styles are lowered
     /// (D15): what a refusal names by full name, and what checks them.
     static PARAMS: std::cell::RefCell<Vec<crate::params::ParamToken>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Every param, a bad kind's too: what a refusal names by full name.
-    static SHOWN: std::cell::RefCell<Vec<crate::params::ParamToken>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Every param, a bad kind's too, with a lazy token-to-full-name index:
+    /// what a refusal names by full name.
+    static SHOWN: std::cell::RefCell<ShownParams> = const {
+        std::cell::RefCell::new(ShownParams {
+            params: Vec::new(),
+            index: None,
+        })
+    };
+}
+
+/// The app's component params and their lazy token-to-full-name index.
+#[derive(Default)]
+pub(crate) struct ShownParams {
+    params: Vec<crate::params::ParamToken>,
+    index: Option<crate::params::Shown>,
+}
+
+impl ShownParams {
+    fn set(&mut self, params: Vec<crate::params::ParamToken>) {
+        self.params = params;
+        self.index = None;
+    }
+
+    fn rewrite<'a>(&mut self, message: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.params.is_empty() || !message.contains(crate::params::PREFIX) {
+            return std::borrow::Cow::Borrowed(message);
+        }
+        let index = self
+            .index
+            .get_or_insert_with(|| crate::params::Shown::new(&self.params));
+        std::borrow::Cow::Owned(index.text(message))
+    }
+}
+
+pub(crate) fn set_shown(params: Vec<crate::params::ParamToken>) {
+    SHOWN.with(|p| p.borrow_mut().set(params));
+}
+
+pub(crate) fn take_shown() -> ShownParams {
+    SHOWN.with(|p| std::mem::take(&mut *p.borrow_mut()))
+}
+
+pub(crate) fn restore_shown(shown: ShownParams) {
+    SHOWN.with(|p| *p.borrow_mut() = shown);
 }
 
 /// Forget the last design's roles.
@@ -568,22 +626,39 @@ pub(crate) fn overridden_roles() -> Vec<(String, Span)> {
     ROLES.with(|r| r.borrow().clone())
 }
 
+/// Pass `message` with each param token written as its full name (D15) to `f`
+/// without allocating when no param token appears.
+pub(crate) fn with_shown_message<R>(message: &str, f: impl FnOnce(&str) -> R) -> R {
+    if !message.contains(crate::params::PREFIX) {
+        return f(message);
+    }
+    let shown = SHOWN.with(|p| p.borrow_mut().rewrite(message));
+    f(shown.as_ref())
+}
+
+/// Keep the first diagnostic by its displayed `(id, file, line, col, message)`.
+pub(crate) fn first_shown() -> impl FnMut(&LowerError) -> bool {
+    let mut seen = crate::error::ShownSet::default();
+    move |e| seen.admit(e)
+}
+
+/// `errors` with each param's token name written as its full name (D15),
+/// keeping up to `limit` first occurrences in order.
+pub(crate) fn shown_distinct(errors: Vec<LowerError>, limit: usize) -> Vec<LowerError> {
+    SHOWN.with(|p| {
+        let mut state = p.borrow_mut();
+        crate::error::shown_distinct(errors, limit, |message| {
+            if let std::borrow::Cow::Owned(text) = state.rewrite(message) {
+                *message = text;
+            }
+        })
+    })
+}
+
 /// `errors` with each param's token name written as its full name (D15):
 /// an author never reads the hash.
 pub(crate) fn shown_errors(errors: Vec<LowerError>) -> Vec<LowerError> {
-    SHOWN.with(|p| {
-        let params = p.borrow();
-        if params.is_empty() {
-            return errors;
-        }
-        errors
-            .into_iter()
-            .map(|mut e| {
-                e.message = crate::params::shown(&e.message, &params);
-                e
-            })
-            .collect()
-    })
+    shown_distinct(errors, usize::MAX)
 }
 
 /// The synthetic tokens the last build on this thread could have, folding
@@ -638,35 +713,53 @@ pub(crate) fn mode_pins(a: &Attr) -> Result<(), LowerError> {
     Ok(())
 }
 
-/// `setMode(axis, value)`'s literal arguments name an axis of the design
-/// and one of its values (LLP 1121 D5): an axis literal by itself, a value
-/// with its axis; a computed one is the runner's.
-pub(crate) fn set_mode_args(args: &[Expr], span: Span) -> Result<(), LowerError> {
+/// `setMode(axis, value)`'s literal and enum arguments name an axis of the
+/// design and its values (LLP 1121 D5): an axis by itself, a value with its
+/// axis; a plain string is the runner's.
+pub(crate) fn set_mode_args(
+    args: &[Expr],
+    types: &[contract_types::Ty],
+    span: Span,
+) -> Result<(), LowerError> {
     let [axis, value] = args else {
         return Ok(());
     };
-    let Expr::Str(axis, _) = axis else {
-        return Ok(());
+    let axis_candidates: Vec<&str> = match (axis, types.first()) {
+        (Expr::Str(a, _), _) => vec![a.as_str()],
+        (_, Some(contract_types::Ty::Enum(e))) => e.values.iter().map(String::as_str).collect(),
+        _ => return Ok(()),
     };
-    let value = match value {
-        Expr::Str(v, _) => Some(v.as_str()),
-        _ => None,
+    let value_candidates: Vec<&str> = match (value, types.get(1)) {
+        (Expr::Str(v, _), _) => vec![v.as_str()],
+        (_, Some(contract_types::Ty::Enum(e))) => e.values.iter().map(String::as_str).collect(),
+        _ => Vec::new(),
     };
     let refused = AXES.with(|axes| {
         let axes = axes.borrow();
-        let Some((_, values)) = axes.iter().find(|(name, _)| name == axis) else {
-            let known: Vec<&str> = axes.iter().map(|(n, _)| n.as_str()).collect();
-            return Some(match known.is_empty() {
-                true => format!("this app's design declares no axes, so `{axis}` is none"),
-                false => format!(
-                    "`{axis}` is no axis of this app's design ({})",
-                    known.join(", ")
-                ),
-            });
-        };
-        value
-            .filter(|v| !values.iter().any(|x| x == v))
-            .map(|v| format!("`{v}` is no value of `{axis}` ({})", values.join(" | ")))
+        for axis in &axis_candidates {
+            if !axes.iter().any(|(name, _)| name == axis) {
+                let known: Vec<&str> = axes.iter().map(|(n, _)| n.as_str()).collect();
+                return Some(match known.is_empty() {
+                    true => format!("this app's design declares no axes, so `{axis}` is none"),
+                    false => format!(
+                        "`{axis}` is no axis of this app's design ({})",
+                        known.join(", ")
+                    ),
+                });
+            }
+        }
+        if let [axis] = axis_candidates.as_slice() {
+            let (_, values) = axes.iter().find(|(name, _)| name == axis).unwrap();
+            for v in &value_candidates {
+                if !values.iter().any(|x| x == v) {
+                    return Some(format!(
+                        "`{v}` is no value of `{axis}` ({})",
+                        values.join(" | ")
+                    ));
+                }
+            }
+        }
+        None
     });
     match refused {
         Some(message) => Err(LowerError {
@@ -730,7 +823,23 @@ pub(crate) fn check_pins(text: &str, axes: &[(String, Vec<String>)]) -> Result<(
 /// such a token is the role's row spelling (`-exact-background`), which is
 /// bound too, as the build binds it. A design that does not fold binds
 /// every name as a colour.
-pub(crate) fn lint_scope(file: &File) -> exact_kernel::style::theme::ThemeScope {
+/// Active lint theme scope; restores the kernel theme table and thread-local
+/// Forma tables on drop.
+pub(crate) struct LintScope {
+    _theme: exact_kernel::style::theme::ThemeScope,
+    _kept: rows::Kept,
+}
+
+pub(crate) fn lint_scope(file: &File) -> LintScope {
+    let kept = rows::Kept::take();
+    let theme = lint_theme(file);
+    LintScope {
+        _theme: theme,
+        _kept: kept,
+    }
+}
+
+fn lint_theme(file: &File) -> exact_kernel::style::theme::ThemeScope {
     let mut params = crate::params::tokens(file);
     let unkinded = crate::params::declared(&params).1;
     let mut i = 0;
@@ -738,11 +847,13 @@ pub(crate) fn lint_scope(file: &File) -> exact_kernel::style::theme::ThemeScope 
         i += 1;
         !unkinded.contains(&(i - 1))
     });
-    let design = match (&file.theme, &file.design) {
+    let app_design = match (&file.theme, &file.design) {
         (Some(theme), _) => Some(inline_design(theme)),
         (None, Some(source)) => forma::parse(&source.text).ok(),
-        _ => (!params.is_empty()).then(forma::Design::default),
+        _ => None,
     };
+    whole::record_known(file, &params, app_design.as_ref());
+    let design = app_design.or_else(|| (!params.is_empty()).then(forma::Design::default));
     // Its packages' tokens too, which their views name (D11); what the
     // build refuses of them is the build's to say.
     let design = match (design, file.design.is_some() && file.theme.is_none()) {
@@ -809,6 +920,29 @@ pub(crate) fn lint_scope(file: &File) -> exact_kernel::style::theme::ThemeScope 
     ))
 }
 
+/// Run `f` with `file`'s theme, design, package-design and rewritten param
+/// tokens bound in this thread's style tables, restoring the previous tables
+/// when `f` returns.
+pub fn with_lint_scope<T>(file: &File, f: impl FnOnce() -> T) -> T {
+    let _scope = lint_scope(file);
+    f()
+}
+
+/// Written values of length token `name` inside [`with_lint_scope`], before
+/// `exact_kernel::style::theme` folds base expressions to px.
+pub fn length_token_values(name: &str) -> Option<Vec<String>> {
+    match measure_written(name)? {
+        (forma::Kind::Length, values) => Some(values),
+        _ => None,
+    }
+}
+
+/// Whether `name` is declared by the active design inside [`with_lint_scope`].
+pub fn is_declared_token(name: &str) -> bool {
+    let name = name.trim();
+    crate::scale::declared().iter().any(|d| d == name)
+}
+
 pub(crate) fn theme_decl(file: &File) -> Option<contract_syntax::ThemeDecl> {
     if let Some(theme) = &file.theme {
         return Some(theme.clone());
@@ -873,13 +1007,21 @@ pub(crate) fn inline_design(theme: &contract_syntax::ThemeDecl) -> forma::Design
     }
 }
 
+/// Whether `value` is a parsed ICC profile colour (`color(--…)`, LLP 1100 D3)
+/// within Forma's value bounds.
+pub(crate) fn is_profile_color(value: &str) -> bool {
+    let text = value.trim();
+    forma::within_bounds(text) && text.to_ascii_lowercase().starts_with("color(--") && parses(text)
+}
+
 /// Stand `transparent` in for each token whose value is a profile's colour
 /// (`color(--…)`), which the crate does not fold alone: what a caller that
 /// folds the design outside the build reads.
 pub(crate) fn stand_in_profiles(design: &mut forma::Design) {
     for t in &mut design.tokens {
-        let profiled = |v: &str| v.to_ascii_lowercase().contains("color(--");
-        if profiled(&t.value.value) || t.whens.iter().any(|w| profiled(&w.value.value)) {
+        if is_profile_color(&t.value.value)
+            || t.whens.iter().any(|w| is_profile_color(&w.value.value))
+        {
             t.value.value = "transparent".into();
             t.whens.clear();
             t.meta.clear();
@@ -924,6 +1066,11 @@ pub(crate) fn number_tokens() -> bool {
             .iter()
             .any(|(_, kind, _)| *kind == forma::Kind::Number)
     })
+}
+
+/// Whether the design declared any motion tokens.
+pub(crate) fn has_motion_tokens() -> bool {
+    MOTION.with(|m| !m.borrow().is_empty())
 }
 
 /// The design's motion tokens while its styles are lowered, by name and
@@ -1140,33 +1287,28 @@ pub(crate) fn measure_row(
     Ok(())
 }
 
-/// `forma-unknown-token` and `forma-kind` (LLP 1121 D3) for a row's
-/// literal the kernel refused, while a theme is bound: a name no token has,
-/// in a colour row; a token's name in a row that takes no colour.
-pub(crate) fn token_error(a: &Attr, rows: &[exact_kernel::StyleId], e: LowerError) -> LowerError {
-    // The literal refused: the value, or the branch of `?:` or `match` at
-    // the refusal's span.
-    fn at(v: &Expr, span: Span) -> Option<(&str, Span)> {
-        match v {
-            Expr::Str(text, s) if *s == span => Some((text, *s)),
-            Expr::Ternary(_, yes, no, _) => at(yes, span).or_else(|| at(no, span)),
-            Expr::Match { some, none, .. } => at(some, span).or_else(|| at(none, span)),
-            Expr::Let { body, .. } => at(body, span),
-            _ => None,
-        }
-    }
-    let found = match &a.value {
-        Expr::Str(text, s) => Some((text.as_str(), *s)),
-        other => at(other, e.span),
-    };
-    let Some((text, span)) = found else {
-        return e;
-    };
-    let text = text.trim();
-    let name_like = text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
+fn name_like(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
         && text
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
+/// `forma-unknown-token` and `forma-kind` (LLP 1121 D3) for one string leaf
+/// the kernel refused, while a theme is bound: a name no token has, in a
+/// colour row; a token's name in a row that takes no colour. Quotes
+/// `authored_text` when the leaf came from splitting a shorthand.
+pub(crate) fn token_error_leaf(
+    a: &Attr,
+    raw: &str,
+    span: Span,
+    authored_text: Option<&str>,
+    rows: &[exact_kernel::StyleId],
+    e: LowerError,
+) -> LowerError {
+    let text = raw.trim();
+    let quote = authored_text.unwrap_or(raw).trim();
+    let name_like = name_like(text);
     // A word among others: a shadow's, a border's, a gradient's (stage 12 B3).
     if e.id == "lower-attr-value" && !name_like {
         if let Some(e) = scan::literal_word(&a.name, text, rows, span) {
@@ -1187,7 +1329,7 @@ pub(crate) fn token_error(a: &Attr, rows: &[exact_kernel::StyleId], e: LowerErro
         return LowerError {
             id: "forma-kind",
             message: format!(
-                "`{}=\"{text}\"`: `{text}` is the {} `{value}`, which `{}` does not take: {why}",
+                "`{}=\"{quote}\"`: `{text}` is the {} `{value}`, which `{}` does not take: {why}",
                 a.name,
                 kind.name(),
                 a.name
@@ -1200,11 +1342,17 @@ pub(crate) fn token_error(a: &Attr, rows: &[exact_kernel::StyleId], e: LowerErro
     let (id, message) = match (colour, named) {
         (true, false) => (
             "forma-unknown-token",
-            format!("`{}=\"{text}\"`: `{text}` is no token of this app's design, no role and no CSS colour", a.name),
+            format!(
+                "`{}=\"{quote}\"`: `{text}` is no token of this app's design, no role and no CSS colour",
+                a.name
+            ),
         ),
         (false, true) => (
             "forma-kind",
-            format!("`{}=\"{text}\"`: `{text}` is a colour token, and `{}` takes no colour", a.name, a.name),
+            format!(
+                "`{}=\"{quote}\"`: `{text}` is a colour token, and `{}` takes no colour",
+                a.name, a.name
+            ),
         ),
         _ => return e,
     };

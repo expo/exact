@@ -11,7 +11,8 @@ export function gameNonInput(path) {
 }
 /// Whether a repository file is outside a game's deterministic build inputs:
 /// other games, the bench and its probes, the twins, diaries, LLPs, apps, build
-/// outputs. Source extensions, app assets, and Apple module inputs are admitted.
+/// outputs. Source extensions, compiled `.bin` data inside `logic/`, `data/`,
+/// `gpu/`, and `render/`, app assets, and Apple module inputs are admitted.
 /// A game's own scripts (bench.mjs, a proxy, a probe) are tools, not bake inputs:
 /// no bake reads a .mjs/.js outside its logic, data, gpu, render and asset folders.
 export function proofInputExcluded(file, name, appPrefix = `game/games/${name}/`, root = resolve(import.meta.dir, '..')) {
@@ -20,7 +21,9 @@ export function proofInputExcluded(file, name, appPrefix = `game/games/${name}/`
     return gameNonInput(own)
       || /^(node_modules|target|\.shells|\.exact|dist|dist\.previous|dist-windows|artifacts)\//.test(own)
       || parts.some((part, i) => ['tests', 'examples'].includes(part) && existsSync(resolve(root, appPrefix, ...parts.slice(0,i), 'Cargo.toml')))
-      || (!/\.(rs|toml|lock|contract|ts|js|mjs|wgsl|json|swift|h|c|html|css|modulemap)$/.test(own) && !/^(art|assets|deck)\//.test(own));
+      || (!/\.(rs|toml|lock|contract|ts|js|mjs|wgsl|json|swift|h|c|html|css|modulemap)$/.test(own)
+        && !(/^(logic|data|gpu|render)\//.test(own) && /\.bin$/.test(own))
+        && !/^(art|assets|deck)\//.test(own));
   }
   const gamePrefix = file.startsWith(appPrefix) ? appPrefix : file.startsWith('game/') ? 'game/' : null;
   const gameParts = gamePrefix === null ? [] : file.slice(gamePrefix.length).split('/').slice(0, -1);
@@ -228,12 +231,19 @@ export function proofInputs(root, app, cachePath) {
     });
     if (ignored.status === 0) for (const path of ignored.stdout.split('\0').filter(Boolean)) ignoredMixed.add(resolve(path));
   }
+  // Shared non-app directories whose direct children include excluded build
+  // outputs (lines 38-39: root `target/`, `host/apple/.build/`, `host/web/dist`,
+  // `game/render/target`, …) bump their mtime when a first build creates or
+  // rotates those outputs. Keep their directory identity (as `ignoredMixed`
+  // does); every authored file inside them still carries its full stat.
+  const outputParents = new Set(['', 'game/', 'host/apple/', 'host/web/', 'game/render/']);
   for (const dir of directories) {
     const path = relative(root, dir).replaceAll('\\', '/'), file = path ? path + '/' : '';
     // Generated manifest/asset entry changes still require a rerun.
     const state = file === prefix || file.startsWith(prefix + 'assets/') ? assetState : authoredState;
     const key = statKey(dir);
-    state.push([file, ignoredMixed.has(dir) ? key.split(':').slice(0, 2).join(':') : key]);
+    const identityOnly = ignoredMixed.has(dir) || (!file.startsWith(prefix) && outputParents.has(file));
+    state.push([file, identityOnly ? key.split(':').slice(0, 2).join(':') : key]);
   }
   groups.authored.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   return {...Object.fromEntries(Object.entries({...groups,authoredState,assetState}).map(([kind,rows])=>[kind,createHash('sha256').update(JSON.stringify(rows)).digest('hex')])),reads,assetRows:assetState};

@@ -30,7 +30,7 @@ pub(crate) struct Material {
     pub untextured: bool,
     /// Draws in the layered pipelines (`model_pipeline::layered`).
     pub layered: bool,
-    data: MaterialData,
+    pub(crate) data: MaterialData,
     names: [Option<String>; 5],
 }
 /// u32 words per model instance record: header, local, normal, tint, glow.
@@ -746,8 +746,13 @@ impl<const ASSETS: bool> crate::renderer::RendererWithAssets<ASSETS> {
     /// Cumulative model pipeline creations and asset texture uploads, for diagnostics.
     pub fn asset_work(&self) -> (usize, u64) {
         (
-            self.pipelines.models.as_ref().map_or(0, |m| m.count())
-                + self.outlines.as_ref().map_or(0, |o| o.count()),
+            self.pipelines.models.as_ref().map_or(0, |m| {
+                m.forward.iter().filter(|p| p.get().is_some()).count()
+                    + m.shadow.iter().filter(|p| p.get().is_some()).count()
+                    + m.camera_depth.iter().filter(|p| p.get().is_some()).count()
+                    + m.fallback.iter().filter(|p| p.get().is_some()).count()
+                    + self.outlines.as_ref().map_or(0, |o| o.count())
+            }),
             self.models.uploads,
         )
     }
@@ -765,10 +770,8 @@ impl<const ASSETS: bool> crate::renderer::RendererWithAssets<ASSETS> {
         crate::world::assets::Work {
             texture_uploads: textures,
             mesh_uploads: self.mesh_uploads,
-            pipeline_creations: self.pipelines.engine_pipeline_count()
-                + self.cull.pipeline_count()
-                + self.environment.pipeline_count()
-                + self.water.pipeline_count()
+            pipeline_creations: crate::pipeline::STARTUP_PIPELINES
+                + self.pipelines.variant_count()
                 + pipelines as u64
                 + skin.map_or(0, |s| s.pipeline_creations)
                 + self.quads.work_pipelines(),

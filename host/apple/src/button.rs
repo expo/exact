@@ -12,17 +12,17 @@ pub(crate) fn face_json(
     rows: Option<&ButtonFaceStyle>,
     style: Option<&str>,
 ) -> String {
-    face_json_named(face, rows, style, None)
+    face_json_named(face, rows, style, None, None)
 }
 
-/// `face_json`, and the icon token's name as its author wrote it
-/// (`icon.reply`, `icon_path::icon_name`) as `symbolIcon` where the face's
-/// symbol is an SVG icon: the agent's name for it.
+/// `face_json`, with the SVG icon's token name (`symbolIcon`) and the badge
+/// box's resolved style dictionary (`itemBadge.style`) when present.
 pub(crate) fn face_json_named(
     face: Option<&PressFace>,
     rows: Option<&ButtonFaceStyle>,
     style: Option<&str>,
     icon: Option<&str>,
+    badge_style: Option<&str>,
 ) -> String {
     let quote = exact_runner::json::quote;
     let button = face.is_some();
@@ -34,6 +34,10 @@ pub(crate) fn face_json_named(
     match &face.title {
         Some(t) => quote(t, &mut json),
         None => json.push_str("null"),
+    }
+    if let Some(spoken) = &face.spoken_title {
+        json.push_str(",\"spokenTitle\":");
+        quote(spoken, &mut json);
     }
     json.push_str(",\"symbol\":");
     // An SF Symbol's own name, or a role's Apple name (LLP 1035.004.000);
@@ -80,9 +84,20 @@ pub(crate) fn face_json_named(
         }
         json.push_str(",\"background\":");
         crate::style::push_color_value(&mut json, item_badge.background);
+        if item_badge.accessibility_text != item_badge.text {
+            json.push_str(",\"accessibilityText\":");
+            match &item_badge.accessibility_text {
+                Some(t) => quote(t, &mut json),
+                None => json.push_str("null"),
+            }
+        }
         if let Some(fg) = item_badge.foreground {
             json.push_str(",\"foreground\":");
             crate::style::push_color_value(&mut json, fg);
+        }
+        if let Some(s) = badge_style {
+            json.push_str(",\"style\":");
+            json.push_str(s);
         }
         json.push('}');
     }
@@ -150,6 +165,7 @@ pub(crate) fn face_json_named(
                 || "{}".into(),
                 |part| {
                     let mut part = part.clone();
+                    part.place_sides(part.direction);
                     // A clear declaration has no value mask. Text still resolves
                     // through the button, but genuine absence keeps platform ink.
                     if matches!(name, "title" | "subtitle")
@@ -483,8 +499,14 @@ mod tests {
                 fits: true,
                 ..Default::default()
             };
-            serde_json::from_str(&face_json_named(Some(&face), None, None, Some("icon.tri")))
-                .unwrap()
+            serde_json::from_str(&face_json_named(
+                Some(&face),
+                None,
+                None,
+                Some("icon.tri"),
+                None,
+            ))
+            .unwrap()
         };
         assert_eq!(
             named("icon||0 0 24 24|M2 2 L22 2 L12 20 Z|icons/tri.svg")["symbolIcon"],
@@ -564,6 +586,8 @@ mod tests {
             symbol: Some("sf/line.3.horizontal.decrease.circle".into()),
             fits: true,
             item_badge: Some(exact_kernel::ButtonBadge {
+                view: 0,
+                accessibility_text: None,
                 text: None,
                 background: exact_kernel::style::ColorValue::Fixed(exact_kernel::Color(
                     0x007A_FFFF,
@@ -587,6 +611,8 @@ mod tests {
             fits: true,
             badge: Some("100".into()),
             item_badge: Some(exact_kernel::ButtonBadge {
+                view: 0,
+                accessibility_text: Some("100".into()),
                 text: Some("100".into()),
                 background: exact_kernel::style::ColorValue::Fixed(exact_kernel::Color(
                     0xFF3B_30FF,
@@ -606,6 +632,142 @@ mod tests {
             serde_json::json!([255, 255, 255, 255])
         );
     }
+
+    #[test]
+    fn aria_hidden_inline_runs_split_drawn_and_spoken_button_face_titles_and_badges() {
+        let plan = contract::compile(
+            r##"component App
+  view
+    column
+      button appearance="auto" testId="plain"
+        text "Save"
+      button testId="partial"
+        text
+          text "Save "
+          text aria-hidden="true" "(⌘S)"
+      button testId="all-hidden"
+        text
+          text aria-hidden="true" "Decorative"
+      row role="tablist"
+        button role="tab" aria-controls="p1" testId="badged"
+          text
+            text "Inbox"
+            text aria-hidden="true" " (new)"
+          column background-color="#ff3b30"
+            text
+              text "3"
+              text aria-hidden="true" " unread"
+        button role="tab" aria-controls="p2" testId="hidden-badge"
+          text "Alerts"
+          column background-color="#ff3b30"
+            text
+              text aria-hidden="true" "!"
+      column id="p1" role="tabpanel"
+        text "One"
+      column id="p2" role="tabpanel"
+        text "Two"
+"##,
+        )
+        .unwrap();
+        let (host, _) = crate::Host::boot(
+            &plan.encode(),
+            NoData,
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            400.0,
+            600.0,
+        )
+        .unwrap();
+        let kernel = host.runner().kernel();
+        let read_face = |test_id: &str| -> serde_json::Value {
+            let key = kernel.find_by_test_id(test_id)[0];
+            let id = kernel.node_by_key(key).unwrap().id;
+            let face = kernel.press_face(id);
+            let rows = kernel.button_face_style(id);
+            serde_json::from_str(&face_json(face.as_ref(), rows.as_ref(), None)).unwrap()
+        };
+
+        let plain = read_face("plain");
+        assert_eq!(plain["title"], "Save");
+        assert!(plain.get("spokenTitle").is_none(), "{plain}");
+
+        let partial = read_face("partial");
+        assert_eq!(partial["title"], "Save (⌘S)");
+        assert_eq!(partial["spokenTitle"], "Save");
+
+        let all_hidden = read_face("all-hidden");
+        assert_eq!(all_hidden["title"], "Decorative");
+        assert_eq!(all_hidden["spokenTitle"], "");
+
+        let badged = read_face("badged");
+        assert_eq!(badged["title"], "Inbox (new)");
+        assert_eq!(badged["spokenTitle"], "Inbox");
+        assert_eq!(badged["badge"], "3 unread");
+        assert_eq!(badged["itemBadge"]["text"], "3 unread");
+        assert_eq!(badged["itemBadge"]["accessibilityText"], "3");
+
+        let hidden_badge = read_face("hidden-badge");
+        assert_eq!(hidden_badge["badge"], "!");
+        assert!(hidden_badge["itemBadge"]["accessibilityText"].is_null());
+    }
+
+    #[test]
+    fn markdown_button_face_strips_source_syntax_and_keeps_atom_spoken_title() {
+        let plan = contract::compile(
+            r##"atom mention prefix="@"
+
+component App
+  state n = 0
+  derive faces = [AtomFace(source="@x", label="x.png", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="Image attachment")]
+  action go
+    n = n + 1
+  view
+    column
+      button appearance="none" testId="save" press=go
+        text "**Save**" markup="markdown"
+      button appearance="none" testId="rich" press=go
+        text "[**Open** *now*](https://example.com) and `run`" markup="markdown"
+      button appearance="none" testId="atom" press=go
+        text "**Attach** @x now" markup="markdown" atoms="mention" atomFaces=faces
+      column id="menu" popover="auto" role="menu"
+        button appearance="none" testId="menu-row" press=go
+          text "**Save**" markup="markdown"
+"##,
+        )
+        .unwrap();
+        let (host, _) = crate::Host::boot(
+            &plan.encode(),
+            NoData,
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            400.0,
+            600.0,
+        )
+        .unwrap();
+        let kernel = host.runner().kernel();
+        let read_face = |test_id: &str| -> serde_json::Value {
+            let key = kernel.find_by_test_id(test_id)[0];
+            let id = kernel.node_by_key(key).unwrap().id;
+            let face = kernel.press_face(id);
+            let rows = kernel.button_face_style(id);
+            serde_json::from_str(&face_json(face.as_ref(), rows.as_ref(), None)).unwrap()
+        };
+
+        let save = read_face("save");
+        assert_eq!(save["fits"], true);
+        assert_eq!(save["title"], "Save");
+        assert!(save.get("spokenTitle").is_none(), "{save}");
+
+        let rich = read_face("rich");
+        assert_eq!(rich["title"], "Open now and run");
+
+        let atom = read_face("atom");
+        assert_eq!(atom["title"], "Attach x.png now");
+        assert_eq!(atom["spokenTitle"], "Attach Image attachment now");
+
+        let menu_row = read_face("menu-row");
+        assert_eq!(menu_row["fits"], true);
+        assert_eq!(menu_row["title"], "Save");
+    }
+
     struct NoData;
     impl exact_runner::DataSource for NoData {
         fn query(

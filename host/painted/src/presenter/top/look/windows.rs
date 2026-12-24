@@ -101,7 +101,7 @@ impl Content {
         self.texts
             .iter()
             .filter_map(|item| {
-                let Item::Text(p, (x, y), _, source) = item else {
+                let Item::Text(p, (x, y), _, source, _) = item else {
                     return None;
                 };
                 let top = (y - self.offset).max(self.viewport.1);
@@ -118,7 +118,7 @@ impl Content {
         backend.pop_clip();
         backend.push_clip(&Shape::rect(self.viewport), ts);
         for item in &self.texts {
-            if let Item::Text(p, (x, y), color, source) = item {
+            if let Item::Text(p, (x, y), color, source, _) = item {
                 backend.text(
                     engine,
                     p,
@@ -148,7 +148,7 @@ pub(super) fn alert(
     pop: ViewId,
     inputs: &Inputs,
 ) -> Layout {
-    let scale = inputs.font_scale;
+    let scale = &inputs.font_scale;
     let heading = Type(20., 28., 600, 0.);
     let body = Type(14., 20., 400, 0.);
     let room = (inputs.window.0 - 48.).max(1.);
@@ -194,7 +194,13 @@ pub(super) fn alert(
                 font_family,
             );
             y += p.height + gap;
-            texts.push(Item::Text(p.clone(), (24., y - p.height - gap), ink, pop));
+            texts.push(Item::Text(
+                p.clone(),
+                (24., y - p.height - gap),
+                ink,
+                pop,
+                None,
+            ));
         }
     }
     let content_height = y + 24.;
@@ -267,6 +273,7 @@ pub(super) fn alert(
             ),
             color,
             row.node,
+            None,
         ));
         targets[i] = Some(Target {
             rect,
@@ -289,6 +296,7 @@ pub(super) fn alert(
         symbols: exact_kernel::SymbolSet::Fluent,
         symbol_weight: 400,
         non_uniform_radius: false,
+        backdrop: None,
     }
 }
 
@@ -341,7 +349,9 @@ mod tests {
         Plan::Alert {
             font_family: None,
             title: Some("Delete message?".into()),
+            title_node: None,
             title_direction: Direction::Ltr,
+            message_nodes: Vec::new(),
             message_directions: message.split('\n').map(|_| Direction::Ltr).collect(),
             message: Some(message),
             rows: ["Cancel", "Delete", "Keep a copy"]
@@ -400,7 +410,7 @@ mod tests {
                 bold_text: false,
                 contrast: None,
                 dark,
-                font_scale: 1.,
+                font_scale: 1.0.into(),
                 window: (1100., 760.),
                 room: 752.,
             };
@@ -477,7 +487,7 @@ mod tests {
                         bold_text: false,
                         contrast: None,
                         dark,
-                        font_scale,
+                        font_scale: font_scale.into(),
                         window: (width, 500.),
                         room: 492.,
                     };
@@ -536,7 +546,7 @@ mod tests {
                 bold_text: false,
                 contrast: Some(palette),
                 dark,
-                font_scale: 1.,
+                font_scale: 1.0.into(),
                 window: (1100., 760.),
                 room: 752.,
             };
@@ -588,7 +598,7 @@ mod tests {
             bold_text: false,
             contrast: None,
             dark: false,
-            font_scale: 1.,
+            font_scale: 1.0.into(),
             window: (1100., 760.),
             room: 752.,
         };

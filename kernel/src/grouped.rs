@@ -8,8 +8,8 @@
 use crate::arena::NodeArena;
 use crate::control::ControlKind;
 use crate::generated::{
-    Display, FlexDirection, FontStyle, NodeType, Overflow, PositionType, PropId, StyleId,
-    StyleMask, TextOverflow, WhiteSpace,
+    Display, FlexDirection, FontStyle, NodeType, Overflow, PropId, StyleId, StyleMask,
+    TextOverflow, WhiteSpace,
 };
 use crate::id::ViewId;
 use crate::kernel::{Kernel, NodeRef};
@@ -335,6 +335,9 @@ impl GroupedRow {
         let markdown = |n: &NodeRef<'_>| {
             crate::text::Markup::from_prop(n.props.str(PropId::Markup))
                 == crate::text::Markup::Markdown
+                || n.props
+                    .str(PropId::Atoms)
+                    .is_some_and(|kinds| !kinds.is_empty() && kinds != "[]")
         };
         if markdown(title) || second.is_some_and(markdown) {
             return text_of(title).is_some();
@@ -413,8 +416,7 @@ impl Kernel {
                 for part in nodes(section) {
                     match part.props.str(PropId::SemanticTag) {
                         Some("header") => {
-                            out.header_sticky = part.style.position_type == PositionType::Sticky
-                                && part.style.written.has(StyleId::PositionType);
+                            out.header_sticky = crate::style::top_layer::wrote_sticky(part.style);
                             let parts = nodes(&part);
                             let custom = !parts.is_empty()
                                 && !matches!(&parts[..], [t] if t.node_type == NodeType::Text);
@@ -545,6 +547,21 @@ impl Kernel {
                 .collect()
         };
         let parts = shown(row);
+        // The compiler's alignment box carries the views. The same live text
+        // as a standard cell decides whether the cell speaks for those views.
+        if row.props.bool(PropId::GroupedPlainLabel) == Some(true) {
+            out.custom = true;
+            if let [content] = parts.as_slice() {
+                let mut labels = shown(content)
+                    .into_iter()
+                    .filter(|part| part.node_type == NodeType::Text);
+                out.title = labels.next().as_ref().and_then(text_of);
+                if out.title.is_some() {
+                    out.secondary = labels.next().as_ref().and_then(text_of);
+                }
+            }
+            return out;
+        }
         // A text with inline runs, a link or a press of its own is more
         // than a cell's one label or switch can stand for: the runs keep
         // their styles, and each action stays its own element. So does an
@@ -572,6 +589,18 @@ impl Kernel {
         }
         out.custom = parts.iter().any(|part| stands_alone(self, part, acts));
         let mut markdown = false;
+        // UIKit's content configuration draws none of the row's box: a row
+        // with an authored edge keeps its views, a column's too (LLP 1084 D7).
+        let w = &row.style.written;
+        let edged = out.authored_edge
+            || [
+                (StyleId::BorderWidthTop, StyleId::BorderStyleTop),
+                (StyleId::BorderWidthRight, StyleId::BorderStyleRight),
+                (StyleId::BorderWidthBottom, StyleId::BorderStyleBottom),
+                (StyleId::BorderWidthLeft, StyleId::BorderStyleLeft),
+            ]
+            .iter()
+            .any(|&(width, line)| w.has(width) || w.has(line));
         // A row that lays out as a column (a `column`, LLP 1116 D2) stacks
         // its parts: one or two texts are the subtitle cell's lines, and
         // anything else is its own layout.
@@ -584,6 +613,7 @@ impl Kernel {
             if (1..=2).contains(&parts.len())
                 && parts.iter().all(|p| p.node_type == NodeType::Text)
                 && !authored_row_box(row.style.written, true)
+                && !edged
             {
                 markdown = out.texts(&parts[0], parts.get(1), true);
             }
@@ -697,20 +727,8 @@ impl Kernel {
         if out.title.is_none() && !markdown {
             out.custom = true;
         }
-        // UIKit's content configuration draws none of the row's box: a row
-        // with an authored box or edge keeps its views (LLP 1084 D7).
-        let w = &row.style.written;
-        if out.authored_edge
-            || authored_row_box(row.style.written, false)
-            || [
-                (StyleId::BorderWidthTop, StyleId::BorderStyleTop),
-                (StyleId::BorderWidthRight, StyleId::BorderStyleRight),
-                (StyleId::BorderWidthBottom, StyleId::BorderStyleBottom),
-                (StyleId::BorderWidthLeft, StyleId::BorderStyleLeft),
-            ]
-            .iter()
-            .any(|&(width, line)| w.has(width) || w.has(line))
-        {
+        // An authored box keeps its views too (LLP 1084 D7).
+        if edged || authored_row_box(row.style.written, false) {
             out.custom = true;
         }
         // A row that says whether it is selected (`aria-selected`, true or
@@ -763,7 +781,9 @@ impl Kernel {
 /// configurations put it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroupedMargins {
-    /// The card's left and right insets from the list's content-box edges.
+    /// The card's left and right insets from the list's content-box edges;
+    /// `card[0]` may be negative when a full-width cell reaches past the left
+    /// edge over a side band.
     pub card: [f32; 2],
     /// The cell's left and right layout margins.
     pub cell: [f32; 2],
@@ -858,14 +878,14 @@ pub(crate) fn apply_margins(arena: &NodeArena, slot: u32, s: &mut taffy::style::
                 s.margin.left = Lpa::length(m.card[0]);
             }
         } else {
-            s.padding.left = Lp::length(m.card[0] + m.cell[0]);
+            s.padding.left = Lp::length((m.card[0] + m.cell[0]).max(0.0));
         }
         if written.has(StyleId::PaddingRight) {
             if !written.has(StyleId::MarginRight) && s.margin.right != Lpa::length(0.0) {
                 s.margin.right = Lpa::length(m.card[1]);
             }
         } else {
-            s.padding.right = Lp::length(m.card[1] + m.cell[1]);
+            s.padding.right = Lp::length((m.card[1] + m.cell[1]).max(0.0));
         }
         return;
     }

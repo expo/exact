@@ -43,8 +43,13 @@ pub(crate) fn intersection<'a>(
         };
         let implicit =
             !s.mask.has(StyleId::OverflowY) && arena.node_type(slot).scrolls_by_default();
-        // A bar on a scroller's scrollport does not scroll in it, which only clips it (LLP 1123 D12)
-        let stationary = arena.on_scrollport(at);
+        // A bar on a scroller's scrollport, or a fixed box pinned to a host
+        // block, does not scroll in `slot` (LLP 1123 D12, LLP 1083.001 D4).
+        let stationary = arena.on_scrollport(at)
+            || matches!(
+                fixed_cb(kernel, at),
+                Some(exact_kernel::FixedContainingBlock::Block(_))
+            );
         if !stationary && (implicit || scrolls(s.overflow_x) || scrolls(s.overflow_y)) {
             root = Some(Root::Element(arena.key(slot)));
             break;
@@ -83,6 +88,7 @@ pub(crate) fn intersection<'a>(
         let mut slot = key.index;
         let mut transform = IDENTITY;
         let mut rooted = false;
+        let mut skip_overflow = false;
         loop {
             let s = arena.style(slot);
             if s.display == Display::None || arena.flags(slot).has(NodeFlags::HIDDEN) {
@@ -90,7 +96,7 @@ pub(crate) fn intersection<'a>(
             }
             let f = arena.frame(slot);
             let element_root = root == Some(Root::Element(arena.key(slot)));
-            let own = placed_transform(kernel, scrolled, slot, f);
+            let own = placed_transform(kernel, scrolled, slot, f).matrix;
             let root_clip = scrolled
                 .placed_block(kernel, slot)
                 .filter(|(entry, _)| element_root && entry.clip_only)
@@ -98,7 +104,7 @@ pub(crate) fn intersection<'a>(
             // A `scroll` or `list` that says no `overflow-y` clips as the scroller it is
             let (ox, oy) = arena.overflow(slot);
             let clips_overflow = ox != Overflow::Visible || oy != Overflow::Visible;
-            if element_root || (!rooted && slot != key.index && clips_overflow) {
+            if element_root || (!rooted && slot != key.index && clips_overflow && !skip_overflow) {
                 let mut bounds = padding_box(kernel, slot);
                 // A clipped scroll root's allocation defines its visible bounds,
                 // so rejection there is a leave, even when its CSS box is wider.
@@ -157,10 +163,15 @@ pub(crate) fn intersection<'a>(
                     rooted |= scrollport_root;
                 }
             }
+            let block_fixed = matches!(
+                fixed_cb(kernel, slot),
+                Some(exact_kernel::FixedContainingBlock::Block(_))
+            );
             match shown_in(kernel, scrolled, slot, f) {
                 Shown::Parent(up, to) => {
                     transform = mul(to, transform);
                     slot = up;
+                    skip_overflow = block_fixed;
                 }
                 Shown::Viewport(to) => {
                     clipped = map(mul(to, transform), clipped);
@@ -217,9 +228,9 @@ pub(super) fn placed_transform(
     scrolled: &Scrolled,
     slot: u32,
     frame: Frame,
-) -> Affine {
+) -> exact_kernel::svg::transform::BoxTransform {
     let arena = kernel.arena();
-    let own = own_transform(arena.style(slot), frame);
+    let own = arena.box_transform(slot, arena.style(slot), frame.width, frame.height);
     let Some(constraint) = kernel.sticky_constraint(arena.key(slot)) else {
         return own;
     };
@@ -250,7 +261,10 @@ pub(super) fn placed_transform(
         };
     // Sticky placement is outside the box's own transform, as in the presenters.
     let (x, y) = constraint.offset((scroll.0 as f32, scroll.1 as f32));
-    mul(shift(f64::from(x), f64::from(y)), own)
+    exact_kernel::svg::transform::BoxTransform {
+        matrix: mul(shift(f64::from(x), f64::from(y)), own.matrix),
+        singular: own.singular || !x.is_finite() || !y.is_finite(),
+    }
 }
 
 fn map(m: Affine, r: Rect) -> Rect {

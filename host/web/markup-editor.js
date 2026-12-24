@@ -3,8 +3,8 @@
 // and spelling run natively and are read back. Every editing rule — caret
 // placement, deletion, pending formats, list Return, undo — is the shared
 // exact-markdown-editor crate, in markup-editor.wasm, fetched with this module
-// only when a Markdown textarea mounts.
-import { inertAncestor } from './navigation.js';
+// only when a textarea with Markdown or atoms mounts.
+import { inertAncestor, focusNode, deferFocusReplace, focusPreventedScroll } from './navigation.js';
 import { atomBox, atomLook, kindsOf } from './atoms.js';
 
 const NONE = 0xffffffff, HANDLED = 1, SOURCE = 2, PLACE = 4;
@@ -13,6 +13,24 @@ const KINDS = { historyUndo: 1, historyRedo: 2, formatBold: 3, formatItalic: 4, 
   insertText: 8, insertReplacementText: 9, insertFromPaste: 10, insertFromDrop: 10, insertFromYank: 10, deleteContentBackward: 11, deleteContentForward: 12,
   deleteWordBackward: 15, deleteWordForward: 16 };
 const HISTORY = { undo: 'historyUndo', redo: 'historyRedo' };
+/** Keep whole characters when an HTML length limit falls inside a surrogate pair. */
+function fittedLength(text, units) {
+  const end = Math.min(text.length, Math.max(0, units));
+  const next = text.charCodeAt(end), last = text.charCodeAt(end - 1);
+  return last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff ? end - 1 : end;
+}
+
+/** Find the native edit's replacement, preferring the selection it started with. */
+function nativeEditEdges(before, after, head, tail) {
+  if (head + tail <= after.length && after.startsWith(before.slice(0, head)) && after.endsWith(before.slice(before.length - tail))) return [head, tail];
+  const limit = Math.min(before.length, after.length);
+  head = 0; tail = 0;
+  while (head < limit && before[head] === after[head]) head++;
+  head = fittedLength(before, head);
+  while (tail < limit - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  if (fittedLength(before, before.length - tail) < before.length - tail) tail--;
+  return [head, tail];
+}
 // The command key is ⌘ on an Apple platform, where Control with a letter is
 // the text system's own Emacs binding (⌃A, ⌃K, ⌃Y; "Text System Defaults and
 // Key Bindings"), and Control elsewhere.
@@ -22,7 +40,10 @@ const STYLES = [[1, 'md-b'], [2, 'md-i'], [4, 'md-c'], [8, 'md-s'], [16, 'md-a']
 const CSS = `
 .exact-markdown-editor { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; caret-color: currentColor; cursor: text; }
 .exact-markdown-editor, .exact-markdown-editor * { position: relative; }
-.exact-markdown-editor.md-empty > .md-line:first-child::before { content: attr(data-placeholder); position: absolute; pointer-events: none; color: var(--exact-placeholder-color, light-dark(#3c3c4380, #ebebf580)); }
+.exact-markdown-editor.md-empty { --exact-decoration-current: var(--exact-placeholder-color, light-dark(#3c3c4380, #ebebf580)); }
+#exact-root .exact-markdown-editor.md-empty { text-decoration-color: var(--exact-decoration-current); }
+.exact-markdown-editor.md-empty > .md-line:first-child { text-decoration-line: inherit; text-decoration-style: inherit; text-decoration-color: inherit; text-decoration-thickness: inherit; }
+.exact-markdown-editor.md-empty > .md-line:first-child::before { content: attr(data-placeholder); position: absolute; pointer-events: none; color: var(--exact-placeholder-color, light-dark(#3c3c4380, #ebebf580)); text-decoration-line: inherit; text-decoration-style: inherit; text-decoration-color: inherit; text-decoration-thickness: inherit; }
 .md-hide, .md-collapsed { display: none; }
 .md-b { font-weight: 700; } .md-i { font-style: italic; } .md-s { text-decoration: line-through; }
 .md-c { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .88em; background: light-dark(#0000000f, #ffffff14); border-radius: 4px; padding: 1px 3px; }
@@ -78,23 +99,14 @@ function describe(v, at, line, atoms = []) {
   if (deco) cls.push(['', 'md-bullet', 'md-number', 'md-task', 'md-rule'][deco]);
   if (deco === 2) attrs.push(['data-num', line.slice(da, db)]);
   if (deco === 3) attrs.push(['data-done', String(da)]);
-  let empty = true;
+  let empty = true, next = 0;
   for (let k = 0, o = at + 10; k < count; k++, o += 3) {
-    const style = v[o + 2], hidden = style & 128, atom = atoms.find(a => a.at === v[o]);
+    const style = v[o + 2], hidden = style & 128, atom = atoms[next]?.at === v[o] ? atoms[next++] : undefined;
     if (!hidden || atom) empty = false;
     segs.push([line.slice(v[o], v[o + 1]), hidden ? 'md-hide' : STYLES.filter(([bit]) => style & bit).map(([, c]) => c).join(' '), atom]);
   }
   // A line that ends with an atom keeps a break after it, where a caret can stand.
   return { cls: cls.join(' '), attrs, segs, empty: empty || segs.at(-1)?.[2] !== undefined };
-}
-/** A line's atoms from its `mde_view` record: where each starts in the line, its face, and its kind's look (`looks`). */
-function lineAtoms(v, at, faces, looks) {
-  const count = v[at + 9], o = at + 10 + count * 3, n = v[o], out = [];
-  for (let k = 0; k < n; k++) {
-    const [s, e, , style] = v.subarray(o + 1 + k * 4, o + 5 + k * 4), face = faces.shift() ?? {}, look = looks(face.kind);
-    out.push({ ...face, at: s, len: e - s, style, look, key: JSON.stringify([face, style, look]) });
-  }
-  return out;
 }
 /** An island: the atom's pill, in the formats around it, contributing no source. */
 function island(a) {
@@ -110,31 +122,152 @@ function build(d) {
   const line = document.createElement('div');
   line.className = d.cls;
   for (const [k, value] of d.attrs) line.setAttribute(k, value);
-  for (const [t, c, atom] of d.segs) {
-    if (!c) { line.append(t); continue; }
-    const span = document.createElement('span'); span.className = c; span.textContent = t;
-    if (atom) { const box = island(atom); line.append(box); span.exactIsland = box; }
-    line.append(span);
-  }
+  for (const seg of d.segs) line.append(...segmentNodes(seg));
   if (d.empty) line.append(document.createElement('br'));
   return line;
+}
+function segmentNodes([t, c, atom]) {
+  if (!c) return [document.createTextNode(t)];
+  const span = document.createElement('span'); span.className = c; span.textContent = t;
+  return atom ? [span.exactIsland = island(atom), span] : [span];
+}
+function matchesLine(line, d) {
+  const own = 1 + line.hasAttribute('dir') + line.hasAttribute('data-placeholder');
+  return line.className === d.cls && line.attributes.length === own + d.attrs.length
+    && d.attrs.every(([k, value]) => line.getAttribute(k) === value);
+}
+function matchesText(node, t, c) {
+  return c ? node.nodeName === 'SPAN' && node.className === c && node.attributes.length === 1
+      && node.childNodes.length === 1 && node.firstChild.nodeType === 3 && node.firstChild.data === t
+    : node.nodeType === 3 && node.data === t;
 }
 /** Whether a line's DOM already is `d` — as it is after most native keystrokes.
  * Its `dir` and placeholder are set in place (`direct`, `showPlaceholder`), so
  * they are no part of `d`. */
 function matches(line, d) {
-  const own = 1 + line.hasAttribute('dir') + line.hasAttribute('data-placeholder');
-  if (line.className !== d.cls || line.attributes.length !== own + d.attrs.length || d.attrs.some(([k, value]) => line.getAttribute(k) !== value)) return false;
+  if (!matchesLine(line, d)) return false;
   const kids = line.childNodes, boxes = d.segs.filter(s => s[2]).length;
   if (kids.length !== d.segs.length + boxes + (d.empty ? 1 : 0)) return false;
   for (let i = 0, j = 0; i < d.segs.length; i++, j++) {
     const [t, c, atom] = d.segs[i];
     if (atom && !(isIsland(kids[j]) && kids[j].dataset.atomKey === atom.key && kids[j + 1]?.exactIsland === kids[j++])) return false;
-    const k = kids[j];
-    if (c ? !(k.nodeName === 'SPAN' && k.className === c && k.attributes.length === 1 && k.childNodes.length === 1 && k.firstChild.nodeType === 3 && k.firstChild.data === t)
-      : !(k.nodeType === 3 && k.data === t)) return false;
+    if (!matchesText(kids[j], t, c)) return false;
   }
   return !d.empty || kids[kids.length - 1].nodeName === 'BR';
+}
+
+/** Plan an in-place redraw of plain-text arrivals and face changes, leaving `line` untouched on refusal. */
+function patch(line, d) {
+  if (!matchesLine(line, d)) return false;
+  const edits = [], { childNodes: kids } = line, { segs } = d;
+  let i = 0;
+  for (let j = 0; j < kids.length; j++) {
+    const node = kids[j];
+    if (node.nodeName === 'BR' && j === kids.length - 1) break;
+    if (i >= segs.length) return false;
+    const [t, c, atom] = segs[i];
+    if (isIsland(node)) {
+      const hidden = kids[++j];
+      if (!atom || hidden?.exactIsland !== node || !matchesText(hidden, t, c)) return false;
+      if (node.dataset.atomKey !== atom.key) edits.push([node, i, i + 1]);
+      i++;
+    } else if (matchesText(node, t, c) && !atom && !node.exactIsland) i++;
+    else {
+      // Each arrival must fit in one plain text node.
+      if (node.nodeType !== 3) return false;
+      const first = i;
+      let at = 0, arrives = false;
+      for (; i < segs.length && at < node.length; i++) {
+        const [text, cls, face] = segs[i];
+        if ((!face && cls) || !node.data.startsWith(text, at)) return false;
+        at += text.length;
+        arrives ||= !!face;
+      }
+      if (at !== node.length || !arrives) return false;
+      edits.push([node, first, i]);
+    }
+  }
+  return i === segs.length && edits.length ? edits : false;
+}
+/** Update an existing island in place so selection boundaries on or inside the pill survive. */
+function updateIsland(node, a) {
+  const fresh = island(a);
+  for (const { name } of [...node.attributes]) {
+    if (name !== 'data-atom-selected' && !fresh.hasAttribute(name)) node.removeAttribute(name);
+  }
+  for (const { name, value } of fresh.attributes) {
+    if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  }
+  const oldImg = node.firstChild?.nodeName === 'IMG' ? node.firstChild : null;
+  const newImg = fresh.firstChild?.nodeName === 'IMG' ? fresh.firstChild : null;
+  if (oldImg && newImg) {
+    if (oldImg.getAttribute('src') !== newImg.getAttribute('src')) oldImg.setAttribute('src', newImg.getAttribute('src'));
+  } else if (oldImg) oldImg.remove();
+  else if (newImg) node.prepend(newImg);
+  const afterImg = () => (newImg ? node.firstChild.nextSibling : node.firstChild);
+  const label = afterImg(), nextText = fresh.lastChild.data;
+  if (label?.nodeType === 3 && !label.nextSibling) {
+    if (label.data !== nextText) label.data = nextText;
+  } else {
+    for (let tail = label; tail; tail = afterImg()) tail.remove();
+    node.append(nextText);
+  }
+}
+function drawPatch(line, d, edits, range) {
+  for (const [node, first, end] of edits) {
+    if (isIsland(node)) {
+      updateIsland(node, d.segs[first][2]);
+      continue;
+    }
+    let rest = node, split = false;
+    for (let i = first; i < end; i++) {
+      const seg = d.segs[i], size = seg[0].length;
+      if (!seg[2]) {
+        if (i + 1 < end) { rest = rest.splitText(size); split = true; }
+        continue;
+      }
+      // Split at a surviving single non-collapsed range starting strictly inside the arriving atom so live-range
+      // removal and deletion place it onto its outward D5 boundaries without touching Selection or Range.
+      const inner = range && !range.collapsed && range.startContainer === rest && range.startOffset > 0 && range.startOffset < size;
+      const cut = inner ? range.startOffset : 0;
+      const prefix = cut || !split ? rest : null;
+      if (prefix) rest = prefix.splitText(cut);
+      rest.before(...segmentNodes(seg));
+      prefix?.remove();
+      const rem = size - cut;
+      if (rest.length === rem) rest.remove(); else rest.deleteData(0, rem);
+      split = false;
+    }
+  }
+  const br = line.lastChild?.nodeName === 'BR' ? line.lastChild : null;
+  if (d.empty && !br) line.append(document.createElement('br'));
+  else if (!d.empty) br?.remove();
+}
+const inHidden = n => !!(n.nodeType === 3 ? n.parentElement : n)?.closest?.('.md-hide');
+/** Whether `range` can have WebKit's internal selection pinned to a text node `patches` will split. */
+function touchesSplit(range, patches) {
+  if (!range) return false;
+  const hiddenStart = inHidden(range.startContainer), hiddenEnd = inHidden(range.endContainer);
+  return patches.some(([line, , edits]) =>
+    edits.some(([node]) => node.nodeType === 3)
+    && ((!range.collapsed && edits.some(([node]) => node.nodeType === 3 && range.intersectsNode(node)))
+      || (hiddenStart && line.contains(range.startContainer))
+      || (hiddenEnd && line.contains(range.endContainer))));
+}
+function reassertSelection(el, selection, range, before, backward, splitHit) {
+  if (document.activeElement !== el || selection.rangeCount !== 1 || selection.getRangeAt(0) !== range) return;
+  const { startContainer: start, startOffset, endContainer: end, endOffset } = range;
+  if (!el.contains(start) || !el.contains(end)) return;
+  const [anchor, a, focus, f] = backward ? [end, endOffset, start, startOffset] : [start, startOffset, end, endOffset];
+  // WebKit can leave Selection behind its Range. Chromium can leave typing behind at an element boundary.
+  const stale = selection.anchorNode !== anchor || selection.anchorOffset !== a || selection.focusNode !== focus || selection.focusOffset !== f;
+  const [startBefore, startAt, startLength, endBefore, endAt, endLength] = before;
+  const slid = (start === startBefore && start.nodeType === 1 && startOffset !== startAt)
+    || (end === endBefore && end.nodeType === 1 && endOffset !== endAt);
+  // WebKit can leave its internal selection stale across a split or shortened text node even when the live Range endpoints agree.
+  const spansSplit = splitHit || (start !== end && ((start === startBefore && start.nodeType === 3 && start.length < startLength)
+    || (end === endBefore && end.nodeType === 3 && end.length < endLength)));
+  if (stale || slid || spansSplit || start === el || end === el) selection.setBaseAndExtent(anchor, a, focus, f);
 }
 
 /** One state's words as the editor keeps them with an undo step: the line
@@ -162,12 +295,20 @@ const gutter = css => (parseFloat(css.borderInlineStartWidth) || 0) + (parseFloa
 // Replacing the textarea happens only once this module and its wasm are
 // ready; until then it remains an ordinary, usable source editor.
 function installMarkupEditor(textarea, host) {
+  const hadMarkup = textarea.getAttribute('markup') === 'markdown';
+  const plainAtoms = !hadMarkup && textarea.hasAttribute('data-atoms');
+  const enabled = node => plainAtoms ? node.hasAttribute('data-atoms') : node.getAttribute('markup') === 'markdown';
+  if (document.activeElement === textarea && deferFocusReplace(textarea, () => {
+    if (!textarea.isConnected || !host.live(textarea) || ((hadMarkup || plainAtoms) && !enabled(textarea))) return;
+    installMarkupEditor(textarea, host);
+  })) return textarea;
   const el = document.createElement('div');
   for (const attr of textarea.attributes) el.setAttribute(attr.name, attr.value);
   el.classList.add('exact-markdown-editor');
-  const h = wasm.mde_new(), defaults = new Set(), ours = ['contenteditable', 'role', 'aria-multiline', 'aria-readonly', 'aria-disabled', 'aria-placeholder'];
-  let source = '', lines = [], records = [], starts = [0], index = new WeakMap(), payload = '', placed = null;
-  let destroyed = false, composing = false, notifying = false, pointer = false, pendingValue, pendingSync = false;
+  if (plainAtoms) el.classList.add('exact-plain-atom-editor');
+  const h = wasm.mde_new(plainAtoms), ours = ['contenteditable', 'role', 'aria-multiline', 'aria-readonly', 'aria-disabled', 'aria-placeholder'];
+  let source = '', lines = [], records = [], starts = [0], index = new WeakMap(), payload = '', placed = null, lastDom = null, patchEcho = null;
+  let destroyed = false, composing = false, released = false, notifying = false, pointer = false, pendingValue, pendingSync = false;
   let nativeHidden = null, direction = 'none', told = null, reported = '', moving = false, reread = false, atomStyles = {}, atomKinds = {}, atomed = null;
   let dragDelete = null, dragTimer, dropPoint = NONE;
   // What ⌃K deleted last, for ⌃Y: the browser's kill buffer stays empty when the editor cancels its delete.
@@ -178,10 +319,16 @@ function installMarkupEditor(textarea, host) {
   let words = [], wordsSaid = null, placeWords = true, drawnTexts = [], drawnWords = [], heldWords = '';
   // Each line's direction under `auto` and what it was decided for (`mde_auto`).
   let autoFor = null, autoDirs = [];
-  let tabIndex = el.getAttribute('tabindex');
+  let tabIndex = el.getAttribute('tabindex'), ariaDisabled = el.getAttribute('aria-disabled'), disabledOverride = false;
   const writable = () => !el.hasAttribute('disabled') && !el.hasAttribute('readonly') && !inertAncestor(el);
   const now = () => performance.now();
   const sel = () => [wasm.mde_sel(h, 0), wasm.mde_sel(h, 1)];
+  // The replacement div has no browser-enforced maxlength of its own.
+  const maxLength = () => plainAtoms
+    ? Number(/^[\t\n\f\r ]*\+?([0-9]+)/.exec(el.getAttribute('maxlength') ?? '')?.[1] ?? Infinity)
+    : Infinity;
+  let valueOnFocus = '', userEdited = false;
+  let pendingComposition = null, changeAfterComposition = false, compositionDom = null;
 
   // Observe native edits, including IME and spelling; never infer their result
   // from beforeinput data. Renderer mutations are drained after each render.
@@ -190,18 +337,22 @@ function installMarkupEditor(textarea, host) {
   observer.observe(el, { subtree: true, childList: true, characterData: true });
   /** A kind's look (atoms.js): its measured padding and border, then its paint by state. */
   const look = kind => atomLook(el, atomKinds[kind], atomStyles[kind], atomStyles[`${kind}:hover`], atomStyles[`${kind}:checked`]);
-  function render() {
+  function render(atomChange) {
     // Native replacement/composition can detach, merge or nest our lines.
     // A record is reusable only while its node occupies the recorded place.
     if (el.childNodes.length !== lines.length || lines.some((line, i) => el.childNodes[i] !== line)) {
       records = []; lines = []; el.replaceChildren();
     }
     const n = wasm.mde_view(h), v = new Uint32Array(wasm.memory.buffer, wasm.mde_out(), n).slice();
-    const next = [], found = [], faces = atomFaces();
+    const next = [], found = [], faces = atomFaces().values();
     starts = [];
     for (let i = 0, at = 1; i < v[0]; i++) {
       const line = source.slice(v[at], v[at + 1]), segments = at + 10 + v[at + 9] * 3, end = segments + 1 + v[segments] * 4;
-      const atoms = v[segments] ? lineAtoms(v, at, faces, look) : [];
+      const atoms = [];
+      for (let p = segments + 1; p < end; p += 4) {
+        const face = faces.next().value ?? {}, paint = look(face.kind), style = v[p + 3];
+        atoms.push({ ...face, at: v[p], style, look: paint, key: JSON.stringify([face, style, paint]) });
+      }
       next.push({ line, view: v.subarray(at + 2, end), atoms: atoms.map(a => a.key).join('\n') });
       found.push([at, line, atoms]); starts.push(v[at]); at = end;
     }
@@ -209,22 +360,77 @@ function installMarkupEditor(textarea, host) {
     let head = 0, tail = 0;
     while (head < records.length && head < next.length && same(records[head], next[head])) head++;
     while (tail < records.length - head && tail < next.length - head && same(records[records.length - 1 - tail], next[next.length - 1 - tail])) tail++;
-    const removed = lines.splice(head, records.length - head - tail);
+    const removed = lines.slice(head, records.length - tail);
     const fresh = found.slice(head, next.length - tail).map(([at, line, atoms]) => describe(v, at, line, atoms));
     // A native keystroke usually leaves the DOM exactly as it would be drawn:
     // keep those nodes, so the input method's autocorrect state survives.
-    const kept = removed.length === fresh.length && removed.every((line, i) => matches(line, fresh[i]));
-    const added = kept ? removed.splice(0) : fresh.map(build);
-    const before = lines[head] ?? null;
-    for (const line of removed) line.remove();
-    for (const line of added) if (!line.isConnected) el.insertBefore(line, before);
-    lines.splice(head, 0, ...added);
+    const patches = [];
+    let selection = null, range = null, beforeRange = null, backward = false, splitHit = false, whole = false;
+    function replace(added) {
+      const end = head + removed.length, before = lines[end] ?? null;
+      for (const line of removed) line.remove();
+      for (const line of added) el.insertBefore(line, before);
+      lines = lines.slice(0, head).concat(added, lines.slice(end));
+    }
+    if (!atomChange) {
+      if (removed.length !== fresh.length || removed.some((line, i) => !matches(line, fresh[i]))) replace(fresh.map(build));
+    } else {
+      selection = document.getSelection();
+      range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
+      const paired = removed.length === fresh.length;
+      const added = fresh.map((d, i) => {
+        if (!paired) return build(d);
+        const line = removed[i];
+        if (matches(line, d)) return line;
+        const edits = patch(line, d);
+        if (!edits) return build(d);
+        patches.push([line, d, edits]);
+        return line;
+      });
+      // Replace the whole changed block when any rebuilt line holds a selection endpoint so the browser cannot
+      // repair a half-detached range across lines or leave WebKit's Selection past a split text node.
+      whole = !paired || (!!range && removed.some((old, i) => added[i] !== old
+        && (old.contains(range.startContainer) || old.contains(range.endContainer)
+          || old.contains(selection.anchorNode) || old.contains(selection.focusNode))));
+      if (whole) {
+        patches.length = 0;
+        replace(paired ? fresh.map((d, i) => added[i] === removed[i] ? build(d) : added[i]) : added);
+      } else {
+        beforeRange = range && [range.startContainer, range.startOffset, range.startContainer.length,
+          range.endContainer, range.endOffset, range.endContainer.length];
+        backward = !!(range && !range.collapsed && selection.focusNode === beforeRange[0] && selection.focusOffset === beforeRange[1]);
+        splitHit = touchesSplit(range, patches);
+        for (const [line, d, edits] of patches) drawPatch(line, d, edits, range);
+        for (let i = 0; i < removed.length; i++) {
+          const old = removed[i], line = added[i];
+          if (line === old) continue;
+          const at = head + i;
+          // Place the replacement after `old` when an editor boundary sits only at `old`'s start
+          // (avoiding WebKit's stale Selection shift on `before()`), and before `old` otherwise.
+          const atStart = !!range && ((range.startContainer === el && range.startOffset === at) || (range.endContainer === el && range.endOffset === at));
+          const atEnd = !!range && ((range.startContainer === el && range.startOffset === at + 1) || (range.endContainer === el && range.endOffset === at + 1));
+          if (atStart && !atEnd) old.after(line);
+          else old.before(line);
+          old.remove();
+          lines[at] = line;
+        }
+      }
+    }
     records = next;
     mutations = []; observer.takeRecords();
     carry(next.map(r => r.line));
     lines.forEach((line, i) => { index.set(line, i); direct(line, i); });
     el.classList.toggle('md-empty', source === '');
     showPlaceholder();
+    if (atomChange && patches.length) {
+      if (range && !(atomChange & PLACE)) reassertSelection(el, selection, range, beforeRange, backward, splitHit);
+      lastDom = domPoints(selection, true);
+      patchEcho = !pointer && !(document.activeElement === el && placed) ? lastDom : null;
+    } else {
+      lastDom = domPoints(undefined, true);
+      if (!atomChange || whole || !samePoints(lastDom, patchEcho)) patchEcho = null;
+    }
+    return whole;
   }
   function read() { source = utf16.decode(new Uint16Array(wasm.memory.buffer, wasm.mde_source(h), wasm.mde_source_len(h))); }
   /** Each atom's kind, label, icon, title, role, destination, source and its face's paint, direction and accessible name, in source order (`mde_atom_faces`). */
@@ -234,14 +440,17 @@ function installMarkupEditor(textarea, host) {
     return out;
   }
   /** The field's `atoms` and `atomFaces` into the editor (LLP 1045.000 D2), and its kinds' paint; a change redraws. */
-  function atoms() {
+  function atoms(keep = false) {
     const kinds = el.getAttribute('data-atoms') ?? '', faces = el.getAttribute('data-atom-faces') ?? '', styles = el.getAttribute('data-atom-styles') ?? '';
     if (atomed?.[0] === kinds && atomed[1] === faces && atomed[2] === styles) return 0;
+    // Sync a single in-editor DOM move made before this redraw under the prior drawing, deferring placement and selection facts until after redraw.
+    const cur = keep ? domPoints(undefined, true) : null;
+    const snap = cur && !samePoints(cur, lastDom) && selectionChanged(true) === 2 && !pointer ? PLACE : 0;
     atomed = [kinds, faces, styles];
     try { atomStyles = JSON.parse(styles || '{}'); } catch { atomStyles = {}; }
     atomKinds = kindsOf(el);
     put(kinds + faces);
-    return wasm.mde_atoms(h, kinds.length, faces.length) | SOURCE;
+    return wasm.mde_atoms(h, kinds.length, faces.length) | snap | SOURCE;
   }
   /** The field's `paragraphDirs` words (LLP 1045 D11); whether they changed. */
   function directions() {
@@ -341,14 +550,21 @@ function installMarkupEditor(textarea, host) {
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= p) lo = mid; else hi = mid - 1; }
     const line = lines[lo];
     if (!line) return { node: el, offset: 0 };
-    const local = p - starts[lo], found = [], edges = [];
-    let before, after;
+    const local = p - starts[lo], found = [];
+    let before, after, edge;
     let acc = 0;
     for (const [i, kid] of [...line.childNodes].entries()) {
-      if (isIsland(kid)) { if (acc === local) edges.push({ node: line, offset: i }); continue; }
+      // A pill is the nearest visible boundary for a marker next to it.
+      if (isIsland(kid)) {
+        if (acc === local) edge ??= { node: line, offset: i };
+        else if (acc > local) after ??= { node: line, offset: i };
+        continue;
+      }
       const t = kid.nodeType === 3 ? kid : kid.firstChild?.nodeType === 3 ? kid.firstChild : null, len = kid.nodeName === 'BR' ? 0 : kid.textContent.length;
-      if (kid.exactIsland && acc + len === local) edges.push({ node: line, offset: i + 1 });
-      else if (t && !kid.classList?.contains('md-hide')) {
+      if (kid.exactIsland) {
+        if (acc + len === local) edge ??= { node: line, offset: i + 1 };
+        else if (acc + len < local) before = { node: line, offset: i + 1 };
+      } else if (t && !kid.classList?.contains('md-hide')) {
         if (acc <= local && local <= acc + len) found.push({ node: t, offset: local - acc, start: local === acc, end: local === acc + len });
         else if (acc + len < local) before = { node: t, offset: len };
         else if (!after) after = { node: t, offset: 0 };
@@ -356,20 +572,24 @@ function installMarkupEditor(textarea, host) {
       acc += len;
     }
     if (found.length) return right ? found.find(c => !c.end) ?? found.at(-1) : found.find(c => !c.start) ?? found[0];
-    if (edges.length) return edges[0];
+    if (edge) return edge;
     // Several adjacent markers can put a source caret inside one hidden span.
     if (before || after) return right ? after ?? before : before ?? after;
     const br = line.querySelector(':scope > br');
     return { node: line, offset: br ? [...line.childNodes].indexOf(br) : line.childNodes.length };
   }
-  function domSelection() {
-    const s = document.getSelection();
-    if (!s?.rangeCount || !el.contains(s.anchorNode) || !el.contains(s.focusNode)) return null;
-    const a = toSource(s.anchorNode, s.anchorOffset), f = toSource(s.focusNode, s.focusOffset);
+  function domPoints(s = document.getSelection(), single = false) {
+    if (!(single ? s?.rangeCount === 1 : s?.rangeCount) || !el.contains(s.anchorNode) || !el.contains(s.focusNode)) return null;
+    return [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset];
+  }
+  const samePoints = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+  function domSelection(points = domPoints()) {
+    if (!points) return null;
+    const a = toSource(points[0], points[1]), f = toSource(points[2], points[3]);
     const from = Math.min(a, f), to = Math.max(a, f), way = f < a ? 'backward' : 'forward';
     // The browser's Edit menu and mobile Select All may select only visible
     // text. A selection spanning that whole document owns hidden syntax too.
-    if (from !== to) {
+    if (!plainAtoms && from !== to) {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       const visible = t => t.data.length && !t.parentElement.closest('.md-hide, .md-collapsed, .exact-atom');
       let first = walker.nextNode();
@@ -382,13 +602,19 @@ function installMarkupEditor(textarea, host) {
     return [from, to, way];
   }
   function place(reveal) {
-    if (document.activeElement !== el) return;
+    if (document.activeElement !== el) {
+      lastDom = domPoints(undefined, true);
+      if (lastDom) patchEcho = lastDom;
+      return;
+    }
+    patchEcho = null;
     const [from, to] = sel(), all = from === 0 && to === source.length && from !== to;
     const a = all ? { node: el, offset: 0 } : toDom(from, wasm.mde_draws_after(h, from) === 1);
     const b = all ? { node: el, offset: el.childNodes.length } : from === to ? a : toDom(to, false);
     placed = [from, to];
     if (direction === 'backward' && from !== to) document.getSelection().setBaseAndExtent(b.node, b.offset, a.node, a.offset);
     else document.getSelection().setBaseAndExtent(a.node, a.offset, b.node, b.offset);
+    lastDom = domPoints(undefined, true);
     if (!reveal) return;
     const s = document.getSelection(), focus = s.focusNode?.nodeType === 3 ? s.focusNode.parentElement : s.focusNode;
     let r = s.rangeCount ? s.getRangeAt(0).getBoundingClientRect() : null;
@@ -418,9 +644,16 @@ function installMarkupEditor(textarea, host) {
     moved();
   }
   /** Show what an editing call did: redraw, place the caret, tell the app. */
-  function after(bits, edit = {}) {
+  function after(bits, edit = {}, user = true) {
     if (destroyed) return bits;
-    if (bits & SOURCE) { read(); render(); }
+    if (bits & SOURCE) {
+      read();
+      if (plainAtoms) {
+        if (user) userEdited = true;
+        else if (!userEdited) valueOnFocus = source;
+      }
+      render();
+    }
     if (bits & PLACE) { direction = 'none'; place(true); }
     if (bits & SOURCE) notify(edit);
     emit(); moved();
@@ -478,6 +711,32 @@ function installMarkupEditor(textarea, host) {
     const [a, b] = sel();
     return [a, b, a === b ? 'none' : direction];
   }
+  function takeNativeEdit(from, to, value, a, b, edit, rebuild) {
+    const limit = maxLength(), kept = source.length - (to - from);
+    if (kept + value.length > limit) {
+      const before = source.slice(from, to);
+      if (value !== before) {
+        const [start, end] = sel(), clamp = at => Math.max(from, Math.min(to, at));
+        const [head, tail] = nativeEditEdges(before, value, clamp(start) - from, to - clamp(end));
+        const endOfEdit = value.length - tail;
+        const accepted = fittedLength(value.slice(head, endOfEdit), limit - kept - head - tail);
+        const cut = endOfEdit - head - accepted;
+        if (cut > 0) {
+          const cutStart = head + accepted;
+          value = value.slice(0, cutStart) + value.slice(endOfEdit);
+          const carry = at => at === NONE ? NONE : at - Math.min(cut, Math.max(0, at - from - cutStart));
+          [a, b] = [carry(a), carry(b)];
+          rebuild = true;
+        }
+      }
+    }
+    const n = put(value), bits = wasm.mde_reconcile_range(h, from, to, n, Math.min(a, b), Math.max(a, b), now());
+    if (rebuild) {
+      records = []; lines = []; el.replaceChildren();
+      if (!(bits & SOURCE)) { render(); if (!(bits & PLACE)) place(false); }
+    }
+    return after(bits, edit);
+  }
   function reconcile(edit) {
     if (destroyed || composing) return 0;
     const s = domSelection(), changes = mutations.concat(observer.takeRecords());
@@ -495,51 +754,66 @@ function installMarkupEditor(textarea, host) {
       // Read what survived, including hidden syntax, not detached cached nodes.
       // Native editors may create nested blocks and BRs during composition.
       let { value, a, b } = readDom();
+      if ((a === NONE || b === NONE) && compositionDom?.value === value) ({ a, b } = compositionDom);
       // The native editor may retain display:none syntax inside a selection
       // it replaced. Drop only unchanged, selected hidden nodes from before
       // this edit; newly typed syntax and a cancelled composition survive.
       if (hidden && changes.length && value !== source) ({ value, a, b } = readDom(child => hidden.get(child) === child.textContent));
-      const n = put(value), bits = wasm.mde_reconcile(h, n, Math.min(a, b), Math.max(a, b), now());
       // Even an unchanged source may have a new native DOM shape.
-      records = []; lines = []; el.replaceChildren();
-      if (!(bits & SOURCE)) { render(); place(false); }
-      return after(bits, edit);
+      return takeNativeEdit(0, source.length, value, a, b, edit, true);
     }
     const from = starts[first], to = last + 1 < starts.length ? starts[last + 1] - 1 : source.length;
     // A line's text is its source: no island's label, and no hidden source an island left with.
     const lineText = line => [...line.childNodes].map(k => isIsland(k) || orphanSource(k) || k.nodeName === 'BR' ? '' : k.textContent).join('');
-    const n = put(lines.slice(first, last + 1).map(lineText).join('\n'));
-    return after(wasm.mde_reconcile_range(h, from, to, n, s ? s[0] : NONE, s ? s[1] : NONE, now()), edit);
+    const value = lines.slice(first, last + 1).map(lineText).join('\n');
+    return takeNativeEdit(from, to, value, s?.[0] ?? NONE, s?.[1] ?? NONE, edit, false);
   }
   function rememberNativeSelection() {
     const [from, to] = sel();
     nativeHidden = from === 0 && to === source.length && from !== to
       ? new Map([...el.querySelectorAll('.md-hide, .md-collapsed')].map(node => [node, node.textContent])) : null;
   }
-  function selectionChanged() {
-    if (destroyed || composing || !host.live(el)) return;
-    const s = domSelection();
-    if (!s) return;
-    const echo = placed; placed = null;
+  function selectionChanged(defer) {
+    if (destroyed || composing || !host.live(el)) return 0;
+    const selObj = document.getSelection(), points = domPoints(selObj), patch = patchEcho;
+    if (!points) { if (defer !== true) patchEcho = null; lastDom = null; return 0; }
+    if (patch && selObj.rangeCount === 1 && samePoints(points, patch)) {
+      if (defer !== true) { patchEcho = null; placed = null; }
+      lastDom = points;
+      return 0;
+    }
+    patchEcho = null;
+    lastDom = selObj.rangeCount === 1 ? points : null;
+    const s = domSelection(points);
+    const echo = placed;
     const answer = wasm.mde_select(h, s[0], s[1], echo ? echo[0] : NONE, echo ? echo[1] : NONE);
+    // A selection of hidden syntax draws as a caret. Both selectionchange and
+    // beforeinput can report that caret before the next edit.
+    const hiddenRange = echo && echo[0] !== echo[1] && selObj.isCollapsed;
+    if (answer || (defer !== true && !hiddenRange)) placed = null;
     if (answer) direction = s[2];
     // Mid-drag the platform owns the selection; snap it when the drag ends.
-    if (answer === 2 && !pointer) place(false);
-    if (answer) emit();
+    if (answer === 2 && !pointer && defer !== true) place(false);
+    if (answer && defer !== true) emit();
     moved();
+    return answer;
   }
   function setValue(value, filtered = false) {
     value = String(value);
     if (destroyed) return;
     if (value === (composing ? readDom().value : source)) { pendingValue = undefined; return; }
-    if (composing || notifying) { pendingValue = [value, filtered]; return; }
+    if ((composing && !released) || notifying) { pendingValue = [value, filtered]; return; }
     pendingValue = undefined;
     clearDrag();
     const bits = wasm.mde_set_value(h, put(value), filtered);
-    if (bits & SOURCE) { read(); render(); place(false); emit(); }
+    if (bits & SOURCE) {
+      read();
+      if (plainAtoms && !userEdited) valueOnFocus = source;
+      render(); place(false); emit();
+    }
   }
   function flush() {
-    if (destroyed || composing) return;
+    if (destroyed || (composing && !released)) return;
     if (pendingValue !== undefined) setValue(...pendingValue);
     if (pendingSync) { pendingSync = false; sync(); }
   }
@@ -563,31 +837,67 @@ function installMarkupEditor(textarea, host) {
   function configure() {
     const disabled = el.hasAttribute('disabled'), readonly = el.hasAttribute('readonly');
     if (el.hasAttribute('tabindex') && !disabled) tabIndex = el.getAttribute('tabindex');
+    const currentAriaDisabled = el.getAttribute('aria-disabled');
+    if (!disabledOverride || currentAriaDisabled !== 'true') ariaDisabled = currentAriaDisabled;
     el.contentEditable = disabled || readonly ? 'false' : 'true';
     if (disabled) el.removeAttribute('tabindex');
     else if (tabIndex !== null || readonly) el.setAttribute('tabindex', tabIndex ?? '0');
     el.setAttribute('role', 'textbox'); el.setAttribute('aria-multiline', 'true');
-    el.setAttribute('aria-readonly', String(readonly)); el.setAttribute('aria-disabled', String(disabled));
+    el.setAttribute('aria-readonly', String(readonly));
+    if (disabled) {
+      el.setAttribute('aria-disabled', 'true');
+      disabledOverride = ariaDisabled !== 'true';
+    } else if (disabledOverride) {
+      disabledOverride = false;
+      if (ariaDisabled !== null) el.setAttribute('aria-disabled', ariaDisabled);
+      else el.removeAttribute('aria-disabled');
+    }
     if (el.hasAttribute('placeholder')) el.setAttribute('aria-placeholder', el.getAttribute('placeholder')); else el.removeAttribute('aria-placeholder');
-    for (const [name, value] of [['spellcheck', String(textarea.spellcheck)], ['autocorrect', 'on'], ['autocapitalize', textarea.autocapitalize || 'sentences'], ['writingsuggestions', textarea.writingSuggestions === false ? 'false' : (textarea.getAttribute('writingsuggestions') ?? 'true')]]) {
-      if (!el.hasAttribute(name)) { el.setAttribute(name, value); defaults.add(name); }
+    if (plainAtoms) {
+      const rows = /^[ \t\n\f\r]*\+?([1-9][0-9]*)/.exec(el.getAttribute('rows') ?? '')?.[1];
+      if (rows) el.style.setProperty('--exact-atom-rows', rows);
+      else el.style.removeProperty('--exact-atom-rows');
     }
     if (disabled && document.activeElement === el) el.blur();
   }
-  function sync() {
+  const deferredSync = () => { if (!destroyed && el.isConnected && host.live(el)) sync(); };
+  function sync(ariaDisabledAuthored = false) {
     if (destroyed) return;
+    if (ariaDisabledAuthored) {
+      ariaDisabled = el.getAttribute('aria-disabled');
+      disabledOverride = false;
+    }
     if (composing || notifying) { pendingSync = true; return; }
-    if (el.getAttribute('markup') === 'markdown') { configure(); showPlaceholder(); if (directions()) queueMicrotask(placeNewWords); const bits = atoms(); if (bits & SOURCE) { render(); if (bits & PLACE) place(false); emit(); } return; }
+    if (enabled(el)) {
+      configure(); showPlaceholder(); if (directions()) queueMicrotask(placeNewWords);
+      // Only a single range inside the focused editor can be restored after a redraw.
+      const keep = document.getSelection()?.rangeCount === 1;
+      const canPlace = !keep || (document.activeElement === el && !!domPoints(undefined, true));
+      const bits = atoms(keep);
+      if (bits & SOURCE) {
+        // Replacing the selected line detaches the DOM range even when the source selection stayed put.
+        const rebuilt = render(keep ? bits : 0);
+        if (canPlace && (rebuilt || (bits & PLACE))) place(false);
+        emit();
+        if (keep && (bits & PLACE)) moved();
+      }
+      return;
+    }
     // Markdown off: the same source in a plain textarea, the explicit source mode.
-    const native = document.createElement('textarea'), [from, to] = sel(), focused = document.activeElement === el;
-    for (const attr of el.attributes) if (!ours.includes(attr.name) && !defaults.has(attr.name)) native.setAttribute(attr.name, attr.value);
+    const focused = document.activeElement === el;
+    if (focused && deferFocusReplace(el, deferredSync)) return;
+    const native = document.createElement('textarea'), [from, to] = sel();
+    const preventScroll = focused && focusPreventedScroll(el);
+    for (const attr of el.attributes) if (!ours.includes(attr.name)) native.setAttribute(attr.name, attr.value);
     if (tabIndex !== null) native.setAttribute('tabindex', tabIndex);
-    native.classList.remove('exact-markdown-editor', 'md-empty');
+    if (ariaDisabled !== null) native.setAttribute('aria-disabled', ariaDisabled);
+    native.classList.remove('exact-markdown-editor', 'exact-plain-atom-editor', 'md-empty');
     if (!native.classList.length) native.removeAttribute('class');
+    native.style.removeProperty('--exact-atom-rows');
     native.value = source; native.exactSourceValue = source;
     native.setSelectionRange(from, to, direction);
     host.replace(native); destroy(); el.replaceWith(native);
-    if (focused && !native.disabled) native.focus();
+    if (focused && !native.disabled) focusNode(native, preventScroll ? { preventScroll: true } : undefined);
   }
   function destroy() {
     if (destroyed) return;
@@ -619,12 +929,19 @@ function installMarkupEditor(textarea, host) {
     clearDrag();
     after(wasm.mde_before_input(h, kindOf('deleteByDrag'), put(''), a, b, now()), { inputType: 'deleteByDrag' });
   }
+  if (plainAtoms) el.addEventListener('dragstart', e => {
+    if (destroyed || !e.dataTransfer) return;
+    selectionChanged();
+    const text = copied();
+    if (text === null) return;
+    e.dataTransfer.setData('text/plain', text);
+  });
   el.addEventListener('dragend', finishDrag);
   /** The editor's own handling, after the app's `beforeinput` (installed after `host.replace`): one it prevented changes nothing. */
   function beforeInput(e) {
     if (destroyed || composing || e.defaultPrevented || e.isComposing || e.inputType === 'insertCompositionText') return;
     if (!writable()) { e.preventDefault(); return; }
-    const kind = kindOf(e.inputType);
+    let kind = kindOf(e.inputType);
     if (!kind) { rememberNativeSelection(); return; }
     let a = NONE, b = NONE;
     const drop = e.inputType === 'insertFromDrop';
@@ -640,7 +957,8 @@ function installMarkupEditor(textarea, host) {
       killed = source.slice(a, b);
     }
     const yank = e.inputType === 'insertFromYank' && !e.data ? killed : null;
-    const dt = e.dataTransfer, data = yank ?? e.data ?? (dt && (dt.getData('text/markdown') || dt.getData('text/plain'))) ?? '';
+    const dt = e.dataTransfer;
+    let data = yank ?? e.data ?? (dt && ((!plainAtoms && dt.getData('text/markdown')) || dt.getData('text/plain'))) ?? '';
     if (e.inputType === 'deleteByDrag') {
       e.preventDefault();
       dragDelete = [...(target ? [a, b] : sel()), dropPoint];
@@ -656,14 +974,46 @@ function installMarkupEditor(textarea, host) {
       const [from, to, point] = dragDelete, at = target && a === b ? a : point !== NONE ? point : sel()[0];
       clearDrag();
       e.preventDefault();
-      after(wasm.mde_move(h, from, to, at, put(data), now()), { inputType: e.inputType, data: e.data });
+      after(wasm.mde_move(h, from, to, at, put(plainAtoms ? '' : data), now()), { inputType: e.inputType, data: e.data });
       return;
     }
-    if (drop && target) wasm.mde_set_selection(h, a, b);
+    let inputData = e.data;
+    const limit = maxLength();
+    if (limit !== Infinity && kind >= KINDS.insertParagraph && kind <= KINDS.insertFromPaste) {
+      const replacement = target && (drop || kind === KINDS.insertReplacementText);
+      let [start, end] = replacement ? [a, b] : sel();
+      if (replacement && start !== end) {
+        for (const atom of islands()) {
+          if (atom.s < end && start < atom.e) {
+            start = Math.min(start, atom.s);
+            end = Math.max(end, atom.e);
+          }
+        }
+      }
+      const room = limit - (source.length - (end - start));
+      if (kind === KINDS.insertParagraph) {
+        if (room < 1) { e.preventDefault(); return; }
+      } else {
+        data = data.replace(/\r\n?/g, '\n');
+        const length = fittedLength(data, room);
+        if (length < data.length) {
+          if (!length && start === end) { e.preventDefault(); return; }
+          data = data.slice(0, length);
+          if (inputData !== null) inputData = data;
+          // A shortened insertText must go through the editor, since the browser still holds the full data.
+          if (kind === KINDS.insertText) kind = KINDS.insertReplacementText;
+        }
+      }
+    }
+    if (kind === KINDS.insertText) {
+      // A DOM caret directly on the host sits outside `.md-line`; Firefox inserts native text beside the line block.
+      const s = document.getSelection();
+      if (s?.rangeCount && (s.anchorNode === el || s.focusNode === el)) kind = KINDS.insertReplacementText;
+    }
     const bits = wasm.mde_before_input(h, kind, put(data), a, b, now());
     if (!(bits & HANDLED)) { rememberNativeSelection(); return; } // native typing, read back on input
     e.preventDefault();
-    after(bits, { inputType: e.inputType, data: e.data });
+    after(bits, { inputType: e.inputType, data: inputData });
   }
   // The app hears this editor's own input events only, carrying the source;
   // while an input method composes, the DOM's text and selection (`selection`).
@@ -671,17 +1021,45 @@ function installMarkupEditor(textarea, host) {
     if (notifying) return;
     e.stopImmediatePropagation();
     const edit = { inputType: e.inputType, data: e.data };
-    if (!e.isComposing) reconcile(edit);
+    if (!e.isComposing) {
+      const done = pendingComposition;
+      if (done) done(reconcile(edit));
+      else reconcile(edit);
+    }
     else if (composing) { told = el.value; notify({ ...edit, isComposing: true }); }
   });
   // Over a range that holds an atom, the range goes first, its own undo step; the platform composes over it (LLP 1045.000 D5).
-  el.addEventListener('compositionstart', () => { selectionChanged(); rememberNativeSelection(); if (wasm.mde_compose(h, now()) & SOURCE) { read(); reread = true; } composing = true; });
+  el.addEventListener('compositionstart', () => {
+    pendingComposition?.();
+    selectionChanged(); rememberNativeSelection();
+    if (wasm.mde_compose(h, now()) & SOURCE) {
+      if (plainAtoms) userEdited = true;
+      read(); reread = true;
+    }
+    composing = true;
+    released = false;
+  });
   // A composition the app heard and that left the source as it was (cancelled) is heard too: its text went.
   el.addEventListener('compositionend', e => {
     composing = false;
-    const heard = told, edit = { inputType: 'insertCompositionText', data: e.data };
+    released = false;
+    const heard = told, edit = { inputType: 'insertCompositionText', data: e.data }, snap = readDom();
     told = null;
-    queueMicrotask(() => { if (!(reconcile(edit) & SOURCE) && heard !== null && heard !== source && !destroyed) notify(edit); flush(); });
+    const finish = (already = 0) => {
+      if (pendingComposition !== finish) return;
+      pendingComposition = null;
+      compositionDom = snap;
+      let bits;
+      try { bits = already || reconcile(edit); } finally { compositionDom = null; }
+      if (!(bits & SOURCE) && heard !== null && heard !== source && !destroyed) notify(edit);
+      flush();
+      if (changeAfterComposition) {
+        changeAfterComposition = false;
+        commitChange();
+      }
+    };
+    pendingComposition = finish;
+    queueMicrotask(() => finish());
   });
   el.addEventListener('keydown', e => {
     if (e.isComposing || destroyed || e.defaultPrevented || e.exactStopped || e.$stopped) return;
@@ -694,13 +1072,14 @@ function installMarkupEditor(textarea, host) {
       }
       if (key === 'z') command = e.shiftKey ? 'redo' : 'undo';
       else if (key === 'y' && !e.shiftKey) command = 'redo';
+      else if (key === 'c' && e.shiftKey) { e.preventDefault(); copyPlain(); return; }
+      else if (plainAtoms) return;
       else if (key === 'b' && !e.shiftKey) command = 'bold';
       else if (key === 'i' && !e.shiftKey) command = 'italic';
       else if (key === ']') command = 'indent';
       else if (key === '[') command = 'outdent';
       else if (key === 'k' && !e.shiftKey) { e.preventDefault(); link(); return; }
-      else if (key === 'c' && e.shiftKey) { e.preventDefault(); copyPlain(); return; }
-    } else if (key === 'Tab' && !e.altKey && / (bullet|ordered|task) /.test(` ${payload.split('\n')[0]} `)) command = e.shiftKey ? 'outdent' : 'indent';
+    } else if (!plainAtoms && key === 'Tab' && !e.altKey && / (bullet|ordered|task) /.test(` ${payload.split('\n')[0]} `)) command = e.shiftKey ? 'outdent' : 'indent';
     if (!command || !writable()) return;
     e.preventDefault();
     // Undo and Redo are the platform's `beforeinput` first, the app's to cancel; the editor applies it (`beforeInput`).
@@ -708,12 +1087,12 @@ function installMarkupEditor(textarea, host) {
     else run(command);
   });
   const clip = cut => e => {
-    const markdown = copied();
-    if (markdown === null) return;
+    const text = copied();
+    if (text === null) return;
     e.preventDefault();
     // Copy keeps the literal source (LLP 1045 D1); Mod-Shift-C copies plain text.
-    e.clipboardData.setData('text/plain', markdown);
-    e.clipboardData.setData('text/markdown', markdown);
+    e.clipboardData.setData('text/plain', text);
+    if (!plainAtoms) e.clipboardData.setData('text/markdown', text);
     if (cut && writable()) after(wasm.mde_cut(h, now()), { inputType: 'deleteByCut' });
   };
   el.addEventListener('copy', clip(false));
@@ -738,12 +1117,36 @@ function installMarkupEditor(textarea, host) {
       return;
     }
     pointer = true;
+    if (!e.defaultPrevented) {
+      patchEcho = null;
+      placed = null;
+    }
   });
   const release = () => { if (pointer) { pointer = false; queueMicrotask(selectionChanged); } };
   window.addEventListener('pointerup', release);
   window.addEventListener('pointercancel', release);
-  el.addEventListener('focus', () => queueMicrotask(emit));
-  el.addEventListener('click', e => { const atom = pressed(e); if (!atom || destroyed || !pressable()) return; const d = atom.box.dataset; el.dispatchEvent(new CustomEvent('atompress', { detail: [d.exactAtom, d.atomSource, d.atomHref ?? '', atom.s, atom.e, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey] })); });
+  el.addEventListener('focus', () => {
+    if (plainAtoms && !changeAfterComposition) { valueOnFocus = source; userEdited = false; }
+    queueMicrotask(emit);
+  });
+  function commitChange() {
+    if (!userEdited || destroyed || !host.live(el)) return;
+    userEdited = false;
+    if (source === valueOnFocus) return;
+    valueOnFocus = source;
+    const points = domPoints(undefined, true);
+    if (points && !samePoints(points, lastDom)) selectionChanged(true);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  if (plainAtoms) {
+    // Blur after compositionend reconciles first so input, compositionend and change land in order.
+    el.addEventListener('blur', () => pendingComposition?.(), true);
+    el.addEventListener('blur', () => {
+      if (composing) changeAfterComposition = true;
+      else commitChange();
+    });
+  }
+  el.addEventListener('click', e => { const atom = pressed(e); if (!atom || destroyed || !pressable() || atom.box.getAttribute('role') === 'none') return; const d = atom.box.dataset; el.dispatchEvent(new CustomEvent('atompress', { detail: [d.exactAtom, d.atomSource, d.atomHref ?? '', atom.s, atom.e, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey] })); });
   el.addEventListener('dblclick', e => { if (pressed(e)) e.preventDefault(); });
   document.addEventListener('selectionchange', selectionChanged);
 
@@ -777,7 +1180,7 @@ function installMarkupEditor(textarea, host) {
     if (destroyed) return;
     if (composing) throw new DOMException('text is being composed', 'InvalidStateError');
     text = String(text);
-    let [a, b] = sel();
+    let a, b;
     if (range.length) {
       if (range.length < 2) throw new TypeError('setRangeText takes a start and an end');
       [a, b] = [Number(range[0]) >>> 0, Number(range[1]) >>> 0];
@@ -785,8 +1188,11 @@ function installMarkupEditor(textarea, host) {
     }
     const mode = ['preserve', 'select', 'start', 'end'].indexOf(range[2] === undefined ? 'preserve' : String(range[2]));
     if (mode < 0) throw new TypeError(`setRangeText: ${range[2]} is not a selectionMode`);
+    const points = domPoints();
+    if (points && !samePoints(points, lastDom)) selectionChanged(true);
+    if (!range.length) [a, b] = sel();
     direction = 'none';
-    after(wasm.mde_replace(h, a, b, put(text), mode, now()) | SOURCE, { inputType: 'insertReplacementText', data: text });
+    after(wasm.mde_replace(h, a, b, put(text), mode, now()) | SOURCE, { inputType: 'insertReplacementText', data: text }, false);
   };
   el.focus = options => { if (el.hasAttribute('disabled')) return; HTMLElement.prototype.focus.call(el, options); place(false); };
   el.select = () => { if (el.hasAttribute('disabled')) return; wasm.mde_select_all(h); place(false); emit(); };
@@ -842,13 +1248,14 @@ function installMarkupEditor(textarea, host) {
   }
   /** The atoms as drawn, for the agent's `state.atoms` (LLP 1045.000 D9). */
   const atomList = () => destroyed ? [] : islands().map(({ box, s, e }) => ({ kind: box.dataset.exactAtom, source: box.dataset.atomSource, start: s, end: e, label: box.textContent, box }));
-  el.exactMarkup = { sync, format(command, argument = '') { if (destroyed || !writable()) return false; el.focus(); return run(command, String(argument)); }, setValue, destroy, rangeFrame, atoms: atomList };
+  el.exactMarkup = { plainAtoms, sync, format(command, argument = '') { if (plainAtoms || destroyed || !writable()) return false; el.focus(); return run(command, String(argument)); }, setValue, releaseComposition() { released = true; flush(); }, destroy, rangeFrame, atoms: atomList };
   configure();
   const initialFocus = document.activeElement === textarea;
+  const initialPreventScroll = initialFocus && focusPreventedScroll(textarea);
   textarea.replaceWith(el);
   host.replace(el);
   el.addEventListener('beforeinput', beforeInput);
-  if (initialFocus) el.focus();
+  if (initialFocus) focusNode(el, initialPreventScroll ? { preventScroll: true } : undefined);
   queueMicrotask(emit);
   return el;
 }

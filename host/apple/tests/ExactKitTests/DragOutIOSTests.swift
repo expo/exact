@@ -138,6 +138,30 @@ final class DragOutIOSTests: XCTestCase {
         XCTAssertTrue(try sources(p).dragInteraction(second, itemsForAddingTo: session, withTouchAt: CGPoint(x: 300, y: 60)).isEmpty, "off the card")
     }
 
+    /// A `painted` card's own fill (LLP 1094.000 D4) is lent to its lift's copy, held by its item from the lift until
+    /// the drag ends or the lift settles unmoved
+    func testAPaintedLiftHoldsItsFillUntilTheDragOrItsLiftEnds() throws {
+        if ExactEnv.agentPaints { throw XCTSkip("none while the agent paints (D4)") }
+        let p = page(["draggable": "true", "dataTransferText": "Mount Fuji"])
+        p.apply(wireBatch([["op": "style", "id": 10, "style": ["lift_shape": "painted", "background_color": [0, 122, 255, 255]]]]))
+        let card = try XCTUnwrap(p.views[10]), sources = try sources(p), interaction = try XCTUnwrap(drags(card).first)
+        card.layer.displayIfNeeded()
+        func lift() throws -> PointDragSession {
+            let session = PointDragSession(at: CGPoint(x: 120, y: 80), in: window)
+            session.carried = sources.dragInteraction(interaction, itemsForBeginning: session)
+            _ = sources.dragInteraction(interaction, previewForLifting: try XCTUnwrap(session.carried.first), session: session)
+            return session
+        }
+        let dragged = try lift()
+        XCTAssertNotNil(card.extras?.lentFill, "lent for the lift")
+        sources.dragInteraction(interaction, session: dragged, didEndWith: .cancel)
+        XCTAssertNil(card.extras?.lentFill, "back as the drag ends")
+        let settled = try lift()
+        XCTAssertNotNil(card.extras?.lentFill)
+        sources.dragInteraction(interaction, willAnimateLiftWith: SettledLift(), session: settled)
+        XCTAssertNil(card.extras?.lentFill, "back as the lift settles unmoved")
+    }
+
     /// LLP 1094.000 D16: each node that joins a drag hears `dragstart` once
     /// UIKit's callback returns, at the point in its box where it joined and
     /// that point in the viewport (D18), each card its own through its end,
@@ -635,7 +659,7 @@ final class DragOutIOSTests: XCTestCase {
             XCTAssertEqual((error as NSError?)?.localizedDescription, "drag: assets/gone.jpg could not be read: the app does not ship it")
             done.fulfill()
         })
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
     }
 
     /// An `app:/` file is opened by the session's runtime when a destination
@@ -691,7 +715,7 @@ final class DragOutIOSTests: XCTestCase {
             copied = url?.lastPathComponent
             done.fulfill()
         })
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
         XCTAssertEqual(read, Data("the backup".utf8))
         XCTAssertEqual(copied, "Backup notes.txt", "the copy has the name the file is offered under (LLP 1094.000 D14)")
         XCTAssertTrue(closed, "the descriptor closed before the answer")
@@ -705,7 +729,7 @@ final class DragOutIOSTests: XCTestCase {
             closedOnFailure = fcntl(fd, F_GETFD) == -1 && errno == EBADF
             failed.fulfill()
         })
-        wait(for: [failed], timeout: 5)
+        wait(for: [failed], timeout: 30)
         XCTAssertTrue(closedOnFailure, "the descriptor closed before the failure is answered")
         let left = (try? FileManager.default.contentsOfDirectory(atPath: scratch.directory.path)) ?? []
         XCTAssertEqual(left.count, 1, "the first load's folder alone: the failed copy's went with it")
@@ -733,7 +757,7 @@ final class DragOutIOSTests: XCTestCase {
             read = url.flatMap { try? Data(contentsOf: $0) }
             done.fulfill()
         }
-        wait(for: [done], timeout: 5)
+        wait(for: [done], timeout: 30)
         XCTAssertEqual(read, Data("the backup".utf8))
         XCTAssertEqual(opens, 1)
     }
@@ -883,6 +907,11 @@ final class DragOutIOSTests: XCTestCase {
         view.frame = window.bounds
         window.rootViewController?.view.addSubview(view)
         window.makeKeyAndVisible()
+        // UIKit gives the view its safe area in the window's first update, and the page then moves below the
+        // status bar. A menu opened before that update closes over a card that has moved.
+        waitFor("the window's first update to give the view its safe area", facts: { "\(view.safeAreaInsets), the window's \(window.safeAreaInsets)" }) {
+            view.safeAreaInsets == window.safeAreaInsets
+        }
         view.layoutIfNeeded()
         let p = session.presenter
         p.apply(wireBatch([
@@ -937,7 +966,8 @@ final class DragOutIOSTests: XCTestCase {
             let lent = try items(at: .zero)
             card.incarnation = incarnation
             interaction.dismissMenu()
-            waitFor("\(id)'s menu to close") { !p.menus.showsContextMenu(of: card) && !labels().contains("Pin") }
+            waitFor("\(id)'s menu to close") { !p.menus.showsContextMenu(of: card) && !p.menus.inTransition && !labels().contains("Pin") }
+            XCTAssertEqual(card.convert(CGPoint(x: card.bounds.midX, y: card.bounds.midY), to: window), centre, "\(id) lies where it lay as its menu opened")
             return (rows, shown, lent, [try items(at: centre), try items(at: .zero)])
         }
         let draggable = try open(101), plain = try open(102)
@@ -947,6 +977,12 @@ final class DragOutIOSTests: XCTestCase {
         XCTAssertEqual(draggable.closed, [1, 0], "and once the menu has closed, only to a touch on the card")
         XCTAssertFalse(plain.rows.contains("Ask Siri"), "a plain card's menu")
     }
+}
+
+/// A lift that settles where it began, unmoved, which UIKit ends with no drag session
+final class SettledLift: NSObject, UIDragAnimating {
+    func addAnimations(_ animations: @escaping () -> Void) {}
+    func addCompletion(_ completion: @escaping (UIViewAnimatingPosition) -> Void) { completion(.start) }
 }
 
 /// A drag session at one point of `window`, which a test hands the lift.

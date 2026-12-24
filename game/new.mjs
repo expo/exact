@@ -4,15 +4,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { capturedLockDrift, gameDefaults, gameShells, prepareGame, sdkFetch } from './app/shells.mjs';
-import { checkoutLocation, checkoutPath, checkoutSeed, linkCheckout, pathFrom, preservePaths, within, worktreePaths } from '../scripts/paths.mjs';
+import { checkShellCheckout, checkoutHead, checkoutLink, checkoutLocation, checkoutPath, checkoutSeed, linkCheckout, parseManifest, pathFrom, preservePaths, selectCheckout, useShellCheckout, within, worktreePaths } from '../scripts/paths.mjs';
 import { cargoEnvironment, lockedMetadata, patchLines } from '../scripts/app.mjs';
-import { PLATFORMS, SDK_CRATES, appCrateName, authoredCrates, copiedBuildScripts, namePlatform, withoutPlatformKeys } from '../scripts/app-shells.mjs';
-import { updateManifests, updateScaffold } from './update-manifests.mjs';
+import { PLATFORMS, SDK_CRATES, appCrateName, authoredCrates, namePlatform, withoutPlatformKeys } from '../scripts/app-shells.mjs';
+import { reconcileAuthoredHosts, updateManifests, updateScaffold } from './update-manifests.mjs';
 import { rustListing, writeRustApp } from '../scripts/app-rust.mjs';
 export { exact2Placeholders } from './update-manifests.mjs';
 import { appCrates, notAMember } from '../scripts/cargo-check.mjs';
 import { installedFileDependencies } from '../scripts/file-dependencies.mjs';
-import { APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT } from '../scripts/linked-plan.mjs';
+import { androidDependencyNotice } from '../scripts/android-maven.mjs';
 // Snapback's client (snapback4/) is optional: a checkout without it builds every app that does not mount it.
 const snapbackDevice = existsSync(new URL('../snapback4/web/device-build.mjs', import.meta.url)) ? await import('../snapback4/web/device-build.mjs') : null;
 const NO_SNAPBACK = 'this checkout has no Snapback client (snapback4/), so it cannot wire an app to Snapback';
@@ -245,7 +245,7 @@ export function createApp(destination, options = {}) {
       return rustListing(created);
     }
     if (!options.snapback) return created;
-    if (!existingBackend) snapbackStarter(dir, crateName, port, JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')).app);
+    if (!existingBackend) snapbackStarter(dir, crateName, port, parseManifest(readFileSync(resolve(dir, 'app.json'), 'utf8')).app);
     else {
       const source = resolve(dir, 'app.ts');
       const ts = readFileSync(source, 'utf8');
@@ -510,7 +510,7 @@ function driverMount(dir, online = false) {
 function onlineStarter(dir, generated, port) {
   const source = resolve(dir, 'app.ts'), view = resolve(dir, 'app.contract');
   if (!existsSync(generated)) return false;
-  const name = appCrateName(dir), manifest = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8'));
+  const name = appCrateName(dir), manifest = parseManifest(readFileSync(resolve(dir, 'app.json'), 'utf8'));
   const pristine = appSources(name, manifest.app.name, manifest.app.id);
   const normalized = readFileSync(source, 'utf8')
     .replace(/^const origin = ['"`][^'"`]+['"`];\n/m, '')
@@ -521,7 +521,7 @@ function onlineStarter(dir, generated, port) {
   const operations = [...handles.matchAll(/^\s*([\w$]+):\s*\{\s*kind:\s*["'](query|mutation)["']/gm)];
   const query = operations.find(m => m[2] === 'query')?.[1], mutation = operations.find(m => m[2] === 'mutation')?.[1];
   if (!query || !mutation) return false;
-  const appId = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')).app.id;
+  const appId = parseManifest(readFileSync(resolve(dir, 'app.json'), 'utf8')).app.id;
   const old = readFileSync(source, 'utf8');
   const origin = /const origin\s*=\s*['"`](https?:\/\/[^'"`]+)['"`]/.exec(old)?.[1] ?? `http://127.0.0.1:${port ?? 4400}`;
   const schema = readFileSync(resolve(dir, '../snapback/schema.q'), 'utf8');
@@ -613,7 +613,7 @@ export function wireSnapback(dir, { build = true, port = null, online = null, ar
     return 'assets/snapback4.wasm: rebuilt; app sources and mounts kept unchanged.';
   }
   const parent = dirname(dir), said = [], version = snapbackVersion();
-  const existing = JSON.parse(readFileSync(manifestPath, 'utf8')).typescript?.sources ?? {};
+  const existing = parseManifest(readFileSync(manifestPath, 'utf8')).typescript?.sources ?? {};
   online ??= onlineMount(existing.snapback4);
   const expected = { snapback4: driverMount(dir, online), backend: '../snapback/generated' };
   for (const [name, path] of Object.entries(expected)) {
@@ -652,7 +652,7 @@ export function wireSnapback(dir, { build = true, port = null, online = null, ar
       : `snapback4 check in ${parent} failed; fix the schema, then run this again:\n${(check.stderr || check.stdout || '').trim()}`);
   }
   if (online && onlineStarter(dir, generated, port)) said.push('app.ts and app.contract: one generated query and mutation, with JSON argument editors. Replace them with your app fields; password sessions are in snapback4/README.md.');
-  const text = readFileSync(manifestPath, 'utf8'), app = JSON.parse(text);
+  const text = readFileSync(manifestPath, 'utf8'), app = parseManifest(text);
   const beforeSources = JSON.stringify(app.typescript);
   const sources = ((app.typescript ??= {}).sources ??= {});
   sources.snapback4 = driverMount(dir, online);
@@ -795,7 +795,7 @@ export function applyPattern(dir, pattern, { force = false } = {}) {
   if (!known.includes(pattern)) throw new Error(`pattern: no pattern ${pattern}; there are ${known.join(', ')}`);
   const manifestPath = resolve(dir, 'app.json');
   if (!existsSync(manifestPath) || !existsSync(resolve(dir, 'app.contract'))) throw new Error(`pattern: ${dir} is not an app (no app.json and app.contract); run it in the directory exact new made`);
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const manifest = parseManifest(readFileSync(manifestPath, 'utf8'));
   const id = manifest.app?.id ?? manifest.id, title = manifest.app?.name ?? manifest.name;
   const name = appCrateName(dir);
   // What exact new wrote, under the app's name or under the one its folder gave it.
@@ -957,6 +957,10 @@ section. Run \`bun exact.mjs verify\` when the features work, and \`verify ios|a
 phone app. When an iPhone app is ready to try, run \`bun exact.mjs share\` and send its link;
 repeat for each change the person should see. \`bun exact.mjs help\` lists the verbs, including
 app.json's \`"commands"\`.
+To look at your changes in the native app, keep \`bun exact.mjs dev --ios\` (or \`--android\`, \`--mac\`)
+running: a saved Contract or TypeScript change reloads the running app in place, in seconds, keeping
+its state where it can. Its first run takes a few minutes. Rebuild with that platform's \`--run\` only
+when native code changed.
 \`bun exact.mjs update\` refreshes files.${authoredApp(dir) ? ` \`bun exact.mjs lock\` repairs Cargo lock drift.
 \`bun exact.mjs update --without linux\` stops shipping Linux.` : ` Native verbs (\`ios\`, \`mac\`, \`linux\`, \`android\`, \`windows\`)
 name their platform in app.json on first use and build in a generated workspace;
@@ -1109,15 +1113,13 @@ function updateNotes(dir, name, options = {}) {
   return changed;
 }
 
-/** The launcher bootstraps its local checkout link before loading any checkout code (LLP 1086 D5). */
-function commandsFor(dir, name, {game = false} = {}) {
-  const pinned = `.bun-${JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).packageManager.replace('bun@', '')}/bin/bun`;
-  const old = existsSync(resolve(dir, 'exact.mjs')) ? readFileSync(resolve(dir, 'exact.mjs'), 'utf8') : '';
-  const seed = /const seed = ("(?:\\.|[^"\\])*");/.exec(old)?.[1] ?? JSON.stringify(checkoutSeed(dir));
-  const head = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
-  const commit = /^[0-9a-f]{40}$/.test(head ?? '') ? head : null;
+/** The launcher selects its checkout before dispatching a command (LLP 1086 D5). */
+function commandsFor(dir, name, { game = false, previous, commit = checkoutHead() } = {}) {
+  const pin = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).packageManager.replace('bun@', '');
+  if (previous === undefined) previous = existsSync(resolve(dir, 'exact.mjs')) ? readFileSync(resolve(dir, 'exact.mjs'), 'utf8') : '';
+  const seed = /const seed = ("(?:\\.|[^"\\])*");/.exec(previous)?.[1] ?? JSON.stringify(checkoutSeed(dir));
   return `#!/bin/sh
-':' //; if [ -n "$BUN" ]; then exec "$BUN" "$0" "$@"; elif [ -x "$HOME/${pinned}" ]; then exec "$HOME/${pinned}" "$0" "$@"; elif command -v bun >/dev/null 2>&1; then exec bun "$0" "$@"; elif [ -x "$HOME/.bun/bin/bun" ]; then exec "$HOME/.bun/bin/bun" "$0" "$@"; else exec bun "$0" "$@"; fi
+':' //; if [ -n "$BUN" ]; then exec "$BUN" "$0" "$@"; elif [ -x "$HOME/.bun-${pin}/bin/bun" ]; then exec "$HOME/.bun-${pin}/bin/bun" "$0" "$@"; elif command -v bun >/dev/null 2>&1; then exec bun "$0" "$@"; elif [ -x "$HOME/.bun/bin/bun" ]; then exec "$HOME/.bun/bin/bun" "$0" "$@"; else exec bun "$0" "$@"; fi
 // ${name}'s commands: \`bun exact.mjs --help\` lists the verbs. The seed only discovers the local checkout.
 // Generated by \`exact new\`; \`bun exact.mjs update\` refreshes this file. Own verbs live in app.json's commands.
 import { spawnSync } from 'node:child_process';
@@ -1125,11 +1127,13 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { basename, dirname, relative, resolve } from 'node:path';
 const seed = ${seed};
 const commit = ${JSON.stringify(commit)};
-${worktreePaths.toString()}
-${checkoutLocation.toString()}
-${linkCheckout.toString()}
-let checkout;
-try { checkout = linkCheckout(import.meta.dir, seed, undefined, commit); }
+${[worktreePaths, checkoutLocation, checkoutLink, checkShellCheckout, useShellCheckout, selectCheckout].map(fn => fn.toString()).join('\n')}
+let checkout, takeLock;
+try {
+  const found = checkoutLocation(import.meta.dir, seed, process.env.EXACT ?? process.env.EXACT2, commit);
+  ({ takeLock } = await import(resolve(found, 'host/web/build-lock.mjs')));
+  checkout = selectCheckout(import.meta.dir, found);
+}
 catch (error) { console.error(error.message); process.exit(1); }
 const EXACT = checkout.physical;
 if (checkout.retargeted) process.env.EXACT_REFRESH_FILE_DEPENDENCIES = EXACT;
@@ -1138,22 +1142,32 @@ process.env.EXACT_CHECKOUT_SPELLING = checkout.spelling;
 preservePaths(import.meta.dir, checkout.spelling);
 process.env.EXACT = EXACT;
 const { ensureBun } = await import(resolve(EXACT, 'scripts/bun.mjs'));
-ensureBun(${JSON.stringify(JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).packageManager.replace('bun@', ''))});
+ensureBun(${JSON.stringify(pin)});
 if (process.env.EXACT_REFRESH_FILE_DEPENDENCIES === EXACT) {
   delete process.env.EXACT_REFRESH_FILE_DEPENDENCIES;
   const { installedFileDependencies } = await import(resolve(EXACT, 'scripts/file-dependencies.mjs'));
-  installedFileDependencies(import.meta.dir);
+  const release = useShellCheckout(import.meta.dir, EXACT);
+  try { installedFileDependencies(import.meta.dir); } finally { release(); }
 }
 const { run } = await import(resolve(EXACT, 'scripts/app-cli.mjs'));
 process.exit(await run({ dir: import.meta.dir, name: ${JSON.stringify(name)},${game ? ' game: true,' : ''} commit, exact2: EXACT, args: process.argv.slice(2) }));
 `;
 }
 
-function writeCommands(dir, name, options) {
-  const file = resolve(dir, 'exact.mjs'), next = commandsFor(dir, name, options);
+function writeCommands(dir, name, { game = false, deferNotice = null } = {}) {
+  const file = resolve(dir, 'exact.mjs');
   const previous = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const commit = checkoutHead();
+  const next = commandsFor(dir, name, { game, previous, commit });
   if (previous === next) return [];
+  const oldCommit = /^const commit = "([0-9a-f]{40})";$/m.exec(previous)?.[1] ?? null;
+  const advise = () => {
+    const notice = androidDependencyNotice(dir, ROOT, oldCommit, commit);
+    if (notice) console.log(notice);
+  };
   writeFileSync(file, next);
+  if (deferNotice) deferNotice(advise);
+  else advise();
   chmodSync(file, 0o755);
   return !previous || previous.includes('const seed = ') ? ['exact.mjs'] : ['exact.mjs', 'exact.mjs now bootstraps .exact/checkout'];
 }
@@ -1262,7 +1276,7 @@ function dropPlatform(dir, platform) {
     const members = withoutMember(workspace, platform);
     if (members !== workspace) { writeFileSync(workspacePath, members); removed.push('its workspace member'); }
     if (manifestText !== null) {
-      const manifest = JSON.parse(manifestText), deploy = manifest.deploy ?? {};
+      const manifest = parseManifest(manifestText), deploy = manifest.deploy ?? {};
       // The last native key may go: a manifest that names no native platform ships none (scripts/deploy.mjs
       // `nativePlatforms`, LLP 1153 D1.5).
       for (const [key, table] of [['host', manifest.host], ['deploy.store', deploy.store], ['deploy.binaries', deploy.binaries]]) {
@@ -1295,7 +1309,7 @@ function refreshManifestPaths(dir) {
   if (!existsSync(manifestPath)) return null;
   const text = readFileSync(manifestPath, 'utf8');
   let next = text.replace(/("\$schema"\s*:\s*)"[^"]*"/, (_, head) => head + JSON.stringify(pathFrom(dir, resolve(ROOT, 'scripts/app.schema.json'))));
-  const mount = JSON.parse(next).typescript?.sources?.snapback4;
+  const mount = parseManifest(next).typescript?.sources?.snapback4;
   const driver = mount && resolve(ROOT, onlineMount(mount) ? 'snapback4/online' : 'snapback4/ts');
   if (driver) next = next.replace(/("snapback4"\s*:\s*)"[^"]*"/, (_, head) => head + JSON.stringify(driverMount(dir, onlineMount(mount))));
   if (next !== text) writeFileSync(manifestPath, next);
@@ -1355,13 +1369,16 @@ function updateApp(dir, name, { without = null, with: platforms = [] } = {}) {
     return message;
   };
   // A game has no workspace of its own (the bake generates .shells/): its runner and notes are all there is to rewrite.
-  if (existsSync(resolve(dir, 'app.contract')) && !existsSync(resolve(dir, 'Cargo.toml')) && gameDefaults(dir)) {
+  const defaults = existsSync(resolve(dir, 'app.contract')) && !existsSync(resolve(dir, 'Cargo.toml')) ? gameDefaults(dir) : null;
+  if (defaults) {
     if (without || platforms.length) throw new Error('update --with and --without: a game\'s hosts are its bake\'s (game/README.md), not platforms of its own');
-    const notes = [...writeCommands(dir, name, {game:true}), ...updateScaffold(dir), ...updateNotes(dir, name, {game:true})];
+    const crate = typeof defaults.game?.crate === 'string' ? defaults.game.crate : '';
+    const gameName = crate.endsWith('-logic') && crate.length > '-logic'.length ? crate.slice(0, -'-logic'.length) : name;
+    const notes = [...writeCommands(dir, gameName, {game:true}), ...updateScaffold(dir), ...updateNotes(dir, gameName, {game:true})];
     if (editorTasks(dir, {game:true})) notes.push('.vscode/tasks.json');
     let drift = null;
     try {
-      gameShells(dir, gameDefaults(dir).game, resolve(ROOT, 'game'));
+      gameShells(dir, defaults.game, resolve(ROOT, 'game'));
       drift = capturedLockDrift(dir);
     } catch { /* The next build says what is wrong. */ }
     return finish(`${notes.length ? `Updated ${dir}: ${notes.join(', ')}` : `Up to date: ${dir}`}${drift ? `\n${drift}` : ''}`);
@@ -1381,7 +1398,7 @@ function updateApp(dir, name, { without = null, with: platforms = [] } = {}) {
   }
   if (!existsSync(resolve(dir, 'Cargo.toml'))) throw new Error(notAMember(appCrates(dir).find(crate => !crate.joins)));
   // Before anything is written: a host crate update would add needs the root the copied-up workspace has.
-  let hosts = {};
+  let kinds = [];
   {
     let m = {}; try { m = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')); } catch {}
     const ships = (p) => p !== without && (p in (m.host ?? {}) || platforms.includes(p));
@@ -1389,27 +1406,36 @@ function updateApp(dir, name, { without = null, with: platforms = [] } = {}) {
     // when no host.linux remains (dropPlatform below).
     const linuxStore = !['linux', 'android'].includes(without) && 'linux' in (m.deploy?.store ?? {});
     const linux = ships('linux') || ships('android') || linuxStore;
-    const kinds = ['linux', 'android'].filter(p => (p === 'linux' ? linux : ships(p)) && !existsSync(resolve(dir, p)));
+    kinds = ['linux', 'android'].filter(p => (p === 'linux' ? linux : ships(p)) && !existsSync(resolve(dir, p)));
     if (kinds.length) {
       const refused = rootRefusal(resolve(dir, 'Cargo.toml'));
       if (refused) throw new Error(`update: ${refused} (docs/reference.md, "An authored workspace", lists what the root holds)`);
-      hosts = authoredCrates(dir, m, name, kinds);
+      authoredCrates(dir, m, name, kinds);
     }
   }
   writeFileSync(resolve(dir, 'rust-toolchain.toml'), readFileSync(resolve(ROOT, 'rust-toolchain.toml')));
   mkdirSync(resolve(dir, '.cargo'), { recursive: true });
   writeFileSync(resolve(dir, '.cargo/config.toml'), readFileSync(resolve(ROOT, '.cargo/config.toml')));
-  const commands = writeCommands(dir, name);
-  // `android/` is Android's alone and goes with it. The `linux/` crate serves Linux and Android's headless drive: it goes
-  // with Linux unless Android is named; otherwise a platform's keys go and the crate it shares (`apple/`) stays.
-  const named = (p) => { try { return p in (JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')).host ?? {}); } catch { return false; } };
-  const edits = platformEdits(dir, platforms, without, (d, p) => {
-    // Android's own crate goes with it; the Linux host it also builds (LLP 1107) stays while Linux is named, and goes
-    // with the last of the two. Another platform's keys go and the crate it shares (`apple/`) stays.
-    if (p === 'android') { const own = dropPlatform(d, 'android'); return named('linux') ? own : `${own}; ${dropPlatform(d, 'linux')}`; }
-    if (p === 'linux') return named('android') ? withoutPlatformKeys(d, p) : dropPlatform(d, p);
-    return withoutPlatformKeys(d, p);
-  });
+  let commands, edits, advise;
+  try {
+    // Write exact.mjs before platform edits so a failing write cannot remove a crate, then decide the
+    // Android lock notice from app.json once platform edits finish or roll back.
+    commands = writeCommands(dir, name, { deferNotice: fn => { advise = fn; } });
+    // `android/` is Android's alone and goes with it. The `linux/` crate serves Linux and Android's headless drive: it goes
+    // with Linux unless Android is named; otherwise a platform's keys go and the crate it shares (`apple/`) stays.
+    const named = (p) => { try { return p in (JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')).host ?? {}); } catch { return false; } };
+    edits = platformEdits(dir, platforms, without, (d, p) => {
+      // Android's own crate goes with it; the Linux host it also builds (LLP 1107) stays while Linux is named, and goes
+      // with the last of the two. Another platform's keys go and the crate it shares (`apple/`) stays.
+      if (p === 'android') { const own = dropPlatform(d, 'android'); return named('linux') ? own : `${own}; ${dropPlatform(d, 'linux')}`; }
+      if (p === 'linux') return named('android') ? withoutPlatformKeys(d, p) : dropPlatform(d, p);
+      return withoutPlatformKeys(d, p);
+    });
+  } finally {
+    advise?.();
+  }
+  const postManifest = (() => { try { return JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')); } catch { return {}; } })();
+  const hosts = kinds.length ? authoredCrates(dir, postManifest, name, kinds) : {};
   const manifest = readFileSync(resolve(dir, 'Cargo.toml'), 'utf8');
   const block = `[patch.crates-io]\n${patchLines(dir).join('\n')}\n`;
   // The table runs from its header to the next header; its trailing blank line stays.
@@ -1431,28 +1457,14 @@ function updateApp(dir, name, { without = null, with: platforms = [] } = {}) {
   if (editorTasks(dir)) notes.push('.vscode/tasks.json');
   const unmounted = refreshManifestPaths(dir);
   defaultTest(dir);
-  // The Apple entry's plan and compatibility document come with its host.rs (`exact_plan()`, `exact_compat()`): an
-  // Apple build links them (`exact_apple::baked`), and the constants an older entry declares read a file it no longer writes.
-  // And the build script `exact new` wrote before, which mapped iOS alone, is the one it writes now.
-  for (const crate of ['apple', 'ios', 'macos']) {
-    const entry = resolve(dir, crate, 'src/lib.rs'), source = existsSync(entry) ? readFileSync(entry, 'utf8') : '';
-    const entryNow = source.replace(/^const (?:PLAN|COMPAT): [^\n]*"\/(?:app\.plan|compat\.json)"\)\);\n/gm, '');
-    if (entryNow !== source && source.includes('/host.rs"')) { writeFileSync(entry, entryNow); notes.push(`${crate}/src/lib.rs`); }
-    const script = resolve(dir, crate, 'build.rs');
-    if (existsSync(script) && readFileSync(script, 'utf8') === EARLIER_APPLE_BUILD_SCRIPT) { writeFileSync(script, APPLE_BUILD_SCRIPT); notes.push(`${crate}/build.rs`); }
-  }
-  // A host crate copied up from .exact/shells/ (LLP 1153 D1.4) bakes the app three levels up; beside app.json it is one.
-  // Only a script that is still exactly the generated one is replaced: one the author wrote or edited is theirs.
-  for (const [crate, [shell, authored]] of Object.entries(copiedBuildScripts())) {
-    const script = resolve(dir, crate, 'build.rs');
-    if (existsSync(script) && readFileSync(script, 'utf8') === shell) { writeFileSync(script, authored); notes.push(`${crate}/build.rs`); }
-  }
   // Each exact2 crate is found by name, so a checkout that moved is followed.
   const metadata = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: ROOT, env: cargoEnvironment(), encoding: 'utf8', maxBuffer: 1 << 26 });
   if (metadata.status !== 0) throw new Error(`cargo metadata in ${ROOT}:\n${metadata.stderr}`);
   const crates = new Map(JSON.parse(metadata.stdout).packages.map(p => [p.name, dirname(p.manifest_path)]));
   crates.set('ibex2-sqlite', resolve(ROOT, 'vendor/ibex/crates/ibex2-sqlite'));
+  crates.set('exact-update-trust-gate', resolve(ROOT, 'tools/update-trust-gate'));
   const { changed, unresolved } = updateManifests(dir, crates, rootText);
+  notes.push(...reconcileAuthoredHosts(dir, postManifest, kinds));
   const said = `Updated ${dir}: patches, toolchain${hosts.linux ? ', a linux/ host crate' : ''}${hosts.android ? ', an android/ crate (bun exact.mjs android builds the APK)' : ''}${edits.length ? `, ${edits.join(', ')}` : ''}${without && ['linux', 'android'].includes(without) ? ', Cargo.lock' : ''}${notes.length ? `, ${notes.join(', ')}` : ''}${changed.length ? `, exact2 paths in ${changed.join(', ')}` : ''}${unresolved.length ? `\n<exact2> left unresolved in ${unresolved.join(', ')}: a path into exact2 is written \`<exact2>/\` and then forward slashes` : ''}${unmounted ? `\n${unmounted}` : ''}`;
   // Whether the workspace loads: every member's manifest read, nothing resolved or fetched, so only the app's files can
   // fail it. One that does not load builds nothing, so the update failed, though its files are written.

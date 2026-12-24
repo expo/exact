@@ -1,6 +1,7 @@
 //! The desktop modules' host services on Windows (LLP 1133.025 D11 item 2,
 //! `exact_painted::desktop`): hot keys by `RegisterHotKey`, attention by
-//! `FlashWindowEx`, and the login item as a development build's `Run` value.
+//! `FlashWindowEx`, the app's shortcuts as jump list tasks, and the login
+//! item as a development build's `Run` value.
 //!
 //! - **Hot keys** are registered to a message-only window, so `WM_HOTKEY`
 //!   reaches its procedure from the event loop and from any modal loop on
@@ -33,6 +34,8 @@
 //!   author's `windows.count` times, which beats `critical`
 //!   ([FlashWindowEx](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-flashwindowex)).
 //!   A hidden window has no taskbar button, so nothing is asked.
+//! - **The app's shortcuts** are the jump list's tasks after the
+//!   manifest's (`jump_list.rs`).
 //! - **The login item** is a value under `HKCU\…\CurrentVersion\Run` named
 //!   for the app, whose command line carries `--login` (and `hidden`);
 //!   Settings › Apps › Startup turning it off writes `StartupApproved\Run`,
@@ -41,6 +44,8 @@
 
 #[cfg(windows)]
 pub(super) use imp::Desktop;
+
+mod pointer;
 
 /// `aria-keyshortcuts` modifier names and their `MOD_*` bits.
 const MODIFIERS: [(&str, u32); 4] = [("Alt", 1), ("Control", 2), ("Shift", 4), ("Meta", 8)];
@@ -123,14 +128,31 @@ impl PrintScreen {
     }
 }
 
-/// The virtual-key code of an `aria-keyshortcuts` key name: a letter or
-/// digit, F1–F24, or a named key (`KeyboardEvent.key`'s names).
+/// The virtual-key code of an `aria-keyshortcuts` key name: a letter,
+/// digit or punctuation key, F1–F24, or a named key (`KeyboardEvent.key`'s
+/// names). Punctuation is the US layout's key for the character, as macOS
+/// takes its `kVK_ANSI_` key.
 fn virtual_key(key: &str) -> Option<u32> {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
-        return c
-            .is_ascii_alphanumeric()
-            .then(|| c.to_ascii_uppercase() as u32);
+        if c.is_ascii_alphanumeric() {
+            return Some(c.to_ascii_uppercase() as u32);
+        }
+        // The `VK_OEM_*` codes.
+        return Some(match c {
+            ';' => 0xBA,
+            '=' => 0xBB,
+            ',' => 0xBC,
+            '-' => 0xBD,
+            '.' => 0xBE,
+            '/' => 0xBF,
+            '`' => 0xC0,
+            '[' => 0xDB,
+            '\\' => 0xDC,
+            ']' => 0xDD,
+            '\'' => 0xDE,
+            _ => return None,
+        });
     }
     if let Some(n) = key.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
         return (1..=24).contains(&n).then(|| 0x6F + n);
@@ -173,7 +195,7 @@ pub(crate) fn login_launch(args: &[String]) -> Option<bool> {
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod imp {
-    use exact_painted::desktop::{Login, Refusal, Services};
+    use exact_painted::desktop::{HotkeyEvent, Login, Refusal, Services};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use std::sync::{Arc, Mutex};
@@ -210,8 +232,7 @@ mod imp {
         session: String,
         id: String,
         repeat: bool,
-        extension: &'static str,
-        event: &'static str,
+        raises: HotkeyEvent,
     }
     struct Chord {
         keys: String,
@@ -227,6 +248,7 @@ mod imp {
     /// The host's one hot-key table, taskbar button and launch.
     pub(crate) struct Desktop {
         name: String,
+        pub(crate) jump_list: crate::jump_list::JumpList,
         hwnd: Cell<isize>,
         /// The message-only window hot keys are registered to, or 0 for the
         /// thread when it could not be made.
@@ -239,6 +261,8 @@ mod imp {
         watchers: Watchers,
         /// Whether the thread that waits on the keyboard's key has started.
         watching: Cell<bool>,
+        /// Process-wide listen-only outside pointer observer (`globalPointer`).
+        pointer: RefCell<super::pointer::PointerObserver>,
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -404,6 +428,7 @@ mod imp {
             let args: Vec<String> = std::env::args().collect();
             let desktop = Rc::new(Desktop {
                 name: name.to_owned(),
+                jump_list: Default::default(),
                 hwnd: Cell::new(0),
                 listener: Cell::new(0),
                 chords: RefCell::new(Vec::new()),
@@ -412,6 +437,7 @@ mod imp {
                 wake: RefCell::new(None),
                 watchers: Arc::default(),
                 watching: Cell::new(false),
+                pointer: RefCell::default(),
             });
             desktop
                 .listener
@@ -451,9 +477,17 @@ mod imp {
                 return;
             };
             for r in &chord.readers {
-                let event = exact_painted::package::json!({ "id": r.id, "keys": chord.keys });
-                let args = exact_painted::package::json!([r.id, event]).to_string();
-                exact_painted::desktop::activate(r.extension, r.event, args);
+                let shortcut = exact_painted::package::json!({ "id": r.id, "keys": chord.keys });
+                let args = exact_painted::package::json!([r.id, shortcut]).to_string();
+                let HotkeyEvent {
+                    extension,
+                    event,
+                    registration,
+                } = r.raises;
+                match registration {
+                    Some(n) => exact_painted::desktop::activate_for(n, extension, event, args),
+                    None => exact_painted::desktop::activate(extension, event, args),
+                }
             }
             drop(chords);
             if let Some(wake) = &*self.wake.borrow() {
@@ -551,15 +585,13 @@ mod imp {
             id: &str,
             keys: &str,
             repeat: bool,
-            extension: &'static str,
-            event: &'static str,
+            raises: HotkeyEvent,
         ) -> Result<(), Refusal> {
             let reader = Reader {
                 session: session.into(),
                 id: id.into(),
                 repeat,
-                extension,
-                event,
+                raises,
             };
             let mut chords = self.chords.borrow_mut();
             if let Some(chord) = chords.iter_mut().find(|c| c.keys == keys) {
@@ -631,6 +663,18 @@ mod imp {
             self.register(keys, atom, false)?;
             unsafe { UnregisterHotKey(self.listener(), atom) };
             Ok(())
+        }
+
+        fn start_global_pointer(
+            &self,
+            session: &str,
+            on_edge: Box<dyn Fn(exact_painted::desktop::PointerEdge) + Send + Sync>,
+        ) -> bool {
+            self.pointer.borrow_mut().start(session, on_edge)
+        }
+
+        fn stop_global_pointer(&self, session: &str) {
+            self.pointer.borrow_mut().stop(session);
         }
 
         fn attention(&self, critical: bool, count: Option<u32>) -> Result<(), String> {
@@ -731,6 +775,10 @@ mod imp {
         fn open_login_settings(&self) -> Result<(), String> {
             crate::url::open(self.hwnd.get(), "ms-settings:startupapps")
         }
+
+        fn set_shortcuts(&self, items: &[serde_json::Value]) -> Result<(), String> {
+            self.jump_list.set_app(items)
+        }
     }
 
     #[cfg(test)]
@@ -797,8 +845,13 @@ mod imp {
         fn a_hot_key_pressed_during_a_modal_loop_reaches_its_reader() {
             let (desktop, heard) = counted();
             let keys = "Control+Alt+Shift+F9";
+            let raises = HotkeyEvent {
+                extension: "test",
+                event: "press",
+                registration: None,
+            };
             desktop
-                .register_hotkey("test", "chord", keys, false, "test", "press")
+                .register_hotkey("test", "chord", keys, false, raises)
                 .expect("Control+Alt+Shift+F9 is free");
             let chord = [VK_CONTROL, VK_MENU, VK_SHIFT, VK_F9];
             let mut inputs: Vec<INPUT> = chord.iter().map(|&vk| key(vk, false)).collect();
@@ -838,8 +891,11 @@ mod imp {
                 session: "test".into(),
                 id: "chord".into(),
                 repeat: false,
-                extension: "test",
-                event: "press",
+                raises: HotkeyEvent {
+                    extension: "test",
+                    event: "press",
+                    registration: None,
+                },
             };
             desktop.chords.borrow_mut().push(Chord {
                 keys: "Control+Alt+Shift+F10".into(),
@@ -881,6 +937,12 @@ mod tests {
         assert_eq!(chord("Shift+Shift"), Err("not-allowed"));
         assert_eq!(chord("Hyper+K"), Err("invalid"));
         assert_eq!(chord("Control+Semicolon"), Err("invalid"));
+        assert_eq!(chord("Control+;"), Ok((2, 0xBA)));
+        assert_eq!(chord("Meta+,"), Ok((8, 0xBC)));
+        assert_eq!(chord("Control+Alt+/"), Ok((2 | 1, 0xBF)));
+        assert_eq!(chord("Control+\\"), Ok((2, 0xDC)));
+        assert_eq!(chord("Control+'"), Ok((2, 0xDE)));
+        assert_eq!(chord("Control+~"), Err("invalid"));
         assert_eq!(chord("PrintScreen"), Ok((0, 0x2C)));
         assert_eq!(chord("Control+PrintScreen"), Ok((2, 0x2C)));
     }

@@ -2,17 +2,11 @@
 //! plan separately; direct Cargo and embedded builds carry it in the archive.
 
 use contract::DataSource;
+extern crate exact_update_trust_gate as _;
 
 fn main() {
     if exact_bake::take_linked(&["entry.rs"]).unwrap_or_else(|e| panic!("linked bake: {e}")) {
         return;
-    }
-    contract::rerun_if_changed(std::path::Path::new("../app.contract"));
-    // The watch entry's file is its own plan's source; app.contract does not use it.
-    if let Ok(Some(watch)) =
-        contract::Manifest::read(std::path::Path::new("..")).and_then(|m| m.watch())
-    {
-        contract::rerun_if_changed(&std::path::Path::new("..").join(watch.source));
     }
     println!("cargo:rerun-if-changed=build.rs");
     let plan = match contract::compile_path(std::path::Path::new("../app.contract")) {

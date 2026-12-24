@@ -55,19 +55,73 @@ pub(crate) struct Group {
 /// What the test bind groups bind: the buffers, then the occlusion pyramid.
 type TestKey = ([wgpu::Buffer; 9], wgpu::TextureView);
 
-/// Shared compute layouts, shader module and lazy pipelines across culls on one device.
 struct CullPipelines {
+    test: wgpu::ComputePipeline,
+    /// A look frame compiles the probe on demand from the same module.
+    module: wgpu::ShaderModule,
+    probe: OnceLock<wgpu::ComputePipeline>,
+    scan: wgpu::ComputePipeline,
+    scatter: wgpu::ComputePipeline,
     test_layout: wgpu::BindGroupLayout,
     list_layout: wgpu::BindGroupLayout,
-    module: OnceLock<wgpu::ShaderModule>,
-    test: OnceLock<wgpu::ComputePipeline>,
-    scan: OnceLock<wgpu::ComputePipeline>,
-    scatter: OnceLock<wgpu::ComputePipeline>,
-    probe: OnceLock<wgpu::ComputePipeline>,
+}
+
+pub(crate) struct Cull {
+    pipelines: Arc<CullPipelines>,
+    uniform: wgpu::Buffer,
+    setup: Buffer,
+    scratch: Buffer,
+    pub compacted: Buffer,
+    pub indirect: Buffer,
+    no_palette: wgpu::Buffer,
+    /// Bound where this frame has no occlusion pyramid.
+    pub no_pyramid: wgpu::TextureView,
+    test_binds: Option<([wgpu::BindGroup; 2], TestKey)>,
+    list_bind: Option<(wgpu::BindGroup, [wgpu::Buffer; 5])>,
+    /// This frame's draw groups, in draw order.
+    pub groups: Vec<Group>,
+    uploaded: Vec<Group>,
+    uploaded_epoch: Option<u64>,
+    /// Bumped whenever slots, records or meshes change structure.
+    pub epoch: u64,
+    pub words: Vec<u32>,
+    regions: Vec<u32>,
+    sections: [u32; 4],
+    chunks: u32,
+    stride: u32,
+    views: u32,
+    /// Vertex binding window of the compacted buffer, in bytes.
+    pub window: u64,
+    /// Diagnostic: keep every item, drawing exactly what an unculled frame drew.
+    pub keep_all: bool,
+    /// Groups with a histogram region (setup word 13), counted by the setup.
+    pub sorted: u32,
+    /// The lists exceed this device's storage limits, or it has no indirect
+    /// execution (the iOS simulator's Metal): draw every group directly.
+    pub direct: bool,
+    pub indirect_execution: bool,
+    /// Indirect draws start at their region (`INDIRECT_FIRST_INSTANCE`).
+    pub first_instance: bool,
+    // Regions start on the device's dynamic storage offset alignment, in words.
+    align: u32,
+    limit: u64,
+    counts: Option<Counts>,
+}
+
+// Optional asynchronous readback of each view's instance totals (perf diagnostics).
+struct Counts {
+    buffer: wgpu::Buffer,
+    done: Arc<std::sync::Mutex<Option<bool>>>,
+    phase: u8,
+    groups: usize,
+    views: usize,
+    last: Option<[u64; VIEWS as usize]>,
+    // Camera-view triangles of the same read frame.
+    triangles: u64,
 }
 
 impl CullPipelines {
-    fn new(device: &wgpu::Device) -> Self {
+    fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Self {
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -124,169 +178,47 @@ impl CullPipelines {
                 entry(11, write),
             ],
         );
-        Self {
-            test_layout,
-            list_layout,
-            module: OnceLock::new(),
-            test: OnceLock::new(),
-            scan: OnceLock::new(),
-            scatter: OnceLock::new(),
-            probe: OnceLock::new(),
-        }
-    }
-
-    fn module(&self, device: &wgpu::Device) -> &wgpu::ShaderModule {
-        self.module.get_or_init(|| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("game cull"),
-                source: wgpu::ShaderSource::Wgsl(crate::pipeline::cull_source().into()),
-            })
-        })
-    }
-
-    fn compute<'a>(
-        &self,
-        slot: &'a OnceLock<wgpu::ComputePipeline>,
-        device: &wgpu::Device,
-        cache: Option<&wgpu::PipelineCache>,
-        layout: &wgpu::BindGroupLayout,
-        label: &str,
-        entry: &str,
-    ) -> &'a wgpu::ComputePipeline {
-        slot.get_or_init(|| {
-            let module = self.module(device);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("game cull"),
+            source: wgpu::ShaderSource::Wgsl(crate::pipeline::cull_source().into()),
+        });
+        let pipeline = |layout: &wgpu::BindGroupLayout, entry: &str| {
             crate::perf::pipeline(|| {
                 device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: Some(label),
+                    label: Some("game cull"),
                     layout: Some(
                         &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                            label: Some(label),
+                            label: Some("game cull"),
                             bind_group_layouts: &[Some(layout)],
                             immediate_size: 0,
                         }),
                     ),
-                    module,
+                    module: &module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
                     cache,
                 })
             })
-        })
+        };
+        let (test, scan, scatter) = (
+            pipeline(&test_layout, "test"),
+            pipeline(&list_layout, "scan"),
+            pipeline(&list_layout, "scatter"),
+        );
+        Self {
+            test,
+            module,
+            probe: Default::default(),
+            scan,
+            scatter,
+            test_layout,
+            list_layout,
+        }
     }
-
-    fn test(
-        &self,
-        device: &wgpu::Device,
-        cache: Option<&wgpu::PipelineCache>,
-    ) -> &wgpu::ComputePipeline {
-        self.compute(
-            &self.test,
-            device,
-            cache,
-            &self.test_layout,
-            "game cull",
-            "test",
-        )
-    }
-
-    fn scan(
-        &self,
-        device: &wgpu::Device,
-        cache: Option<&wgpu::PipelineCache>,
-    ) -> &wgpu::ComputePipeline {
-        self.compute(
-            &self.scan,
-            device,
-            cache,
-            &self.list_layout,
-            "game cull",
-            "scan",
-        )
-    }
-
-    fn scatter(
-        &self,
-        device: &wgpu::Device,
-        cache: Option<&wgpu::PipelineCache>,
-    ) -> &wgpu::ComputePipeline {
-        self.compute(
-            &self.scatter,
-            device,
-            cache,
-            &self.list_layout,
-            "game cull",
-            "scatter",
-        )
-    }
-
-    fn probe(&self, device: &wgpu::Device) -> &wgpu::ComputePipeline {
-        self.compute(
-            &self.probe,
-            device,
-            None,
-            &self.test_layout,
-            "game look cull account",
-            "probe",
-        )
-    }
-}
-
-pub(crate) struct Cull {
-    pipelines: Arc<CullPipelines>,
-    uniform: wgpu::Buffer,
-    setup: Buffer,
-    scratch: Buffer,
-    pub compacted: Buffer,
-    pub indirect: Buffer,
-    no_palette: wgpu::Buffer,
-    /// Bound where this frame has no occlusion pyramid.
-    pub no_pyramid: wgpu::TextureView,
-    test_binds: Option<([wgpu::BindGroup; 2], TestKey)>,
-    list_bind: Option<(wgpu::BindGroup, [wgpu::Buffer; 5])>,
-    /// This frame's draw groups, in draw order.
-    pub groups: Vec<Group>,
-    uploaded: Vec<Group>,
-    uploaded_epoch: Option<u64>,
-    /// Bumped whenever slots, records or meshes change structure.
-    pub epoch: u64,
-    pub words: Vec<u32>,
-    regions: Vec<u32>,
-    sections: [u32; 4],
-    chunks: u32,
-    stride: u32,
-    views: u32,
-    /// Vertex binding window of the compacted buffer, in bytes.
-    pub window: u64,
-    /// Diagnostic: keep every item, drawing exactly what an unculled frame drew.
-    pub keep_all: bool,
-    /// Groups with a histogram region (setup word 13), counted by the setup.
-    pub sorted: u32,
-    /// The lists exceed this device's storage limits, or it has no indirect
-    /// execution (the iOS simulator's Metal): draw every group directly.
-    pub direct: bool,
-    pub indirect_execution: bool,
-    /// Indirect draws start at their region (`INDIRECT_FIRST_INSTANCE`).
-    pub first_instance: bool,
-    // Regions start on the device's dynamic storage offset alignment, in words.
-    align: u32,
-    limit: u64,
-    counts: Option<Counts>,
-}
-
-// Optional asynchronous readback of each view's instance totals (perf diagnostics).
-struct Counts {
-    buffer: wgpu::Buffer,
-    done: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
-    phase: u8,
-    groups: usize,
-    views: usize,
-    last: Option<[u64; VIEWS as usize]>,
-    // Camera-view triangles of the same read frame.
-    triangles: u64,
 }
 
 impl Cull {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> Self {
         let indirect_execution = indirect_execution(device);
         let first_instance = indirect_execution
             && device
@@ -294,14 +226,14 @@ impl Cull {
                 .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
         Self::with_pipelines(
             device,
-            Arc::new(CullPipelines::new(device)),
+            Arc::new(CullPipelines::new(device, cache)),
             indirect_execution,
             first_instance,
         )
     }
 
-    /// Construct a sibling cull (for local shadow views) reusing the main cull's
-    /// bind group layouts, lazy compute pipelines, and indirect probe result.
+    /// Local shadows share the camera's pipelines and indirect draw support.
+    /// Each set of views needs its own lists and scratch space.
     pub fn new_sharing(device: &wgpu::Device, other: &Self) -> Self {
         Self::with_pipelines(
             device,
@@ -386,34 +318,6 @@ impl Cull {
                 .min(device.limits().max_buffer_size),
             counts: None,
         }
-    }
-
-    /// Rendering compute pipelines compiled so far (excludes the look-frame probe).
-    pub fn pipeline_count(&self) -> u64 {
-        u64::from(self.pipelines.test.get().is_some())
-            + u64::from(self.pipelines.scan.get().is_some())
-            + u64::from(self.pipelines.scatter.get().is_some())
-    }
-
-    /// Compile the next uninitialized rendering compute pipeline for `Game::PREPARE`.
-    /// Returns true if a pipeline was compiled.
-    pub fn warm_one(&self, device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>) -> bool {
-        if !self.indirect_execution {
-            return false;
-        }
-        if self.pipelines.test.get().is_none() {
-            let _ = self.pipelines.test(device, cache);
-            return true;
-        }
-        if self.pipelines.scan.get().is_none() {
-            let _ = self.pipelines.scan(device, cache);
-            return true;
-        }
-        if self.pipelines.scatter.get().is_none() {
-            let _ = self.pipelines.scatter(device, cache);
-            return true;
-        }
-        false
     }
 
     /// Start or stop reading back per-view instance totals.
@@ -797,7 +701,24 @@ impl Cull {
             mapped_at_creation: false,
         });
         let bind = self.test_bind(device, key, current, &out);
-        let pipeline = self.pipelines.probe(device);
+        let pipeline = self.pipelines.probe.get_or_init(|| {
+            crate::perf::pipeline(|| {
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("game look cull account"),
+                    layout: Some(
+                        &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                            label: Some("game look cull account"),
+                            bind_group_layouts: &[Some(&self.pipelines.test_layout)],
+                            immediate_size: 0,
+                        }),
+                    ),
+                    module: &self.pipelines.module,
+                    entry_point: Some("probe"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+            })
+        });
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bind, &[]);
@@ -808,8 +729,6 @@ impl Cull {
     /// Each dependent dispatch has its own pass. Nothing is encoded without a group.
     pub fn encode(
         &self,
-        device: &wgpu::Device,
-        cache: Option<&wgpu::PipelineCache>,
         encoder: &mut wgpu::CommandEncoder,
         current: usize,
         timestamps: Option<&wgpu::QuerySet>,
@@ -820,16 +739,17 @@ impl Cull {
         let grid = |n: u32| (n.min(65535), n.div_ceil(65535));
         let (chunks, groups) = (grid(self.chunks), grid(self.groups.len() as u32));
         let lists = &self.list_bind.as_ref().unwrap().0;
-        let test = self.pipelines.test(device, cache);
-        let scan = self.pipelines.scan(device, cache);
-        let scatter = self.pipelines.scatter(device, cache);
         // The Adreno 620 corrupts compacted model slots when these dependent
         // stages share a pass. Pass boundaries preserve the storage handoffs;
         // the GPU readback regression checks every slot, not just draw counts.
         for (stage, (pipeline, bind, size)) in [
-            (test, &self.test_binds.as_ref().unwrap().0[current], chunks),
-            (scan, lists, groups),
-            (scatter, lists, chunks),
+            (
+                &self.pipelines.test,
+                &self.test_binds.as_ref().unwrap().0[current],
+                chunks,
+            ),
+            (&self.pipelines.scan, lists, groups),
+            (&self.pipelines.scatter, lists, chunks),
         ]
         .into_iter()
         .enumerate()

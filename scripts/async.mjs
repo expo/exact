@@ -139,7 +139,7 @@ export function laneSelection(changed, { root = WT, full = false, repo, graphs =
     cargo: cargo('Cargo.toml'),
     game: cargo('game/Cargo.toml').length > 0 || chosen.some(s => s.kind === 'bun' && s.file.startsWith('game/')),
     glue: glue.filter(file => ids.has(`bun:${file.slice(2)}`)),
-    webBuild: ids.has('bun:host/web/tests/document.test.mjs'),
+    webBuild: WEB_BUILD.some(file => ids.has(`bun:${file.slice(2)}`)),
     webAx: WEB_AX.some(file => ids.has(`bun:${file.slice(2)}`)),
     conform: WEB_APPS.filter(app => ids.has(`conform:${app}`)),
     parity: PARITY.filter(smoke => ids.has(`parity:${smoke}`)),
@@ -150,9 +150,10 @@ export function laneSelection(changed, { root = WT, full = false, repo, graphs =
   };
 }
 const WEB_AX = ['./host/web/tests/accessibility-tree.test.mjs', './host/web/tests/presence-preload.test.mjs', './host/web/tests/zero-viewport.test.mjs'];
+const WEB_BUILD = ['./host/web/tests/document.test.mjs', './host/web/file-pinning.test.mjs'];
 /** Suites outside the established steps still run: other Cargo workspaces, Bun files, macOS XCTests and app tests. */
 export function extraChecks(hits, glue, repo) {
-  const covered = new Set([...glue, ...WEB_AX, './host/web/tests/document.test.mjs', './game/vocab.test.mjs']);
+  const covered = new Set([...glue, ...WEB_AX, ...WEB_BUILD, './game/vocab.test.mjs']);
   const bun = hits.filter(({ suite: s }) => s.kind === 'bun' && !covered.has(`./${s.file}`));
   const out = [], fixture = bun.some(({ suite }) => LEFT_OUT.test(suite.file));
   const realworld = resolve(STATE_DIR, 'fixtures/realworld-production');
@@ -326,9 +327,9 @@ export function checks(sha, since, selection = {}) {
       ...glue.filter(file => EDITS_APPS.test(file)).map(file => `bun test ${file} || failed=1`),
       'exit $failed',
     ].join('\n')]]]),
-    // This document proof builds Weatherlight's wasm target. Keep it out of
-    // glue's seconds loop while retaining it in the asynchronous lane.
-    ...when(selection.webBuild, [['web-build-test', 'env', [...required, 'bun', 'test', './host/web/tests/document.test.mjs', '--test-name-pattern', "a TypeScript app's served document"]]]),
+    // These document and file-pinning checks build their own wasm fixtures.
+    ...when(selection.webBuild, [['web-build-test', 'env', [...required, 'bun', 'test', '--isolate', ...WEB_BUILD,
+      '--test-name-pattern', "a TypeScript app's served document|wasm target"]]]),
     // The web build's JS target against the wasm runner, step by step (LLP
     // 1071 §4; Charlie, 2026-09-28): minutes and a network, so never blocking.
     ...when(conform.length, [['conform', 'bun', ['host/web-js/conform.mjs', ...conform, '--synthetic', '--build', '--linux', '--strict', '--wasm-root', resolve(STATE_DIR, 'conform-wasm'), '--out', resolve(STATE_DIR, 'conform')]]]),
@@ -474,7 +475,7 @@ export function retainSkippedFailures(previous, result, owners = {}, steps = TIE
     if (found.has(f) || !(steps.has(name) || name === 'other-glue' || name === 'bundle-fixture' || name === 'macos' || name.startsWith('cargo:') || name.startsWith('app:') || name.startsWith('build-app:'))) continue;
     // What ran it again: its check whole, or the part of it that holds its suites (one it cannot name: any part).
     const ran = check && !check.skipped && check.complete !== false && (!check.covers || (owner?.length && owner.every(o => check.covers.includes(o))))
-      && !unmeasuredCase(own, f);
+      && !unmeasuredCase(own, f) && !check.skippedTests?.includes(f);
     if (ran) continue;
     result.failures.push(f);
     found.add(f);
@@ -581,6 +582,17 @@ export function failures(name, log, status) {
   return [...found];
 }
 
+/** Tests whose log lines report a runtime skip, named with the same failure strings as `failures`. */
+export function skippedTests(name, log) {
+  const found = new Set();
+  for (const m of log.matchAll(/Test Case '-\[(\S+) (\S+)\]' skipped/g)) found.add(`${name}: ${m[1]} ${m[2]} failed`);
+  for (const m of log.matchAll(/^Test case '(\w+)\.(\w+)\(\)' skipped(?:\s|$)/gm)) found.add(`${name}: ExactKitTests.${m[1]} ${m[2]} failed`);
+  if (/^bun test v/m.test(log)) {
+    for (const m of log.matchAll(/^\(skip\) (.+?)(?: \[[\d.]+m?s\])?$/gm)) found.add(`${name}: ${m[1]}`);
+  }
+  return [...found];
+}
+
 // A check still running past this is hung (libtest has no per-test timeout;
 // a test waiting on accept() held the lane for 15 hours): its process group
 // is killed and the tests libtest saw running over 60 s are filed by name.
@@ -672,6 +684,8 @@ async function checkAt(sha, since, { base, full, selection: given, only, probe, 
     const rawOutcome = outcomeOf(r.status, r.hung);
     // A check that could not run here found nothing.
     const found = rawOutcome !== 'unavailable' ? failures(name, log, r.status) : [];
+    const skipped = rawOutcome !== 'unavailable' ? skippedTests(name, log) : [];
+    if (skipped.length) result.checks[name].skippedTests = skipped;
     if (found.length) {
       result.failures.push(...found);
       for (const [f, ids] of Object.entries(owners(name, log, found, args))) result.owners[f] = [...new Set([...(result.owners[f] ?? []), ...ids])];

@@ -10,54 +10,88 @@
 use crate::buffers::bytes;
 use exact_gpu::wgpu;
 use glam::Vec3;
-use std::sync::OnceLock;
 
 /// Cube face size and mip count: mip `m` is roughness `m / (MIPS - 1)`.
 pub(crate) const SIZE: u32 = 32;
 pub(crate) const MIPS: u32 = 6;
 const STRIDE: u64 = 256;
 
+/// Authored map identity: texture digest, RGBM range bits, yaw bits.
+type MapKey = (u64, u32, u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SourceState {
+    None,
+    Map(MapKey),
+    Sky([u32; 9]),
+}
+
+struct Rollback {
+    radiance: SourceState,
+    sh_state: SourceState,
+    updates: u64,
+    sh_gpu_updates: u64,
+}
+
+fn sky_key(colors: &[[f32; 3]; 3]) -> [u32; 9] {
+    std::array::from_fn(|i| colors[i / 3][i % 3].to_bits())
+}
+
+fn sky_colors(key: &[u32; 9]) -> [[f32; 3]; 3] {
+    std::array::from_fn(|i| std::array::from_fn(|j| f32::from_bits(key[i * 3 + j])))
+}
+
 pub(crate) struct EnvironmentLight {
     /// Cube view over every mip, sampled by forward and model shaders.
     pub view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
     faces: Vec<wgpu::TextureView>,
-    directions: bool,
-    pipeline: OnceLock<wgpu::RenderPipeline>,
+    pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
-    // The SH projection of authored maps, compiled on first encode with a map.
-    sh_pipeline: OnceLock<wgpu::ComputePipeline>,
-    module: OnceLock<wgpu::ShaderModule>,
+    bound_view: wgpu::TextureView,
+    // The SH projection of authored maps, made with the first map.
+    sh_pipeline: Option<wgpu::ComputePipeline>,
+    module: wgpu::ShaderModule,
     /// SH9 of an authored map, projected on the GPU; copied into the frame
     /// uniform's `irradiance` while the map lights the scene.
     pub sh: wgpu::Buffer,
-    sh_pending: bool,
+    sh_pending: Option<MapKey>,
     placeholder: wgpu::TextureView,
     map_sampler: wgpu::Sampler,
-    // The authored map lighting the scene: its content digest and RGBM range,
-    // and its intensity, applied at sample time through the ambient scale.
-    map: Option<(u64, f32, f32)>,
+    mapped: bool,
     /// The map lighting the scene, also sampled by the visible sky (sky.wgsl);
     /// a one-texel placeholder without one.
     pub sky_view: wgpu::TextureView,
     pub sky_sampler: wgpu::Sampler,
     intensity: f32,
-    key: Option<[u32; 9]>,
-    // The colours the cube was last prefiltered from, and prepares since the
-    // sky last changed.
-    prefiltered: Option<[[f32; 3]; 3]>,
+    // Source the prefilter uniform currently holds.
+    staged: SourceState,
+    // Sources the SH9 output and radiance cube were last produced from; `encode` can roll back.
+    sh_state: SourceState,
+    radiance: SourceState,
+    // Procedural sky last seen by a radiance-consuming prepare, and consecutive matching prepares.
+    sky_seen: Option<[u32; 9]>,
     still: u32,
-    pending: bool,
+    pending: Option<SourceState>,
+    last_encode: Option<Rollback>,
     /// SH9 irradiance / π, premultiplied for the shader's polynomial basis.
     pub irradiance: [f32; 36],
-    /// Completed prefilters; the sky is reprojected only when it changes.
+    /// Completed specular cube prefilters.
     pub updates: u64,
+    /// Completed CPU SH9 projections of the procedural sky.
+    pub sh_projections: u64,
+    /// Completed GPU SH9 projections of authored maps.
+    pub sh_gpu_updates: u64,
 }
 
 impl EnvironmentLight {
-    pub fn new(device: &wgpu::Device, directions: bool) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        directions: bool,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("game environment radiance"),
             size: wgpu::Extent3d {
@@ -176,159 +210,211 @@ impl EnvironmentLight {
             ..Default::default()
         });
         let bind = map_bind(device, &layout, &uniform, &placeholder, &map_sampler, &sh);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("game environment prefilter"),
+            source: wgpu::ShaderSource::Wgsl(crate::pipeline::ENVIRONMENT.into()),
+        });
+        let pipeline = crate::perf::pipeline(|| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("game environment prefilter"),
+                layout: Some(
+                    &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("game environment prefilter"),
+                        bind_group_layouts: &[Some(&layout)],
+                        immediate_size: 0,
+                    }),
+                ),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs"),
+                    targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("DIRECTIONS", if directions { 1.0 } else { 0.0 })],
+                        ..Default::default()
+                    },
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache,
+            })
+        });
         Self {
             view,
             sampler,
             faces,
-            directions,
-            pipeline: OnceLock::new(),
+            pipeline,
             uniform,
             layout,
             bind,
-            sh_pipeline: OnceLock::new(),
-            module: OnceLock::new(),
+            bound_view: placeholder.clone(),
+            sh_pipeline: None,
+            module,
             sh,
-            sh_pending: false,
+            sh_pending: None,
             sky_view: placeholder.clone(),
             placeholder,
             sky_sampler: map_sampler.clone(),
             map_sampler,
-            map: None,
+            mapped: false,
             intensity: 1.,
-            key: None,
-            prefiltered: None,
+            staged: SourceState::None,
+            sh_state: SourceState::None,
+            radiance: SourceState::None,
+            sky_seen: None,
             still: 0,
-            pending: false,
+            pending: None,
+            last_encode: None,
             irradiance: [0.; 36],
             updates: 0,
+            sh_projections: 0,
+            sh_gpu_updates: 0,
         }
     }
 
-    /// Environment pipelines compiled so far (prefilter render + authored-map SH compute).
-    pub fn pipeline_count(&self) -> u64 {
-        u64::from(self.pipeline.get().is_some()) + u64::from(self.sh_pipeline.get().is_some())
-    }
-
-    /// Compile the prefilter render pipeline if not already built (for `Game::PREPARE`).
-    /// Returns true if compilation happened now.
-    pub fn warm_prefilter(
-        &self,
-        device: &wgpu::Device,
-        cache: Option<&wgpu::PipelineCache>,
-    ) -> bool {
-        if self.pipeline.get().is_some() {
-            return false;
-        }
-        let _ = self.prefilter_pipeline(device, cache);
-        true
-    }
-
-    fn module(&self, device: &wgpu::Device) -> &wgpu::ShaderModule {
-        self.module.get_or_init(|| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("game environment prefilter"),
-                source: wgpu::ShaderSource::Wgsl(crate::pipeline::ENVIRONMENT.into()),
-            })
-        })
-    }
-
-    fn prefilter_pipeline(
-        &self,
-        device: &wgpu::Device,
-        cache: Option<&wgpu::PipelineCache>,
-    ) -> &wgpu::RenderPipeline {
-        self.pipeline.get_or_init(|| {
-            let module = self.module(device);
-            crate::perf::pipeline(|| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("game environment prefilter"),
-                    layout: Some(
-                        &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                            label: Some("game environment prefilter"),
-                            bind_group_layouts: &[Some(&self.layout)],
-                            immediate_size: 0,
-                        }),
-                    ),
-                    vertex: wgpu::VertexState {
-                        module,
-                        entry_point: Some("vs"),
-                        buffers: &[],
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module,
-                        entry_point: Some("fs"),
-                        targets: &[Some(wgpu::TextureFormat::Rgba16Float.into())],
-                        compilation_options: wgpu::PipelineCompilationOptions {
-                            constants: &[("DIRECTIONS", if self.directions { 1.0 } else { 0.0 })],
-                            ..Default::default()
-                        },
-                    }),
-                    primitive: Default::default(),
-                    depth_stencil: None,
-                    multisample: Default::default(),
-                    multiview_mask: None,
-                    cache,
-                })
-            })
-        })
-    }
-
-    fn sh_pipeline(
-        &self,
-        device: &wgpu::Device,
-        cache: Option<&wgpu::PipelineCache>,
-    ) -> &wgpu::ComputePipeline {
-        self.sh_pipeline.get_or_init(|| {
-            let module = self.module(device);
-            sh_pipeline(device, &self.layout, module, cache)
-        })
-    }
-
-    /// Project a changed sky and queue its prefilter for the next `encode`.
-    /// Diffuse SH follows every change. The specular cube (36 passes) is
+    /// Project a changed sky and queue its prefilter for the next `encode`, only
+    /// for the products this frame consumes (`need_radiance` for the specular
+    /// cube, `need_sh` for SH9 irradiance). Skipped work leaves cached state
+    /// dirty so the first consuming frame catches up under the same drift and
+    /// settle rules.
+    /// Diffuse SH follows every change on frames that read it. The specular cube (36 passes) is
     /// prefiltered again only once a colour moves more than `DRIFT` from what it
     /// was filtered from, or once the sky has held still for `SETTLE` prepares,
     /// so a dusk that changes every tick costs a pass per few percent.
     /// An authored `map` replaces the sky as the source of both; it is
-    /// prefiltered and projected again only when its content or scale changes.
-    /// True when the sky view changed and the scene groups must rebind.
+    /// prefiltered and projected again only when its content, range or yaw
+    /// changes. True when the sky view changed and the scene groups must rebind.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         environment: &exact_game::Environment,
         map: Option<MapSource<'_>>,
+        need_radiance: bool,
+        need_sh: bool,
     ) -> bool {
         let mut rebind = false;
+        self.pending = None;
+        self.sh_pending = None;
         // Intensity scales the filtered result: changing it filters nothing.
         self.intensity = map.as_ref().map_or(1., |m| m.intensity.max(0.));
-        let key = map.as_ref().map(|m| (m.digest, m.rgbm, m.rotation));
-        if key.map(|k| (k.0, k.1)) != self.map.map(|k| (k.0, k.1)) {
-            self.sky_view = map.as_ref().map_or(&self.placeholder, |m| m.view).clone();
+        self.mapped = map.is_some();
+        let target_view = map.as_ref().map_or(&self.placeholder, |m| m.view);
+        if self.sky_view != *target_view {
+            self.sky_view = target_view.clone();
             rebind = true;
         }
-        if key != self.map {
-            self.map = key;
-            self.key = None;
-            self.prefiltered = None;
-            let view = map.as_ref().map_or(&self.placeholder, |m| m.view);
+        if let Some(m) = &map {
+            let key = (m.digest, m.rgbm.to_bits(), m.rotation.to_bits());
+            let run_sh = need_sh && self.sh_state != SourceState::Map(key);
+            let run_radiance = need_radiance && self.radiance != SourceState::Map(key);
+            if run_sh || run_radiance {
+                if run_sh && self.sh_pipeline.is_none() {
+                    self.sh_pipeline = Some(sh_pipeline(device, &self.layout, &self.module));
+                }
+                if self.bound_view != *m.view {
+                    self.bind = map_bind(
+                        device,
+                        &self.layout,
+                        &self.uniform,
+                        m.view,
+                        &self.map_sampler,
+                        &self.sh,
+                    );
+                    self.bound_view = m.view.clone();
+                }
+                if self.staged != SourceState::Map(key) {
+                    let mut words = [0f32; (STRIDE as usize / 4) * (MIPS as usize) * 6];
+                    for mip in 0..MIPS {
+                        for face in 0..6 {
+                            let at = (mip * 6 + face) as usize * STRIDE as usize / 4;
+                            words[at + 3] = 1.;
+                            words[at + 7] = m.rgbm.max(0.);
+                            words[at + 15] = m.rotation;
+                            words[at + 12..at + 15].copy_from_slice(&[
+                                face as f32,
+                                mip as f32 / (MIPS - 1) as f32,
+                                (SIZE >> mip).max(1) as f32,
+                            ]);
+                        }
+                    }
+                    queue.write_buffer(&self.uniform, 0, bytes(&words));
+                    self.staged = SourceState::Map(key);
+                }
+                if run_sh {
+                    self.sh_pending = Some(key);
+                }
+                if run_radiance {
+                    self.pending = Some(SourceState::Map(key));
+                }
+            } else if self.bound_view != *m.view && self.bound_view != self.placeholder {
+                self.bind = map_bind(
+                    device,
+                    &self.layout,
+                    &self.uniform,
+                    &self.placeholder,
+                    &self.map_sampler,
+                    &self.sh,
+                );
+                self.bound_view = self.placeholder.clone();
+            }
+            return rebind;
+        }
+        if self.bound_view != self.placeholder {
             self.bind = map_bind(
                 device,
                 &self.layout,
                 &self.uniform,
-                view,
+                &self.placeholder,
                 &self.map_sampler,
                 &self.sh,
             );
-            if let Some(m) = &map {
+            self.bound_view = self.placeholder.clone();
+        }
+        let colors = [environment.zenith, environment.horizon, environment.ground];
+        let key = sky_key(&colors);
+        if need_sh && self.sh_state != SourceState::Sky(key) {
+            self.irradiance = Sky::of(environment).irradiance();
+            self.sh_state = SourceState::Sky(key);
+            self.sh_projections += 1;
+        }
+        if !need_radiance {
+            return rebind;
+        }
+        let prefilter = match self.radiance {
+            SourceState::Sky(old_key) => {
+                if self.sky_seen == Some(key) {
+                    self.still = self.still.saturating_add(1);
+                    old_key != key
+                        && (self.still >= SETTLE || drifted(&sky_colors(&old_key), &colors))
+                } else {
+                    self.sky_seen = Some(key);
+                    self.still = 0;
+                    drifted(&sky_colors(&old_key), &colors)
+                }
+            }
+            SourceState::None | SourceState::Map(_) => {
+                self.sky_seen = Some(key);
+                self.still = 0;
+                true
+            }
+        };
+        if prefilter {
+            if self.staged != SourceState::Sky(key) {
                 let mut words = [0f32; (STRIDE as usize / 4) * (MIPS as usize) * 6];
                 for mip in 0..MIPS {
                     for face in 0..6 {
                         let at = (mip * 6 + face) as usize * STRIDE as usize / 4;
-                        words[at + 3] = 1.;
-                        words[at + 7] = m.rgbm.max(0.);
-                        words[at + 15] = m.rotation;
+                        for (i, color) in colors.iter().enumerate() {
+                            words[at + i * 4..at + i * 4 + 3].copy_from_slice(color);
+                        }
                         words[at + 12..at + 15].copy_from_slice(&[
                             face as f32,
                             mip as f32 / (MIPS - 1) as f32,
@@ -337,81 +423,66 @@ impl EnvironmentLight {
                     }
                 }
                 queue.write_buffer(&self.uniform, 0, bytes(&words));
-                self.pending = true;
-                self.sh_pending = true;
-                return rebind;
+                self.staged = SourceState::Sky(key);
             }
+            self.pending = Some(SourceState::Sky(key));
         }
-        if self.map.is_some() {
-            return rebind;
-        }
-        let colors = [environment.zenith, environment.horizon, environment.ground];
-        let key: [u32; 9] = std::array::from_fn(|i| colors[i / 3][i % 3].to_bits());
-        if self.key == Some(key) {
-            self.still = self.still.saturating_add(1);
-            if self.still != SETTLE || self.prefiltered == Some(colors) {
-                return rebind;
-            }
-        } else {
-            self.key = Some(key);
-            self.still = 0;
-            self.irradiance = Sky::of(environment).irradiance();
-            if self.prefiltered.is_some_and(|old| !drifted(&old, &colors)) {
-                return rebind;
-            }
-        }
-        self.prefiltered = Some(colors);
-        let mut words = [0f32; (STRIDE as usize / 4) * (MIPS as usize) * 6];
-        for mip in 0..MIPS {
-            for face in 0..6 {
-                let at = (mip * 6 + face) as usize * STRIDE as usize / 4;
-                for (i, color) in colors.iter().enumerate() {
-                    words[at + i * 4..at + i * 4 + 3].copy_from_slice(color);
-                }
-                words[at + 12..at + 15].copy_from_slice(&[
-                    face as f32,
-                    mip as f32 / (MIPS - 1) as f32,
-                    (SIZE >> mip).max(1) as f32,
-                ]);
-            }
-        }
-        queue.write_buffer(&self.uniform, 0, bytes(&words));
-        self.pending = true;
         rebind
     }
 
     /// Whether an authored map lights the scene; its SH is then `sh`.
     pub fn mapped(&self) -> bool {
-        self.map.is_some()
+        self.mapped
     }
     /// The authored map's intensity, folded into the frame's ambient scale.
     pub fn ambient_scale(&self) -> f32 {
         self.intensity
     }
 
+    /// Confirm that the last encoded prefilter/SH work was submitted.
+    pub fn commit(&mut self) {
+        self.last_encode = None;
+    }
+
+    /// Restore pre-encode state when a frame's command encoder is discarded.
+    pub fn rollback(&mut self) {
+        if let Some(prev) = self.last_encode.take() {
+            self.radiance = prev.radiance;
+            self.sh_state = prev.sh_state;
+            self.updates = prev.updates;
+            self.sh_gpu_updates = prev.sh_gpu_updates;
+        }
+    }
+
     /// Render the pending prefilter: one small pass per face and mip, and an
-    /// authored map's SH projection. When `prefilter` is false (no engine scene
-    /// batches sample the specular cube), pending cube work waits until a frame
-    /// needs it while authored-map SH projection still runs for `frame.irradiance`.
+    /// authored map's SH projection.
     pub fn encode(
         &mut self,
-        device: &wgpu::Device,
-        cache: Option<&wgpu::PipelineCache>,
         encoder: &mut wgpu::CommandEncoder,
         timestamps: Option<&wgpu::QuerySet>,
-        prefilter: bool,
     ) -> bool {
-        if std::mem::take(&mut self.sh_pending) {
-            let pipeline = self.sh_pipeline(device, cache);
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &self.bind, &[0]);
-            pass.dispatch_workgroups(1, 1, 1);
-        }
-        if !prefilter || !std::mem::take(&mut self.pending) {
+        let sh = self.sh_pending.take();
+        let radiance = self.pending.take();
+        if sh.is_none() && radiance.is_none() {
             return false;
         }
-        let pipeline = self.prefilter_pipeline(device, cache);
+        self.last_encode = Some(Rollback {
+            radiance: self.radiance,
+            sh_state: self.sh_state,
+            updates: self.updates,
+            sh_gpu_updates: self.sh_gpu_updates,
+        });
+        if let Some(map_key) = sh {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(self.sh_pipeline.as_ref().unwrap());
+            pass.set_bind_group(0, &self.bind, &[0]);
+            pass.dispatch_workgroups(1, 1, 1);
+            self.sh_state = SourceState::Map(map_key);
+            self.sh_gpu_updates += 1;
+        }
+        let Some(target) = radiance else {
+            return false;
+        };
         let last = self.faces.len() - 1;
         for (i, face) in self.faces.iter().enumerate() {
             let timestamp_writes =
@@ -432,10 +503,11 @@ impl EnvironmentLight {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(pipeline);
+            pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind, &[(i as u64 * STRIDE) as u32]);
             pass.draw(0..3, 0..1);
         }
+        self.radiance = target;
         self.updates += 1;
         timestamps.is_some()
     }
@@ -445,7 +517,6 @@ fn sh_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     module: &wgpu::ShaderModule,
-    cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::ComputePipeline {
     crate::perf::pipeline(|| {
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -460,7 +531,7 @@ fn sh_pipeline(
             module,
             entry_point: Some("sh"),
             compilation_options: Default::default(),
-            cache,
+            cache: None,
         })
     })
 }
@@ -771,10 +842,10 @@ mod tests {
             .collect()
     }
     fn prefiltered(gpu: &exact_gpu::Gpu, directions: bool, e: &Environment) -> EnvironmentLight {
-        let mut light = EnvironmentLight::new(&gpu.device, directions);
-        light.prepare(&gpu.device, &gpu.queue, e, None);
+        let mut light = EnvironmentLight::new(&gpu.device, directions, None);
+        light.prepare(&gpu.device, &gpu.queue, e, None, true, true);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        light.encode(&gpu.device, None, &mut encoder, None, true);
+        light.encode(&mut encoder, None);
         gpu.queue.submit([encoder.finish()]);
         light
     }
@@ -935,7 +1006,7 @@ mod tests {
             &texels,
         );
         let view = texture.create_view(&Default::default());
-        let mut light = EnvironmentLight::new(&gpu.device, false);
+        let mut light = EnvironmentLight::new(&gpu.device, false, None);
         let source = || MapSource {
             rotation: 0.,
             view: &view,
@@ -948,9 +1019,11 @@ mod tests {
             &gpu.queue,
             &Environment::default(),
             Some(source()),
+            true,
+            true,
         );
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        light.encode(&gpu.device, None, &mut encoder, None, true);
+        light.encode(&mut encoder, None);
         gpu.queue.submit([encoder.finish()]);
         assert!(light.mapped());
         let up = sample(&gpu, &light, 0., &[Vec3::Y, -Vec3::Y]);
@@ -973,9 +1046,9 @@ mod tests {
             zenith: [1., 0., 0.],
             ..Default::default()
         };
-        light.prepare(&gpu.device, &gpu.queue, &sky, Some(source()));
+        light.prepare(&gpu.device, &gpu.queue, &sky, Some(source()), true, true);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        light.encode(&gpu.device, None, &mut encoder, None, true);
+        light.encode(&mut encoder, None);
         gpu.queue.submit([encoder.finish()]);
         assert_eq!(light.updates, updates);
         // An animated intensity scales at sample time: nothing is filtered again.
@@ -987,13 +1060,15 @@ mod tests {
                 intensity: 2.5,
                 ..source()
             }),
+            true,
+            true,
         );
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        light.encode(&gpu.device, None, &mut encoder, None, true);
+        light.encode(&mut encoder, None);
         gpu.queue.submit([encoder.finish()]);
         assert_eq!((light.updates, light.ambient_scale()), (updates, 2.5));
         // Removing it returns to the procedural sky.
-        light.prepare(&gpu.device, &gpu.queue, &sky, None);
+        light.prepare(&gpu.device, &gpu.queue, &sky, None, true, true);
         assert!(!light.mapped());
     }
 
@@ -1002,11 +1077,11 @@ mod tests {
         let Some(gpu) = crate::test_device::device_or_skip(exact_gpu::fixture::device()) else {
             return;
         };
-        let mut light = EnvironmentLight::new(&gpu.device, false);
+        let mut light = EnvironmentLight::new(&gpu.device, false, None);
         let step = |light: &mut EnvironmentLight, e: &Environment| {
-            light.prepare(&gpu.device, &gpu.queue, e, None);
+            light.prepare(&gpu.device, &gpu.queue, e, None, true, true);
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            light.encode(&gpu.device, None, &mut encoder, None, true);
+            light.encode(&mut encoder, None);
             gpu.queue.submit([encoder.finish()]);
             light.updates
         };
@@ -1031,7 +1106,10 @@ mod tests {
             step(&mut light, &e);
         }
         assert_eq!(light.updates, 4);
-        assert_eq!(light.prefiltered, Some([e.zenith, e.horizon, e.ground]));
+        assert_eq!(
+            light.radiance,
+            SourceState::Sky(sky_key(&[e.zenith, e.horizon, e.ground]))
+        );
     }
 
     #[test]
@@ -1068,5 +1146,126 @@ mod tests {
             rough[1].x > e.ground[0] && rough[1].x < e.horizon[0],
             "{rough:?}"
         );
+    }
+
+    #[test]
+    fn skips_unused_prefilter_and_sh_until_a_consumer_appears() {
+        let Some(gpu) = crate::test_device::device_or_skip(exact_gpu::fixture::device()) else {
+            return;
+        };
+        let mut light = EnvironmentLight::new(&gpu.device, false, None);
+        let encode = |light: &mut EnvironmentLight| {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            light.encode(&mut encoder, None);
+            gpu.queue.submit([encoder.finish()]);
+            light.commit();
+        };
+
+        // Procedural sky skipped while neither consumer needs it, even as the sky changes.
+        let mut e = sky([0.1, 0.3, 0.9], [0.8, 0.7, 0.5], [0.05, 0.1, 0.02]);
+        for _ in 0..3 {
+            light.prepare(&gpu.device, &gpu.queue, &e, None, false, false);
+            encode(&mut light);
+            e.zenith[0] += 0.1;
+        }
+        assert_eq!((light.updates, light.sh_projections), (0, 0));
+
+        // SH-only consumer projects on CPU without running the 36 GPU prefilter passes.
+        light.prepare(&gpu.device, &gpu.queue, &e, None, false, true);
+        encode(&mut light);
+        assert_eq!((light.updates, light.sh_projections), (0, 1));
+        assert!(
+            evaluate(&light.irradiance, Vec3::Y).z > 0.2,
+            "{:?}",
+            light.irradiance
+        );
+        // Unchanged sky repeats neither.
+        light.prepare(&gpu.device, &gpu.queue, &e, None, false, true);
+        encode(&mut light);
+        assert_eq!((light.updates, light.sh_projections), (0, 1));
+
+        // First frame a specular consumer appears: prefilters immediately without reprojecting SH.
+        light.prepare(&gpu.device, &gpu.queue, &e, None, true, true);
+        encode(&mut light);
+        assert_eq!((light.updates, light.sh_projections), (1, 1));
+        let got = sample(&gpu, &light, 0., &[Vec3::Y]);
+        assert!(
+            got[0].abs_diff_eq(Sky::of(&e).radiance(Vec3::Y), 0.03),
+            "{got:?}"
+        );
+
+        // Discarded encoder rollback keeps dirty state so the next frame retries immediately.
+        let red = sky([0.9, 0.05, 0.05], [0.9, 0.05, 0.05], [0.9, 0.05, 0.05]);
+        light.prepare(&gpu.device, &gpu.queue, &red, None, true, true);
+        {
+            let mut discarded = gpu.device.create_command_encoder(&Default::default());
+            light.encode(&mut discarded, None);
+        }
+        light.rollback();
+        assert_eq!(light.updates, 1);
+        light.prepare(&gpu.device, &gpu.queue, &red, None, true, true);
+        encode(&mut light);
+        assert_eq!(light.updates, 2);
+
+        // Prepared-but-unencoded sky also stays dirty for the next frame.
+        let green = sky([0.05, 0.9, 0.05], [0.05, 0.9, 0.05], [0.05, 0.9, 0.05]);
+        light.prepare(&gpu.device, &gpu.queue, &green, None, true, true);
+        light.prepare(&gpu.device, &gpu.queue, &green, None, true, true);
+        encode(&mut light);
+        assert_eq!(light.updates, 3);
+        let got = sample(&gpu, &light, 0., &[Vec3::Y]);
+        assert!(got[0].y > 0.8 && got[0].x < 0.1, "{got:?}");
+
+        // Authored map: unused skips compute pipeline and passes while still updating sky_view.
+        use wgpu::util::DeviceExt;
+        let tex = gpu.device.create_texture_with_data(
+            &gpu.queue,
+            &wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 8,
+                    height: 4,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            Default::default(),
+            &[0, 200, 0, 255].repeat(32),
+        );
+        let view = tex.create_view(&Default::default());
+        let src = || MapSource {
+            view: &view,
+            digest: 99,
+            intensity: 1.,
+            rgbm: 0.,
+            rotation: 0.,
+        };
+        assert!(light.prepare(&gpu.device, &gpu.queue, &green, Some(src()), false, false));
+        encode(&mut light);
+        assert!(light.sh_pipeline.is_none());
+        assert_eq!((light.updates, light.sh_gpu_updates), (3, 0));
+
+        // SH-only consumer: discarding the encoder rolls back GPU SH state so the next frame retries.
+        assert!(!light.prepare(&gpu.device, &gpu.queue, &green, Some(src()), false, true));
+        {
+            let mut discarded = gpu.device.create_command_encoder(&Default::default());
+            light.encode(&mut discarded, None);
+        }
+        light.rollback();
+        assert_eq!((light.updates, light.sh_gpu_updates), (3, 0));
+
+        assert!(!light.prepare(&gpu.device, &gpu.queue, &green, Some(src()), false, true));
+        encode(&mut light);
+        assert_eq!((light.updates, light.sh_gpu_updates), (3, 1));
+
+        // First specular consumer runs prefilter without repeating GPU SH compute.
+        light.prepare(&gpu.device, &gpu.queue, &green, Some(src()), true, true);
+        encode(&mut light);
+        assert_eq!((light.updates, light.sh_gpu_updates), (4, 1));
     }
 }

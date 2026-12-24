@@ -1,12 +1,14 @@
 use super::{compatibility_with_trust, Manifest};
 use std::path::Path;
 
-#[path = "compat_gpu_tests.rs"]
-mod gpu_tests;
-
+#[path = "compat_commands_tests.rs"]
+mod commands_tests;
 #[path = "compat_data_crate_tests.rs"]
 mod data_crate_tests;
-
+#[path = "compat_focus_tests.rs"]
+mod focus_tests;
+#[path = "compat_gpu_tests.rs"]
+mod gpu_tests;
 #[path = "compat_widgets_tests.rs"]
 mod widgets_tests;
 
@@ -178,49 +180,6 @@ fn activity_state_rides_the_bundle_and_capabilities_require_a_binary() {
         build(&m).id,
         "state shapes and preview values ride the bundle"
     );
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn list_scroll_offset_requires_a_new_binary_cohort() {
-    use sha2::{Digest, Sha256};
-    let digest = |list_shape: &str| {
-        let mut h = Sha256::new();
-        for name in contract_syntax::HOST_COMMANDS {
-            let shape = match *name {
-                "share" => "3",
-                "showFile" => "2",
-                "stopSounds" => "1",
-                "setSounds" => "5",
-                "playSounds" => "1:4|5|6",
-                "playSound" => "6",
-                "sendMIDI" => "3",
-                "scrollIntoView" => list_shape,
-                "saveFile" => "3|4",
-                _ => "positional",
-            };
-            h.update(format!("{name}:{shape}\n"));
-        }
-        h.finalize()[..16]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    };
-    let dir = app("scroll-offset-cohort");
-    let manifest = Manifest::read(&dir).unwrap();
-    let current = compatibility_with_trust(
-        &dir,
-        "macos",
-        "aarch64-apple-darwin",
-        &manifest,
-        Some(""),
-        "development",
-    )
-    .unwrap();
-    let mut previous = current.inputs.clone();
-    previous["commands"] = serde_json::json!(digest("4|6"));
-    assert_eq!(current.inputs["commands"], digest("4|7"));
-    assert_ne!(current.id, super::compatibility_digest(&previous));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -635,6 +594,65 @@ fn link_claims_move_the_binaries_that_bake_them() {
         raw_a.1, raw_edited.1,
         "host.android.appLinks moves Android compat"
     );
+    let pat_a = raw(serde_json::json!([
+        {"host": "example.com", "pathAdvancedPatterns": ["/a/[^/]+/b", "/a/[^/]+/c"]}
+    ]));
+    let pat_reordered = raw(serde_json::json!([
+        {"host": "EXAMPLE.com", "pathAdvancedPatterns": ["/a/[^/]+/c", "/a/[^/]+/b"]}
+    ]));
+    let pat_edited = raw(serde_json::json!([
+        {"host": "example.com", "pathAdvancedPatterns": ["/a/[^/]+/b", "/a/[^/]+/d"]}
+    ]));
+    assert_eq!(
+        pat_a, pat_reordered,
+        "pathAdvancedPatterns order does not churn compat"
+    );
+    assert_eq!(
+        pat_a.0, pat_edited.0,
+        "pathAdvancedPatterns does not move Apple compat"
+    );
+    assert_ne!(
+        pat_a.1, pat_edited.1,
+        "pathAdvancedPatterns moves Android compat"
+    );
+    let raw_empty_patterns = raw(serde_json::json!([
+        {"host": "example.com", "pathPrefixes": ["/a/", "/b/"], "pathAdvancedPatterns": []},
+        {"host": "www.example.com", "pathPrefixes": ["/a/"]}
+    ]));
+    assert_eq!(
+        raw_a, raw_empty_patterns,
+        "empty pathAdvancedPatterns hashes identically to omitted"
+    );
+    let cred = |hosts: serde_json::Value| {
+        let mut json = base_manifest.clone();
+        json["host"]["android"]["webCredentials"] = hosts;
+        std::fs::write(dir.join("app.json"), json.to_string()).unwrap();
+        let m = Manifest::read(&dir).unwrap();
+        let of = |p, t| {
+            compatibility_with_trust(&dir, p, t, &m, Some(""), "development")
+                .unwrap()
+                .id
+        };
+        (
+            of("ios", "aarch64-apple-ios"),
+            of("linux", "aarch64-linux-android"),
+        )
+    };
+    let cred_a = cred(serde_json::json!(["expo.dev", "BÜCHER.example"]));
+    let cred_reordered = cred(serde_json::json!(["xn--bcher-kva.example", "EXPO.dev"]));
+    let cred_edited = cred(serde_json::json!(["expo.dev"]));
+    assert_eq!(
+        cred_a, cred_reordered,
+        "webCredentials order, case, and IDN punycode do not churn compat"
+    );
+    assert_eq!(
+        cred_a.0, cred_edited.0,
+        "webCredentials does not move Apple compat"
+    );
+    assert_ne!(
+        cred_a.1, cred_edited.1,
+        "webCredentials moves Android compat"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -772,7 +790,7 @@ fn an_executor_is_linked_only_for_a_named_module() {
 
 #[test]
 fn rust_capability_receipts_bind_executor_abi_target_and_module() {
-    assert_eq!(super::RUST_ABI, 13);
+    assert_eq!(super::RUST_ABI, 20);
     let dir = app("rust-capabilities");
     let mut manifest = Manifest::read(&dir).unwrap();
     let mut ids = Vec::new();
@@ -1114,116 +1132,6 @@ fn production_trust_requires_keys_and_has_a_distinct_cohort() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// LLP 1016.000 D10: a module needs the newest runtime whose option it names,
-/// so one that uses nothing newer goes to a binary whose prelude is older.
-#[test]
-fn a_bundle_needs_the_runtime_of_the_newest_option_it_names() {
-    let needs = |bundle: &[u8]| super::typescript_runtime_of(bundle, "");
-    assert_eq!(needs(b"export const answer = () => 'idle';"), 0);
-    assert_eq!(needs(b"fetch(u)"), 0);
-    assert_eq!(needs(b"new FormData()"), 19);
-    assert_eq!(needs(b"crypto.subtle.sign('HMAC', k, b)"), 19);
-    assert_eq!(
-        needs(b"crypto.subtle.encrypt({name: 'AES-GCM', iv}, k, b)"),
-        19
-    );
-    assert_eq!(
-        needs(b"crypto.subtle.deriveBits({name: 'PBKDF2'}, k, 256)"),
-        19
-    );
-    assert_eq!(
-        needs(b"crypto.subtle.deriveBits({name: 'HKDF'}, k, 256)"),
-        19
-    );
-    assert_eq!(
-        needs(b"crypto.subtle.verify('RSASSA-PKCS1-v1_5', k, s, b)"),
-        19
-    );
-    assert_eq!(
-        needs(b"crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])"),
-        19
-    );
-    assert_eq!(needs(b"export const turnBudgetsJson = '{}';"), 16);
-    assert_eq!(needs(b"fetch(u, {exactPrefetch: true})"), 13);
-    assert_eq!(
-        needs(b"fetch(u, {exactPrefetch: true, exactPreload: 'feed'})"),
-        13
-    );
-    assert_eq!(needs(b"fetch(u, {exactPreload: 'feed'})"), 13);
-    assert_eq!(
-        needs(b"fetch(u, {exactPreload: 'feed', cache: 'default'})"),
-        13
-    );
-    assert_eq!(needs(b"fetch(u, {redirect: 'manual'})"), 2);
-    assert_eq!(needs(b"fetch(u, {cache: 'no-store'})"), 11);
-    assert_eq!(
-        needs(b"fetch(u, {cache: 'default', exactIdleTimeout: n})"),
-        15
-    );
-    assert_eq!(needs(b"fetch(u, {exactBodyFrom: p})"), 1);
-    assert_eq!(needs(b"fetch(u, {exactBodyTo: p, exactBodyFrom: q})"), 4);
-    assert_eq!(needs(b"fetch(u, {signal: AbortSignal.timeout(5e3)})"), 5);
-    assert_eq!(
-        needs(b"fetch(u, {method:\"POST\",exactUploadProgress:!0,exactStream:m})"),
-        5
-    );
-    // LLP 1133.007 D6a's operations.
-    assert_eq!(
-        needs(b"const l = await storage.fs.flock(p, {timeout: 0})"),
-        6
-    );
-    assert_eq!(needs(b"(await fs.lstat(p)).isSymbolicLink"), 6);
-    assert_eq!(needs(b"return new Response(body, {status: 201})"), 8);
-    assert_eq!(needs(b"return new globalThis.Response(body)"), 8);
-    assert_eq!(needs(b"return Response.redirect(u, 303)"), 8);
-    assert_eq!(needs(b"const copy = (await fetch(u)).clone()"), 7);
-    assert_eq!(needs(b"const copy = r.clone.call(r)"), 7);
-    assert_eq!(needs(b"const {clone: copy} = r; return copy.call(r)"), 7);
-    assert_eq!(needs(b"return (await fetch(u)).statusText"), 7);
-    assert_eq!(needs(b"if (r.bodyUsed) return"), 7);
-    assert_eq!(needs(b"const c = structuredClone(v)"), 0);
-    assert_eq!(needs(b"return Response.json({a: 1})"), 8);
-    // LLP 1016.000 D11's idle timeout.
-    assert_eq!(
-        needs(b"fetch(u, {exactStream: m, exactIdleTimeout: 6e4})"),
-        15
-    );
-    // LLP 1016.000 D12's stream open response head.
-    assert_eq!(
-        needs(b"fetch(u, {exactStream: m, exactStreamOpen: true})"),
-        20
-    );
-    // LLP 1133.024 D3's durable share acknowledgement.
-    assert_eq!(needs(b"await acknowledgeShare(id)"), 21);
-    // LLP 1133.000 §2 (#2380): per-process identity.
-    assert_eq!(needs(b"exactProcess().id"), 22);
-    // #2759: encoding streams and disposal well-known symbols.
-    assert_eq!(needs(b"stream.pipeThrough(new TextDecoderStream())"), 23);
-    assert_eq!(needs(b"new TextEncoderStream()"), 23);
-    assert_eq!(needs(b"Symbol.dispose"), 23);
-    assert_eq!(needs(b"Symbol.asyncDispose"), 23);
-    // LLP 1195.000 D5 (#2721): Headers.prototype.getSetCookie().
-    assert_eq!(needs(b"response.headers.getSetCookie()"), 24);
-    assert_eq!(
-        needs(b"fetch(u, {exactStream: m, exactProtocols: names})"),
-        12
-    );
-    // LLP 1153.002: the bundle's launch module asks for the settings a launch may give.
-    assert_eq!(
-        needs(b"var exact = (function(exports) {\n__exact_launch_settings([\"API_BASE_URL\"]);"),
-        14
-    );
-    // A transaction's options are data: what decides 10 is the grant.
-    let transaction = b"await db.transaction(m.commands, m.options)";
-    assert_eq!(needs(transaction), 0);
-    let with = |grants: &str| super::typescript_runtime_of(transaction, grants);
-    assert_eq!(with("browser.automation"), 18);
-    assert_eq!(with("sqlite.open app:/data/a.db"), 10);
-    assert_eq!(with("fs.read app:/data\n  sqlite.open app:/data"), 10);
-    assert_eq!(with("# sqlite.open app:/data/a.db\nfs.read app:/data"), 0);
-    assert_eq!(with("fs.write app:/data/sqlite.open"), 0);
-}
-
 #[test]
 fn stream_bodies_require_a_runtime_that_reads_or_refuses_them() {
     for bundle in [
@@ -1291,9 +1199,11 @@ fn a_stored_module_client_pins_its_module_into_the_id() {
         let error = id(&manifest, "aarch64-apple-ios", Some(bad)).unwrap_err();
         assert_eq!(error, "missing module hash");
     }
-    // Without a store nothing is pinned.
+    // Without a store nothing is pinned, while embedded.typescript still marks the module bake.
+    assert!(plain.embedded.get("typescript").is_none());
     manifest.json["deploy"] = serde_json::json!({"store": {"ios": "0"}});
-    assert!(ios(&manifest, receipt("aa")).inputs["typescriptModule"].is_null());
+    let zero = ios(&manifest, receipt("aa"));
+    assert!(zero.inputs["typescriptModule"].is_null() && zero.embedded["typescript"] == true);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1358,38 +1268,6 @@ fn the_apple_bundles_languages_are_in_the_id() {
     let three = tables(&[("en", "{}"), ("fr", "{}"), ("de", "{}")]);
     assert_ne!(three.0, two);
     assert_eq!(three.2, web);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-/// LLP 1133.024 D1: omitted and explicit `"delivered"` produce the same Apple
-/// cohort inputs and ID, while `"acknowledged"` adds `shareTargetClaim` and
-/// changes the cohort.
-#[test]
-fn share_target_claim_acknowledged_changes_cohort() {
-    let dir = app("share-target-claim");
-    let mut base = Manifest::read(&dir).unwrap();
-    base.json["share_target"] = serde_json::json!({
-        "action": "/share",
-        "params": { "text": "text" }
-    });
-    let build = |m: &Manifest| {
-        compatibility_with_trust(&dir, "ios", "aarch64-apple-ios", m, Some(""), "development")
-            .unwrap()
-    };
-    let omitted = build(&base);
-    assert!(omitted.inputs.get("shareTargetClaim").is_none());
-
-    let mut delivered = base.clone();
-    delivered.json["share_target"]["claim"] = serde_json::json!("delivered");
-    let delivered_id = build(&delivered);
-    assert!(delivered_id.inputs.get("shareTargetClaim").is_none());
-    assert_eq!(delivered_id.id, omitted.id);
-
-    let mut ack = base.clone();
-    ack.json["share_target"]["claim"] = serde_json::json!("acknowledged");
-    let ack_id = build(&ack);
-    assert_eq!(ack_id.inputs["shareTargetClaim"], "acknowledged");
-    assert_ne!(ack_id.id, omitted.id);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

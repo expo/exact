@@ -38,7 +38,7 @@ class ExactViewDetachTest {
         companion object {
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun displayFrame(vsync: Long, arrival: Long, fastest: Long, thermal: Int, period: Long) {}
-            @JvmStatic @Implementation fun frame(vsync: Boolean): java.nio.ByteBuffer? = null
+            @JvmStatic @Implementation fun frame(vsync: Boolean): IntArray? = null
             @JvmStatic @Implementation fun requests(): IntArray? = null
             @JvmStatic @Implementation fun timerObservation(a: Boolean, b: Boolean, c: Boolean, d: Boolean) = false
             var due = -1.0
@@ -96,7 +96,7 @@ class ExactViewDetachTest {
     private fun field(name: String) = ExactView::class.java.getDeclaredField(name).apply { isAccessible = true }
     @Suppress("UNCHECKED_CAST")
     private fun <T> ExactView.get(name: String): T = field(name).get(this) as T
-    private fun ExactView.call(name: String, vararg args: Any) = ExactView::class.java.declaredMethods
+    private fun ExactView.call(name: String, vararg args: Any?) = ExactView::class.java.declaredMethods
         .single { it.name == name }.apply { isAccessible = true }.invoke(this, *args)
 
     @Test fun theMainThreadTimerWaitsUntilItsFractionalDeadline() {
@@ -205,7 +205,7 @@ class ExactViewDetachTest {
         val view = view()
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as LooperThread
         try {
             view.owner = owner
             val width = 200f.toBits()
@@ -216,24 +216,24 @@ class ExactViewDetachTest {
             val before = checkNotNull(player.row(5))
             val placed = intArrayOf(17, 21, 0, 10_000f.toBits())
             val stream = intArrayOf(15, 21, 5, width, height, 1, 16) + placed + intArrayOf(18, 5)
-            view.call("applyStream", IntBuffer.wrap(stream))
+            view.call("applyStream", IntBuffer.wrap(stream), null)
             val wait = view.get<Map<Int, Structure.Later>>("laterRows").getValue(21)
             assertSame(before, player.row(21))
 
-            view.call("applyStream", IntBuffer.wrap(placed))
+            view.call("applyStream", IntBuffer.wrap(placed), null)
             assertSame("the retirement waits for the deferred drawing", before, player.row(21))
             view.call("makeOne", wait, true)
             assertEquals(false, view.get<Map<Int, Structure.Later>>("laterRows").containsKey(21))
             assertSame(checkNotNull(view.get<Map<Int, RenderNode>>("rows")[21]), player.row(21))
 
-            view.call("applyStream", IntBuffer.wrap(placed))
+            view.call("applyStream", IntBuffer.wrap(placed), null)
             assertNull("the retired id goes away after the drawing is made", player.row(5))
 
             val neverDrawn = intArrayOf(15, 31, 0, width, height, 1, 16)
             val replacesIt = intArrayOf(15, 32, 31, width, height, 1, 16, 18, 31)
-            view.call("applyStream", IntBuffer.wrap(neverDrawn))
-            view.call("applyStream", IntBuffer.wrap(replacesIt))
-            view.call("applyStream", IntBuffer.allocate(0))
+            view.call("applyStream", IntBuffer.wrap(neverDrawn), null)
+            view.call("applyStream", IntBuffer.wrap(replacesIt), null)
+            view.call("applyStream", IntBuffer.allocate(0), null)
             val pending = view.get<Map<Int, Int?>>("pending")
             assertNull("a row with no drawing supplies no predecessor", pending.getValue(32))
             assertFalse(pending.containsKey(31))
@@ -300,7 +300,7 @@ class ExactViewDetachTest {
             main.width = 100; main.height = 100
             val identity = intArrayOf(1, 1f.toBits(), 0, 0, 1f.toBits(), 0, 0)
             val tint = IntArray(20).also { for (i in 0..3) it[i * 6] = 1f.toBits() }
-            val filter = intArrayOf(53, 26, 10f.toBits(), 0, 80f.toBits(), 80f.toBits(), 1, 1) + tint
+            val filter = intArrayOf(53, 27, 10f.toBits(), 0, 80f.toBits(), 80f.toBits(), 0, 1, 1) + tint
             fun stream(extra: Boolean): IntBuffer {
                 val marker = intArrayOf(2, android.graphics.Color.BLUE, 40f.toBits(), 35f.toBits(), 8f.toBits(), 8f.toBits()) + IntArray(8)
                 val other = if (extra) intArrayOf(17, 91, 0, 0) else intArrayOf()

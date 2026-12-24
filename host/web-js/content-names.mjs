@@ -6,7 +6,6 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import { resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import '../../scripts/installed.mjs';
-import { rolldown } from 'rolldown';
 import { parseSync, Visitor } from 'rolldown/utils';
 
 const insertHash = (name, hash) => {
@@ -186,9 +185,9 @@ const propKey = (prop) => (prop.key?.type === 'Literal' ? String(prop.key.value)
 
 /** Collect `{ 'assets/...': '<hash>' }` for non-HTML `assets/` files referenced by media elements in compiled `app.js`
  * (including mount-template parameters and dynamic `P` bindings), leaving non-media paths untouched. */
-export function collectMediaAssetHashes(planCode, assets) {
+export function collectMediaAssetHashes(planCode, assets, parsed = null) {
   if (!planCode || !planCode.includes('assets/')) return null;
-  const program = parseSync('app.js', planCode).program;
+  const program = parsed ? parsed.program : parseSync('app.js', planCode).program;
   const candidates = new Set(), paramSinks = new Set(), excludedLiterals = new Set();
   const calls = [], allStrings = [];
   let hasDynamicMedia = false;
@@ -366,9 +365,9 @@ export function builtFile(dist, name) {
 
 /** Split the browser's copy of the compiled strings initializer only when the other tables save a request's worth.
  * Read its argument from the program's syntax: a translation can contain any of the program's punctuation. */
-export function splitLanguages(plan, files, out) {
+export function splitLanguages(plan, files, out, parsed = null) {
   if (!plan.includes('strings([[')) return null;
-  const {body} = parseSync('app.js', plan).program;
+  const {body} = (parsed ?? parseSync('app.js', plan)).program;
   const app = body.find(node => node.type === 'ExportDefaultDeclaration').declaration;
   const init = app.body.body.find(node => node.expression?.callee?.name === 'strings')?.expression.arguments[0];
   if (!init || init.elements.length < 2) return null;
@@ -390,12 +389,15 @@ export function splitLanguages(plan, files, out) {
   };
 }
 
-/** The shell and both renderers carry this script among their CSP-hashed head entries. */
-export async function languageHead(gen, names, storage, entry, development) {
+/** The shell and both renderers carry this script among their CSP-hashed head entries. It is bundled from `gen`'s
+ * modules, which a release has gated by then (build.mjs), so a release's head keeps no read of a drive's `locale`
+ * (language-assets.js `hostLanguage`; LLP 1069.007 D2). `build.mjs` stages most of those modules in memory
+ * (`build-cache.mjs` `createVirtualGen`), so it passes that stage's plugin in `plugins` for the bundle to read them. */
+export async function languageHead(gen, names, storage, entry, plugins = []) {
   const input = resolve(gen, 'language-head.js');
-  const browser = development ? '(["", "1"].includes(new URLSearchParams(location.search).get("agent")) ? new URLSearchParams(location.search).get("locale") ?? "en-US" : navigator.language)' : 'navigator.language';
-  writeFileSync(input, `import {languageHead} from './language-assets.js'; languageHead(${JSON.stringify(names)},${JSON.stringify(storage)},${browser},${JSON.stringify('./' + entry)});`);
-  const build = await rolldown({ input, tsconfig: false, treeshake: { moduleSideEffects: false } });
+  writeFileSync(input, `import {languageHead} from './language-assets.js'; languageHead(${JSON.stringify(names)},${JSON.stringify(storage)},${JSON.stringify('./' + entry)});`);
+  const { rolldown } = await import('rolldown');
+  const build = await rolldown({ input, plugins, tsconfig: false, treeshake: { moduleSideEffects: false } });
   try {
     const {output} = await build.generate({format: 'iife', minify: true, codeSplitting: false});
     return `<script>${output[0].code.trim()}</script>\n`;
@@ -448,4 +450,125 @@ export function inlineScript() {
       if (chunk.type === 'chunk' && chunk.isEntry) chunk.code = safeInlineScript(chunk.code, chunk.fileName);
     }
   } };
+}
+
+/** Every chunk reachable from `seeds` through `edges`, in DFS order. */
+export function reachableChunks(seeds, edges) {
+  const seen = new Set(), out = [];
+  for (const queue = [...seeds]; queue.length;) {
+    const name = queue.pop();
+    const next = seen.has(name) ? null : edges(name);
+    if (!next) continue;
+    seen.add(name);
+    out.push(name);
+    queue.push(...next);
+  }
+  return out;
+}
+
+/** Chunks the entry prepares at low priority (LLP 1047.003 D3, amended expo/exact#2314): non-eager chunks reachable
+ * from `entry` through static `imports` and build-owned (`own`) `import()`s. Indexing `facadeModuleId` and `moduleIds`
+ * covers empty facade and merged cyclic chunks; graphs with no authored dynamic import keep all non-eager chunks. */
+export function deferredChunks(entry, chunks, own, moduleInfo) {
+  if (!Object.hasOwn(chunks, entry)) throw new Error(`deferredChunks: missing entry chunk ${entry}`);
+  if (typeof moduleInfo !== 'function') throw new Error('deferredChunks: missing moduleInfo lookup');
+  const eager = new Set(reachableChunks([entry], name => Object.hasOwn(chunks, name) ? chunks[name]?.imports : null));
+  const chunksOf = new Map();
+  for (const [name, { facadeModuleId, moduleIds }] of Object.entries(chunks)) {
+    for (const id of facadeModuleId ? [facadeModuleId, ...(moduleIds ?? [])] : moduleIds ?? []) {
+      const set = chunksOf.get(id);
+      if (set) set.add(name); else chunksOf.set(id, new Set([name]));
+    }
+  }
+  const dynamicTargets = (chunk, owned) => {
+    const dynamic = new Set(chunk.dynamicImports ?? []), out = [];
+    if (dynamic.size) for (const id of chunk.moduleIds ?? []) if (Boolean(own(id)) === owned) {
+      for (const target of moduleInfo(id)?.dynamicallyImportedIds ?? []) {
+        for (const to of chunksOf.get(target) ?? []) if (dynamic.has(to)) out.push(to);
+      }
+    }
+    return out;
+  };
+  const kept = Object.values(chunks).some(chunk => dynamicTargets(chunk, false).length)
+    ? reachableChunks([entry], name => Object.hasOwn(chunks, name) ? [...(chunks[name].imports ?? []), ...dynamicTargets(chunks[name], true)] : null)
+    : Object.keys(chunks);
+  return kept.filter(name => !eager.has(name)).sort();
+}
+
+const PLAN_OWN_FILES = new Set(['main.js', 'app.js', 'app.server.js', 'names.js', 'paint.js']);
+
+/** Split the stable JS runtime into its own content-hashed chunk (LLP 1213 D1) when the plan is large enough to
+ * amortize the chunk boundary, keeping `--inline` single-file and tiny single-chunk apps (e.g. `hello`) unsplit.
+ * Dynamic-import-only modules stay in their own lazy chunks by checking static reachability from `main.js`. */
+export function runtimeManualChunks({ inline, devReload, ts, pageAppTs, planLength, ownGeneratedModule, gen, hasWebmcp = false }) {
+  if (inline) return { codeSplitting: false };
+  const fromData = (id, getModuleInfo, seen = new Set()) => {
+    if (id === pageAppTs) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return (getModuleInfo(id)?.importers ?? []).some(parent => fromData(parent, getModuleInfo, seen));
+  };
+  const splitRuntime = planLength >= 2048;
+  if (!splitRuntime && !hasWebmcp && !(devReload && ts)) return {};
+  const mainId = resolve(gen, 'main.js');
+  let staticSet = null;
+  const eagerFromMain = (getModuleInfo) => {
+    if (staticSet) return staticSet;
+    staticSet = new Set();
+    const queue = [mainId];
+    while (queue.length) {
+      const cur = queue.pop();
+      if (staticSet.has(cur)) continue;
+      staticSet.add(cur);
+      for (const next of getModuleInfo(cur)?.importedIds ?? []) if (!staticSet.has(next)) queue.push(next);
+    }
+    return staticSet;
+  };
+  return {
+    manualChunks(id, { getModuleInfo }) {
+      if (devReload && ts && fromData(id, getModuleInfo)) return 'dev-data';
+      if (hasWebmcp && ownGeneratedModule(id) && id.slice(id.lastIndexOf(sep) + 1) === 'webmcp.js') return 'webmcp';
+      if (!splitRuntime) return undefined;
+      if (ts && fromData(id, getModuleInfo)) return undefined;
+      if (!ownGeneratedModule(id)) return undefined;
+      const base = id.slice(id.lastIndexOf(sep) + 1);
+      if (PLAN_OWN_FILES.has(base)) return undefined;
+      if (!eagerFromMain(getModuleInfo).has(id)) return undefined;
+      return 'runtime';
+    },
+  };
+}
+
+/** Emit compiled reader Markdown for the build (LLP 1213 D2): an `--inline` build embeds `<script type="application/vnd.exact.markdown">`
+ * before the entry; non-inline builds write a content-hashed ES module registered in `contentFiles`, preloaded from `<head>`
+ * via `<link rel="modulepreload">` and named by `<meta name="exact-markdown">`. */
+export function emitBakedMarkdown({ out, app, prepared, bytes, inline, contentFiles, markdownAt }) {
+  if (!prepared.length) return;
+  const json = JSON.stringify(prepared);
+  if (inline) {
+    const tag = `<script type="application/vnd.exact.markdown">${json.replace(/</g, '\\u003c')}</script>`;
+    for (const file of ['index.html', 'shell.html']) {
+      const path = resolve(out, file), html = readFileSync(path, 'utf8'), at = markdownAt(html);
+      if (at >= 0) writeFileSync(path, html.slice(0, at) + tag + html.slice(at));
+    }
+    console.log(`${app}: ${prepared.length} Markdown sources compiled, ${Math.ceil(bytes / 1024)} KB in each page`);
+    return;
+  }
+  const moduleCode = `export default ${json};\n`;
+  const hashed = contentFiles['markdown-data.js'] = contentName('markdown-data.js', moduleCode);
+  writeFileSync(resolve(out, hashed), moduleCode);
+  const meta = `<meta name="exact-markdown" content="./${hashed}">\n`;
+  const preload = `<link rel="modulepreload" href="./${hashed}">\n`;
+  for (const file of ['index.html', 'shell.html']) {
+    const path = resolve(out, file), html = readFileSync(path, 'utf8'), vp = html.indexOf('<meta name="viewport"');
+    const at = vp >= 0 ? html.indexOf('>\n', vp) + 2 : -1;
+    if (at >= 2) writeFileSync(path, html.slice(0, at) + meta + preload + html.slice(at));
+  }
+  const routesPath = resolve(out, 'routes.json');
+  if (existsSync(routesPath)) {
+    const routesDoc = JSON.parse(readFileSync(routesPath, 'utf8'));
+    routesDoc.files = contentFiles;
+    writeFileSync(routesPath, JSON.stringify(routesDoc, null, 2) + '\n');
+  }
+  console.log(`${app}: ${prepared.length} Markdown sources compiled, ${Math.ceil(bytes / 1024)} KB in ${hashed}`);
 }

@@ -48,6 +48,11 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
                 "medium" => Style::Medium,
                 "month-year" => Style::MonthYear,
                 "month-day" => Style::MonthDay,
+                "weekday" => Style::Weekday,
+                "weekday-short" => Style::WeekdayShort,
+                "weekday-narrow" => Style::WeekdayNarrow,
+                "month" => Style::Month,
+                "month-short" => Style::MonthShort,
                 "iso" => Style::Iso,
                 _ => return None,
             };
@@ -66,12 +71,29 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
             };
             day_label(num(0)?, num(1)?, num(2)?, mode)
         }
-        Stdlib::FormatNumber => match (style(1)?, num(2)) {
-            ("compact", _) => compact(num(0)?),
-            ("decimal", Some(d)) => decimal_digits(num(0)?, digits(d, 100)? as usize),
-            (other, _) => styled(num(0)?, other, style(2).unwrap_or(""))?,
-        },
-        Stdlib::ToFixed => to_fixed(num(0)?, digits(num(1)?, 100)?),
+        Stdlib::FormatNumber => {
+            let n = num(0)?;
+            match style(1)? {
+                "compact" => compact(n),
+                "decimal" => match num(2) {
+                    Some(d) => match digits(d, 100) {
+                        Some(d) => decimal_digits(n, d as usize),
+                        None => Value::str(""),
+                    },
+                    None => styled(n, "decimal", "")?,
+                },
+                "percent" => styled(n, "percent", "")?,
+                "currency" => styled(n, "currency", style(2)?)?,
+                _ => return None,
+            }
+        }
+        Stdlib::ToFixed => {
+            let n = num(0)?;
+            match digits(num(1)?, 100) {
+                Some(d) => to_fixed(n, d),
+                None => Value::str(""),
+            }
+        }
         Stdlib::FormatDecimal => format_decimal(num(0)?, digits(num(1)?, 20)?),
         _ => return None,
     })
@@ -104,16 +126,34 @@ enum Style {
     Medium,
     MonthYear,
     MonthDay,
+    Weekday,
+    WeekdayShort,
+    WeekdayNarrow,
+    Month,
+    MonthShort,
     Iso,
 }
 
 /// `Sep 26, 2026` (`{ dateStyle: "medium" }`), `September 2026`
 /// (`{ month: "long", year: "numeric" }`), `Sep 26` (`{ month: "short", day:
-/// "numeric" }`) or `2026-09-26` (LLP 1102 §3.4: the
-/// date part of `toISOString`) of a wall time in range. `en-US`'s short months are the first three letters of
-/// the long ones.
+/// "numeric" }`), standalone weekday (`Friday`, `Fri`, `F`) and month
+/// (`October`, `Oct`) fields (LLP 1054.000.003 D2), or `2026-09-26` (LLP 1102
+/// §3.4: the date part of `toISOString`) of a wall time in range. `en-US`'s
+/// short names are the first three letters of the long ones, and narrow
+/// weekdays the first letter.
 fn date(wall: f64, style: Style) -> String {
-    let (year, month, day) = civil((wall / 86_400_000.0).floor() as i64);
+    let days = (wall / 86_400_000.0).floor() as i64;
+    match style {
+        Style::Weekday => return WEEKDAYS[(days + 4).rem_euclid(7) as usize].to_owned(),
+        Style::WeekdayShort => {
+            return WEEKDAYS[(days + 4).rem_euclid(7) as usize][..3].to_owned();
+        }
+        Style::WeekdayNarrow => {
+            return WEEKDAYS[(days + 4).rem_euclid(7) as usize][..1].to_owned();
+        }
+        _ => {}
+    }
+    let (year, month, day) = civil(days);
     let mut out = String::with_capacity(16);
     if style == Style::Iso {
         // `wall_ms` admits years 1–9999 only (D7), so four digits always.
@@ -131,11 +171,16 @@ fn date(wall: f64, style: Style) -> String {
         return out;
     }
     let name = MONTHS[month as usize - 1];
-    if style == Style::MonthDay {
-        out.push_str(&name[..3]);
-        out.push(' ');
-        push_number(f64::from(day), &mut out);
-        return out;
+    match style {
+        Style::Month => return name.to_owned(),
+        Style::MonthShort => return name[..3].to_owned(),
+        Style::MonthDay => {
+            out.push_str(&name[..3]);
+            out.push(' ');
+            push_number(f64::from(day), &mut out);
+            return out;
+        }
+        _ => {}
     }
     if style == Style::MonthYear {
         out.push_str(name);
@@ -367,7 +412,8 @@ const CURRENCIES: [(&str, &str, u32); 24] = [
 ///   before the symbol: `-0`, `-$5.00`, `-0%`;
 /// - a non-finite value is `""`, as every format's is (D7).
 ///
-/// `None` for a style or code the compiler would have refused.
+/// `None` for a style the compiler would have refused. An unlisted currency
+/// code prints `""` (LLP 1054.000.003 D7/D9).
 fn styled(n: f64, style: &str, code: &str) -> Option<Value> {
     styled_in(n, style, code, None)
 }
@@ -387,7 +433,9 @@ fn styled_in(n: f64, style: &str, code: &str, digits: Option<usize>) -> Option<V
         },
         "percent" => ("", 0, 0, 2),
         "currency" => {
-            let &(_, symbol, digits) = CURRENCIES.iter().find(|c| c.0 == code)?;
+            let Some(&(_, symbol, digits)) = CURRENCIES.iter().find(|c| c.0 == code) else {
+                return Some(Value::str(""));
+            };
             (symbol, digits as usize, digits as usize, 0)
         }
         _ => return None,
@@ -475,8 +523,7 @@ fn js_digits(x: f64) -> (Vec<u8>, Vec<u8>) {
     (digits, frac)
 }
 
-/// A digits argument the compiler admitted (a whole-number literal up to
-/// `max`); `None` for any other, as for a style it would have refused.
+/// A whole-number digit count in `0..=max` (`-0` is 0), or `None` outside it.
 fn digits(d: f64, max: u32) -> Option<u32> {
     (d.fract() == 0.0 && (0.0..=f64::from(max)).contains(&d)).then_some(d as u32)
 }

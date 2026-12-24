@@ -122,13 +122,13 @@ impl<D: DataSource> Runner<D> {
                 p.dispatched = true;
                 self.watched(body, ticket, self.ticket_cause(ticket))
             }
-            None => self.to_implementation(body),
+            None => self.send_to_implementation(body),
         }
     }
 
     /// `body`, a call under `cause`, for the implementation, its reply's
     /// handles noted as it leaves, and the host woken to look at them.
-    pub(super) fn watched(&self, body: Vec<u8>, ticket: u64, cause: Cause) -> Dispatch {
+    pub(super) fn watched(&mut self, body: Vec<u8>, ticket: u64, cause: Cause) -> Dispatch {
         let source = &self.extensions.provisional[&ticket].source;
         let row = self.module_row(source);
         let sent: Json = serde_json::from_slice(&body).unwrap_or_default();
@@ -137,6 +137,7 @@ impl<D: DataSource> Runner<D> {
             .map(|(_, member)| member)
             .unwrap_or_else(|| row.clone());
         let extension = self.plan.str(implementation.extension).to_owned();
+        self.ensure_boot_preferred(&extension);
         let paths: Vec<String> = (self.substitute(&implementation)["handles"].as_object())
             .map(|h| h.keys().cloned().collect())
             .unwrap_or_default();
@@ -180,12 +181,13 @@ impl<D: DataSource> Runner<D> {
     /// their handles disposed of. Requests let go before they were sent are
     /// forgotten.
     pub(super) fn dispose_dropped_linked(&mut self) {
-        let pending: Vec<u64> = self.pending.iter().map(|p| p.ticket).collect();
+        let pending = &self.pending;
+        let announced = &self.announced;
         let dropped: Vec<(u64, String, Vec<String>)> = {
             let mut arrived = (self.extensions.arrived.lock()).unwrap_or_else(|e| e.into_inner());
             let (gone, kept) = std::mem::take(&mut *arrived)
                 .into_iter()
-                .partition(|(t, _, _)| !pending.contains(t));
+                .partition(|(t, _, _)| announced.is_superseded(*t) || !pending.contains_ticket(*t));
             *arrived = kept;
             gone
         };
@@ -196,7 +198,7 @@ impl<D: DataSource> Runner<D> {
         // A request let go that a host never runs leaves its entry: the
         // oldest such go past a bound.
         let unrun: Vec<u64> = (self.extensions.provisional.iter())
-            .filter(|(t, p)| !p.dispatched && !pending.contains(t))
+            .filter(|(t, p)| !p.dispatched && !self.pending.contains_ticket(**t))
             .map(|(t, _)| *t)
             .collect();
         for ticket in unrun.iter().rev().skip(UNRUN).copied().collect::<Vec<_>>() {

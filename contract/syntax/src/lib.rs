@@ -50,20 +50,25 @@ mod walk;
 pub const MODULE_PLATFORMS: [&str; 7] =
     ["ios", "tvos", "macos", "web", "linux", "windows", "android"];
 
+/// Maximum nesting depth of view sites (elements and region constructs).
+/// Matches `exact_plan::MAX_SITE_DEPTH`, keeping compilation on a 2 MiB thread
+/// and runtime boot within the 8 MiB owner stack (`OWNER_STACK_BYTES`).
+pub const MAX_SITE_DEPTH: usize = 256;
+
 pub use ast::*;
 pub use clock::{resolve_clock_timelines, resolve_clock_timelines_in};
 pub use inline::{
     expand, expand_all, expand_checked, expand_mapped, expand_typed, hygiene, inline, Expanded,
-    Instance, OwnedUse, Owner, Repeat,
+    Instance, OwnedUse, Owner, PrunedCaptures, Repeat,
 };
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
 pub use notfound::{implicit_notfound, implicit_notfound_view};
 pub use parser::{
-    is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
-    parse_source_with_view_ranges, same_launch, value_match_cases, value_match_site, Partial,
-    SyntaxError,
+    inherited_launch, is_launch, is_reserved, parse, parse_source, parse_source_all,
+    parse_source_partial, parse_source_with_view_ranges, same_launch, value_match_cases,
+    value_match_site, Partial, Related, SyntaxError,
 };
 pub use sequence::Sequence;
 pub use share::share_calls;
@@ -124,13 +129,11 @@ pub const HOST_COMMANDS: &[&str] = &[
     "haptic",
     "openURL",
     "load",
-    // `requestFullscreen("id")`: the `video` with that HTML id takes the
-    // screen, as HTML's Element.requestFullscreen(); `fullscreenchange` says
-    // when it did and when it left.
+    // @ref LLP 1069.010, LLP 1042 §3 — `requestFullscreen()` takes the window
+    // full screen. With a video id it asks the element to take the screen.
     "requestFullscreen",
-    // @ref LLP 1069.010 — `exitFullscreen()`: the document leaves full
-    // screen, as the web's `document.exitFullscreen()`; on the Mac the
-    // session's window leaves its full-screen space.
+    // @ref LLP 1069.010 — `exitFullscreen()` leaves the window's full screen
+    // on macOS and Windows, or the document's full screen on the web.
     "exitFullscreen",
     // `requestPictureInPicture("id")`: the `image` with that HTML id floats
     // in the platform's picture-in-picture window, which shows each picture
@@ -214,8 +217,7 @@ pub const HOST_COMMANDS: &[&str] = &[
     // @ref LLP 1070.000 — a virtualized list's row brought into view, by key.
     "scrollIntoView",
     "cancelReorder",
-    // @ref LLP 1101.004 R3 — `Element.scrollBy(x, y)` by the scroller's
-    // `id`, in pixels: a reader's `j` and `k`.
+    // @ref LLP 1010 §6.5 (document), LLP 1101.004 R3 (element).
     "scrollBy",
     // The inverse of a canvas's `message=`: `postMessage(text, "world")` queues
     // text into the surface of that name, delivered in order, never coalesced.
@@ -294,13 +296,15 @@ impl std::fmt::Display for TypeExpr {
 
 /// The event a handler's payload and record are typed by, on a node whose
 /// [`ast::payload_control`] is `control`: a text field's `selectionchange` is
-/// its `beforeinput`'s (an `InputEvent`), and an iframe's `navigate` is
-/// `framenavigate`, a `FrameNavigation` with no location (LLP 1020.002 D2).
-/// Every other event is itself.
+/// its `beforeinput`'s (an `InputEvent`), an iframe's `navigate` is
+/// `framenavigate`, a `FrameNavigation` with no location (LLP 1020.002 D2),
+/// and an image's `load` is `imageload`, with its `ImageLoadEvent` (LLP 1011
+/// §2). Every other event is itself.
 pub fn typed_event<'a>(event: &'a str, control: Option<&str>) -> &'a str {
     match event {
         "selectionchange" if ast::edits_text(control) => "beforeinput",
         "navigate" if control == Some("iframe") => "framenavigate",
+        "load" if control == Some("image") => "imageload",
         _ => event,
     }
 }

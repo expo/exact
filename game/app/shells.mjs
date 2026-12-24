@@ -166,13 +166,13 @@ export function renderGraph(metadata, game) {
 }
 
 /** Whether a game without a data crate bakes, for Apple, the entry `exact-game-apple` holds (`SHARED_ENTRY`,
- * game/app/src/lib.rs), given the build's environment. The shared entry registers SQLite and names no preloads, native
- * source or Rust bundle. An archive linked by plan (production, or `EXACT_APPLE_LINK=plan`: bake/src/link.rs) registers
- * SQLite only if the plan uses it, which is unknown before the bake; `link` naming it settles it. */
+ * game/app/src/lib.rs), given the build's environment. The shared entry links every capability and names no preloads,
+ * native source or Rust bundle, so a game that turns frame health off compiles its own. An archive linked by plan (production, or `EXACT_APPLE_LINK=plan`: bake/src/link.rs)
+ * links only its baked capability set, so it compiles its own entry. */
 export function sharesAppleEntry(app, env = process.env) {
-  if (Object.keys(app.preload ?? {}).length || env.EXACT_NATIVE_SOURCE || env.EXACT_RUST_BUNDLE) return false;
+  if (Object.keys(app.preload ?? {}).length || app.frame_health?.mode === 'off' || env.EXACT_NATIVE_SOURCE || env.EXACT_RUST_BUNDLE) return false;
   const byPlan = env.EXACT_APPLE_LINK !== undefined ? env.EXACT_APPLE_LINK === 'plan' : env.EXACT_UPDATE_TRUST === 'production';
-  return !byPlan || (app.link ?? []).includes('sqlite');
+  return !byPlan;
 }
 
 function sdkCargo(source) {
@@ -303,10 +303,16 @@ bench = false
 [dependencies]
 exact-game.workspace = true
 game-logic = { package = "${crate}", path = ${JSON.stringify(relative(carrier, logicDir))} }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 `, false);
   writeChanged(resolve(carrier, 'main.rs'), `#[path = ${JSON.stringify(resolve(source, 'bake/src/files.rs'))}]
 mod bake_files;
+#[path = ${JSON.stringify(resolve(source, '../contract/cli/src/output.rs'))}]
+mod output;
 fn main() {
+    output::blocking_output();
     type Logic = game_logic::${type};
     let app = std::env::args_os().nth(1).expect("game directory");
     bake_files::bake_game_level::<Logic>(&app).expect("bake level");
@@ -423,7 +429,7 @@ ${bakeArt ? `    exact_game_bake::bake_art(${JSON.stringify(relative(shell, appD
 }
 `
         : data
-          ? `fn main() {\n    exact_game_app::bake_data_declaration::<app_data::${data.type}>("${kind}", ${JSON.stringify(relative(shell, appDir))}, "app_data::${data.type}");\n}\n`
+          ? `fn main() {\n    let source: app_data::${data.type} = Default::default();\n    let host_work = exact_game_app::hands_out_work!(source);\n    exact_game_app::bake_data_declaration("${kind}", ${JSON.stringify(relative(shell, appDir))}, source, host_work, "app_data::${data.type}");\n}\n`
           : shared ? `fn main() {\n    exact_game_app::bake_shared_declaration(${JSON.stringify(relative(shell, appDir))});\n}\n`
           : `fn main() {\n    exact_game_app::bake_declaration("${kind}", ${JSON.stringify(relative(shell, appDir))});\n}\n`,
     };
@@ -503,13 +509,21 @@ export function lockDrift(captured, sdk) {
     added.add(name);
     for (const version of want.get(name)) queue.push(...(edges.get(`${name} ${version}`) ?? []));
   }
-  // What exact2's crates reach in the captured graph, package by package. A
-  // lock's dependency is "name", or "name version" when the name is ambiguous,
-  // or "name version (source)" when even that is (a git fork beside a crate).
+  // What exact2's crates reach in the captured graph, package by package, resolved as
+  // Cargo's `lookup_id` (`encode.rs`) does: prefer a path package on an unqualified
+  // name/version collision, and match git sources with or without a `#commit` fragment.
   const id = pkg => `${pkg.name} ${pkg.version} ${pkg.source ?? ''}`, byId = new Map(mine.map(pkg => [id(pkg), pkg]));
+  const byName = Map.groupBy(mine, pkg => pkg.name), lockSource = pkg => (pkg.source ?? '').split('#', 1)[0];
   const targets = dep => {
-    const [, name, version, from] = /^(\S+)(?: (\S+))?(?: \((.*)\))?$/.exec(dep) ?? [];
-    return mine.filter(pkg => pkg.name === name && (!version || pkg.version === version) && (!from || pkg.source === from)).map(id);
+    const [, name, version, source] = /^(\S+)(?: ([^\s(]+))?(?: \((.*)\))?$/.exec(dep) ?? [];
+    const packages = byName.get(name);
+    if (!packages) return [];
+    let matches = packages.filter(pkg => pkg.version === (version ?? packages[0].version));
+    if (!version && matches.length !== packages.length) return [];
+    if (source) matches = matches.filter(pkg => lockSource(pkg) === source.split('#', 1)[0]);
+    if (matches.length === 1) return [id(matches[0])];
+    const paths = source ? [] : matches.filter(pkg => !pkg.source);
+    return paths.length === 1 ? [id(paths[0])] : [];
   };
   const reached = new Set(), stack = mine.filter(pkg => !pkg.source && exact2.has(pkg.name)).map(id);
   while (stack.length) {
@@ -726,13 +740,13 @@ export function gameCargoEnv(env = process.env) {
 
 /** The determinism lints (app/determinism/clippy.toml) on the game's logic
  * library; tests may time themselves. @ref llp/1046.003-game-engine-as-built.explainer.md#determinism-lints-2026-09-23 */
-export function lintGame(dir, game, {env = process.env, render = true} = {}) {
+export function lintGame(dir, game, {env = process.env, render = true, renderTests = false} = {}) {
   env = gameCargoEnv(env);
   const result = spawnSync('cargo', ['clippy', '-p', game.crate, '--lib', '--locked', '--offline', '--quiet', '--',
     '-A', 'clippy::all', '-D', 'clippy::disallowed_methods', '-D', 'clippy::disallowed_types'], {cwd:resolve(dir, '.shells'), env, encoding:'utf8', maxBuffer:64 * 1024 * 1024});
   if (result.error || result.status !== 0) throw new Error(`determinism lints refused ${game.crate} (game/README.md, "Determinism — the contract"):\n${result.stderr || result.error?.message}`);
   if (render && game.render) {
-    const result = spawnSync('cargo', ['clippy', '-p', game.render.crate, '--all-targets', '--locked', '--offline', '--quiet', '--',
+    const result = spawnSync('cargo', ['clippy', '-p', game.render.crate, renderTests ? '--all-targets' : '--lib', '--locked', '--offline', '--quiet', '--',
       '-D', 'warnings', '-A', 'clippy::disallowed_methods', '-A', 'clippy::disallowed_types'], {cwd:resolve(dir, '.shells'), env, encoding:'utf8', maxBuffer:64 * 1024 * 1024});
     if (result.error || result.status !== 0) throw new Error(`render lints refused ${game.render.crate}:\n${result.stderr || result.error?.message}`);
   }
@@ -786,8 +800,8 @@ function sdkStage(source, lock, use) {
  * dependencies, or (`update`) rewrite it from that union. */
 export function sdkLock(source = gameRoot, {update = false, env = process.env} = {}) {
   const path = resolve(source, 'app/shells.lock');
-  const sdk = existsSync(path) ? readFileSync(path, 'utf8') : null;
-  const root = update ? rootLock(source) : '';
+  const sdk = existsSync(path) ? readFileSync(path, 'utf8').replaceAll('\r\n', '\n') : null;
+  const root = update ? rootLock(source).replaceAll('\r\n', '\n') : '';
   const lock = update && sdk ? withRootPins(sdk, root) : sdk;
   sdkStage(source, lock, stage => {
     let result = cargoMetadata(stage, update ? [] : ['--locked', '--offline'], env);
@@ -865,7 +879,7 @@ async function main() {
         // is shared with the SDK's builds and every other game's.
         const env = gameCargoEnv({...process.env, CARGO_TARGET_DIR:process.env.CARGO_TARGET_DIR ?? resolve(dir,'target')});
         bakeGameArt(dir, env);
-        try { lintGame(dir, game, {env}); } catch (error) { console.error(error.message); failed = true; }
+        try { lintGame(dir, game, {env, renderTests: true}); } catch (error) { console.error(error.message); failed = true; }
         const name = game.crate.slice(0, -'-logic'.length);
         const linuxTests = existsSync(resolve(dir, '.shells/linux/tests'));
         if (linuxTests) {

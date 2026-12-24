@@ -102,20 +102,38 @@ pub(crate) fn check(
     state: Option<&str>,
     all: &[String],
 ) -> Result<(), String> {
+    if let Some((query, prop)) = contract_syntax::media::media_of(&a.name) {
+        return Err(format!(
+            "`{prop}` is inside `@media {query}`: set-row edits a base or `:state` row; edit `@media` rows in the source"
+        ));
+    }
     let (said, property) = match contract_syntax::state::state_of(&a.name) {
         Some((s, p)) => (Some(s), p),
         None => (None, a.name.as_str()),
     };
-    let bare = |name: &str| Attr {
-        name: name.to_string(),
-        ..a.clone()
-    };
-    let rows = contract_lower::tags::rows(&bare(property));
+    let rows = contract_lower::tags::rows(a);
     if property != row || said != state {
         // A longhand of the shorthand written there (LLP 1122 D6): the
         // shorthand is edited whole, unless it is a layout row; its
         // current text lets the tool compose the new one.
-        let longhand = contract_lower::tags::rows(&bare(row));
+        let longhand = if contract_syntax::media::base_attr(row) == row {
+            let name = match state {
+                Some(s) => format!(":{s} {row}"),
+                None => row.to_string(),
+            };
+            let ids = contract_lower::tags::rows(&Attr { name, ..a.clone() });
+            if ids.is_empty() {
+                // Shorthand-only longhands (e.g. `outline-width`, `outline-color`) are not
+                // standalone Contract attributes, so resolve their `StyleId` by schema name.
+                StyleId::from_name(&row.replace('-', "_"))
+                    .into_iter()
+                    .collect()
+            } else {
+                ids
+            }
+        } else {
+            Vec::new()
+        };
         if said == state && !longhand.is_empty() && longhand.iter().all(|r| rows.contains(r)) {
             if rows.iter().any(|r: &StyleId| r.affects_layout()) {
                 return Err(layout(property));
@@ -266,6 +284,9 @@ pub(crate) fn style_row(
         .ok_or_else(|| format!("no `style {style}` in this file"))?;
     // The row, or the shorthand it is written in (refused below, named).
     let longhand = |a: &Attr| {
+        if contract_syntax::media::base_attr(row) != row {
+            return false;
+        }
         let wanted = contract_lower::tags::rows(&Attr {
             name: row.to_string(),
             ..a.clone()
@@ -273,7 +294,7 @@ pub(crate) fn style_row(
         let have = contract_lower::tags::rows(a);
         !wanted.is_empty() && wanted.iter().all(|r| have.contains(r))
     };
-    let own = |a: &&Attr| a.written && contract_syntax::state::state_of(&a.name).is_none();
+    let own = |a: &&Attr| a.written && contract_syntax::media::base_attr(&a.name) == a.name;
     // The row as written (the last of that name: a revert names it), else
     // the last shorthand that writes it, as lowering keeps the last binding.
     let a = decl
@@ -301,4 +322,60 @@ pub(crate) fn style_row(
         out.push('\n');
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_row_edits_focus_visible_outline_offset_and_reports_outline_shorthand() {
+        let src = "component App\n  view\n    view tabindex=0\n      :focus-visible\n        outline = \"2px solid #0066cc\"\n        outline-offset = \"2px\"\n      text \"Go\"\n";
+        let sha = contract::plan_digest(src.as_bytes());
+        let edit = AtRow {
+            line: 6,
+            col: 9,
+            sha256: sha.clone(),
+            row: "outline-offset".into(),
+            state: Some("focus-visible".into()),
+            value: "\"4px\"".into(),
+        };
+        let spliced =
+            splice(src, &[&edit]).expect("set-row must allow :focus-visible outline-offset");
+        assert!(spliced.contains("outline-offset = \"4px\""), "{spliced}");
+
+        // Asking for any longhand of `:focus-visible outline` names the shorthand cleanly.
+        for row in ["outline-style", "outline-width", "outline-color"] {
+            let longhand = AtRow {
+                line: 5,
+                col: 9,
+                sha256: sha.clone(),
+                row: row.into(),
+                state: Some("focus-visible".into()),
+                value: "\"solid\"".into(),
+            };
+            let err =
+                splice(src, &[&longhand]).expect_err("longhand inside shorthand must be refused");
+            assert!(
+                err.message.contains("shorthand `outline="),
+                "{row}: expected shorthand hint, got: {}",
+                err.message
+            );
+        }
+        // An unrelated row at the same span still reports a file-moved mismatch.
+        let unrelated = AtRow {
+            line: 5,
+            col: 9,
+            sha256: sha,
+            row: "color".into(),
+            state: Some("focus-visible".into()),
+            value: "\"#000000\"".into(),
+        };
+        let err = splice(src, &[&unrelated]).expect_err("unrelated row must fail");
+        assert!(
+            err.message.contains("file moved"),
+            "expected file-moved mismatch, got: {}",
+            err.message
+        );
+    }
 }

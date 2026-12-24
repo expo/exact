@@ -71,7 +71,7 @@ fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
             let generated = crate::emit::emit(&plan, false, false).unwrap();
             let prepared = serde_json::to_string(&(
                 "**body**",
-                exact_web_capabilities::markdown::pieces("**body**", "", ""),
+                exact_web_capabilities::markdown::pieces("**body**", "", "", false),
             ))
             .unwrap();
             let prepared = generated.js.contains(&prepared);
@@ -99,7 +99,7 @@ fn child_aliases_keep_static_values_tags_styles_and_image_priority() {
                 "/",
             )
             .unwrap();
-            let doc = exact_web::document::project_for_js(&runner).unwrap();
+            let doc = exact_web::document::project_for_js(&runner, "/").unwrap();
             if value == "[1]" || value == "stack(nav)" {
                 assert!(doc.hero_image.is_some(), "{source}: {}", doc.root);
                 assert!(!doc.root.contains("loading=\"lazy\""), "{}", doc.root);

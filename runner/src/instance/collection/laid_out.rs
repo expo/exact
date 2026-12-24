@@ -7,33 +7,49 @@ use exact_kernel::{Frame, Kernel};
 
 impl Tree {
     /// Each mounted list's rows that the last layout settled, measured
-    /// ([`Collection::measure_laid_out`]); whether any snapshot changed.
-    pub(crate) fn measure_laid_out(&mut self, kernel: &Kernel) -> Result<bool, InstanceError> {
+    /// ([`Collection::measure_laid_out`]); whether any snapshot or slack spacer changed.
+    pub(crate) fn measure_laid_out(
+        &mut self,
+        u: &mut Update<'_>,
+        kernel: &Kernel,
+    ) -> Result<bool, InstanceError> {
         if !self.has_collections {
             return Ok(false);
         }
-        let mut changed = false;
-        let mut stack: Vec<_> = self.children.iter_mut().collect();
-        while let Some(child) = stack.pop() {
-            match child {
-                Child::Node(node) => {
-                    if let Some(collection) = super::state::list_mut(&mut node.rare) {
-                        changed |= collection.measure_laid_out(kernel)?;
-                        collection.add_children_mut(&mut stack);
-                    }
-                    if node.contains_collections {
-                        stack.extend(node.children.iter_mut());
-                    }
-                }
-                Child::Region(region) if region.contains_collections => match &mut region.active {
-                    Active::Arm { roots, .. } => stack.extend(roots.iter_mut()),
-                    Active::Rows { rows } => {
-                        for row in rows {
-                            stack.extend(row.roots.iter_mut());
+        // Lists nest one level deep. A list whose rows hold lists goes last, and only when theirs moved no slack
+        // spacer: a moved spacer moves the row that holds it, which is measured once laid out again
+        let (mut changed, mut holds_lists) = (false, false);
+        for holding in [false, true] {
+            if holding && (!holds_lists || !u.ops.is_empty()) {
+                break;
+            }
+            let mut stack: Vec<_> = self.children.iter_mut().collect();
+            while let Some(child) = stack.pop() {
+                match child {
+                    Child::Node(node) => {
+                        if let Some(collection) = super::state::list_mut(&mut node.rare) {
+                            holds_lists |= collection.inner.is_some();
+                            if collection.inner.is_some() == holding {
+                                changed |= collection.operate(|c| c.measure_laid_out(u, kernel))?;
+                            }
+                            collection.add_children_mut(&mut stack);
+                        }
+                        if node.contains_collections {
+                            stack.extend(node.children.iter_mut());
                         }
                     }
-                },
-                Child::Region(_) => {}
+                    Child::Region(region) if region.contains_collections => {
+                        match &mut region.active {
+                            Active::Arm { roots, .. } => stack.extend(roots.iter_mut()),
+                            Active::Rows { rows } => {
+                                for row in rows {
+                                    stack.extend(row.roots.iter_mut());
+                                }
+                            }
+                        }
+                    }
+                    Child::Region(_) => {}
+                }
             }
         }
         Ok(changed)
@@ -48,11 +64,18 @@ impl Collection {
     /// extent. A row counts only where layout settled it (no estimated text,
     /// no size a host has yet to report) at the cross size the host last
     /// reported, or at any before a first report. It builds and retires no
-    /// row and fires no edge: the rows' sizes move no spacer, which counts
-    /// only rows not mounted, so the layout already shows what it measures.
+    /// row, fires no edge and moves no unmounted-row spacer. The leading
+    /// underflow slack spacer of an `align-content: end` list
+    /// (`exact-list-slack`) counts mounted rows, so it is synced here, to the
+    /// smaller of the last report's port and the port the list now has; the
+    /// caller lays out again when it moved.
     /// A lead or trail item is still measured by reports. Whether the
-    /// snapshot changed (`live` is the snapshot's too).
-    pub(super) fn measure_laid_out(&mut self, kernel: &Kernel) -> Result<bool, InstanceError> {
+    /// snapshot or slack spacer changed (`live` is the snapshot's too).
+    pub(super) fn measure_laid_out(
+        &mut self,
+        u: &mut Update<'_>,
+        kernel: &Kernel,
+    ) -> Result<bool, InstanceError> {
         // Skip a reorder's preview, a group's incoming gap and a drag's hidden row: they move rows reports measure
         if self.preview.is_some() || self.incoming.is_some() || self.hidden.is_some() {
             return Ok(false);
@@ -151,10 +174,187 @@ impl Collection {
         // no other. Owing a correction, neither: the host's report after it lands does both
         self.settle_start();
         self.note_settled();
-        if self.snapshot() == previous {
+        self.sync_visible_range_pending();
+        // The slack fills the last report's port, or the smaller one the list's box has shrunk to since. A box that
+        // grew may stand only by its slack's excess, which filling it would keep; a host reports a port it grew to
+        let laid = kernel
+            .node(self.view)
+            .and_then(|n| kernel.laid_out_node(n.key));
+        let grown = (self.port_box.zip(laid)).map_or(0.0, |(at, n)| f64::from(n.frame.height - at));
+        let slack_moved = self.sync_slack_spacer(u, grown.min(0.0), true)?;
+        if !slack_moved && self.snapshot() == previous {
             return Ok(false);
         }
         self.bump_revision()?;
         Ok(true)
     }
+
+    /// Continue realizing newly visible rows after `measure_laid_out` updated
+    /// mounted row sizes in the same commit: when unmeasured rows lay out
+    /// shorter than their estimate, `window.visible` expands into unmounted
+    /// rows before the host ever sees the batch. Realizes only those newly
+    /// visible rows (bounded by `fill.limit` when `fill.glimpse` is set, with
+    /// no optional lead rows otherwise), preserving any anchor correction
+    /// already planned for the current scroll sequence.
+    pub(super) fn continue_visible(
+        &mut self,
+        u: &mut Update<'_>,
+        frames: &[crate::vm::Frame],
+        fill: CollectionFill,
+    ) -> Result<bool, InstanceError> {
+        if self.fixed.is_some()
+            || self.at_end
+            || self.port_unknown
+            || self.animating
+            || self.target.is_some()
+            || self.preview.is_some()
+            || self.incoming.is_some()
+            || self.hidden.is_some()
+            || self.correction.is_some_and(|c| c.from.is_none())
+            || fill.create_only
+            || fill.no_build
+        {
+            return Ok(false);
+        }
+        if fill.glimpse && fill.limit.is_none_or(|limit| limit == 0) {
+            return Ok(false);
+        }
+        // An unlimited report builds overscan too; do not expand overscan on
+        // unmeasured host-size fallbacks (e.g. native switches before
+        // `set_intrinsics`), which would mount extra rows before real sizes land.
+        if fill.limit.is_none()
+            && self
+                .mounted
+                .iter()
+                .any(|m| !m.undisplayed && !self.index.is_measured_at(m.position))
+        {
+            return Ok(false);
+        }
+        let Some(g) = self.geometry.as_ref() else {
+            return Ok(false);
+        };
+        let pins = self.pins();
+        let focus = self.pin(pins[0]);
+        let interaction = self.pin(pins[1]);
+        let window = self
+            .index
+            .window_led(
+                g.offset,
+                g.port_main,
+                lead(g.port_main, fill),
+                [focus.as_deref(), interaction.as_deref()],
+            )
+            .map_err(index_error)?;
+        let has_unmounted = window.visible.clone().any(|p| {
+            self.index
+                .key(p)
+                .is_some_and(|key| !self.mounted.iter().any(|m| &*m.ident == key))
+        });
+        if !has_unmounted {
+            return Ok(false);
+        }
+        let previous = self.snapshot();
+        let prev_slack = self.slack_spacer.map_or(0.0, |(_, h)| h);
+        let leaving = if fill.glimpse {
+            Leaving::Keep
+        } else {
+            Leaving::Report
+        };
+        self.realize_window_with_row(u, frames, false, fill, None, leaving)?;
+        self.reveal_shown(u);
+        self.settle_start();
+        self.note_settled();
+        self.sync_visible_range_pending();
+        let mut now = self.snapshot();
+        now.scroll_sequence = previous.scroll_sequence;
+        let slack_changed = (self.slack_spacer.map_or(0.0, |(_, h)| h) - prev_slack).abs() > 0.01;
+        if slack_changed || previous != now {
+            advance(&mut self.revision)?;
+            self.offset_revision = self.revision;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+}
+
+impl Tree {
+    /// Continue realizing newly visible rows for list `view` after layout
+    /// updated mounted row heights (`Collection::continue_visible`).
+    pub(crate) fn continue_collection_visible(
+        &mut self,
+        u: &mut Update<'_>,
+        view: ViewId,
+        fill: CollectionFill,
+    ) -> Result<bool, InstanceError> {
+        if !self.has_collections {
+            return Ok(false);
+        }
+        let changed = continue_walk(&mut self.children, u, &[], view, fill)?.unwrap_or(false);
+        Ok(changed)
+    }
+}
+
+fn continue_walk(
+    children: &mut [Child],
+    u: &mut Update<'_>,
+    frames: &[crate::vm::Frame],
+    view: ViewId,
+    fill: CollectionFill,
+) -> Result<Option<bool>, InstanceError> {
+    for child in children {
+        let found = match child {
+            Child::Node(node) => {
+                if let Some(collection) = super::state::list_mut(&mut node.rare) {
+                    if collection.view == view {
+                        return collection
+                            .operate(|c| c.continue_visible(u, frames, fill))
+                            .map(Some);
+                    }
+                    if let Some(sites) = collection.inner.clone() {
+                        for row in &mut collection.mounted {
+                            if !row.row.roots.iter().any(|c| sites.may_hold(c)) {
+                                continue;
+                            }
+                            let mut inner = frames.to_vec();
+                            inner.push(row.row.frame.clone());
+                            if let Some(result) =
+                                continue_walk(&mut row.row.roots, u, &inner, view, fill)?
+                            {
+                                return Ok(Some(result));
+                            }
+                        }
+                    }
+                }
+                if node.contains_collections {
+                    continue_walk(&mut node.children, u, frames, view, fill)?
+                } else {
+                    None
+                }
+            }
+            Child::Region(region) if region.contains_collections => match &mut region.active {
+                Active::Arm { roots, frame, .. } => {
+                    let mut inner = frames.to_vec();
+                    inner.push(frame.scope());
+                    continue_walk(roots, u, &inner, view, fill)?
+                }
+                Active::Rows { rows } => {
+                    for row in rows {
+                        let mut inner = frames.to_vec();
+                        inner.push(row.frame.clone());
+                        if let Some(result) = continue_walk(&mut row.roots, u, &inner, view, fill)?
+                        {
+                            return Ok(Some(result));
+                        }
+                    }
+                    None
+                }
+            },
+            Child::Region(_) => None,
+        };
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    Ok(None)
 }

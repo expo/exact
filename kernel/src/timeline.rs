@@ -341,7 +341,9 @@ mod tests {
         let r = AnimationRange::parse("0px 300px").unwrap();
         assert_eq!(r.css(), "0px 300px");
         assert_eq!(r.lengths(), Some([0.0, 300.0]));
-        assert_eq!(AnimationRange::parse("10 10"), None);
+        let step = AnimationRange::parse("10px 10px").unwrap();
+        assert_eq!(step.css(), "10px 10px");
+        assert_eq!(step.lengths(), Some([10.0, 10.0]));
         let s = TimelineScope::parse(" --a,--b ").unwrap();
         assert_eq!(s.css(), "--a, --b");
         assert_eq!(TimelineScope::parse(&s.css()), Some(s));
@@ -364,13 +366,15 @@ mod tests {
         for (text, css) in [
             ("auto", "auto"),
             ("10px", "10px"),
-            ("10 20%", "10px 20%"),
+            ("0 20%", "0px 20%"),
             ("auto 4px", "auto 4px"),
             ("5% 5%", "5%"),
+            ("10PX", "10px"),
+            ("auto 10Px", "auto 10px"),
         ] {
             assert_eq!(ViewTimelineInset::parse(text).unwrap().css(), css, "{text}");
         }
-        for bad in ["", "1px 2px 3px", "1em", "auto, auto"] {
+        for bad in ["", "1px 2px 3px", "1em", "auto, auto", "5.px", "10 20%"] {
             assert_eq!(ViewTimelineInset::parse(bad), None, "{bad:?}");
         }
         // Anonymous timelines, either argument order, defaults left out.
@@ -382,6 +386,7 @@ mod tests {
             ("view()", "view()"),
             ("view(10px x)", "view(x 10px)"),
             ("view(y auto 20%)", "view(y auto 20%)"),
+            ("view(10PX)", "view(10px)"),
         ] {
             let t = AnimationTimeline::parse(text).unwrap();
             assert_eq!(t.css(), css, "{text}");
@@ -403,6 +408,7 @@ mod tests {
             "view(10px x 20px)",
             "view(1px 2px 3px)",
             "view(x y)",
+            "view(10)",
             "scroll(",
         ] {
             assert_eq!(AnimationTimeline::parse(bad), None, "{bad:?}");
@@ -417,6 +423,9 @@ mod tests {
             ("normal normal", "normal"),
             ("0% 100%", "normal"),
             ("0px 300px", "0px 300px"),
+            ("10px 10px", "10px 10px"),
+            ("exit 0% exit 0%", "exit 0% exit 0%"),
+            ("100%", "100% normal"),
             ("20%", "20% normal"),
             ("normal 300px", "normal 300px"),
             ("exit", "exit 0% exit 100%"),
@@ -426,7 +435,9 @@ mod tests {
                 "ENTRY-CROSSING 20px exit-crossing",
                 "entry-crossing 20px exit-crossing 100%",
             ),
-            ("contain 50", "contain 50px contain 100%"),
+            ("contain 0", "contain 0px contain 100%"),
+            ("ENTRY 10PX", "entry 10px entry 100%"),
+            ("10Px 20PX", "10px 20px"),
         ] {
             let r = AnimationRange::parse(text).unwrap_or_else(|| panic!("{text}"));
             assert_eq!(r.css(), css, "{text}");
@@ -434,12 +445,14 @@ mod tests {
         }
         for bad in [
             "",
-            "10px 10px",
-            "exit 0% exit 0%",
             "a b",
             "1px 2px 3px",
             "entry exit cover",
             "1em",
+            "entry 5.px",
+            "1.%",
+            "contain 50",
+            "10 20px",
         ] {
             assert_eq!(AnimationRange::parse(bad), None, "{bad:?}");
         }
@@ -455,8 +468,32 @@ mod tests {
         assert_eq!(place("10% 50px"), [120.0, 150.0]);
         assert_eq!(place("exit"), [250.0, 300.0]);
         assert_eq!(place("exit -100% exit 0%"), [200.0, 250.0]);
+        assert_eq!(place("10px 10px"), [110.0, 110.0]);
+        assert_eq!(place("exit 0% exit 0%"), [250.0, 250.0]);
         // A name the timeline lacks stands for the whole.
         assert_eq!(place("contain 50%"), [200.0, 300.0]);
+    }
+
+    #[test]
+    fn a_range_whose_end_is_before_its_start_is_not_run_backwards() {
+        link();
+        // A timeline from 100 to 300 whose `exit` runs 250 to 300 and
+        // `entry` 100 to 150.
+        let named = |n: RangeName| match n {
+            RangeName::Exit => Some([250.0, 300.0]),
+            RangeName::Entry => Some([100.0, 150.0]),
+            _ => None,
+        };
+        let place = |text: &str| {
+            AnimationRange::parse(text)
+                .unwrap()
+                .place([100.0, 300.0], named)
+        };
+        // CSS gives the animation a zero active duration at its start, as
+        // Chrome shows: before it, then after it, never between.
+        assert_eq!(place("50px 10%"), [150.0, 150.0]);
+        assert_eq!(place("exit entry"), [250.0, 250.0]);
+        assert_eq!(place("80% 20%"), [260.0, 260.0]);
     }
 
     #[test]

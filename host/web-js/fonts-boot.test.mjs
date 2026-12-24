@@ -8,27 +8,33 @@
 // prepareFonts), drew Inter. The JS page now does the same (build.mjs's
 // main.js): every face starts loading before the first render, which waits
 // for them up to 100 ms.
-import { test, expect } from 'bun:test';
+import { beforeAll, test, expect } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { webCompiler } from './module.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { drivable } from '../../scripts/coverage.mjs';
+import { warmRustRenderer } from './rendered-pages.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.ttf': 'font/ttf', '.wasm': 'application/wasm' };
 
-async function built(contract, faces, picture, files = {}) {
+beforeAll(warmRustRenderer, 1_800_000);
+
+// `how`: Bun's renderer over an app of its own, or the render host (`rust`) over Caltrain with this contract.
+async function built(contract, faces, picture, files = {}, how = 'js', web = {}) {
   const dir = mkdtempSync(resolve(root, 'target/fonts-boot-test-'));
-  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Fonts Boot Test', app: { id: 'test.fontsboot', name: 'Fonts Boot Test' }, host: { web: {} } }));
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Fonts Boot Test', app: { id: 'test.fontsboot', name: 'Fonts Boot Test' }, host: { web } }));
   mkdirSync(resolve(dir, 'assets'));
   if (faces) cpSync(resolve(root, 'host/apple/tests/fonts/InterVariable.ttf'), resolve(dir, 'assets/InterVariable.ttf'));
   if (picture) writeFileSync(resolve(dir, 'assets/icon.png'), Buffer.from(picture, 'base64'));
   writeFileSync(resolve(dir, 'app.contract'), contract);
   for (const [path, body] of Object.entries(files)) { mkdirSync(resolve(dir, path, '..'), { recursive: true }); writeFileSync(resolve(dir, path), body); }
-  const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'fonts-boot-test', '--out', resolve(dir, 'dist')], {
-    cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
+  const app = how === 'rust' ? ['caltrain', '--contract', resolve(dir, 'app.contract'), '--render', 'rust'] : ['fonts-boot-test'];
+  const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', ...app, '--out', resolve(dir, 'dist')], {
+    cwd: root, env: how === 'rust' ? process.env : { ...process.env, EXACT_APP_DIR: dir }, stdout: 'pipe', stderr: 'pipe',
   });
   const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
   expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
@@ -147,6 +153,19 @@ test('every declared face starts loading before the first render, which waits fo
   } finally { await browser?.close(); fast?.stop(true); slow?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 
+test('host.web.fontDisplay is the declared faces\' font-display, and optional without it', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const faces = async web => {
+    const dir = await built(INTER, true, null, {}, 'js', web);
+    try { return /<style data-exact-faces>(.*?)<\/style>/.exec(await Bun.file(resolve(dir, 'dist/index.html')).text())?.[1] ?? ''; }
+    finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  const [swap, plain] = await Promise.all([faces({ fontDisplay: 'swap' }), faces({})]);
+  expect(swap).toContain('font-display:swap}');
+  expect(swap).not.toContain('font-display:optional');
+  expect(plain).toContain('font-display:optional}');
+}, 120000);
+
 test('a page with no declared fonts loads none', async () => {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const dir = await built('component App\n  view\n    text "hello" testId="word"\n', false);
@@ -162,8 +181,107 @@ test('a page with no declared fonts loads none', async () => {
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 
+// GitHub #3490. A rendered page's runtime replaces the page's sheet with the plan's before its first render, here
+// after the page has loaded (`activate=idle`). The faces are in neither sheet (build.mjs `faces`): a face the plan's
+// sheet declared would be a new one at the swap, and Chromium would ask for its file again. Text painted in the font
+// would then fall back where a host revalidates the file or sends it uncached, and text painted in the fallback, its
+// file late, would turn to the font where the file is cached. Two of the column's paddings keep comments whose
+// braces open and close no rule, one of which reads as a face's rule: the build takes only the sheet's `@font-face`
+// rules for faces, and the plan's sheet holds the column's rule, the third padding with it.
+const SWAPPED = [
+  'font "Inter" = "assets/InterVariable.ttf"',
+  'routes nav',
+  '  home "/" render=build activate=idle',
+  'component App',
+  '  view',
+  '    column font-family="Inter" padding-top="8px" padding-left="env(safe-area-inset-left, 8px /* @font-face{ */)" padding-right="env(safe-area-inset-right, 8px /* }}@font-face{} */)"',
+  '      text "Find a name" role="heading" aria-level=1',
+  '      text "below" testId="below"',
+  '',
+].join('\n');
+
+for (const how of ['js', 'rust']) test(`the sheet swap of a page ${how === 'js' ? "Bun's renderer" : 'the render host'} served asks for no font again and leaves its text in the font it painted`, async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const dir = await built(SWAPPED, true, undefined, {}, how);
+  // The font is served under `cache`, with an entity tag a revalidation gets a 304 for, once `held` settles.
+  let cache, held, asked;
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(req) {
+    let path = new URL(req.url).pathname;
+    if (path.endsWith('/')) path += 'index.html';
+    // Caltrain's build copies Caltrain's assets, so there the font is the fixture's own file.
+    const font = extname(path) === '.ttf', file = Bun.file(resolve(dir, font && how === 'rust' ? '.' : 'dist', '.' + path));
+    if (!(await file.exists())) return new Response('', { status: 404 });
+    const headers = { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', etag: '"1"', 'cache-control': font ? cache : 'no-store' };
+    const status = font && req.headers.get('if-none-match') === headers.etag ? 304 : 200;
+    if (font) { asked.push(status); await held; }
+    return new Response(status === 304 ? null : file, { status, headers });
+  } });
+  try {
+    for (const engine of await drivable(['chromium', 'webkit'])) {
+      const browser = await suiteBrowser(engine);
+      try {
+        // `late`: the font's file comes only once the page has painted, so its text is the fallback's for this view.
+        // In WebKit, holding the file past the optional block period sets the plan face's status to `error` (rAF waits
+        // on the held load there, so poll on a timer); boot deletes errored face rules and holds their slots with
+        // failed buffer-backed `FontFace` stubs before swapping sheets (#3657).
+        for (const [policy, late] of [['public, max-age=0, must-revalidate', false], ['no-store', false], ['public, max-age=31536000, immutable', true]]) {
+          let release;
+          cache = policy; asked = []; held = late ? new Promise(r => { release = r; }) : null;
+          const page = await browser.newPage();
+          // Where the heading's text and the line after it are laid out, now and at the page's load.
+          await page.addInitScript(() => {
+            globalThis.__laid = () => {
+              const range = document.createRange();
+              range.selectNodeContents(document.querySelector('h1'));
+              const { width, left, top } = range.getBoundingClientRect();
+              return { width, left, top, below: document.querySelector('[data-testid="below"]').getBoundingClientRect().top };
+            };
+            addEventListener('load', () => { globalThis.__loaded = { ...__laid(), sheet: !!document.querySelector('style[data-exact-page]') }; });
+            // Whether every face the page declares had loaded by the first frame that holds the heading.
+            requestAnimationFrame(function first() {
+              if (document.querySelector('h1')) globalThis.__faced = [...document.fonts].every(face => face.status === 'loaded');
+              else requestAnimationFrame(first);
+            });
+          });
+          const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+          const loading = page.goto(server.url.href);
+          if (late) {
+            await page.waitForSelector('h1');
+            if (engine === 'webkit') await page.waitForFunction(() => [...document.fonts].some(f => /^"?ExactPlanStack\d+"?$/.test(f.family) && f.status === 'error'), null, { polling: 50 });
+            else await frames();
+            release();
+          }
+          await loading;
+          await page.waitForFunction(() => globalThis.exact?.views); // the first render stands, after the swap
+          await frames();
+          const { loaded, after, sheet, faced, padding } = await page.evaluate(() => ({ loaded: __loaded, after: __laid(), sheet: !!document.querySelector('style[data-exact-page]'), faced: __faced,
+            padding: getComputedStyle(document.querySelector('h1').parentElement).paddingTop }));
+          // The page's sheet stood at the load and is gone: the swap fell between the two readings.
+          expect({ engine, policy, loaded: loaded.sheet, after: sheet, asked, padding }).toEqual({ engine, policy, loaded: true, after: false, asked: [200], padding: '8px' });
+          delete loaded.sheet;
+          expect({ engine, policy, ...after }).toEqual({ engine, policy, ...loaded });
+          // The heading is as wide as in a face the test loads itself where the file came at once, and not where a
+          // late file left the fallback painted: a page that kept the preload and lost its faces would paint the
+          // fallback in every case. A file that came at once and still after the heading's first frame, as on a busy
+          // machine, may leave the fallback too (`font-display: optional`), so that page view says nothing.
+          if (!late && !faced) { await page.close(); continue; }
+          const inFont = Math.abs(loaded.width - await page.evaluate(async () => {
+            const heading = document.querySelector('h1'), style = getComputedStyle(heading), ctx = document.createElement('canvas').getContext('2d');
+            document.fonts.add(await new FontFace('probe', `url(${document.querySelector('link[as="font"]').href})`, { weight: '100 900' }).load());
+            ctx.font = `${style.fontWeight} ${style.fontSize} probe`;
+            return ctx.measureText(heading.textContent).width;
+          })) <= 2;
+          expect({ engine, policy, inFont }).toEqual({ engine, policy, inFont: !late });
+          await page.close();
+        }
+      } finally { await browser.close(); }
+    }
+  } finally { server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 180000);
+
 // What a page does once whatever its state runs ahead of the first render (mount.js `ahead`): the first `Intl` read
-// (`exactTime`'s place), the tint-rule scan (a tinted picture) and the safe-area probe (`exactViewport`'s insets).
+// (`exactTime`'s place) and the safe-area probe (`exactViewport`'s insets). A tinted picture asks for none: the build
+// names the classes that tint (symbols.rs `Sheet`), so no sheet's rules are scanned for them.
 const ONCE = [
   'routes nav',
   '  home "/" render=build activate=idle',
@@ -191,8 +309,7 @@ const order = () => {
   const log = (globalThis.__order = []);
   const options = Intl.DateTimeFormat.prototype.resolvedOptions;
   Intl.DateTimeFormat.prototype.resolvedOptions = function () { log.push('intl'); return options.call(this); };
-  // A scan reads each rule's selector (image-pass.js `collect`). A picture with a class asks each sheet only how many
-  // rules it holds, to learn whether the scan still stands.
+  // A scan of a sheet for the rules that tint would read each rule's selector.
   const selector = Object.getOwnPropertyDescriptor(CSSStyleRule.prototype, 'selectorText');
   Object.defineProperty(CSSStyleRule.prototype, 'selectorText', { ...selector, get() { log.push('scan'); return selector.get.call(this); } });
   const computed = globalThis.getComputedStyle;
@@ -224,14 +341,44 @@ test("a page's one-time work runs in a task before the first render's, and in th
   try {
     browser = await suiteBrowser();
     server = serve(dir, null);
-    // Each piece once and in order, then a task of its own for the first render, which scans no sheet again.
+    // Each piece once and in order, then a task of its own for the first render. No sheet is scanned.
     const reader = await steps(browser, server.url.href);
-    expect(reader.before).toEqual(['intl', 'scan', 'probe', 'post', 'task', 'probe']);
+    expect(reader.before).toEqual(['intl', 'probe', 'post', 'task', 'probe']);
     expect(reader.after).not.toContain('scan');
     // Under the agent the first render is the entry's own task, and does that work itself (the place is the drive's).
     const agent = await steps(browser, server.url.href + '?agent');
     expect(agent.before).toEqual(['probe']);
-    expect(agent.after).toContain('scan');
+    expect(agent.after).not.toContain('scan');
+  } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
+// GitHub #2652. A plan that reads the viewport reads the keyboard's height as it starts (facts.js `layoutFacts`), which
+// brings layout up to date: after a served page's sheet is swapped for the plan's, that is the whole page's restyle.
+// The read is made once ahead, so the restyle is that task's and the first render's own read finds it done.
+const KEYS = [
+  'routes nav',
+  '  home "/" render=build activate=idle',
+  'shape Viewport',
+  '  width: number',
+  'component App',
+  '  resource viewport = exactViewport() as shape Viewport',
+  '  view',
+  '    text `${viewport.width}` testId="width"',
+  '',
+].join('\n');
+
+test("a page that reads the viewport reads the keyboard's height in a task before the first render's", async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const dir = await built(KEYS, false, null);
+  let browser, server;
+  try {
+    browser = await suiteBrowser();
+    server = serve(dir, null);
+    const reader = await steps(browser, server.url.href, () => {
+      const height = Object.getOwnPropertyDescriptor(VisualViewport.prototype, 'height');
+      Object.defineProperty(VisualViewport.prototype, 'height', { ...height, get() { __order.push('keys'); return height.get.call(this); } });
+    });
+    expect(reader.before).toEqual(['keys', 'post', 'task', 'keys']);
   } finally { await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 
@@ -249,7 +396,7 @@ test("a page past its language deadline does its one-time work in a task before 
     server = serve(dir, new Promise(r => { release = r; }), '.css');
     const late = await steps(browser, server.url.href, () => { globalThis.exact = { get languageDeadline() { return 0; }, set languageDeadline(at) {} }; });
     // The first render's task reads the place again for its language, which costs little after the first read.
-    expect(late.before).toEqual(['intl', 'scan', 'probe', 'post', 'task', 'intl']);
+    expect(late.before).toEqual(['intl', 'probe', 'post', 'task', 'intl']);
     expect(late.after).not.toContain('scan');
   } finally { release?.(); await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 120000);

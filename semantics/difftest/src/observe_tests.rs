@@ -13,7 +13,16 @@ fn state_paths_deliver_nested_fields_and_indices() {
         assert!(s.delivery.stopped.is_none(), "{:?}", s.delivery.stopped);
         crate::expectations(s).unwrap();
     }
-    assert_eq!(scripts[1].delivery.until_met, 6);
+    assert_eq!(scripts[1].delivery.until_met, 7);
+}
+
+/// A record's field named `length` is read as a field; a list's `length` counts it.
+#[test]
+fn state_paths_read_a_field_named_length_and_count_lists() {
+    let source = include_str!("../../corpus/records/length-field.contract");
+    for s in script::scripted("length", source, None).unwrap() {
+        crate::expectations(&s).unwrap();
+    }
 }
 
 #[test]
@@ -23,11 +32,11 @@ fn missing_and_invalid_state_paths_never_match_none() {
     let plan = compile(&s.case).unwrap();
     let (lines, _) = observe::run(plan.clone(), Oracle::for_case(&plan, &s.case), &[]);
     assert_eq!(
-        crate::state_path::value(&plan, &lines, "gateway.matrix.0.1"),
+        crate::state_path::value(&plan, &lines, "gateway.matrix.0.1").as_deref(),
         Some(observe::number(2.0).as_str())
     );
     assert_eq!(
-        crate::state_path::value(&plan, &lines, "gateway.rows.1.absent"),
+        crate::state_path::value(&plan, &lines, "gateway.rows.1.absent").as_deref(),
         Some(observe::number(9.0).as_str())
     );
     assert!(crate::state_path::value(&plan, &lines, "remote.state").is_some());
@@ -40,10 +49,12 @@ fn missing_and_invalid_state_paths_never_match_none() {
         "gateway.rows.-1",
         "gateway.rows.+0",
         "gateway.rows.01",
-        "gateway.rows.length",
+        "gateway.rows.length.extra",
         "gateway.matrix.0.9",
         "gateway.phase.state.field",
+        "gateway.phase.state.length",
         "gateway.phase.absent.field",
+        "gateway.phase.absent.length",
         "saved.state",
         "gateway.",
         "gateway..phase",
@@ -64,10 +75,7 @@ fn missing_and_invalid_state_paths_never_match_none() {
             ),
             Default::default(),
         )];
-        assert!(
-            crate::expectations_on(&missing, &plan, &lines).is_err(),
-            "{path}"
-        );
+        assert!(crate::expectations(&missing).is_err(), "{path}");
     }
     for path in [
         "gateway.missing",
@@ -114,10 +122,9 @@ fn state_paths_match_on_runner_and_lean_observations() {
         let plan = compile(&s.case).unwrap();
         let (runner, lean) = outcome.observations.unwrap();
         for lines in [runner, lean] {
-            crate::expectations_on(s, &plan, &lines).unwrap();
             let last = crate::chunks(&lines).last().copied().unwrap();
             assert_eq!(
-                crate::state_path::value(&plan, last, "held.phase.state"),
+                crate::state_path::value(&plan, last, "held.phase.state").as_deref(),
                 Some(
                     observe::quote(if s.delivery.until_met == 0 {
                         "idle"
@@ -126,6 +133,10 @@ fn state_paths_match_on_runner_and_lean_observations() {
                     })
                     .as_str()
                 )
+            );
+            assert_eq!(
+                crate::state_path::value(&plan, last, "held.rows.length").as_deref(),
+                Some(observe::number(2.0).as_str())
             );
         }
     }
@@ -331,7 +342,7 @@ test "type in both fields"
         Oracle::for_case(&plan, &s.case),
         &s.case.events,
     );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     assert_eq!(
         lines
             .iter()
@@ -386,7 +397,7 @@ fn a_module_read_is_a_host_fact_and_its_source_a_module() {
         Oracle::for_case(&plan, &s.case),
         &s.case.events,
     );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     let oracle = oracle.unwrap();
     assert_eq!(oracle.host_sources(), ["geolocationStatus"]);
     let text = oracle.text();
@@ -454,17 +465,11 @@ test "bounds"
     ));
     let s = script::scripted("bounds", source, None).unwrap().remove(0);
     assert!(s.delivery.stopped.is_none());
-    let plan = compile(&s.case).unwrap();
-    let (lines, _) = observe::run(
-        plan.clone(),
-        Oracle::for_case(&plan, &s.case),
-        &s.case.events,
-    );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     let wrong = script::scripted("bounds", &source.replace("n >= -2", "n >= -1"), None)
         .unwrap()
         .remove(0);
-    assert!(crate::expectations_on(&wrong, &plan, &lines)
+    assert!(crate::expectations(&wrong)
         .unwrap_err()
         .contains("does not hold"));
 }
@@ -480,12 +485,12 @@ fn an_unanswered_module_read_is_no_fact() {
         .unwrap()
         .remove(0);
     let plan = compile(&s.case).unwrap();
-    let (lines, oracle) = observe::run(
+    let (_, oracle) = observe::run(
         plan.clone(),
         Oracle::for_case(&plan, &s.case),
         &s.case.events,
     );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     let oracle = oracle.unwrap();
     assert!(oracle.host_sources().is_empty());
     let text = oracle.text();
@@ -596,7 +601,7 @@ fn a_test_chooses_a_sources_answers_and_changes_them_between_steps() {
         Oracle::for_case(&plan, &s.case),
         &s.case.events,
     );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     let oracle = data.unwrap();
     let boot = oracle.text();
     assert!(boot.contains(r#""idle""#) && !boot.contains(r#""123456""#));
@@ -732,6 +737,7 @@ fn a_walk_presses_the_keys_its_key_handlers_hold() {
         path: None,
         stored: false,
         prerendered: false,
+        web_host: false,
         launch: Default::default(),
         answers: Vec::new(),
     };
@@ -911,12 +917,12 @@ test \"mac branch\"
         Some(exact_runner::page::Platform::Macos)
     );
     let plan = compile(&s.case).unwrap();
-    let (lines, oracle) = observe::run(
+    let (_, oracle) = observe::run(
         plan.clone(),
         Oracle::for_case(&plan, &s.case),
         &s.case.events,
     );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     let text = oracle.unwrap().text();
     assert!(
         text.contains("fact \"page\" R\"Page\"{\"macos\"}"),
@@ -980,6 +986,10 @@ component App
       text \"\" testId=\"blank\"
       row testId=\"empty-row\"
         text \"\"
+      row testId=\"around\"
+        text \"x\" testId=\"paragraph\"
+          text \"run\"
+      text testId=\"bare\"
 
 test \"reads text, values, checked, and descendants like agent-test\"
   expect text \"field\" == \"hello\"
@@ -990,6 +1000,9 @@ test \"reads text, values, checked, and descendants like agent-test\"
   expect text \"btn\" == \"Toggle\"
   expect text \"blank\" == \"\"
   expect text \"empty-row\" == \"\"
+  expect text \"paragraph\" == \"x\"
+  expect text \"around\" == \"x\"
+  expect text \"bare\" == \"\"
   type \"field\" \"world\"
   tap \"btn\"
   expect text \"field\" == \"world\"
@@ -1009,6 +1022,12 @@ test \"reads text, values, checked, and descendants like agent-test\"
     );
     assert!(lines.iter().any(|l| l == "view \"field\" -"), "{lines:?}");
     assert!(lines.iter().any(|l| l == "view \"row-1\" -"), "{lines:?}");
+    // A paragraph's line is its own value, and a text with none has `-`.
+    assert!(
+        lines.iter().any(|l| l == "view \"paragraph\" \"x\""),
+        "{lines:?}"
+    );
+    assert!(lines.iter().any(|l| l == "view \"bare\" -"), "{lines:?}");
 
     // Mismatched field value or descendant text still fails and retains `; the runner shows`.
     let bad = format!("{source}\ntest \"wrong field\"\n  expect text \"field\" == \"nope\"\n");
@@ -1019,4 +1038,462 @@ test \"reads text, values, checked, and descendants like agent-test\"
     let err = crate::expectations(&wrong).unwrap_err();
     assert!(err.contains("(got \"hello\")"), "{err}");
     assert!(err.contains("; the runner shows"), "{err}");
+}
+
+/// A refused boot or a poisoned commit leaves no configuration to read (LLP
+/// 1151 D2): no expectation holds from there on, `expect tree missing`
+/// included, and the live runner's failure says what ended the run.
+#[test]
+fn no_expectation_holds_once_the_run_has_ended() {
+    // The runner refuses a virtualized list whose estimated row height is zero.
+    let script = |open: bool, steps: &str| {
+        let source = format!(
+            "component App\n  state open = {open}\n  state est = 0\n  action show\n    open = true\n  view\n    column\n      button \"Go\" press=show testId=\"go\"\n      text \"Hi\" testId=\"hi\"\n      if open\n        list virtualized=true estimated-item-height=est height=200 testId=\"rows\"\n          for x in [1, 2] key=x\n            text `${{x}}`\n\ntest \"ended\"\n{steps}"
+        );
+        script::scripted("ended", &source, None).unwrap().remove(0)
+    };
+    let expects = [
+        "tree missing \"rows\"",
+        "tree has \"go\"",
+        "text \"hi\" == \"Hi\"",
+        "state est == 0",
+    ];
+    let all: String = expects.map(|e| format!("  expect {e}\n")).concat();
+    crate::expectations(&script(false, &all)).unwrap();
+    for (open, steps, ended) in [
+        (
+            false,
+            "  tap \"go\"\n",
+            "the runner was poisoned at step 1: ",
+        ),
+        (true, "", "the runner never booted: "),
+    ] {
+        for expect in expects {
+            let e = crate::expectations(&script(open, &format!("{steps}  expect {expect}\n")))
+                .unwrap_err();
+            assert!(
+                e.contains(&format!("does not hold ({ended}"))
+                    && e.contains("estimated item height must be positive and finite"),
+                "{expect}: {e}"
+            );
+        }
+    }
+    // `contract verify` prints the summary alone under the oracle's data: it
+    // is whole whatever the test id says.
+    let s = script(true, "  expect tree missing \"rows; the runner shows\"\n");
+    let plan = compile(&s.case).unwrap();
+    let (_, _, unmet) = crate::run_expectations(&s, &plan, Oracle::for_case(&plan, &s.case));
+    let unmet = unmet.unwrap_err();
+    assert!(
+        unmet.step == 0
+            && unmet.summary.contains(
+                r#"Tree("rows; the runner shows", false) does not hold (the runner never booted: "#
+            )
+            && unmet.summary.ends_with(')'),
+        "{}",
+        unmet.summary
+    );
+}
+
+#[test]
+fn dotted_state_record_is_observed_without_stopping_delivery() {
+    let source = r#"component App
+  state n = 1
+  view
+    text "Ok"
+test "record"
+  expect state.badge == 3
+  expect state n == 1
+"#;
+    let s = script::scripted("record", source, None).unwrap().remove(0);
+    assert!(s.delivery.stopped.is_none(), "{:?}", s.delivery.stopped);
+    assert!(matches!(s.items.first(), Some(script::Item::Observe(_))));
+    crate::expectations(&s).unwrap();
+}
+
+#[test]
+fn indexed_state_and_cached_snapshot_preserve_persisted_derives_and_commands() {
+    let source = r#"shape Info
+  label: string
+
+component App
+  state n = 0 persist
+  state on = true
+  derive doubled = n * 2
+  resource info = readInfo() as shape Info
+  action bump
+    n = n + 1
+    focus("target")
+  view
+    column
+      Child(size="sm", shown=on)
+      Child(size="md", shown=not on)
+      button "Bump" press=bump testId="bump"
+      text `${doubled} ${info.label}` testId="target"
+
+component Child
+  props
+    size: enum<"sm", "md">
+    shown: bool
+  view
+    column
+      text size opacity=(shown ? 1 : 0.5)
+      text (size == "sm" ? "small" : "big")
+"#;
+    let case = script::Case {
+        name: "indexed-state".into(),
+        seed: Some(7),
+        source: source.into(),
+        events: vec![
+            script::Event::Tap("bump".into()),
+            script::Event::Tap("target".into()),
+        ],
+        path: None,
+        stored: false,
+        prerendered: false,
+        web_host: false,
+        launch: Default::default(),
+        answers: Vec::new(),
+    };
+    let plan = compile(&case).unwrap();
+    assert!(
+        plan.derives.iter().any(|d| d.unsettled),
+        "expected an unsettled shared-argument derive in plan"
+    );
+    let (lines, _) = observe::run(plan.clone(), Oracle::for_case(&plan, &case), &case.events);
+    let steps = crate::chunks(&lines);
+    assert_eq!(steps.len(), 3, "{lines:?}");
+    fn field<'a>(step: &'a [String], prefix: &str) -> &'a str {
+        step.iter()
+            .find_map(|l| l.strip_prefix(prefix))
+            .unwrap_or_else(|| panic!("missing `{prefix}` in {step:?}"))
+    }
+    let mut slots = Vec::new();
+    let mut stores = Vec::new();
+    let mut doubled = Vec::new();
+    for step in &steps {
+        let n = field(step, "slot n ");
+        let store = field(step, "store n ");
+        let d = field(step, "derive doubled ");
+        let info = field(step, "resource info ");
+        assert_ne!(info, "-", "resource must be populated: {step:?}");
+        assert!(
+            !step.iter().any(|l| l.starts_with("derive @argument:")),
+            "unsettled derives must stay omitted: {step:?}"
+        );
+        slots.push(n);
+        stores.push(store);
+        doubled.push(d);
+    }
+    assert_eq!(slots[0], "n0000000000000000", "{steps:?}");
+    assert_eq!(
+        stores[0], "-",
+        "unwritten persisted slot rests at boot: {steps:?}"
+    );
+    assert_eq!(doubled[0], "n0000000000000000", "{steps:?}");
+    assert_eq!(
+        slots[1], "n3ff0000000000000",
+        "bump must advance slot n: {steps:?}"
+    );
+    assert_eq!(
+        stores[1], slots[1],
+        "persisted slot must decode after bump: {steps:?}"
+    );
+    assert_eq!(
+        doubled[1], "n4000000000000000",
+        "bump must advance derive doubled: {steps:?}"
+    );
+    assert_eq!(slots[2], slots[1], "{steps:?}");
+    assert_eq!(stores[2], slots[2], "{steps:?}");
+    assert_eq!(doubled[2], doubled[1], "{steps:?}");
+    assert!(
+        !steps[0].iter().any(|l| l == "command focus \"target\""),
+        "{:?}",
+        steps[0]
+    );
+    assert!(
+        steps[1].iter().any(|l| l == "command focus \"target\""),
+        "{:?}",
+        steps[1]
+    );
+    assert!(
+        !steps[2].iter().any(|l| l == "command focus \"target\""),
+        "{:?}",
+        steps[2]
+    );
+    assert!(
+        !steps[2].iter().any(|l| l == "untraced configuration moved"),
+        "step 1 commands must not leak into step 2's prior snapshot: {:?}",
+        steps[2]
+    );
+}
+
+#[test]
+fn web_go_pops_to_the_earlier_visit_and_keeps_prefer_platform() {
+    let source = "\
+routes nav
+  home \"/\" render=build
+  other \"/other\" render=build
+
+shape Page
+  platform: string
+
+component App
+  resource page = exactPage() as shape Page
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main
+      text `${depth(nav)}` testId=\"depth\"
+      text page.platform testId=\"os\"
+      if top(nav).name == \"other\"
+        link href=\"/\" press=follow(\"/\") testId=\"to-home\"
+          text \"Home\"
+      else
+        link href=\"/other\" press=follow(\"/other\") testId=\"to-other\"
+          text \"Other\"
+
+test \"revisit\"
+  prefer platform macos
+  tap \"to-other\"
+  tap \"to-home\"
+";
+    let parsed = contract_syntax::parse(source).unwrap();
+    let test = &parsed.tests[0];
+    let plan = contract::compile(source).unwrap();
+
+    let native =
+        script::test_case_for_host("app.contract", source, None, test, Some(&plan), false).unwrap();
+    let (native_lines, _) = observe::run(
+        plan.clone(),
+        Oracle::for_case(&plan, &native.case),
+        &native.case.events,
+    );
+    let native_last = crate::chunks(&native_lines).pop().unwrap();
+    assert!(
+        native_last.contains(&"view \"depth\" \"1\"".to_string()),
+        "native go pops back to the earlier visit: {native_last:?}"
+    );
+    assert!(
+        native_last.contains(&"view \"os\" \"macos\"".to_string()),
+        "{native_last:?}"
+    );
+
+    let web =
+        script::test_case_for_host("app.contract", source, None, test, Some(&plan), true).unwrap();
+    let (web_lines, _) = observe::run(
+        plan.clone(),
+        Oracle::for_case(&plan, &web.case),
+        &web.case.events,
+    );
+    let web_last = crate::chunks(&web_lines).pop().unwrap();
+    assert!(
+        web_last.contains(&"view \"depth\" \"1\"".to_string()),
+        "web go returns to the earlier visit: {web_last:?}"
+    );
+    assert!(
+        web_last.contains(&"view \"os\" \"macos\"".to_string()),
+        "prefer platform keeps exactPage().platform under Platform::Web: {web_last:?}"
+    );
+}
+
+#[test]
+fn poisoned_answer_source_records_reason_after_ran_source_line() {
+    let source = r#"shape Window
+  open: bool
+  rowEstimate: number
+component App
+  resource win = readWindow() as shape Window else empty(open=false, rowEstimate=40)
+  view
+    column testId="root"
+      if win.open
+        list virtualized=true estimated-item-height=win.rowEstimate height=200 testId="rows"
+          for x in [1, 2] key=x
+            text `${x}`
+
+test "bad-estimate"
+  answer source readWindow with { "open": false, "rowEstimate": 40 }
+  expect tree has "root"
+  answer source readWindow with { "open": true, "rowEstimate": 0 }
+"#;
+    let s = script::scripted("bad-estimate", source, None)
+        .unwrap()
+        .remove(0);
+    let plan = compile(&s.case).unwrap();
+    let (lines, _) = observe::run(
+        plan.clone(),
+        Oracle::for_case(&plan, &s.case),
+        &s.case.events,
+    );
+    let at = lines
+        .iter()
+        .position(|l| l == "ran source readWindow poisoned")
+        .unwrap_or_else(|| panic!("expected ran source line: {lines:?}"));
+    let reason = lines
+        .get(at + 1)
+        .and_then(|l| l.strip_prefix("# "))
+        .unwrap_or_else(|| panic!("expected reason line after ran source: {lines:?}"));
+    assert!(
+        reason.contains("estimated item height must be positive and finite"),
+        "{lines:?}"
+    );
+    let mut census = crate::census::Census::default();
+    let findings = census.observe(&lines);
+    assert_eq!(
+        census.classes.get("unclassified").copied().unwrap_or(0),
+        0,
+        "{:?}",
+        census.classes
+    );
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, "ran source readWindow poisoned");
+    assert_eq!(findings[0].reason, reason);
+}
+
+#[test]
+fn before_input_counts_a_refused_queued_next_ending_its_send_as_one_firing() {
+    // At `t = 1`, `stopClock` stops `clock +1` on a refused queued ask, leaving
+    // all remaining `t = 1` tasks due when `tap "noop"` enters `before_input`:
+    //   1. `q1` (`arm1` + `saved1` refused `next` ending its send = 2 firings)
+    //   2. `before_last` `bump` timers (`count` root + `Batch` owned tasks)
+    //   3. `Last` (`arm2` + `saved2` refused `next` ending its send = 2 firings)
+    //   4. `Final` (1 `bump` timer = 1 firing)
+    // Total firings in `before_input` = `before_last + 5`.
+    // When `before_last == TIMER_FIRE_LIMIT - 5` (total 4,096), `before_input`
+    // stands at 4,095 after `saved2` (old double-counting stood at 4,097 and
+    // hit `TimerFireLimit` before `Final` could run).
+    let source = |before_last: usize| {
+        let batches = before_last / 64;
+        let rem = before_last % 64;
+        let mut root_extra = String::new();
+        for i in 0..rem {
+            root_extra.push_str(&format!("  task r{i} mount\n    after(1, bump)\n"));
+        }
+        let mut batch_uses = String::new();
+        for _ in 0..batches {
+            batch_uses.push_str("      Batch(onTick=bump)\n");
+        }
+        let mut batch_tasks = String::new();
+        for i in 0..64 {
+            batch_tasks.push_str(&format!("  task b{i} mount\n    after(1, tick)\n"));
+        }
+        format!(
+            r#"component App
+  mutation stopQ as shape number queue
+  mutation saved1 as shape number queue
+  mutation saved2 as shape number queue
+  state count = 0
+  action stop
+    send stopQ = stopSend(1)
+    send stopQ = stopSend(0 / 0)
+  action arm1
+    send saved1 = save1(1)
+    send saved1 = save1(0 / 0)
+  action arm2
+    send saved2 = save2(1)
+    send saved2 = save2(0 / 0)
+  action bump
+    count = count + 1
+  action noop
+    count = count
+  task stopClock mount
+    after(1, stop)
+  task q1 mount
+    after(1, arm1)
+{root_extra}  view
+    column
+{batch_uses}      Last(onArm=arm2)
+      Final(onTick=bump)
+      button "Noop" press=noop testId="noop"
+      text `${{count}} ${{pending(saved1)}} ${{pending(saved2)}}` testId="out"
+
+component Batch
+  props
+    onTick: action
+  action tick
+    onTick()
+{batch_tasks}  view
+    text ""
+
+component Last
+  props
+    onArm: action
+  action go
+    onArm()
+  task q2 mount
+    after(1, go)
+  view
+    text ""
+
+component Final
+  props
+    onTick: action
+  action tick
+    onTick()
+  task lastTick mount
+    after(1, tick)
+  view
+    text ""
+
+test "queued-next-limit"
+  clock +1
+  tap "noop"
+"#
+        )
+    };
+    let run_to = |before_last: usize| {
+        let src = source(before_last);
+        let s = script::scripted(&format!("queued-next-limit-{before_last}"), &src, None)
+            .unwrap()
+            .remove(0);
+        let plan = compile(&s.case).unwrap();
+        let events = [
+            crate::script::Event::Clock(1.0),
+            crate::script::Event::Tap("noop".into()),
+        ];
+        let (lines, _) = observe::run(plan.clone(), Oracle::for_case(&plan, &s.case), &events);
+        lines
+    };
+
+    // Total 4,096 firings (including 2 refused `next`s that commit `a refused queued send`).
+    let at_limit = run_to(exact_runner::TIMER_FIRE_LIMIT - 5);
+    let due_at_limit = crate::chunks(&at_limit)
+        .into_iter()
+        .find(|c| c.first().map(String::as_str) == Some("== due"))
+        .unwrap_or_else(|| panic!("expected `== due` block: {at_limit:#?}"));
+    assert!(
+        due_at_limit.iter().any(|l| l == "ran queue saved1 refused"),
+        "{due_at_limit:?}"
+    );
+    assert!(
+        due_at_limit.iter().any(|l| l == "ran queue saved2 refused"),
+        "{due_at_limit:?}"
+    );
+    assert!(
+        due_at_limit.iter().any(|l| l == observe::OMITTED_COMMIT),
+        "ending a refused send still emits an omitted commit receipt: {due_at_limit:?}"
+    );
+    assert!(
+        !due_at_limit.iter().any(|l| l.contains("TimerFireLimit")),
+        "4,096 total firings must not hit TimerFireLimit: {due_at_limit:?}"
+    );
+    let after_at_limit = crate::chunks(&at_limit).pop().unwrap();
+    assert!(
+        after_at_limit.contains(&format!(
+            "view \"out\" \"{} false false\"",
+            exact_runner::TIMER_FIRE_LIMIT - 4
+        )),
+        "{after_at_limit:?}"
+    );
+
+    // Total 4,097 firings: after 4,096 firings `Final` is still due and hits TimerFireLimit.
+    let over_limit = run_to(exact_runner::TIMER_FIRE_LIMIT - 4);
+    let due_over_limit = crate::chunks(&over_limit)
+        .into_iter()
+        .find(|c| c.first().map(String::as_str) == Some("== due"))
+        .unwrap_or_else(|| panic!("expected `== due` block: {over_limit:#?}"));
+    assert!(
+        due_over_limit.iter().any(|l| l.contains("TimerFireLimit")),
+        "4,097th due firing must hit TimerFireLimit: {due_over_limit:?}"
+    );
 }

@@ -13,6 +13,8 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
+import { bundleHostModule } from './glue.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const chromeTest = need('chrome', chromium().unavailable);
 
@@ -153,8 +155,9 @@ test('the wasm and JS drive still delivers every step to its two Chrome pages', 
 
 test("refusals agree when their first lines differ only by what is each page's own", async () => {
   const covered = ['tap #27 at (116.94, 351.645): node #19 covers its middle; a timer may move it', 'tap #66 at (116.94000244140625, 351.6449890136719): div covers its middle; a timer may move it'];
+  const coveredPoint = ['tap #27 at (10, 10): node #19 covers that point', 'tap #66 at (10, 10): div covers that point'];
   const outside = ['tap #27 at (10, 900): its middle is outside the viewport; scroll it into view first', 'tap #66 at (10.5, 900.25): its middle is outside the viewport; scroll it into view first'];
-  for (const scriptedRefusals of [['view 302 is readonly\nwasm details', 'view 19 is readonly'], ['no view 302', 'no view 19'], covered, outside]) {
+  for (const scriptedRefusals of [['view 302 is readonly\nwasm details', 'view 19 is readonly'], ['no view 302', 'no view 19'], covered, coveredPoint, outside]) {
     const run = await fixtureDrive(null, { script: 'refused tap refused', scriptedRefusals });
     expect(run.report.failures).toEqual([]);
   }
@@ -672,8 +675,10 @@ chromeTest('differing visible folded text in a hidden cached panel fails conform
 
 chromeTest('visible painted runs in a hidden cached panel still fail conformance', async () => {
   const modules = new Set(['textflow-glue.js', 'timer-glue.js', 'timer-waits-glue.js', 'timer-observations.js']);
+  const navigation = await bundleHostModule(resolve(import.meta.dir, '../..'), 'navigation.js');
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(request) {
     const name = new URL(request.url).pathname.slice(1);
+    if (name === 'navigation.js') return new Response(navigation, { headers: { 'content-type': 'text/javascript' } });
     return modules.has(name) ? new Response(Bun.file(resolve(import.meta.dir, '../web', name)))
       : new Response(`<div id="context" style="visibility:hidden;position:relative;width:300px">
           <p id="paragraph" style="font:8px/12px monospace;height:24px"><span id="cached">a</span><span id="wrapper"><span
@@ -1039,6 +1044,10 @@ test('bound comparisons include the evaluation and words while joining view and 
     .toEqual(reasons([`poisoned: Instance(Trap(IterationLimit { pc: 17 })) in site 58 each subject${suffix}`]));
   expect(reasons([`refused: Trap(IterationLimit { pc: 17 }) in derive "a"${suffix}`]))
     .not.toEqual(reasons([`refused: Trap(IterationLimit { pc: 17 }) in derive "b"${suffix}`]));
+  expect(reasons([`poisoned: Instance(Trap(RangeCount { pc: 4, non_finite: false })) in view 3 (site 9) list option scroll-behavior`]))
+    .toEqual(reasons([`poisoned: Instance(Trap(RangeCount { pc: 4, non_finite: false })) in site 9 list option scroll-behavior`]));
+  expect(reasons([`refused: Trap(RangeCount { pc: 5, non_finite: true }) in derive "n"`]))
+    .toEqual(['Trap(RangeCount { pc: 5, non_finite: true }) in derive "n"']);
 });
 
 test('a failed test\'s detail leaves out a long test\'s progress and the property count', () => {

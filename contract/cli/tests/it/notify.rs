@@ -18,13 +18,14 @@ impl App {
             std::env::temp_dir().join(format!("exact-notify-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(path.join("node_modules/@exact")).unwrap();
-        let package =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/notifications");
-        std::os::unix::fs::symlink(
-            package.canonicalize().unwrap(),
-            path.join("node_modules/@exact/notifications"),
-        )
-        .unwrap();
+        let packages = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+        for pkg in ["notifications", "serial"] {
+            std::os::unix::fs::symlink(
+                packages.join(pkg).canonicalize().unwrap(),
+                path.join("node_modules/@exact").join(pkg),
+            )
+            .unwrap();
+        }
         Self(path.canonicalize().unwrap())
     }
     fn compile(&self, body: &str) -> Result<exact_plan::Plan, Vec<contract::CompileError>> {
@@ -531,11 +532,11 @@ fn a_negative_badge_count_is_refused() {
     );
 }
 
-/// §8: on a target the package does not implement (Linux, the terminal,
-/// Android, Windows, tvOS) its sends are refused, journaled, and the status
-/// reads unavailable, under the agent as outside it.
+/// §8, D5: on a target the package does not implement (Linux, the terminal,
+/// Android, Windows, tvOS) its answerless sends do nothing, are noted once in
+/// the journal without a refusal, and the status reads unavailable.
 #[test]
-fn a_target_with_no_implementation_refuses_and_reads_unavailable() {
+fn a_target_with_no_implementation_notes_absence_and_reads_unavailable() {
     let (_app, mut r) = boot(GRANTED);
     r.set_module_target("linux");
     // The status is asked again for the new target.
@@ -543,6 +544,8 @@ fn a_target_with_no_implementation_refuses_and_reads_unavailable() {
     r.advance(at).unwrap();
     r.apply_announced();
     r.act("post", Vec::new()).unwrap();
+    r.act("post", Vec::new()).unwrap();
+    r.act("count", Vec::new()).unwrap();
     r.act("count", Vec::new()).unwrap();
     assert!(r.device_holds().is_empty());
     let s = state(&r);
@@ -553,11 +556,12 @@ fn a_target_with_no_implementation_refuses_and_reads_unavailable() {
     assert_eq!(s["resources"]["status"]["available"], false, "{s}");
     let journal = logs(&r);
     for line in [
-        "showNotification: refused: NotSupportedError",
-        "setAppBadge: refused: NotSupportedError",
+        "showNotification: not supported on linux, where each call does nothing",
+        "setAppBadge: not supported on linux, where each call does nothing",
     ] {
-        assert!(journal.contains(line), "{line} in {journal}");
+        assert_eq!(journal.matches(line).count(), 1, "{line} in {journal}");
     }
+    assert!(!journal.contains("refused"), "{journal}");
 }
 
 /// A package only data code calls (issue 20261030): `app.ts` reaches a file
@@ -598,6 +602,14 @@ fn a_package_only_data_code_imports_is_in_the_plan() {
     )
     .unwrap();
     assert_eq!(extensions(&compile()), ["notifications"]);
+    let graph = contract::source_graph(&contract);
+    assert!(graph.errors.is_empty(), "{:?}", graph.errors);
+    assert_eq!(graph.packages.len(), 1);
+    let package = &graph.packages[0];
+    assert_eq!(package.name, "@exact/notifications");
+    assert!(graph.consulted.contains(&package.manifest));
+    let declaration = package.root.join("exact.json");
+    assert!(graph.sources.iter().any(|s| s.path == declaration));
     let mut r = Runner::boot(
         compile(),
         boxed(Grants(GRANTED)),
@@ -663,4 +675,195 @@ fn a_reminder_cannot_be_tapped_at_a_request_boundary_before_its_show() {
     r.advance(5000.0).unwrap();
     assert_eq!(state(&r)["slots"]["arrived"], "stretch Stretch");
     assert_eq!(state(&r)["notifications"][0]["delivered"], true);
+}
+
+const SHADOWED: &[(&str, &str)] = &[
+    ("child.contract", "use clearAppBadge from \"@exact/notifications\"\ncomponent Child\n  action clear\n    clearAppBadge()\n  view\n    text \"c\"\n"),
+    ("app.contract", "use Child from \"./child.contract\"\nshape Ok\n  ok: bool\ncomponent App\n  mutation done as shape Ok\n  action go\n    send done = clearAppBadge()\n  view\n    column\n      button \"go\" press=go\n      Child()\n"),
+];
+const NONE: [&str; 0] = [];
+
+fn check_sent(path: &std::path::Path, plan: &exact_plan::Plan, steps: &[&str]) -> Vec<String> {
+    assert!(!steps.is_empty());
+    let body = steps.join("\n  expect sent ");
+    let file = contract_syntax::parse(&format!("test \"sent\"\n  expect sent {body}\n")).unwrap();
+    match contract::check_test_substitutes(path, &file, Some(plan)) {
+        Ok(()) => Vec::new(),
+        Err(refused) => refused.into_iter().map(|e| e.message).collect(),
+    }
+}
+
+fn sent_refusals(files: &[(&str, &str)], steps: &[&str]) -> Vec<String> {
+    let app = App::new("sent");
+    for (rel, body) in files {
+        std::fs::write(app.0.join(rel), body).unwrap();
+    }
+    let path = app.0.join("app.contract");
+    let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
+    check_sent(&path, &plan, steps)
+}
+
+#[test]
+fn expect_sent_refuses_module_sends_that_answer_nothing() {
+    let badge = "use setAppBadge, clearAppBadge from \"@exact/notifications\"\nuse serialStatus, SerialStatus from \"@exact/serial\"\ncomponent App\n  resource serial = serialStatus() as shape SerialStatus\n  action badge\n    setAppBadge(contents=3)\n    clearAppBadge()\n  view\n    text serial.state\n";
+    let steps = [
+        "setAppBadge.0.contents == 3",
+        "clearAppBadge times >= 1",
+        "\"setAppBadge\" times == 0",
+        "write times == 0",
+    ];
+    let mut refused = sent_refusals(&[("app.contract", badge)], &steps);
+    let renamed = sent_refusals(SHADOWED, &["clearAppBadge__exact times == 0"]);
+    refused.extend(renamed);
+    let names = "setAppBadge clearAppBadge setAppBadge write clearAppBadge__exact";
+    let why = "action-statement and data-code calls leave no `state.sent` entry";
+    assert_eq!(refused.len(), 5, "{refused:#?}");
+    for (msg, name) in refused.iter().zip(names.split(' ')) {
+        let head = format!("`expect sent {name}`: `{name}` answers nothing: {why}");
+        assert!(msg.contains(&head), "{msg}");
+        assert!(msg.contains("`expect state`"), "{msg}");
+    }
+}
+
+#[test]
+fn an_app_source_spelled_like_another_files_command() {
+    assert_eq!(sent_refusals(SHADOWED, &["clearAppBadge times == 1"]), NONE);
+}
+
+#[test]
+fn sibling_use_order() {
+    let a = "use requestNotificationPermission, NotificationStatus from \"@exact/notifications\"\ncomponent A\n  mutation asked as shape NotificationStatus\n  action ask\n    send asked = requestNotificationPermission()\n  view\n    button \"a\" press=ask\n";
+    let b = "use setAppBadge as requestNotificationPermission from \"@exact/notifications\"\ncomponent B\n  action badge\n    requestNotificationPermission(contents=3)\n  view\n    button \"b\" press=badge\n";
+    let step = "requestNotificationPermission times == 1";
+    for uses in [
+        "use A from \"./a.contract\"\nuse B from \"./b.contract\"\n",
+        "use B from \"./b.contract\"\nuse A from \"./a.contract\"\n",
+    ] {
+        let root = format!("{uses}component App\n  view\n    column\n      A()\n      B()\n");
+        let files = [
+            ("a.contract", a),
+            ("b.contract", b),
+            ("app.contract", &root),
+        ];
+        assert_eq!(sent_refusals(&files, &[step]), NONE);
+    }
+}
+
+#[test]
+fn an_alias_spelled_like_a_linked_send() {
+    for action in ["", "  action badge\n    requestPort(contents=3)\n"] {
+        let src = format!("use setAppBadge as requestPort from \"@exact/notifications\"\nuse serialStatus, SerialStatus from \"@exact/serial\"\ncomponent App\n  resource serial = serialStatus() as shape SerialStatus\n{action}  view\n    text serial.state\n");
+        let app = [("app.contract", src.as_str())];
+        assert_eq!(sent_refusals(&app, &["requestPort times == 0"]), NONE);
+    }
+}
+
+#[test]
+fn a_childs_alias_of_the_roots_source() {
+    let child = "use setAppBadge as loadItems from \"@exact/notifications\"\ncomponent Child\n  action badge\n    loadItems(contents=3)\n  view\n    button \"b\" press=badge\n";
+    let root = "use Child from \"./child.contract\"\nshape Ok\n  ok: bool\ncomponent App\n  mutation result as shape Ok\n  action go\n    send result = loadItems()\n  view\n    column\n      button \"go\" press=go\n      Child()\n";
+    let files = [("child.contract", child), ("app.contract", root)];
+    assert_eq!(sent_refusals(&files, &["loadItems times == 0"]), NONE);
+}
+
+#[test]
+fn a_plan_with_no_entry_on_disk() {
+    const SRC: &str = "use setAppBadge from \"@exact/notifications\"\nshape Item\n  id: string\ncomponent App\n  resource items = loadItems() as shape Item[]\n  action badge\n    setAppBadge(contents=3)\n  view\n    text \"ok\"\n";
+    let app = App::new("no-disk");
+    let path = app.0.join("app.contract");
+    let plan = contract::compile_path_source(&path, SRC).unwrap();
+    assert!(!path.exists());
+    assert_eq!(check_sent(&path, &plan, &["loadItems times == 0"]), NONE);
+}
+
+#[test]
+fn a_quoted_dotted_name() {
+    let src = "use close as closePort, serialStatus, SerialStatus from \"@exact/serial\"\ncomponent App\n  resource serial = serialStatus() as shape SerialStatus\n  view\n    text serial.state\n";
+    let refused = sent_refusals(&[("app.contract", src)], &["\"closePort.0\" times == 0"]);
+    let prefix = "`expect sent closePort.0`: unknown source `closePort.0`; declared sources: ";
+    assert_eq!(refused.len(), 1, "{refused:#?}");
+    assert!(refused[0].starts_with(prefix), "{}", refused[0]);
+}
+
+#[test]
+fn expect_sent_suggestions_and_source_faults_exclude_commands_and_data_only_modules() {
+    let src = "use setAppBadge, clearAppBadge from \"@exact/notifications\"\nuse serialStatus, SerialStatus from \"@exact/serial\"\ncomponent App\n  resource serial = serialStatus() as shape SerialStatus\n  action badge\n    setAppBadge(contents=3)\n    clearAppBadge()\n  view\n    text serial.state\n";
+    let app = App::new("sent-faults");
+    let path = app.0.join("app.contract");
+    std::fs::write(&path, src).unwrap();
+    let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
+
+    // Unknown-source diagnostics and missing-`.0` hints must not suggest
+    // answerless module commands (`setAppBadge`, `clearAppBadge`, `close`, `write`, …).
+    let sent_errs = check_sent(
+        &path,
+        &plan,
+        &["setAppBadge.contents == 3", "nope times == 0"],
+    );
+    assert_eq!(sent_errs.len(), 2, "{sent_errs:#?}");
+    assert!(
+        !sent_errs[0].contains("setAppBadge.0.contents"),
+        "{}",
+        sent_errs[0]
+    );
+    for msg in &sent_errs {
+        for effect in [
+            "setAppBadge",
+            "clearAppBadge",
+            "close",
+            "forget",
+            "setSignals",
+            "write",
+        ] {
+            let after_declared = msg.split("declared sources:").nth(1).unwrap_or("");
+            assert!(
+                !after_declared.contains(effect),
+                "unexpected effect `{effect}` in: {msg}"
+            );
+        }
+        assert!(msg.contains("serialStatus"), "{msg}");
+    }
+
+    // `fail source` / `pass source` / `hold source` refuse answerless module
+    // commands and data-only module names (`serialInput`), and omit them from
+    // unknown-source suggestions.
+    let faults = contract_syntax::parse(
+        "test \"faults\"\n  fail source setAppBadge\n  pass source clearAppBadge\n  fail source serialInput\n  hold source write\n  fail source missingSource\n",
+    )
+    .unwrap();
+    let errs: Vec<String> = contract::check_test_substitutes(&path, &faults, Some(&plan))
+        .unwrap_err()
+        .into_iter()
+        .map(|e| e.message)
+        .collect();
+    assert_eq!(errs.len(), 5, "{errs:#?}");
+    assert!(errs[0].contains("answerless module command"), "{}", errs[0]);
+    assert!(errs[1].contains("answerless module command"), "{}", errs[1]);
+    assert!(errs[2].contains("data-only module name"), "{}", errs[2]);
+    assert!(errs[3].contains("answerless module command"), "{}", errs[3]);
+    let after = errs[4].split("declared sources:").nth(1).unwrap_or("");
+    for excluded in [
+        "setAppBadge",
+        "clearAppBadge",
+        "serialInput",
+        "write",
+        "close",
+    ] {
+        assert!(
+            !after.contains(excluded),
+            "unexpected `{excluded}` in: {}",
+            errs[4]
+        );
+    }
+    assert!(after.contains("serialStatus"), "{}", errs[4]);
+
+    // An app's own source shadowing a child's module command keeps working.
+    let shadowed_app = App::new("shadowed-fault");
+    for (rel, body) in SHADOWED {
+        std::fs::write(shadowed_app.0.join(rel), body).unwrap();
+    }
+    let shadowed_path = shadowed_app.0.join("app.contract");
+    let shadowed_plan = contract::compile_path(&shadowed_path).unwrap();
+    let ok = contract_syntax::parse("test \"ok\"\n  fail source clearAppBadge\n").unwrap();
+    contract::check_test_substitutes(&shadowed_path, &ok, Some(&shadowed_plan)).unwrap();
 }

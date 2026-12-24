@@ -455,5 +455,127 @@ final class FlatLeavesIOSTests: XCTestCase {
         XCTAssertTrue(p.flats.isFlat(3), "overflow:clip is not a scroll container and stays flat")
     }
 
+    /// A layout transition puts the children of a bordered box that clips in
+    /// a clip box (`clipSurface`). Its leaves follow them there in the batch
+    /// that starts the transition, one of presentation alone, and back in
+    /// the batch that ends it.
+    func testLeavesFollowTheirParentIntoALayoutTransitionsClipBox() throws {
+        let clips: [String: Any] = ["border_width": 1.0, "border_color_top": [0, 0, 0, 255], "overflow_x": "hidden", "overflow_y": "hidden"]
+        let p = presenter([["op": "create", "id": 1, "kind": "view", "style": clips]] + bar(2, x: 0)
+            + [["op": "create", "id": 3, "kind": "view", "props": ["testId": "middle"]],
+               ["op": "frame", "id": 3, "x": 5.0, "y": 0.0, "w": 3.0, "h": 20.0],
+               ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+               ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 100.0, "h": 20.0]])
+        let parent = try XCTUnwrap(p.views[1])
+        XCTAssertTrue(p.flats.isFlat(2))
+        func holdsLeaf(_ layer: CALayer) -> Bool { layer.sublayers?.contains { $0.frame == CGRect(x: 0, y: 0, width: 3, height: 20) } ?? false }
+        func resize(_ width: Double) {
+            p.apply(wireBatch([["op": "present", "id": 1, "property": "layout", "x": 0.0, "y": 0.0, "w": width, "h": 0.0]]))
+        }
+        XCTAssertNil(parent.clipBox)
+        XCTAssertTrue(holdsLeaf(parent.layer))
+        resize(20)
+        let box = try XCTUnwrap(parent.clipBox, "the transition's clip box")
+        XCTAssertTrue(holdsLeaf(box.layer), "resizing: in the clip box")
+        XCTAssertFalse(holdsLeaf(parent.layer))
+        resize(0)
+        XCTAssertNil(parent.clipBox)
+        XCTAssertTrue(holdsLeaf(parent.layer), "resized: back in the box")
+    }
+
+    /// A presenter's filtered boxes, recording the views a batch touched.
+    private final class FilteredBoxes: BoxFilterSet {
+        var touches: [UIView] = []
+        let isEmpty = false, drawing = false
+        func add(_ view: NodeView, render: @escaping (Bool) -> Void) {}
+        func remove(_ view: NodeView) {}
+        func touched(_ view: UIView) { touches.append(view) }
+        func changed(_ view: UIView) {}
+        func landed(_ view: NodeView) {}
+        func filtered(above view: UIView) -> Bool { false }
+        func render() {}
+        func reset() {}
+    }
+
+    /// A filtered box draws again when a leaf in it changes. A leaf in a flat
+    /// box touches the view both are drawn in, in a batch of presentation
+    /// alone and in any other.
+    func testAChangedLeafInAFlatBoxTouchesTheViewItIsDrawnIn() throws {
+        let boxes = FilteredBoxes(), make = BoxFilterLink.makeSet
+        BoxFilterLink.makeSet = { boxes }
+        defer { BoxFilterLink.makeSet = make }
+        let p = presenter(strip())
+        let strip = try XCTUnwrap(p.views[1])
+        XCTAssertTrue(p.flats.isFlat(3) && p.flats.isFlat(2), "the dot is a leaf in a flat box")
+        let ops: [(name: String, op: [String: Any])] = [
+            ("presentation alone", ["op": "present", "id": 3, "property": "opacity", "x": 0.5, "y": 0.0, "w": 0.0, "h": 0.0]),
+            ("a frame", ["op": "frame", "id": 3, "x": 7.0, "y": 2.0, "w": 7.0, "h": 7.0])]
+        for (name, op) in ops {
+            boxes.touches = []
+            p.apply(wireBatch([op]))
+            XCTAssertTrue(boxes.touches.contains { $0 === strip }, name)
+        }
+    }
+
+    func testAgentLayoutAppliesPresentedScrollShiftToFlatLeaves() throws {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
+            throw missing("scene", "a running scroll's presentation layer requires a window in a scene")
+        }
+        let session = ExactApp.shared.makeSession(label: "flat-leaf-presented-scroll")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(plan: try InlineFrameFixture.plan(), size: CGSize(width: 320, height: 120)).error)
+        let leafID = Int(try XCTUnwrap(session.presenter.views.keys.max()))
+        let p = session.presenter
+        p.reset()
+        let hostVC = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = hostVC
+        window.makeKeyAndVisible()
+        hostVC.view.addSubview(p.viewport)
+        p.viewport.frame = CGRect(x: 0, y: 0, width: 320, height: 120)
+        p.viewport.layoutIfNeeded()
+        defer { window.isHidden = true }
+        let scrollerID = leafID + 10, wrapperID = leafID + 11
+        p.apply(wireBatch([
+            ["op": "create", "id": scrollerID, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": wrapperID, "kind": "view", "props": ["testId": "flat-host"]],
+            ["op": "create", "id": leafID, "kind": "view", "style": ["background_color": [200, 0, 0, 255], "written": ["background_color"]]],
+            ["op": "children", "id": wrapperID, "ids": [leafID]],
+            ["op": "children", "id": scrollerID, "ids": [wrapperID]],
+            ["op": "roots", "ids": [scrollerID]],
+            ["op": "frame", "id": scrollerID, "x": 0.0, "y": 0.0, "w": 320.0, "h": 120.0],
+            ["op": "content", "id": scrollerID, "w": 320.0, "h": 500.0],
+            ["op": "frame", "id": wrapperID, "x": 0.0, "y": 0.0, "w": 320.0, "h": 500.0],
+            ["op": "frame", "id": leafID, "x": 10.0, "y": 20.0, "w": 80.0, "h": 30.0],
+        ]))
+        XCTAssertTrue(p.flats.isFlat(UInt32(leafID)), "leaf stays flat inside a non-scrolling host within a scroller")
+        let scroller = try XCTUnwrap(p.views[UInt32(scrollerID)]?.scroll)
+        let host = try XCTUnwrap(p.flats.host(of: UInt32(leafID)))
+        let startBounds = scroller.bounds
+        let travel: CGFloat = 100
+        scroller.contentOffset.y = startBounds.minY + travel
+        let motion = CABasicAnimation(keyPath: "bounds")
+        motion.fromValue = NSValue(cgRect: startBounds)
+        motion.toValue = NSValue(cgRect: scroller.bounds)
+        motion.duration = 10
+        motion.speed = 0
+        motion.timeOffset = 0
+        motion.fillMode = .both
+        motion.isRemovedOnCompletion = false
+        scroller.layer.add(motion, forKey: "flat-leaf-scroll-test")
+        defer { scroller.layer.removeAllAnimations() }
+        let limit = Date(timeIntervalSinceNow: 5)
+        while !(abs((scroller.layer.presentation()?.bounds.minY ?? .nan) - startBounds.minY) < 0.5), Date() < limit {
+            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+        }
+        XCTAssertEqual(PresentedScrolls(p.viewport).shift(of: host.container).y, travel, accuracy: 0.5)
+        let agent = Agent(session: session)
+        let rows = try XCTUnwrap(agent.layout()["nodes"] as? [[String: Any]])
+        let row = try XCTUnwrap(rows.first { ($0["id"] as? Int) == leafID })
+        XCTAssertEqual(try XCTUnwrap(row["y"] as? Double), 20, accuracy: 0.5, "bulk layout reports flat leaf at presented scroll offset")
+        let detail = agent.layoutNodeDetail(leafID, includePlan: false, bars: [:], scrolls: PresentedScrolls(p.viewport))
+        let vp = try XCTUnwrap((detail["space"] as? [String: Any])?["viewport"] as? [String: Any], "\(detail)")
+        XCTAssertEqual(try XCTUnwrap(vp["y"] as? Double), 20, accuracy: 0.5, "targeted layout reports flat leaf at presented scroll offset")
+    }
 }
 #endif

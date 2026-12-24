@@ -33,10 +33,9 @@
 // (its id and name) reaches no compiled code, only the bundle, executable and framework names and Info.plists,
 // entitlements, the receipt, the signatures and compat.json's `inputs.app`, all of which this writes again. Nor do its
 // grants: what they link is `inputs.linked` (a development archive links every capability), they are enforced at run
-// time from the fitted compat.json, and what they reach (usage keys, entitlements) is written again here. Nor do its
-// icons: `inputs.icons` names the manifest's icon files only so that a new icon is a new binary cohort (an update
-// cannot redraw one); no compiled code reads it, and the icons themselves (Assets.car, AppIcon*.png, CFBundleIcons)
-// are drawn again here, as a full build draws them. compat.json's other inputs must still be the base's.
+// time from the fitted compat.json, and what they reach (usage keys, entitlements) is written again here.
+// The icon fields `inputs.icons` and `inputs.appIcon` identify artwork an update cannot redraw. Repacking rebuilds
+// Assets.car, AppIcon*.png and CFBundleIcons. compat.json's other inputs must still be the base's.
 import { experimental, spawnSync } from './toolchain.mjs';
 import { appleCargo } from '../../scripts/cargo-check.mjs';
 import { createHash } from 'node:crypto';
@@ -52,9 +51,9 @@ import { prepareRustBundle, nativeSource } from '../../scripts/rust.mjs';
 import { bakeOutside, bakedEntryAssets, linkedInputs } from '../../scripts/linked-plan.mjs';
 import { bakedSettings } from '../../js/bake/src/__exact_env.mjs';
 import { copyWidgetFonts, hasEntries, platformWidgetEntries, widgetExtensionInfo, widgetId, widgetsDigest } from './widgets.mjs';
-import { EXTENSION_KINDS, extensionKinds, notificationService, withoutExtensions } from './extensions.mjs';
+import { EXTENSION_KINDS, extensionKinds, notificationService, shareTargetOn, withoutExtensions } from './extensions.mjs';
 import { appleAssetsKey, bakedAssetInputs, frameworkInfo, frameworkVersions, iosAssets, plistFile } from './assets.mjs';
-import { buildInfo } from './buildinfo.mjs';
+import { buildInfo, sourceDateEpoch } from './buildinfo.mjs';
 import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
 import { nativeExtras } from './native-extras.mjs';
 import { signsGrant } from './presence.mjs';
@@ -114,7 +113,7 @@ const bindingOf = (compat, key) => key === 'embedded' && compat.embedded && type
 /** compat.json's inputs but for the app's identity, its icons and its grants, which reach no compiled code
  * (`inputs.linked` says what the grants link; the icons are bundle resources repack draws again): the base may be
  * another app's, such as a template built with the placeholder icon. */
-export const withoutApp = ({ app: _app, icons: _icons, grantCeiling: _c, rustGrants: _r, javascriptGrants: _j, ...inputs }) => inputs;
+export const withoutApp = ({ app: _app, icons: _icons, appIcon: _appIcon, grantCeiling: _c, rustGrants: _r, javascriptGrants: _j, ...inputs }) => inputs;
 /** The compat.json fields a bake changed that the base's binary was built to provide: none, or what refuses a repack. */
 export const bindingChanges = (baseCompat, compat) => {
   const differs = BINDING.filter(key => canonical(bindingOf(baseCompat, key)) !== canonical(bindingOf(compat, key)));
@@ -166,6 +165,7 @@ export const repackedBuild = (base, baked, app, own) => {
 
 export async function repack(args) {
   if (!experimental()) refuse('repack is experimental: set EXACT_EXPERIMENTAL=1');
+  sourceDateEpoch(process.env);
   const at = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : null;
   const baseIpa = at('--base'), ipa = at('--archive') && resolve(process.cwd(), at('--archive'));
   const appArg = args.find((a, i) => !a.startsWith('--') && !['--base', '--archive', '--extensions'].includes(args[i - 1]));
@@ -182,7 +182,7 @@ export async function repack(args) {
   // What only a full build makes.
   if (app.manifest.game) refuse('a game builds in full');
   if (appClip(app)) refuse('an App Clip is a second bundle');
-  if (app.manifest.share_target) refuse('a share extension is a second bundle');
+  if (shareTargetOn(app.manifest.share_target, 'ios')) refuse('a share extension is a second bundle');
   if (app.hasGpu || gpuModules(app.manifest).length) refuse('a GPU crate is part of the bundle\'s native build');
   if (existsSync(resolve(app.dir, 'data/Cargo.toml'))) refuse('an app with a Rust data crate bakes with its own compiled code');
   if (existsSync(resolve(app.dir, 'library')) || app.manifest.library) refuse('a package framework builds in full');
@@ -361,8 +361,8 @@ export async function repack(args) {
     const ent = resolve(work, 'entitlements.plist');
     writeFileSync(ent, entitled);
     if (widgets) {
-      const group = JSON.parse(tool('plutil', ['-convert', 'json', '-o', '-', ent]).stdout)['keychain-access-groups'][0];
-      tool('plutil', ['-insert', 'ExactKeychainAccessGroup', '-string', group, infoPath]);
+      const group = JSON.parse(tool('plutil', ['-convert', 'json', '-o', '-', ent]).stdout)['keychain-access-groups']?.[0];
+      if (group) tool('plutil', ['-insert', 'ExactKeychainAccessGroup', '-string', group, infoPath]);
       tool('plutil', ['-insert', 'ExactWidgetTypeScript', '-bool', String(existsSync(resolve(app.dir, 'app.ts'))), infoPath]);
       // ExactCore's Info.plist takes the app's versions and device capabilities (packageWidgets): the base's stands
       // only while its minimum OS and capabilities are the base app's, and takes this app's versions.
@@ -390,7 +390,7 @@ export async function repack(args) {
     const build = repackedBuild(baseReceipt.build, baked, app, { compat, graph, assets: { key: assetsKey, keys: assetKeys, stamp: swiftc } });
     mark('entitlements');
     const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: made.destination, target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id });
-    writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written));
+    writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written, app.dir, { identityKind: 'ad-hoc' }));
     mark('receipt');
     tool('codesign', ['--force', '--sign', '-', '--timestamp=none', ...(made.device ? ['--entitlements', ent] : []), bundle], { stdio: 'ignore' });
     mark('sign');

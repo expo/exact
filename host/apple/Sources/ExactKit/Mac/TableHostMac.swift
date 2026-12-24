@@ -32,6 +32,18 @@ package final class TableHost {
         pressCell = nil
     }
 
+    /// The click that a table's action or delegate call for `row` was sent
+    /// for: the application's current event while AppKit tracks a left
+    /// click on that row (the table's `clickedRow`, which is -1 once the
+    /// tracking has ended), the click's down or its release. Nil for a
+    /// press from the keyboard, VoiceOver, spring-loading or code, whatever
+    /// click is still current.
+    package func click(on row: Int, of table: NSTableView) -> NSEvent? {
+        guard row >= 0, table.clickedRow == row, let event = NSApp.currentEvent,
+              event.type == .leftMouseDown || event.type == .leftMouseUp, event.window === table.window else { return nil }
+        return event
+    }
+
     /// Observe AppKit's contact without replacing the table's tracking loop.
     func pointer(_ event: NSEvent) {
         switch event.type {
@@ -67,11 +79,14 @@ package final class TableHost {
     init(_ presenter: Presenter) { self.presenter = presenter }
 
     private var sectionTables: [UInt32: WindowedTableSections] = [:]
-    private var splitList: UInt32?
-    package func setSplitList(_ id: UInt32?) {
-        guard id != splitList else { return }
-        splitList = id
+    private var splitLists: Set<UInt32> = []
+    package func setSplitLists(_ ids: Set<UInt32>) {
+        guard ids != splitLists else { return }
+        splitLists = ids
         decide()
+    }
+    package func setSplitList(_ id: UInt32?) {
+        setSplitLists(id.map { [$0] } ?? [])
     }
 
     /// Why `list` is not a table; nil when it is one.
@@ -98,8 +113,9 @@ package final class TableHost {
         for (id, feed) in feeds where presenter.views[id] == nil || presenter.listViews[id] == nil { feeds[id] = nil; said[id] = nil; feed.remove() }
         for (id, list) in presenter.listViews {
             let windowed = presenter.collections.owns(id)
-            let projection = id == splitList && windowed ? sectionTables[id] : nil
-            let sections = projection != nil || (id == splitList && !windowed && (list.props["listStyle"] != nil ||
+            let isSplit = splitLists.contains(id)
+            let projection = isSplit && windowed ? sectionTables[id] : nil
+            let sections = projection != nil || (isSplit && !windowed && (list.props["listStyle"] != nil ||
                 rowChildren[id]?.contains { presenter.views[$0]?.props["semanticTag"] == "section" } == true))
             let why = painted ? "" : refusal(list, splitSections: sections)
             if let feed = feeds[id], feed.sections != sections {
@@ -140,7 +156,7 @@ package final class TableHost {
     }
     /// The list's logical children, including a windowed list's spacers.
     func children(_ list: UInt32, _ want: [NodeView]) {
-        if let splitList { feeds[splitList]?.updateSection(list, children: want) }
+        for splitList in splitLists { feeds[splitList]?.updateSection(list, children: want) }
         if presenter?.listViews[list] != nil {
             rowChildren[list] = want.map(\.id)
             var next: [UInt32: UInt32] = [:]
@@ -305,6 +321,11 @@ package final class TableHost {
     /// `state.tables` (the agent): each list that is a table.
     var summary: [[String: Any]] { feeds.values.sorted { $0.id < $1.id }.map(\.summary) }
 
+    /// Whether any active native table feed currently holds row wrapper `id`.
+    func holdsRow(_ id: UInt32) -> Bool {
+        guard !feeds.isEmpty else { return false }
+        return feeds.values.contains { $0.holdsRowID(id) }
+    }
     /// After a batch's ops (`Presenter.apply`).
     func sync(_ batch: Batch) {
         for op in batch.ops where op.op == .collections {
@@ -347,7 +368,7 @@ package final class TableHost {
         feeds.values.forEach { $0.remove() }
         feeds.removeAll()
         sectionTables.removeAll()
-        splitList = nil
+        splitLists.removeAll()
         said.removeAll()
         rowChildren.removeAll()
         nextRow.removeAll()

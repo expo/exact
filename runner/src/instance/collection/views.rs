@@ -1,7 +1,7 @@
 //! Wrapper/spacer views use the same kernel operations and styles as authored UI.
 use super::*;
 use crate::instance::document::ListChild;
-use exact_kernel::{PropValue, StyleId};
+use exact_kernel::{PropValue, StyleId, StyleValue};
 pub(super) fn style(
     u: &mut Update<'_>,
     view: ViewId,
@@ -151,6 +151,14 @@ fn main_size(axis: ListAxis) -> &'static str {
         ListAxis::Horizontal => "width",
     }
 }
+
+fn spacer_extent(size: f64) -> Result<f64, InstanceError> {
+    if (0.0..=f64::from(f32::MAX)).contains(&size) {
+        Ok(size)
+    } else {
+        Err(index_error(index::IndexError::ExtentOverflow))
+    }
+}
 /// A spacer's rows for `size`.
 fn spacer_rows(axis: ListAxis, size: f64) -> Vec<(&'static str, Value)> {
     match axis {
@@ -203,9 +211,10 @@ impl Collection {
         self.align_end = next;
         true
     }
-    /// Leading safe-end underflow slack, kept outside [`SizeIndex`] so scroll
-    /// extent, anchoring, end-follow and edge detection stay loop-free.
-    pub(super) fn underflow_slack(&self) -> f64 {
+    /// Leading safe-end underflow slack in the last report's port changed by
+    /// `moved`, kept outside [`SizeIndex`] so scroll extent, anchoring,
+    /// end-follow and edge detection stay loop-free.
+    pub(super) fn underflow_slack(&self, moved: f64) -> f64 {
         if !self.align_end
             || self.axis != ListAxis::Vertical
             || (self.index.len() == 0 && self.fixed.is_none())
@@ -215,7 +224,7 @@ impl Collection {
         let Some(g) = &self.geometry else {
             return 0.0;
         };
-        let inner = g.port_main - g.padding[0] - g.padding[1];
+        let inner = g.port_main + moved - g.padding[0] - g.padding[1];
         let slack = (inner - self.index.total_height()).max(0.0);
         if slack > 0.01 {
             slack
@@ -223,27 +232,56 @@ impl Collection {
             0.0
         }
     }
+    /// Reconcile `self.slack_spacer` with [`Self::underflow_slack`]`(moved)`,
+    /// and, with `emit_parent`, the list's children with a spacer that came or
+    /// went. Whether anything changed.
+    pub(super) fn sync_slack_spacer(
+        &mut self,
+        u: &mut Update<'_>,
+        moved: f64,
+        emit_parent: bool,
+    ) -> Result<bool, InstanceError> {
+        let slack = spacer_extent(self.underflow_slack(moved))?;
+        match self.slack_spacer {
+            None if slack == 0.0 => return Ok(false),
+            Some((_, old)) if slack > 0.0 && (old - slack).abs() <= 0.01 => return Ok(false),
+            Some((view, _)) if slack > 0.0 => {
+                style(u, view, &[(main_size(self.axis), Value::Number(slack))])?;
+                self.slack_spacer = Some((view, slack));
+                return Ok(true);
+            }
+            Some((view, _)) => {
+                u.ops.push(Op::DestroyView { id: view });
+                self.slack_spacer = None;
+                if emit_parent {
+                    debug_assert_eq!(self.children.first(), Some(&view), "the spacer leads");
+                    self.children.remove(0);
+                }
+            }
+            None => {
+                let view =
+                    spacer_with(u, self.axis, slack, exact_kernel::rows::LIST_SLACK_DATASET)?;
+                self.slack_spacer = Some((view, slack));
+                if emit_parent {
+                    self.children.insert(0, view);
+                }
+            }
+        }
+        if emit_parent {
+            u.ops.push(Op::SetChildren {
+                id: self.view,
+                children: self.children.clone(),
+            });
+        }
+        Ok(true)
+    }
+
     pub(super) fn emit_children(&mut self, u: &mut Update<'_>) -> Result<(), InstanceError> {
         self.sync_undisplayed(u)?;
         self.fixed_accessibility(u);
         let mut children = Vec::with_capacity(self.mounted.len() + 5);
-        let slack = self.underflow_slack();
-        if slack > 0.0 {
-            if let Some((view, old)) = &mut self.slack_spacer {
-                if (*old - slack).abs() > 0.01 {
-                    style(u, *view, &[(main_size(self.axis), Value::Number(slack))])?;
-                    *old = slack;
-                }
-                children.push(*view);
-            } else {
-                let view =
-                    spacer_with(u, self.axis, slack, exact_kernel::rows::LIST_SLACK_DATASET)?;
-                self.slack_spacer = Some((view, slack));
-                children.push(view);
-            }
-        } else if let Some((view, _)) = self.slack_spacer.take() {
-            u.ops.push(Op::DestroyView { id: view });
-        }
+        self.sync_slack_spacer(u, 0.0, false)?;
+        children.extend(self.slack_spacer.map(|(v, _)| v));
         if let Some(fixed) = &self.fixed {
             children.extend_from_slice(&fixed.roots[0]);
         }
@@ -255,7 +293,7 @@ impl Collection {
             if skipped > 0.0 {
                 // The rows' extents count a gap after each; the list lays
                 // its own out after the spacer (`sizing.rs`).
-                let gap = (skipped - self.sizing.gap).max(0.0);
+                let gap = spacer_extent((skipped - self.sizing.gap).max(0.0))?;
                 if let Some((view, old)) = self.spacers.get_mut(spacer_count) {
                     if *old != gap {
                         style(u, *view, &[(main_size(self.axis), Value::Number(gap))])?;
@@ -294,7 +332,7 @@ impl Collection {
     /// The list view's children, in order, with what their ops left in a
     /// kernel: each spacer's rows at its size, each wrapper's rows and its
     /// role, key and published place.
-    pub(in crate::instance) fn document_children(
+    pub(super) fn document_children(
         &self,
         plan: &Plan,
     ) -> Result<Vec<ListChild<'_>>, InstanceError> {
@@ -382,7 +420,28 @@ pub(super) fn validate_row(
         // (files F14: "0px 0px" was refused and the list drew nothing).
         let allowed = match style.name() {
             "position_type" => value == &Value::str("relative") || value == &Value::str("static"),
-            "margin_top" | "margin_bottom" => value.as_number().is_some_and(|n| n >= 0.0),
+            "margin_top" | "margin_bottom" => {
+                let margin = match value {
+                    Value::Number(n) => StyleValue::Number(*n),
+                    _ => StyleValue::Text(
+                        value
+                            .as_str()
+                            .ok_or_else(|| invalid("a collection row margin must be a length"))?
+                            .into(),
+                    ),
+                };
+                let _theme = (!plan.theme.is_empty() && matches!(margin, StyleValue::Text(_)))
+                    .then(|| {
+                        exact_kernel::style::theme::bind(&bridge::theme_table_at(plan, root.tuple))
+                    });
+                exact_kernel::style::window_margin(&margin).map_err(|why| {
+                    invalid(&format!(
+                        "collection row {} value {value:?} {why}",
+                        style.name()
+                    ))
+                })?;
+                true
+            }
             _ => true,
         };
         if !allowed {

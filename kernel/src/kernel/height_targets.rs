@@ -29,20 +29,14 @@ impl Kernel {
     ) -> Result<Vec<PresentedHeight>, KernelError> {
         self.mirror();
         let slot = self.layout_root_slot(root, offer)?;
-        for (i, owner) in owners.iter().enumerate() {
-            self.validate_presented_height(
-                slot,
-                PresentedHeight {
-                    node: *owner,
-                    epoch: self.epoch,
-                    px: 0.0,
-                },
-            )?;
-            if self.arena.style(owner.index).box_sizing != BoxSizing::BorderBox {
-                return Err(LayoutError::UnsupportedHeightMeasurement(*owner).into());
+        let mut seen = crate::id::IdSet::default();
+        for &node in owners {
+            self.validate_height_owner(slot, node)?;
+            if self.arena.style(node.index).box_sizing != BoxSizing::BorderBox {
+                return Err(LayoutError::UnsupportedHeightMeasurement(node).into());
             }
-            if owners[..i].contains(owner) {
-                return Err(LayoutError::DuplicatePresentedHeight(*owner).into());
+            if owners.len() > 1 && !seen.insert(node) {
+                return Err(LayoutError::DuplicatePresentedHeight(node).into());
             }
         }
         if owners.is_empty() {
@@ -50,7 +44,7 @@ impl Kernel {
         }
         // The offer's viewport, as the layout that follows will have it: a
         // popover's block is that viewport (`imply_blocks`).
-        self.replace_env(self.arena.env().with_viewport(offer))?;
+        self.apply_layout_viewport(offer)?;
         self.imply_blocks();
         if !self.arena.readers.observers.is_empty() || !self.arena.ignoring.is_empty() {
             return self.measure_heights_solved(root, offer, owners);

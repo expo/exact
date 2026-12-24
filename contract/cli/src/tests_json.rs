@@ -1,6 +1,6 @@
 //! The tests as JSON for the driver (LLP 1012).
 
-use contract_syntax::{Expr, Step, TapForm, TestDecl, TicketAnswer};
+use contract_syntax::{DuringOp, Expr, LayoutOperand, Step, TapForm, TestDecl, TicketAnswer};
 
 /// A JSON string.
 fn q(s: &str, out: &mut String) {
@@ -18,6 +18,31 @@ fn q(s: &str, out: &mut String) {
     out.push('"');
 }
 
+/// One test as JSON: `{"name":…,"steps":[{"op":…}]}`.
+pub fn test_json(t: &TestDecl) -> String {
+    let mut s = String::new();
+    write_test_json(t, &mut s);
+    s
+}
+
+fn write_test_json(t: &TestDecl, s: &mut String) {
+    s.push_str("{\"name\":");
+    q(&t.name, s);
+    if !t.hosts.is_empty() {
+        s.push_str(",\"hosts\":[");
+        for (i, h) in t.hosts.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            q(h, s);
+        }
+        s.push(']');
+    }
+    s.push_str(",\"steps\":");
+    steps_json(&t.steps, s);
+    s.push('}');
+}
+
 /// The tests as JSON for the driver: `[{"name":…,"steps":[{"op":…}]}]`,
 /// written by hand — no serde anywhere in the runtime (LLP 1012).
 pub fn tests_json(tests: &[TestDecl]) -> String {
@@ -26,24 +51,91 @@ pub fn tests_json(tests: &[TestDecl]) -> String {
         if ti > 0 {
             s.push(',');
         }
-        s.push_str("{\"name\":");
-        q(&t.name, &mut s);
-        if !t.hosts.is_empty() {
-            s.push_str(",\"hosts\":[");
-            for (i, h) in t.hosts.iter().enumerate() {
-                if i > 0 {
-                    s.push(',');
-                }
-                q(h, &mut s);
-            }
-            s.push(']');
-        }
-        s.push_str(",\"steps\":");
-        steps_json(&t.steps, &mut s);
-        s.push('}');
+        write_test_json(t, &mut s);
     }
     s.push(']');
     s
+}
+
+#[test]
+fn positioned_taps_keep_their_form_and_point_through_formatting_and_perf() {
+    let src = "test \"positions\"\n  perf\n    tap \"pad\" at 40 30\n    tap \"pad\" contextmenu at 0.05 2\n    tap \"pad\" dblclick at -1 3\n";
+    let tests = crate::tests(src).unwrap();
+    let formatted = contract_syntax::fmt::format(src).unwrap();
+    assert_eq!(
+        tests_json(&tests),
+        tests_json(&crate::tests(&formatted).unwrap())
+    );
+    let json: serde_json::Value = serde_json::from_str(&tests_json(&tests)).unwrap();
+    assert_eq!(
+        json[0]["steps"][0]["steps"],
+        serde_json::json!([
+            {"op": "tap", "target": "pad", "form": "press", "at": [40, 30], "line": 3},
+            {"op": "tap", "target": "pad", "form": "contextmenu", "at": [0.05, 2], "line": 4},
+            {"op": "tap", "target": "pad", "form": "dblclick", "at": [-1, 3], "line": 5},
+        ])
+    );
+    assert!(crate::tests("test \"dot\"\n  tap \"pad\" at .05 2\n").is_err());
+    assert!(crate::tests("test \"order\"\n  tap \"pad\" at 1 2 contextmenu\n").is_err());
+}
+
+#[test]
+fn other_tap_forms_refuse_the_extra_point() {
+    for (step, form) in [
+        ("tap midi \"keys\" 90 3c 64", "midi"),
+        ("tap midi \"keys\" clock 120 100", "midi"),
+        ("tap \"@browser\" dismissed", "held ticket"),
+        ("tap \"@browser\" \"at\"", "held ticket"),
+        ("tap listed alarms \"wake\"", "listed"),
+        ("tap listed alarms \"wake\" kind alarm stop", "listed"),
+        ("tap \"pad\" hover", "hover"),
+        ("tap \"pad\" dblclick touch", "dblclick touch"),
+        ("tap \"pad\" pinch 1.5 at 4 2", "pinch"),
+        ("tap \"pad\" swipe down at 4 2", "swipe"),
+        ("tap \"pad\" wheel -3 4", "wheel"),
+        ("tap \"pad\" history -1", "history"),
+        ("tap \"pad\" into \"row\"", "into"),
+        ("tap \"pad\" modifiers \"\"", "modifiers"),
+        ("tap \"pad\" modifiers \"Shift\"", "modifiers"),
+        ("tap \"pad\" mediasession \"play\"", "mediasession"),
+        ("tap \"pad\" mediasession \"seekto\" 10", "mediasession"),
+        (
+            "tap \"pad\" drop file \"a\" text \"b\" url \"https://example.com\"",
+            "drop",
+        ),
+        ("tap \"pad\" drag 10 -5", "drag"),
+        ("tap \"pad\" drag to \"row\" at 4 2", "drag"),
+        ("tap \"pad\" drag 10 -5 from 4 2 then 5 0 over 100", "drag"),
+    ] {
+        crate::tests(&format!("test \"t\"\n  {step}\n")).unwrap();
+        let error = crate::tests(&format!("test \"t\"\n  {step} at 1 2\n")).unwrap_err();
+        assert_eq!(error.id, "syntax-tap-point-unsupported", "{step}");
+        assert_eq!(
+            error.message,
+            format!("the `{form}` tap form does not support a point in a test"),
+            "{step}"
+        );
+    }
+}
+
+#[test]
+fn tap_point_refusal_names_the_full_form() {
+    for (tail, form) in [
+        ("contextmenu modifiers \"Shift\"", "contextmenu modifiers"),
+        ("dblclick modifiers \"\"", "dblclick modifiers"),
+        ("hover modifiers \"Shift\"", "hover modifiers"),
+        ("wheel -3 4 hold", "wheel hold"),
+        ("down", "down"),
+    ] {
+        let error =
+            crate::tests(&format!("test \"t\"\n  tap \"pad\" {tail} at 1 2\n")).unwrap_err();
+        assert_eq!(error.id, "syntax-tap-point-unsupported", "{tail}");
+        assert_eq!(
+            error.message,
+            format!("the `{form}` tap form does not support a point in a test"),
+            "{tail}"
+        );
+    }
 }
 
 /// A list of steps as JSON, each with its line.
@@ -59,7 +151,7 @@ fn steps_json(steps: &[Step], s: &mut String) {
 }
 
 /// A drag leg's `during` ops, when it names any.
-fn during_json(during: &[String], s: &mut String) {
+fn during_json(during: &[DuringOp], s: &mut String) {
     if during.is_empty() {
         return;
     }
@@ -68,9 +160,54 @@ fn during_json(during: &[String], s: &mut String) {
         if i > 0 {
             s.push(',');
         }
-        q(op, s);
+        match op {
+            DuringOp::Read(text) => q(text, s),
+            DuringOp::Expect(step) => {
+                debug_assert!(step.admitted_during_expect());
+                step_json(step, s);
+            }
+        }
     }
     s.push(']');
+}
+
+/// What a `drop` or `dragenter` step carries: `files` always, `items` as `{"type","data"}` objects when there are
+/// any, and `text` and `url` when written (LLP 1094.002 D6)
+fn drag_offer_json(
+    files: &[String],
+    items: &[(String, String)],
+    text: &Option<String>,
+    url: &Option<String>,
+    s: &mut String,
+) {
+    s.push_str("\"files\":[");
+    for (i, file) in files.iter().enumerate() {
+        if i > 0 {
+            s.push(',');
+        }
+        q(file, s);
+    }
+    s.push(']');
+    if !items.is_empty() {
+        s.push_str(",\"items\":[");
+        for (i, (ty, data)) in items.iter().enumerate() {
+            if i > 0 {
+                s.push(',');
+            }
+            s.push_str("{\"type\":");
+            q(ty, s);
+            s.push_str(",\"data\":");
+            q(data, s);
+            s.push('}');
+        }
+        s.push(']');
+    }
+    for (key, value) in [("text", text), ("url", url)] {
+        if let Some(value) = value {
+            s.push_str(&format!(",\"{key}\":"));
+            q(value, s);
+        }
+    }
 }
 
 /// One step as JSON: `{"op":…,…,"line":n}`.
@@ -85,6 +222,7 @@ fn step_json(step: &Step, s: &mut String) {
             target,
             form,
             modifiers,
+            at,
             ..
         } => {
             s.push_str("{\"op\":\"tap\",\"target\":");
@@ -116,21 +254,27 @@ fn step_json(step: &Step, s: &mut String) {
                 TapForm::Wheel { dx, dy } => {
                     s.push_str(&format!("\"wheel\",\"wheel\":[{dx},{dy}]"))
                 }
-                TapForm::Drop { files, text, url } => {
-                    s.push_str("\"drop\",\"files\":[");
-                    for (i, file) in files.iter().enumerate() {
-                        if i > 0 {
-                            s.push(',');
-                        }
-                        q(file, s);
+                TapForm::Drop {
+                    files,
+                    items,
+                    text,
+                    url,
+                    refused,
+                } => {
+                    s.push_str("\"drop\",");
+                    drag_offer_json(files, items, text, url, s);
+                    if *refused {
+                        s.push_str(",\"refused\":true");
                     }
-                    s.push(']');
-                    for (key, value) in [("text", text), ("url", url)] {
-                        if let Some(value) = value {
-                            s.push_str(&format!(",\"{key}\":"));
-                            q(value, s);
-                        }
-                    }
+                }
+                TapForm::DragEnter {
+                    files,
+                    items,
+                    text,
+                    url,
+                } => {
+                    s.push_str("\"dragenter\",");
+                    drag_offer_json(files, items, text, url, s);
                 }
                 // @ref LLP 1098 D10 — the platform's action, never a press.
                 TapForm::MediaSession { action, seconds } => {
@@ -140,6 +284,15 @@ fn step_json(step: &Step, s: &mut String) {
                         s.push_str(&format!(",\"seconds\":{n}"));
                     }
                 }
+            }
+            if let Some((x, y)) = at {
+                debug_assert!(
+                    matches!(
+                        form,
+                        TapForm::Press | TapForm::Hover | TapForm::Dblclick | TapForm::Contextmenu
+                    ) && modifiers.is_empty()
+                );
+                s.push_str(&format!(",\"at\":[{x},{y}]"));
             }
             if !modifiers.is_empty() {
                 s.push_str(",\"modifiers\":");
@@ -391,6 +544,14 @@ fn step_json(step: &Step, s: &mut String) {
                 q(method, s);
             }
         }
+        Step::HoldSource { source, .. } => {
+            s.push_str("{\"op\":\"hold-source\",\"source\":");
+            q(source, s);
+        }
+        Step::ReleaseSource { source, .. } => {
+            s.push_str("{\"op\":\"release-source\",\"source\":");
+            q(source, s);
+        }
         Step::PassSource { source, .. } => {
             s.push_str("{\"op\":\"pass-source\",\"source\":");
             q(source, s);
@@ -530,6 +691,17 @@ fn step_json(step: &Step, s: &mut String) {
         Step::Background { ms, .. } => {
             s.push_str(&format!("{{\"op\":\"background\",\"ms\":{ms}"));
         }
+        Step::KeyboardHeight { points, .. } => match points {
+            Some(points) => {
+                s.push_str(&format!("{{\"op\":\"keyboard-height\",\"points\":{points}"))
+            }
+            None => s.push_str("{\"op\":\"keyboard-height\",\"clear\":true"),
+        },
+        Step::AwaitKeyboard { overlap, .. } => {
+            s.push_str(&format!(
+                "{{\"op\":\"await-keyboard\",\"overlap\":{overlap}"
+            ));
+        }
         Step::Clock { arg, .. } => {
             s.push_str("{\"op\":\"clock\",\"arg\":");
             q(arg, s);
@@ -556,6 +728,11 @@ fn step_json(step: &Step, s: &mut String) {
             q(target, s);
             s.push_str(&format!(",\"disabled\":{disabled}"));
         }
+        Step::ExpectOpen { target, open, .. } => {
+            s.push_str("{\"op\":\"expect-open\",\"target\":");
+            q(target, s);
+            s.push_str(&format!(",\"open\":{open}"));
+        }
         Step::ExpectSample {
             target,
             x,
@@ -565,7 +742,10 @@ fn step_json(step: &Step, s: &mut String) {
             ..
         } => {
             s.push_str("{\"op\":\"expect-sample\",\"target\":");
-            q(target, s);
+            match target {
+                Some(id) => q(id, s),
+                None => s.push_str("null"),
+            }
             s.push_str(&format!(
                 ",\"x\":{x},\"y\":{y},\"tolerance\":{tolerance},\"color\":"
             ));
@@ -598,12 +778,19 @@ fn step_json(step: &Step, s: &mut String) {
                 comparison_name(*comparison)
             ));
             match value {
-                contract_syntax::LayoutOperand::Points(n) => s.push_str(&n.to_string()),
-                contract_syntax::LayoutOperand::BoxMeasure { target, dimension } => {
+                LayoutOperand::Points(n) => s.push_str(&n.to_string()),
+                LayoutOperand::BoxMeasure {
+                    target,
+                    dimension,
+                    offset,
+                } => {
                     s.push_str("{\"target\":");
                     q(target, s);
                     s.push_str(",\"dimension\":");
                     q(dimension, s);
+                    if let Some(offset) = offset {
+                        s.push_str(&format!(",\"offset\":{offset}"));
+                    }
                     s.push('}');
                 }
             }
@@ -611,8 +798,13 @@ fn step_json(step: &Step, s: &mut String) {
                 s.push_str(&format!(",\"tolerance\":{tolerance}"));
             }
         }
-        Step::ExpectText { target, value, .. } => {
-            s.push_str("{\"op\":\"expect-text\",\"target\":");
+        Step::ExpectText { target, value, .. } | Step::ExpectName { target, value, .. } => {
+            let subject = if matches!(step, Step::ExpectName { .. }) {
+                "name"
+            } else {
+                "text"
+            };
+            s.push_str(&format!("{{\"op\":\"expect-{subject}\",\"target\":"));
             q(target, s);
             s.push_str(",\"value\":");
             q(value, s);
@@ -741,6 +933,81 @@ fn step_json(step: &Step, s: &mut String) {
                 }
             }
         }
+        Step::ExpectFetch {
+            prefix,
+            method,
+            check,
+            ..
+        } => {
+            use contract_syntax::{FetchCheck as F, StateComparison as C};
+            s.push_str("{\"op\":\"expect-fetch\",\"prefix\":");
+            q(prefix, s);
+            if let Some(method) = method {
+                s.push_str(",\"method\":");
+                q(method, s);
+            }
+            match check {
+                F::Times { comparison, values } => {
+                    let val = if *comparison == C::In {
+                        serde_json::to_string(values).unwrap()
+                    } else {
+                        values[0].to_string()
+                    };
+                    s.push_str(&format!(
+                        ",\"kind\":\"times\",\"comparison\":\"{}\",\"value\":{val}",
+                        comparison_name(*comparison)
+                    ));
+                }
+                F::Method { comparison, values } => {
+                    let val = if *comparison == C::In {
+                        serde_json::to_string(values).unwrap()
+                    } else {
+                        serde_json::to_string(&values[0]).unwrap()
+                    };
+                    s.push_str(&format!(
+                        ",\"kind\":\"method\",\"comparison\":\"{}\",\"value\":{val}",
+                        comparison_name(*comparison)
+                    ));
+                }
+                F::Body {
+                    path,
+                    comparison,
+                    json,
+                } => {
+                    s.push_str(",\"kind\":\"body\"");
+                    if !path.is_empty() {
+                        s.push_str(",\"path\":");
+                        q(path, s);
+                    }
+                    s.push_str(&format!(
+                        ",\"comparison\":\"{}\",\"value\":{json}",
+                        comparison_name(*comparison)
+                    ));
+                }
+                F::HeaderPresence { name, present } => {
+                    s.push_str(",\"kind\":\"header-presence\",\"header\":");
+                    q(name, s);
+                    s.push_str(&format!(",\"present\":{present}"));
+                }
+                F::HeaderValue {
+                    name,
+                    comparison,
+                    values,
+                } => {
+                    let val = if *comparison == C::In {
+                        serde_json::to_string(values).unwrap()
+                    } else {
+                        serde_json::to_string(&values[0]).unwrap()
+                    };
+                    s.push_str(",\"kind\":\"header\",\"header\":");
+                    q(name, s);
+                    s.push_str(&format!(
+                        ",\"comparison\":\"{}\",\"value\":{val}",
+                        comparison_name(*comparison)
+                    ));
+                }
+            }
+        }
         Step::Perf { steps, .. } => {
             s.push_str("{\"op\":\"perf\",\"steps\":");
             steps_json(steps, s);
@@ -832,8 +1099,17 @@ fn midi_step(step: &contract_syntax::MidiStep, s: &mut String) {
 
 /// The test file's scripts and parsed property lines for the driver.
 pub fn authored_json(tests: &[TestDecl], properties: &[contract_syntax::PropertyDecl]) -> String {
+    format!(
+        "{{\"tests\":{},\"properties\":{}}}",
+        tests_json(tests),
+        properties_json(properties)
+    )
+}
+
+/// Parsed property declarations as a JSON array for the driver.
+pub fn properties_json(properties: &[contract_syntax::PropertyDecl]) -> String {
     use contract_syntax::{PropertyForm as F, PropertyKind as K, PropertyTest as T};
-    let mut s = format!("{{\"tests\":{},\"properties\":[", tests_json(tests));
+    let mut s = String::from("[");
     for (i, p) in properties.iter().enumerate() {
         if i > 0 {
             s.push(',');
@@ -916,7 +1192,7 @@ pub fn authored_json(tests: &[TestDecl], properties: &[contract_syntax::Property
         }
         s.push_str("]}");
     }
-    s.push_str("]}");
+    s.push(']');
     s
 }
 
@@ -995,6 +1271,23 @@ fn state_literal(value: &Expr, s: &mut String) {
 
 #[cfg(test)]
 #[test]
+fn a_name_expectation_compares_the_whole_accessible_name() {
+    let parsed =
+        crate::tests("test \"remove\"\n  expect name \"remove\" == \"Remove item\"\n").unwrap();
+    let json: serde_json::Value = serde_json::from_str(&crate::tests_json(&parsed)).unwrap();
+    assert_eq!(
+        json[0]["steps"][0],
+        serde_json::json!({"op": "expect-name", "target": "remove", "value": "Remove item", "line": 2})
+    );
+    for op in ["!=", "contains", ">="] {
+        let source = format!("test \"remove\"\n  expect name \"remove\" {op} \"Remove\"\n");
+        let error = crate::tests(&source).unwrap_err();
+        assert!(error.message.contains("=="), "{error:?}");
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn an_ios_background_interval_is_a_real_time_test_step() {
     let parsed = crate::tests("test \"resume\" on ios\n  background 1250\n").unwrap();
     let json: serde_json::Value = serde_json::from_str(&crate::tests_json(&parsed)).unwrap();
@@ -1059,6 +1352,46 @@ fn a_session_step_names_the_label_the_driver_switches_to() {
         "  session \"\"",
         "  session main extra",
         "  perf\n    session settings",
+    ] {
+        assert!(
+            crate::tests(&format!("test \"t\"\n{bad}\n")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn keyboard_height_and_await_keyboard_steps_parse_and_refuse_wall_wait_in_perf() {
+    let parsed = crate::tests(
+        "test \"keys\"\n  keyboard height 291\n  keyboard height 0\n  keyboard height 12.5\n  keyboard height clear\n  await keyboard overlap\n  await keyboard no overlap\n  perf\n    keyboard height 250\n",
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&crate::tests_json(&parsed)).unwrap();
+    assert_eq!(
+        json[0]["steps"],
+        serde_json::json!([
+            {"op":"keyboard-height", "points":291, "line":2},
+            {"op":"keyboard-height", "points":0, "line":3},
+            {"op":"keyboard-height", "points":12.5, "line":4},
+            {"op":"keyboard-height", "clear":true, "line":5},
+            {"op":"await-keyboard", "overlap":true, "line":6},
+            {"op":"await-keyboard", "overlap":false, "line":7},
+            {"op":"perf", "steps":[{"op":"keyboard-height", "points":250, "line":9}], "line":8},
+        ])
+    );
+    for bad in [
+        "  keyboard",
+        "  keyboard height",
+        "  keyboard height -1",
+        "  keyboard height 10 extra",
+        "  keyboard height clear extra",
+        "  await",
+        "  await keyboard",
+        "  await keyboard no",
+        "  await keyboard overlap extra",
+        "  perf\n    await keyboard overlap",
+        "  perf\n    await keyboard no overlap",
     ] {
         assert!(
             crate::tests(&format!("test \"t\"\n{bad}\n")).is_err(),

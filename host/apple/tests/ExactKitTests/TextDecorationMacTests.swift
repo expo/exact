@@ -85,6 +85,10 @@ final class TextDecorationMacTests: XCTestCase {
         XCTAssertEqual(try underline(3), [green], "two boxes down, in the box's colour")
         XCTAssertEqual(try underline(5), [nil], "a button is atomic")
         XCTAssertEqual(try underline(6), [nil], "a box out of flow takes none")
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["popover": "auto"]]]))
+        XCTAssertEqual(try underline(3), [nil], "the paragraph itself is a popover")
+        p.apply(wireBatch([["op": "props", "id": 3, "clear": ["popover"]]]))
+        XCTAssertEqual(try underline(3), [green], "back in flow with no style change")
         p.apply(wireBatch([["op": "style", "id": 1, "style": ["text_color": green]]]))
         XCTAssertEqual(try underline(3), [nil], "the block's line taken away")
     }
@@ -215,6 +219,35 @@ final class TextDecorationMacTests: XCTestCase {
                 XCTAssertNotEqual(buffers[i].1, buffers[j].1, "\(buffers[i].0) vs \(buffers[j].0)")
             }
         }
+    }
+
+    /// A dotted span narrower than the stroke thickness (e.g. a single `i` under a 16pt dotted
+    /// underline) draws one centered round dot of diameter `min(width, thickness)`, not a tall slice.
+    func testShortSpanDottedUnderlineDrawsOneRoundDotSizedToTheSpan() throws {
+        let (w, h) = (60, 60)
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let red = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).cgColor
+        TextDecorationPaint.strokeLine(in: ctx, from: 20, to: 25, centerY: 30, thickness: 16,
+                                       style: .dotted, color: red, yUp: false, isUnderline: true)
+        let raw = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        var minX = w, maxX = -1, minY = h, maxY = -1
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                if raw[i + 3] > 60 && raw[i] > 180 && raw[i + 1] < 80 && raw[i + 2] < 80 {
+                    minX = min(minX, x); maxX = max(maxX, x)
+                    minY = min(minY, y); maxY = max(maxY, y)
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(maxX, minX, "short dotted span must paint a visible dot")
+        let drawnW = maxX - minX + 1
+        let drawnH = maxY - minY + 1
+        XCTAssertLessThanOrEqual(drawnW, 7, "dot width matches 5pt span, got \(drawnW)")
+        XCTAssertLessThanOrEqual(drawnH, 7, "dot height matches 5pt span (not 16pt thickness), got \(drawnH)")
+        XCTAssertLessThanOrEqual(abs(drawnW - drawnH), 2, "dot must be round (\(drawnW)x\(drawnH))")
     }
 }
 #endif

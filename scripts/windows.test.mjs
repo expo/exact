@@ -1,6 +1,9 @@
 import { bakeSourceInputs, inputHashes, watchedDigest } from './cargo-dep-info.mjs';
 import {test, expect, spyOn} from 'bun:test';
 import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as processes from 'node:child_process';
+import * as apps from './app.mjs';
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -12,7 +15,7 @@ import {dirname, parse, relative, resolve} from 'node:path';
 import {PassThrough} from 'node:stream';
 import {closeFilesystemReader, filesystem, filesystemErrorCode} from './filesystem.mjs';
 import {Cdp, captureCdpRequest, cdpFailureContext, copyCdpFailureContext, chromium, closeWindowsBrowser, retainCleanupError, packagedBuildChanges, removeBrowserProfile} from './agent-launch.mjs';
-import {browserKey, open, typeCommand} from './agent.mjs';
+import {browserKey, open, runTests, typeCommand} from './agent.mjs';
 import {cdpKey, deliverClipboard, pasteChord, withHeldModifiers} from './agent-keys.mjs';
 import {focusForKey, playwrightPointer, withHeldKeys} from './agent-playwright.mjs';
 import {runCaps} from './caps.mjs';
@@ -21,7 +24,8 @@ import {buildTreeFile, serveBuildTree, listPublicFiles, publicFileCards, readSta
 import {gameShells} from '../game/app/shells.mjs';
 import {formatProofError, proofFailureRow} from '../game/proof.mjs';
 import {pendingBuildInputs, readManifest} from './app.mjs';
-import {noWindowsHost} from '../host/windows/build.mjs';
+import {carriesWebView, desktopWindow, noWindowsHost, webViewArgs, webViewProduct} from '../host/windows/build.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 test('TypeScript captures accept physical path aliases and reject declarations outside them', async () => {
   const {check, configure} = await import('../js/bake/src/typescript.mjs');
@@ -142,6 +146,45 @@ test('a Windows build refuses an app whose app.json names no windows host', () =
   expect(noWindowsHost(app('greybox',{game:{}}))).toBeNull();
 });
 
+test.skipIf(process.platform !== 'win32')('a desktop launch waits past the empty event window for the app client', () => {
+  // Two hidden controls give GetClientRect real handles without opening a window on the desktop.
+  const script = `$ErrorActionPreference = 'Stop'
+${desktopWindow}
+Add-Type -AssemblyName System.Windows.Forms
+$empty = New-Object System.Windows.Forms.Panel
+$empty.ClientSize = [System.Drawing.Size]::Empty
+$client = New-Object System.Windows.Forms.Panel
+$app = [pscustomobject]@{ MainWindowHandle = $empty.Handle; HasExited = $false; Reads = 0 }
+$app | Add-Member ScriptMethod Refresh {
+  $this.Reads++
+  if ($this.Reads -eq 2) { $this.MainWindowHandle = $client.Handle }
+  if ($this.Reads -gt 2) { $this.HasExited = $true }
+}
+if ((Wait-ExactWindow $app) -ne $client.Handle) { throw 'selected the empty event window' }`;
+  const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true });
+  expect(run.status, run.stderr || run.error?.message).toBe(0);
+}, 30000);
+
+test('a Windows package carries the iframe web view only where its fixed plan can make a frame', () => {
+  const build = (trust, level, loads) => ({trust, compat: {inputs: {store: {L: level}}}, graph: {loads}});
+  expect(carriesWebView(build('production', '0', ['canvas']))).toBe(false);
+  expect(carriesWebView(build('production', '0', ['web']))).toBe(true);
+  // A development build or an updating store can show a frame its plan does not have yet.
+  expect(carriesWebView(build('development', '0', []))).toBe(true);
+  expect(carriesWebView(build('production', 'A', []))).toBe(true);
+  expect(carriesWebView(build('production', '0', undefined))).toBe(true);
+});
+
+test('the web view is Cargo\'s exact_web DLL for the package\'s target and profile', () => {
+  expect(webViewArgs('x86_64-pc-windows-msvc', 'release')).toEqual(['build', '-p', 'exact-windows-web', '--lib',
+    '--target', 'x86_64-pc-windows-msvc', '--profile', 'release', '--message-format=json-render-diagnostics']);
+  const artifact = (name, filenames) => JSON.stringify({reason: 'compiler-artifact', target: {name}, filenames});
+  const stdout = [artifact('serde_json', ['C:\\t\\libserde_json.rlib']), 'not json',
+    artifact('exact_web', ['C:\\t\\exact_web.dll.lib', 'C:\\t\\exact_web.dll', 'C:\\t\\exact_web.pdb'])].join('\n');
+  expect(webViewProduct(stdout)).toBe('C:\\t\\exact_web.dll');
+  expect(webViewProduct(artifact('serde_json', []))).toBeNull();
+});
+
 test('storage error numbers retain platform meaning and require an exact typed suffix', () => {
   const source=readFileSync(new URL('../js/src/storage.js',import.meta.url),'utf8');
   const mapping=source.slice(source.indexOf('    var windowsStorage ='),source.indexOf('    function storageError('));
@@ -161,6 +204,7 @@ test('storage error numbers retain platform meaning and require an exact typed s
   expect(unix('unavailable (os error 39)')).toBe('ENOTEMPTY');
   expect(unix('unavailable (os error 267)')).toBe('failed');
   expect(windows('fs.readFile doc:/1/folder: cannot read a directory (filesystem code EISDIR)')).toBe('EISDIR');
+  expect(windows('filesystem: read needs a regular file (filesystem code EISDIR)')).toBe('EISDIR');
   expect(windows('(filesystem code EISDIR) then access refused (os error 5)')).toBe('EACCES');
   expect(windows('(filesystem code EISDIR) then unavailable (os error 17)')).toBe('failed');
   expect(windows('access refused (os error 5) (filesystem code EISDIR)')).toBe('EISDIR');
@@ -905,11 +949,12 @@ test('rebuilt receipt inputs refresh their digest after an equal-size equal-mtim
     return build;
   };
   try {
-    writeFileSync(source, 'fn main() { println!("one"); }\n'); utimesSync(source, old, old);
+    const prefix = ' '.repeat(1024 * 1024);
+    writeFileSync(source, prefix + 'fn main() { println!("one"); }\n'); utimesSync(source, old, old);
     const original = receipt();
     assert.deepEqual(pendingBuildInputs(original), []);
     assert.deepEqual(receipt(), original, 'an unchanged input retains its identity');
-    writeFileSync(source, 'fn main() { println!("two"); }\n'); utimesSync(source, old, old);
+    writeFileSync(source, prefix + 'fn main() { println!("two"); }\n'); utimesSync(source, old, old);
     assert.deepEqual(pendingBuildInputs(original), ['main.rs']);
     const rebuilt = receipt();
     assert.notEqual(rebuilt.binary.inputs[0].sha256, original.binary.inputs[0].sha256);
@@ -933,6 +978,78 @@ test('ancestor source watches include ordinary native source changes', () => {
     writeFileSync(json, '{}');
     expect(bakeSourceInputs(app, [], []).inventory.sha256).not.toBe(recorded);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('private Windows tests share input reads across sessions and reloads only within the run', async () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-windows-run-')));
+  const target = resolve(dir, 'target'), output = resolve(target, 'windows'), bake = resolve(target, 'bake');
+  const input = resolve(dir, 'helper.rs'), source = resolve(dir, 'data.txt'), exe = resolve(output, 'Probe.exe');
+  const receipt = resolve(bake, 'windows-fixture.build.json'), old = new Date('2000-01-01T00:00:00Z');
+  const write = (file, data) => { writeFileSync(file, data); utimesSync(file, old, old); };
+  const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+  const triple = spyOn(apps, 'bakeTarget').mockReturnValue('fixture');
+  const launch = spyOn(processes, 'spawn').mockImplementation(bin => {
+    expect(bin).toBe(exe);
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, signalCode: null,
+    });
+    queueMicrotask(() => child.stdout.write('{"ready":true}\n'));
+    child.stdin.on('data', () => child.stdout.write('{"clock":0,"settled":true,"mutationRequests":0,"lines":[],"next":0}\n'));
+    child.stdin.on('finish', () => { child.exitCode = 0; child.emit('close', 0); });
+    return child;
+  });
+  const reads = spyOn(fs, 'readFileSync');
+  const count = path => reads.mock.calls.filter(([file]) => file === path).length;
+  try {
+    mkdirSync(output, { recursive: true });
+    mkdirSync(bake);
+    write(resolve(target, '.exact-sweep.json'), JSON.stringify({ disabled: true }));
+    write(resolve(dir, 'app.json'), JSON.stringify({ name: 'Probe', app: { id: 'test.probe', name: 'Probe' }, host: { windows: {} } }));
+    write(resolve(dir, 'app.contract'), 'component App\n  text "Probe"\n');
+    for (const path of [input, source, exe]) write(path, 'one');
+    const env = {
+      EXACT_WINDOWS_OUTPUT: output, EXACT_BAKE_OUTPUT: bake, LOCALAPPDATA: target, PROBE_ENDPOINT: 'launch',
+      EXACT_WINDOWS_BIN: undefined, EXACT_PROOF_PRODUCTS: undefined, EXACT_NO_CACHE: '0',
+    };
+    const build = {
+      version: 1, trust: 'development', compat: { inputs: { platform: 'windows' } },
+      binary: { inputs: [{ path: input, name: 'helper.rs', sha256: digest(input) }], missing: [], directories: [] },
+      sourceInputs: bakeSourceInputs({ dir, manifest: {} }, [source], [target]),
+      settings: { dir, env: { PROBE_ENDPOINT: { source: 'environment', value: 'built', launch: true } } },
+      products: [{ path: exe, sha256: digest(exe) }],
+    };
+    write(receipt, JSON.stringify(build));
+    const authored = { properties: [], tests: [{ name: 'first', steps: [{ op: 'reload', line: 1 }] }, { name: 'second', steps: [] }] };
+    const run = atResult => runTests({ host: 'windows', app: dir, env, authored, file: resolve(dir, 'app.test.contract'), atResult });
+    reads.mockClear();
+    expect(await run()).toMatchObject({ passed: 2, failed: 0 });
+    expect(launch).toHaveBeenCalledTimes(3);
+    expect([count(input), count(source)]).toEqual([1, 1]);
+    expect(triple).toHaveBeenCalledTimes(1);
+    expect(count(exe)).toBeGreaterThanOrEqual(3);
+    await expect(run(() => {
+      expect([count(input), count(source)]).toEqual([2, 2]);
+      write(input, 'two');
+      write(source, 'two');
+    })).rejects.toThrow(/build is stale: helper\.rs, .*data\.txt/);
+    expect(launch).toHaveBeenCalledTimes(5);
+    write(input, 'one');
+    write(source, 'one');
+    await expect(run(() => { delete env.PROBE_ENDPOINT; })).rejects.toThrow(/import\.meta\.env\.PROBE_ENDPOINT/);
+    env.PROBE_ENDPOINT = 'launch';
+    await expect(run(() => write(exe, 'two'))).rejects.toThrow(/build is stale: .*Probe\.exe/);
+    write(exe, 'one');
+    await expect(run(() => write(receipt, '{}'))).rejects.toThrow(/invalid compiler build receipt/);
+    write(receipt, JSON.stringify({ ...build, trust: 'production' }));
+    reads.mockClear();
+    expect(await run()).toMatchObject({ passed: 2, failed: 0 });
+    expect([count(input), count(source)]).toEqual([3, 3]);
+  } finally {
+    reads.mockRestore();
+    launch.mockRestore();
+    triple.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('packaged native freshness rejects changed source and copied binary bytes', () => {

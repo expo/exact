@@ -4,10 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,10 +27,12 @@ class ExactViewReadinessTest {
     @Implements(Native::class, isInAndroidSdk = false)
     class Host {
         companion object {
-            var page: ByteBuffer? = null
+            var page: IntArray? = null
             var barStatement: IntArray? = null
+            val holds = ArrayList<Boolean>()
             @JvmStatic @Implementation fun __staticInitializer__() {}
-            @JvmStatic @Implementation fun frame(vsync: Boolean): ByteBuffer? = page.also { page = null }
+            @JvmStatic @Implementation fun frame(vsync: Boolean): IntArray? = page.also { page = null }
+            @JvmStatic @Implementation fun streamScale() = 1f
             @JvmStatic @Implementation fun bars(): IntArray? = barStatement.also { barStatement = null }
             @JvmStatic @Implementation fun fields(): IntArray? = null
             @JvmStatic @Implementation fun chrome(): IntArray? = null
@@ -41,6 +42,11 @@ class ExactViewReadinessTest {
             @JvmStatic @Implementation fun animating(vsyncOnly: Boolean) = false
             @JvmStatic @Implementation fun owed() = false
             @JvmStatic @Implementation fun nextDue() = -1.0
+            @JvmStatic @Implementation fun touching(on: Boolean, tool: Int): Boolean {
+                holds.add(on)
+                return false
+            }
+            @JvmStatic @Implementation fun pointerIcon() = Hover.UNCHANGED
         }
     }
 
@@ -57,10 +63,27 @@ class ExactViewReadinessTest {
 
     @Test fun ordinaryPagePaintReportsReadyOnce() = presented(rect(Color.GREEN), null)
 
-    private fun presented(page: IntArray?, bars: IntArray?) {
-        Host.page = page?.let { words ->
-            ByteBuffer.allocate(words.size * 4).order(ByteOrder.LITTLE_ENDIAN).also { it.asIntBuffer().put(words) }
+    @Test fun bootCompletionDoesNotRestoreAStoppedTouch() {
+        Host.holds.clear()
+        val activity = Robolectric.buildActivity(ExactActivity::class.java).get()
+        activity.intent.putExtra("warm", "0")
+        val view = ExactView(activity, false) {}
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 10f, 10f, 0)
+        try {
+            assertTrue(view.dispatchTouchEvent(down))
+            assertTrue(view.touchDown)
+            view.running(false)
+            assertTrue(view.dispatchTouchEvent(down))
+            view.ownerStarted(true)
+            assertFalse(view.touchDown)
+            assertTrue(Host.holds.isEmpty())
+        } finally {
+            down.recycle()
         }
+    }
+
+    private fun presented(page: IntArray?, bars: IntArray?) {
+        Host.page = page
         Host.barStatement = bars
         val activity = Robolectric.buildActivity(ExactActivity::class.java).get()
         activity.intent.putExtra("warm", "0")

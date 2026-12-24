@@ -17,8 +17,12 @@ package enum TextMetricKey {
     private static func fields(_ r: Run, _ h: inout Hasher) {
         fields(r.size, r.weight, r.family, r.italic, r.lineHeight, r.letterSpacing, r.numeric, r.ligatures, r.stretch, r.variations, r.features, &h)
         // Only an expanded Markdown run has these; a plain run hashes as
-        // its request's does (LLP 1045 D4).
-        if r.indent != 0 || r.hang { h.combine(r.indent); h.combine(r.hang) }
+        // its request's does (LLP 1045 D4, D5).
+        if r.indent != 0 || r.continuationIndent != 0 || r.hang {
+            h.combine(r.indent); h.combine(r.continuationIndent); h.combine(r.hang)
+        }
+        if r.baselineOffset != 0 { h.combine(r.baselineOffset) }
+        if r.ignoresStrut { h.combine(true) }
         // An image's box (LLP 1011.002), as its request's hashes.
         if let b = r.box { h.combine(b) }
         edges(Float(r.inlineStart), Float(r.inlineEnd), &h)
@@ -56,6 +60,8 @@ package enum TextMetricKey {
         if !spec.emergencyBreaks.isEmpty { h.combine(spec.emergencyBreaks) }
         h.combine(spec.textBoxTrim); h.combine(spec.textBoxOver); h.combine(spec.textBoxUnder)
         h.combine(spec.balance ? 1 : 0)
+        // Only an editor's spec has it, never a request's plain runs.
+        if spec.textKitLines { h.combine(true) }
         return h.finalize()
     }
     package static func hash(_ request: ExactMeasureRequest) -> Int {
@@ -99,12 +105,14 @@ package enum TextMetricKey {
             && InlineBox(raw) == owned.box
             && CGFloat(raw.inline_start) == owned.inlineStart && CGFloat(raw.inline_end) == owned.inlineEnd
             && InlineCloneEdges(raw) == owned.cloneEdges
+            && owned.indent == 0 && owned.continuationIndent == 0 && !owned.hang
+            && owned.baselineOffset == 0 && !owned.ignoresStrut
     }
     package static func matches(_ request: ExactMeasureRequest, _ geometry: Spec) -> Bool {
         // An expanded Markdown request has more runs than its one source run;
         // its geometry is keyed by the request hash and never borrowed by runs.
         // Auto hyphenation's soft hyphens are in the geometry, not the request.
-        guard request.markup == 0, !Spec.insertsHyphens(Int(request.hyphens), wrap: Int(request.overflow_wrap)) else { return false }
+        guard request.markup == 0, !geometry.textKitLines, !Spec.insertsHyphens(Int(request.hyphens), wrap: Int(request.overflow_wrap)) else { return false }
         guard request.count == geometry.runs.count, Int(request.align) == geometry.align,
               Int(request.line_clamp) == geometry.lineClamp, Int(request.overflow_wrap) == geometry.overflowWrap,
               Int(request.direction) == geometry.direction, (request.natural != 0) == geometry.natural,
@@ -510,7 +518,32 @@ package struct TextResidency {
     // Retirement visits layouts only; saved scalar answers need no width retirement.
     private var coldLayouts: [TextIdentityToken: Set<TextEntryKey>] = [:]
     private var geometryIndex: [TextGeometryKey: Set<TextEntryKey>] = [:]
-    private var identities: [Int: Set<TextIdentityToken>] = [:]
+    private struct IdentityBucket {
+        var first: TextIdentityToken
+        var rest: [TextIdentityToken]? = nil
+        mutating func insert(_ token: TextIdentityToken) {
+            if first === token { return }
+            if rest == nil { rest = [token]; return }
+            if !rest!.contains(where: { $0 === token }) { rest!.append(token) }
+        }
+        /// Returns false when the bucket is now empty.
+        mutating func remove(_ token: TextIdentityToken) -> Bool {
+            if first === token {
+                if var r = rest, !r.isEmpty {
+                    first = r.removeLast()
+                    rest = r.isEmpty ? nil : r
+                    return true
+                }
+                return false
+            }
+            if var r = rest, let idx = r.firstIndex(where: { $0 === token }) {
+                r.remove(at: idx)
+                rest = r.isEmpty ? nil : r
+            }
+            return true
+        }
+    }
+    private var identities: [Int: IdentityBucket] = [:]
     private var identityEntries: [TextIdentityToken: IdentityEntry] = [:]
     private var firstIdentity: TextIdentityToken?, lastIdentity: TextIdentityToken?, sweepIdentity: TextIdentityToken?
     private var coldSources: [TextIdentityToken: Charge] = [:]
@@ -528,11 +561,20 @@ package struct TextResidency {
     /// hashed again after replacement decoding.
     package mutating func identityAfterBorrowedMiss(_ spec: Spec) -> TextIdentity {
         let geometry = spec.geometry, hash = TextMetricKey.hash(geometry)
-        for token in identities[hash] ?? [] {
+        if let bucket = identities[hash] {
             maintenanceVisits &+= 1
-            if let value = identityEntries[token]?.weak.value, value.geometry == geometry {
-                touchIdentity(token)
+            if let value = identityEntries[bucket.first]?.weak.value, value.geometry == geometry {
+                touchIdentity(bucket.first)
                 return value
+            }
+            if let rest = bucket.rest {
+                for token in rest {
+                    maintenanceVisits &+= 1
+                    if let value = identityEntries[token]?.weak.value, value.geometry == geometry {
+                        touchIdentity(token)
+                        return value
+                    }
+                }
             }
         }
         maintain()
@@ -542,7 +584,12 @@ package struct TextResidency {
         identityEntries[key] = IdentityEntry(hash: hash, weak: WeakTextIdentity(value), previous: lastIdentity)
         if let lastIdentity { identityEntries[lastIdentity]?.next = key } else { firstIdentity = key }
         lastIdentity = key
-        identities[hash, default: []].insert(key)
+        if var bucket = identities[hash] {
+            bucket.insert(key)
+            identities[hash] = bucket
+        } else {
+            identities[hash] = IdentityBucket(first: key)
+        }
         while identityEntries.count > Self.maxIdentities, let oldest = firstIdentity { removeIdentity(oldest) }
         return value
     }
@@ -550,11 +597,19 @@ package struct TextResidency {
     /// caller decodes normally and completes admission without repeating lookup.
     package mutating func borrowedIdentity(_ request: ExactMeasureRequest) -> TextIdentity? {
         let hash = TextMetricKey.hash(request)
-        for token in identities[hash] ?? [] {
-            maintenanceVisits &+= 1
-            if let value = identityEntries[token]?.weak.value, TextMetricKey.matches(request, value.geometry) {
-                touchIdentity(token)
-                return value
+        guard let bucket = identities[hash] else { return nil }
+        maintenanceVisits &+= 1
+        if let value = identityEntries[bucket.first]?.weak.value, TextMetricKey.matches(request, value.geometry) {
+            touchIdentity(bucket.first)
+            return value
+        }
+        if let rest = bucket.rest {
+            for token in rest {
+                maintenanceVisits &+= 1
+                if let value = identityEntries[token]?.weak.value, TextMetricKey.matches(request, value.geometry) {
+                    touchIdentity(token)
+                    return value
+                }
             }
         }
         return nil
@@ -573,8 +628,9 @@ package struct TextResidency {
         if let p = e.previous { identityEntries[p]?.next = e.next } else { firstIdentity = e.next }
         if let n = e.next { identityEntries[n]?.previous = e.previous } else { lastIdentity = e.previous }
         if sweepIdentity === token { sweepIdentity = e.next ?? firstIdentity }
-        identities[e.hash]?.remove(token)
-        if identities[e.hash]?.isEmpty == true { identities.removeValue(forKey: e.hash) }
+        if var bucket = identities[e.hash] {
+            if bucket.remove(token) { identities[e.hash] = bucket } else { identities.removeValue(forKey: e.hash) }
+        }
     }
     private func entry(_ key: TextEntryKey) -> Entry? { entries[key].flatMap { slab[Int($0)] } }
     private mutating func get(_ key: TextEntryKey) -> TextValue? {

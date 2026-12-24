@@ -1,6 +1,7 @@
 package dev.exact.canvas
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -8,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
-import android.os.HandlerThread
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
@@ -38,8 +38,6 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.util.ReflectionHelpers
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -69,19 +67,21 @@ class HeadlessLaunchTest {
             var bootResult = true
             var bootEntered: CountDownLatch? = null
             var releaseBoot: CountDownLatch? = null
-            var paint: ByteBuffer? = null
+            var paint: IntArray? = null
             var chrome: IntArray? = null
 
-            fun rectangle(color: Int, top: Float = 8f): ByteBuffer {
-                val words = intArrayOf(2, color, 8f.toBits(), top.toBits(), 16f.toBits(), 8f.toBits()) + IntArray(8)
-                return ByteBuffer.allocate(words.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-                    .apply { asIntBuffer().put(words) }
-            }
+            fun rectangle(color: Int, top: Float = 8f): IntArray =
+                intArrayOf(2, color, 8f.toBits(), top.toBits(), 16f.toBits(), 8f.toBits()) + IntArray(8)
 
             @JvmStatic @Implementation fun __staticInitializer__() {}
+            /** The scale exact2 was last told, which it records at. */
+            var recordingScale = 1f
+            @JvmStatic @Implementation fun streamScale() = recordingScale
             @JvmStatic @Implementation fun start(width: Int, height: Int, scale: Float, dir: String, store: String, live: Boolean): Boolean {
+                recordingScale = scale
                 told += "start"
                 turns += "start"
+                pointerEvents += "start"
                 bootEntered?.countDown()
                 releaseBoot?.let { check(it.await(5, TimeUnit.SECONDS)) { "boot was not released" } }
                 return bootResult
@@ -100,22 +100,34 @@ class HeadlessLaunchTest {
             @JvmStatic @Implementation fun open(href: String) { told += "open $href" }
             @JvmStatic @Implementation fun share(request: String) { told += "share $request" }
             @JvmStatic @Implementation fun window(width: Int, height: Int, scale: Float, insets: IntArray) {
+                recordingScale = scale
                 windowFolds += insets.drop(16)
                 windowGeometry = listOf(width, height, insets[0])
+                renderOrder += "window"
                 if (insets[0] == 16) {
                     // The software canvas uses the stream's coordinates inside the root's clip.
                     paint = rectangle(Color.BLUE, top = 24f)
                     chrome = intArrayOf(0, 16, width, height - 16, Color.TRANSPARENT, 0)
                 }
             }
-            @JvmStatic @Implementation fun frame(vsync: Boolean): ByteBuffer? {
+            @JvmStatic @Implementation fun colors(roles: IntArray) {
+                renderOrder += "colors"
+                onColors?.invoke(roles)
+            }
+            @JvmStatic @Implementation fun frame(vsync: Boolean): IntArray? {
                 told += "frame"
+                renderOrder += "frame"
+                recordPointerEvent("frame")
                 return paint.also { paint = null }
             }
-            @JvmStatic @Implementation fun pendingPictures() = IntArray(0)
+            @JvmStatic @Implementation fun pendingPictures(): IntArray? = null
             @JvmStatic @Implementation fun chrome(): IntArray? = chrome.also { chrome = null }
             @JvmStatic @Implementation fun drew(): Boolean { turns += "drew"; return false }
-            @JvmStatic @Implementation fun dataActive(unshown: Boolean): Int { turns += "dataActive $unshown"; return 1 }
+            @JvmStatic @Implementation fun dataActive(unshown: Boolean): Int {
+                turns += "dataActive $unshown"
+                recordPointerEvent("dataActive $unshown")
+                return 1
+            }
             @JvmStatic @Implementation fun fds() = IntArray(0)
             var backTargets = intArrayOf(1, 1, 1)
                 set(value) { field = value; if (subscribed) Native.requestBack(value) }
@@ -135,8 +147,65 @@ class HeadlessLaunchTest {
                 turns += "preview $kind $id $phase"
                 return true
             }
-            @JvmStatic @Implementation fun background(applying: Boolean): Double { turns += "background"; return -1.0 }
+            @JvmStatic @Implementation fun background(applying: Boolean): Double { turns += "background"; return backgroundDue }
             @JvmStatic @Implementation fun nextDue() = -1.0
+            val keyboardProgressDepths = CopyOnWriteArrayList<Int>()
+            @JvmStatic @Implementation fun keyboardProgress(depth: Int) { keyboardProgressDepths += depth }
+            /** Each `(bits, afterStart)` sent to [Native.finePointer], in order. */
+            val finePointers = CopyOnWriteArrayList<Pair<Int, Boolean>>()
+            /** Ordering log for pointer/configure/boot/adopt events, separate from [told] and [turns]. */
+            val pointerEvents = CopyOnWriteArrayList<String>()
+            /** Subset of [pointerEvents] recorded on the main thread. */
+            val mainPointerEvents = CopyOnWriteArrayList<String>()
+            /** Ordering log for configure/colors/window/frame calls. */
+            val renderOrder = CopyOnWriteArrayList<String>()
+            var onColors: ((IntArray) -> Unit)? = null
+            var onFinePointer: ((Int) -> Unit)? = null
+            var backgroundAudioProps: String? = null
+            var asyncStarted: CountDownLatch? = null
+            @Volatile var configuredFinePointer: Int? = null
+            @Volatile var startAsyncFinePointer: Int? = null
+            var beforeBackgroundConfigure: (() -> Unit)? = null
+            var beforeStartAsync: (() -> Unit)? = null
+            var backgroundDue: Double = -1.0
+            private fun recordPointerEvent(event: String) {
+                pointerEvents += event
+                if (Looper.myLooper() == Looper.getMainLooper()) mainPointerEvents += event
+            }
+            /** What [configure] answers: whether the report committed without refusal. */
+            @Volatile var configureCommits = true
+            @JvmStatic @Implementation fun configure(
+                night: Boolean, fontScale: Float, rootFontSize: Float, locale: String, rtl: Boolean, hour24: Boolean, noAnimations: Boolean,
+                boldText: Boolean, highContrast: Boolean, touch: Boolean, tv: Boolean, touchSlop: Float, dates: String,
+                formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int, materialSp: FloatArray?,
+            ): Boolean {
+                if (Looper.myLooper() != Looper.getMainLooper()) beforeBackgroundConfigure?.invoke()
+                configuredFinePointer = finePointer
+                renderOrder += "configure"
+                recordPointerEvent("configure reduced=$noAnimations tv=$tv finePointer=$finePointer")
+                return configureCommits
+            }
+            /** What [finePointer] answers: whether a reader committed. */
+            var finePointerCommits = true
+            @JvmStatic @Implementation fun finePointer(bits: Int): Boolean {
+                configuredFinePointer = bits
+                finePointers += bits to ("start" in told)
+                recordPointerEvent("finePointer $bits")
+                onFinePointer?.invoke(bits)
+                return finePointerCommits
+            }
+            @JvmStatic @Implementation fun backgroundAudio(id: Int, slot: Int, generation: Int, session: Long): ByteArray? =
+                backgroundAudioProps?.toByteArray()
+            @JvmStatic @Implementation fun startAsync(width: Int, height: Int, scale: Float, dir: String, store: String, live: Boolean) {
+                beforeStartAsync?.invoke()
+                startAsyncFinePointer = configuredFinePointer
+                recordPointerEvent("startAsync")
+                asyncStarted?.countDown()
+            }
+            @JvmStatic @Implementation fun adopt(): Boolean {
+                recordPointerEvent("adopt")
+                return bootResult
+            }
         }
     }
 
@@ -145,6 +214,7 @@ class HeadlessLaunchTest {
         companion object {
             val values = HashMap<String, String?>()
             @JvmStatic @Implementation fun environ(): Array<String> = values.map { "${it.key}=${it.value}" }.toTypedArray()
+            @JvmStatic @Implementation fun getenv(name: String): String? = values[name]
             @JvmStatic @Implementation fun setenv(name: String, value: String?, overwrite: Boolean) {
                 if (overwrite || name !in values) values[name] = value
             }
@@ -164,8 +234,15 @@ class HeadlessLaunchTest {
     @Before fun setup() {
         savedTimeZone = java.util.TimeZone.getDefault()
         Host.told.clear(); Host.turns.clear(); Host.windowFolds.clear(); Host.environment.clear(); Environment.values.clear()
+        Host.finePointers.clear(); Host.pointerEvents.clear(); Host.mainPointerEvents.clear(); Host.renderOrder.clear()
+        Host.onColors = null; Host.onFinePointer = null; Host.backgroundAudioProps = null
+        DeviceTest.EnabledInputDevice.disabled.clear()
+        Host.asyncStarted = null; Host.configureCommits = true; Host.finePointerCommits = true
+        Host.configuredFinePointer = null; Host.startAsyncFinePointer = null
+        Host.beforeBackgroundConfigure = null; Host.beforeStartAsync = null; Host.backgroundDue = -1.0
         Host.pageHidden = false; Host.bootResult = true; Host.bootEntered = null; Host.releaseBoot = null
         Host.paint = null; Host.chrome = null
+        PointerWatch.resetForTests()
         Exact.owner = null; Exact.reader = null; Exact.live = false; Exact.unshown = false
         ReflectionHelpers.setStaticField(Exact::class.java, "pageHidden", null)
     }
@@ -173,9 +250,10 @@ class HeadlessLaunchTest {
     @After fun finish() {
         made.forEach { it.pause().stop().destroy() }
         Exact.owner?.let { owner ->
-            val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }.get(owner) as HandlerThread
+            val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }.get(owner) as LooperThread
             thread.quitSafely(); thread.join(5000)
         }
+        PointerWatch.resetForTests()
         Exact.owner = null; Exact.reader = null; Exact.live = false; Exact.unshown = false
         ReflectionHelpers.setStaticField(Exact::class.java, "pageHidden", null)
         savedTimeZone?.let { java.util.TimeZone.setDefault(it) }
@@ -447,6 +525,25 @@ class HeadlessLaunchTest {
         assertTrue(Host.turns.indexOf("environment") in 0 until Host.turns.indexOf("start"))
     }
 
+    @Test fun theApksVersionNameAndCodeReachTheHostForObserve() {
+        val app = RuntimeEnvironment.getApplication()
+        val info = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName)
+        info.versionName = "1.2.0"
+        info.longVersionCode = 4_294_967_338
+        headless()
+        assertEquals("1.2.0", Host.environment["EXACT_ANDROID_VERSION_NAME"])
+        assertEquals("4294967338", Host.environment["EXACT_ANDROID_VERSION_CODE"])
+    }
+
+    @Test fun theEasBuildIdReachesTheHostForObserve() {
+        val app = RuntimeEnvironment.getApplication()
+        val info = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).applicationInfo!!
+        val id = "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10"
+        info.metaData = Bundle().apply { putString("dev.exact.eas_build_id", id) }
+        headless()
+        assertEquals(id, Host.environment["EXACT_EAS_BUILD_ID"])
+    }
+
     @Test fun aLoopSelectionBelongsToOneInstallAndDrivesCanOverrideIt() {
         val app = RuntimeEnvironment.getApplication()
         val saved = "http://127.0.0.1:8765/"
@@ -592,5 +689,43 @@ class HeadlessLaunchTest {
         activity(Intent(Intent.ACTION_MAIN))
         assertTrue(beforeTheFirstFrame().isEmpty())
         assertTrue(Host.told.none { it.startsWith("launch") || it.startsWith("open") || it.startsWith("share") })
+    }
+
+    @Test @Config(sdk = [30]) fun api30ChromeInstallsAndClearsKeyboardProgressCallback() {
+        Host.keyboardProgressDepths.clear()
+        val controller = start(Intent(Intent.ACTION_MAIN))
+        settle()
+        val reader = controller.get()
+        val root = ReflectionHelpers.getField<Root>(reader, "root")
+        fun installedCallback(): android.view.WindowInsetsAnimation.Callback? {
+            val info = ReflectionHelpers.getField<Any>(root, "mListenerInfo") ?: return null
+            return ReflectionHelpers.getField(info, "mWindowInsetsAnimationCallback")
+        }
+        assertNull(installedCallback())
+        // Chrome bit 6 requests keyboard progress: installs KeyboardProgress on API 30 and forwards progress/end.
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            reader, "chrome",
+            ReflectionHelpers.ClassParameter.from(IntArray::class.java, intArrayOf(0, 0, 400, 800, 0, 1 shl 6)),
+        )
+        val callback = installedCallback()
+        assertTrue("expected KeyboardProgress on API 30", callback is KeyboardProgress)
+        val anim = android.view.WindowInsetsAnimation(android.view.WindowInsets.Type.ime(), null, 250)
+        val insets = android.view.WindowInsets.Builder()
+            .setInsets(android.view.WindowInsets.Type.ime(), android.graphics.Insets.of(0, 0, 0, 240))
+            .build()
+        callback!!.onProgress(insets, mutableListOf(anim))
+        callback.onEnd(anim)
+        Exact.owner?.ask { }
+        assertEquals(listOf(240, -1), Host.keyboardProgressDepths.toList())
+        // Clearing chrome bit 6 mid-animation (without onEnd) removes the callback and emits -1 so host clears progress.
+        Host.keyboardProgressDepths.clear()
+        callback.onProgress(insets, mutableListOf(anim))
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            reader, "chrome",
+            ReflectionHelpers.ClassParameter.from(IntArray::class.java, intArrayOf(0, 0, 400, 800, 0, 0)),
+        )
+        Exact.owner?.ask { }
+        assertNull(installedCallback())
+        assertEquals(listOf(240, -1), Host.keyboardProgressDepths.toList())
     }
 }

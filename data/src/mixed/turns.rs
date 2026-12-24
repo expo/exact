@@ -1,6 +1,70 @@
 //! Child turns and their request sets, scoped to their executor.
 use super::*;
 
+pub(super) fn key(rust: bool, target: Option<Target>, source: &str, args: &[Value]) -> Key {
+    let mut bytes = Vec::new();
+    for a in args {
+        bytes.extend(a.to_bytes());
+    }
+    (rust, target, source.to_string(), bytes)
+}
+
+pub(super) struct ResetCall<'a>(&'a Store, Option<u64>);
+
+impl<'a> ResetCall<'a> {
+    pub(super) fn set(store: &'a Store, call: Option<u64>) -> Self {
+        let prior = store.call();
+        store.set_call(call);
+        Self(store, prior)
+    }
+}
+
+impl Drop for ResetCall<'_> {
+    fn drop(&mut self) {
+        self.0.set_call(self.1);
+    }
+}
+
+pub(super) fn recorded_key(recorded: &Recorded) -> Key {
+    match recorded {
+        Recorded::WorkerTurn { key, .. } => key.clone(),
+        Recorded::Answer {
+            rust,
+            target,
+            source,
+            args,
+            ..
+        }
+        | Recorded::Resume {
+            rust,
+            target,
+            source,
+            args,
+            ..
+        } => key(*rust, *target, source, args),
+    }
+}
+
+/// The store a child is called with: `store`'s entries its `grants` admit,
+/// its facts, and the id of the call being made.
+pub(super) fn child_store_parsed(
+    grants: &exact_runner::ParsedGrants,
+    store: &Store,
+    call: Option<u64>,
+) -> Store {
+    let mut local = Store::new_parsed(grants, envelope::snapshot_parsed(store, grants));
+    local.set_facts(exact_runner::CallFacts {
+        call,
+        ..store.facts()
+    });
+    local
+}
+
+#[cfg(test)]
+pub(super) fn child_store(grants: &str, store: &Store, call: Option<u64>) -> Store {
+    child_store_parsed(&exact_runner::ParsedGrants::parse(grants), store, call)
+}
+
 impl<J: DataSource, R: DataSource> Mixed<J, R> {
     pub(super) fn sync_generations(&mut self) {
         for rust in [false, true] {
@@ -43,10 +107,21 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         }
     }
 
-    pub(super) fn record_turn_obs(&mut self, token: u64, rust: bool, local: &Store) {
+    pub(super) fn record_turn_obs(
+        &mut self,
+        token: u64,
+        rust: bool,
+        local: &Store,
+        result: &Result<Option<Answer>, DataError>,
+    ) {
         let (draws, clocks) = (local.entropy_draws(), local.clock_reads());
-        if draws > 0 || clocks > 0 {
-            self.turn_obs.insert(token, (rust, draws, clocks));
+        // A body read's handle is in process only: the envelope drops it.
+        let pull = match result {
+            Ok(Some(Answer::Later(request))) => request.fetch_body_pull.clone(),
+            _ => None,
+        };
+        if draws > 0 || clocks > 0 || pull.is_some() {
+            self.turn_obs.insert(token, (rust, draws, clocks, pull));
         }
     }
 
@@ -57,12 +132,13 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         }
     }
 
-    pub(super) fn take_turn_obs(&mut self, token: u64, parsed: bool) {
-        if let Some((rust, draws, clocks)) = self.turn_obs.remove(&token) {
-            if !parsed {
-                self.record_abandoned_obs(rust, draws, clocks);
-            }
+    pub(super) fn take_turn_obs(&mut self, token: u64, parsed: bool) -> Option<BodyPull> {
+        let (rust, draws, clocks, pull) = self.turn_obs.remove(&token)?;
+        if !parsed {
+            self.record_abandoned_obs(rust, draws, clocks);
+            return None;
         }
+        pull
     }
 
     pub(super) fn take_delivery_obs(&mut self, kept: u64, parsed: bool) {
@@ -77,7 +153,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         let gone: Vec<u64> = self
             .turn_obs
             .iter()
-            .filter_map(|(&token, &(rust, _, _))| pred(token, rust).then_some(token))
+            .filter_map(|(&token, &(rust, _, _, _))| pred(token, rust).then_some(token))
             .collect();
         for token in gone {
             self.take_turn_obs(token, false);
@@ -156,10 +232,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             token,
             child: None,
         });
-        let grants = self.javascript.grants();
-        let mut local = Store::new(grants, envelope::snapshot(store, grants));
-        local.set_clock_ms(store.clock_ms());
-        local.set_epoch_at_zero(store.epoch_at_zero());
+        let mut local = child_store_parsed(&self.child_grants[0], store, None);
         let result = self
             .javascript
             .module_delivery(&mut local, kept, outcome)
@@ -208,6 +281,52 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
         request.continuation = Some(token);
         request.grants = Some(self.javascript.grants().into());
         Ok(Some(request))
+    }
+
+    /// A report goes out under the JavaScript child's grants. One with a
+    /// continuation (a body read run on as module work) is dispatched by
+    /// token, so it takes one of this composer's, as a delivery's does.
+    pub(super) fn route_report(
+        &mut self,
+        mut report: exact_runner::Report,
+    ) -> exact_runner::Report {
+        report.request.grants = Some(self.javascript.grants().into());
+        if let Some(child) = report.request.continuation.take() {
+            match self.token() {
+                Ok(token) => {
+                    self.delivery_routes.insert(token, child);
+                    report.request.continuation = Some(token);
+                }
+                // With no continuation the host refuses the read, and it fails.
+                Err(e) => self.logs.push(format!("report {}: {e}", report.token)),
+            }
+        }
+        report
+    }
+
+    /// Record an ordered member's call; it runs at dispatch, one turn at a
+    /// time per set, against the store as committed then.
+    pub(super) fn record(
+        &mut self,
+        set: usize,
+        k: Key,
+        recorded: Recorded,
+    ) -> Result<Answer, DataError> {
+        let instance = self.generations[k.0 as usize].clone();
+        let token = self.token()?;
+        let fetch = match &recorded {
+            Recorded::Resume { fetch, .. } => *fetch,
+            _ => None,
+        };
+        self.recorded.insert(token, (set, recorded));
+        self.stages
+            .entry((k, fetch))
+            .or_default()
+            .push_back(Stage::Turn(token));
+        let mut request = Request::source_turn::<crate::host_work::OrderedTurn>(token);
+        request.fetch = fetch;
+        request.module = instance;
+        Ok(Answer::Later(request))
     }
 
     pub(super) fn child_answer(
@@ -265,6 +384,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 key(rust, target, source, args),
                 Recorded::Answer {
                     rust,
+                    call: store.call(),
                     target,
                     source: source.to_string(),
                     args: args.to_vec(),
@@ -367,14 +487,18 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                             )
                         })
                     } else {
-                        self.take_turn_obs(token, envelope::is_turn(&outcome));
+                        let pull = self.take_turn_obs(token, envelope::is_turn(&outcome));
                         if !envelope::is_turn(&outcome) {
                             self.flush_abandoned(store);
                         }
                         let mut logs = Vec::new();
-                        let answer = store.with_grants(&grants, |store| {
+                        let mut answer = store.with_grants(&grants, |store| {
                             envelope::apply_optional(outcome, store, &mut logs, &mut Vec::new())
                         });
+                        if let (Ok(Some(Answer::Later(request))), Some(pull)) = (&mut answer, pull)
+                        {
+                            request.fetch_body_pull = Some(pull);
+                        }
                         self.logs.extend(logs);
                         answer
                     };
@@ -404,6 +528,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                                         Recorded::WorkerTurn {
                                             key: call_key.clone(),
                                             child,
+                                            call: store.call(),
                                         },
                                     ),
                                 );
@@ -423,17 +548,17 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                                 .or_default()
                                 .push_back(stage);
                             if let Some(target) = target {
-                                for fetch in self
+                                for (fetch, continuation) in self
                                     .more
                                     .get(&target)
                                     .into_iter()
                                     .flatten()
-                                    .map(|r| r.fetch)
+                                    .map(|r| (r.fetch, r.continuation))
                                 {
                                     self.stages
                                         .entry((call_key.clone(), fetch))
                                         .or_default()
-                                        .push_back(Stage::Yielded(None));
+                                        .push_back(Stage::Yielded(continuation));
                                 }
                             }
                             Ok(Some(answer))
@@ -451,6 +576,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                         Recorded::Resume {
                             fetch,
                             continuation,
+                            call: store.call(),
                             rust,
                             target,
                             source: source.to_string(),
@@ -484,6 +610,28 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A child's store took the clock and the call id but not the page, so its `authCallback()` picked the browser's.
+    #[test]
+    fn a_child_store_takes_every_fact_of_the_call() {
+        let mut store = Store::new("", []);
+        store.set_facts(exact_runner::CallFacts {
+            clock_ms: 5.,
+            epoch_at_zero: 7.,
+            call: Some(1),
+            web_callback: Some("https://app.example/oauth/callback".into()),
+            app_origin: true,
+        });
+        let child = child_store("", &store, Some(2));
+        assert_eq!(
+            child.facts(),
+            exact_runner::CallFacts {
+                call: Some(2),
+                ..store.facts()
+            }
+        );
+    }
+
     /// The host work these tests hand out (LLP 1047.001 D12).
     struct TestWork;
     impl exact_runner::HostWork for TestWork {}

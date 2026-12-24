@@ -60,7 +60,7 @@ It derives `bluetooth-central` in `UIBackgroundModes` on iOS only. The native
 module owns Bluetooth calls; see docs/reference.md#bluetooth-in-a-native-module.
 
 ## scroll: scrolling to the top, or to an item
-names: scrollTo, scrollToTop, scroll-to-top, scrollToIndex, scrollIntoView, scrollTop, scrollToEnd, scrollToBottom, scroll-to-bottom
+names: scrollTo, scrollToTop, scroll-to-top, scrollToIndex, scrollIntoView, scrollBy, scrollTop, scrollToEnd, scrollToBottom, scroll-to-bottom
 
 From an action, `scrollIntoView(id)` scrolls every scroller above the element with that `id`
 until it shows, as the web's `Element.scrollIntoView()` does: `block="start"` by default
@@ -99,10 +99,17 @@ component App
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
+- `scrollBy(x, y)` scrolls the document viewport by CSS pixels (`Window.scrollBy`) and
+  `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), both clamped to
+  the scroller's travel (zero travel moves zero). Both web targets (JS and wasm) and
+  painted hosts, and macOS, iOS and tvOS run both. Terminal and
+  watchOS refuse `scrollBy(x, y)` at compile time; watchOS also refuses it in
+  `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)`
+  neither follows nor releases a `scroll document` with `scrollFollowEnd`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
 
-More: docs/contract-grammar.md#host-commands (`scrollIntoView`)
+More: docs/contract-grammar.md#host-commands (`scrollIntoView`, `scrollBy`)
 
 ## loading: what shows before the data, and while it loads
 names: spinner, skeleton, baked, bake, first-frame
@@ -290,12 +297,13 @@ component App
   with `navigationSplit="split"`: 840 px and up or across a hinge on the web, and on iOS UIKit's
   split view where UIKit shows both columns: an iPad, in a tab too, and the iPhone Duo open, outside
   a tab (LLP 1127); the Mac, the painted hosts and an iPad outside a tab split such a list unasked,
-  and `"none"` pushes everywhere. The first route's rows push (a `link`, or a `press` that writes
-  the router) and draw the `forward-chevron`; a chevron on a row that only selects is decoration. On
-  iOS and the web a narrow window pushes, unless a hinge divides it on the web; the Mac splits at any
-  width. A row pressed while a detail shows pushes another; to swap the detail instead, `open`
-  replaces when one shows: `nav = top(nav).name == "recipe" ? replace(nav, path("recipe", name)) :
-  push(nav, path("recipe", name))`.
+  an iPad unless the list is written as a grid of columns (`contract vocab navigationSplit` says
+  what one is), and `"none"` pushes everywhere. The first route's rows push (a `link`, or a `press`
+  that writes the router) and draw the `forward-chevron`; a chevron on a row that only selects is
+  decoration. On iOS and the web a narrow window pushes, unless a hinge divides it on the web; the
+  Mac splits at any width. A row pressed while a detail shows pushes another; to swap the detail
+  instead, `open` replaces when one shows: `nav = top(nav).name == "recipe" ? replace(nav,
+  path("recipe", name)) : push(nav, path("recipe", name))`.
 - The chevron is the row's last child with no colour or size of yours: UIKit's grey
   disclosure. A row that wraps (`flex-wrap`) at large text sizes wraps its parts in a `row
   flex=1 min-width=0 flex-wrap="wrap"` and leaves the chevron after it, at the trailing edge.
@@ -534,8 +542,9 @@ More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 ## persist: keep a setting across launches
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
 
-A root `state` that ends in `persist` is read before the first frame and saved after every
-change (the page's `localStorage`, `UserDefaults` on Apple): no data module, grant or JSON.
+The host reads a root `state` declared `persist` from storage before the first frame.
+An unsaved state starts writing to storage when a standing commit first leaves it at
+another storable value. Once saved, a return to the initial value is also saved.
 
 ```contract
 component App
@@ -554,6 +563,17 @@ component App
   data, kept by a source (docs/recipes/files-and-grants.md). Only the root's state
   persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
   keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
+
+More: docs/recipes/persisted-setting.md
+
+## forget: reset a remembered setting
+
+`forget <slot>` removes the stored value of a root state declared `persist` or
+`persist window` and restores its initial value in the same commit (LLP 1018 D2).
+The key stays absent until a standing commit leaves the state at another
+storable value. Another open tab or window that sees a shared key's removal
+restores its own initial value without writing it back. The terminal keeps no
+persisted state, so a terminal build refuses `forget` (`lower-forget-host`).
 
 More: docs/recipes/persisted-setting.md
 
@@ -637,9 +657,11 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 A `task` has one schedule: `every(ms, action)` repeats, `after(ms, action)` fires once,
-`every(frame, action)` ticks once a display frame per armed instance. `task t mount` runs from mount; `task t
-when cond` only while `cond` holds, and `key=x` restarts it when `x` changes. The interval is
-a literal number of milliseconds, and the action takes no parameters.
+`every(frame, action)` ticks each frame per armed instance. `task t mount` runs from mount;
+`task t when cond` only while `cond` holds, and `key=x` restarts it when `x` changes. The
+action takes no parameters. `every` and `mount` take literal milliseconds; `after(expr, action)`
+under `when` or `key=` also takes a computed delay, read on arm or `key=` change (`key=` reads
+it again).
 
 ```contract
 component App
@@ -662,11 +684,13 @@ More: docs/recipes/timers.md
 ## mutation: a write to the data module, and its reply (send)
 names: send, mutate, post, put, patch, request
 
-`mutation name as shape T` is the reply slot, an option (`none` until the reply lands);
-`send name = source(args)` in an action asks the data module's source. `pending(name)` is true
-while it is in flight; `refreshes res` asks a resource again when the reply lands, `then act`
-runs an action (no parameters) after it. A send forgets the one in flight; `queue` keeps sends
-in order, one at a time; `parallel` asks each at once and lands every reply (no `then`).
+`mutation name as shape T` holds `option<T>`, initially `none`. In an action,
+`send name = source(args)` asks the data module. `pending(name)` reports a
+request in flight. `refreshes res` asks `res` again when the reply lands.
+`then act` can pass the last admitted reply of type `T` before the action runs,
+even if the slot changed. A parameterless action can read the slot.
+A send replaces the one in flight. `queue` sends in order. `parallel` allows
+overlap and takes no `then`.
 
 ```contract
 shape Reply
@@ -682,8 +706,8 @@ component App
       text `Add (${items.length})`
 ```
 
-- One send of a mutation per path (`analyze-send-twice`): a second write needs its own mutation,
-  `queue` or `parallel`. Read the reply with `match added { case some(r) => r.ok, case none => false }`.
+- To send twice on one path, use two mutations, `queue` or `parallel`
+  (`analyze-send-twice`).
 
 More: docs/recipes/after-a-write.md
 
@@ -718,12 +742,14 @@ More: docs/recipes/fetch-loading-error.md
 names: keep, no-store, volatile, ephemeral
 
 A resource's answer is kept for the next launch unless the resource says otherwise, with one
-word after its shape:
+word after its shape. A stream's is not: once the host holds a resource's stream, its answers
+are kept only with `keep`, and the answer kept for it before is forgotten.
 
 - `transient`: the answer is never kept.
-- `keep`: in an app whose Health, contacts, calendar or photo-library grant keeps no answers,
-  this one is kept. It is the author's word that the answer holds no data from those stores.
-  Elsewhere it changes nothing.
+- `keep`: a stream's answers are kept as another resource's are, and so is an `exactSurface`
+  reader's record. In an app whose Health, contacts, calendar or photo-library grant keeps no
+  answers, this one is kept: it is the author's word that the answer holds no data from those
+  stores. Elsewhere it changes nothing.
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
 names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer
@@ -923,10 +949,10 @@ component App
 ## props: a component's inputs, and its children
 names: prop, children, slot, inject, provide, component
 
-A child `component` declares `props` as indented `name: type` lines (a type `action` takes a
-handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))`. The root is
-the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
-the caller indents under the use, as `Card` does. Props are read-only.
+A child `component` declares `props` as `name: type` lines (`action` takes a handler) and is called
+by name. The root is the first component. `slot` and `children` place indented fill nodes; `slot`
+may also list `name = expr` or bare `name` lines for its fill's `inject` fields (not the child's
+own view; exposed actions type uninferred parameters). Props are read-only.
 
 ```contract
 component App
@@ -980,7 +1006,7 @@ component App
 ## action: what a press, an input or a key does
 names: state, useState, handler, onClick, onPress, onChange, setState, reducer
 
-`action name(params)` over indented statements: `x = expr` on its own state, `let`, `send`, `refresh`,
+`action name(params)` over indented statements: `x = expr` on its own state, `let`, `send`, `refresh`, `forget`,
 `if`/`else`, `match`, a host command, or a call of another action. No loops, awaits or returns; the
 writes commit together. An event passes the arguments the handler captured, then its payload:
 `press=add(1)`, `input=edit` (the new text), `change=toggle(i.id)` (the new bool).
@@ -1106,15 +1132,25 @@ component App
 - Several picks in one open menu (a filter's tags): `keepsMenuPresented=true` on the menu
   or submenu column, or on one row (`false` on a row closes it again), and no
   `popovertargetaction="hide"` on those rows. A row that hides its menu, follows a link or
-  opens something still closes it. iOS keeps the menu open and redraws its checks after
-  each pick, as the web does; the other hosts close it, and its next open shows the checks.
+  opens something still closes it. iOS, Android and Linux keep the menu open and redraw its
+  checks after each pick, as the web does; on Android and Linux a row whose `commandfor` or
+  `popovertarget` invokes a popover or dialog closes it, and so does a Linux status item's menu.
+  macOS, tvOS and Windows close it, and its next open shows the checks.
   On iOS a row that hides only its submenu closes the whole menu, and so does a change to
   the image of the bar button that opened it; a long-press menu that a keyboard's menu
   key opened closes at every pick.
 - At the click, as Electron's `Menu.popup({x, y})`: the button's `press` action takes
-  `e: MouseEvent`, keeps `e.clientX`, `e.clientY` (both 0 from a key; then leave the insets
-  `auto`), and calls `showPopover("menu", source="button")`; the popover writes them as `left`
-  and `top` with `margin=0` and no `position-area`. iOS keeps the menu on its invoker (LLP 1021 D2).
+  `e: MouseEvent`, keeps `e.clientX`, `e.clientY`, and calls `showPopover("menu", source="button")`.
+  Leave the insets `auto` when the point is 0, 0 so the menu opens at its invoker. Presses
+  replayed during web page activation keep the click count and device and report 0, 0.
+  Otherwise write the point as `left` and `top` with `margin=0` and no
+  `position-area`. iOS keeps the menu on its invoker (LLP 1021 D2).
+- A viewport-fixed popover's literal `top` or `bottom` can use `anchor(top)`, `anchor(bottom)`, or
+  `anchor(center)` with `position-area` unset. Open it with `showPopover(id, source=…)`, use
+  `position-try-fallbacks="flip-block"` to flip to the opposite edge, and use `margin-top` or
+  `margin-bottom` for a gap. Both web targets place it natively, every graphical native host (iOS,
+  tvOS, macOS, Linux, Windows, and author-painted cards on Android) places a non-menu card against
+  a box or inline-run source, and terminal entries refuse it (LLP 1021 D2).
 
 A test opens one with `tap "sort"`, a long-press one with `tap "row-1" contextmenu`, then
 taps the item. A row whose `popovertarget` names another menu is its submenu.
@@ -1207,12 +1243,15 @@ component App
 More: docs/recipes/list-rows.md
 
 **A search tab.** The root tab that says `rel="search"` (HTML's link type for "an interface
-for searching") is the app's search tab, a destination of its own: it stays `role="tab"`, and is written last. On iOS 18 and later it is a
-`UISearchTab` with the tab's own symbol and label; its root route's header `input
-type="search"` is its field, which UIKit moves into the bar when the tab is selected. With
-`autofocus` on that field, iOS 26 sets the tab apart at the bar's trailing end and opens the
-field each time the tab is selected; without it, the tab is one among the others. The web,
-the Mac's sidebar and the other hosts keep the tab where it is written.
+for searching") is the app's search tab, a destination of its own: it stays `role="tab"`, and is written last. On iOS 18 and later, in a bar of five tabs or
+fewer, it is a `UISearchTab` with the tab's own symbol and label; its root route's header
+`input type="search"` is its field, which UIKit moves into the bar when the tab is
+selected. On iOS 26 and later, `autofocus` on that field opens it each time the tab is
+selected. Where the tab is drawn is UIKit's default: iOS 26 sets it apart at the bar's
+trailing end, with a field or without; iOS 27 and later set it apart with `autofocus`, and
+draw it among the others without it or with no field (the HIG's standard search tab, over
+a landing page). The web, the Mac's sidebar and the other hosts keep the tab where it is
+written.
 
 ```contract
 routes nav
@@ -1258,6 +1297,20 @@ component App
 - `role="search"` on a tab (Expo's trigger) is refused: a tablist owns only tabs. A second
   `rel="search"`, or one not on the last tab, is a warning.
 - A test taps the tab and types its field: `tap "tab-find"`, `type "speaker-search" "Ada"`.
+- To set the tab apart on iOS 27 with no field, name it in the `tabs` hatch of the app's
+  Swift module (`AppHatches`, which `bun exact.mjs hatch --app` writes), once. A bar of
+  more than five tabs has no `UISearchTab` to name. Never clear it: on the iPhone Duo's
+  rail, a bar that drops prominence and takes it again throws. A hatch runs after first
+  pixel, so at a cold launch the bar's first frame can show the tab among the others.
+
+```swift
+#if os(iOS)
+override func tabs(_ tabs: ExactTabs) {
+    guard #available(iOS 27.0, *), let search = tabs.controller.tabs.first(where: { $0 is UISearchTab }) else { return }
+    tabs.controller.prominentTabIdentifier = search.identifier
+}
+#endif
+```
 
 More: docs/recipes/tabs.md
 
@@ -1342,26 +1395,40 @@ component App
   a child (a `text`, an `image`).
 
 ## ::backdrop: what lies beneath a modal dialog
-names: backdrop, scrim, dim, dimming, modal overlay, overlay colour, backdropColor, UIDimmingView
+names: backdrop, scrim, dim, dimming, modal overlay, overlay colour, backdropColor, UIDimmingView, blurred backdrop, frosted backdrop
 
-CSS's `::backdrop { background-color }` is a block: `::backdrop` on its own line under a `dialog`
-(before its children; there a value may compute) or in a `style`, then `background-color=…`
-indented beneath it. It admits `background-color` alone, with its own alpha (`transparent` lays
-nothing over the page), and fades in and out with the dialog. Without one each platform keeps its
-own dim (UIKit's beneath a sheet, the web's and the painted hosts' scrim).
+CSS's `::backdrop { background-color; backdrop-filter }` is a block: `::backdrop` on its own line
+under a `dialog` (before its children; there a value may compute) or in a `style`, then its
+declarations indented beneath it. `background-color` has its own alpha (`transparent` lays nothing
+over the page); `backdrop-filter` (`blur()` and `saturate()`, as on a box) filters the whole window
+beneath that colour. Both come and go with the dialog, fading where the platform fades its dim.
+Without them each platform keeps its own dim (UIKit's beneath a sheet, the web's and the painted
+hosts' scrim) and nothing is filtered.
 
 ```contract
 component App
+  action open
+    showModal("d")
+  action shut
+    close("d")
   view
-    column
-      dialog id="confirm" background-color="#0000008C" width="100%" height="100%"
+    main
+      button press=open
+        text "Open"
+      dialog id="d"
         ::backdrop
-          background-color="transparent"
-        text "Panel" background-color="#14171D" color="#FFFFFF" padding=24
+          background-color="light-dark(rgba(255,255,255,0.6), rgba(0,0,0,0.4))"
+          backdrop-filter="blur(10px)"
+        text "Panel"
+        button press=shut
+          text "Done"
 ```
 
-- Another property in the block (`backdrop-filter`, `opacity`) is refused; so is the block on any
-  element other than a `dialog`.
+- iOS draws the filter as it draws a box's `backdrop-filter`, the system's blur whatever radius or
+  saturation is asked (LLP 1053.000 §3), dark in the dark appearance. A confirmation a platform
+  presents as its own alert keeps that platform's dim, without the colour or the filter.
+- `opacity` in `::backdrop` is refused; set it in `background-color`'s alpha. The block is also
+  refused on any element other than a `dialog`.
 
 ## view-transition: a route's own entrance and exit
 names: ::view-transition-new, ::view-transition-old, view transition, route transition, screen transition, page transition, navigation animation, view-transition-name, stackAnimation, enterTransition, popExitTransition, transitionSpec, fade route, slide route
@@ -1576,7 +1643,7 @@ shows them for a moment), while that node's screen is under them, resolved the s
 `fullscreen` route's wins over the stack, a `medium` sheet's does not (iOS), and a
 descendant's `false` shows them again. A notch's or Dynamic Island's inset and the home
 indicator's stay while the bars hide, and a route's content stays clear of them: a route
-that must fill the screen (a game's canvas) takes `-exact-safe-area="none"` and places its
+that must fill the screen (a game's canvas) takes `-exact-safe-area-ignore="container"` and places its
 controls with `var(--exact-safe-area-inset-*)`.
 
 More: docs/contract-for-agents.md (`status-bar-style`, `system-bars-hidden`)
@@ -1686,12 +1753,14 @@ component App
 ```
 
 - The operating system sets the caption controls' position and the title bar's height.
-- Under the Mac title bar, AppKit excludes a standard native button from the region that
-  moves the window. A painted pressable lies in that region. On macOS 27 a click presses
-  it (in an `app-region="drag"` row, once it says `no-drag`), and a drag from it moves the
-  window and presses nothing, `no-drag` or not. A report on macOS 26.6 has the click lost
-  without the tall row, so use the row for custom pressables, and put what takes its own
-  drag below the title bar. The row's empty ground drags the window.
+- Under the Mac title bar, a standard native button and any visible `app-region="no-drag"`
+  box are excluded from the window-moving region and take their own clicks and drags under
+  either `viewport-fit="cover"` or the overlay's tall row (nested `app-region="drag"` regions
+  stay draggable). A painted box without `app-region="no-drag"` stays in the moving region:
+  on macOS 27 a click or double click presses it while a drag moves the window and presses
+  nothing, and the Mac agent refuses a held contact's `move` from it. Mark custom title-bar
+  controls `app-region="no-drag"` (and use the tall row for a custom title bar). The row's
+  empty ground drags the window.
 - More: docs/contract-grammar.md (lengths).
 
 ## share: the share sheet, with a link, words, a file or a picture of an element
@@ -1849,6 +1918,11 @@ component App
 - An icon the platform has is `image "symbol:<role>"`, drawn from each host's own set; a one-colour
   SVG file is an `app.forma` icon (docs/recipes/symbols.md), and an `.svg` asset is an
   `image` source too.
+- Rendering SVG elements (all except definitions, filter primitives and `tspan`) take `press`
+  and `hover` everywhere, plus `focus`, `blur` and `tabindex` on the web, macOS, iOS, tvOS,
+  Linux, Windows and Android (watchOS refuses shape focus with `lower-svg-focus-host`; Enter
+  and Space activate `press=` on a focused shape, and native hosts draw a shape-following
+  focus ring and per-shape accessibility elements).
 - A `foreignObject` draws on the web only; on every host, place a box over the `svg`.
 
 More: apps/svg-gallery/app.contract (each element and attribute, drawn alike on every host but `foreignObject`)
@@ -1942,31 +2016,60 @@ A keyboard's height, a bar's, a device's name or its size is none of the layout'
 More: `contract vocab safe-area`, docs/recipes/foldables.md, docs/recipes/keyboard-and-focus.md
 
 ## safe-area: the notch, the status bar and the home indicator
-names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe-area-inset-left, safe-area-inset-right, SafeAreaView, useSafeAreaInsets, react-native-safe-area-context, safeAreaInsets, notch, home indicator, home-indicator, --exact-safe-area-inset-top, --exact-safe-area-inset-bottom, --exact-safe-area-inset-left, --exact-safe-area-inset-right, bar height, navigation bar height, headerHeight, useHeaderHeight, -exact-safe-area, ignoresSafeArea, contentInsetAdjustmentBehavior
+names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe-area-inset-left, safe-area-inset-right, SafeAreaView, useSafeAreaInsets, react-native-safe-area-context, safeAreaInsets, notch, home indicator, home-indicator, --exact-safe-area-inset-top, --exact-safe-area-inset-bottom, --exact-safe-area-inset-left, --exact-safe-area-inset-right, --exact-safe-area-inset-start, --exact-safe-area-inset-end, --exact-owner-safe-area-inset-top, --exact-owner-safe-area-inset-right, --exact-owner-safe-area-inset-bottom, --exact-owner-safe-area-inset-left, --exact-owner-safe-area-inset-start, --exact-owner-safe-area-inset-end, bar height, navigation bar height, headerHeight, useHeaderHeight, -exact-safe-area-ignore, ignoresSafeArea, contentInsetAdjustmentBehavior
 
 Inside a route, leave it unsaid: the host keeps the route's content clear of the status bar
-and its bars (UIKit's inset on the route's scroller, else the route's padding), and a
+and its bars (UIKit's inset on the route's scroller, else the route's safe-area band), and a
 scroller's end clear of the home indicator, as a hand-built screen is. `env()` is CSS's, in
 any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
 under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
 nothing; under the root's `viewport-fit="cover"` it is the device's insets. While an edge
 stays cleared, `env()` padding on a box inside the route adds that device inset again.
-After `-exact-safe-area` turns that edge's clearance off, padding by either `env()` or
-`var(--exact-safe-area-inset-*)` clears the inset once; the latter includes the route's
-bars. On the web `env()` is the browser's. `env(-exact-layout-margins-inset-left)` is
+After `-exact-safe-area-ignore` opts a box into an edge's unsafe band, padding by either
+`env()` or `var(--exact-safe-area-inset-*)` clears the inset once; the latter includes the
+route's bars. On the web `env()` is the browser's. `var(--exact-layout-margins-inset-left)` is
 UIKit's layout margin.
 
-`var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where
-the box is (LLP 1123 D9): inside a route, a tab or a sheet its own, the status bar, the bars
-and a large title included, as UIKit's `safeAreaInsets` and React Navigation's
-`useHeaderHeight` give it; outside every route the screen's, even where `env()` is 0. A
-background under the navigation bar is `margin-top="calc(-1 * var(--exact-safe-area-inset-top))"
-padding-top="var(--exact-safe-area-inset-top)"` on a box at the route's top. A route's
-clearance adds to its own padding unless that padding reads the inset (then the larger
-counts), and `-exact-safe-area="top"` (or `none`, or other edges) on the route turns it off,
-as SwiftUI's `ignoresSafeArea`: a scroller at the route's top then starts under the bar, and
-its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
-`--exact-safe-area-inset-bottom="0px"` for its subtree.
+`var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`, `-start`, `-end`) is the
+safe area remaining at the box's final edge on native hosts (LLP 1123 D9). A route and any
+child whose border box stays clear of the band read `0` there. Once a box takes an edge with
+`-exact-safe-area-ignore="container <edge>"`, it reads the band it entered — the status bar,
+bars, large title and home indicator included. Outside every owner it reads the session's band
+where the document covers it, even where `env()` is 0. A background under the navigation bar uses
+`-exact-safe-area-ignore="container top"` (or `-exact-safe-area-extend-bounds="top"`) on the
+box at the route's top, or `-exact-safe-area-ignore` on the route with
+`padding-top="var(--exact-safe-area-inset-top)"` on its content. Use `-exact-safe-area-bar` to
+reserve space for a bar. Both `-exact-additional-safe-area` and `-exact-safe-area-padding` change
+the unsafe area inside a box (LLP 1123 D11).
+
+`max(6px, calc(40px - var(--foot, 0px)))` works as the bar's bottom padding when `--foot`
+measures the band already cleared below it. Declare
+`--foot="var(--exact-safe-area-inset-bottom)"` on an ancestor outside every owner whose
+border box reaches the band's outer edge, such as a full-height `main` or a stack-holding
+`tabpanel` that reaches that edge. Capture on a scroller only if its border box reaches
+that edge. Native scroll reach can extend its view past the border box. A direct-content
+`tabpanel` clears its own band when the host gives it a content root. The outer capture
+reads the session's band, which can differ from what a route clears inside a sheet or
+above a tab bar or toolbar.
+
+To reserve the route's own band, add `bottom` to its ignored edges. A route that already
+ignores `container top` uses `-exact-safe-area-ignore="container top bottom"`. Set
+`padding-bottom="var(--exact-safe-area-inset-bottom)"` and the same `--foot` on the route.
+Use `box-sizing="border-box"` with an explicit height or `position="absolute" inset=0` with
+automatic height. On web, use this padding before subtracting `--foot` if a full-height route
+has yet to clear the band. The browser can report an inset under either `viewport-fit` policy
+(LLP 1123 D1, D17).
+
+`var(--exact-owner-safe-area-inset-<side>, <fallback>)` reads the owner view's current raw
+`safeAreaInsets` on Apple hosts and takes the fallback elsewhere. The bar can use
+`var(--exact-owner-safe-area-inset-bottom, var(--foot, 0px))` when the selected reading measures
+the cleared band. The same padding rule applies when the expression falls back to `--foot`.
+
+To extend the bar into the band, remove any route padding used to reserve the band. Keep the
+route's bottom safe area and put `-exact-safe-area-ignore="container bottom"` on the bar.
+On web, lay the bar flush with the viewport bottom. Pad the bar by
+`max(40px, calc(6px + var(--exact-safe-area-inset-bottom)))`.
+
 On Android a bar of your own needs neither `cover` nor that margin: a box at the top or bottom
 of the page, with square corners there and nothing above it that clips or scrolls, paints its
 background on under the status or navigation bar (LLP 1115.001 D3.7).
@@ -1975,9 +2078,9 @@ Backgrounds and pictures reach the display's edges; text and controls stay insid
 area. The paragraphs above cover the top and the bottom. The sides are zero on an upright
 phone, so a screen written there shows nothing wrong until an iPhone Duo's side bar or a
 phone on its side insets them: a hero picture then stops short and leaves a strip of the
-page's colour. Turn
-the sides' clearance off on the route and pad the boxes that hold text and controls; the
-picture, a gradient, and a strip that scrolls sideways keep the full width:
+page's colour. Opt the route or hero into the side bands with `-exact-safe-area-ignore="container left right"`
+and pad the boxes that hold text and controls; the picture, a gradient, and a strip that
+scrolls sideways keep the full width:
 
 ```contract
 routes nav
@@ -1988,7 +2091,7 @@ component App
   view
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationScroll="page" navigationBar="transparent" -exact-safe-area="left right" position="absolute" inset=0 display="flex" flex-direction="column"
+        column navigationKey=`${e.id}` navigationScroll="page" navigationBar="transparent" -exact-safe-area-ignore="container left right" position="absolute" inset=0 display="flex" flex-direction="column"
           header
             h2 "Two Sisters"
           scroll id="page" flex=1 min-height=0
@@ -1998,13 +2101,10 @@ component App
               text "Oil on canvas, in Gallery 201" color="-exact-secondary-label"
 ```
 
-The build warns for a route that turns a side off where nothing in it reads that side's
-inset (`lower-safe-area-unpadded`).
-
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
+More: docs/recipes/safe-areas.md, docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css
@@ -2031,23 +2131,36 @@ component App
 - `bun exact.mjs forma import css tokens.css` writes a stylesheet's `:root` custom properties
   into `app.forma`, a `prefers-color-scheme: dark` redeclaration as `light-dark()`, between
   `// forma:import tokens.css` and `// forma:end`; after an edit, import again. A `.dark` or
-  `[data-theme]` scope, or a value built around a `var()`, is refused by name.
+  `[data-theme]` scope, or a value built around a `var()`, is refused by name and writes
+  nothing. For `:root`
+  with `.dark` (the dark side of a colour pair) or a named theme (`.theme-blue`,
+  `[data-theme=blue]`), use `forma import shadcn`; for Tailwind v4 `@theme` themes, use
+  `forma import tailwind`. Both propose renamed tokens (`shadcn.*` and `tw.*` by default:
+  `var(--shadcn.ink)` for shadcn's `--ink`, `var(--tw.ink)` for Tailwind's `--color-ink`);
+  write each accepted token's name as it appears in `app.forma`.
 - A token of another kind (`color="var(--space)"` for a length) is refused as its name is.
 - JavaScript's `var`, a name inside an action, is `let` (`contract vocab let`).
 
 More: docs/recipes/forma.md, docs/recipes/theme.md
 
 ## media: a layout by width, where CSS has `@media`
-names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query
+names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query, exactViewport, any-pointer, any-hover, anyPointer, anyHover
 
 Use `@media` blocks inside a `style` declaration or directly under an element to switch CSS style
 properties by viewport width (`min-width`, `max-width`, `width`, or Level 4 ranges such as
 `width >= 640px` and `600px <= width < 1200px`, in `px` — LLP 1048.003 D3). Rows inside `@media`
 must be literal CSS style values, so static `render=build` pages emit pure CSS `@media` rules
 with zero JavaScript and no mobile-to-desktop flash, while native hosts evaluate them on viewport
-resize. For fluid columns without breakpoints, use a grid of
+resize. With a conditional `class=`, put the breakpoint in the condition using `exactViewport()`
+in app components or the injected `snapshot_viewport.width` in snapshots.
+For fluid columns without breakpoints, use a grid of
 `repeat(auto-fill, minmax(min(100%, 12rem), 1fr))` or wrapping flex items; for structural
-branching (mounting different subtrees or reading preferences), read `exactViewport()`.
+branching (mounting different subtrees or reading preferences), read `exactViewport()`. For
+pointing input, read `pointer` (`"fine" | "coarse" | "none"`), `hover` (`"hover" | "none"`),
+`anyPointer` (`string[]` with `"coarse"` and `"fine"` for whichever are
+present), and `anyHover` (`"hover" | "none"`). Read
+`anyPointer.includes("coarse")` to keep custom controls finger-sized. The two
+`any` fields require a live host and are refused in snapshots.
 
 ```contract
 style Layout
@@ -2077,7 +2190,13 @@ styles, by CSS's name and value (`padding=16`, `font-family="Georgia, serif"`). 
 inherits are inherited, so `font-family` and `color` on the root reach every text below it. A
 `style Name` block at file scope is a class that an element takes with `class=Name`; its own
 attributes win over the class's. A stylesheet's custom properties become the app's design:
-`bun exact.mjs forma import css tokens.css`, then `var(--name)` names one (`contract vocab var`).
+`bun exact.mjs forma import css tokens.css` writes `:root` and `prefers-color-scheme: dark`
+variables by name, `forma import shadcn` proposes `shadcn.*` tokens (by default) for `:root`,
+`.dark` (dark pairs), and named themes (`.theme-blue`, `[data-theme=blue]`), and
+`forma import tailwind` proposes `tw.*` tokens (by default) for Tailwind v4 `@theme`. Once in
+`app.forma`, write a token by its name in `app.forma` or as `var(--<name>)` — for example
+`var(--ink)`, `var(--shadcn.ink)` (from shadcn's `--ink`), or `var(--tw.ink)` (from Tailwind's
+`--color-ink`) (`contract vocab var`).
 
 ```contract
 style Card
@@ -2092,7 +2211,7 @@ component App
         text "Ivysaur"
 ```
 
-More: docs/recipes/web-look.md
+More: docs/recipes/web-look.md, docs/recipes/forma.md
 
 ## cache: keeping an API's answers (HTTP caching, memoizing)
 names: caching, http-cache, cache-control, max-age, memoize, memoization
@@ -2110,11 +2229,13 @@ More: docs/recipes/rest-backend.md
 ## rtl: an app in Arabic, Hebrew, Persian or Urdu (right to left)
 names: right-to-left, RTL, dir, bidi, I18nManager, isRTL, forceRTL, writing-direction, layout-direction
 
-An app's direction comes from the strings table it shows (LLP 1060): with `strings/ur.json`
-shown, the web's document is `lang="ur" dir="rtl"`, and a native host lays out and reads aloud
-right to left, so rows and alignment mirror with no `direction` written. The table shown is the
-one for the person's language, else the base. The base is `en` unless app.json names another,
-so an app only in Urdu says:
+An app's direction comes from the strings table it shows (LLP 1060), except on hosts that fix
+their process layout direction at launch (such as macOS, where a left-to-right Mac process keeps
+rows and alignment left to right): with `strings/ur.json` shown, the web's document is
+`lang="ur" dir="rtl"`, and native hosts without a fixed launch direction lay out right to left so
+rows and alignment mirror with no `direction` written, while reading aloud uses the table's
+language. The table shown is the one for the person's language, else the base. The base is `en`
+unless app.json names another, so an app only in Urdu says:
 
 ```json
 { "strings": { "base": "ur" } }
@@ -2122,7 +2243,11 @@ so an app only in Urdu says:
 
 `strings/ur.json` then holds every key a `t("key")` reads, as `{"title": "سلام"}`. Without
 that line, a build with no `strings/en.json` is refused (`strings-base-missing`). On the web the
-agent's `state` shows the page's as `language {"lang":"ur","dir":"rtl"}`.
+agent's `state` shows the page's as `language {"lang":"ur","dir":"rtl"}`. To read the page's
+writing direction or language in a component, declare `dir` (`"ltr"` | `"rtl"`) and `lang` on an
+`exactPage()` resource (`exactPage().dir`, `exactPage().lang`); on hosts that fix their process
+direction at launch (such as macOS), `exactPage().dir` reflects the process direction over the
+table's.
 
 `direction="rtl"` is CSS's, for one box: it mirrors that box's content and leaves the page's
 `lang` and `dir` alone. Use it for a run that reads against the page, as `direction="ltr"` on a
@@ -2133,27 +2258,37 @@ More: docs/contract-for-agents.md (`t`, `setLocale`)
 ## :active: Press feedback without app state
 names: active, pressed, press-translate
 
-`:active` takes `background-color`, `color`, `opacity`, `translate` and
-`-exact-press-scale`. The host shows them on the innermost pressable node,
-without a runner round trip. Translate adds to the node's own translation.
-Percentages use the border box by default. Only x and y are accepted; use
-transitions for 3D motion. A computed target changes with ordinary app
-commits; `none` clears the offset. The node remains the containing block of
-its absolute descendants while unpressed and when a computed target is `none`
-(LLP 1074).
+`:active` takes `background-color`, `color`, `opacity`, `translate`,
+`-exact-press-scale` and the `transition` shorthand. The host shows the press
+on the innermost pressable node without a runner round trip. `translate` adds
+an x offset and an optional y offset to the node's own translation. Percentages
+use the border box by default. Use transitions for 3D motion. A computed target
+changes with ordinary app commits. `none` clears the offset. The node remains
+the containing block of its absolute descendants in either press state and
+when a computed target is `none` (LLP 1074).
+
+On every host, press-in uses the `:active` list, falling back to the node's
+list and then to platform timing. The node's list times the release, so a press
+with a `transition` only in `:active` releases on platform timing. A property
+left out of the selected list lands at once. Write `transition="none"` on the
+node for an immediate release.
 
 Layout stays unchanged. On the web, the hit area moves with the paint, as
 CSS does, and the browser's click rules apply. Native hosts keep the unpressed
 hit area and use their press timing. Release or cancellation removes the offset.
 
 ```contract
+style Press
+  transition = "translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)"
+  :active
+    translate = "0px 5px"
+    transition = "translate 60ms ease-out"
+
 component App
   state n = 0
   action count
     n = n + 1
   view
-    button press=count appearance="none"
-      :active
-        translate = "4px 4px"
+    button class=Press press=count
       text `Pressed ${n}`
 ```

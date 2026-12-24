@@ -162,7 +162,11 @@ fn a_callback_names_its_event_its_icon_and_where_it_was_asked() {
 fn a_selection_presses_else_opens_the_menu_and_the_context_menu_never_presses() {
     let click = Event::Select { keyboard: false };
     let key = Event::Select { keyboard: true };
-    assert_eq!(does(click, true, true, false), Does::Press);
+    assert_eq!(
+        does(click, true, true, false),
+        Does::Press { keyboard: false }
+    );
+    assert_eq!(does(key, true, true, false), Does::Press { keyboard: true });
     assert_eq!(
         does(click, false, true, false),
         Does::Menu { keyboard: false }
@@ -313,8 +317,13 @@ fn the_menus_keys_are_named_as_the_page_names_them() {
 
 #[test]
 fn a_wheel_notch_scrolls_the_persons_lines() {
-    assert_eq!(wheel(-120, 3), 48.);
-    assert_eq!(wheel(240, 1), -32.);
+    assert_eq!(wheel(-120, 3, 300.), 48.);
+    assert_eq!(wheel(240, 1, 300.), -32.);
+    // One screen at a time (`WHEEL_PAGESCROLL`) and counts past a page
+    // scroll one page per notch, not to the menu's end.
+    assert_eq!(wheel(-120, u32::MAX, 300.), 300.);
+    assert_eq!(wheel(-120, 100, 300.), 300.);
+    assert_eq!(wheel(240, u32::MAX, 300.), -600.);
 }
 
 #[test]

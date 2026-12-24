@@ -394,6 +394,11 @@ final class NativeContextsIOSTests: XCTestCase {
         XCTAssertEqual(bar.items?.map(\.title), ["Inbox", "Sent", "Trash"])
         XCTAssertEqual(bar.items?.map(\.accessibilityLabel), ["Inbox, three unread", "Sent", "Trash"], "a tab's label names its item")
         XCTAssertTrue(bar.selectedItem === bar.items?.first)
+        // A tab that takes drops keeps the tablist authored, as a drop over the bar would reach no tab (LLP 1094.002 D5)
+        try XCTUnwrap(p.views[3]).handlers.insert("drop")
+        p.segments.sync()
+        XCTAssertNil(p.views[1]?.subviews.compactMap { $0 as? UITabBar }.first)
+        XCTAssertFalse(try XCTUnwrap(p.views[3]).isHidden, "the tab that takes drops shows")
         // Titles alone: segments with those titles.
         p = tablist([2: face("Day"), 3: face("Week"), 4: face("Month")])
         var segments = try XCTUnwrap(p.views[1]?.subviews.compactMap { $0 as? UISegmentedControl }.first)
@@ -906,8 +911,118 @@ final class NativeContextsIOSTests: XCTestCase {
         XCTAssertTrue(try row().image === img.image, "a symbol img, as itself")
         let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 32, bitsPerComponent: 8, bytesPerRow: 256,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        XCTAssertEqual(MenuHost.rowImage(try XCTUnwrap(context.makeImage())).size, CGSize(width: 24, height: 12),
+        XCTAssertEqual(MenuHost.rowImage(try XCTUnwrap(context.makeImage()), template: false).size, CGSize(width: 24, height: 12),
                        "a bitmap, fit in the row's icon box with its ratio kept")
+    }
+
+    func testATintedRasterMenuRowUsesTemplateRenderingAndUpdatesImageKey() throws {
+        final class StubBitmap: ImageBitmap {
+            let image: CGImage
+            let naturalSize: CGSize
+            let headroom: Float = 0
+            let isHDR = false
+            init(_ image: CGImage) {
+                self.image = image
+                self.naturalSize = CGSize(width: image.width, height: image.height)
+            }
+        }
+        final class StubLease: ImageLease {
+            let id: UInt64 = 1
+            let image: any ImageBitmap
+            init(_ bitmap: StubBitmap) { image = bitmap }
+        }
+        let p = presenter(
+            [["op": "create", "id": 1, "kind": "button", "handlers": [], "props": ["popovertarget": "actions"], "style": [:]],
+             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 100.0, "h": 40.0]]
+                + view(2, ["popover": "auto", "id": "actions", "accessibilityRole": "menu"])
+                + [["op": "create", "id": 3, "kind": "button", "handlers": ["press"], "props": ["popovertarget": "actions", "popovertargetaction": "hide"], "style": [:]],
+                   ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 200.0, "h": 40.0],
+                   ["op": "create", "id": 4, "kind": "image", "handlers": [], "props": ["imageSource": "assets/icons/apple-app-store.png"], "style": [:]],
+                   ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 24.0, "h": 24.0],
+                   ["op": "children", "id": 3, "ids": [4]], ["op": "children", "id": 2, "ids": [3]], ["op": "roots", "ids": [1, 2]]],
+            faces: [3: face("View in App Store Connect")])
+        let pop = try XCTUnwrap(p.views[2])
+        let rowView = try XCTUnwrap(p.views[3])
+        let img = try XCTUnwrap(p.views[4])
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 72, height: 72, bitsPerComponent: 8, bytesPerRow: 288,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        img.raster = StubLease(StubBitmap(try XCTUnwrap(ctx.makeImage())))
+        func actionImage() throws -> UIImage {
+            try XCTUnwrap((p.menus.items(of: pop).first as? UIAction)?.image)
+        }
+        XCTAssertEqual(try actionImage().renderingMode, .alwaysOriginal, "untinted raster menu row stays original")
+        let untintedKey = p.menus.imageKey(of: rowView)
+
+        p.apply(wireBatch([["op": "style", "id": 4, "style": ["tint_color": [[28, 32, 36, 255], [237, 238, 240, 255]]]]]))
+        XCTAssertEqual(try actionImage().renderingMode, .alwaysTemplate, "tinted raster menu row renders as template")
+        let tintedKey = p.menus.imageKey(of: rowView)
+        XCTAssertNotEqual(untintedKey, tintedKey, "imageKey changes when tint_color toggles template mode")
+
+        p.apply(wireBatch([["op": "style", "id": 4, "style": ["tint_color": NSNull()]]]))
+        XCTAssertEqual(try actionImage().renderingMode, .alwaysOriginal, "null tint_color is treated as untinted")
+        XCTAssertEqual(p.menus.imageKey(of: rowView), untintedKey)
+
+        p.apply(wireBatch([["op": "props", "id": 4, "set": ["imageSource": "symbol:sf/square.and.arrow.up", "symbolName": "square.and.arrow.up"], "clear": []]]))
+        XCTAssertNotNil(p.menus.image(of: rowView), "symbol row resolves its SF Symbol")
+        let symbolKeyUntinted = p.menus.imageKey(of: rowView)
+        p.apply(wireBatch([["op": "style", "id": 4, "style": ["tint_color": [28, 32, 36, 255]]]]))
+        XCTAssertEqual(p.menus.imageKey(of: rowView), symbolKeyUntinted, "symbol imageKey ignores raster tint_color")
+    }
+
+    /// Updating `position-area` while an anchored UIKit confirmation popover is
+    /// visible updates `permittedArrowDirections` and `canOverlapSourceViewRect`
+    /// (including logical areas resolved after a document-direction flip and
+    /// clearing back to `"none"`), while an unanchored confirmation stays arrowless.
+    func testPositionAreaChangedWhileOpenReanchorsConfirmationSheetAndKeepsUnanchoredArrowless() throws {
+        let (p, controller, scene) = chooser({ Self.providers })
+        defer { p.menus.reset(); window.isHidden = true }
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["position_area": "left", "position_area_authored": "inline-start"]],
+                           ["op": "children", "id": 2, "ids": [3, 4, 5]],
+                           ["op": "frame", "id": 1, "x": 160.0, "y": 180.0, "w": 80.0, "h": 40.0]]))
+        let source = try XCTUnwrap(p.views[1])
+        XCTAssertEqual(p.menus.activate(source), true)
+        let alert = try XCTUnwrap(controller.presentedViewController as? UIAlertController)
+        let presentation = try XCTUnwrap(alert.popoverPresentationController)
+        XCTAssertEqual(presentation.permittedArrowDirections, .right)
+        XCTAssertFalse(presentation.canOverlapSourceViewRect)
+        guard scene else { throw missing("scene", "a presentation completes only in a scene's window") }
+        settle(p) { !p.menus.inTransition }
+
+        // Flip to right (e.g. inline-start resolved in RTL).
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["position_area": "right", "position_area_authored": "inline-start"]],
+                           ["op": "language", "lang": "ar", "dir": "rtl"]]))
+        XCTAssertEqual(presentation.permittedArrowDirections, .left)
+        XCTAssertFalse(presentation.canOverlapSourceViewRect)
+
+        // Switch to center (arrowless, overlap allowed), then top (down arrow, no overlap), then none (UIKit default .any).
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["position_area": "center"]]]))
+        XCTAssertEqual(presentation.permittedArrowDirections, [])
+        XCTAssertTrue(presentation.canOverlapSourceViewRect)
+
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["position_area": "top"]]]))
+        XCTAssertEqual(presentation.permittedArrowDirections, .down)
+        XCTAssertFalse(presentation.canOverlapSourceViewRect)
+
+        p.apply(wireBatch([["op": "style", "id": 2, "style": [:]]]))
+        XCTAssertEqual(presentation.permittedArrowDirections, .any)
+        XCTAssertFalse(presentation.canOverlapSourceViewRect)
+
+        // Dismiss and reopen unanchored (no source view or bar item): stays arrowless when position-area changes.
+        p.menus.reset()
+        settle(p) { controller.presentedViewController == nil && p.menus.confirmation == nil }
+        let pop = try XCTUnwrap(p.views[2])
+        XCTAssertTrue(p.menus.openConfirmation(from: nil, popover: pop, modal: false, dispatchPress: false))
+        let unanchoredAlert = try XCTUnwrap(controller.presentedViewController as? UIAlertController)
+        let unanchoredPres = try XCTUnwrap(unanchoredAlert.popoverPresentationController)
+        XCTAssertEqual(unanchoredPres.permittedArrowDirections, [])
+        XCTAssertFalse(unanchoredPres.canOverlapSourceViewRect)
+        settle(p) { !p.menus.inTransition }
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["position_area": "top"]]]))
+        XCTAssertEqual(unanchoredPres.permittedArrowDirections, [], "unanchored confirmation must stay arrowless")
+        XCTAssertFalse(unanchoredPres.canOverlapSourceViewRect)
+        p.apply(wireBatch([["op": "style", "id": 2, "style": ["position_area": "center"]]]))
+        XCTAssertEqual(unanchoredPres.permittedArrowDirections, [], "unanchored confirmation must stay arrowless for center too")
+        XCTAssertFalse(unanchoredPres.canOverlapSourceViewRect)
     }
 }
 #endif

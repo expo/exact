@@ -12,6 +12,7 @@
 // double tap is two touch `pointerup`s within 300 ms (D5). A zoom that moves no offset fires no native `scroll`, so
 // the module fires `scroll` and `scrollend` itself.
 import { After, Clocked, PropHooks, Adopt, at, clock, onMount } from './rt.js';
+import { dispatchPressCopy, pressSample } from './navigation.js';
 
 let Sheet = null;
 
@@ -50,6 +51,7 @@ export function zoom(e) {
     extent.append(layer);
     e.append(sizer, extent);
   }
+  sizer[Symbol.for('exact.hostHelper')] = extent[Symbol.for('exact.hostHelper')] = layer[Symbol.for('exact.hostHelper')] = true;
   e.$zoomLayers = { sizer, extent, layer };
   e.$zoom = 1;
   e.$zoomApplied = 1;
@@ -372,10 +374,15 @@ function listen(e) {
       ev.preventDefault();
       if (swallow) return void (swallow = false);
       const { target, clientX, clientY, screenX, screenY, shiftKey, ctrlKey, altKey, metaKey } = ev,
+        sample = pressSample(ev),
         press = () => {
           held = null;
-          if (target.isConnected)
-            target.dispatchEvent(Object.assign(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX, clientY, screenX, screenY, shiftKey, ctrlKey, altKey, metaKey }), { $zoomHeld: true }));
+          if (!target.isConnected) return;
+          const copy = new MouseEvent('click', {
+            bubbles: true, cancelable: true, detail: 1, clientX, clientY, screenX, screenY, shiftKey, ctrlKey, altKey, metaKey,
+          });
+          copy.$zoomHeld = true;
+          dispatchPressCopy(target, copy, sample);
         };
       clearTimeout(held?.timer);
       // On the agent's clock, the wait is the driver's to move (`clock +300`).

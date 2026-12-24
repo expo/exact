@@ -52,6 +52,7 @@ pub struct RasterWork {
 pub struct RasterReady {
     pub lease: u64,
     pub payload: u64,
+    pub request: u64,
 }
 
 /// Existing agent-state diagnostics; encoded bytes and platform RSS are separate.
@@ -399,13 +400,23 @@ pub fn charge_release(id: u64) {
     drop(charge);
 }
 
-/// Take one ready interest, releasing its session delivery cell. The pinned
-/// lease remains until the native view relinquishes it.
+/// Take one ready interest (`request > 0`), freeing its delivery cell, or
+/// the next result still holding one (`request == 0`). The pinned lease
+/// remains until the native view relinquishes it.
 pub fn take_ready(id: u64, request: u64) -> RasterReady {
-    let Some((core, request)) = interest(id, request) else {
-        return RasterReady::default();
+    let taken = if request == 0 {
+        let Some(core) = session(id) else {
+            return RasterReady::default();
+        };
+        core.take_next_delivery()
+            .map(|(request, _, lease)| (request, lease))
+    } else {
+        let Some((core, request)) = interest(id, request) else {
+            return RasterReady::default();
+        };
+        core.take_ready(request).map(|lease| (request, lease))
     };
-    let Some(lease) = core.take_ready(request) else {
+    let Some((request, lease)) = taken else {
         return RasterReady::default();
     };
     let Some(payload) = lease.payload::<NativePayload>() else {
@@ -413,9 +424,13 @@ pub fn take_ready(id: u64, request: u64) -> RasterReady {
     };
     let payload = payload.handle;
     let mut h = handles().lock().unwrap();
-    let id = h.id();
-    h.leases.insert(id, lease);
-    RasterReady { lease: id, payload }
+    let lease_id = h.id();
+    h.leases.insert(lease_id, lease);
+    RasterReady {
+        lease: lease_id,
+        payload,
+        request: request.get(),
+    }
 }
 
 /// Release a native view lease. Payload and charge drops happen outside locks.

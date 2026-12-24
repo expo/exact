@@ -6,10 +6,10 @@ import UIKit
 extension Presenter {
     /// The session's update for the session view `view`, in the document's space as the kernel reads each field.
     ///
-    /// The band is how far the session view's unsafe area reaches into the document on each edge (`band(document:safe:)`);
+    /// The band is how far the session view's unsafe area reaches into the document on each edge (`sessionEdges`);
     /// the margins, how far the view's safe area sets the page's area in from the view's edges where the page is fitted
     /// inside it (`pageMargins`, LLP 1123 D13, "The session's margins"), at most the band's depth there and 0 where the
-    /// document covers the view.
+    /// document covers the view or the keys end the page.
     /// The targets are the chain of the controller holding the session view, its own entry that controller's view, and
     /// the relations beside it, the session view among them; with no controller the chain is empty. The keyboard and
     /// the reserved regions are where a person sees them in the document (`documentRect`), as an owner's are in its
@@ -23,8 +23,10 @@ extension Presenter {
         var update = SessionUpdateWire()
         let safe = viewport.convert(view.bounds.inset(by: view.safeAreaInsets), from: view)
         let page = viewport.bounds.inset(by: pageMargins)
-        update.band = Self.band(document: page, safe: safe)
-        update.margins = Self.margins(page: page, whole: viewport.convert(view.bounds, from: view), safe: safe)
+        let whole = viewport.convert(view.bounds, from: view)
+        let edges = Self.sessionEdges(page: page, whole: whole, safe: safe, scale: view.traitCollection.displayScale)
+        update.band = edges.band
+        update.margins = edges.margins
         var responder = view.next
         while let next = responder, !(next is UIViewController) { responder = next.next }
         let controller = responder as? UIViewController
@@ -42,6 +44,7 @@ extension Presenter {
         #if os(iOS)
         if let sampler = KeyboardSampleIOS.existing(in: window) {
             update.keyboard = sampler.sample.map { .shown(frame: documentRect($0.frame, from: window), docked: $0.docked) } ?? .dismissed
+            update.keyboardTracking = sampler.tracking
         }
         #endif
         if let controller {
@@ -49,16 +52,31 @@ extension Presenter {
             update.configuration = OwnerUpdateIOS.configuration(of: controller, view: view, tabs: tabs)
         }
         update.regions = ReservedRegions.all(of: view)?.map { documentRegion($0, of: view) }
+        update.scrollFacts = sessionScrollFacts(in: view, controller: controller)
         return update
     }
 
-    /// `region`, as `ReservedRegions.all(of: view)` gives it, where a person sees it in the document: its margins
-    /// converted with its frame, so they scale with it under the agent's explicit size.
+    /// Native insets and guides of mounted box scrollers belonging to `view`'s session space (outside hosted owner blocks).
+    private func sessionScrollFacts(in view: UIView, controller: UIViewController?) -> [OwnerUpdateWire.ScrollFact] {
+        var facts: [OwnerUpdateWire.ScrollFact] = []
+        for id in scrollers {
+            guard let node = views[id], let sv = node.scrollView, sv.window === view.window, sv.isDescendant(of: view) else { continue }
+            if let owner = ViewPresentation.controller(for: node, layout: true), owner !== controller { continue }
+            facts.append(.init(view: id, geometry: OwnerUpdateIOS.scrollGeometry(of: sv)))
+        }
+        facts.sort { $0.view < $1.view }
+        return facts
+    }
+
+    /// `region`, as `ReservedRegions.all(of: view)` gives it, where a person sees it in the document, its margins scaled
+    /// as its frame is (under the agent's explicit size). The margins are scaled on their own: they can be wider than
+    /// the frame, as where Split View clips a division region at the window's edge, and the frame inset by them would be
+    /// a rectangle of negative size, which conversion standardizes.
     package func documentRegion(_ region: ReservedRegions.Region, of view: UIView) -> OwnerUpdateWire.Region {
         let frame = region.frame.offsetBy(dx: view.bounds.minX, dy: view.bounds.minY)
-        let whole = documentRect(frame, from: view), inner = documentRect(frame.inset(by: region.margins), from: view)
-        let margins = OwnerUpdateWire.Edges(top: inner.minY - whole.minY, right: whole.maxX - inner.maxX, bottom: whole.maxY - inner.maxY, left: inner.minX - whole.minX)
-        return .init(id: region.id, kind: region.kind, frame: whole, margins: margins, active: region.active)
+        let scale = viewport.convert(CGRect(x: 0, y: 0, width: 1, height: 1), from: view).size, m = region.margins
+        let margins = OwnerUpdateWire.Edges(top: m.top * scale.height, right: m.right * scale.width, bottom: m.bottom * scale.height, left: m.left * scale.width)
+        return .init(id: region.id, kind: region.kind, frame: documentRect(frame, from: view), margins: margins, active: region.active)
     }
 
     /// `rect` in `view`'s coordinates (the window's for `nil`) where a person sees it in the document: in the viewport,
@@ -67,21 +85,25 @@ extension Presenter {
         viewportPoints(viewport.convert(rect, from: view))
     }
 
-    /// How far the page's area `page` lies in from the view's edges `whole` on each edge where the view's safe area `safe`
-    /// sets it in, all in one space: the session's margins, at most the safe-area inset there, 0 where the page reaches
-    /// the view's edge (LLP 1123 D13).
-    package static func margins(page: CGRect, whole: CGRect, safe: CGRect) -> OwnerUpdateWire.Edges {
-        let inset = { (depth: CGFloat, band: CGFloat) in min(max(0, depth), max(0, band)) }
-        return .init(top: inset(page.minY - whole.minY, safe.minY - whole.minY), right: inset(whole.maxX - page.maxX, whole.maxX - safe.maxX),
-                     bottom: inset(whole.maxY - page.maxY, whole.maxY - safe.maxY), left: inset(page.minX - whole.minX, safe.minX - whole.minX))
-    }
-
-    /// How far the unsafe area reaches into `document` on each edge, both in one space: `safe` is the safe area's
-    /// rectangle. The safe area where the document takes the whole view, none where the document is already inside it.
-    package static func band(document: CGRect, safe: CGRect) -> OwnerUpdateWire.Edges {
-        let reach = { (depth: CGFloat, extent: CGFloat) in min(max(0, depth), extent) }
-        return .init(top: reach(safe.minY - document.minY, document.height), right: reach(document.maxX - safe.maxX, document.width),
-                     bottom: reach(document.maxY - safe.maxY, document.height), left: reach(safe.minX - document.minX, document.width))
+    /// On each edge the page either covers some unsafe area (band) or fits against the safe edge (margin).
+    /// A scaled viewport can put coincident edges a fraction of a pixel apart. Decide once per edge:
+    /// the kernel refuses the entire session update if both are positive (LLP 1123 D9, D13).
+    package static func sessionEdges(page: CGRect, whole: CGRect, safe: CGRect, scale: CGFloat)
+        -> (band: OwnerUpdateWire.Edges, margins: OwnerUpdateWire.Edges) {
+        let tolerance = 0.5 / max(1, scale)
+        func edge(_ depth: CGFloat, _ inset: CGFloat, _ extent: CGFloat) -> (band: CGFloat, margin: CGFloat) {
+            if depth > 0, inset > 0, abs(depth - inset) <= tolerance {
+                return (0, min(depth, inset))
+            }
+            // Something else, such as the keyboard, can end the page inside the safe area. Reach stops there.
+            return (min(max(0, inset - depth), max(0, extent)), 0)
+        }
+        let top = edge(page.minY - whole.minY, safe.minY - whole.minY, page.height)
+        let right = edge(whole.maxX - page.maxX, whole.maxX - safe.maxX, page.width)
+        let bottom = edge(whole.maxY - page.maxY, whole.maxY - safe.maxY, page.height)
+        let left = edge(page.minX - whole.minX, safe.minX - whole.minX, page.width)
+        return (.init(top: top.band, right: right.band, bottom: bottom.band, left: left.band),
+                .init(top: top.margin, right: right.margin, bottom: bottom.margin, left: left.margin))
     }
 }
 #endif

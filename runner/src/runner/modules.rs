@@ -55,6 +55,8 @@ mod handles;
 mod invoke;
 mod keyed;
 mod letgo;
+pub(in crate::runner) mod listed;
+pub use listed::{read_listed, scan_listed, ListedKinds, LISTED_INPUT_REVISION};
 mod members;
 mod network;
 mod permits;
@@ -65,6 +67,8 @@ mod seam;
 pub(in crate::runner) use seam::LinkedModules;
 #[cfg(test)]
 mod grant_scope_tests;
+#[cfg(test)]
+mod listed_tests;
 mod services;
 mod sheet;
 mod spans;
@@ -76,12 +80,16 @@ mod views;
 use super::event::absent_is_none;
 use admit::Route;
 pub use declared::AppState;
-pub(super) use declared::{CHOSEN, HYDRATED};
+pub(super) use declared::{Numbers, CHOSEN, HYDRATED};
 pub(super) use disclosed::STATED;
 pub(super) use events::EMITTED;
 pub(super) use services::CLAIMED;
+
+/// A host-ordered sequence advanced outside data code (e.g. a native Copy/Cut or `copyText`
+/// advancing Android's clipboard write order, LLP 1133.006 D2): `exact-sequence:<key>:<order>`.
+pub(super) const SEQUENCE: &str = "exact-sequence:";
 use std::sync::{Arc, Mutex};
-use values::{fill, set_path};
+use values::{error_code, fill, set_path};
 
 /// The key of the answer `decide` gives a send that lists what it answers,
 /// which its caller turns into the entry (`region_list.rs`, `listed_or`).
@@ -126,6 +134,12 @@ pub(super) struct Extensions {
     /// under the agent: they answer an interface that is its own substitute
     /// (`admit.rs`).
     agent: BTreeSet<String>,
+    /// Kept across binds so `declines_compiled` stays gated on hosts that gave boot a roster.
+    boot_roster: bool,
+    /// True until the first bind or target change consumes boot's installed routes.
+    boot_routed: bool,
+    /// `Route::Agent` extensions told initial preferences at boot before their first call.
+    boot_preferred: BTreeSet<String>,
     /// The bound live sources that have had a reader, until released.
     live: BTreeSet<String>,
     /// What the declared substitute keeps (LLP 1133.004 §7): keyed lists,
@@ -141,8 +155,9 @@ pub(super) struct Extensions {
     /// arguments each last asked with (`bound.rs`).
     pub(super) readers: BTreeMap<String, BTreeMap<usize, String>>,
     /// The argument groups each bound live source's implementation was
-    /// asked for and not yet told are gone.
-    groups: BTreeMap<String, BTreeSet<String>>,
+    /// asked for and not yet told are gone, keeping the exact `Json` values so
+    /// grouped releases avoid lossy float re-parsing.
+    groups: BTreeMap<String, BTreeMap<String, Json>>,
     /// Requests whose reply carries handles, by ticket (`handles.rs`).
     provisional: BTreeMap<u64, handles::Provisional>,
     /// Their replies, as they left the implementation.
@@ -367,11 +382,11 @@ impl<D: DataSource> Runner<D> {
         &mut self,
         target: Target,
         source: &str,
-        args: &[Value],
+        raw: &[Value],
         ty: TypesId,
     ) -> Result<Answer, DataError> {
         let row = self.module_row(source);
-        let mut args = self.args_json(&row, args);
+        let mut args = self.args_json(&row, raw);
         self.clamp_bounds(&row, &mut args);
         self.resolve_of(&row, &mut args);
         let send = target.mutation().is_some();
@@ -392,7 +407,9 @@ impl<D: DataSource> Runner<D> {
             cause,
             timeout,
         };
-        let out = self.module_decided(called, &row, args, decision);
+        let out = self
+            .listed_scripted(&row, &decision, target, source, &args, raw, ty)
+            .unwrap_or_else(|| self.module_decided(called, &row, args, decision));
         self.extensions.samples.asking = None;
         out
     }
@@ -430,7 +447,9 @@ impl<D: DataSource> Runner<D> {
                 if feeds {
                     self.fed_send(&row, &args, cause);
                 }
-                Ok(Answer::Later(self.bound_request(&row, args, reader)))
+                let request = self.bound_request(&row, args, reader);
+                self.stage_listed_forward(&row, target, &request.body, cause);
+                Ok(Answer::Later(request))
             }
             Decision::Now(json) => {
                 let json = self.listed_or(&row, &args, json);
@@ -465,16 +484,12 @@ impl<D: DataSource> Runner<D> {
 
     /// A call's arguments as JSON: its one options record, by field name.
     fn args_json(&self, row: &ModulesRow, args: &[Value]) -> Json {
-        let source = &self.plan.sources[row.source.0 as usize];
-        let (Some(arg), Some(param)) = (
-            args.first(),
-            self.plan.source_params.get(source.params.start as usize),
-        ) else {
-            return json!({});
-        };
-        (exact_js_value::Shape::from_plan(&self.plan, param.ty).ok())
-            .and_then(|shape| exact_js_value::to_json(arg, &shape).ok())
-            .unwrap_or(json!({}))
+        values::encode_args(&self.plan, row, args).0
+    }
+
+    /// [`Self::args_json`], plus the option names that held a non-finite number.
+    fn args_json_checked(&self, row: &ModulesRow, args: &[Value]) -> (Json, Vec<String>) {
+        values::encode_args(&self.plan, row, args)
     }
 
     /// The request's timeout, ms: the option its declaration's `timeout` names.
@@ -520,33 +535,6 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    /// The reply to a held module request, as `fulfill` parses it.
-    fn module_parse_linked(
-        &mut self,
-        target: Target,
-        ty: TypesId,
-        source: &str,
-        outcome: Outcome,
-    ) -> Result<Answer, DataError> {
-        let row = self.module_row(source);
-        let key = self.key(&row);
-        let Outcome::Response(Response { body, .. }) = outcome else {
-            return Err(DataError::Unavailable(format!("{key}: no answer")));
-        };
-        let json: Json = serde_json::from_slice(&body)
-            .map_err(|e| DataError::Unavailable(format!("{key}: {e}")))?;
-        let json = self.overlaid(&row, json);
-        let json = self.presence_status(&row, json);
-        self.note_poll_answer(&row, target, &json);
-        if let (Target::Resource(i), None) = (target, error_code(&json)) {
-            let cause = self.cause_for(target);
-            self.extensions.samples.asking = Some((samples::Reader::Resource(i), cause));
-            self.sampled_answered(&row, &json);
-            self.extensions.samples.asking = None;
-        }
-        self.answer_json(ty, &key, &json).map(Answer::Now)
-    }
-
     fn module_row(&self, source: &str) -> ModulesRow {
         self.plan
             .module_named(source)
@@ -561,7 +549,9 @@ impl<D: DataSource> Runner<D> {
         }
         #[cfg(test)]
         SUBSTITUTE_PARSES.with(|n| n.set(n.get() + 1));
-        let mut sub = serde_json::from_str(self.plan.str(row.substitute)).unwrap_or_default();
+        let mut sub: Json = serde_json::from_str(self.plan.str(row.substitute))
+            .expect("boot validated module settings JSON");
+        debug_assert!(sub.is_object(), "boot validated module settings object");
         self.this_target(&mut sub);
         let sub = std::sync::Arc::new(sub);
         (self.extensions.substitutes.borrow_mut()).insert(key, sub.clone());
@@ -1041,7 +1031,8 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// `body` for the bound implementation, through the native slot.
-    fn to_implementation(&self, body: Vec<u8>) -> Dispatch {
+    fn send_to_implementation(&mut self, body: Vec<u8>) -> Dispatch {
+        self.ensure_boot_preferred_body(&body);
         let handler = self.native_slot().extension_handler();
         Dispatch::Run(Work::Later(Box::new(move |reply| match handler {
             Some(handler) => handler(body, reply),
@@ -1081,7 +1072,7 @@ impl<D: DataSource> Runner<D> {
         };
         match held.reply {
             Some(slot) => {
-                let Dispatch::Run(Work::Later(work)) = self.to_implementation(body) else {
+                let Dispatch::Run(Work::Later(work)) = self.send_to_implementation(body) else {
                     return;
                 };
                 work(Reply::new(move |outcome| Pending::complete(&slot, outcome)));
@@ -1095,12 +1086,24 @@ impl<D: DataSource> Runner<D> {
     /// A call from data code (LLP 1133.002 D14): a native request whose body
     /// names a module's source or send, `{"extension": …, "source": …,
     /// "args": {…}}`, admitted here as a Contract read or send is, before any
-    /// module. `None` for any other body.
+    /// module. Any body carrying an `extension` key that is not a declared call
+    /// is refused here rather than forwarded to the host. `None` for any other body.
     fn module_call_linked(&mut self, native: &crate::Request) -> Option<Dispatch> {
         let body = &native.body;
         let v: Json = serde_json::from_slice(body).ok()?;
-        let extension = v.get("extension")?.as_str()?;
-        let (declared, send) = super::module_seam::declared_call(&v)?;
+        let raw_extension = v.get("extension")?;
+        if raw_extension == "exact" && v["query"] == "target" {
+            let target = Json::String(self.host_target().to_owned());
+            return Some(Dispatch::Run(Work::Now(Box::new(move || {
+                response(&target)
+            }))));
+        }
+        let (Some(extension), Some((declared, send))) = (
+            raw_extension.as_str().filter(|s| !s.is_empty()),
+            super::module_seam::declared_call(&v),
+        ) else {
+            return Some(super::module_seam::unsupported_call());
+        };
         let owner = v["owner"]
             .as_str()
             .map(|s| format!("#{s}"))
@@ -1120,20 +1123,19 @@ impl<D: DataSource> Runner<D> {
         if row.send != send {
             return Some(super::module_seam::unsupported_call());
         }
-        let mut args = v.get("args").cloned().unwrap_or(json!({}));
+        if let Some(refusal) = self.registration_withdrawn(&row, native) {
+            return Some(now(refusal));
+        }
+        let (exact, mut args) = self.exact_args(&row, body, &v);
         self.clamp_bounds(&row, &mut args);
         self.resolve_of(&row, &mut args);
-        let cause = self.arriving_data_cause().with_input_from(
-            native
-                .mutation_ticket
-                .map(|t| self.ticket_cause(t))
-                .unwrap_or(Cause::none()),
-        );
+        let (cause, issued) = self.module_call_cause(&row, native);
         self.with_module_grants(native.grants.as_deref(), |this| {
             // A send that answers nothing (LLP 1133.004 D5) settles once done,
             // as does one that lists what it answers (`region_list.rs`).
             if this.is_effect(&row) || this.lists_answer(&row) {
-                return Some(this.effect_call(&row, args, cause));
+                let non_finite = values::wire_non_finite(&v);
+                return Some(this.effect_call(&row, args, &non_finite, cause));
             }
             let held_args = args.clone();
             let timeout = this.timeout(&row, &args);
@@ -1143,7 +1145,13 @@ impl<D: DataSource> Runner<D> {
             this.sampled_ask(&row, &args);
             // The call's request, when its reply carries handles (`handles.rs`).
             let request = this.claim_request(body);
-            let decision = this.admitted(&row, &args, cause, send, timeout);
+            // A Contract read the runner issued was already admitted once under its ask's cause.
+            let decision = match issued {
+                listed::Issued::Read => Decision::Forward,
+                listed::Issued::Send | listed::Issued::Data => {
+                    this.admitted(&row, &args, cause, send, timeout)
+                }
+            };
             let out = match decision {
                 Decision::Forward => {
                     if !send {
@@ -1157,10 +1165,15 @@ impl<D: DataSource> Runner<D> {
                     // the grants it was admitted under: the scope of a mixed
                     // app's source, else the app's.
                     if send {
-                        body = bound::with_authority(&body, this.module_grants());
+                        body = bound::with_field(
+                            &body,
+                            "authority",
+                            json!(this.module_grants()),
+                            exact,
+                        );
                     }
                     if let Some(n) = v["request"].as_u64() {
-                        body = numbered(&body, n);
+                        body = bound::with_field(&body, "request", json!(n), exact);
                         let ticket = this
                             .extensions
                             .sent
@@ -1176,15 +1189,18 @@ impl<D: DataSource> Runner<D> {
                     let work = match request {
                         Some(ticket) => this.watched(body, ticket, cause),
                         None => {
-                            let work = this.to_implementation(body.clone());
+                            let work = this.send_to_implementation(body.clone());
                             this.granting(&row, &body, cause, work)
                         }
                     };
-                    let work = this.unanchoring(anchored, work);
+                    let work = this.mark_exact_reply(&row, this.unanchoring(anchored, work));
                     Some(match (sampled, reader) {
                         (Some(decl), samples::Reader::Data(id)) => {
                             this.cursored(work, id, decl["cursor"].as_str().unwrap_or("sequence"))
                         }
+                        // Handed over in the order the runner decided it,
+                        // before any release after it (LLP 1133.002 D14).
+                        _ if this.registers(&row) => Pending::run_now(work),
                         _ => work,
                     })
                 }
@@ -1424,7 +1440,7 @@ impl<D: DataSource> Runner<D> {
             .collect();
         for (token, hold) in gone {
             self.extensions.held.retain(|h| h.token != token);
-            if !self.extensions.held.iter().any(|h| h.hold == hold) {
+            if !self.has_hold_waiter(hold) {
                 self.retire_hold(hold);
             }
         }
@@ -1466,24 +1482,6 @@ impl<D: DataSource> Runner<D> {
         }
         Ok(value)
     }
-}
-
-/// The code of an error answer, `{"error": "POSITION_UNAVAILABLE"}`, which
-/// may say more in a `message`.
-/// Each platform's own code may travel beside it (`apple`, `android`; LLP
-/// 1133.011 D1).
-fn error_code(json: &Json) -> Option<&str> {
-    let object = json.as_object()?;
-    let only =
-        (object.keys()).all(|k| matches!(k.as_str(), "error" | "message" | "apple" | "android"));
-    only.then(|| object.get("error")?.as_str())?
-}
-
-/// A forwarded body with the send's number `n`.
-fn numbered(body: &[u8], n: u64) -> Vec<u8> {
-    let mut v: Json = serde_json::from_slice(body).unwrap_or_default();
-    v["request"] = json!(n);
-    v.to_string().into_bytes()
 }
 
 /// The choices a `check` ticket's tap takes besides `cancel`: `allow`, and

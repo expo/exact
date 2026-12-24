@@ -22,10 +22,10 @@ use windows_sys::Win32::{
         Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            PostMessageW, SystemParametersInfoW, PBT_APMRESUMEAUTOMATIC,
-            SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SPI_GETSCREENREADER, WM_NCDESTROY,
-            WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
-            WM_TIMECHANGE,
+            PostMessageW, SystemParametersInfoW, DBT_DEVNODES_CHANGED, PBT_APMRESUMEAUTOMATIC,
+            SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SPI_GETSCREENREADER, WM_DEVICECHANGE,
+            WM_NCDESTROY, WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
+            WM_THEMECHANGED, WM_TIMECHANGE,
         },
     },
 };
@@ -140,6 +140,10 @@ impl Changes {
             .map(|scale| scale as f32)
     }
 
+    pub(super) fn pending(&self) -> bool {
+        self.sent.get() || self.text_changed.load(Ordering::Acquire)
+    }
+
     pub(super) fn take(&self) -> bool {
         let sent = self.sent.replace(false);
         self.text_changed.swap(false, Ordering::AcqRel) || sent
@@ -169,7 +173,8 @@ unsafe extern "system" fn changed(
         } else if (matches!(
             message,
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_TIMECHANGE
-        ) || (message == WM_POWERBROADCAST && wparam == PBT_APMRESUMEAUTOMATIC as usize))
+        ) || (message == WM_DEVICECHANGE && wparam == DBT_DEVNODES_CHANGED as usize)
+            || (message == WM_POWERBROADCAST && wparam == PBT_APMRESUMEAUTOMATIC as usize))
             && !(*(data as *const Cell<bool>)).replace(true)
         {
             // Sent broadcasts need a queued message to wake a waiting loop.
@@ -216,16 +221,21 @@ mod tests {
                 SetWindowSubclass(window, Some(changed), 0, state as usize),
                 0
             );
+            assert!(!changes.pending());
             for (message, wparam, lparam) in [
                 (WM_SETTINGCHANGE, 0, w!("intl") as isize),
+                (WM_DEVICECHANGE, DBT_DEVNODES_CHANGED as usize, 0),
                 (WM_TIMECHANGE, 0, 0),
                 (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC as usize, 0),
             ] {
                 SendMessageW(window, message, wparam, lparam);
+                assert!(changes.pending(), "message {message}");
                 assert!(changes.take(), "message {message}");
+                assert!(!changes.pending());
                 assert!(!changes.take());
             }
             SendMessageW(window, WM_NULL, 0, 0);
+            assert!(!changes.pending());
             assert!(!changes.take());
             assert_ne!(DestroyWindow(window), 0);
             assert_eq!(Rc::strong_count(&changes.sent), 1);

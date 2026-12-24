@@ -45,16 +45,26 @@ writes that line ([game README](../README.md#exact2-integration)).
 See LLP 1046.006.000 and `tests/hooks.rs` for the independent public fixture.
 
 Hooks borrow `RenderWorld` for immutable extraction and `FrameView` for the exact
-engine camera, interpolation, viewport/capacity and clock-reset facts.
+engine camera, interpolation, viewport/capacity, resolved quality rung
+(`FrameView::rung`) and clock-reset facts.
 `FrameView.time` also carries the frame's timing: `interval_ms` since the
 canvas's previous drawn frame (0 after a rest), `display_period_ms`, the host's
 callback (`host.raw_ms`, `host.callback_ms`, `host.fastest_period_ms`) and
 `thermal_state` (Apple and Android live frames, `Unknown` elsewhere). Android
-moderate is `Serious`. A hook can adapt with `Hooks::max_fps`; the lower non-zero
-of it and `Game::max_fps` caps drawing. Register entities through `entities()`
-to get tick-interpolated `FrameView::pose`. Use
+moderate is `Serious`. A hook can adapt with `Hooks::max_fps` (the lower non-zero
+of it and `Game::max_fps` caps drawing) and `Hooks::render_scale` (a finite value
+in `(0, 1]` overrides `Game::render_scale` and the quality rung on the next frame).
+Pass `HookGpu::pipeline_cache()` to a hook's pipeline descriptors and count the
+pipelines in `Hooks::work`, so the engine's pipeline cache saves them with its
+own. Register entities through `entities()` to get tick-interpolated
+`FrameView::pose`. Use
 `Pipelines<T>` for asynchronous candidate validation, `Needs::PENDING` until ready,
-and `error()` for a named rejected replacement. Never step or mutate the simulation.
+and `error()` for a named rejected replacement. Hooks that draw their own sky can
+override `skip_sky() -> true` (`frame.inverse_view_proj` stays populated). Hooks
+whose output always has alpha one can override `opaque_output() -> true` for
+opaque presentation. Hooks whose shaders never read `frame.irradiance` can
+override `reads_irradiance() -> false` to skip unused SH9 projection when no
+engine geometry draws. Never step or mutate the simulation.
 
 For incremental preparation, set `Hooks::ALLOWANCE` to the maximum number of
 bounded units one call may complete (LLP 1182.000 D6). Keep an ordered queue
@@ -141,10 +151,11 @@ worker lane a take can post work when it drops.
 
 Each `Jobs` owns its pool. A hook with two queues has two pools. A live
 `take` starts the native pool if work is queued. With an empty queue, the first
-later `submit` starts the pool. Take before submitting in `prepare` so the queue
-knows the current clock mode. Submit only on an advancing frame. A pool uses
-up to four threads at the platform's default priority, leaving two logical
-CPUs when possible. If no worker can start, the queue runs inline.
+later `submit` or `submit_batch` starts the pool. Take before submitting in
+`prepare` so the queue knows the current clock mode. Submit only on an advancing
+frame. A pool uses up to sixteen threads (bounded by `Limits::running`) at the
+platform's default priority, leaving two logical CPUs when possible. If no
+worker can start, the queue runs inline.
 
 WebAssembly runs jobs inline without a transport or until a take sees a ready
 worker. The agent's clock runs jobs inline as the iterator advances.
@@ -219,12 +230,15 @@ attempts and requeues out and arrived jobs in original order, including traps.
 Submission, cancellation and clear can discard buffers or withdraw asks.
 
 Protocol version 1 clones the compiled module and transfers input and output
-buffers. Send each attempt as two 32-bit words. Each worker holds one batch
-of 1–16 jobs. A refused post accepts none. At take exit, queues ask while they
-have wire work, room under both limits, and time or a late unit. An ask lasts
-250 ms unless withdrawn for a limit, deadline or refusal. Posting renews the
-queue's own ask. The idle worker goes
-to the least recently served active queue, with never-served queues first.
+buffers. Browser transport starts up to eight workers, leaving two logical CPUs
+when possible. Send each attempt as two 32-bit words. Each worker holds one
+batch of 1–16 jobs; queues default to 16 and can set a lower cap with
+`Jobs::with_max_batch_size` or `Jobs::set_max_batch_size` to reduce
+head-of-line latency on heavy jobs. A refused post accepts none. At take exit,
+queues ask while they have wire work, room under both limits, and time or a
+late unit. An ask lasts 250 ms unless withdrawn for a limit, deadline or
+refusal. Posting renews the queue's own ask. The idle worker goes to the least
+recently served active queue, with never-served queues first.
 Successful posts update that order.
 
 The script stores replies without calling the module. A start must match the
@@ -341,14 +355,11 @@ Culling does not reduce CPU draw calls; measurements are in
 
 ## Forward variants for tiling GPUs
 
-All primitive forward pipelines compile lazily on first use
+The forward pipelines beyond the eight made at construction are made on first use
 (`Pipelines::forward_variant`), keyed by what the frame needs. Native renderers
 keep a uniform-driven fallback while a worker compiles a new live-settings
-variant; `wasm32` synchronously compiles the first variant in each class and
-the base eight keys (`0..8`), using the fallback for later variants in a class.
-*Lean* compiles without the fill and local lights and the grid when no light or
-material uses them: their registers, unused, cost a mobile GPU most of its
-occupancy. *Early*
+variant. *Lean* compiles without the fill and local lights and the grid when no light or material uses
+them: their registers, unused, cost a mobile GPU most of its occupancy. *Early*
 forces depth tests before shading (`SHADER_EARLY_DEPTH_TEST`) when no slot in the batch is
 fading, whose dither discards. *Uniform* reads a one-colour sky's irradiance and
 radiance without evaluating either. *Direct* ([below](#direct-frames)) draws a
@@ -542,8 +553,14 @@ engine's saved types.
   occlusion: scenes with SSAO on change pixels slightly (intended; `High` is the
   former full-resolution cost and look).
 - Bloom defaults to threshold 1, intensity 0.16, radius 1.5: one-sided knee, 13-tap
-  downsampling and additive tent upsampling. Up to six RGBA16F levels, stopping
-  before either dimension falls below 8; tiny outputs retain one level.
+  downsampling and additive tent upsampling. Up to six octaves (stopping before
+  either dimension falls below 8; tiny outputs retain one) plus the two bright-tap
+  grids use `Rg11b10Ufloat` (4 B/px) when the device grants
+  `RG11B10UFLOAT_RENDERABLE`, falling back to `Rgba16Float` (8 B/px) otherwise.
+  Each bright, downsample and upsample pass clamps to `[0, 31744]` on both formats
+  so additive upsampling stays `<= 63488`, strictly below 10-bit blue's `64512`
+  finite ceiling. The logical-size uniform buffer uploads only when the target's
+  logical size changes or its bloom targets are recreated.
 - Sky and environment lighting share zenith/horizon/ground colours. A constant
   sky without disc or differing fog colour uses the clear directly. `sun_disc` is
   angular radius in radians. Fog integrates exponential distance and Y-height
@@ -794,7 +811,11 @@ renders a 32² RGBA16F cube whose six mips hold GGX-prefiltered radiance, roughn
 Diffuse SH follows every change; the cube is prefiltered again only when a colour
 moves more than 2% from the colours it was filtered from, or after the sky holds
 still for 30 frames, when it is made exact. A dusk dimming 0.1% a tick prefilters
-about once per 20 ticks instead of every tick.
+about once per 20 ticks instead of every tick. Both the 36 prefilter passes and
+SH9 projection are skipped on frames with no consumer (prefilter needs engine
+specular geometry; SH9 needs engine geometry or hooks with `reads_irradiance()`),
+leaving cached state dirty so the first consuming frame catches up under the
+same drift and settle rules.
 Primitive and model shaders share `ibl.wgsl`: split-sum specular samples the cube at
 the reflected direction and `roughness × 5` and scales it by Karis's analytic
 environment BRDF; diffuse is SH irradiance × base × (1 − metallic) × (1 − specular).
@@ -832,28 +853,21 @@ slot (negative spacing). Uploads stay twelve floats per instance and there is no
 extra texture or pipeline. Non-grid materials skip the grid branch. The cubes
 bench explicitly disables fog/bloom to retain its effects-off fast path.
 
-Engine render and compute pipelines (`forward`, `shadow`, `sky`, `sky_direct`,
-`tone`, `bloom`/`bright*`, `cull` compute, and `environment` prefilter and
-authored-map SH) and their shader modules compile lazily on first use rather
-than at renderer startup. The environment specular cube prefilter waits until
-a frame draws scene batches, while authored-map SH projection still runs for
-`frame.irradiance`. The model family is likewise lazy: two lazy shader modules
-and three shared pipeline layouts, compiling only the material/winding variants
-drawn or warmed by `Game::PREPARE` (which shares its per-frame warm-up budget
-across the environment prefilter, culling compute pipelines, and prepared model
-variants). `pipelineCreations` counts actual created pipelines across engine,
-culling, environment, water, model, outline, skinning, and quad pipelines,
-excluding look-frame diagnostic probes and ephemeral passes. Enabling an unused
-effect or crossing an even/odd bloom size parity after the ready frame compiles
-its pipeline on first use, which counts in `afterReady.pipelineCreations` and
-saves to the pipeline cache on submit. Declared content becomes Loaded
-independently; device readiness waits for preparation and texture uploads
-before drawing. Disabling effects skips their passes and releases their attachments.
+Twenty primitive/effect pipelines compile at renderer startup: eight forward, two
+shadow, one sky, two tone, three bloom, three culling compute and the environment
+prefilter. This is startup work, not per-frame work. The
+model family is lazy: two shared shader modules and three shared pipeline layouts,
+with only the material/winding variants needed by arrived models. All four
+shadow/fog combinations for each used forward variant are prepared during asset
+delivery; changing effects during play never compiles a model pipeline. Declared
+content becomes Loaded independently; device readiness waits for preparation and
+texture uploads before drawing. Disabling effects skips their passes and releases their attachments.
 HDR/depth/bloom attachments grow in 64-pixel buckets; shrinking reuses them.
 Viewports and post-pass UVs respect logical size. Discarded 4× MSAA colour/depth
 attachments request transient storage (a no-op where unsupported). ACES-fitted
 tonemapping (or `ToneMapping::None`) applies sRGB transfer once. HDR reads sanitize NaN and clamp to
-[0,65472]; bright-pass sanitization precedes filtering.
+[0,65472]; bright-pass sanitization precedes filtering, and each bloom pass caps
+its output at 31744 so additive upsampling stays finite in `Rg11b10Ufloat`.
 
 ## WorldSurface and feed
 

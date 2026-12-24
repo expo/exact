@@ -46,7 +46,9 @@ pub(crate) use handles::{calc_handle_in, calc_has_percent, resolve_calc, tree_ha
 pub mod env;
 pub mod targets;
 pub use env::link as link_segments;
-pub use env::{uses_env, Edge, Env, EnvRefusal, Rect, Region, SegmentVar, TitleBarVar};
+pub use env::{
+    uses_env, Edge, Env, EnvRefusal, KeyboardInsetVar, Rect, Region, SegmentVar, TitleBarVar,
+};
 /// Link the wide colour forms (`lab()`, `lch()`, `oklab()`, `oklch()`,
 /// `color()`) into every colour row's grammar: native hosts and the compiler
 /// at start, a web artifact by use (LLP 1047 D2, LLP 1056 §8.2).
@@ -59,6 +61,7 @@ mod viewport;
 pub use row_value::RowValue;
 pub use viewport::ViewportUnit;
 pub mod cells;
+pub mod color_mix;
 mod color_parse;
 mod features;
 pub mod metrics;
@@ -90,7 +93,7 @@ pub const MAX_GRID_TRACKS: usize = 10_000;
 /// viewport plus points — `env(safe-area-inset-<edge>)` and
 /// `calc(env(safe-area-inset-<edge>) + <n>px)`, resolved against the
 /// kernel's [`Env`] at layout.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, PartialEq, Default)]
 pub enum Dimension {
     /// Let the engine decide.
     #[default]
@@ -104,8 +107,6 @@ pub enum Dimension {
     Calc(f32, f32),
     /// The viewport's safe-area inset at an edge, plus points (zero for a bare `env()`).
     Env(Edge, f32),
-    /// A layout region's inset at an edge plus points (LLP 1123 D10; [`env`]).
-    Region(Region, Edge, f32),
     /// A viewport segment's length (LLP 1078 D3): `env(viewport-segment-<var>
     /// <x> <y>)`, plus points. Undefined on a viewport with one segment, or
     /// past its grid: the row's initial value then (CSS-ENV-1 §2.3).
@@ -130,7 +131,6 @@ impl Dimension {
             | Dimension::Percent(v)
             | Dimension::Viewport(_, v)
             | Dimension::Env(_, v)
-            | Dimension::Region(_, _, v)
             | Dimension::Segment(_, _, _, v) => v.is_finite(),
             Dimension::Calc(p, v) => p.is_finite() && v.is_finite(),
         }
@@ -170,7 +170,7 @@ impl Dimension {
     /// [`StyleProps::to_taffy`] substitutes exactly before lowering.
     pub fn resolve(&self, env: &Env) -> Dimension {
         match self.clone() {
-            Dimension::Env(..) | Dimension::Region(..) => env::resolve_inset(self.clone(), env),
+            Dimension::Env(..) => env::resolve_inset(self.clone(), env),
             Dimension::Viewport(unit, n) => Dimension::Points(calc::narrow(
                 f64::from(unit.basis(env)) * f64::from(n) / 100.0,
             )),
@@ -379,7 +379,12 @@ impl StyleValue<'_> {
     /// [`Self::unsets`] for borrowed text; dynamic bindings ask it of every changed row.
     pub fn text_unsets(t: &str, style: StyleId) -> bool {
         // A metric with no row on this platform (LLP 1115.002 D6).
-        let t = metrics::text(t).unwrap_or(t).trim();
+        let t = metrics::text(t).unwrap_or(t);
+        let t = if style == StyleId::ZIndex {
+            t.trim_ascii()
+        } else {
+            t.trim()
+        };
         t.is_empty()
             || t.eq_ignore_ascii_case("unset")
             || (t.eq_ignore_ascii_case("none")
@@ -396,12 +401,15 @@ impl StyleValue<'_> {
         let value = match self {
             Self::Number(n) if *n >= 0.0 => Some(LineHeight::Number(f64::from(*n as f32))),
             Self::Text(t) if t.trim().eq_ignore_ascii_case("normal") => Some(LineHeight::Normal),
-            Self::Text(t) => t
-                .trim()
-                .strip_suffix("px")
-                .and_then(|n| exact_num::parse_f64(n).ok())
+            // The CSS number grammar and case-insensitive unit every px row reads
+            Self::Text(t) => Some(t.trim())
+                .filter(|t| {
+                    let unit = t.get(t.len().saturating_sub(2)..);
+                    t.len() > 2 && unit.is_some_and(|u| u.eq_ignore_ascii_case("px"))
+                })
+                .and_then(parse_pixel_length)
                 .filter(|n| *n >= 0.0)
-                .map(|n| LineHeight::Length(n as f32)),
+                .map(LineHeight::Length),
             _ => None,
         };
         value
@@ -426,12 +434,20 @@ impl StyleValue<'_> {
                 StyleValue::Text(s) => s
                     .trim()
                     .strip_suffix("px")
-                    .and_then(|s| exact_num::parse_f32(s).ok()),
+                    .and_then(parse_css_number)
+                    .map(|n| n as f32),
                 _ => None,
             };
             return value.filter(|n| n.is_finite() && *n >= 0.0).ok_or(StyleValueError::WrongKind {
                 style, expected: "nonnegative finite length in points/px (percentage shape-margin is not implemented in exact2 v1)",
             });
+        }
+        // CSS Text 3 §7.2: `letter-spacing: normal` computes to zero.
+        if style == StyleId::LetterSpacing
+            && matches!(self, StyleValue::Text(t)
+                if t.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']).eq_ignore_ascii_case("normal"))
+        {
+            return Ok(0.0);
         }
         // @ref LLP 1053 G3 — a row CSS gives no negative value refuses a
         // negative number, as it refuses a negative length written as text.
@@ -448,7 +464,11 @@ impl StyleValue<'_> {
             StyleValue::Number(n) if (*n as f32).is_finite() => Ok(*n as f32),
             _ => Err(StyleValueError::WrongKind {
                 style,
-                expected: "number",
+                expected: if style == StyleId::LetterSpacing {
+                    "number, length, or normal"
+                } else {
+                    "number"
+                },
             }),
         }
     }
@@ -470,11 +490,12 @@ impl StyleValue<'_> {
     }
 
     pub(crate) fn auto_i32(&self, style: StyleId) -> Result<Option<i32>, StyleValueError> {
+        // CSS Syntax Level 3 §4.2 whitespace (ASCII whitespace only, matching the web host's `Z_INDEX`).
         match self {
             StyleValue::Auto => Ok(None),
-            StyleValue::Text(t) if t.trim().eq_ignore_ascii_case("auto") => Ok(None),
+            StyleValue::Text(t) if t.trim_ascii().eq_ignore_ascii_case("auto") => Ok(None),
             StyleValue::Text(t) => {
-                t.trim()
+                t.trim_ascii()
                     .parse()
                     .map(Some)
                     .map_err(|_| StyleValueError::WrongKind {
@@ -514,6 +535,10 @@ impl StyleValue<'_> {
         style: StyleId,
         admits_auto: bool,
     ) -> Result<Dimension, StyleValueError> {
+        if matches!(self, StyleValue::Text(text) if crate::position_try::anchor::refuses_bound(style, text))
+        {
+            return Err(StyleValueError::BadAnchorInset { style });
+        }
         let value = match self {
             StyleValue::Number(n) if (*n as f32).is_finite() => Ok(Dimension::Points(*n as f32)),
             StyleValue::Percent(p) if (*p as f32).is_finite() => Ok(Dimension::Percent(*p as f32)),
@@ -579,20 +604,19 @@ impl StyleValue<'_> {
                 expected: "number, percent, auto, env(safe-area-inset-*), env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), or min()/max()/clamp()",
             }),
         }?;
+        let value = match style {
+            StyleId::MarginTop
+            | StyleId::MarginRight
+            | StyleId::MarginBottom
+            | StyleId::MarginLeft => calc::point_margin(value),
+            _ => value,
+        };
         // A row CSS gives no percentage refuses one inside a math function
         // too: there is no basis to resolve it against (CSS Values 4 §10.9)
         if style.refuses_percent() && value.has_percent() {
             return Err(StyleValueError::WrongKind {
                 style,
                 expected: calc::without_percent(style),
-            });
-        }
-        // An inset override resolves where the subtree's insets are made, which
-        // knows no box's query containers (LLP 1123 D16)
-        if value.reads_container() && crate::kernel::owner::OVERRIDES.contains(&style) {
-            return Err(StyleValueError::WrongKind {
-                style,
-                expected: "a length here: a container unit (cqw, cqh, cqi, cqb, cqmin, cqmax) is not built in an inset override; write a viewport unit, px, rem or env()",
             });
         }
         // CSS clamps a math function to the row's range (CSS Values 4 §9.1)
@@ -705,6 +729,48 @@ fn absolute_length(token: &str) -> Option<Dimension> {
     number(n).map(|v| Dimension::Points(v * scale))
 }
 
+/// A fixed margin, in layout points or device pixels.
+#[derive(Clone, Copy, PartialEq)]
+pub enum WindowMargin {
+    /// An absolute length in layout points.
+    Points(f32),
+    /// The display's one-device-pixel hairline.
+    Hairline,
+}
+
+/// A fixed nonnegative margin that can be measured in every windowed row's
+/// wrapper. A device pixel has one size across the display.
+pub fn window_margin(value: &StyleValue) -> Result<WindowMargin, &'static str> {
+    let nonnegative = |points: f64| {
+        if points < 0.0 {
+            Err("is negative")
+        } else if !(points as f32).is_finite() {
+            Err("is outside the range of layout lengths")
+        } else {
+            Ok(WindowMargin::Points(points as f32))
+        }
+    };
+    if let StyleValue::Number(n) = value {
+        return nonnegative(*n);
+    }
+    let row = StyleId::MarginTop;
+    let mut style = StyleProps::default();
+    let (set, _) = theme::recorded(|| style.set_dynamic(row, value));
+    set.map_err(|_| "does not resolve to a length")?;
+    match (&style.margin_top, style.relative.get_spec(row)) {
+        (_, Some(relative::LengthSpec::Scaled(relative::Unit::Hairline, n))) => {
+            debug_assert!(*n == 1.0);
+            if *n < 0.0 {
+                Err("is negative")
+            } else {
+                Ok(WindowMargin::Hairline)
+            }
+        }
+        (Dimension::Points(n), None) => nonnegative(f64::from(*n)),
+        _ => Err("depends on layout"),
+    }
+}
+
 pub(crate) fn parse_pixel_length(token: &str) -> Option<f32> {
     let pixels = token
         .get(token.len().saturating_sub(2)..)
@@ -725,7 +791,7 @@ pub(crate) fn parse_pixel_length(token: &str) -> Option<f32> {
 }
 
 /// A finite CSS number token, before a property's unit conversion and range check.
-pub(crate) fn parse_css_number(number: &str) -> Option<f64> {
+pub fn parse_css_number(number: &str) -> Option<f64> {
     // Rust floats accept spellings outside CSS number tokens. Check the
     // decimal/exponent grammar before the range-preserving conversion.
     let unsigned = number.strip_prefix(['+', '-']).unwrap_or(number);
@@ -879,27 +945,12 @@ impl ColorValue {
     /// `light-dark()` of two legacy colours; a reference is not valid inside
     /// one (LLP 1095 D1).
     pub(crate) fn parse_pair(text: &str) -> Option<ColorValue> {
-        let inner = text.trim().strip_prefix("light-dark(")?.strip_suffix(')')?;
-        let comma = top_level_comma(inner)?;
+        let (light, dark) = exact_color::light_dark(text.trim())?;
         Some(ColorValue::LightDark(
-            Color::parse(&inner[..comma])?,
-            Color::parse(&inner[comma + 1..])?,
+            Color::parse(light)?,
+            Color::parse(dark)?,
         ))
     }
-}
-
-/// The comma between two colours, not one inside an `rgb()`.
-pub(crate) fn top_level_comma(inner: &str) -> Option<usize> {
-    let mut depth = 0;
-    inner.find(|c| {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => return true,
-            _ => {}
-        }
-        false
-    })
 }
 
 impl From<Color> for ColorValue {
@@ -1382,16 +1433,14 @@ pub(crate) fn style_in_block(
     arena.mac_menu_layout(slot, &style, &env, &mut s);
     crate::segmented::apply(arena, slot, &mut s);
     crate::replaced::apply_zoom(arena, slot, &mut s);
-    if direction == Direction::Rtl {
-        sides::mirror_unsaid(arena.style(slot), &mut s);
-    }
+    sides::place_pairs(arena.style(slot), direction, &mut s);
     crate::grouped::apply_card_margins(arena, slot, &mut s);
     // After the mirror: a table's sides are what they cancel, physically.
     prose::apply(arena, slot, &mut s);
     table::apply(arena, slot, &mut s);
     // After the mirror and a table's padding: a reservation is physical
     let reserved = crate::kernel::block::reservation::lay_out(arena, slot, &style, &env, &mut s);
-    crate::kernel::bar::lay_out(arena, slot, reserved, &mut s);
+    crate::kernel::bar::lay_out(arena, slot, &style, &env, reserved, &mut s);
     crate::kernel::ignore::lay_out(arena, slot, &mut s);
     crate::kernel::apply_block(arena, slot, block, &mut s);
     fixed::apply(arena, slot, block, &mut s);

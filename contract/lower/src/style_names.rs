@@ -10,6 +10,8 @@
 
 use crate::tags::AttrTarget;
 use exact_kernel::StyleId;
+use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// `(name, provenance, what it lowers to)`.
 #[rustfmt::skip]
@@ -70,9 +72,10 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     // @ref LLP 1104 D3 — `::placeholder`'s `color`, the part block's
     // declaration (contract_syntax::PLACEHOLDER_COLOR); never written as one name.
     ("::placeholder color", "css CSS Pseudo-Elements 4", AttrTarget::Styles(&[StyleId::PlaceholderColor])),
-    // @ref LLP 1035.001 D11 — `::backdrop`'s `background-color`, the part
-    // block's declaration (contract_syntax::BACKDROP_COLOR).
+    // @ref LLP 1035.001 D11 — `::backdrop`'s `background-color` and
+    // `backdrop-filter`, the part block's declarations.
     ("::backdrop background-color", "css CSS Position 4", AttrTarget::Styles(&[StyleId::BackdropColor])),
+    ("::backdrop backdrop-filter", "css CSS Filter Effects 2", AttrTarget::Styles(&[StyleId::BackdropPartFilter])),
     // @ref LLP 1013.001 D1 — a route's entrance and exit, each part's one
     // declaration, the `animation` shorthand (route_parts.rs).
     ("::view-transition-new animation", "css CSS View Transitions 1", AttrTarget::Styles(&[StyleId::ViewTransitionNew])),
@@ -186,6 +189,14 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("margin-right", "css CSS Box 4", AttrTarget::Styles(&[StyleId::MarginRight])),
     ("margin-bottom", "css CSS Box 4", AttrTarget::Styles(&[StyleId::MarginBottom])),
     ("margin-left", "css CSS Box 4", AttrTarget::Styles(&[StyleId::MarginLeft])),
+    // @ref LLP 1001 §1 — the inline start and end, which the node's own
+    // `direction` places; after the physical names, which a row's longhand is.
+    ("padding-inline", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::PaddingLeft, StyleId::PaddingRight])),
+    ("padding-inline-start", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::PaddingLeft])),
+    ("padding-inline-end", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::PaddingRight])),
+    ("margin-inline", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::MarginLeft, StyleId::MarginRight])),
+    ("margin-inline-start", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::MarginLeft])),
+    ("margin-inline-end", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::MarginRight])),
     ("border-radius", "css CSS Backgrounds 3", AttrTarget::Styles(&[ StyleId::BorderRadiusTopLeft, StyleId::BorderRadiusTopRight, StyleId::BorderRadiusBottomRight, StyleId::BorderRadiusBottomLeft, ])),
     ("border-top-left-radius", "css CSS Backgrounds 3", AttrTarget::Styles(&[StyleId::BorderRadiusTopLeft])),
     ("border-top-right-radius", "css CSS Backgrounds 3", AttrTarget::Styles(&[StyleId::BorderRadiusTopRight])),
@@ -259,6 +270,9 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("left", "css CSS Position 3", AttrTarget::Styles(&[StyleId::Left])),
     ("right", "css CSS Position 3", AttrTarget::Styles(&[StyleId::Right])),
     ("bottom", "css CSS Position 3", AttrTarget::Styles(&[StyleId::Bottom])),
+    ("inset-inline", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::Left, StyleId::Right])),
+    ("inset-inline-start", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::Left])),
+    ("inset-inline-end", "css CSS Logical Properties 1", AttrTarget::Styles(&[StyleId::Right])),
     ("overflow", "css CSS Overflow 3", AttrTarget::Styles(&[StyleId::OverflowX, StyleId::OverflowY])),
     ("overflow-x", "css CSS Overflow 3", AttrTarget::Styles(&[StyleId::OverflowX])),
     ("overflow-y", "css CSS Overflow 3", AttrTarget::Styles(&[StyleId::OverflowY])),
@@ -288,9 +302,6 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("-exact-hit-slop-right", "exact LLP 1061", AttrTarget::Styles(&[StyleId::HitSlopRight])),
     ("-exact-hit-slop-bottom", "exact LLP 1061", AttrTarget::Styles(&[StyleId::HitSlopBottom])),
     ("-exact-hit-slop-left", "exact LLP 1061", AttrTarget::Styles(&[StyleId::HitSlopLeft])),
-    // A content owner's clearance of its chrome, per edge (LLP 1123 D4), and
-    // the safe area where a box is, as an author sets it (D9).
-    ("-exact-safe-area", "exact LLP 1123 D4", AttrTarget::Styles(&[StyleId::SafeArea])),
     // What a box takes, and what it adds to the unsafe area inside it (LLP 1123 D4, D11).
     ("-exact-safe-area-ignore", "exact LLP 1123 D4", AttrTarget::Shorthand),
     ("-exact-safe-area-bar", "exact LLP 1123 D12", AttrTarget::Shorthand),
@@ -325,10 +336,6 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("-exact-preserves-superview-layout-margins", "exact LLP 1123 D8", AttrTarget::Styles(&[StyleId::LayoutMarginsPreserved])),
     ("-exact-insets-layout-margins-from-safe-area", "exact LLP 1123 D8", AttrTarget::Styles(&[StyleId::LayoutMarginsFromSafeArea])),
     ("-exact-respects-system-minimum-layout-margins", "exact LLP 1123 D8", AttrTarget::Styles(&[StyleId::LayoutMarginsMinimum])),
-    ("--exact-safe-area-inset-top", "exact LLP 1123 D9", AttrTarget::Styles(&[StyleId::LocalInsetTop])),
-    ("--exact-safe-area-inset-right", "exact LLP 1123 D9", AttrTarget::Styles(&[StyleId::LocalInsetRight])),
-    ("--exact-safe-area-inset-bottom", "exact LLP 1123 D9", AttrTarget::Styles(&[StyleId::LocalInsetBottom])),
-    ("--exact-safe-area-inset-left", "exact LLP 1123 D9", AttrTarget::Styles(&[StyleId::LocalInsetLeft])),
     ("z-index", "css CSS 2", AttrTarget::Styles(&[StyleId::ZIndex])),
     ("order", "css CSS Display 3", AttrTarget::Styles(&[StyleId::Order])),
     ("transition", "css CSS Transitions 1", AttrTarget::Styles(&[StyleId::Transition])),
@@ -357,7 +364,6 @@ pub const STYLE_NAMES: &[(&str, &str, AttrTarget)] = &[
     ("-exact-symbol-effect", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolEffect])),
     ("-exact-press-haptic", "exact LLP 1077", AttrTarget::Styles(&[StyleId::PressHaptic])),
     ("-exact-content-transition", "exact LLP 1077", AttrTarget::Styles(&[StyleId::ContentTransition])),
-    ("-exact-scroll-edge-effect", "exact LLP 1077", AttrTarget::Styles(&[StyleId::ScrollEdgeEffect])),
     ("-exact-hover-effect", "exact LLP 1077", AttrTarget::Styles(&[StyleId::HoverEffect])),
     ("-exact-lift-shape", "exact LLP 1077", AttrTarget::Styles(&[StyleId::LiftShape])),
     ("-exact-lift-background", "exact LLP 1077", AttrTarget::Styles(&[StyleId::LiftBackground])),
@@ -433,10 +439,9 @@ pub(crate) fn press_refusal(rows: &[StyleId], n: f64, name: &str) -> Option<Stri
 
 /// The target of a style attribute, if `name` is one.
 pub fn lookup(name: &str) -> Option<AttrTarget> {
-    STYLE_NAMES
-        .iter()
-        .find(|(n, ..)| *n == name)
-        .map(|(.., t)| t.clone())
+    static TARGETS: LazyLock<HashMap<&str, &AttrTarget>> =
+        LazyLock::new(|| STYLE_NAMES.iter().map(|(name, _, t)| (*name, t)).collect());
+    TARGETS.get(name).copied().cloned()
 }
 
 /// The old spellings an author may still write inside a value, each with
@@ -457,7 +462,7 @@ pub const RENAMED_TOKENS: &[(&str, &str)] = &[
     ("symbol-effect", "-exact-symbol-effect"),
     ("press-haptic", "-exact-press-haptic"),
     ("content-transition", "-exact-content-transition"),
-    ("scroll-edge-effect", "-exact-scroll-edge-effect"),
+    ("scroll-edge-effect", "-exact-scroll-edge-effect-style"),
     ("hover-effect", "-exact-hover-effect"),
     ("smart-invert", "-exact-smart-invert"),
     ("spring(", "-exact-spring("),
@@ -492,7 +497,11 @@ fn applies(i: usize, rows: &[StyleId]) -> bool {
             StyleId::ScrollTimelineName,
             StyleId::ViewTimelineName,
         ]),
-        _ => any(&[StyleId::Transition, StyleId::LayoutTransition]),
+        _ => any(&[
+            StyleId::Transition,
+            StyleId::PressTransition,
+            StyleId::LayoutTransition,
+        ]),
     }
 }
 

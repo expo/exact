@@ -1,4 +1,4 @@
-use super::{err, infer, Expr, Scope, Shapes, Span, Ty, TypeError};
+use super::{err, err_if_unknown, infer, Expr, Scope, Shapes, Span, Ty, TypeError};
 
 /// Checks `observe(name[, Shape(key=value)[, severity]])`,
 /// `observeAttributes(Shape(key=value))`, `observeError(message[, "TypeName"])` and
@@ -34,12 +34,13 @@ pub(super) fn args(
             );
         }
         let ok = if record {
-            !matches!(ty, Ty::String | Ty::Number | Ty::Bool)
+            !matches!(ty, Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool)
         } else {
-            matches!(ty, Ty::String)
+            ty.is_string()
         };
         if !ok {
-            return err(
+            return err_if_unknown(
+                &ty,
                 "type-observe",
                 format!("{usage}: argument {} is `{ty}`", i + 1),
                 arg.span(),
@@ -62,8 +63,10 @@ fn feedback(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result
     for (i, arg) in args.iter().enumerate() {
         let ty = infer(arg, scope, shapes)?;
         let ok = match i {
-            0 | 1 => matches!(ty, Ty::String),
-            _ if shape && i == args.len() - 1 => !matches!(ty, Ty::String | Ty::Number | Ty::Bool),
+            0 | 1 => ty.is_string(),
+            _ if shape && i == args.len() - 1 => {
+                !matches!(ty, Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool)
+            }
             _ => matches!(ty, Ty::Number),
         };
         if !ok && matches!(ty, Ty::Record(_)) {
@@ -76,7 +79,8 @@ fn feedback(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result
             );
         }
         if !ok {
-            return err(
+            return err_if_unknown(
+                &ty,
                 "type-observe",
                 format!("{FEEDBACK}: argument {} is `{ty}`", i + 1),
                 arg.span(),

@@ -3,8 +3,8 @@
 // route beneath, as a full-screen presentation does (ModalIOS `present`),
 // and lands on its own element with the source's id (an image, as drawn).
 // iOS 18's `preferredTransition` applies to a push as to a presentation
-// (UIKit, "UIViewController.Transition.zoom"); the swipe back is the
-// zoom's own, which `transitionEnded` dispatches as any interactive pop.
+// (UIKit, "UIViewController.Transition.zoom"). SwipeActsIOS follows the zoom's
+// own swipe back when the gesture commits.
 #if os(iOS)
 import UIKit
 import ExactKit
@@ -21,8 +21,7 @@ extension NavigationHost {
         let route = top.node, preceding = beneath.node
         let options = UIViewController.Transition.ZoomOptions()
         let landing = ZoomLanding()
-        // The zoom's own swipe back pops the route (`transitionEnded`
-        // dispatches it); it begins only where an edge swipe may.
+        // The zoom's swipe back begins only where an edge swipe may.
         options.interactiveDismissShouldBegin = { [weak self, weak presenter = livePresenter, weak pushed] context in
             guard let self, presenter != nil, let pushed, context.willBegin else { return false }
             return landing.dismissal(begins: zoomDismissalBegins(pushed))
@@ -32,9 +31,7 @@ extension NavigationHost {
         top.appeared = { appeared?(); landing.appeared() }
         let resolve: (UIView, NodeView?) -> CGRect? = { [weak presenter = livePresenter, weak route] zoomed, sourceView in
             guard let presenter, let route, let name = route.props["navigationSource"],
-                  let target = presenter.views.values.filter({
-                      $0.props["id"] == name && $0.window != nil && $0.isDescendant(of: route)
-                  }).min(by: { $0.id < $1.id }) else { return nil }
+                  let target = presenter.zoomNode(named: name, in: route, includeRoot: false) else { return nil }
             let source = sourceView.flatMap(ModalHost.zoomImage)
             return ModalHost.zoomAlignment(target: target, fallbackNatural: source?.raster?.image.naturalSize, in: zoomed)
         }
@@ -47,9 +44,7 @@ extension NavigationHost {
             // A split's detail column zooms from its base's source only while it holds just that base, should UIKit
             // play a transition it took before the base changed or a route was pushed over it
             if let split, pushed === split.detail, split.detailRoutes.count != 1 || split.detailRoutes.first?.node !== route { return nil }
-            return presenter.views.values.filter {
-                $0.props["id"] == name && $0.window != nil && ($0 === preceding || $0.isDescendant(of: preceding))
-            }.min(by: { $0.id < $1.id })
+            return presenter.zoomNode(named: name, in: preceding, includeRoot: true)
         })
     }
 
@@ -63,7 +58,10 @@ extension NavigationHost {
     func zoomDismissalBegins(_ pushed: UIViewController) -> Bool {
         guard back != nil, !changing, !presenter.modalHost.inTransition else { return false }
         guard let split else { return true }
-        if pushed === split.detail { return (split.popDepth(split.list) ?? 0) > 1 }
+        if pushed === split.detail || (split.supplementary != nil && pushed === split.supplementary) {
+            return (split.popDepth(split.list) ?? 0) > 1
+        }
+        if split.supplementary?.viewControllers.first === pushed { return false }
         return split.detail.viewControllers.first !== pushed
     }
 }

@@ -6,7 +6,22 @@ import UIKit
 #endif
 
 package enum InspectionValue {
-    package static func r2(_ value: CGFloat) -> Double { (Double(value) * 100).rounded() / 100 }
+    /// Core Animation's `CGRect.infinite` components (`±max/2`, `max`) begin here.
+    package static let unavailableMagnitude = Double(CGFloat.greatestFiniteMagnitude) / 2
+
+    /// True when `value` is finite and below Core Animation's `CGRect.infinite` sentinel range.
+    package static func isFiniteCoordinate(_ value: CGFloat) -> Bool {
+        let d = Double(value)
+        return d.isFinite && abs(d) < unavailableMagnitude
+    }
+
+    package static func r2(_ value: CGFloat) -> Double {
+        let d = Double(value)
+        guard d.isFinite, abs(d) < unavailableMagnitude else {
+            return d.isNaN ? .nan : (d < 0 ? -.infinity : .infinity)
+        }
+        return (d * 100).rounded() / 100
+    }
 }
 
 package enum InspectionGeometry {
@@ -68,7 +83,7 @@ package struct BarItemMissing: Error {
 extension UIScrollView {
     /// The committed offset along the scrolling axis and whether a finger,
     /// deceleration, or overscroll currently moves it.
-    var scrollSample: (Double, String) {
+    package var scrollSample: (Double, String) {
         let inset = adjustedContentInset
         let sideways = allowsHorizontalScroll && contentSize.width + inset.left + inset.right > bounds.width + 0.5
             && (!allowsVerticalScroll || contentSize.height + inset.top + inset.bottom <= bounds.height + 0.5)

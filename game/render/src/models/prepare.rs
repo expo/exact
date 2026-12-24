@@ -51,9 +51,8 @@ impl<const ASSETS: bool> crate::renderer::RendererWithAssets<ASSETS> {
     }
 }
 
-/// Lazy engine and model pipelines prepared per frame at most: `Game::PREPARE`'s
-/// warm-up shares this budget across the environment prefilter, culling compute
-/// pipelines, and prepared model keys so a long list spreads its compiles.
+/// Model pipeline keys new on a frame at most: `Game::PREPARE`'s warm-up
+/// prepares this many each frame, so a long list spreads its compiles.
 const WARM_PER_FRAME: usize = 2;
 /// What a frame's model pipeline keys share: the shadowed, fogged, filter,
 /// cascade, direct and light bits, whether the depth prepass ran and drew
@@ -103,13 +102,11 @@ pub(crate) fn depth(m: &super::Material, mirrored: bool, opaque: bool, direct: b
 }
 
 impl<const ASSETS: bool> crate::renderer::RendererWithAssets<ASSETS> {
-    /// Prepare the lazy engine prerequisites (environment prefilter, culling
-    /// compute) and the model pipelines `list`'s resident models would draw
-    /// with on the last frame (forward, shadow caster, camera depth), up to
-    /// `WARM_PER_FRAME` new compilations; each key is prepared once per
-    /// renderer, so a remade renderer (another quality rung or sample count)
-    /// prepares again. Assumes unfaded instances; a custom material's are the
-    /// game's.
+    /// Prepare the pipelines `list`'s resident models would draw with on the
+    /// last frame (forward, shadow caster, camera depth), up to
+    /// `WARM_PER_FRAME` new keys; each key is prepared once per renderer, so a
+    /// remade renderer (another quality rung or sample count) prepares again.
+    /// Assumes unfaded instances; a custom material's are the game's.
     pub(crate) fn warm_prepared(&mut self, list: &[(&str, u32)]) {
         let Some(frame) = self.model_frame.get() else {
             return;
@@ -119,12 +116,10 @@ impl<const ASSETS: bool> crate::renderer::RendererWithAssets<ASSETS> {
         }
         // Each (kind, key) the list draws: 0 forward, 1 caster, 2 camera depth.
         let mut keys = std::collections::BTreeSet::new();
-        let mut active = false;
         for &(name, _) in list {
             let Some(model) = self.models.loaded.get(name).filter(|u| u.active) else {
                 continue;
             };
-            active = true;
             for node in model.nodes.iter().chain(&model.merged) {
                 if self.models.custom.contains(&node.1) {
                     continue;
@@ -146,26 +141,10 @@ impl<const ASSETS: bool> crate::renderer::RendererWithAssets<ASSETS> {
                 }
             }
         }
-        let mut budget = WARM_PER_FRAME;
-        if active {
-            if self
-                .environment
-                .warm_prefilter(&self.device, self.pipelines.cache.handle.as_ref())
-            {
-                budget -= 1;
-            }
-            while budget > 0
-                && self
-                    .cull
-                    .warm_one(&self.device, self.pipelines.cache.handle.as_ref())
-            {
-                budget -= 1;
-            }
-        }
         let fresh: Vec<(u8, usize)> = keys
             .into_iter()
             .filter(|k| !self.warmed.contains(k))
-            .take(budget)
+            .take(WARM_PER_FRAME)
             .collect();
         for (kind, key) in fresh {
             let _ = match kind {
