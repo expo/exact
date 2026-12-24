@@ -32,12 +32,16 @@ final class SelectionPan: UIPanGestureRecognizer {
     let generation: UInt32
     let frame: CGRect
     let selected: Bool
+    let enabled: Bool
+
+    func contains(_ y: CGFloat) -> Bool {
+      frame.minY <= y && y < frame.maxY
+    }
   }
 
   private var rows: [Row] = []
   private var cells: [UICollectionViewListCell] = []
   private var drag: (y: CGFloat, selecting: Bool)?
-  private var visited: [UInt32: UInt32] = [:]
   private let originalLimit: Int
 
   init(_ scroll: UIScrollView) {
@@ -69,7 +73,8 @@ final class SelectionPan: UIPanGestureRecognizer {
       let state = host.accessState(id)
       let row = Row(
         id: id, generation: node.generation, frame: frame,
-        selected: state & SceneState.selected != 0)
+        selected: state & SceneState.selected != 0,
+        enabled: node.flags & SceneFlag.disabled == 0 && !scene.inert(id))
       rows.append(row)
       guard state & SceneState.selectionMode != 0 else { continue }
       if count == cells.count {
@@ -84,6 +89,8 @@ final class SelectionPan: UIPanGestureRecognizer {
         scroll.bringSubviewToFront(cells[count])
       }
       let cell = cells[count]
+      cell.isUserInteractionEnabled = row.enabled
+      cell.alpha = row.enabled ? 1 : 0.4
       cell.semanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
       cell.frame = CGRect(
         x: rtl ? frame.maxX - 44 : frame.minX, y: frame.minY, width: 44, height: frame.height)
@@ -108,10 +115,9 @@ final class SelectionPan: UIPanGestureRecognizer {
     guard let host = (view as? UIScrollView)?.delegate as? SessionView else { return }
     switch state {
     case .began:
-      visited.removeAll(keepingCapacity: true)
+      drag = nil
       let start = y - translation
-      guard let row = rows.first(where: { $0.frame.minY <= start && start < $0.frame.maxY })
-      else { return }
+      guard let row = rows.first(where: { $0.contains(start) }), row.enabled else { return }
       drag = (start, !row.selected)
     case .changed, .ended:
       break
@@ -121,14 +127,13 @@ final class SelectionPan: UIPanGestureRecognizer {
     }
     guard let (last, selecting) = drag else { return }
     drag = state == .ended ? nil : (y, selecting)
-    // A fast sample can cross several rows. Visit every intersected frame in drag order.
+    // Skip the row occupied by the previous sample. Crossing it again can
+    // succeed if a collection edit freed space in a bounded selection.
     let crossed = rows.filter {
-      $0.selected != selecting && visited[$0.id] != $0.generation && $0.frame.maxY > min(last, y)
-        && $0.frame.minY <= max(last, y)
+      $0.enabled && $0.selected != selecting && (state == .began || !$0.contains(last))
+        && $0.frame.maxY > min(last, y) && $0.frame.minY <= max(last, y)
     }
     for row in y < last ? crossed.reversed() : crossed {
-      // UIKit can send several samples before the posted edits appear in the next snapshot.
-      visited[row.id] = row.generation
       set(row, selecting, host)
     }
   }

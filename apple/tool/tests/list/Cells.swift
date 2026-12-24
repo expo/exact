@@ -6,6 +6,8 @@ struct Node {
   var flags: UInt32 = 0
 }
 final class Snapshot {
+  var disabled: UInt32?
+  var inertRow: UInt32?
   var heights: [CGFloat] = [48, 96, 48]
   func children(_ id: UInt32) -> [UInt32] { [1, 2, 3] }
   func firstChild(_ id: UInt32) -> UInt32? { id + 3 }
@@ -13,10 +15,11 @@ final class Snapshot {
     guard id > 0 else { return Node(frame: .zero) }
     let i = (Int(id) - 1) % 3
     return Node(
-      frame: CGRect(x: 0, y: heights.prefix(i).reduce(0, +), width: 300, height: heights[i]))
+      frame: CGRect(x: 0, y: heights.prefix(i).reduce(0, +), width: 300, height: heights[i]),
+      flags: disabled == id ? SceneFlag.disabled : 0)
   }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
-  func inert(_ id: UInt32) -> Bool { false }
+  func inert(_ id: UInt32) -> Bool { id == inertRow }
 }
 
 final class SessionView: UIView, UIScrollViewDelegate {
@@ -55,8 +58,26 @@ final class SessionView: UIView, UIScrollViewDelegate {
     sync()
     pan.sweep(.changed, 51, 26)
     precondition(host.posts == [4])
-    pan.sweep(.ended, 170, 145)
+    pan.sweep(.changed, 170, 145)
     precondition(host.posts == [4, 5, 6])
+    // The selection was full. A new snapshot still shows the middle row unchecked.
+    sync()
+    pan.sweep(.ended, 110, 85)
+    precondition(host.posts == [4, 5, 6, 5])
+    let cell = scroll.subviews.compactMap { $0 as? UICollectionViewListCell }.first!
+    for disabled in [true, false] {
+      host.posts = []
+      host.snapshot!.disabled = disabled ? 4 : nil
+      host.snapshot!.inertRow = disabled ? nil : 4
+      sync()
+      precondition(!cell.isUserInteractionEnabled && cell.alpha < 1)
+      pan.sweep(.began, 75, 50)
+      pan.sweep(.ended, 170, 145)
+      precondition(host.posts.isEmpty)
+    }
+    host.snapshot!.inertRow = nil
+    sync()
+    precondition(cell.isUserInteractionEnabled && cell.alpha == 1)
     resetListSelection(scroll)
     precondition(pan.view == nil && scroll.panGestureRecognizer.maximumNumberOfTouches == limit)
     sync()

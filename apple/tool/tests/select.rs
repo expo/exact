@@ -13,7 +13,7 @@ fn select_uses_the_native_popup_and_resets_on_reuse() {
 }
 
 #[test]
-fn list_selection_reuses_cells_and_visits_each_mount_once_per_sweep() {
+fn list_selection_reuses_cells_and_posts_once_per_row_crossing() {
     probe(
         "list-selection/ListSelection.swift",
         "list/Cells.swift",
