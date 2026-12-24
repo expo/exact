@@ -533,6 +533,7 @@ grow = [
   [2, "A web player can show its own element full screen and reset its controls when that ends."],
   [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
+  [7, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
 ]
 
 [[piece]]
@@ -663,6 +664,7 @@ grow = [
   [14, "Emit the development or production APS environment for push registration (LLP 1209.003 D1)."],
   [30, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
   [1, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
+  [31, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
 ]
 
 [[piece]]
@@ -1492,6 +1494,7 @@ grow = [
   [34, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
   [28, "Move a docked field and its list with the iOS keyboard, in routed pages and after a focus action, by taking the new layout inside the keyboard's animation (LLP 1172.012 E10)."],
   [25, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
+  [353, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
 ]
 
 [[piece]]
