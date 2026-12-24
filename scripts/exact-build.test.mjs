@@ -1,7 +1,7 @@
 // share's experimental iPhone build on Exact Build (scripts/exact-build.mjs), against a stand-in for the service.
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -9,6 +9,19 @@ import { gunzipSync } from 'node:zlib';
 import { zipSync } from 'fflate';
 import { buildIpa, exactBuildReason, sdkSource } from './exact-build.mjs';
 import { createApp } from '../game/new.mjs';
+
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-C', cwd, ...args], { encoding: 'utf8' }).trim();
+const sdk = dir => {
+  mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main');
+  writeFileSync(resolve(dir, 'sdk.txt'), 'one\n');
+  git(dir, 'add', '.'); git(dir, 'commit', '-qm', 'one');
+};
+const localServer = options => Bun.serve({ hostname: '127.0.0.1', port: 0, ...options });
+function signedIn(home, base) {
+  const id = new Bun.CryptoHasher('sha256').update(base).digest('hex').slice(0, 16);
+  writeFileSync(resolve(home, `.exact-build-token-${id}`), 't'.repeat(40), { mode: 0o600 });
+  return { HOME: home, EXACT_BUILD_URL: base };
+}
 
 test('share builds on Exact Build only with EXACT_EXPERIMENTAL=1, and then with EXACT_BUILD=1 or no iOS build here', () => {
   const none = () => ({ status: 1 }), xcode = () => ({ status: 0 });
@@ -47,8 +60,7 @@ test.skipIf(!Bun.which('npx') || !Bun.which('node'))('share keeps the dSYMs for 
   }))]));
   const builds = [], blobs = new Set(), seen = [], auths = new Set();
   let polls = 0;
-  const server = Bun.serve({
-    port: 0,
+  const server = localServer({
     async fetch(request) {
       const url = new URL(request.url), auth = request.headers.get('authorization');
       seen.push(`${request.method} ${url.pathname}`);
@@ -86,17 +98,18 @@ test.skipIf(!Bun.which('npx') || !Bun.which('node'))('share keeps the dSYMs for 
     const bin = resolve(scratch, 'bin'), app = resolve(scratch, 'shared');
     mkdirSync(bin);
     symlinkSync(process.execPath, resolve(bin, 'bun'));
-    symlinkSync(Bun.which('git'), resolve(bin, 'git'));
     symlinkSync('/bin/sh', resolve(bin, 'sh'));
-    symlinkSync(Bun.which('npx'), resolve(bin, 'npx'));
-    symlinkSync(Bun.which('node'), resolve(bin, 'node'));
-    // AppDrop's CLI, as a package npx runs from this directory (EXACT_APPDROP_CLI): it records the IPA's size and its
+    for (const tool of ['git', 'npx', 'node']) symlinkSync(Bun.which(tool), resolve(bin, tool));
+    // AppDrop's CLI, as a package npx runs from this directory (EXACT_APPDROP_CLI): it records the IPA and its
     // other arguments.
     const appdrop = resolve(scratch, 'appdrop');
     mkdirSync(appdrop);
     writeFileSync(resolve(appdrop, 'package.json'), JSON.stringify({ name: 'appdrop-stand-in', version: '1.0.0', bin: { 'appdrop-stand-in': 'cli.js' } }));
-    writeFileSync(resolve(appdrop, 'cli.js'), `#!/usr/bin/env node\nconst fs = require('fs');\nfs.writeFileSync(${JSON.stringify(resolve(scratch, 'uploaded'))}, String(fs.statSync(process.argv[2]).size));\nfs.writeFileSync(${JSON.stringify(resolve(scratch, 'uploaded-args'))}, JSON.stringify(process.argv.slice(3)));\nconsole.log(JSON.stringify({ url: 'https://appdrop.app/d/abc123', revision: 1 }));\n`, { mode: 0o755 });
+    writeFileSync(resolve(appdrop, 'cli.js'), `#!/usr/bin/env node\nconst fs = require('fs');\nfs.copyFileSync(process.argv[2], ${JSON.stringify(resolve(scratch, 'uploaded'))});\nfs.writeFileSync(${JSON.stringify(resolve(scratch, 'uploaded-args'))}, JSON.stringify(process.argv.slice(3)));\nconsole.log(JSON.stringify({ url: 'https://appdrop.app/d/abc123', revision: 1 }));\n`, { mode: 0o755 });
     createApp(app);
+    for (const file of ['1.2.ipa', '1.2.dSYM/Symbols', '1.2.dSYMs/Kit.framework.dSYM/Symbols', 'Input.framework.ipa/empty', 'Input.framework.dSYM/Symbols']) {
+      await Bun.write(resolve(app, 'archives', file), file);
+    }
     const manifest = JSON.parse(readFileSync(resolve(app, 'app.json'), 'utf8'));
     writeFileSync(resolve(app, 'app.json'), JSON.stringify({ ...manifest, deploy: { ...manifest.deploy, store: { ...manifest.deploy?.store, ios: '0' } } }, null, 2));
     // EXACT_VERSION, for an app.json that names no version: the local build's version, so the remote build's too.
@@ -143,9 +156,7 @@ test.skipIf(!Bun.which('npx') || !Bun.which('node'))('share keeps the dSYMs for 
     // deploy.store.ios is "0": no update stream, so no genesis.
     expect(builds[0].query.updateGenesis).toBeUndefined();
     expect(builds[0].query.base).toBeUndefined();
-    expect(Object.keys(builds[0].files)).toContain('shared/app.contract');
-    expect(Object.keys(builds[0].files).some((path) => /^shared\/(\.exact|node_modules)\//.test(path))).toBe(false);
-    expect(readFileSync(resolve(scratch, 'uploaded'), 'utf8').trim()).toBe(String(ipa.length));
+    expect(readFileSync(resolve(scratch, 'uploaded'))).toEqual(Buffer.from(ipa));
     // The link is labelled with the version the build carries, EXACT_VERSION's for an app.json that names none
     expect(JSON.parse(readFileSync(resolve(scratch, 'uploaded-args'), 'utf8'))).toEqual(['--label', '9.7.1', '--json']);
     expect(JSON.parse(readFileSync(resolve(app, '.exact/exact-build.json'), 'utf8'))).toEqual({ url: server.url.origin, id: 'b1' });
@@ -162,7 +173,11 @@ test.skipIf(!Bun.which('npx') || !Bun.which('node'))('share keeps the dSYMs for 
     expect(builds[1].query.base).toBeUndefined();
     expect(seen.filter((line) => line === 'POST /blobs').length).toBe(before + 1);
     expect(builds[1].missing).toBe(1);
-    expect(Object.keys(builds[1].files).some(path => path.endsWith('.dSYM.zip'))).toBe(false);
+    for (const build of builds) {
+      const offered = Object.keys(build.files);
+      expect(offered).toContain('shared/app.contract');
+      expect(offered.filter(path => /^shared\/(\.exact|node_modules|archives)\/|\.dSYM\.zip$/.test(path))).toEqual(['shared/archives/Input.framework.dSYM/Symbols']);
+    }
     expect(readdirSync(output).sort()).toEqual(['shared-b1.dSYM.zip', 'shared-b2.dSYM.zip']);
     for (const [id, bytes] of symbols) expect(readFileSync(resolve(output, `shared-${id}.dSYM.zip`))).toEqual(bytes);
     expect(seen.filter(line => line.endsWith('.dSYM.zip'))).toEqual(['GET /b1.dSYM.zip', 'GET /b2.dSYM.zip']);
@@ -181,8 +196,7 @@ test('share checks advertised symbols against the IPA and keeps each distinct ar
   const path = '/job.dSYM.zip';
   let dSYM, archive, payload = zipSync(ipaFiles);
   const downloads = [];
-  const server = Bun.serve({
-    hostname: '127.0.0.1', port: 0,
+  const server = localServer({
     fetch(request) {
       const url = new URL(request.url);
       if (url.pathname === '/service/build') return Response.json({ id: 'job', missing: [] });
@@ -193,13 +207,9 @@ test('share checks advertised symbols against the IPA and keeps each distinct ar
     },
   });
   try {
-    mkdirSync(checkout);
-    for (const args of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'sdk', '--allow-empty']]) {
-      expect(spawnSync('git', args, { cwd: checkout }).status).toBe(0);
-    }
+    sdk(checkout);
     mkdirSync(output, { recursive: true });
-    const base = `${server.url.origin}/service`, env = { HOME: dir, EXACT_BUILD_URL: base };
-    writeFileSync(resolve(dir, `.exact-build-token-${new Bun.CryptoHasher('sha256').update(base).digest('hex').slice(0, 16)}`), 't'.repeat(40));
+    const env = signedIn(dir, `${server.url.origin}/service`);
     const build = () => buildIpa(app, ipa, { checkout, env, options: { profile: 'release' } });
     await build();
     expect(readFileSync(ipa)).toEqual(Buffer.from(payload));
@@ -269,13 +279,9 @@ test('share checks advertised symbols against the IPA and keeps each distinct ar
 // directory), and a Git step that fails says so instead of sending a wrong patch.
 test('the SDK patch is made in a linked worktree, and a failed Git step refuses', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-build-worktree-'));
-  const git = (cwd, ...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-C', cwd, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
   try {
     const main = resolve(dir, 'main'), linked = resolve(dir, 'linked');
-    mkdirSync(main);
-    git(main, 'init', '-q');
-    writeFileSync(resolve(main, 'sdk.txt'), 'one\n');
-    git(main, 'add', '.'); git(main, 'commit', '-qm', 'one');
+    sdk(main);
     const head = git(main, 'rev-parse', 'HEAD');
     git(main, 'worktree', 'add', '-q', linked);
     expect(statSync(resolve(linked, '.git')).isFile()).toBe(true);
@@ -290,14 +296,11 @@ test('the SDK patch is made in a linked worktree, and a failed Git step refuses'
 
 test('sdkSource rejects option-like or refspec upstream values and buildIpa rejects traversal build ids', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-build-trust-'));
-  const git = (cwd, ...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-C', cwd, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
   let server;
   try {
     const remote = resolve(dir, 'origin.git'), checkout = resolve(dir, 'checkout'), appDir = resolve(dir, 'app'), marker = resolve(dir, 'ran');
     mkdirSync(remote); git(remote, 'init', '-q', '--bare', '-b', 'main');
-    mkdirSync(checkout); git(checkout, 'init', '-q', '-b', 'main');
-    writeFileSync(resolve(checkout, 'sdk.txt'), 'one\n');
-    git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', 'one');
+    sdk(checkout);
     git(checkout, 'remote', 'add', 'origin', remote);
     git(checkout, 'push', '-q', 'origin', 'main');
     writeFileSync(resolve(checkout, 'sdk.txt'), 'two\n');
@@ -311,8 +314,7 @@ test('sdkSource rejects option-like or refspec upstream values and buildIpa reje
     writeFileSync(resolve(appDir, 'app.contract'), 'component App\n  view\n    text "ok"\n');
     const seen = [];
     let badId = '../other-service/secret?k=1#';
-    server = Bun.serve({
-      port: 0,
+    server = localServer({
       async fetch(request) {
         const url = new URL(request.url);
         seen.push(`${request.method} ${url.pathname}${url.search}`);
@@ -321,9 +323,7 @@ test('sdkSource rejects option-like or refspec upstream values and buildIpa reje
         return Response.json({ error: 'unexpected path' }, { status: 500 });
       },
     });
-    const base = `${server.url.origin}/subpath`, env = { HOME: dir, EXACT_BUILD_URL: base };
-    const tokenFile = resolve(dir, `.exact-build-token-${new Bun.CryptoHasher('sha256').update(base).digest('hex').slice(0, 16)}`);
-    writeFileSync(tokenFile, 't'.repeat(40), { mode: 0o600 });
+    const env = signedIn(dir, `${server.url.origin}/subpath`);
     for (const id of ['../other-service/secret?k=1#', '..', '.', 'a/b', '']) {
       badId = id;
       await expect(buildIpa({ dir: appDir }, resolve(dir, 'out.ipa'), { checkout, env })).rejects.toThrow(/invalid build id/);
@@ -338,18 +338,14 @@ test('sdkSource rejects option-like or refspec upstream values and buildIpa reje
 // 502, 503 with no Retry-After or 504, or whose connection dropped, may have reached the server: it is never sent twice.
 test('buildIpa rides out a server restart, and never sends a POST again unless it was refused or told when to retry', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-build-restart-'));
-  const git = (cwd, ...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-C', cwd, ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
   const servers = [];
   try {
     const checkout = resolve(dir, 'checkout'), appDir = resolve(dir, 'app'), ipa = new Uint8Array([0x50, 0x4b, 3, 4, 7]);
-    mkdirSync(checkout); git(checkout, 'init', '-q');
-    writeFileSync(resolve(checkout, 'sdk.txt'), 'one\n');
-    git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', 'one');
+    sdk(checkout);
     mkdirSync(resolve(appDir, '.exact'), { recursive: true }); writeFileSync(resolve(appDir, 'app.contract'), 'component App\n  view\n    text "ok"\n');
     const free = () => new Promise((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
     const run = (port, said) => {
-      const base = `http://127.0.0.1:${port}`, env = { HOME: dir, EXACT_BUILD_URL: base };
-      writeFileSync(resolve(dir, `.exact-build-token-${new Bun.CryptoHasher('sha256').update(base).digest('hex').slice(0, 16)}`), 't'.repeat(40), { mode: 0o600 });
+      const env = signedIn(dir, `http://127.0.0.1:${port}`);
       return buildIpa({ dir: appDir }, resolve(dir, 'out.ipa'), { checkout, env, say: (line) => said.push(line) });
     };
 
@@ -357,8 +353,8 @@ test('buildIpa rides out a server restart, and never sends a POST again unless i
     const port = await free(), said = [], seen = [];
     const built = run(port, said);
     for (const end = Date.now() + 10_000; !said.some((line) => line.includes('unreachable (ECONNREFUSED)')) && Date.now() < end;) await Bun.sleep(50);
-    servers.push(Bun.serve({
-      port, hostname: '127.0.0.1',
+    servers.push(localServer({
+      port,
       async fetch(request) {
         const { pathname } = new URL(request.url), line = `${request.method} ${pathname}`, n = seen.filter((s) => s === line).length + 1;
         seen.push(line);
@@ -377,7 +373,7 @@ test('buildIpa rides out a server restart, and never sends a POST again unless i
     // A POST answered 502, 503 with no Retry-After or 504: one request, and the error.
     for (const status of [502, 503, 504]) {
       let posts = 0;
-      const proxy = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(request) { if (request.method === 'POST') posts++; await request.arrayBuffer(); return new Response('gateway', { status }); } });
+      const proxy = localServer({ async fetch(request) { if (request.method === 'POST') posts++; await request.arrayBuffer(); return new Response('gateway', { status }); } });
       servers.push(proxy);
       await expect(run(proxy.port, [])).rejects.toThrow(`answered ${status} to /build`);
       expect([status, posts]).toEqual([status, 1]);

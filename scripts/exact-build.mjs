@@ -13,9 +13,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
 
 export const SERVICE = 'https://exact.appdrop.app';
-/** Never source: the app's build outputs and dependencies, at its top level (client.py's SKIP). */
-const SKIP = new Set(['node_modules', '.exact', 'target', 'dist', '.git']);
 const SDK_PATCH = '.exact-sdk.patch', MAX_PATCH = 8 * 1024 * 1024;
+const SKIP = new Set(['node_modules', '.exact', 'target', 'dist', '.git', SDK_PATCH]);
 const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, BUILD_ID = /^[A-Za-z0-9._-]+$/;
 /** Each service's own token and pending login, so a token goes only to the service that issued it: Exact Build's in
  *  ~/.exact-build-token, another's (EXACT_BUILD_URL) in a file named by a digest of its URL. */
@@ -186,7 +185,7 @@ export async function sdkSource(checkout, app, lookup) {
 const refuseGit = (what, result) => { throw new Error(`git ${what} in this Exact checkout failed: ${result.stderr.toString().trim() || `exit ${result.status}`}`); };
 
 /** The app's files as `{ "<app>/<path>": [git blob id, mode] }` and each blob's bytes (client.py `manifest`). */
-export function appFiles(dir) {
+export function appFiles(dir, patch) {
   const files = {}, blobs = new Map(), name = basename(dir);
   const add = (path, data, mode) => {
     const id = createHash('sha1').update(`blob ${data.length}\0`).update(data).digest('hex');
@@ -195,14 +194,19 @@ export function appFiles(dir) {
   };
   const walk = (at, rel) => {
     for (const entry of readdirSync(at).sort()) {
-      if ((!rel && (SKIP.has(entry) || entry === SDK_PATCH)) || entry.endsWith('.ipa')) continue;
+      if ((!rel && SKIP.has(entry)) || entry.endsWith('.ipa')) continue;
       const path = resolve(at, entry), info = lstatSync(path), inner = rel ? `${rel}/${entry}` : entry;
       if (info.isSymbolicLink()) add(inner, Buffer.from(readlinkSync(path)), '120000');
-      else if (info.isDirectory()) walk(path, inner);
       else if (info.isFile()) add(inner, readFileSync(path), info.mode & 0o111 ? '100755' : '100644');
+      else if (info.isDirectory()) {
+        // A framework can ship its own symbols. Only skip the pair the builder wrote beside its IPA.
+        const ipa = entry.replace(/\.dSYMs?$/, '.ipa');
+        if (ipa === entry || !lstatSync(resolve(at, ipa), { throwIfNoEntry: false })?.isFile()) walk(path, inner);
+      }
     }
   };
   walk(dir, '');
+  if (patch) add(SDK_PATCH, patch, '100644');
   return { files, blobs, name };
 }
 
@@ -314,8 +318,7 @@ export async function buildIpa(app, ipa, { checkout, options = {}, env = process
   const last = existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')) : null;
   // A release build is never repacked, so it names no base.
   const query = new URLSearchParams({ exact: commit, ...(last?.id && last.url === base && options.profile !== 'release' ? { base: last.id } : {}), ...options });
-  const { files, blobs, name } = appFiles(app.dir);
-  if (patch) { const id = createHash('sha1').update(`blob ${patch.length}\0`).update(patch).digest('hex'); files[`${name}/${SDK_PATCH}`] = [id, '100644']; blobs.set(id, patch); }
+  const { files, blobs } = appFiles(app.dir, patch);
   say(`share: building on Exact Build (${base}) with Exact ${commit.slice(0, 9)}${patch ? `, and this checkout's changes (${patch.length >> 10} KiB)` : ''}`);
   const accepted = await (await request(`/build?${query}`, { body: JSON.stringify({ format: 1, files }), type: 'application/json' })).json();
   if (typeof accepted?.id !== 'string' || !BUILD_ID.test(accepted.id) || accepted.id === '.' || accepted.id === '..') {
