@@ -886,47 +886,46 @@ pub mod op {
     }
 
     fn derive_value(f: &mut Frame<'_>, derive: u32, pc: usize) -> Result<Value, Trap> {
-        if let Some(row) = f.plan.unsettled_body(derive) {
+        let Some(row) = f.plan.unsettled_body(derive) else {
+            return f.scope.derive(derive, pc);
+        };
+        if !f.plan.component_defs.is_empty() {
             if let Some(prop_val) = f.scope.component_prop(f.plan, derive, pc, f.depth)? {
                 return Ok(prop_val);
             }
-            let region = row.owner.map(|id| f.plan.arm(id).region.0);
-            let cut = f
-                .scope
-                .cut(region)
-                .filter(|cut| *cut >= f.cut)
-                .ok_or(Trap::BadScope { pc, depth: 0 })?;
-            if f.depth >= super::MAX_CALL_DEPTH {
-                return Err(Trap::CallDepth { pc });
-            }
-            f.fuel.calls += 1;
-            if f.fuel.calls > 65_536 {
-                return Err(Trap::CallLimit { pc });
-            }
-            let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
-            // A derive starts above the caller's values and suspended callbacks.
-            // A trap discards the entire evaluation, including the borrowed storage.
-            let mut child = Frame {
-                stack_base: f.stack.len(),
-                locals_base: f.locals.len(),
-                callback_base: f.callbacks.len(),
-                stack: core::mem::take(&mut f.stack),
-                locals: core::mem::take(&mut f.locals),
-                callbacks: core::mem::take(&mut f.callbacks),
-                depth: f.depth + 1,
-                cut,
-                ..Frame::new(&body, f.plan, f.scope, f.fuel)
-            };
-            let result = execute(&mut child)?;
-            child.stack.truncate(child.stack_base);
-            child.locals.truncate(child.locals_base);
-            f.stack = child.stack;
-            f.locals = child.locals;
-            f.callbacks = child.callbacks;
-            Ok(result)
-        } else {
-            f.scope.derive(derive, pc)
         }
+        let region = row.owner.map(|id| f.plan.arm(id).region.0);
+        let Some(cut) = f.scope.cut(region).filter(|cut| *cut >= f.cut) else {
+            return Err(Trap::BadScope { pc, depth: 0 });
+        };
+        if f.depth >= super::MAX_CALL_DEPTH {
+            return Err(Trap::CallDepth { pc });
+        }
+        f.fuel.calls += 1;
+        if f.fuel.calls > 65_536 {
+            return Err(Trap::CallLimit { pc });
+        }
+        let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
+        // A derive starts above the caller's values and suspended callbacks.
+        // A trap discards the entire evaluation, including the borrowed storage.
+        let mut child = Frame {
+            stack_base: f.stack.len(),
+            locals_base: f.locals.len(),
+            callback_base: f.callbacks.len(),
+            stack: core::mem::take(&mut f.stack),
+            locals: core::mem::take(&mut f.locals),
+            callbacks: core::mem::take(&mut f.callbacks),
+            depth: f.depth + 1,
+            cut,
+            ..Frame::new(&body, f.plan, f.scope, f.fuel)
+        };
+        let result = execute(&mut child)?;
+        child.stack.truncate(child.stack_base);
+        child.locals.truncate(child.locals_base);
+        f.stack = child.stack;
+        f.locals = child.locals;
+        f.callbacks = child.callbacks;
+        Ok(result)
     }
     // Keep one independently linkable step for each part a product reads or requests.
     macro_rules! data_steps {
