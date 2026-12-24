@@ -73,7 +73,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     } else {
         Default::default()
     };
-    for (key, n) in catalog::section_counts(p) {
+    for (key, n) in p.section_counts() {
         // The publisher handles control looks in CSS, outside the session.
         if theme::skips_table(links, key) || DOCUMENT && key == "table.looks" {
             continue;
@@ -608,9 +608,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     let paint = matches!(rule, Lower::Paint(_) | Lower::PlaceholderColour);
                     let edge_missing = SELECT & BOUND_STYLE != 0
                         && links.product.is_some_and(|product| {
-                            style.is_some_and(|p| {
-                                p.border_width_side().is_some() || p.border_style_side().is_some()
-                            }) && !product.bound_edges.contains(&b.id)
+                            style.is_some_and(P::paints_edge)
+                                && !product.bound_edges.contains(&b.id)
                         });
                     // The entry's own selection reads the guard, whatever binder its links name.
                     let unchecked_environment = style.zip(styles).filter(|(prop, unit)| {
@@ -819,7 +818,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             } else {
                 computed::declared_solvers::<SELECT>(p)
             };
-            let flex = flex || (!product.flex && links.sheet_headers(p).is_some());
+            let flex = flex || (!product.flex && links.sheet_headers(p, host).is_some());
             a.count_str(UnlinkedFlex.key(), usize::from(flex && !product.flex), true);
             a.count_str(UnlinkedGrid.key(), usize::from(grid && !product.grid), true);
         }
@@ -1187,19 +1186,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if b.is_style(StyleId::ControlSize)
-                && rule.is_some()
-                && !sites::control_sizing::<SELECT>(p, &n, &b)
-            {
-                mark(location, "value.style.control_size", true);
-            }
-            if b.is_style(StyleId::ClipRule) {
-                let svg = n.node_type == vocab::NodeType::Svg as u8 || sites::svg_part(&n);
-                let valid = literal_value(p, &b)
-                    .is_some_and(|v| matches!(v.as_str(), Some("nonzero" | "evenodd")));
-                if !svg || !valid {
-                    mark(location, "value.style.clip_rule", true);
-                }
+            if let Some(reason) = selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some()) {
+                mark(location, reason, true);
             }
             #[cfg(any(not(exact_core_product), exact_vectors))]
             if b.is_style(StyleId::Transform) && (checked.literal.is_none() || !sites::svg_part(&n))
@@ -1311,7 +1299,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && selection_binding(p, &b)
                     && selectable_text::<SELECT>(p, node_id)
                     && is_leaf(i)
-                    && sites::native_paragraph(&opt_outs.mounts, node_id, &mut glyph_sites))
+                    && sites::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
             {
                 mark(location, &format!("value.{bname}"), true);
             }
@@ -1357,7 +1345,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
-                && (!is_leaf(i) || !opt_outs.hidden_label(&n))
+                && !opt_outs
+                    .mounts
+                    .hidden_content(node_id, &|id| is_leaf(id.0 as usize))
             {
                 mark(
                     location,

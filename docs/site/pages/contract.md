@@ -594,6 +594,7 @@ component ContactRow(contact: Contact, toggle: action(string), compact: bool = f
 
 - A `props:` block inside the component is the other spelling of the same parameters.
 - A child can have its own `state`, `derive` and `action`. Under a `for`, each row has its own copy, which stays with the row's key when the list changes order and goes away with the row.
+- To show one card at a time, write `Card(id=selected, title=title) key=selected`. Editing the title keeps the child's state and the deadline of a `mount` task. Changing `selected` starts the whole subtree afresh, even when you return to a previous card. Use a string, finite number or Boolean for the key.
 
 ### provide and inject
 
@@ -833,6 +834,35 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. `refresh items` in an action asks again.
 
+### Keep a preview while the selected day loads
+
+When selecting a date removes it from a keyed resource, the resource
+drops that answer. Copy the matching day before changing the date.
+Include the account in the key so two accounts cannot share a preview.
+
+```contract
+  state preview: Day? = none
+  resource near = loadNear(account, d) for d in dates key=`${account}:${d}` as shape Day
+  resource selected = loadDay(account, date) as shape Day
+  action pick(next: string):
+    preview = near.find(d => d.account == account && d.date == next)
+    date = next
+```
+
+Use the selected answer as soon as it is current. A miss clears the
+preview. Clear it on sign-out or account change too. Only the selected
+answer should supply values for edits.
+
+```contract
+if current(selected):
+  text selected.title
+else:
+  if pending(selected) && preview?.account == some(account) && preview?.date == some(date):
+    text (preview?.title ?? "Loading")
+  else:
+    text "Loading"
+```
+
 ### Load more pages
 
 Add a `pages` block to a resource to load a list one page at a time. This source returns up to 20 articles and a token for the next page.
@@ -987,7 +1017,9 @@ Both forms pass `exact check` without a host. The host checks differ.
 
 ### Timers
 
-Declare a timer with `task`. Each use of a child component gets its own timer. In an `if` or view `match` arm, hiding the child stops the timer and preserves the child's state. The task and state initializers can only use values available at the root.
+Declare a timer with `task`. Each use of a child component gets its own timer. In an `if` or view `match` arm, hiding an unkeyed child stops the timer and preserves the child's state. The task and state initializers can only use values available at the root.
+
+A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every` or `every(frame)` without scheduling options. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
 For a child in a `for` row, an optional `match` arm, a tab panel or a route screen, declare the task in the root and pass values and actions as props.
 
