@@ -623,6 +623,11 @@ describe('covered collection membership', () => {
       'for(let i=0;i<a.length;i++){if(comparingMembers&&a===resources[0].value)payloadReads++;if(!cacheEqual(a[i],b[i]))return false;}');
   }
 
+  // A page keeps the records that an answer repeats. This one takes them as new objects.
+  function renewed(source) {
+    return once(source, '$retain(row.value,row.decode(parsed))', 'row.decode(parsed)');
+  }
+
   async function equalReplyReadings(fixture, seed = s => s) {
     const readings = [];
     for (const mode of modes) for (const size of sizes) {
@@ -636,7 +641,6 @@ describe('covered collection membership', () => {
         await fixtureReady({ evaluate }, 'equal resource reply', `get('status')?.textContent==='ready'`);
         expect(requests).toBe(2);
         const replyReads = await evaluate('payloadReads');
-        if (fixture === 'member-equal') expect(replyReads).toBeGreaterThanOrEqual(size);
         const turns = [];
         for (let turn = 1; turn <= 10; turn++) {
           const ms = await evaluate(`(()=>{payloadReads=0;const start=performance.now();click('increment');return performance.now()-start})()`);
@@ -652,15 +656,21 @@ describe('covered collection membership', () => {
 
   for (const [fixture, label] of [['member-equal', 'COVERED'], ['member-shared-equal', 'SHARED']]) {
     test(fixture + ' reads zero payload elements on ten turns after an equal reply', async () => {
-      const readings = await equalReplyReadings(fixture);
-      console.info(label + '_EQUAL_REPLY=' + JSON.stringify(readings));
-      expect(readings.map(({ turns }) => turns.map(({ reads }) => reads))).toEqual(
-        modes.flatMap(() => sizes.map(() => Array(10).fill(0))));
+      const kept = await equalReplyReadings(fixture);
+      const copied = await equalReplyReadings(fixture, renewed);
+      console.info(label + '_EQUAL_REPLY=' + JSON.stringify({ kept, copied }));
+      expect(kept.map(({ replyReads }) => replyReads)).toEqual([0, 0, 0, 0]);
+      if (fixture === 'member-equal') {
+        for (const { size, replyReads } of copied) expect(replyReads).toBeGreaterThanOrEqual(size);
+      }
+      for (const { turns } of [...kept, ...copied]) {
+        expect(turns.map(({ reads }) => reads)).toEqual(Array(10).fill(0));
+      }
     }, 30000);
 
     test(fixture + ' rereads the entire payload on every turn when keeping the old reference', async () => {
       const equal = '{cacheMembership(old,inputs);return old;}';
-      const readings = await equalReplyReadings(fixture, source => once(source, equal, 'return old;'));
+      const readings = await equalReplyReadings(fixture, source => once(renewed(source), equal, 'return old;'));
       console.info(label + '_EQUAL_REPLY_SEED=' + JSON.stringify(readings));
       expect(readings.map(({ size, turns }) => turns.filter(({ reads }) => reads >= size).length))
         .toEqual([10, 10, 10, 10]);
@@ -1100,7 +1110,7 @@ describe('covered collection membership', () => {
       await fixtureReady({ evaluate }, 'refused decoded reply', 'globalThis.equalIdentity!==undefined');
       return await evaluate('globalThis.equalIdentity');
     }, { fixture: 'member-equal', mutate: source => {
-      source = once(source, 'entry.memberInputs=inputs;',
+      source = once(renewed(source), 'entry.memberInputs=inputs;',
         `entry.memberInputs=inputs;
         if(globalThis.rejectEqual&&previous.includes(resources[0].value)===false&&inputs.includes(resources[0].value)){
           globalThis.rejectEqual=false;globalThis.rejectedMembership={entry,previous,inputs};
