@@ -1007,6 +1007,11 @@ test('the current guides archive with every link between them on the site', asyn
     link(join(SITE, 'assets'), join(siteDir, 'assets'), ['content', 'images', 'markdown']);
     for (const name of copied) cpSync(join(SITE, name), join(siteDir, name), { recursive: true });
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'exact-next', private: true }));
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
+    git('init', '-q');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@example.com');
+    git('commit', '-q', '--allow-empty', '-m', 'one commit keeps each page date lookup short');
 
     const result = await snapshotVersion({
       id: CURRENT_DOCS_VERSION,
