@@ -66,6 +66,20 @@ opaque presentation. Hooks whose shaders never read `frame.irradiance` can
 override `reads_irradiance() -> false` to skip unused SH9 projection when no
 engine geometry draws. Never step or mutate the simulation.
 
+To use the device's optional shader features in a reflected hook, pass
+`shaders::sky::module_for(gpu.device.features())` to `gpu.device.create_shader_module`
+as in [the wind fixture](../games/wind-fixture/render/shaders/sky.wgsl).
+The frame prelude declares `alias shading = f32;`. Use `shading` for local
+colour arithmetic and convert back to f32 at stage boundaries. With
+`SHADER_F16`, the alias becomes f16. A shader that writes `enable f16;` itself
+has no portable fallback and registration fails.
+
+Use `@early_depth_test(force)` only on opaque fragments with alpha-to-coverage
+disabled. Reflection rejects discard, depth or sample-mask outputs, storage
+writes and atomics in those fragments. Without `SHADER_EARLY_DEPTH_TEST` the
+attribute drops out. Calling `module()` always selects f32 with no early depth
+attribute.
+
 For incremental preparation, set `Hooks::ALLOWANCE` to the maximum number of
 bounded units one call may complete (LLP 1182.000 D6). Keep an ordered queue
 and check the deadline after each unit.

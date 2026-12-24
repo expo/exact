@@ -417,19 +417,10 @@ fn eval(c: vec3<f32>) -> LocalShade {
     return vec4<f32>(vec3<f32>(s.color * s.weight), 1.0);
 }
 "#;
-    let f16 = format!(
-        "enable f16;\n{}",
-        base.replace("alias shading = f32;", "alias shading = f16;")
-    );
     let early = base.replace(
         "@fragment fn fs",
         "@fragment @early_depth_test(force) fn fs",
     );
-    let both = f16.replace(
-        "@fragment fn fs",
-        "@fragment @early_depth_test(force) fn fs",
-    );
-
     let (base_rust, base_digest) = reflect_with_digest("opt", base).unwrap();
     assert!(
         base_rust.contains("pub const SIZE: usize = 80;"),
@@ -445,33 +436,15 @@ fn eval(c: vec3<f32>) -> LocalShade {
         "non-buffer f16 helper structs are not emitted: {base_rust}"
     );
 
-    for (label, variant) in [("f16", f16), ("early", early), ("both", both)] {
-        let (rust, digest) = reflect_with_digest("opt", &variant).unwrap();
-        assert_eq!(digest, base_digest, "{label} kept identical digest");
-        assert_eq!(interface_digest(&variant).unwrap(), base_digest, "{label}");
-        assert_eq!(
-            rust, base_rust,
-            "{label} emitted identical bindings and structs"
-        );
-    }
+    let (rust, digest) = reflect_with_digest("opt", &early).unwrap();
+    assert_eq!(digest, base_digest);
+    assert_eq!(interface_digest(&early).unwrap(), base_digest);
+    assert_eq!(rust, base_rust);
 
-    // Bare f16 storage buffers use Naga's exact 16-bit element size (8 bytes for vec4<f16>).
-    let half_storage = "enable f16;\n@group(0) @binding(0) var<storage, read> data: array<vec4<f16>>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(data[0]); }";
-    let g = reflect("hs", half_storage).unwrap();
-    assert!(
-        g.contains("min_binding_size: ::core::num::NonZeroU64::new(8)"),
-        "{g}"
-    );
-
-    // Storage struct with f16 is refused cleanly because stable Rust has no f16 field type.
-    let half_storage_struct = "enable f16;\nstruct Bad { v: vec4<f16> }\n@group(0) @binding(0) var<storage, read> data: Bad;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(data.v); }";
-    let e = reflect("hss", half_storage_struct).unwrap_err();
-    assert!(e.contains("`Bad`") && e.contains("`f16`"), "{e}");
-
-    // `module_for` is reserved against collisions.
     let collide = "struct module_for { a: f32 }\n@group(0) @binding(0) var<uniform> m: module_for;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(m.a); }";
-    let e = reflect("cm", collide).unwrap_err();
-    assert!(e.contains("`module_for`") && e.contains("collides"), "{e}");
+    let rust = reflect("cm", collide).unwrap();
+    assert!(rust.contains("pub struct module_for {"));
+    assert!(rust.contains("pub fn module_for("));
 }
 
 #[test]
@@ -481,23 +454,23 @@ fn f16_in_uniform_buffers_is_refused_for_adreno_portability() {
     let cases = [
         (
             "bare vector",
-            "enable f16;\n@group(0) @binding(0) var<uniform> u: vec4<f16>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u); }",
+            "alias shading = f32;\n@group(0) @binding(0) var<uniform> u: vec4<shading>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u); }",
         ),
         (
             "array",
-            "enable f16;\n@group(0) @binding(0) var<uniform> u: array<mat4x4<f16>, 2>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u[0][0]); }",
+            "alias shading = f32;\n@group(0) @binding(0) var<uniform> u: array<mat4x4<shading>, 2>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u[0][0]); }",
         ),
         (
             "struct",
-            "enable f16;\nstruct U { c: vec4<f16> }\n@group(0) @binding(0) var<uniform> u: U;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u.c); }",
+            "alias shading = f32;\nstruct U { c: vec4<shading> }\n@group(0) @binding(0) var<uniform> u: U;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u.c); }",
         ),
         (
             "nested struct",
-            "enable f16;\nstruct Inner { v: vec4<f16>, pad: vec4<f16> }\nstruct Outer { inner: array<Inner, 2> }\n@group(0) @binding(0) var<uniform> u: Outer;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u.inner[0].v); }",
+            "alias shading = f32;\nstruct Inner { v: vec4<shading>, pad: vec4<shading> }\nstruct Outer { inner: array<Inner, 2> }\n@group(0) @binding(0) var<uniform> u: Outer;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u.inner[0].v); }",
         ),
         (
             "unused uniform global",
-            "enable f16;\n@group(0) @binding(0) var<uniform> u: vec4<f16>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
+            "alias shading = f32;\n@group(0) @binding(0) var<uniform> u: vec4<shading>;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
         ),
     ];
     for (label, source) in cases {
@@ -593,6 +566,8 @@ fn early_depth_test_invariants_and_strict_inspect_are_enforced() {
         let (_, d1) = reflect_with_digest("cd", plain).unwrap();
         let (_, d2) = reflect_with_digest("cd", &with_mode).unwrap();
         assert_eq!(d1, d2, "{mode}");
+        let no_depth = format!("@fragment @early_depth_test({mode}) fn fs() -> @location(0) vec4f {{ return vec4f(1.0); }}");
+        reflect("color", &no_depth).unwrap();
     }
 
     // Force allows reading a `read_write` storage buffer (written only by another entry point)
@@ -611,8 +586,7 @@ fn early_depth_test_invariants_and_strict_inspect_are_enforced() {
 
     // Force + frag_depth, force + discard (direct, multi-hop helper, switch, loop/continuing),
     // force + sample_mask, force + storage writes/atomics (direct, helper global, multi-hop
-    // helper, storage texture direct and via helper), and conservative without frag_depth are
-    // refused.
+    // helper, storage texture direct and via helper) are refused.
     let bad_cases = [
         (
             "force + bare frag_depth",
@@ -683,11 +657,6 @@ fn early_depth_test_invariants_and_strict_inspect_are_enforced() {
             "force + multi-hop helper storage write",
             "@group(0) @binding(0) var<storage, read_write> out_buf: array<u32>;\nfn write_leaf() { out_buf[0] = 1u; }\nfn write_mid() { write_leaf(); }\n@fragment @early_depth_test(force) fn fs() -> @location(0) vec4<f32> { write_mid(); return vec4<f32>(1.0); }",
             "out_buf",
-        ),
-        (
-            "conservative without frag_depth",
-            "@fragment @early_depth_test(less_equal) fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
-            "frag_depth",
         ),
     ];
     for (label, source, expected) in bad_cases {

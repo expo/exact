@@ -1,159 +1,71 @@
-//! Optional shader capabilities accepted by reflection: half-precision
-//! arithmetic (`SHADER_F16`) and early depth tests (`SHADER_EARLY_DEPTH_TEST`).
-//!
-//! Portable optional `f16` shading uses a module-scope `alias shading = f32;`
-//! (without `enable f16;`), which `exact_gpu::shaders::specialize` promotes to
-//! `f16` when `SHADER_F16` is granted and keeps in `f32` otherwise. Reflection
-//! validates both the `f32` source and its `SHADER_F16`-specialized variant and
-//! requires their reflected interfaces and fragment `@location` inputs to match.
-//! Shaders that write `enable f16;` directly have no `f32` runtime fallback and
-//! require `SHADER_F16` on the device (`"shader-f16"` in `exact.json` or an
-//! explicit `device.features()` check).
-//!
-//! `@early_depth_test(...)` is stripped by `module()` (the portable baseline)
-//! and by `module_for(features)` when `SHADER_EARLY_DEPTH_TEST` is absent, and
-//! preserved when granted.
-//!
-//! Invariants enforced on every reflected shader (and on any `SHADER_F16`
-//! specialized variant):
-//! - Uniform and immediate buffers keep 32-bit layouts (Android Adreno grants
-//!   native `f16` arithmetic without 16-bit uniform buffers;
-//!   `vendor/wgpu-hal/EXACT-PATCHES.md`, patch 11).
-//! - `@early_depth_test(force)` is refused on entry points that write
-//!   `@builtin(frag_depth)`, write `@builtin(sample_mask)`, `discard`, or write
-//!   storage buffers/textures or execute atomics, so stripping the attribute on
-//!   hosts without `SHADER_EARLY_DEPTH_TEST` preserves shader-visible
-//!   semantics. Reflection cannot observe pipeline-level
-//!   `alpha_to_coverage_enabled`; pipelines enabling it must not pair it with
-//!   `@early_depth_test(force)`. Conservative `@early_depth_test` modes require
-//!   `@builtin(frag_depth)` (SPIR-V requires `DepthReplacing` with
-//!   `DepthGreater`/`DepthLess`/`DepthUnchanged`).
+//! Portability checks for reflected shaders and their half-precision variants.
+//! The Adreno arithmetic grant does not include 16-bit uniform access
+//! (vendor/wgpu-hal/EXACT-PATCHES.md, patch 11).
 
-use crate::WEBGPU_CAPABILITIES;
-use naga::valid::{Capabilities, GlobalUse, ModuleInfo};
+use naga::valid::{GlobalUse, ModuleInfo};
 use naga::{
-    AddressSpace, Binding, Block, BuiltIn, EarlyDepthTest, Function, Handle, Module, ShaderStage,
-    Statement, Type, TypeInner,
+    AddressSpace, Binding, Block, BuiltIn, EarlyDepthTest, Function, Handle, Module, Statement,
+    Type, TypeInner,
 };
 use std::collections::HashSet;
 
-/// Capabilities accepted by reflection and interface digests.
-///
-/// [`crate::inspect`] keeps strict core [`WEBGPU_CAPABILITIES`].
-pub(crate) const REFLECT_CAPABILITIES: Capabilities = WEBGPU_CAPABILITIES
-    .union(Capabilities::SHADER_FLOAT16)
-    .union(Capabilities::EARLY_DEPTH_TEST);
-
-/// Reject optional-feature uses that violate backend portability or execution
-/// mode rules before code generation or shader admission.
 pub(crate) fn check_invariants(module: &Module, info: &ModuleInfo) -> Result<(), String> {
     for (_, gv) in module.global_variables.iter() {
-        let (space, reason) = match gv.space {
-            AddressSpace::Uniform => (
-                "uniform buffers",
-                "uniform buffers must remain f32/32-bit for Android Adreno portability",
-            ),
-            AddressSpace::Immediate => (
-                "immediate data",
-                "immediate data must remain 32-bit for Vulkan/Adreno portability",
-            ),
+        let space = match gv.space {
+            AddressSpace::Uniform => "uniform buffers",
+            AddressSpace::Storage { .. } => "storage buffers",
+            AddressSpace::Immediate => "immediate data",
             _ => continue,
         };
         if has_16bit(module, gv.ty) {
             let name = gv.name.as_deref().unwrap_or("?");
             return Err(format!(
-                "`{name}`: 16-bit types in {space} are not supported ({reason})"
+                "`{name}`: keep the {space} interface in f32. Use shading only for local arithmetic."
             ));
         }
     }
 
-    for (ep_index, ep) in module.entry_points.iter().enumerate() {
-        let Some(early) = ep.early_depth_test else {
+    for (index, ep) in module.entry_points.iter().enumerate() {
+        let f = &ep.function;
+        // The digest omits fragment inputs. Check the stage boundary directly.
+        if f.arguments.iter().any(|arg| has_16bit(module, arg.ty))
+            || f.result.as_ref().is_some_and(|r| has_16bit(module, r.ty))
+        {
+            return Err(format!("`{}`: keep the stage interface in f32", ep.name));
+        }
+        if ep.early_depth_test != Some(EarlyDepthTest::Force) {
+            continue;
+        }
+        // Depth writes precede fragment execution under force. Removing the
+        // attribute must preserve coverage and all shader-visible side effects.
+        let reason = if f
+            .result
+            .as_ref()
+            .is_some_and(|r| result_has_builtin(module, r, BuiltIn::FragDepth))
+        {
+            "`@builtin(frag_depth)` output"
+        } else if f
+            .result
+            .as_ref()
+            .is_some_and(|r| result_has_builtin(module, r, BuiltIn::SampleMask))
+        {
+            "`@builtin(sample_mask)` output"
+        } else if block_discards(module, &f.body, &mut HashSet::new()) {
+            "`discard`"
+        } else if let Some(binding) = storage_write_binding(module, info, index) {
+            return Err(format!(
+                "`{}`: `@early_depth_test(force)` can skip storage writes or atomics on `{binding}`",
+                ep.name
+            ));
+        } else {
             continue;
         };
-        let writes_depth = ep
-            .function
-            .result
-            .as_ref()
-            .is_some_and(|r| result_has_builtin(module, r, BuiltIn::FragDepth));
-        let writes_sample_mask = ep
-            .function
-            .result
-            .as_ref()
-            .is_some_and(|r| result_has_builtin(module, r, BuiltIn::SampleMask));
-
-        match early {
-            EarlyDepthTest::Force => {
-                if writes_depth {
-                    return Err(format!(
-                        "`{}`: `@early_depth_test(force)` cannot be combined with `@builtin(frag_depth)` output",
-                        ep.name
-                    ));
-                }
-                if block_discards(module, &ep.function.body, &mut HashSet::new()) {
-                    return Err(format!(
-                        "`{}`: `@early_depth_test(force)` cannot be combined with `discard` (early depth writes occur before `discard` executes)",
-                        ep.name
-                    ));
-                }
-                if writes_sample_mask {
-                    return Err(format!(
-                        "`{}`: `@early_depth_test(force)` cannot be combined with `@builtin(sample_mask)` output (early depth writes occur before sample masking)",
-                        ep.name
-                    ));
-                }
-                if let Some(binding) = storage_write_binding(module, info, ep_index) {
-                    return Err(format!(
-                        "`{}`: `@early_depth_test(force)` cannot be combined with storage writes or atomics on `{binding}` (stripping the attribute on hosts without `SHADER_EARLY_DEPTH_TEST` runs depth tests late and changes side effects)",
-                        ep.name
-                    ));
-                }
-            }
-            EarlyDepthTest::Allow { .. } => {
-                if !writes_depth {
-                    return Err(format!(
-                        "`{}`: conservative `@early_depth_test` requires a `@builtin(frag_depth)` output (SPIR-V requires `DepthReplacing` with `DepthGreater`/`DepthLess`/`DepthUnchanged`)",
-                        ep.name
-                    ));
-                }
-            }
-        }
+        return Err(format!(
+            "`{}`: `@early_depth_test(force)` cannot be combined with {reason}",
+            ep.name
+        ));
     }
-
     Ok(())
-}
-
-/// Fragment entry point `@location` inputs, used to ensure `SHADER_F16`
-/// specialization does not change stage-to-stage input types omitted from
-/// `Shader::canon()`.
-pub(crate) fn fragment_location_inputs(
-    module: &Module,
-    mut format_ty: impl FnMut(Handle<Type>) -> String,
-) -> Vec<(String, u32, String)> {
-    let mut out = Vec::new();
-    for ep in &module.entry_points {
-        if !matches!(ep.stage, ShaderStage::Fragment) {
-            continue;
-        }
-        for arg in &ep.function.arguments {
-            match &arg.binding {
-                Some(Binding::Location { location, .. }) => {
-                    out.push((ep.name.clone(), *location, format_ty(arg.ty)));
-                }
-                Some(Binding::BuiltIn(_)) => {}
-                None => {
-                    if let TypeInner::Struct { members, .. } = &module.types[arg.ty].inner {
-                        for m in members {
-                            if let Some(Binding::Location { location, .. }) = &m.binding {
-                                out.push((ep.name.clone(), *location, format_ty(m.ty)));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    out
 }
 
 fn storage_write_binding<'a>(

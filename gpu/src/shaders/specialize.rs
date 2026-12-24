@@ -10,38 +10,46 @@ mod lexer;
 use crate::wgpu;
 use std::borrow::Cow;
 
-/// Specialize WGSL `source` for the optional features granted on a device:
+/// Specialize a portable shader for the features granted by the device.
 ///
-/// - `Features::SHADER_F16`: when `source` declares module-scope
-///   `alias shading = f32;` (as `exact-game-render`'s `frame.wgsl` does),
-///   inserts `enable f16; ` (unless already enabled), switches
-///   `alias shading = f16;`, and clamps module-scope `const SHADING_LIMIT`
-///   above `f16`'s finite range (`65504.0`) to `2048.0` (or `2048` for an
-///   untyped integer literal). When `SHADER_F16` is absent,
-///   `alias shading = f32;` stays unchanged.
-/// - `Features::SHADER_EARLY_DEPTH_TEST`: preserves `@early_depth_test(...)`
-///   attributes when granted, and blanks them (preserving line numbers) when
-///   absent so the shader stays valid portable WGSL on every backend.
+/// `SHADER_F16` promotes `alias shading = f32;` to half precision unless the
+/// shader already names an `f16`. The renderer's frame prelude also caps
+/// specular peaks at 2048. Keep buffers and stage interfaces in f32 and
+/// convert explicitly at the edges of the shading calculation.
 ///
-/// This function performs lexical rewriting only; it does not parse or validate
-/// WGSL. Shaders using `alias shading = f32;` must keep `shading` out of
-/// uniform/storage buffers, stage I/O, and overrides (preserving the Android
-/// Adreno `f32` uniform invariant and cross-mode layouts) and convert
-/// explicitly between `shading` and `f32`. Registered shaders are verified
-/// automatically by `exact-gpu-reflect` at build time and by [`set_shader`] on
-/// native hosts.
+/// Without `SHADER_EARLY_DEPTH_TEST`, early depth attributes become spaces
+/// so diagnostics keep their line numbers. Use `force` only with opaque
+/// fragments and with alpha-to-coverage disabled.
 ///
-/// Rewrites operate on WGSL tokens outside comments (including nested block
-/// comments) and preserve line numbers. Returns [`Cow::Borrowed`] when no
-/// rewrite is needed.
-///
-/// [`set_shader`]: crate::shaders::set_shader
+/// This rewrites WGSL without validating it. Reflected shaders are checked
+/// at build time and by [`super::set_shader`] on native hosts.
 pub fn specialize(source: &str, features: wgpu::Features) -> Cow<'_, str> {
     lexer::specialize_wgsl(
         source,
         features.contains(wgpu::Features::SHADER_F16),
         features.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST),
     )
+}
+
+// Web registration is synchronous. Reject mandatory f16 even when the
+// current browser grants it, since the next device may need the fallback.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(super) fn enables_f16(source: &str) -> bool {
+    if !source.contains("f16") || !source.contains("enable") {
+        return false;
+    }
+    let mut tokens = lexer::Tokens(source);
+    while let Some(word) = tokens.next() {
+        if word == "enable"
+            && tokens
+                .by_ref()
+                .take_while(|t| *t != ";")
+                .any(|t| t == "f16")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -80,6 +88,16 @@ fn fs_cutout(v: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(vec3<f32>(c), u.tint.a);
 }
 "#;
+
+    #[test]
+    fn web_registration_refuses_only_explicit_f16_directives() {
+        assert!(enables_f16("enable /* outer /* inner */ */ f16;"));
+        assert!(enables_f16(
+            "diagnostic(off, derivative_uniformity); enable clip_distances, f16;"
+        ));
+        assert!(!enables_f16("enable clip_distances; alias f16 = u32;"));
+        assert!(!enables_f16(HOOK_SHADER));
+    }
 
     #[test]
     fn specializes_all_four_feature_combinations_preserving_lines_and_idempotence() {
@@ -134,13 +152,13 @@ fn fs_cutout(v: VsOut) -> @location(0) vec4<f32> {
         let out = specialize(with_diag, wgpu::Features::SHADER_F16);
         assert!(out.starts_with("//! module doc\nenable f16; diagnostic(off"));
         assert!(out.contains("alias shading = f16;"));
-        assert!(out.contains("const SHADING_LIMIT: f32 = 2048.0f;"));
+        assert!(out.contains("const SHADING_LIMIT: f32 = 3.0e38f;"));
 
         // Existing `enable clip_distances, f16;` after `diagnostic` / `requires` is not duplicated.
         let already = "diagnostic(off, derivative_uniformity);\nrequires readonly_and_readwrite_storage_textures;\nenable clip_distances, f16;\nalias shading = f32;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
         let out = specialize(already, wgpu::Features::SHADER_F16);
         assert_eq!(out.matches("enable ").count(), 1, "{out}");
-        assert!(out.contains("alias shading = f16;"));
+        assert!(matches!(out, Cow::Borrowed(_)));
 
         // Block comment edge boundaries: `/*/` does not close; `/*/*/` nests one level deeper.
         let tricky_comments = "/*/ alias shading = f32; */ /*/*/ alias shading = f32; */ still comment */\nalias shading = f32;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(f32(shading(1.0))); }";
@@ -181,154 +199,34 @@ fn fs_cutout(v: VsOut) -> @location(0) vec4<f32> {
     }
 
     #[test]
-    fn clamps_shading_limit_literals_and_respects_scope_and_order() {
-        // `const SHADING_LIMIT` before `alias shading = f32;` is clamped; function-scope is untouched.
-        let ordered = concat!(
-            "const SHADING_LIMIT = 3.0e38;\n",
-            "alias shading = f32;\n",
-            "@fragment fn fs() -> @location(0) vec4<f32> {\n",
-            "    const SHADING_LIMIT = 3.0e38;\n",
-            "    return vec4<f32>(f32(shading(min(1.0, SHADING_LIMIT))));\n",
-            "}\n",
-        );
-        let out = specialize(ordered, wgpu::Features::SHADER_F16);
-        assert!(
-            out.contains("enable f16; const SHADING_LIMIT = 2048.0;"),
-            "{out}"
-        );
-        assert!(
-            out.contains("    const SHADING_LIMIT = 3.0e38;"),
-            "function-scope constant must stay untouched:\n{out}"
-        );
-
-        // Custom tighter limit and non-matching alias names are untouched.
-        let custom =
-            "alias shading_mode = f32;\nalias shading = f32;\nconst SHADING_LIMIT = 512.0;";
-        let out = specialize(custom, wgpu::Features::SHADER_F16);
-        assert!(out.contains("alias shading_mode = f32;"), "{out}");
-        assert!(out.contains("alias shading = f16;"), "{out}");
-        assert!(out.contains("const SHADING_LIMIT = 512.0;"), "{out}");
-
-        // Every literal form above 65504.0 (typed `: shading`, `: f32`, untyped, decimal int,
-        // hex int including trailing hex digit `f`, hex float) vs values at/below 65504.0.
-        let cases = [
-            (
-                "const SHADING_LIMIT: shading = 3.0e38f;",
-                "const SHADING_LIMIT: shading = 2048.0;",
-            ),
-            (
-                "const SHADING_LIMIT: shading = 100000;",
-                "const SHADING_LIMIT: shading = 2048.0;",
-            ),
-            (
-                "const SHADING_LIMIT: shading = 0x1p16f;",
-                "const SHADING_LIMIT: shading = 2048.0;",
-            ),
-            (
-                "const SHADING_LIMIT: f32 = 100000;",
-                "const SHADING_LIMIT: f32 = 2048.0;",
-            ),
-            (
-                "const SHADING_LIMIT: f32 = 0x1p16f;",
-                "const SHADING_LIMIT: f32 = 2048.0f;",
-            ),
-            (
-                "const SHADING_LIMIT = 100000;",
-                "const SHADING_LIMIT = 2048;",
-            ),
-            (
-                "const SHADING_LIMIT = 0x1000f;",
-                "const SHADING_LIMIT = 2048;",
-            ),
-            (
-                "const SHADING_LIMIT = 0x1ff;",
-                "const SHADING_LIMIT = 0x1ff;",
-            ),
-            (
-                "const SHADING_LIMIT = 0x1.0p20;",
-                "const SHADING_LIMIT = 2048.0;",
-            ),
-            (
-                "const SHADING_LIMIT = 0x1p16f;",
-                "const SHADING_LIMIT = 2048.0f;",
-            ),
-            (
-                "const SHADING_LIMIT = 0x1.ffcp15;",
-                "const SHADING_LIMIT = 0x1.ffcp15;",
-            ),
-            (
-                "const SHADING_LIMIT = 0x1.ffdp15;",
-                "const SHADING_LIMIT = 2048.0;",
-            ),
-        ];
-        for (decl, expected) in cases {
-            let src = format!(
-                "alias shading = f32;\n{decl}\n@fragment fn fs() -> @location(0) vec4<f32> {{ let v = shading(min(1.0, SHADING_LIMIT)); return vec4<f32>(f32(v)); }}"
-            );
-            let out = specialize(&src, wgpu::Features::SHADER_F16);
-            assert!(out.contains(expected), "decl `{decl}` ->\n{out}");
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                exact_gpu_reflect::interface_digest(&src)
-                    .unwrap_or_else(|e| panic!("reflect failed for `{decl}`: {e}"));
-            }
+    fn only_the_frame_prelude_owns_the_specular_limit() {
+        for literal in ["65504.001f", "0x10000u", "0x1p16f", "512.0"] {
+            let custom = format!("const SHADING_LIMIT = {literal};");
+            let src = format!("alias shading = f32; {custom}");
+            let out = specialize(&src, ALL);
+            assert!(out.contains("alias shading = f16;"));
+            assert!(out.contains(&custom), "{out}");
         }
-
-        // Large abstract hex floats (valid in WGSL, `total_exp > 1020`), oversized
-        // decimal/hex literals overflowing f64 to +inf, and exponentless hex floats.
-        let large_cases = [
-            (
-                "const SHADING_LIMIT = 0x1p1021;",
-                "const SHADING_LIMIT = 2048.0;",
-            ),
-            (
-                "const SHADING_LIMIT = 0x1p2000;",
-                "const SHADING_LIMIT = 2048.0;",
-            ),
-            (
-                "const SHADING_LIMIT = 1e400;",
-                "const SHADING_LIMIT = 2048.0;",
-            ),
-            (
-                "const SHADING_LIMIT: f32 = 1e400f;",
-                "const SHADING_LIMIT: f32 = 2048.0f;",
-            ),
-            (
-                "const SHADING_LIMIT = 0x10000.0;",
-                "const SHADING_LIMIT = 2048.0;",
-            ),
-            (
-                "const SHADING_LIMIT = 0x100.f;",
-                "const SHADING_LIMIT = 0x100.f;",
-            ),
-        ];
-        for (decl, expected) in large_cases {
-            let src = format!(
-                "alias shading = f32;\n{decl}\n@fragment fn fs() -> @location(0) vec4<f32> {{ return vec4<f32>(f32(shading(1.0))); }}"
-            );
-            let out = specialize(&src, wgpu::Features::SHADER_F16);
-            assert!(out.contains(expected), "decl `{decl}` ->\n{out}");
+        for shadow in [
+            "alias f16 = u32; alias shading = f32;",
+            "alias shading = f32; alias f16 = u32;",
+            "alias shading = f32; alias f32 = u32;",
+        ] {
+            assert_eq!(specialize(shadow, ALL), shadow);
         }
-        // `0x1p1021` is a valid finite WGSL abstract float (when not forced to f32) and
-        // validates in both f32 and f16 modes.
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let valid_large = "alias shading = f32;\nconst SHADING_LIMIT = 0x1p1021;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(f32(shading(1.0))); }";
-            exact_gpu_reflect::interface_digest(valid_large).unwrap();
-        }
+        let nested = "alias shading = f32; fn f() { const SHADING_LIMIT = 3.0e38; }";
+        assert!(specialize(nested, ALL).contains("3.0e38"));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn all_four_variants_validate_under_exact_naga_capabilities_with_identical_reflection() {
+    fn all_four_variants_validate_under_exact_naga_capabilities() {
         use exact_gpu_reflect::naga;
         let base_caps = naga::valid::Capabilities::MULTISAMPLED_SHADING
             | naga::valid::Capabilities::CUBE_ARRAY_TEXTURES
             | naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32;
 
-        let (expected_rust, expected_digest) =
-            exact_gpu_reflect::reflect_with_digest("hook", HOOK_SHADER).unwrap();
-
+        exact_gpu_reflect::reflect("hook", HOOK_SHADER).unwrap();
         for features in [
             wgpu::Features::empty(),
             wgpu::Features::SHADER_F16,
@@ -351,10 +249,6 @@ fn fs_cutout(v: VsOut) -> @location(0) vec4<f32> {
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps)
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("{features:?}:\n{}", e.emit_to_string(&source)));
-
-            let (rust, digest) = exact_gpu_reflect::reflect_with_digest("hook", &source).unwrap();
-            assert_eq!(digest, expected_digest, "{features:?}");
-            assert_eq!(rust, expected_rust, "{features:?}");
         }
     }
 }

@@ -1348,32 +1348,28 @@ fn custom_coplanar_ties_keep_both_draw_orders_with_prepass_requested() {
 }
 
 #[derive(Default)]
-struct SpecializedHook<const REGISTERED: bool> {
+struct SpecializedHook {
     pipeline: Option<wgpu::RenderPipeline>,
     frame: Option<wgpu::BindGroup>,
 }
 
 const SPECIALIZED_HOOK_NAME: &str = "specialized_hook_reg";
 
-fn specialized_hook_wgsl() -> String {
-    format!(
-        "{}\n{}",
-        exact_game_render::hooks::FRAME_WGSL,
-        r#"
-        @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
-            let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
-            return vec4<f32>(p * 2.0 - 1.0, 0.5, 1.0);
-        }
-        @fragment @early_depth_test(force)
-        fn fs() -> @location(0) vec4<f32> {
-            let c = vec3<shading>(0.0, 2.0, 0.25) * shading(min(1.0, SHADING_LIMIT));
-            return vec4<f32>(vec3<f32>(c), 1.0);
-        }
-        "#
-    )
+const SPECIALIZED_HOOK: &str = r#"
+alias shading = f32;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(p * 2.0 - 1.0, 0.5, 1.0);
 }
+@fragment @early_depth_test(force)
+fn fs() -> @location(0) vec4<f32> {
+    // The first odd integer above 2048 rounds to 2048 in half precision.
+    let half = f32(shading(2049.0)) == 2048.0;
+    return select(vec4f(2, 0, 0, 1), vec4f(0, 2, 0, 1), half);
+}
+"#;
 
-impl<const REGISTERED: bool> Hooks for SpecializedHook<REGISTERED> {
+impl Hooks for SpecializedHook {
     fn prepare(
         &mut self,
         gpu: &HookGpu<'_>,
@@ -1381,11 +1377,12 @@ impl<const REGISTERED: bool> Hooks for SpecializedHook<REGISTERED> {
         _: &RenderWorld<'_>,
     ) -> Result<(), RenderError> {
         if self.pipeline.is_none() {
-            let shader = if REGISTERED {
-                gpu.create_registered_shader(SPECIALIZED_HOOK_NAME)
-            } else {
-                gpu.create_shader_module(Some("specialized hook"), &specialized_hook_wgsl())
-            };
+            let shader = gpu
+                .device
+                .create_shader_module(exact_gpu::shaders::shader_module_for(
+                    SPECIALIZED_HOOK_NAME,
+                    gpu.device.features(),
+                ));
             self.pipeline = Some(pipeline(
                 gpu.device,
                 &shader,
@@ -1414,41 +1411,25 @@ fn specialized_hook_renders_with_and_without_optional_shader_features() {
     let Some(default_gpu) = fixture::device_or_skip(fixture::device()) else {
         return;
     };
-    let features = default_gpu.device.features();
-    if !features.contains(wgpu::Features::SHADER_F16) {
-        eprintln!("note: host adapter lacks SHADER_F16; f16 hardware path not exercised");
-    }
-    if !features.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST) {
-        eprintln!(
-            "note: host adapter lacks SHADER_EARLY_DEPTH_TEST; early-depth hardware path not exercised"
-        );
-    }
     let fallback_gpu = fixture::device_without(
         wgpu::Features::SHADER_F16 | wgpu::Features::SHADER_EARLY_DEPTH_TEST,
     )
     .unwrap();
-    let source = specialized_hook_wgsl();
-    let digest = exact_gpu::shaders::interface_digest(&source).unwrap();
-    exact_gpu::shaders::set_shader(SPECIALIZED_HOOK_NAME, source, Some(digest)).unwrap();
+    exact_gpu::shaders::set_shader(SPECIALIZED_HOOK_NAME, SPECIALIZED_HOOK.into(), None).unwrap();
 
     for gpu in [&default_gpu, &fallback_gpu] {
-        let mut inline =
-            WorldSurface::<TestGame<true>, (), false, SpecializedHook<false>>::default();
-        inline.device_ready(gpu.device.features(), gpu.device.limits());
-        inline.bind(&[], None).unwrap();
-        let (image, _) = fixture::render(gpu, &mut inline, &frame()).unwrap();
-        assert!(inline.error().is_none(), "{:?}", inline.error());
+        let mut surface = WorldSurface::<TestGame<true>, (), false, SpecializedHook>::default();
+        surface.device_ready(gpu.device.features(), gpu.device.limits());
+        surface.bind(&[], None).unwrap();
+        let (image, _) = fixture::render(gpu, &mut surface, &frame()).unwrap();
+        assert!(surface.error().is_none(), "{:?}", surface.error());
         let pixel = image.at(32, 32);
-        assert!(pixel[1] > 150 && pixel[0] < 20, "{pixel:?}");
-
-        let mut registered =
-            WorldSurface::<TestGame<true>, (), false, SpecializedHook<true>>::default();
-        registered.device_ready(gpu.device.features(), gpu.device.limits());
-        registered.bind(&[], None).unwrap();
-        let (image, _) = fixture::render(gpu, &mut registered, &frame()).unwrap();
-        assert!(registered.error().is_none(), "{:?}", registered.error());
-        let pixel = image.at(32, 32);
-        assert!(pixel[1] > 150 && pixel[0] < 20, "{pixel:?}");
+        let half = gpu.device.features().contains(wgpu::Features::SHADER_F16);
+        let channel = usize::from(half);
+        assert!(
+            pixel[channel] > 150 && pixel[1 - channel] < 20,
+            "half={half} {pixel:?}"
+        );
     }
 }
 

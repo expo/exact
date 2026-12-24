@@ -71,7 +71,7 @@ pub use naga;
 // WebGPU without optional features: sample_index is a core built-in
 // (https://www.w3.org/TR/WGSL/#builtin-values). Cube arrays and the f32
 // half-precision operations are core too; Naga's default omits the latter.
-pub(crate) const WEBGPU_CAPABILITIES: Capabilities = Capabilities::MULTISAMPLED_SHADING
+const WEBGPU_CAPABILITIES: Capabilities = Capabilities::MULTISAMPLED_SHADING
     .union(Capabilities::CUBE_ARRAY_TEXTURES)
     .union(Capabilities::SHADER_FLOAT16_IN_FLOAT32);
 
@@ -121,49 +121,43 @@ fn validated_with(
     Ok((module, info))
 }
 
-fn validated_reflect(source: &str) -> Result<(Module, ModuleInfo), String> {
+fn validated_variant(
+    source: &str,
+    caps: Capabilities,
+) -> Result<(Module, ModuleInfo, String), String> {
     let (module, info) =
-        validated_with(source, optional::REFLECT_CAPABILITIES).map_err(|e| e.message)?;
+        validated_with(source, caps | Capabilities::EARLY_DEPTH_TEST).map_err(|e| e.message)?;
     optional::check_invariants(&module, &info)?;
-    Ok((module, info))
-}
-
-fn validated_canon(source: &str) -> Result<(Module, ModuleInfo, String), String> {
-    let (module, info) = validated_reflect(source)?;
-    let shader = Shader {
+    if module
+        .entry_points
+        .iter()
+        .any(|ep| ep.early_depth_test.is_some())
+    {
+        let baseline = specialize::specialize_wgsl(source, false, false);
+        validated_with(&baseline, caps).map_err(|e| e.message)?;
+    }
+    let canon = Shader {
         name: "",
         module: &module,
         info: &info,
-    };
-    let canon = shader.canon()?;
-    if let std::borrow::Cow::Owned(f16_source) = specialize::specialize_wgsl(source, true, true) {
-        let (f16_module, f16_info) = validated_with(&f16_source, optional::REFLECT_CAPABILITIES)
-            .map_err(|e| {
-                format!(
-                    "SHADER_F16 specialized variant failed to validate:\n{}",
-                    e.message
-                )
-            })?;
-        optional::check_invariants(&f16_module, &f16_info)
-            .map_err(|e| format!("SHADER_F16 specialized variant: {e}"))?;
-        let f16_shader = Shader {
-            name: "",
-            module: &f16_module,
-            info: &f16_info,
-        };
-        let f16_canon = f16_shader
-            .canon()
-            .map_err(|e| format!("SHADER_F16 specialized variant: {e}"))?;
-        let f32_frag_in = optional::fragment_location_inputs(&module, |ty| shader.wgsl_name(ty));
-        let f16_frag_in =
-            optional::fragment_location_inputs(&f16_module, |ty| f16_shader.wgsl_name(ty));
-        if f16_canon != canon || f16_frag_in != f32_frag_in {
-            return Err(
-                "SHADER_F16 specialized variant changes the reflected shader interface (keep `shading` out of uniform/storage buffers, vertex/fragment inputs and outputs, and overrides)".into(),
-            );
+    }
+    .canon()?;
+    Ok((module, info, canon))
+}
+
+fn validated_canon(source: &str) -> Result<(Module, ModuleInfo, String), String> {
+    // A body-only edit can require f16 without changing the interface.
+    // Grant it only to the specialization, never to the registered source.
+    let base = validated_variant(source, WEBGPU_CAPABILITIES)?;
+    if let std::borrow::Cow::Owned(half) = specialize::specialize_wgsl(source, true, true) {
+        let (_, _, canon) =
+            validated_variant(&half, WEBGPU_CAPABILITIES | Capabilities::SHADER_FLOAT16)
+                .map_err(|e| format!("SHADER_F16 specialized variant: {e}"))?;
+        if canon != base.2 {
+            return Err("SHADER_F16 changes the reflected interface. Keep shading out of buffers, stage inputs and outputs, and overrides.".into());
         }
     }
-    Ok((module, info, canon))
+    Ok(base)
 }
 
 /// What [`generate`] produced: one Rust source, and the shaders it came from.
@@ -275,10 +269,6 @@ impl Names {
             ("NAME", "the shader's name"),
             ("INTERFACE_DIGEST", "the interface digest"),
             ("module", "the shader module function"),
-            (
-                "module_for",
-                "the feature-specialized shader module function",
-            ),
             ("entry", "the entry-point module"),
             ("wgpu", "the wgpu import"),
         ] {
@@ -369,12 +359,14 @@ impl Shader<'_> {
         let _ = writeln!(out, "    pub const NAME: &str = {name:?};");
         let _ = writeln!(out, "    /// The interface digest this Rust binds against (LLP 1030 D8): entry points, bindings, layouts, inputs, outputs, overrides — never the text.");
         let _ = writeln!(out, "    pub const INTERFACE_DIGEST: u64 = {digest:#018x};");
-        let _ = writeln!(out, "    /// The portable baseline shader module over the text the registry holds for `{name}` (`exact_gpu::shaders::set_shader`, stripping `@early_depth_test` and keeping `alias shading = f32;`); empty until registered, which the module refuses to create a surface before.");
+        let _ = writeln!(out, "    /// The registered `{name}` shader with f32 shading and no early depth test. Empty until registered.");
         let _ = writeln!(
             out,
             "    pub fn module() -> wgpu::ShaderModuleDescriptor<'static> {{ ::exact_gpu::shaders::shader_module(NAME) }}"
         );
-        let _ = writeln!(out, "    /// Like [`module`], opting into optional `SHADER_F16` and `SHADER_EARLY_DEPTH_TEST` features granted on the device.");
+        // A named-field struct called module_for occupies the type namespace.
+        // Generated constants are uppercase, so the function needs no reserved name.
+        let _ = writeln!(out, "    /// Pass `device.features()` to specialize shading and early depth for the device.");
         let _ = writeln!(
             out,
             "    pub fn module_for(features: wgpu::Features) -> wgpu::ShaderModuleDescriptor<'static> {{ ::exact_gpu::shaders::shader_module_for(NAME, features) }}"
