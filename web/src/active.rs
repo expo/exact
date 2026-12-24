@@ -1221,14 +1221,7 @@ pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
 fn can_move_focus(plan: &Plan) -> bool {
     use NodeType::*;
     let moves = |node: &exact_plan::NodesRow| {
-        let mut at = node;
-        while at.arm.is_none() && !plan.rows_before(at.parent, at.order) {
-            let Some(parent) = at.parent else {
-                return false;
-            };
-            at = plan.node(parent);
-        }
-        true
+        node.arm.is_some() || plan.rows_before(node.parent, node.order)
     };
     // Navigation can give a pane, heading or fragment target a tab index.
     plan.router.is_some()
@@ -1247,7 +1240,11 @@ fn can_move_focus(plan: &Plan) -> bool {
                             Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor)
                         )
                 }) || crate::projection::props::dialog(plan, &node);
-                holds && moves(&node)
+                holds
+                    && (moves(&node)
+                        || exact_core_plan::ancestor_nodes(plan, node.parent, node.arm)
+                            .into_iter()
+                            .any(|id| moves(&plan.node(id))))
             })
         || crate::route_scroll::scrolls(plan)
 }

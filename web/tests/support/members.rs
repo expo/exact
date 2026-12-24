@@ -9,8 +9,9 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
         "member-deep-",
         "member-ordinary-panels-",
         "member-gates-",
-        // Release moves this page's deeper test into a route module.
+        // Release moves the deeper test of these pages into a route module.
         "member-request-dev",
+        "member-request-distinct-dev",
     ]
     .iter()
     .any(|kind| name.starts_with(kind));
