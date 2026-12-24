@@ -452,6 +452,7 @@ grow = [
   [37, "Apps can display Web Push notifications and receive clicks on ordinary and server-driven pages while local reminders ship without a worker."],
   [55, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
   [1, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [1, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -1628,6 +1629,7 @@ grow = [
   [147, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [115, "UIKit clips bordered scrollers at the padding edge without moving a mask during a bounce and keeps material-backed rows, negative margins, paging and keyboard clearance aligned."],
   [11, "Apps keep a retiring sheet visible during page transfers and receive one dismissal for the original visit even when UIKit retries or a dialog reopens."],
+  [71, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -2543,6 +2545,7 @@ grow = [
   [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [13, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -4700,6 +4703,7 @@ grow = [
   [62, "A dialog opened by an action gives the focus back to its button, focus stays inside an open dialog, and blur leaves any control."],
   [210, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [65, "Scroll bars, keys and the wheel move the scroller on top and rest on the next snap position when the scroller holds all of them, and a button's symbol stands where the page puts it."],
+  [76, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -5204,6 +5208,7 @@ grow = [
   [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [67, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [57, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
