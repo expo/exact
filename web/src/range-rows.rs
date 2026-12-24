@@ -22,6 +22,7 @@ fn single_read(plan: &Plan) -> bool {
             .mutations
             .iter()
             .all(|m| m.mode == exact_plan::MutationMode::Newest && m.then.is_none())
+        && plan.mutation_failures.is_empty()
         && plan.mutations.len() == 1
         && plan.resources.len() == 1
         && plan.resources[0].gate.is_empty()
@@ -387,6 +388,31 @@ pub(crate) fn own_patch(plan: &Plan) -> bool {
                     Some((_, Rows::Selection(_) | Rows::Text(_) | Rows::Filtered))
                 )
         })
+}
+
+/// The opening document supplies the renderer and cache keys for every route.
+/// A compiled component uses its own frames even when its caller uses route frames.
+pub(crate) fn split_ranges_only(app: &Plan) -> bool {
+    *app.facts.view.split_ranges_only.get_or_init(|| {
+        if !crate::routes::joined(app) || crate::expr::indexed(app) {
+            return false;
+        }
+        let dead = crate::bindings::dead_length_arms(app);
+        let compiled = |(arm, _)| app.component_defs.iter().any(|def| def.arm == arm);
+        app.regions
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                r.kind == RegionKind::Each
+                    && crate::regions::included(app, r.parent, r.arm)
+                    && !app.arm_path(r.arm).any(|(arm, _)| dead.contains(&arm))
+            })
+            .all(|(id, r)| {
+                classify(app, id).is_some()
+                    && (app.component_defs.is_empty()
+                        || !app.lexical_arms(r.arm).into_iter().any(compiled))
+            })
+    })
 }
 
 pub(crate) fn root_cache(plan: &Plan) -> bool {
