@@ -912,8 +912,7 @@ fn requests_argument_headers_match_engine() {
         "header \"X-Schema\" \"one\"",
         "header \"X-Schema\" \"{zeta} {alpha}\"",
     );
-    // Without `zeta` in the URL only the header carries it, and the fields after it keep
-    // their own arguments.
+    // Only the header names `zeta` here; later fields must keep their own arguments.
     let header_only = source.replace("/{zeta}\"", "/item\"");
     for (source, carried) in [(source, true), (header_only, false)] {
         let want = journey(&source);
