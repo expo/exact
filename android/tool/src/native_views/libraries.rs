@@ -37,6 +37,7 @@ struct Runtime {
 impl Runtime {
     fn validate(
         &self,
+        dir: &Path,
         selected: &BTreeSet<BundleContribution>,
         errors: &mut Vec<String>,
     ) -> String {
@@ -48,15 +49,25 @@ impl Runtime {
                     continue;
                 }
                 for class in &self.classes[digest] {
-                    if let Some((first, path)) = owners.insert(class, (&artifact.via, member)) {
+                    if let Some((first, path, _)) =
+                        owners.insert(class, (&artifact.via, member, digest))
+                    {
                         errors.push(format!("duplicate Android class {class} in {first} ({path}) and {} ({member}). Use one shared JAR or mark the host runtime compileOnly.", artifact.via));
                     }
                 }
             }
         }
         let mut keep = String::new();
+        let mut constructors = BTreeMap::<_, Vec<String>>::new();
         let mut retain = |kind: &str, name: &String| {
-            if !owners.contains_key(name) {
+            if let Some(&(via, member, digest)) = owners.get(name) {
+                if matches!(kind, "provider" | "receiver" | "initializer") {
+                    constructors
+                        .entry((via, member, digest))
+                        .or_default()
+                        .push(name.clone());
+                }
+            } else {
                 errors.push(format!("Missing Android {kind} {name}. Supply its class in a selected library or remove its declaration."));
             }
             keep.push_str(&format!("-keep class {name} {{ public <init>(); }}\n"));
@@ -77,8 +88,92 @@ impl Runtime {
                 _ => {}
             }
         }
+        for ((via, member, digest), names) in constructors {
+            let jar = std::fs::read(dir.join(format!("{digest}.jar")));
+            let entries = jar
+                .as_deref()
+                .ok()
+                .and_then(|data| crate::verify::library_entries(data).ok());
+            for name in names {
+                let path = name.replace('.', "/");
+                let mut bytes = Vec::new();
+                let valid = entries
+                    .as_ref()
+                    .and_then(|jar| jar.get(format!("{path}.class").as_str()))
+                    .and_then(|entry| entry.extract(&mut bytes).ok())
+                    .and_then(|_| public_constructor(&bytes, &path));
+                if valid != Some(true) {
+                    errors.push(format!("{via} ({member}): supply a valid class with a public no-argument constructor for {name}."));
+                }
+            }
+        }
         keep
     }
+}
+
+// JVMS 4.1, 4.4 and 4.6. Only a method declared on this concrete class
+// counts. A constant pool can also name constructors of unrelated classes.
+fn public_constructor(mut data: &[u8], class: &str) -> Option<bool> {
+    fn index(data: &mut &[u8]) -> Option<usize> {
+        Some(u16::from_be_bytes(data.split_off(..2)?.try_into().ok()?) as usize)
+    }
+    if data.split_off(..4)? != b"\xca\xfe\xba\xbe" {
+        return None;
+    }
+    data.split_off(..4)?;
+    let count = index(&mut data)?;
+    let mut utf8 = vec![&[][..]; count];
+    let mut classes = BTreeMap::new();
+    let mut i = 1;
+    while i < count {
+        match *data.split_off_first()? {
+            1 => {
+                let len = index(&mut data)?;
+                utf8[i] = data.split_off(..len)?;
+            }
+            7 => {
+                classes.insert(i, index(&mut data)?);
+            }
+            tag => {
+                let len = match tag {
+                    3 | 4 | 9..=12 | 17 | 18 => 4,
+                    5 | 6 => {
+                        i += 1;
+                        8
+                    }
+                    8 | 16 | 19 | 20 => 2,
+                    15 => 3,
+                    _ => return None,
+                };
+                data.split_off(..len)?;
+            }
+        }
+        i += 1;
+    }
+    let flags = index(&mut data)?;
+    let name = classes.get(&index(&mut data)?)?;
+    if flags & 0x601 != 1 || *utf8.get(*name)? != class.as_bytes() {
+        return Some(false);
+    }
+    index(&mut data)?; // superclass
+    let interfaces = index(&mut data)?;
+    data.split_off(..2 * interfaces)?;
+    for methods in [false, true] {
+        for _ in 0..index(&mut data)? {
+            let access = index(&mut data)?;
+            let name = *utf8.get(index(&mut data)?)?;
+            let descriptor = *utf8.get(index(&mut data)?)?;
+            if methods && access & 1 != 0 && name == b"<init>" && descriptor == b"()V" {
+                return Some(true);
+            }
+            for _ in 0..index(&mut data)? {
+                index(&mut data)?;
+                let len = u32::from_be_bytes(data.split_off(..4)?.try_into().ok()?);
+                data.split_off(..len as usize)?;
+            }
+        }
+    }
+    Some(false)
 }
 
 #[derive(Default, Deserialize)]
@@ -124,8 +219,8 @@ impl Libraries {
         Ok(())
     }
 
-    pub(super) fn check(&mut self) -> Result<()> {
-        self.approvals.check(&mut self.refusals);
+    pub(super) fn check(&mut self, package: &str) -> Result<()> {
+        self.approvals.check(package, &mut self.refusals);
         self.report()
     }
 
@@ -136,9 +231,10 @@ impl Libraries {
             .ok_or_else(|| self.refusals.join("\n"))
     }
 
-    pub(super) fn for_app(app: &Path) -> Result<Self> {
+    pub(super) fn for_app(app: &Path, routes: &BTreeMap<String, String>) -> Result<Self> {
         let mut libs = Self::default();
         if let Some(xml) = local::android_manifest(app)? {
+            libs.approvals.protocols.extend(routes.keys().cloned());
             let mut requests = Requests::new();
             manifest(
                 (APP.into(), xml, None),
@@ -159,11 +255,20 @@ impl Libraries {
         Ok(libs)
     }
 
-    pub(super) fn publish(&mut self, dir: &Path) -> Result<Vec<BundleContribution>> {
-        self.approvals.check(&mut self.refusals);
+    pub(super) fn publish(
+        &mut self,
+        dir: &Path,
+    ) -> Result<(Vec<BundleContribution>, Option<String>)> {
+        let package = self
+            .approvals
+            .has_components()
+            .then(crate::hybrid_verify::build_package);
+        let resolved = package.as_ref().and_then(|value| value.as_deref().ok());
+        self.approvals
+            .check(resolved.unwrap_or("${applicationId}"), &mut self.refusals);
         let keep = self
             .runtime
-            .validate(&self.approvals.selected, &mut self.refusals);
+            .validate(dir, &self.approvals.selected, &mut self.refusals);
         self.report()?;
         if !keep.is_empty() {
             super::write(dir, "activities.pro", &keep)?;
@@ -172,9 +277,12 @@ impl Libraries {
             let bytes = serde_json::to_vec(&self.runtime).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("ExactLibraries.json"), bytes).map_err(|e| e.to_string())?;
         }
-        Ok(std::mem::take(&mut self.approvals.selected)
-            .into_iter()
-            .collect())
+        Ok((
+            std::mem::take(&mut self.approvals.selected)
+                .into_iter()
+                .collect(),
+            package.transpose()?,
+        ))
     }
 
     /// With no output directory, read only manifests already supplied by the app.

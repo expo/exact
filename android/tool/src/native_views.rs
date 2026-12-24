@@ -262,7 +262,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let packages = plan.package_extensions();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root)?
+        libraries::Libraries::for_app(&root, &local::protocol_routes(app)?)?
     } else {
         Default::default()
     };
@@ -280,7 +280,8 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             libraries.refusals.push(error);
         }
     }
-    libraries.check()
+    let config = crate::hybrid_verify::app_config(app)?;
+    libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
 }
 
 /// Stage a fresh directory outside the app. Publish it only after every provider passed.
@@ -338,7 +339,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let mut permissions = BTreeSet::new();
     let mut header = " {".to_string();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root)?
+        libraries::Libraries::for_app(&root, &routes)?
     } else {
         Default::default()
     };
@@ -453,7 +454,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             ));
         }
     }
-    let mut contributions = libraries.publish(dir)?;
+    let (mut contributions, package) = libraries.publish(dir)?;
     if has_views && views.is_empty() {
         return Err("A native view tag alone has no Android implementation. Import the view from local/<slug> and add its provider under modules/<slug>/android/".into());
     }
@@ -480,7 +481,12 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             xml: include_str!("native_views/window-extensions.xml").into(),
         });
     }
-    let (mut manifest, components) = crate::activity::assemble_hybrid(min_sdk, &contributions)?;
+    let base = crate::hybrid_verify::hybrid_manifest(min_sdk);
+    let mut manifest =
+        exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
+    if let Some(package) = &package {
+        manifest = manifest.replace("${applicationId}", package);
+    }
     if custom_tabs {
         let query = format!("{}\n    <application", browser::SERVICE_QUERY);
         manifest =
@@ -512,7 +518,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let manifest = protocol::stage(dir, manifest, &routes, document)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = local::release(&root, plan, Target::Android)? {
-        let linked = libraries.resources.link(dir, &release, components)?;
+        let linked = libraries.resources.link(dir, &release, package.is_some())?;
         let notices = if libraries.notices.is_empty() {
             None
         } else {

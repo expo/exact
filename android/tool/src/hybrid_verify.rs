@@ -313,7 +313,7 @@ pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
     )
 }
 
-fn hybrid_package(value: &serde_json::Value) -> Result<String> {
+pub(crate) fn hybrid_package(value: &serde_json::Value) -> Result<String> {
     if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
         Ok(id.to_owned())
     } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
@@ -494,6 +494,9 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
     let mut application = false;
     let mut lines = tree.split_inclusive('\n').peekable();
     while let Some(line) = lines.next() {
+        if line.starts_with("    A: package=") {
+            components.update(line);
+        }
         let tag = line.split_whitespace().nth(1);
         if line.starts_with("      E: ") {
             application = tag == Some("application");

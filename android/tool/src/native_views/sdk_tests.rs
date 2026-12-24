@@ -647,7 +647,9 @@ with zipfile.ZipFile("runtime.jar") as src, zipfile.ZipFile("vendor.jar", "w") a
 fn seeded_component_preview_must_match_the_packaged_tree() {
     use super::{check_release_class, release_class};
     use crate::hybrid_verify::component_tree;
-    let tree = r#"      E: queries (line=7)
+    let tree = r#"  E: manifest (line=2)
+    A: package="example.app" (Raw: "example.app")
+      E: queries (line=7)
           E: package (line=8)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.store"
       E: application (line=9)
@@ -675,6 +677,7 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
     verify(&tree.replace("line=10", "line=11")).unwrap();
     assert!(verify("").is_err());
     for field in [
+        "example.app",
         "false",
         "example.sync",
         "Initializer",
@@ -709,15 +712,7 @@ fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
             <data android:scheme="https" android:host="${applicationId}.login"/></intent-filter>
           </activity>
         </application></manifest>"#;
-    let jar = zip(
-        &[
-            ("androidx/startup/InitializationProvider.class", b"stub", 0),
-            ("sdk/Init.class", b"stub", 0),
-            ("sdk/Callback.class", b"stub", 0),
-        ],
-        false,
-        None,
-    );
+    let jar = component_jar(tmp.path(), "public");
     let library = |text: &str| {
         let aar = zip(
             &[
@@ -801,4 +796,155 @@ fn linked_manifest(out: &Path, package: &str) -> String {
         ],
     );
     String::from_utf8(dump).unwrap()
+}
+
+fn approve_library(root: &Path, components: &str, jar: &[u8]) {
+    let xml = format!(
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+        <application>{components}</application></manifest>"#
+    );
+    fs::create_dir_all(root.join("android")).unwrap();
+    fs::write(root.join("android/AndroidManifest.xml"), &xml).unwrap();
+    let aar = crate::tests::zip(
+        &[
+            ("AndroidManifest.xml", xml.as_bytes(), 0),
+            ("classes.jar", jar, 0),
+        ],
+        false,
+        None,
+    );
+    fs::write(root.join("modules/one/android/auth.aar"), aar).unwrap();
+}
+
+#[test]
+fn seeded_startup_reference_cannot_hide_an_initializer() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    approve_library(
+        &root,
+        r#"<provider android:name="androidx.startup.InitializationProvider"
+        android:authorities="${applicationId}.startup" android:exported="false">
+        <meta-data android:name="sdk.Init" android:value="@string/androidx_startup"/>
+    </provider>"#,
+        &[],
+    );
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    for text in [
+        "local/one -> auth.aar",
+        "sdk.Init",
+        "@string/androidx_startup",
+        "write the literal value",
+    ] {
+        assert!(error.contains(text), "{error}");
+    }
+}
+
+#[test]
+fn seeded_callback_cannot_take_an_app_protocol() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let path = root.join("app.json");
+    let mut app: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    app["protocol_handlers"] = serde_json::json!([{"protocol":"Clerk","url":"/open?url=%s"}]);
+    fs::write(path, app.to_string()).unwrap();
+    let callback = r#"<activity android:name="sdk.Callback" android:exported="true">
+        <intent-filter><action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="clerk" android:host="${applicationId}.callback"/></intent-filter>
+    </activity>"#;
+    approve_library(&root, &callback.replace("clerk", "other"), &[]);
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    approve_library(&root, callback, &[]);
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    for text in ["sdk.Callback", "protocol_handlers", "clerk"] {
+        assert!(error.contains(text), "{error}");
+    }
+}
+
+#[test]
+fn seeded_preflight_resolves_provider_authorities() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    approve_library(
+        &root,
+        r#"
+        <provider android:name="sdk.Sync" android:exported="false" android:authorities="${applicationId}.sync"/>
+        <provider android:name="sdk.Other" android:exported="false" android:authorities="dev.exact.sdk.sync"/>"#,
+        &[],
+    );
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(
+        error.contains("Duplicate provider authority dev.exact.sdk.sync"),
+        "{error}"
+    );
+    let path = root.join("app.json");
+    let mut app: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    app["host"]["android"]["applicationId"] = "dev.exact.other".into();
+    fs::write(path, app.to_string()).unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
+}
+
+fn component_jar(dir: &Path, init_access: &str) -> Vec<u8> {
+    for (name, package, body) in [
+        ("InitializationProvider", "androidx.startup", ""),
+        ("Callback", "sdk", ""),
+        (
+            "Sync",
+            "sdk",
+            "public Sync(int x) {} public void start() {}",
+        ),
+        ("Install", "sdk", "private Install() {}"),
+        ("Init", "sdk", &format!("{init_access} Init() {{}}")),
+    ] {
+        fs::write(
+            dir.join(format!("{name}.java")),
+            format!("package {package}; public class {name} {{ {body} }}"),
+        )
+        .unwrap();
+    }
+    run(
+        dir,
+        "javac",
+        &[
+            "-d",
+            ".",
+            "Sync.java",
+            "Install.java",
+            "Init.java",
+            "InitializationProvider.java",
+            "Callback.java",
+        ],
+    );
+    run(dir, "jar", &["cf", "classes.jar", "sdk", "androidx"]);
+    fs::read(dir.join("classes.jar")).unwrap()
+}
+
+#[test]
+#[ignore = "requires a JDK"]
+fn seeded_components_require_public_no_argument_constructors() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let dir = tmp.path();
+    approve_library(
+        &root,
+        r#"
+        <provider android:name="sdk.Sync" android:exported="false" android:authorities="sdk.sync"/>
+        <receiver android:name="sdk.Install" android:exported="false" android:permission="android.permission.DUMP"/>
+        <provider android:name="androidx.startup.InitializationProvider"
+            android:authorities="sdk.startup" android:exported="false">
+            <meta-data android:name="sdk.Init" android:value="androidx.startup"/>
+        </provider>"#,
+        &component_jar(dir, "protected"),
+    );
+    let error = stage_android_native_views(&plan, &root, &dir.join("out")).unwrap_err();
+    for name in ["sdk.Sync", "sdk.Install", "sdk.Init"] {
+        assert!(
+            error
+                .lines()
+                .any(|s| s.contains(name) && s.contains("public no-argument constructor")),
+            "{error}"
+        );
+    }
+    assert!(!error.contains("InitializationProvider"), "{error}");
 }

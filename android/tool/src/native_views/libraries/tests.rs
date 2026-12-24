@@ -532,7 +532,7 @@ fn selected(app: &str, inputs: &[(&str, &str)]) -> Result<Libraries, String> {
             &mut libs.approvals,
         );
     }
-    libs.check()?;
+    libs.check("example.app")?;
     Ok(libs)
 }
 
@@ -650,7 +650,11 @@ fn seeded_selected_components_require_classes_only_for_real_entry_points() {
     </provider>"#;
     let libs = selected(xml, &[("sdk", xml)]).unwrap();
     let mut errors = Vec::new();
-    libs.runtime.validate(&libs.approvals.selected, &mut errors);
+    libs.runtime.validate(
+        std::path::Path::new("."),
+        &libs.approvals.selected,
+        &mut errors,
+    );
     assert_eq!(errors.len(), 2, "{errors:?}");
     for (kind, name) in [
         ("provider", super::approvals::STARTUP),

@@ -21,6 +21,7 @@ pub(super) struct Approvals {
     packages: BTreeSet<String>,
     removed_startup: bool,
     startup: Option<Component>,
+    pub(super) protocols: BTreeSet<String>,
     pub(super) selected: BTreeSet<BundleContribution>,
     pub(super) pending_sdk: bool,
 }
@@ -40,7 +41,15 @@ impl Approvals {
         Ok(())
     }
 
-    pub(super) fn check(&mut self, errors: &mut Vec<String>) {
+    pub(super) fn has_components(&self) -> bool {
+        self.startup.is_some()
+            || self
+                .selected
+                .iter()
+                .any(|item| matches!(item, AndroidComponent(_) | AndroidSupportsRtl))
+    }
+
+    pub(super) fn check(&mut self, package: &str, errors: &mut Vec<String>) {
         self.selected
             .extend(self.startup.take().map(AndroidComponent));
         let mut activities = BTreeSet::new();
@@ -57,8 +66,9 @@ impl Approvals {
                     }
                     "activity-alias" => aliases.push((&c.name, &c.attributes["targetActivity"])),
                     "provider" => {
-                        let authority = &c.attributes["authorities"];
-                        if !authorities.insert(authority) {
+                        let authority =
+                            c.attributes["authorities"].replace("${applicationId}", package);
+                        if !authorities.insert(authority.clone()) {
                             errors.push(format!("Duplicate provider authority {authority}. Use distinct authorities."));
                         }
                         if c.name == STARTUP && self.removed_startup {
@@ -183,10 +193,42 @@ impl Approvals {
             }
         }
         if !remove {
+            if let AndroidComponent(c) = &contribution {
+                if c.element == "provider" && c.name == STARTUP {
+                    for (entry, value) in &c.metadata {
+                        if value.starts_with('@') {
+                            return Err(format!("{STARTUP} metadata {entry} uses {value}. In the library and its approval, write the literal value."));
+                        }
+                    }
+                }
+                if matches!(c.element.as_str(), "activity" | "activity-alias") {
+                    self.check_routes(node, name)?;
+                }
+            }
             if let AndroidPermission { name } = contribution {
                 requests.insert((name, source.into()));
             } else if !self.select(&key, contribution) {
                 return Err(format!("Approve {key} with matching attributes in the app's {APP}. Use a library without it if it is unwanted."));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_routes(&self, node: Node, name: &str) -> Result<(), String> {
+        for filter in node.children().filter(|n| n.has_tag_name("intent-filter")) {
+            if !filter.children().any(|n| {
+                n.has_tag_name("action")
+                    && n.attribute((ANDROID, "name")) == Some("android.intent.action.VIEW")
+            }) {
+                continue;
+            }
+            for scheme in filter
+                .children()
+                .filter_map(|n| n.attribute((ANDROID, "scheme")))
+            {
+                if self.protocols.contains(&scheme.to_ascii_lowercase()) {
+                    return Err(format!("{name} and app.json protocol_handlers both handle {scheme}. Choose a distinct app scheme or remove the library activity."));
+                }
             }
         }
         Ok(())
