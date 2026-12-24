@@ -337,7 +337,7 @@
     {"id": 339, "name": "preservesSuperviewLayoutMargins", "kind": "str"},
     {"id": 340, "name": "insetsLayoutMarginsFromSafeArea", "kind": "str"},
     {"id": 341, "name": "respectsSystemMinimumLayoutMargins", "kind": "str"},
-    {"id": 310, "name": "loading", "kind": "str", "image_hint": [["lazy", "eager"], "inert: native hosts have no image network priority yet"]},
+    {"id": 310, "name": "loading", "kind": "str", "image_hint": [["lazy", "eager", "only-if-cached"], "native: UIKit defers lazy images. UIKit and AppKit can read remote images from cache only."]},
     {"id": 311, "name": "fetchpriority", "kind": "str", "image_hint": [["high", "low", "auto"], "inert: native hosts have no image network priority yet"]},
     {
       "id": 0,
@@ -1970,7 +1970,7 @@
       "id": 299,
       "name": "returnPresses",
       "kind": "str",
-      "_comment": "@ref LLP 1115.000 D7.3: `-exact-return-presses` on a container, `descendants` or `none` (the default). Under `descendants` the Mac presses a focused pressable descendant on Return as on Space, before a dialog's default button, as Chromium presses a focused `<button>` on Enter. The web already does, and other hosts ignore it."
+      "_comment": "@ref LLP 1115 D6. On one alert button, `-exact-return-presses=\"default\"` assigns Return on iOS and macOS. On a Mac container, `descendants` makes Return press the focused control like Space and `none` restores platform behavior."
     },
     {
       "id": 300,
@@ -2239,7 +2239,8 @@
         "relative",
         "absolute",
         "static",
-        "sticky"
+        "sticky",
+        "fixed"
       ],
       "default": "static"
     },
