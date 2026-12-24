@@ -460,6 +460,7 @@ grow = [
   [17, "Routed pages share removed row paths when they have no local state and include the saved reply scan only when a cold patch needs it."],
   [46, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [25, "Each built page keeps values written only on other pages in its HTML and chooses a script that can update its own labels after a press."],
+  [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
 ]
 
 [[piece]]
@@ -2565,6 +2566,7 @@ grow = [
   [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
   [29, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [8, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
+  [5, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
 ]
 
 [[piece]]
