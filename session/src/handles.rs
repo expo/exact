@@ -4,19 +4,36 @@ use crate::{
     hosts::Running,
     Msg, Verifier,
 };
+use exact_diag::{ids, Applicability, Diagnostic, Fix};
 use exact_session_host::{lease::now_ms, stage};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    sync::mpsc::Sender,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+        Arc,
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
+
+/// The verdict of work that ended without its own.
+fn refused(message: String, fix: Fix, result: Value) -> OpenVerdict {
+    OpenVerdict {
+        result,
+        text: String::new(),
+        findings: vec![Diagnostic::new(ids::SESSION_REFUSED, message).fix(fix)],
+    }
+}
 
 struct Work {
     info: WorkHandle,
     dir: PathBuf,
     finished: Option<Instant>,
+    /// Set to stop a walk; an open is never stopped.
+    cancelled: Arc<AtomicBool>,
 }
 struct Wait {
     seq: u64,
@@ -115,6 +132,7 @@ impl Handles {
                 info: info.clone(),
                 dir: dir.clone(),
                 finished: None,
+                cancelled: Arc::default(),
             },
         );
         let worker = std::thread::spawn(move || {
@@ -122,21 +140,15 @@ impl Handles {
                 crate::cli::open_host(&mut task, &host, url, live, &dir)
             }));
             let done = done.unwrap_or_else(|_| {
-                let fix = exact_diag::Fix::command(
-                    "Read the open operation",
-                    exact_diag::Applicability::None,
-                    ["exact", "help", "open"],
-                );
-                let d = exact_diag::Diagnostic::new(
-                    exact_diag::ids::SESSION_REFUSED,
-                    "the open worker panicked; inspect the host installation",
+                refused(
+                    "the open worker panicked; inspect the host installation".into(),
+                    Fix::command(
+                        "Read the open operation",
+                        Applicability::None,
+                        ["exact", "help", "open"],
+                    ),
+                    serde_json::json!({"checkpoint": task.checkpoint(&host)}),
                 )
-                .fix(fix);
-                OpenVerdict {
-                    result: serde_json::json!({"checkpoint": task.checkpoint(&host)}),
-                    text: String::new(),
-                    findings: vec![d],
-                }
             });
             let _ = calls.send(Msg::Opened(handle, Box::new(task), done, Instant::now()));
         });
@@ -145,6 +157,9 @@ impl Handles {
     }
     pub fn finish(&mut self, handle: &str, verdict: OpenVerdict, finished: Instant) {
         let work = self.work.get_mut(handle).expect("session minted handle");
+        if work.finished.is_some() {
+            return; // A stopped walk already has its answer.
+        }
         work.info.state = if verdict.findings.is_empty() {
             "passed"
         } else {
@@ -161,6 +176,7 @@ impl Handles {
     }
     /// Start a walk on a worker thread of its own, from launch, over the app's source as it is
     /// now: it holds nothing of the session's state, so the checkpoint stands while it runs.
+    /// One walk runs at a time: this one stops an older one, whose handle says so.
     pub fn verify(
         &mut self,
         verifier: Option<&Verifier>,
@@ -192,19 +208,55 @@ impl Handles {
             stage_elapsed_ms: 0,
             verdict: None,
         };
+        self.replace_walk(&handle);
+        let cancelled = Arc::<AtomicBool>::default();
         let work = Work {
             info: info.clone(),
             dir: dir.clone(),
             finished: None,
+            cancelled: cancelled.clone(),
         };
         self.work.insert(handle.clone(), work);
         let app = app.to_path_buf();
         let worker = std::thread::spawn(move || {
-            let done = verifier(&app, request);
+            let walk = std::panic::AssertUnwindSafe(|| verifier(&app, request, cancelled));
+            // A client waits as long as the walk runs, so a panic must answer it too.
+            let done = std::panic::catch_unwind(walk).unwrap_or_else(|_| {
+                refused(
+                    "the walk panicked, so there is no receipt".into(),
+                    Fix::command(
+                        "Report this defect",
+                        Applicability::None,
+                        ["exact", "version", "--json"],
+                    ),
+                    Value::Null,
+                )
+            });
             let _ = calls.send(Msg::Verified(handle, done, Instant::now()));
         });
         self.workers.push(worker);
         Ok(info)
+    }
+    /// Answer the running walk's handle now, and let its worker give up. Each walk stops the
+    /// one before it, so at most one runs.
+    fn replace_walk(&mut self, newer: &str) {
+        let running = |w: &&Work| w.finished.is_none() && w.info.kind == "verify";
+        let Some(walk) = self.work.values().find(running) else {
+            return;
+        };
+        walk.cancelled.store(true, Ordering::Relaxed);
+        let older = walk.info.handle.clone();
+        let wait = ["exact", "wait", newer, "--within", "600000"];
+        let verdict = refused(
+            format!("`{older}` stopped without a receipt: `{newer}` started for the same app"),
+            Fix::command(
+                "Wait for the newer walk",
+                Applicability::PossiblyWrong,
+                wait,
+            ),
+            Value::Null,
+        );
+        self.finish(&older, verdict, Instant::now());
     }
     pub fn list(&self) -> Result<Vec<WorkHandle>, Refused> {
         self.work
@@ -311,7 +363,11 @@ impl Handles {
             false
         });
     }
+    /// End the walks and wait for every worker.
     pub fn join(&mut self) {
+        for work in self.work.values() {
+            work.cancelled.store(true, Ordering::Relaxed);
+        }
         for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
@@ -329,6 +385,10 @@ impl Drop for Handles {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "handles_tests.rs"]
+mod handles_tests;
 
 #[cfg(test)]
 mod tests {
@@ -353,6 +413,7 @@ mod tests {
                 },
                 dir: PathBuf::from("/tmp/nonexistent-exact-handle-test"),
                 finished: None,
+                cancelled: Arc::default(),
             },
         );
         let op = Op::EditHostToken {

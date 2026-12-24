@@ -41,6 +41,8 @@ use exact_session::Carrying;
 use facts::{Route, PARAMETER, UNMATCHED};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use world::World;
 
 /// The walk's bound and how it counts states.
@@ -62,9 +64,21 @@ pub struct Options {
     pub strict_lowering: bool,
     /// Qualified E12 protocol doubles for native module packages (`package_id -> (version, binding)`).
     pub modeled_protocols: BTreeMap<String, (String, exact_module_door::Binding)>,
+    /// Set by another thread to end the walk without a receipt.
+    pub cancelled: Arc<AtomicBool>,
     /// A seeded failure, for the checks that must refuse it; none outside them.
     #[doc(hidden)]
     pub seed: Option<Seed>,
+}
+
+impl Options {
+    /// Refused once the walk is cancelled: asked before each engine or session it builds.
+    fn wanted(&self) -> Result<(), String> {
+        match self.cancelled.load(Ordering::Relaxed) {
+            true => Err("the walk was cancelled".into()),
+            false => Ok(()),
+        }
+    }
 }
 
 impl Default for Options {
@@ -78,6 +92,7 @@ impl Default for Options {
             offline_images: false,
             strict_lowering: false,
             modeled_protocols: BTreeMap::new(),
+            cancelled: Arc::default(),
             seed: None,
         }
     }
@@ -346,6 +361,7 @@ fn walked(
     let sessions =
         TestApp { suite: (!collection).then_some(suite), ..TestApp::new(app, &carrying) };
     let replay = |path: &[walk::Input], panics| {
+        options.wanted()?;
         replay::replay(sessions, (path, panics), &context, options.seed, |_| Ok(()))
     };
     let urls = walk.urls.claim(&walk.walked, &replay, sessions, plan);
@@ -354,8 +370,11 @@ fn walked(
     let mut claims =
         facts::claims(&walk, &routes, &replay, options, [urls, requests, single_results]);
     claims.push(facts::termination(termination, app, options.seed));
-    let mut props: Vec<Claim<String>> =
-        tests.iter().map(|t| authored::check(t, sessions, supplied && calls, &journal)).collect();
+    let mut props: Vec<Claim<String>> = vec![];
+    for test in &tests {
+        options.wanted()?;
+        props.push(authored::check(test, sessions, supplied && calls, &journal));
+    }
     let engine = match options.built {
         Built::Development if compiled.preview_refused() => UIKIT_MODEL,
         Built::Development => "the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace",
@@ -485,6 +504,7 @@ fn walked(
         props.push(claim);
     }
 
+    options.wanted()?;
     let name = app.canonicalize().map_err(|e| e.to_string())?;
     let name = name.file_name().map(|n| n.to_string_lossy().to_string());
     Receipt::with_properties(name.unwrap_or_default(), world, claims, props)

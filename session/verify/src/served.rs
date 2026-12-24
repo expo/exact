@@ -7,6 +7,8 @@ use exact_diag::{ids, Applicability, Diagnostic, Fix, Id};
 use exact_session::api::{OpenVerdict, VerifyRequest};
 use serde_json::Value;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 fn explained(id: Id, message: impl Into<String>) -> Diagnostic {
     let title = format!("Read the rule for {}", id.name);
@@ -17,21 +19,22 @@ fn explained(id: Id, message: impl Into<String>) -> Diagnostic {
 /// The [`exact_session::Verifier`] `exact-session` links.
 /// Where a panic ends the process (a release build), the walk runs in a child
 /// `exact-session`, so that a panic in it is a false claim and this session answers on.
-pub fn served(app: &Path, request: VerifyRequest) -> OpenVerdict {
-    serve(app, request, None)
+pub fn served(app: &Path, request: VerifyRequest, cancelled: Arc<AtomicBool>) -> OpenVerdict {
+    serve(app, request, cancelled, None)
 }
 
 pub fn with_builder(build: exact_session::cli::AppBuilder) -> exact_session::Verifier {
-    std::sync::Arc::new(move |app, request| serve(app, request, Some(build)))
+    Arc::new(move |app, request, cancelled| serve(app, request, cancelled, Some(build)))
 }
 
 fn serve(
     app: &Path,
     request: VerifyRequest,
+    cancelled: Arc<AtomicBool>,
     build: Option<exact_session::cli::AppBuilder>,
 ) -> OpenVerdict {
     if cfg!(panic = "abort") && std::env::var_os(crate::child::JOURNAL).is_none() {
-        return match crate::child::served(app, request) {
+        return match crate::child::served(app, request, &cancelled) {
             Ok(verdict) => verdict,
             Err(why) => receipt(Err(Refusal::Failed(why))),
         };
@@ -55,6 +58,7 @@ fn serve(
         merge,
         strict_lowering,
         build,
+        cancelled,
         seed: seeded(),
         ..Options::default()
     };

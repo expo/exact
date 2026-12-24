@@ -1775,6 +1775,7 @@ grow = [
   [24, "Authored tests for apps with origin collections share one compilation across cases and reloads while each case opens its own store."],
   [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
+  [89, "A session runs one `exact verify` walk at a time, stops it when a newer walk starts or the session closes, and answers for a walk that panics."],
 ]
 
 [[piece]]
