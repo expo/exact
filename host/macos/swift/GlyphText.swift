@@ -222,12 +222,15 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
       if local.x >= span.left && local.x < span.right { hit = span }
     }
     let bytes = sourceText.utf8
-    guard let hit, hit.start >= 0, hit.end > hit.start, hit.end <= bytes.count,
-      let lower = String.Index(
-        bytes.index(bytes.startIndex, offsetBy: hit.start), within: sourceText),
-      let upper = String.Index(bytes.index(bytes.startIndex, offsetBy: hit.end), within: sourceText)
-    else { return missing }
-    return NSRange(lower..<upper, in: sourceText)
+    guard let hit, hit.start >= 0, hit.end > hit.start, hit.end <= bytes.count else {
+      return missing
+    }
+    // A cluster can end inside a Swift character.
+    func offset(_ byte: Int) -> Int {
+      bytes.index(bytes.startIndex, offsetBy: byte).utf16Offset(in: sourceText)
+    }
+    let start = offset(hit.start)
+    return NSRange(location: start, length: offset(hit.end) - start)
   }
 
   override func accessibilityValue() -> Any? { sourceText }
