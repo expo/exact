@@ -437,3 +437,19 @@ fn font_smoothing_is_inherited_and_refuses_what_no_host_draws() {
         );
     }
 }
+
+#[test]
+fn writing_mode_accepts_a_closed_choice_on_a_paragraph_with_runs() {
+    contract::compile(
+        r#"component App:
+  state vertical = true
+  view:
+    column:
+      text writing-mode=(vertical ? "vertical-rl" : "horizontal-tb"):
+        text "本"
+        strong "ABC"
+      text "Font size"
+"#,
+    )
+    .unwrap();
+}

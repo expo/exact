@@ -354,6 +354,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
+                | P::WRITING_MODE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
         )

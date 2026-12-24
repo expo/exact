@@ -112,7 +112,8 @@ impl StylePropId {
     pub const TEXT_BOX_EDGE: Self = Self(86);
     pub const FIELD_SIZING: Self = Self(87);
     pub const SCROLL_SNAP_STOP: Self = Self(90);
-    const LAST: Self = Self::CONTROL_CORNER_STYLE;
+    pub const WRITING_MODE: Self = Self(92);
+    const LAST: Self = Self::WRITING_MODE;
     pub fn font_math(self) -> bool {
         matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
     }
@@ -263,7 +264,9 @@ impl StylePropId {
             Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
             Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=5)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
-            Self::TEXT_WRAP_STYLE | Self::FIELD_SIZING => matches!(v, Keyword(0..=1)),
+            Self::TEXT_WRAP_STYLE | Self::WRITING_MODE | Self::FIELD_SIZING => {
+                matches!(v, Keyword(0..=1))
+            }
             Self::TEXT_TRANSFORM | Self::TEXT_BOX_TRIM => matches!(v, Keyword(0..=3)),
             Self::TEXT_BOX_EDGE => matches!(v, Keyword(0..=6)),
             Self::ASPECT_RATIO => match v {
@@ -1142,6 +1145,7 @@ impl ComputedStyle {
                 | P::OVERFLOW_WRAP
                 | P::HYPHENS
                 | P::TEXT_WRAP_STYLE
+                | P::WRITING_MODE
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
                 | P::FIELD_SIZING

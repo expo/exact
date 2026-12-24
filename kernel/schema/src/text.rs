@@ -304,6 +304,8 @@ pub struct Paragraph {
     pub overflow_wrap: OverflowWrap,
     /// CSS whitespace preservation/collapsing.
     pub white_space: WhiteSpace,
+    /// The measurement width is the line length, vertical in `vertical-rl`.
+    pub writing_mode: crate::WritingMode,
     /// CSS `text-wrap-style`: `balance` breaks the lines before the first
     /// forced break at the narrowest width that keeps their count, up to six lines.
     pub text_wrap_style: TextWrapStyle,
@@ -334,6 +336,7 @@ impl Paragraph {
             text_overflow: TextOverflow::Clip,
             overflow_wrap: OverflowWrap::Normal,
             white_space: WhiteSpace::Normal,
+            writing_mode: crate::WritingMode::HorizontalTb,
             text_wrap_style: TextWrapStyle::Auto,
             text_indent: 0.0,
             hyphens: Hyphens::Manual,
