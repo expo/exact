@@ -156,19 +156,12 @@ pub(super) fn select_collection(
     compiled: CompiledCollection,
     qualify: bool,
 ) -> Result<((Plan, SourceMap), Origin)> {
-    if compiled
-        .map
-        .admitted_manifest()
-        .is_some_and(|(m, _)| m.frame_health_core())
-    {
-        return Err(refusal(
-            source,
-            collection_declaration_range(&compiled.map),
-            "The iOS collection host cannot collect frame_health. Set frame_health.mode to \"off\" in app.json.".into(),
-        ));
-    }
+    let at_collection = |why| refusal(source, collection_declaration_range(&compiled.map), why);
+    reject_if!(compiled.map.admitted_manifest().is_some_and(|(m, _)| m.frame_health_core()) =>
+        at_collection("The iOS collection host cannot collect frame_health. \
+            Set frame_health.mode to \"off\" in app.json.".into()));
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
-        .map_err(|why| refusal(source, collection_declaration_range(&compiled.map), why))?;
+        .map_err(at_collection)?;
     let (plan, mut origin) =
         Origin::select(source, target, compiled, collection_declaration_range)?;
     if let Some(account) = account {
@@ -183,15 +176,12 @@ pub(super) fn select_collection(
         origin.account_images = crate::selection::native(&plan.0, "Image");
         origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
             && plan.1.compiled_app_root().join("app.ts").is_file();
-    } else if !qualify {
-        return Err(origin.account_required(source));
-    } else if needs_dialog_host(&plan.0) {
-        return Err(refusal(
-            source,
-            origin.range,
-            "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
-             Remove them from the qualification app.".into(),
-        ));
+    } else {
+        reject_if!(!qualify => origin.account_required(source));
+        reject_if!(unsupported_dialogs(&plan.0, false) =>
+            refusal(source, origin.range,
+                "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
+                 Remove them from the qualification app.".into()));
     }
     if !origin.account_sources {
         super::app_bytecode::admit_origin(&plan.0, &plan.1)?;
@@ -199,10 +189,10 @@ pub(super) fn select_collection(
     Ok((plan, origin))
 }
 
-pub(super) fn needs_dialog_host(plan: &Plan) -> bool {
-    crate::selection::alerts(plan)
-        || exact_core_plan::dialog_commands_required(plan)
-        || exact_core_plan::back_guards_required(plan)
+pub(super) fn unsupported_dialogs(plan: &Plan, ios_account: bool) -> bool {
+    exact_core_plan::back_guards_required(plan)
+        || !ios_account
+            && (crate::selection::alerts(plan) || exact_core_plan::dialog_commands_required(plan))
 }
 
 impl Origin {
