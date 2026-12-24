@@ -654,42 +654,14 @@ pub(crate) fn script(
         runtime = route_turn(plan, runtime, local, keep_rows)?;
     }
     crate::texts::prepare(plan, &mut runtime)?;
-    let settled = guards && plan.route_hold_slot().is_some();
-    let fence = guards && crate::routes::operations(plan).reset;
-    // A field can cancel an outer reset. Compare each tentative router
-    // with the last published one before guards read its generation.
-    let enforce = if fence {
-        let retained = if crate::routes::expanded(plan) {
-            "nav.tabs.some(([,stack])=>stack.some(e=>e[0]<next))"
-        } else {
-            "nav.stack.some(e=>e[0]<next)"
-        };
-        format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained})routeFenceNext=null;}}routeGuardEnforce();")
-    } else {
-        "routeGuardEnforce();".to_owned()
-    };
     let split = routed && !plan.route_splits.is_empty();
     let finite = pick(
         crate::resource::guarded(plan, None) || plan.facts.expr_finite.get(),
         include_str!("finite.js"),
     );
-    let pairs = [
+    let guarded_turn = host::guarded_turn(plan);
+    let mut pairs = vec![
         ("/*finite*/", finite),
-        ("/*guard.enforce*/", if guards { &enforce } else { "" }),
-        (
-            "/*guard.settled*/",
-            pick(settled, "routeSettled.add(entry.resource);"),
-        ),
-        ("/*guard.save*/", pick(fence, "fence:routeFenceNext,")),
-        (
-            "/*guard.restore*/",
-            pick(fence, "routeFenceNext=saved.fence;"),
-        ),
-        ("/*hold.save*/", pick(settled, "holding:routeHolding,")),
-        (
-            "/*hold.restore*/",
-            pick(settled, "routeHolding=saved.holding;"),
-        ),
         (
             "/*split-push.save*/",
             pick(split, "splitPush:routeSplitPush,"),
@@ -700,6 +672,11 @@ pub(crate) fn script(
         ),
         ("/*route.prepare*/", ""),
     ];
+    pairs.extend(
+        guarded_turn
+            .iter()
+            .map(|(hook, code)| (*hook, code.as_str())),
+    );
     let mut runtime = host::replace_many(&runtime, &pairs, false).unwrap_or(runtime);
     let locals = instances
         && !cold_patch
