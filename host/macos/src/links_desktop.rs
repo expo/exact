@@ -1077,7 +1077,7 @@ struct MacPointerInput {
   let required = SceneFlag.fieldMultiline | SceneFlag.fieldKey
   let ownsKeys = !composing && node.flags & required == required
   let enter = event.keyCode == 36 || event.keyCode == 76
-  let sends = ownsKeys && enter && !event.modifierFlags.contains(.option)
+  let sends = ownsKeys && enter && event.modifierFlags.isDisjoint(with: [.option, .shift])
     && snapshotFieldHints(snapshot, id)?.returnKey == macSendReturn
   let listKey = ownsKeys && event.modifierFlags.isDisjoint(with: [.command, .control, .shift, .option])
     && (enter || event.keyCode == 48 || event.keyCode == 53 || event.keyCode == 125 || event.keyCode == 126)

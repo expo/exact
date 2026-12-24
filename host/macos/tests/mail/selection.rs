@@ -52,6 +52,7 @@ fn editor_events_on_appkit() {
         r#"component App:
   state rows = range(40)
   state draft = ""
+  state name = ""
   state last = ""
   state keys = ""
   state expanded = false
@@ -66,6 +67,7 @@ fn editor_events_on_appkit() {
   view:
     column:
       textarea testId="edit" aria-label="Draft" bind=draft keydown=key selectionchange=select enterkeyhint="send" aria-expanded=expanded width=220 height=60
+      input testId="line" aria-label="Name" bind=name selectionchange=select width=220
       text last testId="last"
       text keys testId="keys"
       list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
