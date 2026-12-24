@@ -138,11 +138,9 @@ export function submitShared({ score }: { score: string }): ShareReply {
 }
 ```
 
-| Outcome | What the sender sees | Inbox |
-|---|---|---|
-| `refused` | The validation error | Nothing saved |
-| `done` | A checkmark and the result | Nothing saved |
-| `open` | The sheet closes after the save | One draft for `action` |
+- `refused` shows the validation error and saves nothing.
+- `done` shows a checkmark and the result and saves nothing.
+- `open` saves one draft for `action` and closes the sheet.
 
 Use one nonempty line up to 1,024 UTF-8 bytes for `done` or `refused`. A throw, an invalid reply or a 10-second timeout takes the same path as `open`. If saving fails, the sheet reports the error.
 
