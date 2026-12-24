@@ -676,9 +676,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("Linux cannot report compositionend. Use submit instead.".into());
     }
     if !missing.is_empty() {
-        let mut message = format!("Linux engine does not admit {missing:?}");
+        let mut message = format!("Remove {missing:?} from the Linux entry");
         for hint in missing.keys().filter_map(|k| locale_repair(k)) {
-            message.push(' ');
+            message.push_str(". ");
             message.push_str(hint);
         }
         return Err(message);
