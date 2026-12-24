@@ -363,7 +363,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         var intact = false
         rootVC.willDismiss = { animated in
           intact =
-            !animated && lowerNav.viewControllers.isEmpty
+            !animated && lowerNav.topViewController === lowerPage
             && upperNav.topViewController === upperPage
         }
         install([home, detail], animate: false)
@@ -371,7 +371,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         host.departingLayers.removeAll()
         check(intact, "upper sheet cleared its stack during transfer")
         let closed = await waitUntil {
-          rootVC.presentedViewController == nil && upperNav.viewControllers.isEmpty
+          rootVC.presentedViewController == nil && lowerNav.viewControllers.isEmpty
+            && upperNav.viewControllers.isEmpty
             && host.navigation[100]?.topViewController === lowerPage
         }
         check(closed, "lower page transfer failed to settle")

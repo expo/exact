@@ -1119,7 +1119,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       // The posted turn frees queue room before Close delivers the dismissed dialog's target.
       DispatchQueue.main.async { [weak self, weak host] in
         if let host {
-          for (_, target) in targets { host.nativeInput(dialogTarget(target, in: host), .close) }
+          for (_, target) in targets where self?.presented[target.target.node] == nil {
+            host.nativeInput(dialogTarget(target, in: host), .close)
+          }
         }
         if let self, barrierSeq > 0 {
           if let index = self.pendingPostedCloses.firstIndex(of: barrierSeq) {

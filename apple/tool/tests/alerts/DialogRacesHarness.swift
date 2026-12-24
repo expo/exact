@@ -1413,6 +1413,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       )
       s.all.removeAll { $0 == 74 || $0 == 75 }
       d.refresh(replaced: [], animated: false)
+
+      await presentTriple([76])
+      rootVC.dismiss(animated: false)
+      let closed = await waitUntil { rootVC.presentedViewController == nil }
+      d.close(76, timing: .afterPostedTurn)
+      d.show(76, animated: false)
+      check(closed && d.presentedChain() == [76], "sheet did not reopen")
+      await drain()
+      check(!host.events.contains { $0.1 == .close }, "delayed close reached reopened sheet")
+      await clearRoot()
     }
 
     _ = window

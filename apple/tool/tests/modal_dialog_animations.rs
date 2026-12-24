@@ -692,8 +692,8 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
         "W1 seed 3g fullscreen dismissWhenReady guard anchor missed"
     );
     let modal_fs_seed_src = modal_fs_s2.replacen(
-        "    if let fullScreen = chain.dropFirst().last(where: { $0.modalPresentationStyle == .fullScreen }),",
-        "    if false, let fullScreen = chain.dropFirst().last(where: { $0.modalPresentationStyle == .fullScreen }),",
+        "    if let child = dismissCovers(chain, animated: animate) {",
+        "    if false, let child = dismissCovers(chain, animated: animate) {",
         1,
     );
     assert_ne!(
@@ -762,8 +762,8 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     );
     assert_ne!(dialog_race_s1, dialogs_src, "W1 seed 6 close anchor missed");
     let dialog_race_s2 = dialog_race_s1.replacen(
-        "        if pendingShows[i.target] != nil {\n          removePendingShow(i.target)\n        } else if controllers[i.target]?.presentingViewController == nil\n          || controllers[i.target].map(isRetiring) == true\n          || presented[i.target] == nil\n        {",
-        "        if controllers[i.target]?.presentingViewController == nil {",
+        "      if pendingShows[i.target] != nil {\n        removePendingShow(i.target)\n      } else if controllers[i.target].map(isRetiring) == true\n        || presented[i.target] == nil\n      {",
+        "      if controllers[i.target]?.presentingViewController == nil {",
         1,
     );
     assert_ne!(
@@ -771,8 +771,8 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
         "W1 seed 6 toggle anchor missed"
     );
     let dialog_race_seed_src = dialog_race_s2.replacen(
-        "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            close(node, timing: .afterPostedTurn)\n          }\n        }",
-        "          guard presented[node] == nil else { continue }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else if presented[node] != nil, controllers[node]?.isBeingDismissed != true {\n          close(node, timing: .afterPostedTurn)\n        }",
+        "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            close(node, timing: .afterPostedTurn)\n          }\n        }",
+        "          guard presented[node] == nil else { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else if presented[node] != nil, controllers[node]?.isBeingDismissed != true {\n          close(node, timing: .afterPostedTurn)\n        }",
         1,
     );
     assert_ne!(
@@ -811,7 +811,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     // W1 seed 6d: reverting dispose() to only dismiss controllers.values synchronously MUST fail
     // dispose_retiring_during_present by leaving a visible zombie dialog 21.
     let dialog_dispose_seed_src = dialogs_src.replacen(
-        "    let active = Array(controllers.values) + dismissEpochs.values.compactMap { $0.controller() }\n    (controllers, controllerIDs, dismissEpochs) = ([:], [:], [:])\n    dismissDetached(active)",
+        "    let active = Array(controllers.values) + dismissEpochs.values.compactMap { $0.controller() }\n    (controllers, controllerIDs, dismissEpochs) = ([:], [:], [:])\n    for case let banner as Banner in active.compactMap(\\.viewIfLoaded) {\n      banner.removeFromSuperview()\n    }\n    dismissDetached(active)",
         "    let active = Array(controllers.values)\n    (controllers, controllerIDs, dismissEpochs) = ([:], [:], [:])\n    for controller in active\n    where controller.presentingViewController != nil && !controller.isBeingDismissed {\n      controller.presentingViewController?.dismiss(animated: false)\n    }",
         1,
     );
@@ -871,8 +871,8 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
         "W1 seed 6g close guard anchor missed"
     );
     let dialog_reentrant_seed_src = dialog_reentrant_s1.replacen(
-        "      case 2, 5:\n        removePendingShow(i.target)\n        if controllers[i.target].map(isRetiring) != true { close(i.target) }",
-        "      case 2, 5: close(i.target)",
+        "    case 2, 5:\n      removePendingShow(i.target)\n      if controllers[i.target].map(isRetiring) != true { close(i.target) }",
+        "    case 2, 5: close(i.target)",
         1,
     );
     assert_ne!(

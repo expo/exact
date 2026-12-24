@@ -225,14 +225,13 @@ import UIKit
   private func dismissWhenReady(
     _ nav: UINavigationController, animated: Bool,
     shouldProceed: @escaping @MainActor () -> Bool,
-    beforeSyncDismiss: (@MainActor () -> Void)? = nil,
     afterDismiss: @escaping @MainActor () -> Void
   ) {
     // A late completion from a refused attempt can follow the retry.
     var pending: (@MainActor () -> Void)? = afterDismiss
     attemptDismissal(
       nav, animated: animated, attemptsLeft: modalRetryLimit,
-      shouldProceed: { pending != nil && shouldProceed() }, beforeSyncDismiss: beforeSyncDismiss
+      shouldProceed: { pending != nil && shouldProceed() }
     ) {
       let action = pending
       pending = nil
@@ -243,7 +242,6 @@ import UIKit
   private func attemptDismissal(
     _ nav: UINavigationController, animated: Bool, attemptsLeft: Int,
     shouldProceed: @escaping @MainActor () -> Bool,
-    beforeSyncDismiss: (@MainActor () -> Void)?,
     finishOnce: @escaping @MainActor () -> Void
   ) {
     guard shouldProceed() else { return }
@@ -253,7 +251,7 @@ import UIKit
       guard let self, let nav else { return }
       self.attemptDismissal(
         nav, animated: animated, attemptsLeft: left, shouldProceed: shouldProceed,
-        beforeSyncDismiss: beforeSyncDismiss, finishOnce: finishOnce)
+        finishOnce: finishOnce)
     }
     func waitAndRetry(_ coordinator: UIViewControllerTransitionCoordinator?) {
       waitForTransitionRetry(
@@ -261,7 +259,6 @@ import UIKit
         operation: "modal dismissal transition",
         onExhausted: {
           guard let presenter = nav.presentingViewController else { return finishOnce() }
-          if !nav.isBeingDismissed { beforeSyncDismiss?() }
           presenter.dismiss(animated: false, completion: finishOnce)
           if nav.presentingViewController != nil { finishOnce() }
         },
@@ -285,23 +282,9 @@ import UIKit
     let visibleView =
       chain.last(where: { $0.viewIfLoaded?.window != nil })?.viewIfLoaded ?? nav.viewIfLoaded
     let animate = shouldAnimateTransition(animated, in: visibleView)
-    if let fullScreen = chain.dropFirst().last(where: { $0.modalPresentationStyle == .fullScreen }),
-      let childPresenter = fullScreen.presentingViewController
-    {
-      var continued = false
-      let retrySelf: @MainActor () -> Void = {
-        guard !continued else { return }
-        continued = true
-        step(attemptsLeft)
-      }
-      withAnimationsEnabled(animate) { childPresenter.dismiss(animated: animate) { retrySelf() } }
-      if !animate && fullScreen.presentingViewController == nil {
-        return retrySelf()
-      }
-      guard fullScreen.presentingViewController != nil, !fullScreen.isBeingDismissed else { return }
-      return waitAndRetry(fullScreen.transitionCoordinator ?? childPresenter.transitionCoordinator)
+    if let child = dismissCovers(chain, animated: animate) {
+      return waitAndRetry(child.transitionCoordinator ?? nav.transitionCoordinator)
     }
-    if !animate { beforeSyncDismiss?() }
     // Dismissing through the presenter removes the group as well as its children.
     withAnimationsEnabled(animate) {
       presenter.dismiss(animated: animate) { finishOnce() }
@@ -325,7 +308,7 @@ import UIKit
 
   /// Dismisses and forgets every group not in `desired`, the topmost first.
   func retire(
-    keeping desired: Set<UInt32>, animated: Bool = false, preserving layers: Set<CALayer> = [],
+    keeping desired: Set<UInt32>, animated: Bool = false,
     onSettled: (@MainActor () -> Void)? = nil
   ) {
     var retiredNavs: [UINavigationController] = []
@@ -336,21 +319,13 @@ import UIKit
     }
     order.removeAll { !desired.contains($0) }
     guard !retiredNavs.isEmpty else { return }
-    // Carry identities across retries without holding the layers.
-    let preserved = Set(
-      retiredNavs.compactMap { nav -> ObjectIdentifier? in
-        guard let layer = nav.topViewController?.viewIfLoaded?.layer, layers.contains(layer)
-        else { return nil }
-        return ObjectIdentifier(nav)
-      })
     retiring.append(contentsOf: retiredNavs.filter { $0.presentingViewController != nil })
     let retiringSet = Set(retiring.map(ObjectIdentifier.init))
     displaced.removeAll { retiringSet.contains(ObjectIdentifier($0.nav)) }
-    func subtree(_ nav: UIViewController) -> Set<ObjectIdentifier> {
-      Set(sequence(first: nav, next: \.presentedViewController).map(ObjectIdentifier.init))
-    }
     let clearRetired: @MainActor (UINavigationController) -> Void = { [weak self] root in
-      let settled = subtree(root)
+      let settled = Set(
+        sequence(first: root as UIViewController, next: \.presentedViewController)
+          .map(ObjectIdentifier.init))
       guard let self else {
         if root.presentingViewController == nil { root.setViewControllers([], animated: false) }
         return
@@ -379,14 +354,6 @@ import UIKit
         shouldProceed: { [weak self, weak nav] in
           guard let self, let nav else { return false }
           return self.group(of: nav) == nil && self.retiring.contains { $0 === nav }
-        },
-        beforeSyncDismiss: { [weak self, weak nav] in
-          guard let self, let nav else { return }
-          let ids = subtree(nav)
-          for retired in self.retiring where ids.contains(ObjectIdentifier(retired)) {
-            if preserved.contains(ObjectIdentifier(retired)) { continue }
-            retired.setViewControllers([], animated: false)
-          }
         },
         afterDismiss: {
           clearRetired(nav)

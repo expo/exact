@@ -702,7 +702,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       if transfersPage(from: nav, liveVisits) { reusing = true }
     }
     modals.retire(
-      keeping: keeping, animated: animated && !reusing, preserving: departingLayers,
+      keeping: keeping, animated: animated && !reusing,
       onSettled: { [weak self] in self?.reconcileAfterModalRetirement() })
   }
   private func transfersPage(from nav: UINavigationController, _ liveVisits: Set<UInt64>) -> Bool {
