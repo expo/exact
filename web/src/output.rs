@@ -171,21 +171,18 @@ pub(crate) fn is_tabpanel(plan: &Plan, site: usize) -> bool {
         .is_some_and(|role| role == "tabpanel")
 }
 
-/// Gives a covered page the size that `hold_pages` recorded in properties.
-fn held_size(covered: &str) -> String {
-    format!(
-        "{covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
-         height:var(--exact-page-h)!important}}"
-    )
-}
-
-/// Takes a covered page of a split out of the flow.
-pub(crate) fn split_cover(plan: &Plan, covered: &str) -> String {
-    if !page_in_flow(plan) {
-        return String::new();
-    }
-    let size = held_size(covered);
-    format!(":where({covered}){{inset-inline:0}}{covered}{{position:fixed!important}}{size}")
+/// Takes a covered page out of the flow, in the size that `hold_pages` left in properties.
+/// `fixed` keeps it out of the scroll range as well. A page that the script has not measured keeps
+/// its own styles; a fallback of `revert-layer` would drop them.
+pub(crate) fn out_of_flow(covered: &str, sized: bool) -> String {
+    let size = pick(
+        sized,
+        format!(
+            "{covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
+             height:var(--exact-page-h)!important}}"
+        ),
+    );
+    format!("{covered}{{inset-inline:0;position:fixed!important}}{size}")
 }
 
 // Normal declarations in the first layer yield to authored table collapse.
@@ -201,25 +198,24 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
             r#"[data-route-pane=""][inert]"#
         };
         let inactive = r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert])))"#;
-        // `fixed` keeps a covered page out of the scroll range as well. A page that the script has
-        // not measured keeps its own styles; a fallback of `revert-layer` would drop them.
-        let flow = page_in_flow(plan);
-        let out = "position:fixed!important;";
-        let clip = "clip-path:polygon(0 0)!important";
-        let mut panel = String::new();
-        if plan_has_tabpanel(plan) {
-            let place = pick(flow, format!("{out}{clip};"));
-            panel = format!("{inactive}{{{place}pointer-events:none!important}}");
-        }
-        if flow && overlay {
-            panel.push_str(&held_size(covered));
-        }
-        let (inset, out) = (pick(flow, ";inset-inline:0"), pick(flow, out));
-        format!(
-            "@layer{{:where({covered}){{visibility:hidden{inset}}}\
+        let tabs = plan_has_tabpanel(plan);
+        let panel = pick(
+            tabs,
+            format!("{inactive}{{pointer-events:none!important}}"),
+        );
+        let mut css = format!(
+            "@layer{{:where({covered}){{visibility:hidden}}\
              [data-route-pane]{{transition-behavior:normal!important}}\
-             {covered}{{{out}{clip}}}{panel}}}"
-        )
+             {covered}{{clip-path:polygon(0 0)!important}}{panel}}}"
+        );
+        if page_in_flow(plan) {
+            let panel = pick(
+                tabs,
+                format!("{inactive}{{position:fixed!important;clip-path:polygon(0 0)!important}}"),
+            );
+            css.push_str(&format!("@layer{{{}{panel}}}", out_of_flow(covered, overlay)));
+        }
+        css
     })
 }
 
