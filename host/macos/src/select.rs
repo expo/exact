@@ -345,6 +345,11 @@ selection_flags! {
         header_subtitle: true from selection::header_subtitle(plan),
         search_controls: true [hint] from selection::search_controls(plan),
         header_search: true derived(base.nav_chrome && base.field && selection::header_search(plan)),
+        first_click: true from plan.bindings.iter()
+            .any(|b| b.is_prop(PropId::Href) && b.direct_text(plan) != Some(""))
+            || ["Button", "Pressable"].iter().any(|kind| selection::native(plan, kind))
+            || exact_core_plan::native_tables::listeners(plan, Press)
+                .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
         drag_links: true from selection::drag_links(plan),
         local_drops: true from selection::local_drops(plan),

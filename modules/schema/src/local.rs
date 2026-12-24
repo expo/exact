@@ -25,7 +25,8 @@ mod release;
 use release::release_for;
 pub use release::{inspect, protocol_routes, release, release_record, Release};
 
-fn valid_scheme(scheme: &str) -> bool {
+/// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
+pub fn valid_scheme(scheme: &str) -> bool {
     scheme
         .as_bytes()
         .first()
@@ -56,6 +57,19 @@ pub mod maps;
 pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+
+/// A stored plan may reach staging without source admission. An unbound browser
+/// operation would otherwise disappear when the host selects local providers.
+pub fn native_packages(plan: &exact_plan::Plan) -> Result<BTreeMap<&str, &str>, String> {
+    let packages = plan.package_extensions();
+    if packages.values().any(|id| *id == browser::PACKAGE_ID) {
+        return Err(format!(
+            "Use openBrowser from {} in a standalone app without collections.",
+            browser::PACKAGE_ID
+        ));
+    }
+    Ok(packages)
+}
 
 /// Both app-owned packages and linked standard providers use this namespace.
 pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
