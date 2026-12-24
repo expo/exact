@@ -5377,6 +5377,7 @@ grow = [
   [54, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [9, "Clip macOS box shadows at the border and drop them downward. An outer shadow with a positive vertical offset rose above its box, and a negative spread left a faint shape inside a translucent box."],
   [104, "Mac apps can keep their opening colors and window buttons in place across navigation and reopening, register fallback preferences before launch and give a pending save time to finish after quit approval."],
+  [56, "Draw remote SVG images on macOS. A remote SVG left its box empty, because ImageIO cannot read one."],
 ]
 
 [[piece]]
