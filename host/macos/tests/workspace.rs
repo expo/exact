@@ -240,7 +240,6 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let focus = &host[host.find("  func acceptsMacEditor(").unwrap()
         ..host.find("  func responderChanged(").unwrap()];
     let text = include_str!("../swift/Text.swift");
-    let zoom = include_str!("../swift/PageZoom.swift");
     let appearance = &text[text.find("func macViewAppearance(").unwrap()..];
     let links = include_str!("../src/links_optional.rs");
     let alias = "typealias MacKeyListeners = MacProjectionIndex<UInt32>";
@@ -270,12 +269,25 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         },
     ])
     .unwrap();
+    let sharp = |offset_y, spread| {
+        encode_base64_wire(&[ShadowLayer {
+            offset_x: 0.,
+            offset_y,
+            blur: 0.,
+            spread,
+            light_rgba: 0xff00_0080,
+            dark_rgba: 0xff00_0080,
+            ..inset
+        }])
+        .unwrap()
+    };
+    let (line, ring) = (sharp(2., 0.), sharp(0., 2.));
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("main.swift");
     std::fs::write(
         &source,
         [
-            &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
+            include_str!("../swift/PageZoom.swift"),
             include_str!("../swift/IdentifiedView.swift"),
             include_str!("../swift/Borders.swift"),
             include_str!("../swift/Controls.swift"),
@@ -306,6 +318,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/BoxShadow.swift"),
             exact_scene::SHADOW_SWIFT,
             &format!("let shadowWire = {wire:?}, layeredWire = {layered:?}"),
+            &format!("let lineWire = {line:?}, ringWire = {ring:?}"),
             &format!(
                 "let macDisplayNoneMask: UInt32 = {}\n\
                  let macSelectedMask: UInt32 = {}\n\
@@ -316,6 +329,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             ),
             include_str!("HiddenViews.swift"),
             include_str!("HotPathReuse.swift"),
+            include_str!("PaintFixture.swift"),
             include_str!("HotPathParity.swift"),
         ]
         .join("\n"),

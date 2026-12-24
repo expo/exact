@@ -697,7 +697,8 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
-    _ id: UInt32, host: SessionView, content: NSView, anchor: Anchor, transient: Bool,
+    _ id: UInt32, host: SessionView, content: NSView, anchor: Anchor, edge: NSRectEdge,
+    transient: Bool,
     onClose: @escaping (UInt32) -> Void
   )
     -> Bool
@@ -716,7 +717,7 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     pop.behavior = transient ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
-    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: .maxY)
+    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
     guard pop.isShown else { return false }
     active[id] = (pop, onClose)
     return true

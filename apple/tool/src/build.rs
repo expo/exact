@@ -550,6 +550,7 @@ fn build_at(
                 || canvas_field_events
                 || hooks.native_views
                 || image_events.any()
+                || own.config.playback.audio_reports
                 || input_controls,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
@@ -582,10 +583,9 @@ fn build_at(
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
-        if hooks.alerts {
-            sources.push(root().join("apple/swift/Dialogs.swift"));
-            hooks.dialog_access_fixture = simulator_checks && products::is_dialog_fixture(source);
-        }
+        sources.swift(hooks.alerts, "swift/Dialogs");
+        hooks.dialog_access_fixture =
+            hooks.alerts && simulator_checks && products::is_dialog_fixture(source);
         sources.swift(hooks.alerts_acceptance, "tool/tests/alerts/Checks");
         let paragraphs = enabled(selection::inline_paragraphs);
         typography |= paragraphs
@@ -604,14 +604,14 @@ fn build_at(
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         sources.swift(
             (owner.insets.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
-            "swift/ReservedRegions",
+            "panes/ReservedRegions",
         );
         if owner.reports_owners() && navigation {
             sources.push(root().join("apple/swift/ContentOwners.swift"));
-            sources.swift(owner.bar_width, "swift/AdjacentBar");
+            sources.swift(owner.bar_width, "panes/AdjacentBar");
             sources.swift(
                 owner.sidebar && paths::sdk_version(&sdk)? >= (27, 0),
-                "swift/TabSidebar",
+                "panes/TabSidebar",
             );
         }
         let mut delivery_header = String::new();
@@ -820,7 +820,7 @@ fn build_at(
         }
         sources.swift(
             flags.authored_inert && !hooks.accessibility,
-            "swift/Accessibility",
+            "accessibility/Accessibility",
         );
         if hooks.test_identifiers {
             if origin.is_some() {
@@ -906,8 +906,8 @@ fn build_at(
         }
         hooks.heading = navigation || selection::heading(&plan);
         let has_buttons = hooks.button || selection::native(&plan, "Pressable");
-        hooks.scroll_touch =
-            scroll && (has_buttons || hooks.hrefs || hooks.inline_controls || hooks.text_controls);
+        let has_controls = hooks.inline_controls || hooks.text_controls || hooks.control_label;
+        hooks.scroll_touch = scroll && (has_buttons || hooks.hrefs || has_controls);
         if has_buttons && !hooks.accessibility {
             registry += "@inline(__always) func hasButtonCaptions(_: Snapshot) -> Bool { true }\n";
         }
@@ -957,6 +957,9 @@ fn build_at(
                     selected: selected_inputs,
                     companion,
                     submit: field_submit,
+                    prompt_return: hooks.alerts
+                        && hooks.alert_default
+                        && (reloadable || flags.prompt_fields),
                     completion: selection::field_completion(&plan),
                     image_queue_probe: simulator
                         && matches!(action, BuildAction::LinkImageFieldProbe),
@@ -985,7 +988,7 @@ fn build_at(
         );
         hooks.fields_acceptance =
             development && matches!(app, "apple-fields" | "phase-field-composition");
-        sources.swift(hooks.field_keys, "swift/FieldKeys");
+        sources.swift(hooks.field_keys, "keyboard/FieldKeys");
         sources.swift(hooks.hover, "swift/Hover");
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
@@ -1005,7 +1008,7 @@ fn build_at(
             let file = out.join("SceneAccessibility.swift");
             fs::write(&file, accessibility).map_err(|e| e.to_string())?;
             sources.push(file);
-            sources.push(root().join("apple/swift/Accessibility.swift"));
+            sources.push(root().join("apple/accessibility/Accessibility.swift"));
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }
@@ -1035,7 +1038,7 @@ fn build_at(
             app_bytecode.as_deref(),
         );
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
-        sources.swift(hooks.test_identifiers, "swift/TestIdentifiers");
+        sources.swift(hooks.test_identifiers, "accessibility/TestIdentifiers");
         let ordinary_resident = resident.is_some_and(|recipe| !recipe.kind.draws());
         hooks = swift_hooks::SwiftHooks {
             appearance,
