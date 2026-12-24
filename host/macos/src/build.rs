@@ -42,6 +42,8 @@ pub const HOST_SOURCES: &[&str] = &[
     "../../../apple/swift/FittingWidth.swift",
     "SessionView.swift",
     "Applier.swift",
+    "Placement.swift",
+    "ViewRecycling.swift",
     "Text.swift",
     "IdentifiedView.swift",
     "Borders.swift",
@@ -592,7 +594,10 @@ pub fn record_signing_plan(
     if crate::resources::declares_helper(app_dir)? && !permits_helper(options) {
         blockers.push(HELPER_SIGNING.into());
     }
-    if !app_dir.join("modules").is_dir() || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)? {
+    if local::protocol_routes(app_dir)?.is_empty()
+        && (!app_dir.join("modules").is_dir()
+            || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)?)
+    {
         return Ok(None);
     }
     let (plan, ..) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;

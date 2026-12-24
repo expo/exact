@@ -118,6 +118,11 @@ struct MacInlineRuns: Hashable {
         } else {
             include_str!("../../../apple/selection/NoParagraphLinks.swift")
         },
+        if selected.archive_plan.mac_paragraph_menus {
+            include_str!("../swift/ParagraphMenu.swift")
+        } else {
+            "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindMenu(_ host: SessionView, _ id: UInt32) {} }\n"
+        },
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
 @MainActor enum MacParagraph {
@@ -413,10 +418,13 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
         }
         swift.push_str(
             r#"}
-@MainActor func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32) -> NSView? {
+@MainActor func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32, _ scene: Snapshot) -> NSView? {
   switch kind {
 "#,
         );
+        swift_sources!(swift; selected.search_controls => [r#"  case SceneKind.select.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?)?.flags == 256:
+    return old as? MacSearchScopes ?? MacSearchScopes()
+"#]);
         for (_, kind, view, args) in controls {
             let case = format_args!("  case SceneKind.{kind}.rawValue");
             writeln!(swift, "{case}: return old as? {view} ?? {view}({args})").unwrap();
@@ -425,7 +433,7 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     } else {
         swift.push_str(
             r#"@inline(__always) func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
-@inline(__always) func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32) -> NSView? { nil }
+@inline(__always) func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32, _ scene: Snapshot) -> NSView? { nil }
 @inline(__always) func macFormControlNodeId(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macFocusTargetView(_ view: NSView) -> NSView { (view as? NSScrollView)?.documentView ?? view }
 @inline(__always) func resetRecycledMacFormControl(_ view: NSView, newId: UInt32) {}
@@ -473,6 +481,17 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }"#], "false";
     }
 
+    hooks! { swift, selected.archive_plan.mac_paragraph_menus;
+        "appContextHandler(_ scene: Snapshot, _ owner: UInt32?, _ listener: UInt32?) -> UInt32?" => [r#"{
+  if let owner, let listener, listener != owner, let node = scene.node(owner),
+    node.flags & SceneFlag.nativeContextMenu == 0,
+    let text: ExactSceneText = scene.row(listener, .text), text.selectable != 0
+  {
+    return listener
+  }
+  return owner ?? listener
+}"#], "owner ?? listener";
+    }
     hooks! { swift, selected.context_menus && selected.native_hints;
         "snapshotContextMenuTarget(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   let row: ExactSceneContextMenu? = snapshot.row(id, .contextmenu)
