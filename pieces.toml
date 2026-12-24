@@ -1548,6 +1548,7 @@ grow = [
   [39, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
   [10, "A named image keeps its hint when the image companion supplies its artwork, and a container releases its old accessibility children when a native view takes over."],
   [5, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
+  [48, "An iOS or macOS app can accept input while a live query snapshot encodes and retire the subscription without waiting for the provider to produce another value."],
 ]
 
 [[piece]]
