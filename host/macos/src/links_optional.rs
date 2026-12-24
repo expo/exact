@@ -246,7 +246,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
-        else "struct MacLiveRegions { func applied(_: SessionView, _: Revision? = nil) {} }\n");
+        else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
         let mask = CHECKED | PRESSED | SELECTED;

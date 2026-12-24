@@ -72,10 +72,17 @@ MainActor.assumeIsolated {
   scene.nodes[5]!.state = macLiveOffMask
   scene.nodes[5]!.text = "Silent"
   scene.nodes[1]!.absent = true
+  scene.nodes[3]!.text = "Not shown"
   check([])
   scene.nodes[1]!.absent = false
   scene.nodes[2]!.state = macLiveAssertiveMask
-  check(["Saved!"])
+  check([])
+  scene.nodes[2]!.hidden = true
+  check([])
+  scene.nodes[2]!.hidden = false
+  check([])
+  scene.nodes[3]!.text = "Kept"
+  check(["Kept!"])
   scene.nodes[2]!.generation += 1
   scene.nodes[3]!.text = "New row"
   check([])

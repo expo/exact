@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor struct MacLiveRegions {
-  /// A region in a closed dialog has no texts yet.
+  /// A hidden region has no texts yet.
   private typealias Heard = (generation: UInt32, texts: [UInt32: String]?)
   private var previous: [UInt32: Heard]?
 
@@ -38,16 +38,18 @@ import AppKit
     var changes: [(UInt32, String, NSAccessibilityPriorityLevel)] = []
     for id in candidates {
       guard let node = scene.node(id), let priority = scene.livePriority(id) else { continue }
-      // The scene keeps the content of a closed dialog. Opening it makes its regions new.
-      let ancestors = scene.ancestors(id)
-      if ancestors.contains(where: { isClosedAppDialog(host, $0, scene) }) {
+      // The scene keeps closed dialogs and covered routes. Their regions are new once they show.
+      let path = scene.path(id)
+      if scene.isAccessibilityHidden(id)
+        || path.contains(where: { scene.displayNone($0) || isClosedAppDialog(host, $0, scene) })
+      {
         current[id] = (node.generation, nil)
         continue
       }
-      let texts = ancestors.contains(where: scene.displayNone) ? [] : scene.liveTexts(id, host)
+      let texts = scene.liveTexts(id, host)
       current[id] = (node.generation, Dictionary(uniqueKeysWithValues: texts))
       // A modal dialog makes the page behind it inert.
-      if let modal, id != modal, !ancestors.contains(modal) { continue }
+      if let modal, !path.contains(modal) { continue }
       guard let previous else { continue }
       var added = texts
       if let old = previous[id], old.generation == node.generation, let heard = old.texts {
@@ -79,9 +81,9 @@ extension Snapshot {
     }
   }
 
-  fileprivate func ancestors(_ id: UInt32) -> [UInt32] {
-    var path: [UInt32] = []
-    while let next = UInt32(exactly: parent(path.last ?? id)) { path.append(next) }
+  fileprivate func path(_ id: UInt32) -> [UInt32] {
+    var path = [id]
+    while let next = UInt32(exactly: parent(path[path.count - 1])) { path.append(next) }
     return path
   }
 
