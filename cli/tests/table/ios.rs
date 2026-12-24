@@ -22,7 +22,7 @@ fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
     clicks = event.detail
   view:
     column:
-      button "Count" press=count
+      button "Count" press=count backgroundMaterial="glass"
       dialog:
         ::backdrop:
           background-color="red"
@@ -39,7 +39,7 @@ fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
     assert_eq!(diagnostic_sites(&out, "::backdrop"), [("app.contract", 10)]);
     assert_eq!(
         diagnostic_sites(&out, "MouseEvent.detail"),
-        [("app.contract", 4)]
+        [("app.contract", 7)]
     );
 }
 
