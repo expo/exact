@@ -21,7 +21,8 @@ extension ExactMacAppDelegate {
     func submenu() -> NSMenu {
       until("menu rows") { menus.activeContextMenu != nil }
       let menu = menus.activeContextMenu!
-      guard let folders = menu.items.first?.submenu, folders.items.map(\.title) == ["Archive"]
+      guard menu.items.map(\.title) == ["Move", "Flag"], let folders = menu.items[0].submenu,
+        folders.items.map(\.title) == ["Archive"]
       else {
         fatalError("missing folder submenu")
       }
@@ -43,8 +44,13 @@ extension ExactMacAppDelegate {
     press("load")
     submenu().performActionForItem(at: 0)
     until("submenu action") { text("saved") == "1" }
+    // A row that toggles the menu it is in has no submenu.
+    request()
+    _ = submenu()
+    menus.activeContextMenu!.performActionForItem(at: 1)
+    until("toggling row") { text("saved") == "2" }
     press("clear")
-    until("reset menu") { find("move") == nil && text("saved") == "1" }
+    until("reset menu") { find("move") == nil && text("saved") == "2" }
     request()
     press("load")
     let original = submenu()
@@ -56,10 +62,10 @@ extension ExactMacAppDelegate {
       guard let id = find("move"), let row = host.snapshot?.node(id) else { return false }
       return row.flags & SceneFlag.disabled != 0
     }
-    precondition(text("saved") == "1")
+    precondition(text("saved") == "2")
     replacement.performActionForItem(at: 0)
     press("clear")
     until("items removed") { find("move") == nil }
-    precondition(text("saved") == "1")
+    precondition(text("saved") == "2")
   }
 }

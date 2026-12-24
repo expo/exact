@@ -629,16 +629,16 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       host.pendingContextMenu = nil
       return
     }
-    // A resource can populate the menu after the context action returns.
-    if snapshot.firstChild(context.menu) == nil {
+    let menu = buildMenu(context.menu, snapshot, request, [])
+    // A resource can fill the menu after the context action returns. Until then
+    // it can hold a separator or a loading text.
+    if !menu.items.contains(where: { !$0.isSeparatorItem }) {
       if host.pendingContextMenu?.retry == nil {
         host.pendingContextMenu?.retry = { [weak self] in self?.resolveMenu(request) }
       }
       return
     }
     host.pendingContextMenu = nil
-    let menu = buildMenu(context.menu, snapshot, request, [])
-    guard menu.numberOfItems > 0 else { return }
     menu.delegate = self
     activeContextMenu = menu
     guard !ProcessInfo.processInfo.arguments.contains("--exact-background") else { return }
@@ -687,9 +687,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   ) -> NSMenu {
     let menu = NSMenu(title: "")
     menu.autoenablesItems = false
-    guard let root = snapshot.node(id), !ancestors.contains(id) else { return menu }
+    guard let root = snapshot.node(id) else { return menu }
     let path = ancestors.union([id])
-    let items = collectAppContextMenuItems(snapshot, id)
+    let items = collectAppContextMenuItems(snapshot, id, submenus: true)
     if ancestors.isEmpty { host?.lastContextMenuItems = items }
     for entry in items {
       if entry.title == "-" && entry.nodeId == 0 {
@@ -706,7 +706,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         request: request, generation: node.generation, menu: id, version: root.generation,
         destructive: entry.destructive,
         checkable: role == .menuitemcheckbox || role == .menuitemradio)
-      if let target = macSubmenu(snapshot, entry.nodeId) {
+      // A row that toggles an open menu closes it and stays a choice.
+      if let target = macSubmenu(snapshot, entry.nodeId), !path.contains(target) {
         item.submenu = buildMenu(target, snapshot, request, path)
       }
       item.isEnabled = entry.enabled
