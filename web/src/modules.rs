@@ -137,15 +137,13 @@ impl Modules {
         let mut loaders = BTreeMap::new();
         let mut local_grants = BTreeSet::new();
         let mut configs = BTreeMap::new();
-        let mut ops = BTreeMap::new();
+        let mut modules = Self::default();
         let mut views: BTreeMap<String, (String, String)> = BTreeMap::new();
         let mut needs_auth_callback = false;
-        let mut browser = false;
-        let mut needs_activation = false;
 
         for (index, row) in plan.modules.iter().enumerate() {
             let source = plan.str(plan.sources[row.source.0 as usize].name);
-            ops.insert(source.into(), index);
+            modules.ops.insert(source.into(), index);
         }
         for row in &plan.views {
             let tag = plan.str(row.tag);
@@ -170,11 +168,11 @@ impl Modules {
             if pkg.starts_with("local/") {
                 let (path, activation) =
                     local::bundle(app, pkg, &mut views, assets, &mut local_grants)?;
-                needs_activation |= activation;
+                modules.needs_activation |= activation;
                 loaders.insert(ext.to_owned(), path);
             } else if pkg == exact_module_schema::local::browser::PACKAGE_ID {
-                browser = true;
-                needs_activation = true;
+                modules.browser = true;
+                modules.needs_activation = true;
                 continue;
             } else if let Some(&(_, files)) = BETA.iter().find(|(name, _)| *name == slug) {
                 let mut slices = reached.iter().filter(|(name, _)| name == pkg);
@@ -291,12 +289,7 @@ impl Modules {
             );
         }
         if loaders.is_empty() {
-            return Ok(Self {
-                browser,
-                needs_activation,
-                ops,
-                ..Self::default()
-            });
+            return Ok(modules);
         }
 
         let local = loaders.keys().any(|id| id.starts_with("local/"));
@@ -336,7 +329,6 @@ impl Modules {
             .join("\n");
 
         Ok(Self {
-            browser,
             account_sources,
             file_picker: file_picker && loaders.contains_key("app"),
             file_input,
@@ -344,10 +336,9 @@ impl Modules {
             loaders,
             configs,
             grants,
-            ops,
             clipboard,
-            needs_activation,
             views,
+            ..modules
         })
     }
 
