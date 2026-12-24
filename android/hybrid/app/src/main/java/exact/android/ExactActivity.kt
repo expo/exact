@@ -109,7 +109,19 @@ open class ExactActivity : HapticActivity() {
     private val flushImagesRunnable = Runnable {
         readyImageUrls.clear()
         images.drainReadyUrls(readyImageUrls)
-        if (scene.showReadyImages(readyImageUrls)) {
+        var anyDirty = false
+        for (i in 0 until readyImageUrls.size) {
+            val ids = scene.imageNodesByUrl[readyImageUrls[i]] ?: continue
+            for (id in ids) {
+                scene.nodes[id]?.let { n ->
+                    n.cachedShader = null
+                    n.cachedShaderBmp = null
+                }
+                scene.markEnclosingRowDirty(id)
+                anyDirty = true
+            }
+        }
+        if (anyDirty) {
             canvasView.invalidate()
             if (::dialogHost.isInitialized) dialogHost.invalidateCanvases()
         }

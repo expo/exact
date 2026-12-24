@@ -87,20 +87,3 @@ internal fun syncSceneImageDemands(
     }
     images.syncSceneNodes(specs)
 }
-
-/** Draw the images that arrived: drop each node's old shader and mark its row. Returns whether any node shows one. */
-internal fun SceneState.showReadyImages(urls: ArrayList<String>): Boolean {
-    var anyDirty = false
-    for (i in 0 until urls.size) {
-        val ids = imageNodesByUrl[urls[i]] ?: continue
-        for (id in ids) {
-            nodes[id]?.let { n ->
-                n.cachedShader = null
-                n.cachedShaderBmp = null
-            }
-            markEnclosingRowDirty(id)
-            anyDirty = true
-        }
-    }
-    return anyDirty
-}
