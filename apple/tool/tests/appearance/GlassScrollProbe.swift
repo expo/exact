@@ -13,6 +13,7 @@ extension SessionView {
 }
 
 func refreshGradient(_ view: UIView) {}
+func menuTarget(_ scene: Snapshot?, _ id: UInt32) -> UInt32? { nil }
 
 @main @MainActor
 struct GlassScrollProbe {

@@ -200,16 +200,18 @@ private final class GlassHost {
       effect.applied = row
       applyEffect(to: effect, row)
       progressiveBlurHook(effect, row.material == progressiveMaterial ? row.blur_radius : nil)
-      if #available(iOS 26, *), !isGroup, isGlassMaterial(row.material), row.interactive == 2 {
-        if effect.press == nil {
-          let press = GlassPress(target: nil, action: nil)
-          press.install(on: hostView, behindChildrenIn: effect.contentView)
-          effect.press = press
-        }
-      } else {
-        effect.press?.detach()
-        effect.press = nil
+    }
+    // Skip GlassPress's inner SceneControl when a ControlMenuButton already drives glass interaction.
+    let menuOwned = menuTarget(snapshot, id) != nil && !(hostView is UIButton)
+    if #available(iOS 26, *), !isGroup, isGlassMaterial(row.material), row.interactive == 2, !menuOwned {
+      if effect.press == nil {
+        let press = GlassPress(target: nil, action: nil)
+        press.install(on: hostView, behindChildrenIn: effect.contentView)
+        effect.press = press
       }
+    } else if effect.press != nil {
+      effect.press?.detach()
+      effect.press = nil
     }
 
     let corners = session.layers[id] ?? (hostView.layer.cornerRadius > 0 ? hostView.layer : nil)

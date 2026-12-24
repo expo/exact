@@ -666,6 +666,7 @@ final class SessionView: UIView {
         refreshChromeTitles(nil)
       }
     #endif
+    refreshButtonMenus(self)
     refreshButtonMetrics(self)
     refreshRowRasterTraits(self)
   }

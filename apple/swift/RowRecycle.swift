@@ -17,6 +17,10 @@ extension SessionView {
     if let control = view as? UIControl {
       if control.isTracking { control.cancelTracking(with: nil) }
       (control.isHighlighted, control.isSelected) = (false, false)
+      if control.transform != .identity {
+        control.layer.removeAllAnimations()
+        control.transform = .identity
+      }
     }
     (view.accessibilityIdentifier, view.accessibilityElements) = (nil, nil)
     if #available(iOS 17.0, *) { view.automationElements = nil }
@@ -52,6 +56,7 @@ extension SessionView {
     resetRecycledGlyphText(view)
     resetRecycledVideo(self, view)
     resetRecycledNativeView(self, view)
+    bindButtonMenu(self, view, nil)
     resetRecycledMaterial(self, id, view)
     resetRecycledBoxShadow(self, id)
     resetRecycledTransform(self, id, view)

@@ -845,6 +845,7 @@ extension SessionView {
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
     #endif
+    refreshButtonMenus(self)
     return autofocus
   }
   #if !APPEARANCE
@@ -888,7 +889,7 @@ extension SessionView {
       bindSpringLink(self, view, nil)
       bindDragLink(self, view, nil)
       bindLinkMenu(self, view, nil)
-      bindButtonMenu(self, view, nil)
+      bindButtonMenu(self, view, nil, mountTarget: materialMountTargetHook(self, view))
       detachGestureBridge(id)
       retireTextSelection(self, view)
       retireVideo(self, view, keepingDisplay: departing)
@@ -1068,7 +1069,6 @@ extension SessionView {
       bindSpringLink(self, view, n)
       bindDragLink(self, view, n)
       bindLinkMenu(self, view, n)
-      bindButtonMenu(self, view, n)
       if !skipAccess { syncAccess(view, id, n, snapshot) }
     }
     style(id)
@@ -1086,6 +1086,9 @@ extension SessionView {
     videoFace(self, id)
     nativeViewFace(self, id)
     materialFace(self, id)
+    if let view = views[id] {
+      bindButtonMenu(self, view, n, mountTarget: materialMountTargetHook(self, view))
+    }
     scrollEdgeFaceHook(self, id)
     refreshFaceHook(self, id)
     hatchFace(self, id)

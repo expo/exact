@@ -898,8 +898,69 @@ extension SessionView {
     host.addSubview(button)
     scene.binding = 4
     bindButtonMenu(host, button, scene.node(10))
-    check(button.showsMenuAsPrimaryAction && button.menu?.children.first is UIDeferredMenuElement,
-          "the page button has no deferred pull-down")
+    check(button.showsMenuAsPrimaryAction && button.menu?.children.first is UIAction,
+          "the page button has no eager pull-down")
+    scene.checked = true
+    refreshButtonMenus(host)
+    check((button.menu?.children.first as? UIAction)?.state == .on,
+          "refreshButtonMenus did not update eager menu checkmark")
+    scene.checked = false
+    refreshButtonMenus(host)
+    // Bare UIControl overlay: eager menu, z-order restoration after child mount, and stale pruning.
+    let bare = UIControl(frame: CGRect(x: 0, y: 0, width: 80, height: 40))
+    bare.tag = 10
+    host.views[10] = bare
+    host.addSubview(bare)
+    bindButtonMenu(host, bare, scene.node(10))
+    let overlay = bare.subviews.first { $0 is ControlMenuButton } as? ControlMenuButton
+    check(overlay != nil && overlay?.showsMenuAsPrimaryAction == true && overlay?.menu?.children.first is UIAction,
+          "bare control did not mount eager ControlMenuButton")
+    let lateChild = UIView(frame: bare.bounds)
+    bare.addSubview(lateChild)
+    refreshButtonMenus(host)
+    check(bare.subviews.last === overlay, "refreshButtonMenus did not keep overlay in front")
+    scene.binding = 6
+    refreshButtonMenus(host)
+    check(overlay?.superview == nil && overlay?.menu == nil,
+          "refreshButtonMenus did not prune stale ControlMenuButton")
+    bare.removeFromSuperview()
+    // Owner deallocated without explicit detach: refreshButtonMenus must prune its overlay too.
+    scene.binding = 4
+    weak var weakOverlay: ControlMenuButton?
+    autoreleasepool {
+      let temp = UIControl(frame: CGRect(x: 0, y: 0, width: 60, height: 32))
+      temp.tag = 10
+      host.views[10] = temp
+      bindButtonMenu(host, temp, scene.node(10))
+      weakOverlay = temp.subviews.first { $0 is ControlMenuButton } as? ControlMenuButton
+      host.views[10] = nil
+    }
+    autoreleasepool { refreshButtonMenus(host) }
+    check(weakOverlay == nil, "refreshButtonMenus leaked overlay after owner deallocated")
+    // New control allocated after previous owner deallocated must not lose its overlay on refresh.
+    var reusedControls: [UIControl] = []
+    autoreleasepool {
+      let oldCtrl = UIControl(frame: CGRect(x: 0, y: 0, width: 60, height: 32))
+      oldCtrl.tag = 10
+      host.views[10] = oldCtrl
+      bindButtonMenu(host, oldCtrl, scene.node(10))
+      host.views[10] = nil
+    }
+    for _ in 0..<4 {
+      let fresh = UIControl(frame: CGRect(x: 0, y: 0, width: 60, height: 32))
+      fresh.tag = 10
+      host.views[10] = fresh
+      bindButtonMenu(host, fresh, scene.node(10))
+      reusedControls.append(fresh)
+    }
+    refreshButtonMenus(host)
+    if let active = reusedControls.last {
+      check(active.subviews.contains { $0 is ControlMenuButton }, "refreshButtonMenus stripped active control overlay")
+      bindButtonMenu(host, active, nil)
+    }
+    reusedControls.removeAll()
+    host.views[10] = button
+    bindButtonMenu(host, button, scene.node(10))
     func pageChoice() -> UIAction { buttonMenuElements(host, button).first as! UIAction }
     scene.detail = "Day trip"
     scene.label = "   "
