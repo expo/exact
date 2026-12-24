@@ -16,7 +16,7 @@ fun main() {
     fun call() = ExactModuleContext(androidContext = Context(), session = session)
     val marks = mutableListOf<SpeechSynthesisState>()
     val replies = mutableListOf<Result<SpeechUtteranceInfo>>()
-    fun start(lease: ExactModuleContext = call()) {
+    fun readTea(lease: ExactModuleContext = call()) {
         val request = suspend { speak(lease, "🍵を飲む", "ja-JP") }
         request.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
         Handler.drain()
@@ -32,15 +32,15 @@ fun main() {
     expect()
 
     val retired = call()
-    start(retired)
+    readTea(retired)
     val late = TextToSpeech.current
     late.ready(0)
     retired.close()
     Handler.drain()
     check(late.closed && replies.single().isFailure) { "retired lookup still active" }
-    start()
+    readTea()
     val replaced = TextToSpeech.current
-    start()
+    readTea()
     val voice = TextToSpeech.current
     check(replaced.closed && replies.last().isFailure)
     replaced.ready(0)
@@ -52,7 +52,7 @@ fun main() {
     events.onRangeStart(first, 1, 3, 0)
     events.onRangeStart(first, 4, 6, 0)
     expect(first, 2, 1)
-    start()
+    readTea()
     val next = replies.last().getOrThrow().id
     check(next != first)
     events.onRangeStart(next, 4, 5, 0)
@@ -63,14 +63,17 @@ fun main() {
     events.onDone(next)
     events.onRangeStart(next, 2, 3, 0)
     expect()
-    start()
+    readTea()
     val stop = suspend { cancelSpeech(call()) }
     stop.startCoroutine(Continuation(EmptyCoroutineContext) { it.getOrThrow() })
     events.onRangeStart(voice.id, 2, 3, 0)
     expect()
-    Thread { session.close() }.apply { start(); join() }
+    val closer = Thread { session.close() }
+    closer.start()
+    closer.join()
     Handler.drain()
-    check(voice.closed && ended)
+    check(voice.closed) { "engine survived session close" }
+    check(ended) { "stream survived session close" }
     stream.close()
     Handler.drain()
     println("SpeechTest passed")
