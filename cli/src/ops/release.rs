@@ -643,10 +643,8 @@ fn build_target(request: &Request) -> Outcome {
     }
     let ios_development = host_str == "ios" && !request.flag("release");
     let manifest = contract::Manifest::read_diagnostics(&request.cwd);
-    let standalone = match &manifest {
-        Ok(m) => m.data_actor().is_some() || (ios_development && m.frame_health_core()),
-        Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
-    };
+    let standalone =
+        contract::Manifest::needs_standalone_build(&manifest, host_str, request.flag("release"));
     if standalone {
         let direct = request.string("profile").unwrap_or("direct") == "direct";
         if cfg!(windows) && ios_development && direct && !request.flag("plan") {
@@ -1364,9 +1362,9 @@ pub fn push(request: &Request) -> Outcome {
     };
     match expressions::Build::load(&request.cwd, selected) {
         Ok(build) => build.receipt(compare(request, Some(&build))),
-        Err(error) => {
-            expressions::unchecked(refuse(format!("iOS expressions not checked. {error}")))
-        }
+        Err(error) => expressions::unchecked(refuse(format!(
+            "iOS expressions and styles not checked. {error}"
+        ))),
     }
 }
 
