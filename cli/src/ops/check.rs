@@ -273,6 +273,8 @@ pub(super) fn check_source(
 
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut target_findings = Vec::new();
+    const FORMAT: &str = "command.format";
+    let mut linux_gap = None;
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
     let admission_plan = host.and_then(|host| {
@@ -324,12 +326,16 @@ pub(super) fn check_source(
                     "windows" => Err(super::windows::COLLECTION.into()),
                     _ => Ok(()),
                 };
-                if let Err(message) = admission {
-                    let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
-                    finding.range =
-                        exact_apple_tool::build::collection_declaration_range(&coll.map);
-                    target_findings.push(finding);
-                    return None;
+                match admission {
+                    Ok(()) => {}
+                    Err(msg) if host == "linux" && msg.contains(FORMAT) => linux_gap = Some(msg),
+                    Err(message) => {
+                        let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                        finding.range =
+                            exact_apple_tool::build::collection_declaration_range(&coll.map);
+                        target_findings.push(finding);
+                        return None;
+                    }
                 }
                 Some((host, coll.plan.into_plan(), coll.map, true))
             }
@@ -579,20 +585,37 @@ pub(super) fn check_source(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
-        if host == "linux" && !is_origin {
-            match super::linux::check(map, &plan) {
-                Ok(app) => {
-                    if app.provider(&plan).has_activities() {
-                        use exact_linux_api::activity;
-                        activities = Some((activity::summary(&app), activity::report(&app)));
+        if host == "linux" {
+            if !is_origin {
+                match super::linux::check(map, &plan) {
+                    Ok(app) => {
+                        if app.provider(&plan).has_activities() {
+                            use exact_linux_api::activity;
+                            activities = Some((activity::summary(&app), activity::report(&app)));
+                        }
+                        regions = app.regions;
                     }
-                    regions = app.regions;
+                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
+                        let hint = "Omit the player and its controls from the Linux entry.".into();
+                        refuse(message, Some("node.video".into()), Some(hint), [].into());
+                    }
+                    Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
+                    Err(message) => refuse(message, None, None, Default::default()),
                 }
-                Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
-                    let hint = "Omit the player and its controls from the Linux entry.".into();
-                    refuse(message, Some("node.video".into()), Some(hint), [].into());
-                }
-                Err(message) => refuse(message, None, None, Default::default()),
+            }
+            // The presenter reports all missing engine bindings together.
+            if linux_gap.is_some()
+                || exact_core_plan::any_command(&plan, |name, _| name == "format")
+            {
+                let hint = admit::FORMAT_REPAIR;
+                let reason = linux_gap.as_deref().unwrap_or("Linux cannot run `format`");
+                let message = format!("{reason}. {hint}");
+                refuse(
+                    message,
+                    Some(FORMAT.into()),
+                    Some(hint.into()),
+                    Default::default(),
+                );
             }
         } else if host == "windows" {
             for refusal in super::windows::check(app_dir, map, &plan) {
