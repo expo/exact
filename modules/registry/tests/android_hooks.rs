@@ -81,6 +81,11 @@ const SLICES: [(&str, &str, Android); 22] = [
         Refused("push delivery has no Android adapter"),
     ),
     (
+        "@exact/notifications",
+        "events",
+        Refused("push delivery has no Android adapter"),
+    ),
+    (
         "@exact/background",
         "sync",
         Served(
