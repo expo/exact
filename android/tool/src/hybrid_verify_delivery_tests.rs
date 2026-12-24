@@ -1,4 +1,4 @@
-use crate::delivery::apk_id;
+use crate::delivery::{apk_id, feature_host};
 use crate::delivery_fixture::{app_with, key, now, signed_root, DAY};
 use crate::hybrid_verify::delivery::{
     check, content, Apk, APPLICATION, BOOTSTRAP, EMBEDDED, LIB, METHODS, NATIVE,
@@ -8,7 +8,7 @@ use crate::hybrid_verify::{HybridExpectation, HybridVerifyOptions};
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, minimal_plan_bytes, MockTools};
 use crate::verify::Entry;
 use crate::Result;
-use exact_delivery::{encode_hex, Blob, DeliveryBootstrap, ANDROID_HOST, ANDROID_PLAN};
+use exact_delivery::{Blob, DeliveryBootstrap, ANDROID_HOST};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
@@ -33,9 +33,12 @@ impl Built {
             sha256: Sha256::digest(bytes).into(),
             bytes: bytes.len() as u64,
         };
-        let plan = format!("{ANDROID_PLAN}{}", encode_hex(blob(PLAN).sha256));
-        bootstrap["linked_capabilities"] = serde_json::json!([ANDROID_HOST, plan]);
-        let embedded = BTreeMap::from([("app.plan", blob(PLAN)), ("app.ibc", blob(b"code"))]);
+        let embedded = [("app.plan", PLAN), ("app.ibc", b"code")];
+        let embedded = embedded.map(|(name, bytes)| (name.to_owned(), blob(bytes)));
+        let embedded = BTreeMap::from(embedded);
+        let mut linked = feature_host().plan_files(&embedded);
+        linked.insert(ANDROID_HOST.into());
+        bootstrap["linked_capabilities"] = serde_json::json!(linked);
         let entries = [
             ("assets/app.plan", PLAN.to_vec()),
             ("assets/app.ibc", b"code".to_vec()),
@@ -149,13 +152,12 @@ fn the_packaged_lists_describe_the_packaged_plan() {
         built.entries.remove(name);
         assert!(built.check(true).unwrap_err().contains(reason));
     }
-    let mut built = Built::new();
-    built.change(BOOTSTRAP, "host.android.v1.plan:", "host.android.v1.plan:0");
-    let error = built.check(true).unwrap_err();
-    assert!(
-        error.contains("host features of the packaged plan"),
-        "{error}"
-    );
+    for binding in ["v1.plan:app.ibc#", "v1.plan:"] {
+        let mut built = Built::new();
+        built.change(BOOTSTRAP, binding, &format!("{binding}0"));
+        let error = built.check(true).unwrap_err();
+        assert!(error.contains("features of the packaged plan"), "{error}");
+    }
     let mut built = Built::new();
     built
         .entries

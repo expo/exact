@@ -208,12 +208,12 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
     let hybrid = Path::new(env!("CARGO_MANIFEST_DIR"));
     let stage = tempfile::tempdir().unwrap();
-    let [shell, stubs, host, seeded, test] =
-        ["shell", "stubs", "host", "seeded", "test"].map(|name| {
-            let dir = stage.path().join(name);
-            std::fs::create_dir(&dir).unwrap();
-            dir
-        });
+    let folder = |name: &str| {
+        let dir = stage.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    };
+    let [shell, stubs, host, test] = ["shell", "stubs", "host", "test"].map(folder);
     let path = |parts: &[&Path]| std::env::join_paths(parts).unwrap();
     let javac = |classpath: &[&Path], out: &Path, sources: &[PathBuf]| {
         let mut command = jdk.command("javac");
@@ -309,7 +309,8 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
         ),
     ] {
         let source = read(&format!("delivery/{file}"));
-        let seed = stage.path().join(file);
+        let seeded = folder(reason);
+        let seed = seeded.join(file);
         assert_eq!(source.matches(protection).count(), 1, "{protection}");
         std::fs::write(&seed, source.replacen(protection, without, 1)).unwrap();
         kotlin(

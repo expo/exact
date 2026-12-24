@@ -201,7 +201,7 @@ fn an_apk_without_a_manifest_of_its_own_says_so() {
 #[test]
 fn a_build_refuses_a_list_that_the_device_could_not_read() {
     let staged = Staged::new();
-    for image in 0..500 {
+    for image in 0..1000 {
         let path = format!("assets/app_assets/art/{image}.png");
         std::fs::write(staged.dir.path().join(path), b"image").unwrap();
     }

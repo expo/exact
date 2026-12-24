@@ -335,6 +335,7 @@ mod tests {
             )
         };
         let mut seq = 0;
+        let update = path.with_file_name("update.json");
         let mut issue = |manifest: String| {
             fs::write(&path, &manifest)?;
             seq += 1;
@@ -358,6 +359,7 @@ mod tests {
         let error = issue(unlisted).unwrap_err().to_string();
         assert!(error.contains(&format!("with {name}")), "{error}");
         issue(bound(&[plan]))?;
+        fs::remove_file(&update)?;
         // The list also names each file built with the plan, so an older one is refused.
         for file in host.files.iter().filter(|file| file.asset != asset) {
             let named = format!(r#""{}{}#{}""#, host.plan, file.asset, encode_hex(plan));
@@ -377,6 +379,7 @@ mod tests {
                 assert!(error.contains("a file built with it"), "{error}");
             }
             issue(with(&named, plan))?;
+            fs::remove_file(&update)?;
         }
         Ok(())
     }

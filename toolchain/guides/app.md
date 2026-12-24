@@ -168,7 +168,8 @@ An APK runs only the host features its build linked. Build the candidate
 from source with the same `delivery.json`, and take the manifest's parts
 from its APK, which is a ZIP archive:
 
-- Copy `linked_capabilities` from `assets/delivery.json` unchanged. The list
+- Copy `target`, `runtime_abi`, `plan_format`, `grants` and
+  `linked_capabilities` from `assets/delivery.json` unchanged. The last one
   names the features the candidate's plan selected, its bundled images,
   fonts and videos with their digests, and the digests of the files in
   the next step.
@@ -176,6 +177,9 @@ from its APK, which is a ZIP archive:
   `app.plan`, and `app.ibc` and `vectors.bin` if the app has them. Publish
   all of them: the installed app takes none of these files from its APK
   once an update runs.
+- Set `schema` to the versions of the app's saved data that the update
+  reads and writes. For the `schema_version` 1 in `delivery.json` it is
+  `{"min_read": 1, "max_read": 1, "writes": 1}`.
 
 Add `evolution.json` to the assets if you [check the update against the last
 one](#check-one-pair-of-updates). Use the SHA-256 of the manifest's bytes as
