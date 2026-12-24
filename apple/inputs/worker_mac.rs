@@ -886,7 +886,7 @@ pub(super) struct Frame {
     has_lists: bool,
     pub(super) quiet: Arc<[(u32, (f64, f64))]>,
     #[cfg(exact_native)]
-    revision: u64,
+    pub(super) revision: u64,
     #[cfg(exact_native)]
     cover: bool,
     #[cfg(exact_native)]
