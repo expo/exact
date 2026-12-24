@@ -7,7 +7,7 @@ import os
 private let notRecording = ModuleCallError.custom(
   code: "NotRecording", message: "Start a video recording first.")
 
-final class ExactMediaModule: RecordingProvider, ExactMediaVideoSlice {
+class ExactMediaModule: MovieBase, ExactMediaVideoSlice {
   nonisolated let packageId = "@exact/media"
   nonisolated let sliceName = "video"
 

@@ -5,7 +5,8 @@ mod device;
 #[path = "name_tests.rs"]
 mod names;
 mod rebuild_tests;
-mod recording_tests;
+#[path = "recording_tests.rs"]
+mod recording;
 use super::*;
 use names::meter_bindings;
 
@@ -1179,35 +1180,60 @@ fn mixed_local_view_and_legacy_hatch_emits_and_typechecks_sdk_imports() {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "encodes a voice note and retries it in an installed iOS simulator app"]
-fn local_provider_retries_a_recording() -> crate::Result<()> {
-    use crate::{
-        build,
-        simulator::{simctl, Simulator},
+#[ignore = "builds the macOS voice meter with Xcode and delays the recorder reply"]
+fn macos_recording_level_rejects_a_late_start() {
+    let media = root().join("modules/packages/media");
+    let app = media.join("tests/meter");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
+    else {
+        panic!("expected an ordinary app")
     };
-    let fixture = root().join("modules/packages/media/tests/ios");
-    let product = build::build_simulator_app("recording", &fixture.join("app.contract"))?;
-    let mut device = Simulator::fresh_named("w-recording-ios")?;
-    let result = (|| -> crate::Result<_> {
-        device.install(&product)?;
-        simctl(&[
-            "privacy",
-            &device.id,
-            "grant",
-            "microphone",
-            &product.identifier,
-        ])?;
-        let pid = device.start(&product, &[])?;
-        device.tree(&product, "recording.json", pid)
-    })();
-    device.delete()?;
-    let report = result?;
-    assert_eq!(report["status"], "Recognized", "{report}");
-    eprintln!(
-        "Both reads matched all {} bytes of the finalized recording.",
-        report["bytes"]
+    let packages = macos(&plan, &app).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let sdk = crate::run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"])).unwrap();
+    let ctx = Build {
+        out,
+        cache: out,
+        resources: out,
+        sdk: &sdk,
+        sdk_name: "macosx",
+        triple: "arm64-apple-macos14",
+        has_exact_modules: false,
+    };
+    packages.attach(&ctx, &mut Vec::new()).unwrap();
+    let bin = out.join("recording");
+    let mut args = strings(&[
+        "swiftc",
+        "-swift-version",
+        "6",
+        "-sdk",
+        ctx.sdk,
+        "-target",
+        ctx.triple,
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        "-lExactAppModules",
+        "-lExactModules",
+        "-o",
+        bin.to_str().unwrap(),
+    ]);
+    args.extend(
+        [
+            out.join("ExactMediaBindings.swift"),
+            media.join("swift/ExactMedia.swift"),
+            media.join("swift/Voice.swift"),
+            media.join("swift/RecordingLevel.swift"),
+            media.join("tests/ios/AudioInput.swift"),
+            media.join("tests/macos/RecordingTest.swift"),
+        ]
+        .map(|p| p.display().to_string()),
     );
-    Ok(())
+    run_swift(&args, out).unwrap();
+    crate::run(bin.to_str().unwrap(), &[]).unwrap();
 }
 
 #[test]

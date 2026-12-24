@@ -1,5 +1,5 @@
 use super::*;
-use local::media::{PACKAGE_ID, START, START_VIDEO};
+use local::media::{LEVEL, PACKAGE_ID, START, START_VIDEO};
 
 #[test]
 fn recording_alone_selects_only_foreground_calls() {
@@ -32,6 +32,7 @@ component App:
     };
     let pkg = ios(&plan, app.path()).unwrap();
     assert!(pkg.calls && pkg.temporary_files);
+    assert!(!pkg.providers[0].bindings.contains(LEVEL));
     assert!(!pkg.background_calls);
 
     app_json["apple"]["permissions"] = serde_json::json!({});
@@ -53,17 +54,30 @@ fn recording_providers(check: impl Fn(&Packages)) {
         "grants":["media.microphone","media.camera"],
         "apple":{"permissions":{"NSMicrophoneUsageDescription":"Sound","NSCameraUsageDescription":"Video"}}
     });
-    for calls in [&[START][..], &[START_VIDEO], &[START, START_VIDEO]] {
+    for calls in [
+        &[START][..],
+        &[START_VIDEO],
+        &[START, START_VIDEO],
+        &[START, START_VIDEO, LEVEL],
+    ] {
         let video = calls.contains(&START_VIDEO);
+        let level = calls.contains(&LEVEL);
         let mut source = format!(
             "use {} from \"{PACKAGE_ID}\"\ncomponent App:\n",
             calls.join(", ")
         );
-        for name in calls {
+        if level {
+            writeln!(source, "  resource level = {LEVEL}() as shape number").unwrap();
+        }
+        let actions = calls.iter().filter(|name| **name != LEVEL);
+        for name in actions.clone() {
             writeln!(source, "  action do{name}:\n    {name}()").unwrap();
         }
         source.push_str("  view:\n    column:\n");
-        for name in calls {
+        if level {
+            source.push_str("      text `${level}`\n");
+        }
+        for name in actions {
             writeln!(source, "      button \"{name}\" press=do{name}").unwrap();
         }
         fs::write(&entry, source).unwrap();
@@ -89,6 +103,13 @@ fn recording_providers(check: impl Fn(&Packages)) {
         assert_eq!(
             provider.sources.iter().any(|p| p.ends_with("Movie.swift")),
             video
+        );
+        assert_eq!(
+            provider
+                .sources
+                .iter()
+                .any(|p| p.ends_with("RecordingLevel.swift")),
+            level
         );
         assert_eq!(
             provider.bindings.matches("struct RecordingOutput:").count(),
@@ -156,4 +177,37 @@ fn compile_video_provider() {
             assert_eq!(symbols.contains(name), video, "{name}");
         }
     });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "encodes a voice note and retries it in an installed iOS simulator app"]
+fn local_provider_retries_a_recording() -> crate::Result<()> {
+    use crate::{
+        build,
+        simulator::{simctl, Simulator},
+    };
+    let fixture = root().join("modules/packages/media/tests/ios");
+    let product = build::build_simulator_app("recording", &fixture.join("app.contract"))?;
+    let mut device = Simulator::fresh_named("w-recording-ios")?;
+    let result = (|| -> crate::Result<_> {
+        device.install(&product)?;
+        simctl(&[
+            "privacy",
+            &device.id,
+            "grant",
+            "microphone",
+            &product.identifier,
+        ])?;
+        let pid = device.start(&product, &[])?;
+        device.tree(&product, "recording.json", pid)
+    })();
+    device.delete()?;
+    let report = result?;
+    assert_eq!(report["status"], "Recognized", "{report}");
+    eprintln!(
+        "Both reads matched all {} bytes of the finalized recording.",
+        report["bytes"]
+    );
+    Ok(())
 }

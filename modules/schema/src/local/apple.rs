@@ -205,32 +205,31 @@ pub fn apple_provider(
         impl FnOnce() -> ModuleSchema,
     ),
 ) -> Result<AppleProvider, AppleAccessError> {
-    let recording = target == Target::Ios && provider_interface(id) == media::PACKAGE_ID;
+    let recording = matches!(target, Target::Ios | Target::Macos)
+        && provider_interface(id) == media::PACKAGE_ID;
     let (schema, folder, sources) = if recording {
-        let schema = linked_slice(
-            plan,
-            id,
-            media_schema(),
-            &[
-                (media::AUDIO, &[media::START, media::STOP]),
-                (media::VIDEO, media::VIDEO_CALLS),
-            ],
-            include_bytes!("../../../registry/declarations/media.json"),
-        )?;
+        let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let mut sources = vec![
             folder.join("ExactMedia.swift"),
             folder.join("RecordingProvider.swift"),
         ];
-        if schema.slice(media::AUDIO).is_some() {
+        let audio = schema.slice(media::AUDIO).is_some();
+        if audio {
             sources.push(folder.join("Voice.swift"));
             sources.push(folder.join("VoiceProvider.swift"));
         }
         if schema.slice(media::VIDEO).is_some() {
             sources.push(folder.join("Movie.swift"));
             sources.push(folder.join("VideoProvider.swift"));
+            if !audio {
+                sources.push(folder.join("MovieProvider.swift"));
+            }
         } else {
             sources.push(folder.join("AudioProvider.swift"));
+        }
+        if !schema.streams.is_empty() {
+            sources.push(folder.join("RecordingLevel.swift"));
         }
         (schema, folder, sources)
     } else if provider_interface(id) == browser::PACKAGE_ID {

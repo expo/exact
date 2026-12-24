@@ -1,1 +1,1 @@
-typealias ExactMediaModule = RecordingProvider
+typealias ExactMediaModule = VoiceProvider

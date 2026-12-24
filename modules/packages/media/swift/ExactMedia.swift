@@ -171,6 +171,12 @@ public final class ExactMediaSession: Sendable {
         sessions.release(holder: ObjectIdentifier(self))
       }
 
+      /// Read the recorder until the take closes. Closing can block while it holds the lock,
+      /// so a read then finds no recorder instead of waiting.
+      func read<T>(_ body: (AVAudioRecorder) -> T) -> T? {
+        recorder.withLockIfAvailableUnchecked { $0.map(body) } ?? nil
+      }
+
       var failed: Bool { outcome.withLock { $0 == false } }
     }
   #endif
@@ -297,6 +303,10 @@ public final class ExactMediaSession: Sendable {
 
   #if canImport(AVFoundation) && !os(tvOS)
     var recording: Bool { lock.withLock { $0.starting != nil || $0.recording != nil } }
+
+    func withRecorder<T: Sendable>(_ read: @Sendable (AVAudioRecorder) -> T) -> T? {
+      lock.withLock { $0.recording }?.read(read)
+    }
 
     /// Publish a file only after the recorder has finalized a readable audio track.
     private func finish(_ file: URL) throws -> RecordingOutput {

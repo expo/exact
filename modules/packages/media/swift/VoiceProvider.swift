@@ -1,7 +1,10 @@
 @_spi(Recorder) import ExactAppModules
 import ExactModules
 
-extension RecordingProvider {
+/// The live level overrides these calls. A movie provider inherits them when the app links both.
+typealias MovieBase = VoiceProvider
+
+class VoiceProvider: RecordingProvider {
   func startAudioRecording(
     context call: CallContext, args: ExactMedia_StartAudioRecordingArgs
   ) async throws {
