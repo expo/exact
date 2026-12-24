@@ -129,6 +129,13 @@ pub(crate) struct Facts {
     before: Option<Camera>,
 }
 
+pub(crate) fn can_sort(pass: &ScheduledPass, plans: &[Plan]) -> bool {
+    !matches!(pass.camera, PassCamera::Screen)
+        && plans
+            .iter()
+            .all(|p| p.batches.iter().all(|b| b.clips.is_empty()))
+}
+
 impl Renderer {
     /// The scopes a view draws: the world's records, then its own overlay's.
     fn scopes<'a>(&self, current: &'a [Scope]) -> Cow<'a, [Scope]> {
@@ -384,21 +391,10 @@ impl Renderer {
                 .extend((self as *const Renderer as usize as u64).to_le_bytes());
         }
         let now = self.poses.now();
-        // Preparation and emission must agree on whether deferred spans split.
-        let phase_draw = self.blended.as_ref().map(|b| b.0);
-        let blend = |n: usize| {
-            phase_draw.filter(|_| {
-                LIT && lit
-                    && !matches!(passes[n].camera, PassCamera::Screen)
-                    && planned[n]
-                        .iter()
-                        .all(|p| p.batches.iter().all(|b| b.clips.is_empty()))
-            })
-        };
-        if let Some(prepare) = self.gpu.zero_base.prepare {
-            prepare(&mut self.gpu, &mut w, &self.slots, &planned, now, &|n| {
-                blend(n).is_some()
-            });
+        let phase_draw = self.blended.as_ref().filter(|_| LIT && lit).map(|b| b.0);
+        if let Some(hooks) = self.gpu.zero_base.hooks {
+            let schedule = phase_draw.map(|_| passes);
+            (hooks.prepare)(&mut self.gpu, &mut w, &self.slots, &planned, now, schedule);
         } else if self.gpu.zero_base.has_groups() {
             self.gpu.zero_base.release_groups(&mut w);
         }
@@ -709,7 +705,7 @@ impl Renderer {
             } else {
                 w.push(Command::BeginRenderPass(desc));
             }
-            if let Some(draw) = blend(n) {
+            if let Some(draw) = phase_draw.filter(|_| can_sort(pass, &planned[n])) {
                 draw(
                     self,
                     &mut w,

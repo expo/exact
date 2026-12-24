@@ -8,7 +8,7 @@
 //! scratch `exact_order` buffer before the render passes begin and bound as
 //! group 0 for that span so every draw uses `first_instance = 0`.
 
-use crate::frame::{whole, Plan, Writer};
+use crate::frame::{can_sort, whole, Plan, ScheduledPass, Writer};
 use crate::poses;
 use crate::records;
 use crate::renderer::Slot;
@@ -18,34 +18,42 @@ use exact_gpu_device::{
 
 const ALIGN: usize = 256;
 
+type Key = (usize, u32, u32);
 type PrepareFn =
-    fn(&mut super::Gpu, &mut Writer, &[Slot], &[Vec<Plan>], usize, &dyn Fn(usize) -> bool);
+    fn(&mut super::Gpu, &mut Writer, &[Slot], &[Vec<Plan>], usize, Option<&[ScheduledPass]>);
+
+// Keep the lookup out of games that never enable the fallback.
+pub(crate) struct Hooks {
+    pub(crate) prepare: PrepareFn,
+    find: fn(&ZeroBase, Key) -> Option<Handle<BindGroup>>,
+}
 
 #[derive(Default)]
 pub(crate) struct ZeroBase {
-    pub(crate) prepare: Option<PrepareFn>,
+    pub(crate) hooks: Option<&'static Hooks>,
     scratch: Option<(Handle<Buffer>, u64)>,
-    groups: Vec<((usize, u32, u32), Handle<BindGroup>)>,
+    groups: Vec<(Key, Handle<BindGroup>)>,
 }
 
 impl ZeroBase {
     pub(crate) fn for_target() -> Self {
-        Self {
-            prepare: cfg!(target_abi = "sim").then_some(super::Gpu::prepare_zero_base),
-            scratch: None,
-            groups: Vec::new(),
-        }
+        let mut base = Self::default();
+        base.set_enabled(cfg!(target_abi = "sim"));
+        base
     }
 
     pub(crate) fn set_enabled(&mut self, enabled: bool) {
-        self.prepare = enabled.then_some(super::Gpu::prepare_zero_base);
+        self.hooks = enabled.then_some(&Hooks {
+            prepare: super::Gpu::prepare_zero_base,
+            find: |base, key| {
+                let i = base.groups.binary_search_by_key(&key, |g| g.0).ok()?;
+                Some(base.groups[i].1)
+            },
+        });
     }
 
     pub(crate) fn find(&self, producer: usize, start: u32, end: u32) -> Option<Handle<BindGroup>> {
-        self.prepare?;
-        let key = (producer, start, end);
-        let i = self.groups.binary_search_by_key(&key, |g| g.0).ok()?;
-        Some(self.groups[i].1)
+        (self.hooks?.find)(self, (producer, start, end))
     }
 
     pub(crate) fn release_groups(&mut self, w: &mut Writer) {
@@ -66,12 +74,12 @@ impl super::Gpu {
         slots: &[Slot],
         planned: &[Vec<Plan>],
         now: usize,
-        blended: &dyn Fn(usize) -> bool,
+        blended: Option<&[ScheduledPass]>,
     ) {
         self.zero_base.release_groups(w);
         let mut needed = Vec::new();
         for (n, plans) in planned.iter().enumerate() {
-            let sorted = blended(n);
+            let sorted = blended.is_some_and(|passes| can_sort(&passes[n], plans));
             for plan in plans {
                 for batch in &plan.batches {
                     for &(start, end) in &batch.spans {
@@ -90,7 +98,7 @@ impl super::Gpu {
             return;
         }
         let mut data: Vec<u8> = Vec::new();
-        let mut ranges: Vec<((usize, u32, u32), u64, u64)> = Vec::with_capacity(needed.len());
+        let mut ranges = Vec::with_capacity(needed.len());
         for (producer, start, end) in needed {
             let offset = (data.len() + (ALIGN - 1)) & !(ALIGN - 1);
             data.resize(offset, 0);
