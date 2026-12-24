@@ -652,6 +652,10 @@ impl Pass<'_> {
                 self.list(size, item, input)
             }
             Split => {
+                let first = Value {
+                    size: self.graph.split_text(first.size),
+                    ..first
+                };
                 let count = match (first.literal, second.literal) {
                     (_, Literal::Text(sep)) if self.plan.str(sep).is_empty() => first.size,
                     (Literal::Text(s), Literal::Text(sep)) => {
@@ -797,6 +801,13 @@ impl Pass<'_> {
                     _ => n,
                 }),
                 None => Value::measured(first.size, Form::Number, input),
+            },
+            Sqrt => match first.number() {
+                Some(n) => self.number(exact_motion::math::sqrt(n)),
+                None => {
+                    let size = self.graph.pair(Op::Maximum, ONE, first.size);
+                    Value::measured(size, Form::Number, input)
+                }
             },
             Sin | Cos => Value::measured(ONE, Form::Number, input),
             Trim => Value::measured(first.size, Form::Text, input),
