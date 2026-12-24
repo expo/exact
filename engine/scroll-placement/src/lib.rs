@@ -17,6 +17,8 @@
 /// A single reordered row cannot carry a majority away. Verify the
 /// cancellation vote in a second pass, falling back to the first survivor.
 pub fn visible_shift(shifts: impl Iterator<Item = f64> + Clone) -> f64 {
+    // Compare shifts in layout units, as both mobile presenters do.
+    let shifts = shifts.map(|s| ((s * 64. + 0.5_f64.copysign(s)) as i64) as f64 / 64.);
     let mut first = None;
     let (mut candidate, mut balance, mut count) = (0., 0, 0);
     for shift in shifts.clone() {
@@ -213,6 +215,11 @@ impl Planner {
         self.set(F_TRANSLATED, translated);
     }
 
+    /// Travel can continue on the last published viewport during a resize.
+    pub fn published_viewport(&self) -> f64 {
+        self.geom[1]
+    }
+
     pub fn translating(&self) -> bool {
         self.has(F_TRANSLATED) && self.has(F_LIVE)
     }
@@ -313,6 +320,12 @@ impl Planner {
 
     #[inline]
     pub fn turn(&mut self, turn: Turn) -> Option<Request> {
+        self.turn_with_vote(turn, false)
+    }
+
+    /// A mixed edit may move the rows visible at delivery even when the
+    /// majority at publication did not move.
+    pub fn turn_with_vote(&mut self, turn: Turn, vote: bool) -> Option<Request> {
         let staged = self.staged();
         self.flags &= !F_STAGED;
         if self.has(F_RETIRED) {
@@ -349,7 +362,7 @@ impl Planner {
                 return self.publish_end(false);
             }
         }
-        if turn.displacement == 0. {
+        if turn.displacement == 0. && !vote {
             return None;
         }
         if !self.has(F_HAS_RUN) {

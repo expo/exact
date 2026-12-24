@@ -1,6 +1,8 @@
 package exact.android
 
 import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal const val LIST_PLACEMENT = true
 
@@ -74,26 +76,29 @@ internal class ListPlacement {
         fun unapplied(request: Request) =
             request.shownShift ?: (request.total.toDouble() - if (run == request.run) applied else 0f)
 
+        fun held() = request?.takeUnless { it.end }?.let(::unapplied) ?: 0.0
+
         // At delivery the reader can be looking at different rows from
         // those at publication. Only a new correction needs a vote.
         fun resolve(scene: SceneState, list: SceneNode, next: Request): Request {
-            val old = before ?: return next
-            if (next.end || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
-            val held = request?.takeUnless { it.end }?.let(::unapplied) ?: 0.0
-            val start = offset + held
-            val votes = HashMap<Float, Int>()
+            if (!holding || next.end || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
+            val held = held()
+            val start = list.scrollY + held
+            val votes = HashMap<Int, Int>()
             var count = 0
             var top = Float.POSITIVE_INFINITY
-            var first = 0f
+            var first = 0
             for (id in list.children) {
                 val row = scene.nodes[id] ?: continue
-                val prior = old[id]
+                if (row.children.isEmpty()) continue
+                val prior = before?.get(id)
                 if (prior == null && row.mountedAt == scene.revision) continue
                 if (prior != null && prior.generation != row.generation) continue
                 val y = prior?.y ?: row.y
                 val h = prior?.height ?: row.height
                 if (h <= 0 || y >= start + viewport || y + h <= start) continue
-                val shift = row.y - y
+                val delta = row.y - y
+                val shift = (abs(delta) * 64).roundToInt() * if (delta < 0) -1 else 1
                 if (y < top) {
                     top = y
                     first = shift
@@ -101,9 +106,12 @@ internal class ListPlacement {
                 votes[shift] = (votes[shift] ?: 0) + 1
                 count++
             }
-            if (count == 0) return next
+            if (count == 0) {
+                val old = before ?: return next
+                if (old.values.none { it.y < start + viewport && it.y + it.height > start }) return next
+            }
             val shift = votes.entries.firstOrNull { it.value > count / 2 }?.key ?: first
-            return next.copy(shownShift = held + shift)
+            return next.copy(shownShift = held + shift / 64.0)
         }
     }
 
@@ -115,9 +123,14 @@ internal class ListPlacement {
     private lateinit var send: (ListReport) -> Unit
     private lateinit var moved: (SceneNode) -> Unit
 
-    fun remember(node: SceneNode, y: Float, height: Float) {
+    fun remember(node: SceneNode, y: Float, height: Float, retiring: Boolean = false) {
         val state = mounts[node.parentId] ?: return
-        if (!state.holding) return
+        if (!state.holding || node.children.isEmpty()) return
+        // Scrolling recycles offscreen wrappers without editing the rows.
+        if (retiring) {
+            val start = state.offset + state.held()
+            if (y + height <= start || y >= start + state.viewport) return
+        }
         val rows = state.before ?: HashMap<Int, OldRow>().also { state.before = it }
         rows[node.id] = OldRow(node.generation, y, height)
     }

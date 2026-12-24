@@ -984,6 +984,7 @@ impl List {
                     != items.iter().position(|r| r.identity == source)
             });
             if moved {
+                self.placement.shown = None;
                 self.offset = self.offset.clamp(-index.leading(), index.max_offset(port));
             } else {
                 let restore = |old| index.position(&self.row(old).identity);
@@ -1028,7 +1029,7 @@ impl List {
     fn children(&self) -> Result<Vec<Child>, Trap> {
         self.window_children().map(|(children, _)| children)
     }
-    fn window_children(&self) -> Result<(Vec<Child>, [Range<usize>; 2]), Trap> {
+    fn window_children(&self) -> Result<(Vec<Child>, [Range<usize>; 3]), Trap> {
         let index = self.index.borrow();
         if index.total_height() * 64. > f64::from(i32::MAX) {
             return Err(
@@ -1040,7 +1041,7 @@ impl List {
         #[cfg(not(exact_core_product))]
         let port = port.filter(|_| !self.keep_initial_page || index.len() > self.options.initial);
         let initial = 0..self.options.initial.min(index.len());
-        let mut host = 0..0;
+        let mut deferred = [0..0, 0..0];
         let (ranges, overscan) = match port {
             None => (vec![initial.clone()], initial),
             Some((port, ..)) => {
@@ -1049,8 +1050,8 @@ impl List {
                     index.cover(&mut window, row..row + 1);
                 }
                 if let Some(at) = self.deferred_offset() {
-                    let band = index.host_band(at, port).map_err(corrupt)?;
-                    host = index.cover(&mut window, band);
+                    let bands = self.deferred_bands(&index, at, port).map_err(corrupt)?;
+                    deferred = bands.map(|band| index.cover(&mut window, band));
                 }
                 (window.segments, window.overscan)
             }
@@ -1069,7 +1070,8 @@ impl List {
             children.extend((start..end).map(Child::Row));
             cursor = end;
         }
-        Ok((children, [overscan, host]))
+        let [host, shown] = deferred;
+        Ok((children, [overscan, host, shown]))
     }
     fn placed(&mut self, turn: &Turn<'_>, parent: SlotId) {
         let slots = turn.collection(parent).expect("list collection").iter();

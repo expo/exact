@@ -451,7 +451,7 @@ impl SizeIndex {
     }
 
     /// Both the destination and a deferred clip can require fresh measurements.
-    pub fn bands_measured(&self, bands: [Range<usize>; 2]) -> bool {
+    pub fn bands_measured<const N: usize>(&self, bands: [Range<usize>; N]) -> bool {
         bands
             .into_iter()
             .all(|band| band.is_empty() || self.range_measured(band))
@@ -552,7 +552,9 @@ impl SizeIndex {
     /// must not mount or wait for measurements of the intervening rows.
     /// Return only a band that needs a separate measurement check.
     pub fn cover(&self, window: &mut Window, band: Range<usize>) -> Range<usize> {
-        if band.start < window.overscan.start || band.end > window.overscan.end {
+        if !band.is_empty()
+            && (band.start < window.overscan.start || band.end > window.overscan.end)
+        {
             window.segments.extend(self.tree.positive_ranges(&band, 0));
             Self::merge_segments(&mut window.segments);
             band

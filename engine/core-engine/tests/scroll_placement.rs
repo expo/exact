@@ -717,6 +717,51 @@ fn the_visible_majority_outvotes_a_single_reordered_row() {
     }
 }
 
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn a_prepend_remeasuring_position_dependent_rows_uses_the_visible_majority() {
+    let app = source("", 200)
+        .replace("i == 180 && count > 200", "i >= 12")
+        .replace("height=200", "height=240");
+    let mut lab = Lab::from_source(&app, Some(0.5));
+    lab.drag_to(400., 7800.);
+    lab.press("prepend");
+    assert_eq!(lab.row().map(|row| row.total), Some(120.));
+}
+
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn a_drop_with_a_resize_holds_the_offset_through_measurement() {
+    let mut lab = Lab::from_source(
+        r#"component App:
+  state items = ["a","b","c","d","e","f","g","h","i","j"]
+  state port = 200
+  action drop(item: string, before: option<string>):
+    items = ["a","b","d","e","f","c","g","h","i","j"]
+    port = 190
+  view:
+    list id="list" testId="list" listStyle="none" width="100%" virtualized=true reorderdrop=drop estimated-item-height=40 height=port:
+      for row in items key=row:
+        box reorderFor="list" width=40 height=40
+"#,
+        Some(0.5),
+    );
+    lab.drag_to(80., 200.);
+    assert_eq!(
+        lab.engine.post(Event::Native {
+            target: lab.target(),
+            kind: exact_scene::NativeEvent::ReorderDrop,
+            request: 0,
+            value: r#"["c","g","list","list"]"#.into(),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(lab.engine.run(), Verdict::Accepted);
+    lab.take().unwrap();
+    assert_eq!(lab.snapshot.item(lab.list).unwrap().node.height, 190.);
+    assert_eq!(lab.row(), None);
+}
+
 /// A reader who drags from an end the host applied without an echo leaves it.
 #[test]
 fn a_drag_from_an_unechoed_end_breaks_the_pin() {

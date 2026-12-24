@@ -477,6 +477,7 @@ class SceneState : ProgressOwner() {
             for (id in removedIds) {
                 scrollRequests?.remove(id)
                 val old = removeNodeEntry(id)
+                if (LIST_PLACEMENT && old != null) placements.remember(old, old.y, old.height, retiring = true)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 if (SCROLL_SNAP) removeSnap(id)
@@ -602,6 +603,7 @@ class SceneState : ProgressOwner() {
             if ((mask and MASK_GEOM) != 0) {
                 val nextGeneration = buf.int
                 if (isNew || node.generation != nextGeneration) {
+                    if (LIST_PLACEMENT && !isNew) placements.remember(node, oldY, oldH, retiring = true)
                     val previous = savedMounts?.get(id)?.takeIf { it.generation == nextGeneration }
                     node.mountedAt = previous?.mountedAt ?: revision
                     node.inputToken = previous?.token

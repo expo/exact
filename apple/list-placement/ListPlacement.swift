@@ -8,6 +8,7 @@ private final class UIKitPlacement: AppliedPlacement {
   var pendingHeight: CGFloat?
   var translation: CGFloat = 0
   var incoming: UInt32 = 0
+  var origin: CGFloat?
   var visible: [(id: UInt32, generation: UInt32, top: Float)] = []
   var resolved: (sequence: UInt32, shift: Double)?
 
@@ -20,18 +21,18 @@ private final class UIKitPlacement: AppliedPlacement {
       incoming = 0
     }
     guard let row, row.sequence == incoming else { return }
+    guard !visible.isEmpty else { return }
     var votes = [Float: Int]()
     var first: Float?
     var count = 0
     for old in visible {
       guard let node = snapshot.node(old.id), node.generation == old.generation else { continue }
-      let shift = node.y - old.top
+      let shift = ((node.y - old.top) * 64).rounded() / 64
       first = first ?? shift
       votes[shift, default: 0] += 1
       count += 1
     }
-    guard let first else { return }
-    let shift = votes.first { $0.value > count / 2 }?.key ?? first
+    let shift = votes.first { $0.value > count / 2 }?.key ?? first ?? 0
     resolved = (row.sequence, Double(translation) + Double(shift))
   }
 
@@ -57,6 +58,14 @@ private final class UIKitPlacement: AppliedPlacement {
       }
     #endif
     translation = -shift
+    // UIKit owns deceleration and bounce. Give it the end expressed in
+    // gesture coordinates so the translated end has the same rubber band.
+    if gesture {
+      let height = pendingHeight ?? scroll.contentSize.height
+      pendingHeight = height
+      let limit = max(0, height - translation)
+      if scroll.contentSize.height != limit { scroll.contentSize.height = limit }
+    }
     for layer in layers {
       shifted.append((layer, layer.position.y))
       layer.position.y += shift
@@ -138,13 +147,16 @@ private final class UIKitPlacement: AppliedPlacement {
 extension SessionView {
   func captureListRows(_ id: UInt32, _ sequence: UInt32) {
     guard let snapshot, let scroll = views[id] as? UIScrollView,
-      let state = ListPlacementHost.existing(on: snapshot)?.existingState(id),
-      sequence > state.sequence, state.resolved?.sequence != sequence
+      let node = snapshot.node(id)
     else { return }
+    let state = ListPlacementHost.on(snapshot).state(id, node.generation)
+    guard sequence > state.sequence else { return }
     state.incoming = sequence
+    state.origin = scroll.contentOffset.y
     state.visible.removeAll(keepingCapacity: true)
-    let start = Float(scroll.contentOffset.y + state.translation)
-    let end = start + Float(scroll.bounds.height)
+    let inset = scroll.adjustedContentInset
+    let start = Float(scroll.contentOffset.y + inset.top + state.translation)
+    let end = start + Float(scroll.bounds.height - inset.top - inset.bottom)
     for child in snapshot.children(id) {
       guard let node = snapshot.node(child), node.height > 0,
         node.y < end, node.y + node.height > start, !snapshot.children(child).isEmpty
@@ -234,13 +246,17 @@ extension SessionView {
 
   /// A status bar tap names a destination even if it interrupts deceleration.
   func revealListStart(_ scroll: UIScrollView) {
+    let id = UInt32(clamping: scroll.tag)
+    guard let snapshot else { return }
+    let host = ListPlacementHost.existing(on: snapshot)
+    let shown = scroll.contentOffset.y + (host?.existingState(id)?.translation ?? 0)
+    guard shown + scroll.adjustedContentInset.top > 0 else { return }
     beginListGesture(scroll)
-    guard let snapshot,
-      let state = ListPlacementHost.existing(on: snapshot)?
-        .existingState(UInt32(clamping: scroll.tag))
-    else { return }
+    guard let state = ListPlacementHost.existing(on: snapshot)?.existingState(id) else { return }
+    // Start UIKit's animation at the displayed position. Passive requests
+    // arriving during the animation cannot redirect it.
+    applyListPlacements(revealing: id)
     state.revealingStart = true
-    applyListPlacements()
   }
 
   // A resize can call the delegate during a drag. Only a physical step or
@@ -257,23 +273,22 @@ extension SessionView {
     return moved || (ending && state.moved) || reports.pending[id]?.interactive == true
   }
 
-  /// The native range can outlive a shrink. Bound the shown clip before
-  /// another movement can reveal space beyond the translated document.
+  /// A removal can leave the native start above the first translated row.
   func boundListDrag(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     guard !reports.applying, let snapshot,
       let state = ListPlacementHost.existing(on: snapshot)?.existingState(id),
-      state.translation != 0
+      state.translation < 0
     else { return }
-    let inset = scroll.adjustedContentInset
-    let size = state.pendingHeight ?? scroll.contentSize.height
-    let end = max(-inset.top, size - scroll.bounds.height + inset.bottom)
-    let y = scroll.contentOffset.y + state.translation
-    let bounded = min(end, max(-inset.top, y))
-    guard y != bounded else { return }
+    let start = -scroll.adjustedContentInset.top - state.translation
+    guard scroll.contentOffset.y < start else { return }
+    // Setting the offset can reenter the delegate synchronously. The outer
+    // callback owns this movement sample.
+    let previous = state.lastY
     reports.applying = true
-    scroll.contentOffset.y = bounded - state.translation
+    scroll.contentOffset.y = start
     reports.applying = false
+    state.lastY = previous
   }
 
   /// Deliver rest after the last report. The same scroll view can start another drag
@@ -302,7 +317,9 @@ extension SessionView {
   }
 
   /// An empty take only has work if a gesture was waiting for its last report.
-  func applyListPlacements(staging: Bool = false, afterEmptyTake: Bool = false) {
+  func applyListPlacements(
+    staging: Bool = false, afterEmptyTake: Bool = false, revealing: UInt32? = nil
+  ) {
     guard let session, let snapshot, let host = ListPlacementHost.existing(on: snapshot),
       !host.entries.isEmpty
     else { return }
@@ -313,13 +330,14 @@ extension SessionView {
         let node = snapshot.node(id), state.generation == node.generation
       else { continue }
       let row: ListPlacementRow? = snapshot.row(id, .scrollplacement)
-      if state.revealingStart, let placed = state.take(row, live: false) {
-        state.settle(scroll)
-        answer(session, snapshot, scroll, placed.answer)
-        answered = true
-        continue
-      }
+      if let revealing, revealing != id { continue }
       if staging, let row {
+        // Layout may already have paid part of the shift through document padding.
+        if let origin = state.origin, state.resolved?.sequence == row.sequence {
+          state.resolved?.shift -= Double(scroll.contentOffset.y - origin)
+        }
+        state.origin = nil
+        if state.revealingStart { continue }
         if row.sequence > state.sequence && row.kind == 1 {
           state.shiftRows(scroll, self, by: -CGFloat(state.shift(row)))
         }
@@ -329,8 +347,10 @@ extension SessionView {
       guard
         let placed = state.take(
           row,
-          live: state.gesture || scroll.isDragging || scroll.isDecelerating
-            || host.resting.contains(id))
+          live: revealing == nil && !state.revealingStart
+            && (state.gesture || scroll.isDragging
+              || scroll.isDecelerating || host.resting.contains(id)),
+          leavingEnd: revealing != nil, superseded: state.revealingStart)
       else {
         if row == nil { state.settle(scroll) }
         continue

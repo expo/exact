@@ -2,7 +2,6 @@
 @MainActor func replay() {
   replaying = true
   var view = SessionView()
-  let row = UIView(8)
   while let line = readLine() {
     let parts = line.split(separator: "|", omittingEmptySubsequences: false)
     let word = parts[0].split(separator: " ")
@@ -10,13 +9,11 @@
     if word[0] == "open" {
       view = SessionView()
       view.holding = true
-      view.views[8] = row
-      row.layer.position.y = 0
       answers.removeAll()
     }
     let scroll = view.views[7] as! UIScrollView
     let snapshot = view.snapshot!
-    func mount() {
+    func readWrappers() {
       let fields = parts[1].split(separator: " ")
       snapshot.wrappers.removeAll()
       for i in stride(from: 0, to: fields.count, by: 4) {
@@ -25,10 +22,18 @@
           height: Float(fields[i + 3])!)
       }
     }
+    func layout() {
+      scroll.subviews = snapshot.children(7).map { id in
+        let row = view.views[id] ?? UIView(Int(id))
+        view.views[id] = row
+        row.layer.position.y = CGFloat(snapshot.wrappers[id]!.y)
+        return row
+      }
+    }
     switch word[0] {
     case "open":
-      mount()
-      scroll.subviews = [row]
+      readWrappers()
+      layout()
       scroll.bounds.size.height = number(1)
       scroll.contentSize.height = number(2)
       scroll.contentOffset.y = number(3)
@@ -44,8 +49,9 @@
       if let incoming = snapshot.row {
         captureListPlacementsHook(view, Revision(scroll_placements: [incoming]))
       }
-      mount()
+      readWrappers()
       view.noteListPlacements([7])
+      layout()
       scroll.bounds.size.height = number(1)
       snapshot.size.height = number(2)
       scroll.contentSize = view.listSize(scroll, 7, snapshot.size)
@@ -69,7 +75,12 @@
     case "empty": view.applyListPlacements(afterEmptyTake: true)
     default: fatalError(line)
     }
-    print("frame", scroll.contentOffset.y, scroll.contentOffset.y - row.layer.position.y)
+    let shifts = scroll.subviews.map { row in
+      CGFloat(snapshot.wrappers[UInt32(row.tag)]!.y) - row.layer.position.y
+    }
+    let shift = shifts.first!
+    check(shifts.allSatisfy { abs($0 - shift) < 0.001 }, "layers disagree on the shown offset")
+    print("frame", scroll.contentOffset.y, scroll.contentOffset.y + shift)
     fflush(nil)
   }
 }

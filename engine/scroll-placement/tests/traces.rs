@@ -1285,6 +1285,7 @@ fn visible_survivors_choose_the_shift_before_rounding() {
     for (tops, expected) in [
         (&[4000., 0., 0., 0., 0.][..], 0.),
         (&[-160., 40., 40.], 40.),
+        (&[-160., 1600., 1600.0001], 1600.),
         (&[120., -40., -40., 0.], 120.),
         (&[120., -40., 0.], 120.),
         (&[], 0.),
@@ -1341,4 +1342,24 @@ fn a_translated_edit_survives_range_changes_and_lift() {
             matches!(trace.core.pending().unwrap().payload, Payload::Delta { total, .. } if total == shift)
         );
     }
+}
+
+#[test]
+fn a_mixed_edit_renews_the_vote_even_when_the_total_stays_the_same() {
+    let mut t = Trace::new(policy(Start::Start, false), Mutant::None);
+    t.core.set_translated(true);
+    t.edit(200, 8000., true, 0.);
+    t.host.begin_drag();
+    t.notice();
+    let page = t.edit(202, 8080., true, 80.).unwrap();
+    let reorder = Turn {
+        geometry: t.geometry,
+        displacement: 0.,
+        reveal: false,
+    };
+    assert!(t.core.turn(reorder).is_none());
+    assert_eq!(t.core.pending(), Some(page));
+    let next = t.core.turn_with_vote(reorder, true).unwrap();
+    assert_eq!(next.sequence, page.sequence + 1);
+    assert_eq!(next.payload, page.payload);
 }

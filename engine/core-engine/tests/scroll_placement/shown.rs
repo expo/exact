@@ -32,6 +32,15 @@ impl Case {
         let plan = contract::compile(&format!(r#"component App:
   state first = 0
   state extra = 0
+  state edit = 0
+  action splice:
+    edit = 1
+  action replace:
+    edit = 2
+    first = -2
+  action grow:
+    extra = 40
+    first = -40
   state mixed = false
   action page:
     first = first - {page}
@@ -48,8 +57,11 @@ impl Case {
       button "append" press=append testId="append"
       button "resize" press=resize testId="resize"
       button "trim" press=trim testId="trim"
+      button "splice" press=splice testId="splice"
+      button "replace" press=replace testId="replace"
+      button "grow" press=grow testId="grow"
       list virtualized=true testId="list" width="100%" listStyle="none" estimated-item-height={height} height=(mixed ? 200 : {port}) scrollFollowEnd={follow}:
-        for i in range({count} + extra - first) key=i + first:
+        for i in range({count} + extra - first) key=(edit == 1 && i + first <= 11 ? i + first - 1 : edit == 2 && i >= 18 && i <= 22 ? 200 + i : i + first):
           row width="100%" height=(mixed && i + first == 20 ? 60 : {height}) testId=`row-${{i + first}}`
 "#, page = if height == 80 {20} else {2})).unwrap();
         let mut engine = CoreEngine::new(
@@ -206,6 +218,22 @@ impl Case {
                 row.sequence, row.kind, row.input_epoch, row.run, row.total
             );
         }
+        let list = self.snapshot.item(self.list).unwrap();
+        let covered: f64 = list
+            .children
+            .iter()
+            .filter_map(|&id| {
+                let item = self.snapshot.item(id)?;
+                let top = item.node.y as f64 - self.expected;
+                let bottom = top + item.node.height as f64;
+                (!item.children.is_empty()).then_some((bottom.min(port) - top.max(0.)).max(0.))
+            })
+            .sum();
+        if covered < port - 1. / 3. {
+            self.errors.push(format!(
+                "{command}: only {covered} of {port} points mounted"
+            ));
+        }
         self.send(host, &command);
         // Check the surviving wrappers as well as the absolute offset. A
         // minority on the other side of a height change can move.
@@ -265,7 +293,7 @@ impl Case {
         self.send(host, "begin");
         for word in steps.split_whitespace() {
             match word {
-                "append" | "page" | "resize" | "trim" => {
+                "append" | "page" | "resize" | "trim" | "splice" | "replace" | "grow" => {
                     let node = self.find(word);
                     self.event(Event::Press { node });
                     self.take();
@@ -293,7 +321,7 @@ impl Case {
             self.errors
                 .push(format!("rest {} expected {finish}", self.raw))
         }
-        if finish == 2312. || finish == 3912. {
+        if self.errors.is_empty() && (finish == 2312. || finish == 3912.) {
             let id = self.find("row-9");
             let wrapper = self.snapshot.parent(id).unwrap();
             let y = self.snapshot.item(wrapper).unwrap().node.y as f64 - self.shown;
@@ -347,6 +375,25 @@ pub fn exercise(command: &mut Command) {
             false,
             "-4 flush page =1600 -204.333333 lift queue",
             2591.666667,
+        ),
+        (400., 200, 40, false, "splice -80 =40 lift queue", 360.),
+        (
+            400.,
+            200,
+            40,
+            false,
+            "page =80 splice -80 =40 lift queue",
+            440.,
+        ),
+        (400., 200, 40, false, "replace 240 =0 lift queue", 640.),
+        (7800., 200, 40, true, "grow =1600 -50 lift queue", 9350.),
+        (
+            7800.,
+            200,
+            40,
+            true,
+            "page =80 -50 flush 50 flush lift queue drain append =0",
+            7920.,
         ),
         (0., 200, 40, false, "page =0 lift queue", 0.),
         (

@@ -22,7 +22,7 @@ pub(super) struct Placement {
     /// Edits not yet in the scene. Keep the issued total unchanged until publication.
     displacement: f64,
     /// All passes for one edit use the same visible keys and their original tops.
-    shown: Option<Rc<[(Rc<str>, f64)]>>,
+    pub(super) shown: Option<Rc<[(Rc<str>, f64)]>>,
     /// The request the last projection carried.
     published: Option<Request>,
     /// A reveal ran since the planner's last turn.
@@ -161,6 +161,25 @@ impl List {
         (end || self.placement.unapplied() != 0.).then_some(at)
     }
 
+    // When both ends grow, the translated clip can be far from both
+    // the gesture offset and the measured end reserved for a pinned reader.
+    pub(super) fn deferred_bands(
+        &self,
+        index: &SizeIndex,
+        at: f64,
+        height: f64,
+    ) -> Result<[Range<usize>; 2], IndexError> {
+        let shift = self.placement.unapplied();
+        let planner = &self.placement.planner;
+        let travel = height.max(planner.published_viewport());
+        let shown = if TRANSLATED && (travel > height || (shift != 0. && planner.from_end())) {
+            index.window_band(at + shift - index.leading(), height, [travel; 2])?
+        } else {
+            0..0
+        };
+        Ok([index.host_band(at, height)?, shown])
+    }
+
     /// Subscribe separately from the keys. A policy-only change must not walk
     /// the membership, and an append must capture its anchor under the new policy.
     pub(super) fn read_follow(&mut self, p: &Plan, scope: &mut dyn Scope) -> Result<(), Trap> {
@@ -249,10 +268,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 return Some(((end + index.leading()).max(0.), WindowTarget::PrepareEnd));
             }
         }
-        // New rows can be shorter than estimated in either visible window.
-        let host = index.host_band(list.deferred_offset()?, height).ok()?;
+        // New rows can be shorter than estimated in any visible window.
+        let at = list.deferred_offset()?;
+        let [host, shown] = list.deferred_bands(&index, at, height).ok()?;
         let landing = index.window_band(list.offset, height, [0.; 2]).ok()?;
-        (!index.bands_measured([host, landing])).then(|| list.prepare_current(&index))
+        (!index.bands_measured([host, landing, shown])).then(|| list.prepare_current(&index))
     }
 
     fn placing_mut(&mut self, id: SlotId) -> Option<&mut List> {
@@ -308,13 +328,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 end_measured: list.len() == 0
                     || (list.port.is_some() && end_measured(&index, height)),
             };
-            list.placement.shown = None;
+            // A zero majority here can become nonzero before delivery. A
+            // fresh sequence also distinguishes this edit from a retry.
+            let shown = list.placement.shown.take();
+            let vote = list.placement.planner.translating()
+                && list.placement.staged() == 0.
+                && shown.is_some_and(|rows| {
+                    rows.iter().any(|(key, top)| {
+                        index.position(key).and_then(|i| index.prefix(i)) != Some(*top)
+                    })
+                });
             list.placement.planner.set_pixel(pixel);
-            list.placement.planner.turn(Turn {
-                geometry,
-                displacement: list.placement.staged(),
-                reveal: core::mem::take(&mut list.placement.revealed),
-            });
+            list.placement.planner.turn_with_vote(
+                Turn {
+                    geometry,
+                    displacement: list.placement.staged(),
+                    reveal: core::mem::take(&mut list.placement.revealed),
+                },
+                vote,
+            );
             if offer_end {
                 list.placement.planner.publish_end(true);
             }

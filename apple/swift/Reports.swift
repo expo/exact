@@ -185,9 +185,9 @@ extension SessionView: UIScrollViewDelegate {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return false }
     interruptEndReveal(scroll)
+    revealListStartHook(self, scroll)
     if scroll.contentOffset.y + scroll.adjustedContentInset.top > 0 {
       reports.scrollingToTop.insert(id)
-      revealListStartHook(self, scroll)
     }
     return true
   }

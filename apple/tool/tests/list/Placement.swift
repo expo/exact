@@ -323,7 +323,7 @@ var answers = [(sequence: UInt32, run: UInt32, offset: Double, cancelled: Bool)]
   DispatchQueue.main.drain()
   check(scroll.contentOffset.y == 0, "the passive correction overrode a trip to the start")
   check(
-    answers.contains { $0.sequence == 1 && $0.offset == 100 }, "the reveal left a pending total")
+    answers.contains { $0.sequence == 1 && $0.offset == 125 }, "the reveal left a pending total")
 
   // A synchronous delegate can present another edit before the first write returns.
   view.snapshot = Snapshot()
@@ -409,3 +409,55 @@ exercise()
 shrink(duringDrag: true)
 shrink(duringDrag: false)
 shrink(duringDrag: true, recycle: true)
+
+// A delivery can arrive between two samples or while a reveal is animating.
+@MainActor func delivery() {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  let row = UIView(8)
+  scroll.subviews = [row]
+  view.views[8] = row
+  scroll.bounds.size.height = 200
+  scroll.contentSize.height = 8000
+  scroll.contentOffset.y = 400
+  for i in 0..<5 {
+    snapshot.wrappers[UInt32(i + 10)] = .init(y: 400 + 40 * Float(i), height: 40)
+  }
+  func apply(_ seq: UInt32, _ deltas: [Float], _ total: Float, paid: CGFloat = 0) {
+    let next = ExactSceneScrollPlacement(
+      sequence: seq, kind: 1, input_epoch: 1, run: 1, total: total)
+    captureListPlacementsHook(view, Revision(scroll_placements: [next]))
+    snapshot.row = next
+    for (i, shift) in deltas.enumerated() { snapshot.wrappers[UInt32(i + 10)]!.y += shift }
+    noteListPlacementsHook(view, Revision())
+    scroll.contentOffset.y += paid
+    stageListPlacementsHook(view)
+    applyListPlacementsHook(view)
+  }
+  var shown: CGFloat { scroll.contentOffset.y - row.layer.position.y }
+  scroll.adjustedContentInset.top = 98
+  apply(1, [0, 0, 0, 20, 20], 0)
+  check(shown == 420, "the first delivery counted rows under the bar")
+  apply(2, Array(repeating: 104, count: 5), 80, paid: 24)
+  check(shown == 524, "the native padding adjustment ran twice")
+  scroll.adjustedContentInset.top = 0
+  beginListGestureHook(view, scroll)
+  apply(3, [4000, 1600, 1600.00025, 1600.0005, 1600.00075], 1680)
+  check(abs(shown - 2124) < 0.01, "fractional rows split a majority")
+  scroll.contentOffset.y = -1620
+  boundListDragHook(view, scroll)
+  check(abs(shown + 20) < 0.01, "a prepend suppressed native overscroll")
+  scroll.contentOffset.y = 0
+  revealListStartHook(view, scroll)
+  check(abs(shown - 1600) < 0.01 && row.layer.position.y == 0, "a reveal lost the shown origin")
+  check(answers.last?.offset == shown, "the reveal acknowledged the old offset")
+  scroll.contentOffset.y = 120
+  apply(4, Array(repeating: 80, count: 5), 1760)
+  check(shown == 120 && answers.last?.cancelled == true, "an edit interrupted a reveal")
+  scroll.contentOffset.y = 0
+  resumeListPlacementsHook(view, scroll)
+  DispatchQueue.main.drain()
+  check(shown == 0, "the reveal failed to settle at the start")
+}
+delivery()
