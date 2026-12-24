@@ -1,8 +1,7 @@
-//! Pure static row-body dependency scanner (`Input` and `RowDependencies`)
-//! shared by the JavaScript list emitter and native row invalidation.
+//! Static dependencies of row expressions and their executable derives.
 
 use exact_plan::{
-    bytecode::transitive_instructions, Code, NodesId, Opcode, Plan, RegionKind, RegionsId, Stdlib,
+    bytecode::instructions_of, ArmsId, Code, Opcode, Plan, RegionKind, RegionsId, Stdlib,
 };
 use std::collections::BTreeSet;
 
@@ -36,89 +35,115 @@ pub struct RowDependencies {
     pub opaque: bool,
 }
 
-fn out_of(mask: u64, shift: u32) -> u64 {
-    // The high bit represents every greater depth, so extend it on a shift.
-    ((mask as i64) >> shift.min(63)) as u64
+// Resolve the read in the expression's own frame before counting from the
+// row's parent. Frames within the row contribute no external dependency.
+fn outer_bit(
+    plan: &Plan,
+    parent: Option<ArmsId>,
+    reader: Option<ArmsId>,
+    depth: usize,
+) -> Option<u64> {
+    let mut target = reader?;
+    for _ in 0..depth {
+        target = plan.region(plan.arm(target).region).arm?;
+    }
+    Some(
+        plan.frame_cut(parent, Some(target))
+            .map_or(0, |d| 1 << d.min(63)),
+    )
 }
 
-/// Scan every expression inside `region`'s first arm (its row subtree) and
-/// return all external inputs and enclosing frame depths read.
+/// Collect the inputs and enclosing frames read by a region's row subtree.
 pub fn row_dependencies(plan: &Plan, region: RegionsId) -> RowDependencies {
+    let row = plan.region(region);
     let mut inputs = BTreeSet::new();
-    let mut frames: u64 = 0;
+    let mut outer_frames = 0;
     let mut opaque = false;
-
-    let mut scan_code = |code: Code, depth: u32| {
-        for inst in transitive_instructions(plan, plan.code(code)) {
-            let Ok(inst) = inst else {
-                opaque = true;
-                continue;
-            };
-            let idx = inst.args[0] as usize;
-            let input = match inst.op {
-                Opcode::LoadSlot => Input::Slot(idx),
-                Opcode::LoadDerive if plan.unsettled_body(idx as u32).is_none() => {
-                    Input::Derive(idx)
-                }
-                Opcode::LoadResource | Opcode::CurrentResource => Input::Resource(idx),
-                Opcode::PendingResource => Input::PendingResource(idx),
-                Opcode::FailedResource | Opcode::FailureResource => Input::FailedResource(idx),
-                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
-                    Input::PendingMutation(idx)
-                }
-                // A tail can change without changing the head or the page list.
-                Opcode::HasMoreResource
-                | Opcode::CappedResource
-                | Opcode::PendingMoreResource
-                | Opcode::FailedMoreResource
-                | Opcode::FailureMoreResource => {
+    let mut seen = BTreeSet::new();
+    let mut bodies = Vec::new();
+    let mut scan = |code: Code, arm: Option<ArmsId>| {
+        bodies.push((code, arm));
+        while let Some((code, arm)) = bodies.pop() {
+            for inst in instructions_of(plan.code_at(code)) {
+                let Ok(inst) = inst else {
                     opaque = true;
                     continue;
-                }
-                Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
-                    frames |= out_of(1u64 << idx.min(63), depth);
-                    continue;
-                }
-                Opcode::Call if Stdlib::from_wire(idx as u8) == Some(Stdlib::PerformanceNow) => {
-                    Input::Clock
-                }
-                _ => continue,
-            };
-            inputs.insert(input);
+                };
+                let idx = inst.args[0] as usize;
+                let input = match inst.op {
+                    Opcode::LoadSlot => Input::Slot(idx),
+                    Opcode::LoadDerive => {
+                        if let Some(derive) = plan.unsettled_body(idx as u32) {
+                            if plan.frame_cut(arm, derive.owner).is_none() {
+                                opaque = true;
+                            } else if seen.insert(idx) {
+                                bodies.push((derive.body, derive.owner));
+                            }
+                            continue;
+                        }
+                        Input::Derive(idx)
+                    }
+                    Opcode::LoadResource | Opcode::CurrentResource => Input::Resource(idx),
+                    Opcode::PendingResource => Input::PendingResource(idx),
+                    Opcode::FailedResource | Opcode::FailureResource => Input::FailedResource(idx),
+                    Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
+                        Input::PendingMutation(idx)
+                    }
+                    // A tail can change without changing the head or the page list.
+                    Opcode::HasMoreResource
+                    | Opcode::CappedResource
+                    | Opcode::PendingMoreResource
+                    | Opcode::FailedMoreResource
+                    | Opcode::FailureMoreResource => {
+                        opaque = true;
+                        continue;
+                    }
+                    Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
+                        match outer_bit(plan, row.arm, arm, idx) {
+                            Some(bit) => outer_frames |= bit,
+                            None => opaque = true,
+                        }
+                        continue;
+                    }
+                    Opcode::Call
+                        if Stdlib::from_wire(idx as u8) == Some(Stdlib::PerformanceNow) =>
+                    {
+                        Input::Clock
+                    }
+                    _ => continue,
+                };
+                inputs.insert(input);
+            }
         }
     };
 
-    let roots = plan.region(region).arms.iter();
-    let mut pending: Vec<_> = roots.map(|arm| (None, Some(arm), 0)).collect();
-    while let Some((parent, arm, depth)) = pending.pop() {
-        // Only a root must match the arm. A direct child belongs to its parent.
-        let inside = |node, owner| node == parent && (parent.is_some() || owner == arm);
-        let nodes = plan.nodes.iter().enumerate();
-        for (i, node) in nodes.filter(|(_, n)| inside(n.parent, n.arm)) {
-            for b in node.bindings.iter() {
-                scan_code(plan.binding(b).expr, depth);
-            }
-            if let Some(surface) = node.surface {
-                for arg in plan.surface(surface).args.iter() {
-                    scan_code(plan.surface_arg(arg).expr, depth);
-                }
-            }
-            pending.push((Some(NodesId(i as u32)), None, depth));
+    // Every child has its parent's arm. Walking arms also counts branches
+    // that introduce a frame without binding a value.
+    let inside = |arm| {
+        row.arms
+            .iter()
+            .any(|root| plan.frame_cut(arm, Some(root)).is_some())
+    };
+    for node in plan.nodes.iter().filter(|n| inside(n.arm)) {
+        for binding in node.bindings.iter() {
+            scan(plan.binding(binding).expr, node.arm);
         }
-        for row in plan.regions.iter().filter(|r| inside(r.parent, r.arm)) {
-            scan_code(row.subject, depth);
-            if row.key.len > 0 {
-                scan_code(row.key, depth);
+        if let Some(surface) = node.surface {
+            for arg in plan.surface(surface).args.iter() {
+                scan(plan.surface_arg(arg).expr, node.arm);
             }
-            let nested =
-                depth + u32::from(matches!(row.kind, RegionKind::Each | RegionKind::Match));
-            pending.extend(row.arms.iter().map(|id| (None, Some(id), nested)));
+        }
+    }
+    for nested in plan.regions.iter().filter(|r| inside(r.arm)) {
+        scan(nested.subject, nested.arm);
+        if nested.kind == RegionKind::Each {
+            scan(nested.key, nested.arms.iter().next());
         }
     }
 
     RowDependencies {
         inputs: inputs.into_iter().collect(),
-        outer_frames: out_of(frames, 1),
+        outer_frames,
         opaque,
     }
 }

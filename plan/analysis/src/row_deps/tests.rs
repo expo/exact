@@ -1,50 +1,128 @@
-use super::*;
-use exact_plan::{asm::Asm, builder::PlanBuilder, BindingKind, BindingsRow, TypeKind, Value};
+use super::{row_dependencies, Input, RowDependencies};
+use exact_plan::{
+    asm::Asm, builder::PlanBuilder, ArmsId, BindingKind, BindingsRow, Code, NodesId, Opcode,
+    RegionKind, RegionsId, TypeKind, Value,
+};
+
+fn each(
+    plan: &mut PlanBuilder,
+    parent: Option<NodesId>,
+    arm: Option<ArmsId>,
+    order: u32,
+) -> (RegionsId, ArmsId) {
+    let subject = plan.constant(&Value::list(vec![Value::Number(1.)]));
+    let mut key = Asm::new();
+    key.load_item(0);
+    let key = plan.code(key);
+    let (region, arms) = plan.region(RegionKind::Each, parent, arm, order, subject, key, 1);
+    (region, arms[0])
+}
+
+fn bind(plan: &mut PlanBuilder, arm: ArmsId, expr: Code) {
+    let binding = BindingsRow {
+        kind: BindingKind::Style,
+        id: 0,
+        written: true,
+        expr,
+    };
+    plan.node(0, None, Some(arm), 1, &[binding], &[], None);
+}
 
 #[test]
-fn nested_rows_follow_executable_derives_and_keep_outer_reads() {
+fn executable_reads_follow_the_owning_row_from_each_caller() {
     let mut plan = PlanBuilder::new(0, 0);
     let ty = plan.primitive(TypeKind::Number);
     let init = plan.constant(&Value::Number(1.));
     let slot = plan.slot("gap", ty, init);
     let settled = plan.derive("base", ty, init);
-    let mut sum = Asm::new();
-    sum.load_slot(slot).load_derive(settled).simple(Opcode::Add);
-    let body = plan.code(sum);
-    let alias = plan.derive("sum", ty, body);
-    plan.set_derive_unsettled(alias, None);
+    let (outer, owner) = each(&mut plan, None, None, 0);
+    let node = plan.node(0, None, Some(owner), 0, &[], &[], None);
+    let (inner, caller) = each(&mut plan, Some(node), Some(owner), 0);
+    let (middle, forwarder) = each(&mut plan, Some(node), Some(owner), 1);
+    let (leaf, child) = each(&mut plan, None, Some(forwarder), 0);
+    let (sibling, other) = each(&mut plan, Some(node), Some(owner), 2);
 
-    let mut subject = Asm::new();
-    subject.number(1.).list(1);
-    let subject = plan.code(subject);
-    let mut key = Asm::new();
-    key.load_item(0);
-    let key = plan.code(key);
-    let (outer, arms) = plan.region(RegionKind::Each, None, None, 0, subject, key, 1);
-    let owner = Some(arms[0]);
-    let node = plan.node(0, None, owner, 0, &[], &[], None);
-    let (inner, arms) = plan.region(RegionKind::Each, Some(node), owner, 0, subject, key, 1);
+    let mut sum = Asm::new();
+    sum.load_item(0)
+        .load_slot(slot)
+        .simple(Opcode::Add)
+        .load_derive(settled)
+        .simple(Opcode::Add);
+    let body = plan.code(sum);
+    let value = plan.derive("sum", ty, body);
+    plan.set_derive_unsettled(value, Some(owner));
     let mut read = Asm::new();
-    read.load_item(1).load_derive(alias).simple(Opcode::Add);
-    let binding = BindingsRow {
-        kind: BindingKind::Style,
-        id: 0,
-        written: true,
-        expr: plan.code(read),
-    };
-    plan.node(0, None, Some(arms[0]), 0, &[binding], &[], None);
+    read.load_derive(value);
+    let direct = plan.code(read);
+    bind(&mut plan, caller, direct);
+
+    let alias = plan.derive("alias", ty, direct);
+    plan.set_derive_unsettled(alias, Some(forwarder));
+    let mut add = Asm::new();
+    add.load_derive(alias).load_item(0).simple(Opcode::Add);
+    let indirect = plan.code(add);
+    bind(&mut plan, child, indirect);
+    let item = plan.plan().region(sibling).key;
+    bind(&mut plan, other, item);
+
     let plan = plan.finish().unwrap();
-    for (region, mask) in [(outer, 0), (inner, 1)] {
+    for (region, mask) in [(outer, 0), (inner, 1), (middle, 1), (leaf, 2)] {
         let deps = row_dependencies(&plan, region);
         assert_eq!(deps.inputs, [Input::Slot(0), Input::Derive(0)]);
-        assert_eq!(deps.outer_frames, mask);
+        assert_eq!(deps.outer_frames, mask, "{region:?}");
         assert!(!deps.opaque);
     }
+    assert_eq!(row_dependencies(&plan, sibling), RowDependencies::default());
 }
 
 #[test]
-fn the_last_frame_bit_covers_every_deeper_row() {
-    assert_eq!(out_of(1 << 63, 1), 3 << 62);
-    assert_eq!(out_of(1 << 63, 64), u64::MAX);
-    assert_eq!(out_of(1 << 62, 64), 0);
+fn nested_keys_and_conditions_count_their_own_frames() {
+    let mut plan = PlanBuilder::new(0, 0);
+    let value = plan.constant(&Value::some(Value::Number(1.)));
+    let unit = plan.constant(&Value::Unit);
+    let (outer, arms) = plan.region(RegionKind::Match, None, None, 0, value, unit, 2);
+    let (group, owner) = each(&mut plan, None, Some(arms[0]), 0);
+    let (inner, arm) = each(&mut plan, None, Some(owner), 0);
+
+    let subject = plan.plan().region(inner).subject;
+    let mut index = Asm::new();
+    index.load_index(2);
+    let key = plan.code(index);
+    plan.region(RegionKind::Each, None, Some(arm), 0, subject, key, 1);
+    let test = plan.constant(&Value::Bool(true));
+    let (_, branches) = plan.region(RegionKind::When, None, Some(arm), 1, test, unit, 2);
+    let mut bound = Asm::new();
+    bound.load_bound(3);
+    let expr = plan.code(bound);
+    bind(&mut plan, branches[0], expr);
+
+    let plan = plan.finish().unwrap();
+    assert_eq!(row_dependencies(&plan, inner).outer_frames, 0b11);
+    assert_eq!(row_dependencies(&plan, group).outer_frames, 1);
+    assert_eq!(row_dependencies(&plan, outer), RowDependencies::default());
+}
+
+#[test]
+fn only_distant_outer_reads_share_the_last_bit() {
+    let mut plan = PlanBuilder::new(0, 0);
+    let mut arm = None;
+    let mut rows = Vec::new();
+    for _ in 0..=65 {
+        let (region, child) = each(&mut plan, None, arm, 0);
+        rows.push(region);
+        arm = Some(child);
+    }
+    let mut read = Asm::new();
+    read.load_item(65);
+    let expr = plan.code(read);
+    bind(&mut plan, arm.unwrap(), expr);
+
+    let plan = plan.finish().unwrap();
+    for (i, mask) in [(0, 0), (1, 1), (63, 1 << 62), (64, 1 << 63), (65, 1 << 63)] {
+        assert_eq!(
+            row_dependencies(&plan, rows[i]).outer_frames,
+            mask,
+            "row {i}"
+        );
+    }
 }
