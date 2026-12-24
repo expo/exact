@@ -438,6 +438,7 @@ grow = [
   [225, "The web publisher follows the results of arithmetic through a page, so that an action refuses a record, a list or an option with a number that is not finite and pages without such a value carry no check."],
   [26, "Web pages update button, text field and progress attributes from state and select the full script for other changing properties on standalone pages and build routes."],
   [56, "Web controls, fills and the page canvas follow local accents across scheme and mode changes, and a resource reply preserves the accent of a live fragment."],
+  [71, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
 ]
 
 [[piece]]
@@ -1584,6 +1585,7 @@ grow = [
   [7, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
   [16, "An iOS app can open a picker from full-screen page content or a painted popover on a sheet and receive the result on the originating page."],
+  [19, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
 ]
 
 [[piece]]
@@ -3858,6 +3860,7 @@ grow = [
   [1, "Android text fields use their local colour scheme for the cursor and selection while apps without scoped fields omit the editor tint code."],
   [21, "Apps that speak text can discover Android speech engines without granting visibility to unrelated services."],
   [133, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
+  [1, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
 ]
 
 [[piece]]
@@ -4620,6 +4623,7 @@ grow = [
   [93, "Read the date, zone, locale and platform for an app (LLP 1271.004 D2)."],
   [206, "A server can compile a Contract once and export stills or video frames with matching pixels and accessibility trees without opening a display."],
   [37, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
+  [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
 ]
 
 [[piece]]
@@ -5115,6 +5119,7 @@ grow = [
   [1, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
 ]
 
 [[piece]]
