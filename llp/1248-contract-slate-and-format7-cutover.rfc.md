@@ -50,7 +50,7 @@ Slate v1 is strictly a **syntax cutover** over the existing `contract_syntax::Fi
 
 Migration reads each template interpolation as an expression. A state named `open` or `tap` can be an operand there. Literal template text and property assertions such as `expect state open == not old` keep their spelling. The type parser identifies where `T?` can replace `option<T>`. In expressions, a variable named `option` keeps its comparison operators.
 
-Migration and the lexer share the test for an attribute assignment. Preserve a custom property such as `--window-top="var(--exact-safe-area-inset-top, 0px)"` on its original element, including on continuation lines. The first character after `--` must be an ASCII letter. Equality and arithmetic expressions keep their existing grammar. Parsing the declaration grants no new binding at lowering (LLP 1245.000 S3).
+Migration and the lexer share the test for an attribute assignment, including on continuation lines. An element can publish a CSS custom property such as `--slider-progress="42%"` (LLP 1172.011 E6). After `--` write one or more lowercase ASCII letters, digits or hyphens. Reserve `--exact-*` and `--x-*` for the host and design. A style, media query or state block cannot declare a property. Equality and arithmetic expressions keep their existing grammar.
 
 A block colon ends the element header, even when indented attributes follow it. Keep the colon on the header line. An attribute continuation cannot open a block.
 

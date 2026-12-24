@@ -421,7 +421,7 @@ component App
 }
 
 #[test]
-fn measurement_declarations_explain_where_the_inset_is_read() {
+fn measurement_declarations_accept_host_insets() {
     let source = r#"component App
   view
     main --window-top="var(--exact-safe-area-inset-top, 0px)"
@@ -432,13 +432,7 @@ fn measurement_declarations_explain_where_the_inset_is_read() {
         --map-right="var(--exact-safe-area-inset-right, 0px)"
         --other="12px"
 "#;
-    let errors = lower_all_with_design(source, None).err().unwrap();
-    assert_eq!(errors.len(), 6, "{errors:#?}");
-    for line in [3, 5, 6, 7, 8, 9] {
-        let error = errors.iter().find(|e| e.span.line == line).unwrap();
-        assert_eq!(error.id, "lower-unknown-attr");
-        assert_eq!(error.message.contains("stationary overlay"), line != 9);
-    }
+    lower_all_with_design(source, None).unwrap();
 }
 
 #[test]

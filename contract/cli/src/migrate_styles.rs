@@ -503,7 +503,7 @@ fn define<'a>(
             _ => {
                 return Err(manual(
                     a.span,
-                    format!("pass the computed value of {} explicitly", a.name),
+                    format!("Keep {} on the element for a web stylesheet. To use its computed value in a Contract style, pass the value explicitly", a.name),
                 ))
             }
         };

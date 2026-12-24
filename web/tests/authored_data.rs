@@ -390,6 +390,27 @@ fn an_inert_hatch_preserves_shared_column_script() {
 }
 
 #[test]
+fn literal_custom_properties_need_no_manifest_words_or_script() {
+    let root = tempfile::tempdir().unwrap();
+    let request = prepare(
+        root.path(),
+        &serde_json::json!({"app":{"id":"dev.exact.fill","name":"Fill"}}),
+        r#"component App:
+  view:
+    box --label="'a;b&c'" --range=some("calc(2% + 1px)") --empty="" --absent=none
+"#,
+        false,
+    );
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{result:?}");
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("--label:&#39;a;b&amp;c&#39;"), "{html}");
+    assert!(html.contains("--range:calc(2% + 1px);"));
+    assert!(!html.contains("--empty") && !html.contains("--absent"));
+    assert!(!html.contains("<script"));
+}
+
+#[test]
 fn literal_data_selects_no_live_writer() {
     let root = tempfile::tempdir().unwrap();
     let (mut manifest, _) = source(8, 0, false);
@@ -422,7 +443,7 @@ fn literal_data_selects_no_live_writer() {
         assert!(html.contains("data-label=\"7\""));
         assert!(html.contains("<script>"), "fixture must activate");
         assert!(
-            !html.contains("$dataValue"),
+            !html.contains("$dataValue") && !html.contains("$customWrite"),
             "constant data needs no writer"
         );
         assert_eq!(no_data_removal_hook(&html), Ok(()));
@@ -512,6 +533,39 @@ fn publish_browser_fixtures() {
 
 fn publish_fixtures(root: &Path, origin: &str) {
     for development in [false, true] {
+        let mut manifest = data_manifest(&["tone"], false);
+        manifest["host"]["web"]["head"] = serde_json::json!([
+            {"link": {"rel":"stylesheet", "href":"/assets/slider.css"}}
+        ]);
+        let request = prepare(
+            &root.join(format!("slider-{development}")),
+            &manifest,
+            r#"component App:
+  state progress = 42
+  state ink = "red;position:fixed"
+  action change:
+    progress = 75
+    ink = "blue"
+  action clear:
+    progress = 0
+    ink = "red;position:fixed"
+  view:
+    column:
+      box testId="slider" width=200 --slider-progress=(progress > 0 ? some(`${progress}%`) : none) --ink=ink --ratio=1.25 data-tone=progress:
+        box testId="fill" height=4
+      button "Change" press=change
+      button "Clear" press=clear
+"#,
+            development,
+        );
+        std::fs::create_dir(request.app.join("assets")).unwrap();
+        std::fs::write(
+            request.app.join("assets/slider.css"),
+            "[data-testid=fill]{width:var(--slider-progress, 10%)}",
+        )
+        .unwrap();
+        let result = build(&request);
+        assert_eq!(result.exit_code, 0, "{result:?}");
         for size in [8, 64] {
             for (phase, routed) in [(0, false), (1, false), (0, true), (1, true)] {
                 let (manifest, source) = fixture_source(size, phase, true, routed);

@@ -975,6 +975,9 @@ pub(crate) fn script(
     row_hooks
         .attrs
         .insert_str(0, crate::bindings::data_attr_step(plan));
+    row_hooks
+        .attrs
+        .insert_str(0, crate::bindings::custom_step(plan));
     row_hooks.attrs.insert_str(0, guard);
     if census.sdui_document {
         row_hooks.attrs.push_str(crate::sdui::publish::STYLE_WRITE);
@@ -1121,7 +1124,7 @@ pub(crate) fn script(
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {
-        js.push_str(&crate::list_window::runtime(
+        let mut windows = crate::list_window::runtime(
             development,
             (routed, routed && kept_windows.is_some()),
             routed
@@ -1137,7 +1140,18 @@ pub(crate) fn script(
                 crate::resource::repeat_keys_qualified(plan, instances, census.session_selection),
                 crate::projection::nodes::scoped_ids(plan),
             ),
-        )?);
+        )?;
+        if census.list_windows.recycle && crate::expr::Helper::Custom.needed(plan) {
+            windows.after(
+                "function windowReuse(node,row){",
+                "node._customAttrs=node._row=null;",
+            )?;
+            windows.after(
+                "const value=attrs[name];",
+                crate::bindings::custom_step(plan),
+            )?;
+        }
+        js.push_str(&windows);
     } else if kinds.contains(&E::Intersect) {
         js.push_str(include_str!("list-window-intersection.js"));
     }

@@ -371,14 +371,6 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
         None if a.name == "swipeIndicator" => {
             ". Remove `swipeIndicator` and put the action on a visible button".into()
         }
-        None if a.name.starts_with("--")
-            && matches!(&a.value, Expr::Str(text, _) if crate::var_tokens::reads_owner(text)) =>
-        {
-            ". Contract cannot capture the declaring box's insets. Use env(safe-area-inset-*) for the window or pad a stationary overlay outside the scroller with local insets".into()
-        }
-        None if a.name.starts_with("--") => {
-            "; run `contract migrate <file.contract>` to inline local CSS properties, or declare a shared design token in app.forma".into()
-        }
         None if crate::fields::placeholder_hint(&a.name).is_some() => {
             crate::fields::placeholder_hint(&a.name).unwrap_or_default()
         }
@@ -769,7 +761,7 @@ fn lint_components(
                             }
                             if a.name == "gesture"
                                 || dataset::paint_part(&a.name)
-                                || dataset::word(&a.name).is_some()
+                                || dataset::authored(&a.name)
                             {
                                 errors.extend(dataset::refused(a));
                                 continue;

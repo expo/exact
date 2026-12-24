@@ -154,6 +154,51 @@ pub fn word(name: &str) -> Option<&str> {
     name.strip_prefix("data-")
 }
 
+pub(crate) fn authored(name: &str) -> bool {
+    name.starts_with("--") || word(name).is_some()
+}
+
+/// The web publisher also checks keys before writing a declaration into HTML.
+pub fn custom_name(name: &str) -> Result<(), String> {
+    if name.starts_with("--exact-") || name.starts_with("--x-") {
+        return Err(format!(
+            "`{name}` is reserved for Exact. Choose a name outside `--exact-*` and `--x-*`"
+        ));
+    }
+    if !name.strip_prefix("--").is_some_and(|tail| {
+        !tail.is_empty()
+            && tail
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    }) {
+        return Err(format!(
+            "Use `--` followed by lowercase letters, digits or hyphens for `{name}`"
+        ));
+    }
+    Ok(())
+}
+
+/// The appended semicolon must be the first top-level terminator. An open
+/// string, block, escape or comment would consume it, including at EOF.
+pub fn custom_value(text: &str) -> bool {
+    use cssparser::{Parser, ParserInput, Token};
+    if text.contains(['<', '\0']) {
+        return false;
+    }
+    let terminated = format!("{text};");
+    let mut input = ParserInput::new(&terminated);
+    let mut parser = Parser::new(&mut input);
+    while let Ok(token) = parser.next_including_whitespace_and_comments() {
+        match token {
+            Token::Semicolon => return parser.position().byte_index() == terminated.len(),
+            Token::Delim('!') => return false,
+            t if t.is_parse_error() => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// HTML's lowercase spelling of a custom data attribute's name:
 /// `[a-z][a-z0-9]*` words joined by `-` (the lexer joins a `-` only to a
 /// following letter).
@@ -176,6 +221,13 @@ pub fn reserved(word: &str) -> bool {
 /// A `data-` attribute's refusal: a word HTML does not spell, or one a
 /// host already writes. `None` when it is a word the app may use.
 pub(crate) fn refused(a: &Attr) -> Option<LowerError> {
+    if a.name.starts_with("--") {
+        return custom_name(&a.name).err().map(|message| LowerError {
+            id: "lower-attr-value",
+            message,
+            span: a.span,
+        });
+    }
     let w = word(&a.name)?;
     let message = if !is_word(w) {
         format!(
@@ -412,6 +464,35 @@ pub(crate) fn paint_part(name: &str) -> bool {
 }
 
 impl Lowerer<'_> {
+    fn check_custom(&self, attr: &Attr, scope: &Scope) -> Result<(), LowerError> {
+        if let Some(error) = refused(attr) {
+            return Err(error);
+        }
+        let name = &attr.name;
+        let ty = contract_types::infer(&attr.value, scope, &self.types.shapes).map_err(|e| {
+            LowerError {
+                id: e.id,
+                message: e.message,
+                span: e.span,
+            }
+        })?;
+        let scalar = match &ty {
+            Ty::Option(inner) => inner.as_ref(),
+            t => t,
+        };
+        if !matches!(scalar, Ty::String | Ty::Enum(_) | Ty::Number | Ty::Unknown) {
+            return err("lower-attr-value", format!("`{name}` takes a string, number or option of either. Convert a bool with `value ? 1 : 0`"), attr.span);
+        }
+        let value = match &attr.value {
+            Expr::Some(inner, _) => inner.as_ref(),
+            other => other,
+        };
+        if crate::values::constant_text(value).is_some_and(|s| !custom_value(&s)) {
+            return err("lower-attr-value", format!("Give `{name}` one CSS value. Close quotes and brackets, omit `<` and keep `;`, `}}` and `!` out of the top level"), attr.span);
+        }
+        Ok(())
+    }
+
     /// An element's `data-` words (and declarative `gesture` attribute, `LLP 1215.002` D1),
     /// lowered beside its other bindings (a refusal joins the run's errors); `head` takes none.
     pub(crate) fn data_row(
@@ -454,6 +535,13 @@ impl Lowerer<'_> {
             }
         }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
+        for a in attrs.iter().filter(|a| a.name.starts_with("--")) {
+            match self.check_custom(a, scope) {
+                Err(error) => self.errors.push(error),
+                Ok(()) if self.cx.web_target || tag == "head" => words.push(a),
+                Ok(()) => {}
+            }
+        }
         for a in attrs.iter().filter(|a| paint_part(&a.name)) {
             if a.name == FRAME_SIZING {
                 match (tag, &a.value) {
@@ -590,7 +678,7 @@ impl Lowerer<'_> {
             if let Some(e) = refused(a) {
                 return Err(e);
             }
-            keyed.insert(word(&a.name).expect("a data attribute"), a);
+            keyed.insert(word(&a.name).unwrap_or(&a.name), a);
         }
         let mut asm = Asm::new();
         let mut depth = locals;

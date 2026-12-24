@@ -880,6 +880,7 @@ fn open(
         page.cold.mounted = true;
         page.cold.discrete |= kind == 1;
     }
+    let mut custom = String::new();
     let mut row_id = String::new();
     if *live && census.split_regions {
         page.region_site(site);
@@ -992,6 +993,11 @@ fn open(
         };
         let result = (|| -> Result<(), Box<Diagnostic>> {
             match id {
+                PropId::Dataset => {
+                    let fields =
+                        props::dataset_attributes(Some(plan), value, &mut custom).map_err(needs)?;
+                    attrs.push_str(&fields);
+                }
                 PropId::ImageSource if inline_symbol => {
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
@@ -1244,19 +1250,25 @@ fn open(
             .insert(path.clone(), range.expect("development ranges"));
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
-    if let Some((static_css, dyn_css)) = prefix_split {
-        page.html
-            .push_str(&census.css_sheet.html_prefix_attr(&static_css));
-        page.html
-            .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
-        page.html.push('"');
-    } else if !css.is_empty() {
-        if share && hoist == Hoist::Site {
-            page.html.push_str(&census.css_sheet.html_attr(&css));
+    let shared = share && hoist == Hoist::Site && !css.is_empty();
+    if shared && custom.is_empty() {
+        page.html.push_str(&census.css_sheet.html_attr(&css));
+    } else if prefix_split.is_some() || !css.is_empty() || !custom.is_empty() {
+        let inline = if let Some((fixed, dynamic)) = prefix_split {
+            page.html
+                .push_str(&census.css_sheet.html_prefix_attr(&fixed));
+            dynamic
+        } else if shared {
+            page.html.push_str(&census.css_sheet.html_prefix_attr(&css));
+            String::new()
         } else {
-            let css = styles::html_css(&css, styles::HtmlCss::Attribute);
-            page.html.push_str(&format!(" style=\"{css}\""));
-        }
+            page.html.push_str(" style=\"");
+            css
+        };
+        page.html
+            .push_str(&styles::html_css(&inline, styles::HtmlCss::Attribute));
+        page.html.push_str(&escape(&custom));
+        page.html.push('"');
     }
     // Group the attributes shared across rows before the item identifier.
     page.html.push_str(&row_id);

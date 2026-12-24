@@ -73,7 +73,7 @@ pub(crate) fn leftover(tag: &str, a: &Attr) -> bool {
     is_module_tag(tag)
         && a.name != "class"
         && a.name != "gesture"
-        && crate::dataset::word(&a.name).is_none()
+        && !crate::dataset::authored(&a.name)
         && (tags::attr(&a.name).is_none() || crate::svg::svg_only_prop(&a.name))
         && tags::renamed(&a.name).is_none()
 }
@@ -87,7 +87,7 @@ pub(crate) fn declared(cx: &crate::cx::LowerCx, tag: &str, a: &Attr) -> bool {
     is_module_tag(tag)
         && a.name != "class"
         && a.name != "gesture"
-        && crate::dataset::word(&a.name).is_none()
+        && !crate::dataset::authored(&a.name)
         && crate::native_typed::declares_prop(cx, tag, &a.name)
 }
 

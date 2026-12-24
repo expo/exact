@@ -96,6 +96,14 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     ] {
         runtime.push_str(part);
     }
+    if crate::expr::Helper::Custom.needed(plan) {
+        let restore = "if(node._customAttrs)$customApply(node,node._customAttrs.$css);";
+        runtime.after(
+            "node.setAttribute('style',value+node._hostStyleSuffix);",
+            restore,
+        )?;
+        runtime.after("hostBindStyle(node,site,node._hostStyleSuffix);", restore)?;
+    }
     let components = !plan.component_uses.is_empty();
     let callers = |t| {
         crate::routes::select_template(t, "mounted-caller", components && census.session_selection)

@@ -430,3 +430,65 @@ fn sharing_a_composite_variable_with_text_preserves_its_spelling() {
         );
     }
 }
+
+#[test]
+fn element_custom_properties_cost_no_native_plan_bytes() {
+    let source = "component App:\n  state progress = 42\n  view:\n    box:\n      text progress\n";
+    let declared = source.replace(
+        "box:",
+        "box --slider-progress=`${progress}%` --2-axis=2 --unused=none:",
+    );
+    let app = crate::diagnostics::App::new("element-properties");
+    let path = app.write("app.contract", &declared);
+    let mut session = contract::CompileSession::default();
+    for host in ["ios", "macos", "android", "linux", "web"] {
+        session
+            .check_target(&path, Some(host), &mut Default::default())
+            .unwrap();
+    }
+    let bytes = |target| {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, target).unwrap()
+        else {
+            unreachable!()
+        };
+        plan.encode()
+    };
+    let ios = bytes("ios");
+    assert_ne!(ios, bytes("web"));
+    app.write("app.contract", source);
+    assert_eq!(ios, bytes("ios"));
+}
+
+#[test]
+fn custom_property_refusals_name_the_declaration_and_remedy() {
+    for (name, value, hint) in [
+        ("--exact-a", "1", "reserved"),
+        ("--x-a", "2", "reserved"),
+        ("--Name", "1", "lowercase"),
+        ("--bool", "true", "value ? 1 : 0"),
+        ("--flag", "some(false)", "value ? 1 : 0"),
+        ("--ink", r#""red;position:fixed""#, "one CSS value"),
+        ("--ink", r#"some("red;position:fixed")"#, "one CSS value"),
+        ("--ink", r#""red!important""#, "one CSS value"),
+        ("--ink", r#""red}""#, "one CSS value"),
+        ("--ink", r#""foo(""#, "one CSS value"),
+        ("--ink", r#""'abc""#, "one CSS value"),
+        ("--ink", r#""a<b""#, "one CSS value"),
+    ] {
+        let source = format!("component App:\n  view:\n    box {name}={value}\n");
+        let e = contract::compile(&source).unwrap_err();
+        assert!(e.message.contains(name) && e.message.contains(hint), "{e}");
+    }
+    for source in [
+        "style Card:\n  --ink=1\ncomponent App:\n  view:\n    box class=Card\n",
+        "component App:\n  view:\n    box:\n      :hover:\n        --ink=1\n",
+        "component App:\n  view:\n    box:\n      @media (min-width: 700px):\n        --ink=1\n",
+    ] {
+        let e = contract::compile(source).unwrap_err();
+        assert!(
+            e.message.contains("--ink") && e.message.contains("on the element"),
+            "{e}"
+        );
+    }
+}

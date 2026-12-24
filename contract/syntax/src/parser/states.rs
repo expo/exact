@@ -11,6 +11,17 @@ use super::*;
 use crate::state::{state_attr, STATES};
 
 impl Parser<'_> {
+    pub(super) fn check_property_owner(name: &str, span: Span, owner: &str) -> R<()> {
+        if name.starts_with("--") {
+            return Err(SyntaxError {
+                id: "syntax-expected-attr",
+                message: format!("`{name}` cannot be declared in {owner}. Write it on the element and choose its value there"),
+                span,
+            });
+        }
+        Ok(())
+    }
+
     /// Whether the line starts a state part: `:` and a name (`::` is a part).
     pub(super) fn at_state(&self) -> bool {
         matches!(
@@ -105,6 +116,7 @@ impl Parser<'_> {
             });
         }
         for a in declared {
+            Self::check_property_owner(&a.name, a.span, &within)?;
             let name = state_attr(&state, &a.name);
             if attrs.iter().any(|b| b.name == name) {
                 return Err(SyntaxError {

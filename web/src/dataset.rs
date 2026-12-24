@@ -94,15 +94,22 @@ pub(super) fn definitions() -> String {
 fn lower(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
     let mut fields = Vec::with_capacity(pairs.len() / 2);
     let mut dynamic = false;
+    let mut custom = false;
     let mut pairs = pairs.into_iter();
     while let (Some(key), Some(value)) = (pairs.next(), pairs.next()) {
         let name = word(&key)?;
+        custom |= name.starts_with("--");
         dynamic |= value.value.is_none();
         if let Some(field) = attribute(plan, &name, value)? {
             fields.push(field);
         }
     }
-    Ok(object(fields, dynamic))
+    let mut result = object(fields, dynamic);
+    if custom {
+        Helper::Custom.require(plan);
+        result.js = format!("$customData({})", result.js);
+    }
+    Ok(result)
 }
 
 fn word(key: &Entry) -> Checked<String> {
@@ -111,6 +118,10 @@ fn word(key: &Entry) -> Checked<String> {
         .as_ref()
         .and_then(Value::as_str)
         .ok_or_else(|| "dataset needs a declared data word".to_string())?;
+    if raw.starts_with("--") {
+        contract_lower::dataset::custom_name(raw)?;
+        return Ok(raw.to_owned());
+    }
     if raw == "exact-gesture" {
         return Ok("data-exact-gesture".into());
     }

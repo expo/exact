@@ -576,3 +576,41 @@ test('the resource check detects a refused value kept by the release turn', asyn
   pause.resolve(true);
   resume.resolve(true);
 });
+
+for (const development of modes) test(`custom properties reach a linked stylesheet, development=${development}`, async () => {
+  const site = join(root, `slider-${development}`, 'site');
+  const html = await Bun.file(join(site, 'index.html')).text();
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch(request) {
+      const {pathname, search} = new URL(request.url);
+      if (pathname !== '/') return new Response(Bun.file(join(site, pathname)));
+      const document = search ? html.replace('--slider-progress:42%', '--slider-progress:42%;--ink:red;position:fixed') : html;
+      return new Response(document, {headers: {'content-type': 'text/html'}});
+    },
+  });
+  routeServers.push(server);
+  const open = async (cold, seed = '') => {
+    const page = await tab();
+    if (cold) await page.send('Emulation.setScriptExecutionDisabled', {value: true});
+    await page.send('Page.navigate', {url: server.url.href + seed});
+    await fixtureReady(page, 'slider', "document.readyState==='complete' && !!document.querySelector('[data-testid=slider]')");
+    return page.evaluate;
+  };
+  const read = evaluate => evaluate(`(() => {
+    const el = document.querySelector('[data-testid=slider]'), style = getComputedStyle(el);
+    return [style.getPropertyValue('--slider-progress'), el.firstElementChild.offsetWidth,
+      style.getPropertyValue('--ink'), el.style.position, style.getPropertyValue('--ratio'), el.dataset.tone];
+  })()`);
+  const start = ['42%', 84, '', '', '1.25', '42'];
+  expect(await read(await open(true))).toEqual(start);
+  expect((await read(await open(true, '?unchecked')))[3]).toBe('fixed');
+  const evaluate = await open(false);
+  expect(await read(evaluate)).toEqual(start);
+  await evaluate("document.querySelector('[data-testid=slider]').style.setProperty('--external','keep')");
+  await evaluate("document.querySelector('button').click()");
+  expect(await read(evaluate)).toEqual(['75%', 150, 'blue', '', '1.25', '75']);
+  await evaluate("document.querySelectorAll('button')[1].click()");
+  expect(await read(evaluate)).toEqual(['', 20, '', '', '1.25', '0']);
+  expect(await evaluate("document.querySelector('[data-testid=slider]').style.getPropertyValue('--external')")).toBe('keep');
+});

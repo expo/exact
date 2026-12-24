@@ -122,6 +122,7 @@ helpers! {
     Finite => include_str!("finite.js"),
     FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
+    Custom => include_str!("custom-properties.js"),
     Date => include_str!("format-date.js"),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
@@ -214,7 +215,25 @@ impl Helpers {
                 continue;
             }
             match helper {
-                Data => definitions.push_str(&super::dataset::definitions()),
+                Data => {
+                    let mut data = super::dataset::definitions();
+                    if self.has(Custom) {
+                        use crate::events::Template;
+                        data.before("name.length-5", "name.startsWith('--')?name.length:")?;
+                    }
+                    definitions.push_str(&data);
+                }
+                Custom => {
+                    let writer = if development {
+                        "hostBindStyle(node,attrs['data-site'],base);"
+                    } else {
+                        "node.setAttribute('style',base);"
+                    };
+                    definitions.push_str(&crate::control_emission::parts(
+                        Custom.source(),
+                        &[("style", writer)],
+                    )?);
+                }
                 Range => {
                     let limited = self.has(RangeLimit);
                     if limited {

@@ -36,7 +36,8 @@ fn name(helper: Helper) -> Option<&'static str> {
         Helper::Sort => "$sort",
         Helper::EscapeHtml => "$escapeHtml",
         Helper::Data => "$dataValue",
-        Helper::SelectIds
+        Helper::Custom
+        | Helper::SelectIds
         | Helper::StringExtent
         | Helper::CheckedConcat
         | Helper::CheckedText
@@ -70,7 +71,8 @@ fn generated_dataset_expressions_carry_their_helpers() {
                 Helper::EscapeHtml => "escapeHtml(slug)",
                 Helper::Sort => "sortBy([count, 1], x => x).length",
                 Helper::Data => "slug",
-                Helper::SelectIds
+                Helper::Custom
+                | Helper::SelectIds
                 | Helper::StringExtent
                 | Helper::CheckedConcat
                 | Helper::CheckedText

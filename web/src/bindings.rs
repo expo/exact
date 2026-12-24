@@ -284,6 +284,13 @@ pub(crate) fn constant_value(plan: &Plan, code: Code) -> Option<exact_plan::Valu
     exact_core_eval::run(&steps, plan, &mut scope).ok()
 }
 
+pub(crate) fn custom_step(plan: &Plan) -> &'static str {
+    pick(
+        crate::expr::Helper::Custom.needed(plan),
+        "if(name==='$css'){$customWrite(node,row.attrs);continue;}if(name==='style'&&row.attrs.$css)continue;",
+    )
+}
+
 pub(crate) fn data_attr_step(plan: &Plan) -> &'static str {
     pick(
         crate::expr::Helper::Data.needed(plan),
@@ -296,14 +303,15 @@ pub(crate) fn data_resource_patch<'a>(
     template: &'a str,
 ) -> Result<std::borrow::Cow<'a, str>, String> {
     let step = data_attr_step(plan);
-    if step.is_empty() {
+    let css = custom_step(plan);
+    if step.is_empty() && css.is_empty() {
         return Ok(template.into());
     }
     let anchor = "for(const [name,value] of Object.entries(row.attrs))";
     crate::active::events::replace_once(
         template,
         &format!("{anchor}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);"),
-        &format!("{anchor}{{{step}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}"),
+        &format!("{anchor}{{{css}{step}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}"),
     )
     .map(Into::into)
 }
