@@ -478,16 +478,23 @@ pub(crate) fn lower(
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
         }
         ("preventDefault" | "stopPropagation", [])
-            if handler.is_some_and(|site| {
-                use exact_plan::EventKind as E;
-                crate::events::keyboard(site.event)
-                    || matches!(
-                        site.event,
-                        E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
-                    )
-            }) =>
+            if handler.is_none()
+                || handler.is_some_and(|site| {
+                    use exact_plan::EventKind as E;
+                    crate::events::keyboard(site.event)
+                        || matches!(
+                            site.event,
+                            E::Contextmenu
+                                | E::Press
+                                | E::Pointerdown
+                                | E::Pointerup
+                                | E::Pointermove
+                        )
+                }) =>
         {
-            return Ok(format!("browserCommands.push([()=>e.{name}()]);"));
+            return Ok(format!(
+                "if(typeof e!=='undefined'&&e&&e.{name})browserCommands.push([()=>e.{name}()]);"
+            ));
         }
         ("preventDefault", [])
             if handler.is_some_and(|site| {
@@ -1076,6 +1083,30 @@ mod tests {
             )
         );
         assert!(!accepts(&seed));
+    }
+
+    #[test]
+    fn prevent_default_and_stop_propagation_guard_plain_events() {
+        let compiled = contract::compile("component App\n  view\n    text \"ok\"\n").unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        for cmd in ["preventDefault", "stopPropagation"] {
+            let lowered = lower(&plan, cmd, &[], None).unwrap();
+            assert_eq!(
+                lowered,
+                format!("if(typeof e!=='undefined'&&e&&e.{cmd})browserCommands.push([()=>e.{cmd}()]);")
+            );
+        }
+        let press_site = HandlerSite {
+            event: EventKind::Press,
+            node: 0,
+            body: Code::default(),
+            captures_row: Rc::new(Cell::new(false)),
+        };
+        let lowered = lower(&plan, "preventDefault", &[], Some(&press_site)).unwrap();
+        assert_eq!(
+            lowered,
+            "if(typeof e!=='undefined'&&e&&e.preventDefault)browserCommands.push([()=>e.preventDefault()]);"
+        );
     }
     mod acceptance {
         use crate as exact_static_web;
