@@ -483,7 +483,10 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let (mut manifest, components) = crate::activity::assemble_hybrid(min_sdk, &contributions)?;
     if custom_tabs {
         let query = format!("{}\n    <application", browser::SERVICE_QUERY);
-        manifest = manifest.replacen("<application", &query, 1);
+        manifest =
+            manifest
+                .replacen("<application", &query, 1)
+                .replacen("</queries><queries>", "", 1);
     }
     if let Some((name, _)) = orientation {
         let launch = r#"android:name="exact.android.ExactActivity""#;
