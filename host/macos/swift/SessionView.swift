@@ -42,7 +42,7 @@ final class SessionView: SessionViewBase {
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   let interest = MacInterest()
   var liveRegions = MacLiveRegions()
-  var hoveredNode: UInt32?
+  var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
   var scrollReportsStorage, fieldStorage, transportStorage, callsStorage: AnyObject?
@@ -214,7 +214,7 @@ final class SessionView: SessionViewBase {
   }
 
   override var isFlipped: Bool { true }
-  override var acceptsFirstResponder: Bool { true }
+  override var acceptsFirstResponder: Bool { !macRetainsPress(self) }
 
   /// AppKit propagates the window's appearance on the next display pass.
   var isDarkAppearance: Bool {
