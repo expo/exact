@@ -528,6 +528,7 @@ grow = [
   [47, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [55, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
   [2, "A page passes a cancelled TypeScript call to the package it waits for, and drops one that is still queued."],
+  [52, "A date, time or number field keeps what a person is typing while the app ignores an unfinished value or corrects a finished one."],
 ]
 
 [[piece]]
