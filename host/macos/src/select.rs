@@ -87,6 +87,20 @@ macro_rules! selection_flags {
         }
 
         impl SelectedPlan {
+            /// Add all the shared development host has. An app that needs more than that
+            /// host then keeps the host it builds when an edit uses another feature.
+            pub(crate) fn widen(&mut self, minimum_os: &str) {
+                let host = dynamic_dev_selection(minimum_os);
+                $(self.$flag |= host.$flag;)*
+                $(self.archive_plan.$core |= host.archive_plan.$core;)*
+                self.archive_plan.app_http |= self.archive_plan.ibex_carrier;
+                self.archive_plan.catalogue = host.archive_plan.catalogue;
+                self.archive_plan.piece = host.archive_plan.piece;
+                self.image_events = host.image_events;
+                self.captured = host.captured;
+                self.no_std = false;
+            }
+
             fn from_plan(
                 $plan: &Plan, $config: &MacosAppConfig, $release: bool, $views: bool, $modules: bool,
             ) -> Self {
@@ -178,7 +192,9 @@ selection_flags! {
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
         composition: true [shown] from handles(plan, &[Compositionend]),
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
-        field_length: false,
+        mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
+            && exact_core_plan::paste_html_required(plan)),
+        field_length: true,
         popover_side: true from selection::mac_popover_side(plan),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
@@ -216,6 +232,7 @@ selection_flags! {
         slider_text: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
+        sizing_titles: true from exact_core_plan::sizing_titles(plan),
         date_picker: true derived(base.day_picker || base.time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
@@ -225,13 +242,14 @@ selection_flags! {
         section_reorder: false,
         localized: false from plan.locale.is_some(),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
-        bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
+        bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         sheet_return: false,
         modal_blur: false,
-        root_settings: false from plan.root_settings_required(),
+        share_html: true from exact_core_plan::share_html_required(plan),
+        root_settings: true from plan.root_settings_required(),
         watch_state: false,
-        shared_settings: false derived(base.multi_window && base.archive_plan.root_settings),
+        shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
     }
     swift(plan, config, release, local_views, app_modules) deriving_from base {
@@ -263,7 +281,10 @@ selection_flags! {
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
         grouped_rows: true from presentation::has_grouped_rows(plan),
         viewport: true [hint],
-        system_scheme: true from selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"]),
+        screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
+        system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
+        live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
+            || selection::has_role(plan, &["alert", "status"]),
         window_content_insets: true,
         screen_insets: true,
         native_chain: true from selection::native_chain(plan),
@@ -273,6 +294,8 @@ selection_flags! {
             .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None)),
         window_name: true from selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
         keep_running: true from config.window.keep_running,
+        hidden_title: true => "macosHasHiddenTitle" from config.window.hidden_title,
+        window_background: true => "macosHasWindowBackground" from config.window.background.is_some(),
         accessory: true from config.accessory,
         image_data: true,
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
@@ -384,6 +407,7 @@ selection_flags! {
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.takes_mouse_record()),
+        context_events: true => "macContextEvents" from plan.takes_event_record(Contextmenu, 0),
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout]),
         field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Focus, Blur])),
         editor_keys: true,
