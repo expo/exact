@@ -75,10 +75,34 @@ where
     /// reversing the resize restores the reading position.
     pub(super) fn offset(&self, scroller: u32) -> f32 {
         let saved = self.scroll.get(&scroller).copied().unwrap_or(0.0);
-        self.port(scroller).map_or(saved, |(_, most)| saved.min(most))
+        self.snapshot.item(scroller).map_or(saved, |item| {
+            saved.min(scroll_limit(&self.snapshot, &item.node))
+        })
     }
 
-    /// The same for the offset across.
+    /// The scrollers whose saved offset is past the end, and the offset each one shows.
+    pub(super) fn past_end(&self) -> Vec<(u32, f32)> {
+        let shown = self.scroll.keys().map(|&node| (node, self.offset(node)));
+        shown.filter(|(node, at)| *at < self.scroll[node]).collect()
+    }
+
+    /// Tell the engine about a scroller that shows more of its saved offset again. A list's
+    /// window followed the shorter offset, so its rows here are not mounted.
+    pub(super) fn regain(&mut self, past_end: Vec<(u32, f32)>) {
+        for (node, before) in past_end {
+            let offset = self.offset(node);
+            let Some((_, most)) = self.port(node).filter(|_| offset > before) else {
+                continue;
+            };
+            let position = ScrollPosition {
+                offset: f64::from(offset),
+                maximum: f64::from(most),
+            };
+            self.posted |= self.post_scroll(node, position);
+        }
+    }
+
+    /// The offset across on display, limited in the same way.
     #[cfg(feature = "pointing")]
     pub(super) fn offset_across(&self, scroller: u32) -> f32 {
         let saved = self.across.get(&scroller).copied().unwrap_or(0.0);

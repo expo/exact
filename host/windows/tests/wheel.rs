@@ -225,6 +225,30 @@ fn seeded_queued_wheel_stops_at_a_new_physical_transform() {
     assert_eq!(offset(&window), 16.);
 }
 
+#[test]
+fn seeded_a_restored_window_shows_the_rows_of_its_old_place() {
+    let mut reference = list();
+    reference
+        .dispatch(Wheel(20, 10, 9000.), |f, _| Ok(f))
+        .unwrap();
+    assert_eq!(offset(&reference), 4680.);
+    for turn in [0., 48.] {
+        let mut window = list();
+        for (input, shown) in [
+            (Wheel(20, 10, 9000.), 4680.),
+            (Size(180, 720), 4080.),
+            (Wheel(20, 10, turn), 4080.),
+            (Size(180, 120), 4680.),
+        ] {
+            window.dispatch(input, |f, _| Ok(f)).unwrap();
+            assert_eq!(offset(&window), shown);
+        }
+        let [now, before] =
+            [&window, &reference].map(|w| &w.host.presented().unwrap().frame.pixels);
+        assert!(now == before, "a gap after a turn of {turn}");
+    }
+}
+
 #[cfg(feature = "list-seek")]
 #[test]
 fn nearest_preserves_the_reading_position_if_the_row_is_visible_after_resize() {

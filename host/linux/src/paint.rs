@@ -905,6 +905,8 @@ fn node<'scene, const HARDWARE: bool>(
             children.to_mut().sort_by_key(rank);
         }
         let mut range = 0..children.len();
+        // Kept rows can only move up and down.
+        let previous = previous.filter(|old| old.scrollers[0].across == out.scrollers[0].across);
         if let Some(old) = previous {
             let run = old.rows.as_ref().unwrap();
             let port = out.scrollers[0];

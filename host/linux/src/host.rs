@@ -753,6 +753,7 @@ where
             let generation = held
                 .and_then(|node| self.snapshot.item(node))
                 .map(|item| item.node.generation);
+            let past_end = self.past_end();
             self.snapshot.apply(&revision)?;
             #[cfg(feature = "follow-end")]
             self.place_followers();
@@ -793,6 +794,7 @@ where
                     }
                 }
             }
+            self.regain(past_end);
             self.stale = true;
         } else {
             #[cfg(feature = "artwork")]
