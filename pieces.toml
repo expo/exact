@@ -700,6 +700,7 @@ grow = [
   [2, "The release result carries the report of the routes that load separately."],
   [9, "The plan of a Windows build that compiles its program names a missing linker."],
   [10, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
+  [11, "A story can play off screen with its title, position and system controls visible while apps without background video omit the Android service."],
 ]
 
 [[piece]]
@@ -843,6 +844,7 @@ grow = [
   [11, "The iOS development host accepts `overflow-wrap=\"anywhere\"` on the text that owns a paragraph and refuses it where a run would need its own wrapping."],
   [135, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [15, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
+  [1, "A story can play off screen with its title, position and system controls visible while apps without background video omit the Android service."],
 ]
 
 [[piece]]
@@ -1763,6 +1765,7 @@ grow = [
   [10, "Link the location provider and name it when an iOS app cannot host a standard provider."],
   [377, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
   [40, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
+  [175, "A story can play off screen with its title, position and system controls visible while apps without background video omit the Android service."],
 ]
 
 [[piece]]
@@ -2728,6 +2731,7 @@ grow = [
   [4, "Starts the timers of a state that arrives from another device at the current time."],
   [5, "Files chosen on iOS before an input turned single all reach the app, and a Linux app still refuses several files for a single input."],
   [3, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
+  [60, "A story can play off screen with its title, position and system controls visible while apps without background video omit the Android service."],
 ]
 
 [[piece]]
@@ -4147,6 +4151,7 @@ grow = [
   [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [2, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
   [14, "Stage the location provider with its permission, and generate enum values for local calls."],
+  [87, "A story can play off screen with its title, position and system controls visible while apps without background video omit the Android service."],
 ]
 
 [[piece]]
