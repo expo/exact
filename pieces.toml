@@ -2425,6 +2425,7 @@ grow = [
   [3, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
   [17, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
   [22, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
+  [245, "Routed editors can switch Cancel to a discard prompt while Back, Escape and interactive dismissal follow the same live button and dialog."],
 ]
 
 [[piece]]
