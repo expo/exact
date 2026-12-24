@@ -319,7 +319,8 @@ component Card
 component Rows
   view
     scroll
-      text "long"
+      column height=200
+        text "long"
 assert Panel():
   do more()
   expect n == 1
