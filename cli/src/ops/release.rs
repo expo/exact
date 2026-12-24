@@ -26,7 +26,7 @@ use exact_apple_tool::developer_dir::{self, has_sdk};
 use exact_apple_tool::sign;
 use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest};
 use exact_diag::{ids, Applicability, Diagnostic, Fix};
-use exact_op::{Outcome, Request};
+use exact_op::{Outcome, Request, Verdict};
 use exact_toolchain_api::{
     plan_host_target, DistributionProfile, HostBuildMode, HostEnvironment, Refusal,
     ReleasePlatform, Target, BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY, TARGET,
@@ -96,6 +96,10 @@ fn block_ios(plan: &mut Outcome) {
     plan.result["blockers"] = json!([WINDOWS_IOS]);
     let text = format!("\nBuild blocked. {WINDOWS_IOS}");
     plan.text.push_str(&text);
+}
+
+fn windows_ios_refusal() -> Outcome {
+    host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS))
 }
 
 fn host_unavailable(refusal: Refusal) -> Outcome {
@@ -305,7 +309,9 @@ fn build_ios(
     if cfg!(windows) && !planning && (device_signing || (sdk == SdkTarget::Device && !unsigned)) {
         let missing = Diagnostic::new(ids::BUILD_SIGNING_UNAVAILABLE, WINDOWS_IOS)
             .lost("No iOS app bundle was produced.");
-        let fix = Fix::command("Inspect the iOS plan", Applicability::None, plan);
+        let mut argv = plan.to_vec();
+        argv.extend(["--sdk", sdk.as_str(), "--profile", profile.as_str()]);
+        let fix = Fix::command("Inspect the iOS plan", Applicability::None, argv);
         return Outcome::refused(vec![missing.fix(fix)]);
     }
     if device_signing && !cfg!(target_os = "macos") {
@@ -317,7 +323,7 @@ fn build_ios(
         )]);
     }
     if cfg!(windows) && !planning {
-        return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
+        return windows_ios_refusal();
     }
     let allow_unpinned = request.flag("allow-unpinned-host-pack");
     let host_target = current_target();
@@ -554,18 +560,6 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
-    let Some(warning) = super::check::build_grant_warning(request) else {
-        return build_target(request);
-    };
-    if request.flag("strict") {
-        return Outcome::refused(vec![warning]);
-    }
-    let mut outcome = build_target(request);
-    outcome.findings.push(warning);
-    outcome
-}
-
-fn build_target(request: &Request) -> Outcome {
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
     }
@@ -575,33 +569,59 @@ fn build_target(request: &Request) -> Outcome {
     {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
-    let ios_development = host_str == "ios" && !request.flag("release");
+    let release = request.flag("release");
     let manifest = contract::Manifest::read_diagnostics(&request.cwd);
-    let standalone =
-        contract::Manifest::needs_standalone_build(&manifest, host_str, request.flag("release"));
+    let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release);
     if standalone {
-        let direct = request.string("profile").unwrap_or("direct") == "direct";
-        if cfg!(windows) && ios_development && direct && !request.flag("plan") {
-            return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
-        }
         let mut target = request.clone();
         target.host = Some(host_str);
-        let checked = super::check::check_source(&target, "app.contract", false, None);
-        if exact_op::Verdict::of(&checked.findings, request.flag("strict"))
-            != exact_op::Verdict::Pass
-        {
+        let (checked, tools) = super::check::check_source(&target, "app.contract", false, None);
+        if Verdict::of(&checked.findings, request.flag("strict")) != Verdict::Pass {
             return Outcome::refused(checked.findings);
         }
         if host_str == "ios" {
-            let mut result = exact_apple_tool::build::actor::link(request)
-                .unwrap_or_else(exact_apple_tool::Failure::outcome);
-            if cfg!(windows) && result.result["state"] == "prepared" {
-                block_ios(&mut result);
-            }
+            let mut result = if cfg!(windows) && !release {
+                match exact_apple_stamp::classify::standalone_plan(request) {
+                    Err(why) => {
+                        let title = "Correct the standalone build options and retry";
+                        let fix = Fix::command(title, Applicability::None, &request.argv);
+                        Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why).fix(fix)])
+                    }
+                    Ok(_) if !request.flag("plan") || tools.is_some() => {
+                        let mut refusal = windows_ios_refusal();
+                        refusal.findings.extend(tools);
+                        refusal
+                    }
+                    Ok((_, mut plan)) => {
+                        block_ios(&mut plan);
+                        plan
+                    }
+                }
+            } else {
+                exact_apple_tool::build::actor::link(request)
+                    .unwrap_or_else(|err| err.outcome_of(request.argv.clone()))
+            };
             result.findings.extend(checked.findings);
             return result;
         }
     }
+    let manifest = manifest.as_ref().ok().filter(|_| !standalone);
+    let Some(warning) = super::check::build_grant_warning(request) else {
+        return build_target(request, host_str, manifest);
+    };
+    if request.flag("strict") {
+        return Outcome::refused(vec![warning]);
+    }
+    let mut outcome = build_target(request, host_str, manifest);
+    outcome.findings.push(warning);
+    outcome
+}
+
+fn build_target(
+    request: &Request,
+    host_str: &str,
+    manifest: Option<&contract::Manifest>,
+) -> Outcome {
     let platform = match host_str {
         "web" => ReleasePlatform::Web,
         "ios" => ReleasePlatform::Ios,
@@ -642,7 +662,6 @@ fn build_target(request: &Request) -> Outcome {
     if platform == ReleasePlatform::Web {
         return build_web(request, profile, release);
     }
-    let manifest = manifest.as_ref().ok().filter(|_| !standalone);
     if platform == ReleasePlatform::Macos {
         return build_macos(request, profile, release, dmg, manifest);
     }
@@ -745,7 +764,7 @@ fn build_mobile(
             return host_unavailable(e);
         }
     }
-    let mut check = super::check::check_source(request, "app.contract", false, None);
+    let (mut check, _) = super::check::check_source(request, "app.contract", false, None);
     if !ios && request.cwd.join("delivery.json").is_file() {
         check.findings.push(
             Diagnostic::new(
@@ -755,7 +774,7 @@ fn build_mobile(
             .actual("delivery.json"),
         );
     }
-    if exact_op::Verdict::of(&check.findings, request.flag("strict")) != exact_op::Verdict::Pass {
+    if Verdict::of(&check.findings, request.flag("strict")) != Verdict::Pass {
         return Outcome::refused(check.findings);
     }
     let mut outcome = if ios {
@@ -989,7 +1008,7 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         fragment: None,
     };
     let envelope = publish_web(&options, &revision);
-    if envelope.verdict != exact_op::Verdict::Pass {
+    if envelope.verdict != Verdict::Pass {
         return Outcome::refused(envelope.findings);
     }
     result["bundle"] = json!(options.out.display().to_string());

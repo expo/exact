@@ -17,7 +17,8 @@ fn android_host_pack_requires_plain_contract_during_admission() {
         let mut args = ["build", "android", "--plan"].map(String::from).to_vec();
         let check = |args: &[String]| {
             let (_, request) = crate::parse::parse(&crate::grammar(), args, root).unwrap();
-            crate::ops::check::check_source(&request, "app.contract", false, None).findings
+            let (out, _) = crate::ops::check::check_source(&request, "app.contract", false, None);
+            out.findings
         };
         let ordinary = check(&args);
         assert!(ordinary.is_empty(), "{ordinary:?}");
