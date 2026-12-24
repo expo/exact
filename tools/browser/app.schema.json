@@ -1965,6 +1965,10 @@
               "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
               "description": "The Android package name for APKs and Play. Defaults to app.id with hyphens replaced by underscores."
             },
+            "buildNumber": {
+              "type": "string",
+              "description": "The version code for a direct APK. Overrides app.buildNumber. Use a decimal string from 1 to 2100000000 without leading zeros."
+            },
             "minSdkVersion": {
               "type": "integer",
               "minimum": 29,

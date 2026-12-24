@@ -640,6 +640,54 @@ fn product_apk(body: &str, full: bool) -> Vec<u8> {
 }
 
 #[test]
+fn seeded_signed_apk_must_match_the_requested_version_and_android_build() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.exact.probe","name":"Probe","version":"1.2.3","buildNumber":"5"},
+            "host":{"android":{"buildNumber":"23"}}}"#,
+    )
+    .unwrap();
+    let options = HybridVerifyOptions {
+        app_dir: Some(app.path().into()),
+        package_override: Some("org.exact.other".into()),
+        ..Default::default()
+    };
+    let expected = resolve_expectations(&options).unwrap();
+    let apk = product_apk("column", false);
+    let verify = |code, name, major| {
+        let mut tools = MockTools::plain(&expected.package, false);
+        let mut attributes = String::new();
+        for (key, value) in [
+            ("versionCode(0x0101021b)", code),
+            ("versionName(0x0101021c)", name),
+            ("versionCodeMajor(0x01010576)", major),
+        ] {
+            if let Some(value) = value {
+                attributes.push_str(&format!(
+                    "    A: http://schemas.android.com/apk/res/android:{key}={value}\n"
+                ));
+            }
+        }
+        let at = tools.tree.find("      E: application").unwrap();
+        tools.tree.insert_str(at, &attributes);
+        verify_hybrid_with(&apk, &options, &expected, &tools)
+    };
+    let code = Some("23");
+    let name = Some(r#""1.2.3" (Raw: "1.2.3")"#);
+    verify(code, name, None).unwrap();
+    for (code, name, major) in [
+        (Some("5"), name, None),
+        (code, Some(r#""1.2.30""#), None),
+        (code, name, Some("1")),
+        (None, None, None),
+    ] {
+        let error = verify(code, name, major).unwrap_err();
+        assert!(error.contains("version"), "{error}");
+    }
+}
+
+#[test]
 fn seeded_gesture_controller_must_match_the_packaged_plan() {
     let mut opts = HybridVerifyOptions::default();
     let expected = resolve_expectations(&opts).unwrap();

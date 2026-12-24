@@ -63,23 +63,23 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
         fs::write(stage.join(name), [42; 4096]).unwrap();
     }
     let dir = tempfile::tempdir_in(&stage).unwrap();
-    let config =
-        r#"{"app":{"id":"com.exact.test","name":"Test"},"host":{"android":{"minSdkVersion":30}}}"#;
+    let config = r#"{"app":{"id":"com.exact.test","name":"Test","version":"2.4","buildNumber":"17"},
+        "host":{"android":{"minSdkVersion":30}}}"#;
     fs::write(stage.join("app.json"), config).unwrap();
     check_resource_plan(Some(&stage), &Plan::decode(bytes).unwrap()).unwrap();
     let jar = std::mem::replace(&mut sdk.jar, stage.join("missing.jar"));
-    let expected = resolve_expectations(&HybridVerifyOptions {
+    let opts = HybridVerifyOptions {
         app_dir: Some(stage.clone()),
         ..Default::default()
-    })
-    .unwrap();
-    let error = link(&sdk, &stage, dir.path(), &expected).unwrap_err();
+    };
+    let expected = resolve_expectations(&opts).unwrap();
+    let error = link(&sdk, &stage, dir.path(), &expected, &opts).unwrap_err();
     assert!(
         error.starts_with("link Android resources failed"),
         "{error}"
     );
     sdk.jar = jar;
-    link(&sdk, &stage, dir.path(), &expected).unwrap();
+    link(&sdk, &stage, dir.path(), &expected, &opts).unwrap();
     let resources = stage.join("resources");
     let images = ["icons", "_shared", "CVS"].map(|dir| format!("assets/app_assets/{dir}/card.png"));
     for image in &images {
@@ -105,6 +105,10 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     .unwrap();
     assert!(
         badge.contains("minSdkVersion:'30'") && badge.contains("targetSdkVersion:'36'"),
+        "{badge}"
+    );
+    assert!(
+        badge.contains("versionCode='17' versionName='2.4'"),
         "{badge}"
     );
     let list = Command::new(&sdk.zip)

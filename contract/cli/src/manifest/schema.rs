@@ -51,6 +51,14 @@ fn resolve(pointer: &str) -> Option<&'static Value> {
 }
 
 impl super::Manifest {
+    /// Build overrides use the same syntax as an authored app.version.
+    pub fn valid_version(text: &str) -> bool {
+        let rule = resolve("/properties/app/properties/version/pattern").unwrap();
+        pattern_regex(rule.as_str().unwrap())
+            .unwrap()
+            .is_match(text)
+    }
+
     /// JSON pointer to the Android minimum in an authored manifest.
     pub const ANDROID_MINIMUM: &'static str = "/host/android/minSdkVersion";
 

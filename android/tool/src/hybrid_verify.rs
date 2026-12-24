@@ -10,6 +10,7 @@
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 mod jni;
+mod version;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
 use crate::native_views::{self, protocol};
@@ -24,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+pub use version::hybrid_settings;
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
@@ -92,6 +94,8 @@ pub struct HybridVerifyOptions {
     pub precompiled_host: bool,
     pub app_dir: Option<PathBuf>,
     pub package_override: Option<String>,
+    pub version_override: Option<String>,
+    pub build_number_override: Option<String>,
     pub world_override: Option<Option<String>>,
     pub unstripped_android: Option<PathBuf>,
     pub unstripped_surface: Option<PathBuf>,
@@ -298,9 +302,23 @@ pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
     )
 }
 
-/// Derive expected package ID and expected world non-circularly from `<app-dir>/app.json`,
-/// applying explicit `--package` override to package only without altering world detection.
-/// Uses the canonical fail-closed single-`"world"` parser (`LLP 1225.001` D2).
+fn hybrid_package(value: &serde_json::Value) -> Result<String> {
+    let android = &value["host"]["android"];
+    reject_if!(android.get("id").is_some() =>
+        "use host.android.applicationId instead of host.android.id");
+    if let Some(id) = android.get("applicationId") {
+        id.as_str()
+            .filter(|s| valid_package(s))
+            .map(str::to_owned)
+            .ok_or_else(|| "invalid host.android.applicationId".into())
+    } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
+        normalize_package(id)
+    } else {
+        Ok("org.exact.app".to_owned())
+    }
+}
+
+/// A package override changes only the package, leaving the declared world intact.
 pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<HybridExpectation> {
     let value = options
         .app_dir
@@ -308,19 +326,7 @@ pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<Hybr
         .map(app_config)
         .transpose()?
         .unwrap_or_default();
-    let android = &value["host"]["android"];
-    reject_if!(android.get("id").is_some() =>
-        "use host.android.applicationId instead of host.android.id");
-    let mut package = if let Some(id) = android.get("applicationId") {
-        id.as_str()
-            .filter(|s| valid_package(s))
-            .ok_or("invalid host.android.applicationId")?
-            .to_owned()
-    } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
-        normalize_package(id)?
-    } else {
-        "org.exact.app".to_owned()
-    };
+    let mut package = hybrid_package(&value)?;
     let app_world = parse_worlds_value(&value)?;
     if let Some(raw) = &options.package_override {
         package = normalize_package(raw)?;
@@ -498,7 +504,8 @@ pub fn parse_verify_hybrid_args(
     let mut opts = HybridVerifyOptions {
         apk: PathBuf::from(apk),
         ..Default::default()
-    };
+    }
+    .with_version_env()?;
     let mut args = rest[1..].iter();
     while let Some(arg) = args.next() {
         let flag = arg.to_str().unwrap_or("");
@@ -1110,6 +1117,11 @@ pub(crate) fn verify_hybrid_with(
         TARGET_SDK,
         HYBRID_ACTIVITY,
     )?;
+    if let Some(app) = &options.app_dir {
+        if let Some(version) = options.apk_version(&contract::Manifest::read(app)?)? {
+            version.verify(&tree)?;
+        }
+    }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
