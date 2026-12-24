@@ -1291,10 +1291,12 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
             ),
             (
                 "frozen",
-                dialogs_src.replace(
-                    "observations.append(view.layer.observe(\\.bounds) { _, _ in moved() })",
-                    "",
-                ),
+                dialogs_src
+                    .replace(
+                        "place = { [weak self,",
+                        "place = { [openingBounds = container.bounds, weak self,",
+                    )
+                    .replace("container.bounds.inset(by:", "openingBounds.inset(by:"),
                 "narrow window",
             ),
         ]
