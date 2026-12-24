@@ -22,7 +22,6 @@ private let narrowestWidths = [
   NarrowestWidth(
     name: "a long word", runs: ["A pneumonoultramicroscopic hat"],
     piece: "pneumonoultramicroscopic", lines: 3),
-  NarrowestWidth(name: "one word", runs: ["Settings"], piece: "Settings", lines: 1),
   NarrowestWidth(name: "nowrap", runs: ["One two"], piece: "One two", lines: 1, white: .nowrap),
   NarrowestWidth(
     name: "a clamp that hides it", runs: ["One two three"], piece: "three", lines: 2, clamp: 2),
@@ -34,7 +33,23 @@ private let narrowestWidths = [
   NarrowestWidth(
     name: "line feeds", runs: ["One two\nthree"], piece: "three", lines: 3, white: .preline),
   NarrowestWidth(name: "overflow-wrap anywhere", runs: ["wide"], piece: "w", lines: 4, wrap: 2),
+  // The same word, so a cache must tell the wrapping modes apart.
+  NarrowestWidth(name: "one word", runs: ["wide"], piece: "wide", lines: 1),
 ]
+
+#if canImport(UIKit)
+  // UIKit draws a hint after the slash of pre-wrapped text. AppKit breaks there.
+  private let platformWidths = [
+    NarrowestWidth(
+      name: "a pre-wrapped path", runs: ["see src/main"], piece: "src/main", lines: 2,
+      white: .prewrap)
+  ]
+#else
+  private let platformWidths = [
+    NarrowestWidth(
+      name: "a pre-wrapped path", runs: ["see src/main"], piece: "main", lines: 3, white: .prewrap)
+  ]
+#endif
 
 /// Measure the table and describe each wrong answer.
 func narrowestWidthFaults(
@@ -45,7 +60,7 @@ func narrowestWidthFaults(
   ) -> ExactSceneMetrics
 ) -> [String] {
   let line: Float = 26
-  return narrowestWidths.compactMap { label in
+  return (narrowestWidths + platformWidths).compactMap { label in
     func ask(_ texts: [String], _ offer: Float) -> ExactSceneMetrics {
       var style = ExactSceneResolvedStyle()
       (style.size, style.weight) = (20, 400)

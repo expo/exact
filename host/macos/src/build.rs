@@ -39,7 +39,7 @@ pub const HOST_SOURCES: &[&str] = &[
     "App.swift",
     "Snapshot.swift",
     "../../../apple/scene/SceneReads.swift",
-    "../../../apple/fonts/FittingWidth.swift",
+    "../../../apple/swift/FittingWidth.swift",
     "SessionView.swift",
     "Applier.swift",
     "Text.swift",
@@ -1097,6 +1097,8 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
     let apple = root().join("apple");
     for source in [
         "swift/Clock.c",
+        "swift/FittingWidth.swift",
+        "scene/SceneReads.swift",
         "include/Clock.h",
         "include/Session.h",
         "transport/Carrier.h",

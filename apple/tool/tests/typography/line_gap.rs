@@ -22,8 +22,8 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
         .find("@inline(__always) private func workerLabelText")
         .unwrap();
     let sources = [
-        ["swift/TextMeasurement", "fonts/FittingWidth"]
-            .map(|name| read(&format!("{name}.swift")))
+        ["TextMeasurement", "FittingWidth"]
+            .map(|name| read(&format!("swift/{name}.swift")))
             .join("\n"),
         read("swift/TextMeasureTypography.swift"),
         [
@@ -36,7 +36,12 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
         .map(|name| read(&format!("{name}.swift")))
         .join("\n"),
         [&worker[..host], &worker[hooks..]].concat(),
-        format!("import UIKit\n{}", read("worker/NormalLine.swift")),
+        [
+            "import UIKit\n",
+            &read("worker/NormalLine.swift"),
+            &read("worker/PrewrapHints.swift"),
+        ]
+        .concat(),
         read("swift/TextStyle.swift"),
         [
             &HARNESS.replace(
@@ -91,9 +96,26 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
             "FAIL: worker line gap over",
         ),
         (HOOK, "func workerNormalLine", "func unusedLine", "FAIL: worker line gap over"),
-        (WORKER, "offer == 0 && offer.sign == .plus", "offer == 0", "FAIL: off-main: latin"),
         (
-            LABELS,
+            WORKER,
+            "(offer.sign == .plus || nowrap || preserveNoWrap)",
+            "true",
+            "FAIL: off-main: latin",
+        ),
+        (
+            WORKER,
+            "wrap: offer == 0 ? paragraph.wrap : 0",
+            "wrap: 0",
+            "FAIL: off-main: one word",
+        ),
+        (
+            HOOK,
+            "func workerParagraph",
+            "func unusedParagraph",
+            "FAIL: off-main: a pre-wrapped path",
+        ),
+        (
+            MEASURE,
             "minimum ? width : Float(measured.width)",
             "Float(measured.width)",
             "FAIL: main thread: a clamp that hides it",

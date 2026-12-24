@@ -43,7 +43,7 @@ fn worker_single_line_cache_matches_uncached_coretext_bit_for_bit() {
         .expect("MacLabelText marker");
     fs::write(dir.join("TextMeasure.swift"), &txt[..cut3]).expect("write TextMeasure.swift");
     for file in [
-        "fonts/FittingWidth.swift",
+        "swift/FittingWidth.swift",
         "tests/swift/NarrowestWidths.swift",
     ] {
         let source = root.join("apple").join(file);
@@ -383,8 +383,8 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
     };
     seed(
         "CoreTextMeasure.swift",
-        "offer == 0 && offer.sign == .plus",
-        "offer == 0",
+        "(offer.sign == .plus || nowrap || preserveNoWrap)",
+        "true",
     );
     seed(
         "TextMeasure.swift",

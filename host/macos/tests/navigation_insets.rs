@@ -84,7 +84,7 @@ fn vector_sources(full_text: bool) -> String {
             &text[text.find("func macViewAppearance").unwrap()..]
         },
         if full_text {
-            include_str!("../../../apple/fonts/FittingWidth.swift")
+            include_str!("../../../apple/swift/FittingWidth.swift")
         } else {
             ""
         },
@@ -135,7 +135,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../swift/Borders.swift"),
         include_str!("../swift/Controls.swift"),
         include_str!("../swift/Text.swift"),
-        include_str!("../../../apple/fonts/FittingWidth.swift"),
+        include_str!("../../../apple/swift/FittingWidth.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
         include_str!("../swift/Vectors.swift"),
         exact_scene::EXGL_SWIFT,

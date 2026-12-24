@@ -13,7 +13,7 @@ final class WorkerCoreTextMeasurer {
   private struct LabelKey: Hashable {
     let textHash: Int, font: FontKey
     let lineHeight: UInt32?
-    let clamp, spacing, whitespace, alignment, direction: UInt32
+    let clamp, spacing, whitespace, alignment, direction, wrap: UInt32
     var width: UInt32?
   }
   private struct Entry {
@@ -220,7 +220,8 @@ final class WorkerCoreTextMeasurer {
             textHash: hash.finalize(), font: font, lineHeight: fixedLH.map { Float($0).bitPattern },
             clamp: UInt32(clamp), spacing: run.style.spacing.bitPattern,
             whitespace: paragraph.whitespace,
-            alignment: paragraph.alignment, direction: paragraph.direction)
+            alignment: paragraph.alignment, direction: paragraph.direction,
+            wrap: offer == 0 ? paragraph.wrap : 0)
           if short, let entry = labels[key], let advance = entry.advance, entry.matches(normalized)
           {
             let offer = entry.host ? labelOffer : offer
@@ -249,7 +250,8 @@ final class WorkerCoreTextMeasurer {
         let text = host ?? decoded
         let ctFont = resolveFont(run.style)
         let fixedLH = fixedLH ?? workerNormalLine(self, [ctFont])
-        let label = attributed(text, ctFont, run.style.spacing)
+        let label = workerParagraph(
+          self, attributed(text, ctFont, run.style.spacing), paragraph.whitespace)
         let width = fittingWidth(offer, label, paragraph.wrap, &breaks)
         let labelWidth = offer == 0 ? width : labelOffer
         let measureWidth: Float = preserveNoWrap ? .infinity : width
@@ -289,7 +291,11 @@ final class WorkerCoreTextMeasurer {
           }
         }
         let multiLabel =
-          fixedLH != nil ? attributed(text, ctFont, run.style.spacing, lineHeight: fixedLH) : label
+          fixedLH == nil
+          ? label
+          : workerParagraph(
+            self, attributed(text, ctFont, run.style.spacing, lineHeight: fixedLH),
+            paragraph.whitespace)
         let result = measureMultilineAttr(
           combined: multiLabel, width: measureWidth, clamp: clamp,
           fixedLH: fixedLH, naturalLH: naturalLH, baseAscender: baseAscender)
@@ -314,10 +320,10 @@ final class WorkerCoreTextMeasurer {
       CFAttributedStringReplaceAttributedString(
         combined, CFRange(location: CFAttributedStringGetLength(combined), length: 0), part)
     }
-    let width =
-      preserveNoWrap ? .infinity : fittingWidth(offer, combined, paragraph.wrap, &breaks)
+    let text = workerParagraph(self, combined, paragraph.whitespace)
+    let width = preserveNoWrap ? .infinity : fittingWidth(offer, text, paragraph.wrap, &breaks)
     var metrics = measureMultilineAttr(
-      combined: combined, width: width, clamp: clamp, fixedLH: sharedLH,
+      combined: text, width: width, clamp: clamp, fixedLH: sharedLH,
       naturalLH: maxNaturalLH, baseAscender: maxAscender)
     if offer == 0 { metrics.width = width }
     return metrics
@@ -482,6 +488,9 @@ func measureWorkerCoreText(
 @inline(__always) private func workerNormalLine<T: AnyObject>(
   _: T, _: @autoclosure () -> [CTFont]
 ) -> CGFloat? { nil }
+@inline(__always) private func workerParagraph<T: AnyObject>(
+  _: T, _ text: CFAttributedString, _: UInt32
+) -> CFAttributedString { text }
 @inline(__always) private func resolveWorkerCustomFontHook<T: AnyObject>(
   _: T, _: UInt32, _: CGFloat, _: UInt32, _: UInt32
 ) -> CTFont? { nil }

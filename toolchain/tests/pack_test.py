@@ -166,7 +166,7 @@ class PackHost(unittest.TestCase):
             pack.stage_mac_sources(core)
             for name in ["modules/apple-runtime/ExactSDK.swift", "host/macos/swift/SessionView.swift",
                          "apple/include/Session.h", "apple/swift/Clock.c",
-                         "apple/fonts/FittingWidth.swift", "apple/scene/SceneReads.swift",
+                         "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
                          "modules/packages/in-app-browser/swift/Browser.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",
                          "modules/packages/media/swift/RecordingLevel.swift",

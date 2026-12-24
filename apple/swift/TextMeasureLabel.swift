@@ -51,13 +51,14 @@ final class TextMeasurementResources {
     label = sizing
     sizing.numberOfLines = Int(paragraph.clamp)
     sizing.attributedText = content
+    let minimum = width == 0 && width.sign == .minus
     let fitted = fittingWidth(width, content, paragraph.wrap, &breaks)
     let measured = sizing.sizeThatFits(
       CGSize(width: CGFloat(fitted), height: .greatestFiniteMagnitude))
     sizing.attributedText = nil
     let h = Float(measured.height)
     return ExactSceneMetrics(
-      width: ceil(width == 0 ? fitted : Float(measured.width)), height: h,
+      width: ceil(minimum ? fitted : Float(measured.width)), height: h,
       baseline: clampBaseline(baseline, height: h))
   }
 }

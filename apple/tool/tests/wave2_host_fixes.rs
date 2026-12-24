@@ -515,8 +515,10 @@ struct TextMeasureMain {
 
 #[test]
 fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
-    let tm_src = ["swift/TextMeasurement", "fonts/FittingWidth"]
-        .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
+    let tm_src = ["TextMeasurement", "FittingWidth"]
+        .map(|name| {
+            fs::read_to_string(repo_root().join(format!("apple/swift/{name}.swift"))).unwrap()
+        })
         .join("\n");
     let tmt_src =
         fs::read_to_string(repo_root().join("apple/swift/TextMeasureTypography.swift")).unwrap();
@@ -630,7 +632,31 @@ final class SessionView: UIView {
 func textAlignment(_ raw: UInt32) -> NSTextAlignment { .natural }
 func clampBaseline(_ baseline: CGFloat, height: Float) -> Float { Float(baseline) }
 func measureSingleLineCoreText(_ raw: UnsafeBufferPointer<UInt8>, _ font: UIFont, _ width: Float) -> ExactSceneMetrics? { nil }
-@main struct LabelMain { static func main() {} }
+@main struct LabelMain {
+  static func main() {
+    let bytes = Array("One two three four".utf8)
+    var run = ExactSceneMeasureRun()
+    run.text_count = UInt32(bytes.count)
+    func width(_ text: String) -> Float {
+      Float(ceil((text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 17)]).width))
+    }
+    // -0 asks for the narrowest width. A definite zero is unbounded, on any thread.
+    func answers() -> [Float] {
+      [Float(-0.0), 0].map { offer in
+        var (p, out) = (ExactSceneMeasureParagraph(), ExactSceneMetrics())
+        measureStyledText(&run, 1, &p, bytes, bytes.count, offer, &out)
+        return out.width
+      }
+    }
+    let main = answers()
+    var off: [Float] = []
+    let thread = Thread { off = answers() }
+    thread.start()
+    while !thread.isFinished { usleep(1000) }
+    let expected = [width("three"), width("One two three four")]
+    print("LABEL_WIDTHS", main == expected && off == expected ? "PASSED" : "\(main) \(off) \(expected)")
+  }
+}
 "#,
     )
     .unwrap();
@@ -639,6 +665,9 @@ func measureSingleLineCoreText(_ raw: UnsafeBufferPointer<UInt8>, _ font: UIFont
         &[],
         &label_bin,
     );
+    let widths = run_on_sim(&sim, &label_bin);
+    let widths = String::from_utf8_lossy(&widths.stdout);
+    assert!(widths.contains("LABEL_WIDTHS PASSED"), "{widths}");
 }
 
 #[test]

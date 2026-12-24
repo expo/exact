@@ -976,8 +976,10 @@ struct MultilineLineHeightMain {
 #[test]
 #[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
 fn multiline_line_height_measurement_matches_rendered_label() {
-    let tm_src = ["swift/TextMeasurement", "fonts/FittingWidth"]
-        .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
+    let tm_src = ["TextMeasurement", "FittingWidth"]
+        .map(|name| {
+            fs::read_to_string(repo_root().join(format!("apple/swift/{name}.swift"))).unwrap()
+        })
         .join("\n");
     // Observe the platform call only in the compiled test copy.
     assert_eq!(tm_src.matches("CFStringTokenizerCreate(").count(), 1);
