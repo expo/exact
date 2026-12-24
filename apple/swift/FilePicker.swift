@@ -103,7 +103,7 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
         self.setTitle(error.localizedDescription, for: .normal)
         UIAccessibility.post(notification: .announcement, argument: error.localizedDescription)
       case .success(let files):
-        guard let input, self?.deliver(input, files.payload) == true else {
+        guard let input, let self, self.deliver(input, files.payload) else {
           Task.detached { [dir = files.directory] in try? FileManager.default.removeItem(at: dir) }
           return
         }

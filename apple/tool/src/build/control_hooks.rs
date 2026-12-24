@@ -95,9 +95,9 @@ impl SwiftHooks {
             out.when(self.picked_files, "@_spi(Picker) import ExactAppModules\n");
             out.method(
                 "@MainActor @inline(__always) ",
-                "registerPickedFiles(_ picker: SceneFilePicker?, _ files: PickedFiles, _ count: Int)",
+                "registerPickedFiles(_ picker: SceneFilePicker, _ files: PickedFiles, _ count: Int)",
                 swift(self.picked_files, r"
-    guard let view = picker?.host else { return }
+    guard let view = picker.host else { return }
     let host = AppModuleHost.owned(by: view)
     let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
     host.services = services
