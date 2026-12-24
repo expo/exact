@@ -212,7 +212,14 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
             valid.push_str(&format!("&&typeof v[{i}]===typeof {default}"));
         }
     }
-    Ok(format!("{{platform:{{read:()=>[{}],key:JSON.stringify,valid:v=>{valid}}},value:[{}],enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}",read.join(","),defaults.join(",")))
+    let mut initial = format!("[{}]", defaults.join(","));
+    if let Some((baked, _)) = plan.facts.viewport_bake.get(&row.name.0) {
+        let inputs = crate::viewport_list::adoption(plan);
+        if inputs.platform || inputs.initialize {
+            initial = value(baked)?;
+        }
+    }
+    Ok(format!("{{platform:{{read:()=>[{}],key:JSON.stringify,valid:v=>{valid}}},value:{initial},enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}",read.join(",")))
 }
 
 // A document has no native view hierarchy. Preserve absent readings and
@@ -389,13 +396,21 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     )?;
     // Replay the clock and its loaded catalog in one transaction, including on retry.
     let mut gates = String::from("function gates(){platformReplay();");
-    if let Some(slot) = crate::texts::clock_slot(plan) {
+    if let Some(slot) =
+        crate::texts::clock_slot(plan).filter(|_| !crate::commands::selected(plan).locale)
+    {
         gates.push_str(&format!("s{slot}=$textsReady;"));
     }
     runtime.patch("function gates(){", &gates)?;
     if keyed(plan) {
         runtime.after("do{changed=false;", "for(const i of platformRows){const row=resources[i],before=row.enabled;platformGate(row,forced.has(i));if(row.enabled!==before)changed=true;}",
         )?;
+    }
+    let initialize =
+        !plan.facts.route_blur.get() && crate::viewport_list::adoption(plan).initialize;
+    if initialize {
+        runtime.push_str("let awaitingSample=true;");
+        runtime.after("commitView();", "awaitingSample=false;")?;
     }
     let lists = crate::viewport_list::enabled(plan);
     if lists || transactional_sample {
@@ -565,9 +580,16 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     } else {
         "commitView();"
     };
+    // Install handlers on a refused first paint without committing its
+    // component scopes or initializing locals in the restored snapshot.
+    let mut rollback = format!("prepared=view();{repaint}");
+    if initialize {
+        rollback =
+            format!("if(awaitingSample){{patch(r,prepared=publishedView());}}else{{{rollback}}}");
+    }
     runtime.patch(
         "putBack(saved);forced.clear();",
-        &format!("putBack(saved);prepared=view();{repaint}forced.clear();"),
+        &format!("putBack(saved);{rollback}forced.clear();"),
     )?;
     Ok(runtime)
 }
@@ -590,7 +612,7 @@ fn viewport_refresh_action(plan: &Plan) -> bool {
         .iter()
         .map(|h| h.action)
         .chain(plan.timers.iter().map(|timer| timer.action))
-        .chain(plan.mutations.iter().filter_map(|mutation| mutation.then));
+        .chain(plan.mutation_actions());
     actions.into_iter().any(|id| {
         exact_plan::bytecode::instructions(plan.code(plan.action(id).body))
             .flatten()
@@ -608,68 +630,54 @@ fn platform_helpers(
     gated: bool,
     scalar_resize: bool,
 ) -> Checked<String> {
-    let mut source = source.to_owned();
-    source.patch_all(&[
+    let (facts, read, dirty) = if projected && gated {
         (
-            "/*platform.sample*/",
-            pick(development && !projected, PLATFORM_SAMPLE_COUNT),
-        ),
+            "platformTurnFacts=platformSampling?platformFacts:undefined;",
+            "const facts=platformTurnFacts??=platformMeasure(),value=row.platform.read(facts);",
+            "platformNeedsProjection||=!equal(facts,platformFacts);",
+        )
+    } else {
+        ("", "const value=platformRead(row);", "")
+    };
+    let (replay, gate) = if gated {
         (
-            "/*platform.turn-facts*/",
-            pick(
-                projected && gated,
-                "platformTurnFacts=platformSampling?platformFacts:undefined;",
+            "const latest=platformLatest.get(i);if(row.platform.gateFrom!==latest){row.platform.observed=latest;delete row.platform.gateFrom;delete row.platform.gateKey;}",
+            "row.platform.gateFrom=platformLatest.get(resources.indexOf(row));row.platform.gateKey=row.platform.key(value);",
+        )
+    } else {
+        (
+            "row.platform.observed=platformLatest.get(i);",
+            "platformLatest.set(resources.indexOf(row),value);",
+        )
+    };
+    let (indices, invalid) = if scalar_resize {
+        ("", "v[0]!==platformRows[0]")
+    } else {
+        (
+            ",platformIndices=new Set(platformRows)",
+            "!platformIndices.has(v[0])",
+        )
+    };
+    crate::bindings::hooks(
+        source,
+        &[
+            (
+                "/*platform.sample*/",
+                pick(development && !projected, PLATFORM_SAMPLE_COUNT),
             ),
-        ),
-        (
-            "/*platform.gate-read*/",
-            if projected && gated {
-                "const facts=platformTurnFacts??=platformMeasure(),value=row.platform.read(facts);"
-            } else {
-                "const value=platformRead(row);"
-            },
-        ),
-        (
-            "/*platform.gate-dirty*/",
-            pick(
-                projected && gated,
-                "platformNeedsProjection||=!equal(facts,platformFacts);",
+            ("/*platform.turn-facts*/", facts),
+            ("/*platform.gate-read*/", read),
+            ("/*platform.gate-dirty*/", dirty),
+            (
+                "/*platform.capability*/",
+                pick(development, "capabilities.push(platformCapability);"),
             ),
-        ),
-        (
-            "/*platform.capability*/",
-            pick(development, "capabilities.push(platformCapability);"),
-        ),
-        (
-            "/*platform.indices*/",
-            pick(!scalar_resize, ",platformIndices=new Set(platformRows)"),
-        ),
-        (
-            "/*platform.index-invalid*/",
-            choose(
-                scalar_resize,
-                "v[0]!==platformRows[0]",
-                "!platformIndices.has(v[0])",
-            ),
-        ),
-        (
-            "/*platform.replay*/",
-            if gated {
-                "const latest=platformLatest.get(i);if(row.platform.gateFrom!==latest){row.platform.observed=latest;delete row.platform.gateFrom;delete row.platform.gateKey;}"
-            } else {
-                "row.platform.observed=platformLatest.get(i);"
-            },
-        ),
-        (
-            "/*platform.gate*/",
-            if gated {
-                "row.platform.gateFrom=platformLatest.get(resources.indexOf(row));row.platform.gateKey=row.platform.key(value);"
-            } else {
-                "platformLatest.set(resources.indexOf(row),value);"
-            },
-        ),
-    ])?;
-    Ok(source)
+            ("/*platform.indices*/", indices),
+            ("/*platform.index-invalid*/", invalid),
+            ("/*platform.replay*/", replay),
+            ("/*platform.gate*/", gate),
+        ],
+    )
 }
 // The latest validated platform observation survives a refused publication.
 // Ordinary turns settle it; repeated resize pixels retry only a changed class.

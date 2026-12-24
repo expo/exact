@@ -590,8 +590,9 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- Each child use gets its own timer. An `if` or view `match` arm stops it
-  while hidden and keeps the child's state. In a `for` row, an optional
+- Each child use gets its own timer. Changing the key in `Card(id=selected) key=selected`
+  restarts the child's state and timers together. An `if` or view `match` arm stops
+  an unkeyed child's timer while hidden and keeps its state. In a `for` row, an optional
   `match` arm, a tab panel or a route screen, keep the task in the root.
 
 More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
@@ -850,6 +851,10 @@ in the group. A plain `slot` keeps only the caller's providers. A slot cannot re
 provider or a different component's slot binding. Nested uses of the same group read the
 nearest group.
 
+In `Card(id=selected) key=selected`, the suffix gives the child a string, finite number or
+Boolean key. Changing the key starts the child and its descendants with fresh state.
+Changing only a prop keeps their state. A `key` inside the parentheses is a prop.
+
 ```contract
 component App
   state chosen = ""
@@ -1070,9 +1075,9 @@ component App
                   text n
 ```
 
-- On iOS the field scrolls away with the content while it is empty, as UIKit's does;
-  `position="sticky" top=0` on the `input` keeps it shown (`hidesSearchBarWhenScrolling =
-  false`, `hideWhenScrolling={false}`).
+- When iOS places search below the title, the empty field scrolls away with the list.
+  Add `position="sticky" top=0` to the `input` to keep it visible. UIKit ignores this
+  setting when it integrates search into a bar.
 - `flex-wrap` and `width="100%"` give the field its own line on the web; iOS places it
   itself. A field in the content with a Search button beside it is a web form's, a tell.
 - While the person searches, iOS hides the bar and its buttons
@@ -1193,6 +1198,19 @@ in order of first use. Items follow document order. A button with
 `-exact-menu="separator menu(Message)"` starts a new group in Message.
 The first item never gets a leading separator. Use standard ids for standard
 menus and keep parentheses and surrounding whitespace out of custom titles.
+
+For one command shared by two panes, give each pane a stable ID. On macOS
+and web, `column focusin=enter(paneId) focusout=leave(paneId):` observes
+focus on its rows with `tabindex=0` and on its controls. Set `active` on
+entry and clear it on exit only if it still names that pane. A move between
+children sends both events. In the window, declare one
+`button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" disabled=(!canDuplicate) press=duplicate(active)`.
+Derive `canDuplicate` from the active selection alone. A read-only note
+disables Duplicate even when a writable folder remains selected. On hosts
+without row focus events, select the pane explicitly with `press`. On iOS,
+Android and Linux a listener on a group that contains both fields and
+buttons receives events from its fields only. Put a listener on each
+pane for a separate check of its targets. Windows rejects both events.
 
 The button's accessible label or text names its item. A shortcut is optional.
 The first valid `aria-keyshortcuts` chord appears beside the item. A text editor
