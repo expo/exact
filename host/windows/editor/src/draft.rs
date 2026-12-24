@@ -125,6 +125,7 @@ impl Draft {
         let text = &mut self.text;
         text.clear();
         text.extend(published.text.encode_utf16());
+        let limit = limit.max(text.len());
         let mut caret = text.len();
         // Text typed after Enter belongs to the next submit.
         let submit = self.submitted.take() == Some(self.revision);
@@ -134,7 +135,7 @@ impl Draft {
             let end = boundary(text, text.len().saturating_sub(splice.suffix));
             let mut start = boundary(text, end.saturating_sub(splice.removed));
             let units = splice.inserted.encode_utf16().count();
-            if text.len() - (end - start) + units > limit.max(text.len()) {
+            if text.len() - (end - start) + units > limit {
                 // An edit that does not fit removes nothing either.
                 splice.inserted.clear();
                 start = end;

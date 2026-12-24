@@ -7,6 +7,7 @@ use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Ta
 use exact_windows_api as api;
 use serde_json::json;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -235,7 +236,6 @@ fn publish(
 }
 
 /// Whether `bytes` is a zip file of one build: `folder` with the package and `program`.
-/// The archiver picks how it writes other alphabets. Compare the ASCII around them.
 fn is_archive(bytes: &[u8], folder: &str, program: &str) -> bool {
     let number = |at: usize, size: usize| {
         let field = bytes.get(at..at + size)?;
@@ -257,27 +257,30 @@ fn is_archive(bytes: &[u8], folder: &str, program: &str) -> bool {
         }
         Some(entries)
     };
-    let named = |found: &[u8], name: &str| {
-        let first = name
-            .split(|c: char| !c.is_ascii())
-            .next()
-            .unwrap_or_default();
-        let last = name
-            .rsplit(|c: char| !c.is_ascii())
-            .next()
-            .unwrap_or_default();
-        found == name.as_bytes()
-            || !name.is_ascii()
-                && found.len() > first.len() + last.len()
-                && found.starts_with(first.as_bytes())
-                && found.ends_with(last.as_bytes())
-    };
     let mut files = list().unwrap_or_default();
     files.retain(|(_, file)| !file.is_empty());
     files.sort_by_key(|(_, file)| *file != PACKAGE.as_bytes());
     matches!(files[..], [(home, package), (beside, other)]
         if home == beside && named(home, folder) && package == PACKAGE.as_bytes()
             && !other.contains(&b'/') && named(other, program))
+}
+
+/// Whether the archiver can have written `name` as `found`. In the system's code page a letter
+/// outside ASCII takes one byte or more, or becomes a similar ASCII letter.
+fn named(found: &[u8], name: &str) -> bool {
+    let mut ends = BTreeSet::from([0]);
+    for c in name.chars() {
+        let after = ends.iter().flat_map(|&at| {
+            let most = match found.get(at) {
+                Some(&byte) if c.is_ascii() => usize::from(byte == c as u8),
+                Some(0x80..) => c.len_utf8(),
+                other => usize::from(other.is_some()),
+            };
+            (1..=most).map(move |size| at + size)
+        });
+        ends = after.collect();
+    }
+    ends.contains(&found.len())
 }
 
 /// Put the previous build back. The result is where it stays when that fails.
@@ -594,12 +597,15 @@ mod tests {
             assert!(error.contains("not part of the app's build"), "{error}");
             assert_eq!(fs::read(&zip).unwrap(), other);
         }
-        // The archiver writes `é` in one of several ways. The rest of a name is certain.
-        let cafe = |names: &[&str]| is_archive(&listing("", names), "Café", "Café.exe");
-        assert!(cafe(&["Café/app.exact", "Café/Café.exe"]));
-        assert!(cafe(&["Caf?/app.exact", "Caf?/Caf?.exe"]));
-        assert!(!cafe(&["Mail/app.exact", "Mail/Mail.exe"]));
-        assert!(!cafe(&["Café/app.exact", "Café/letter.txt"]));
+        let holds_app = |name: &str, names: &[&str]| {
+            is_archive(&listing("", names), name, &format!("{name}.exe"))
+        };
+        assert!(holds_app("Été", &["Été/app.exact", "Été/Été.exe"]));
+        assert!(!holds_app("Été", &["Mail/app.exact", "Mail/Mail.exe"]));
+        assert!(!holds_app("Été", &["Été/app.exact", "Été/letter.txt"]));
+        // `é` in code page 437, `メモ` in 932, and a quotation mark that became an apostrophe.
+        assert!(named(b"Caf\x82", "Café") && named(b"\x83\x81\x83\x82", "メモ"));
+        assert!(named(b"Bob's", "Bob’s") && !named(b"Bobs", "Bob’s"));
         fs::write(&zip, holds("old")).unwrap();
         publish().unwrap_err();
         assert_eq!(program(&dest), "old");
