@@ -58,10 +58,9 @@ pub(crate) fn readonly_diagnostic(range: Option<exact_diag::Range>) -> exact_dia
 }
 
 pub(super) fn editable(plan: &Plan, site: usize, completion: bool) -> bool {
-    completion
-        || props::binding(plan, site, PropId::Editable).is_some_and(|binding| {
-            crate::expr::lower(plan, binding.expr, &Default::default()).as_deref() != Ok("false")
-        })
+    props::binding(plan, site, PropId::Editable).map_or(completion, |binding| {
+        crate::bindings::constant_value(plan, binding.expr).and_then(|v| v.as_bool()) != Some(false)
+    })
 }
 
 /// Model parts selected by each managed control and their per-document union.

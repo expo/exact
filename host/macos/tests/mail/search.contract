@@ -11,7 +11,9 @@ component App:
   state events = ""
   state completions = ""
   action finish(value: string, e: CompositionEvent):
-    completions = completions + value + "|" + e.data
+    if e.data != "fuji":
+      query = value
+      completions = completions + value + "|" + e.data
   action changeQuery(value: string):
     query = value
   action focusSearch:
@@ -20,6 +22,8 @@ component App:
     events = events + "B"
   action submitSearch:
     events = events + "S"
+  action hold:
+    query = "server"
   action swap:
     localSearch = !localSearch
   action toggle:
@@ -43,6 +47,7 @@ component App:
             input value="" input=changeQuery blur=move aria-label="Previous" testId="prior"
             button press=disable testId="block":
               text "Block"
+            button "Hold" press=hold testId="hold"
             button press=move testId="move":
               text "Move"
             link href="/page" testId="open":

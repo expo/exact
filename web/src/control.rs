@@ -686,7 +686,9 @@ impl Hooks {
         // A final input can precede the DOM end. Only the DOM end has the segment.
         pick(
             self.completion,
-            "if(n._composition){if(e.type==='input')n._composition.value=n.value;else if(e.type==='compositionend'&&e.target)n._composition.end(e);}",
+            "if(n._composition){if(e.type==='input'){const c=n._composition;\
+             setTimeout(()=>{if(n._composition===c){n._composition=null;finish({})}});return}\
+             if(e.type==='compositionend'&&e.target)n._composition.end(e);}",
         )
     }
 

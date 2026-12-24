@@ -84,7 +84,30 @@ extension SessionView {
     if postAppNativeEventWithRequest(
       session, target, SceneNativeEvent.compositionend.rawValue, request, data + value, snapshot)
     {
+      if macCoreOffMain, field.pendingValue != nil {
+        pendingCompletions.fields[field.nodeId] = generation
+        field.pendingValue = nil
+      }
       take()
+    }
+  }
+}
+
+// A completion may publish another field or no scene at all. Reconcile the
+// original mount with its latest binding once the worker covers the edit.
+struct MacPendingCompletions {
+  var fields = [UInt32: UInt32]()
+
+  @MainActor func retry(_ host: SessionView) {
+    guard let scene = host.snapshot else { return }
+    for (id, generation) in fields {
+      if let node = scene.node(id), node.generation == generation {
+        if !macFieldSettled(host, node) { continue }
+        let view = appSearchField(host, id) ?? host.views[id]
+        let field = ((view as? NSScrollView)?.documentView ?? view) as? MacTextDraft
+        field?.applyControlledValue(scene.text(id))
+      }
+      host.pendingCompletions.fields[id] = nil
     }
   }
 }

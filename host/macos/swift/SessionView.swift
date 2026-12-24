@@ -57,6 +57,7 @@ final class SessionView: SessionViewBase {
   var deferredWrites = MacDeferredWrites()
   let routeSheets = AppRouteSheets()
   var windowUpdates = AppWindowUpdates()
+  var pendingCompletions = MacPendingCompletions()
   var openingKeys = AppOpeningKeys()
   var shortcutInput = AppShortcutInput()
   let readerPreparation = AppReaderPreparation()
@@ -402,6 +403,7 @@ final class SessionView: SessionViewBase {
       syncMacWakelock(self)
       if macCoreOffMain {
         if !retired, self.session == session {
+          pendingCompletions.retry(self)
           routeOwners.retry(self)
           routeSheets.retry(self)
           scrollGeometry.retry(self)

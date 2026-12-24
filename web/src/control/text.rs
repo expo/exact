@@ -284,7 +284,9 @@ impl Hooks {
              const value={value};{early}if(node.model!==value)controlPublish(node,value);"
         )
         });
-        if self.drops_controls() {
+        if self.drops_controls() && self.completion {
+            hooks.listeners.push_str("function controlDrop(n){for(const c of n._control?[n]:n.querySelectorAll('input')){c._retired=true;c._composition=null;}}");
+        } else if self.drops_controls() {
             hooks.listeners.push_str("function controlDrop(n){if(n._control)n._retired=true;else for(const c of n.querySelectorAll('input'))c._retired=true;}");
         }
     }

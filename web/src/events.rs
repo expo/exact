@@ -695,8 +695,8 @@ fn runtime_for(
         // Managed fields can deliver inside finish, before releasing a held write.
         out.push_str(&crate::control_emission::owned(
             "if(row.event[0]==='compositionend'){\
-             const end=e=>{const c=n._composition;if(!c)return;\
-             n._composition=null;run({target:{value:c.value??n.value},data:e.data,stopPropagation:()=>e.stopPropagation()});};\
+             const end=e=>{if(!n._composition)return;\
+             n._composition=null;run({target:{value:n.value},data:e.data,stopPropagation:()=>e.stopPropagation()});};\
              n.addEventListener('compositionstart',()=>{n._composition={end}});\
              n.addEventListener('focusout',()=>{if(!document.hidden)n._composition=null;});\
              n.addEventListener('compositionend',end);return;}",

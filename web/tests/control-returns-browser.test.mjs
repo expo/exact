@@ -513,10 +513,12 @@ ${rows}`;
     expect(publication.needs['index.html'].control_sources.find(s => s.test_id === 'field').parts)
       .toContain('composition');
   });
-  test(`4 ${mode} compositionend accepts a candidate without moving the caret`, async () => {
-    const source = fixture('controlled', 'none').replace('input=edit', 'compositionend=edit');
-    await drive(chromium, publish('accept-only', mode, source), async page => {
-      const result = await field(page).evaluate(n => {
+  for (const reader of ['', 'input', 'change']) test(`4 ${mode} compositionend with ${reader || 'no'} reader preserves the caret`, async () => {
+    const source = fixture('controlled', 'none')
+      .replace('input=edit', (reader ? reader + '=observe ' : '') + 'compositionend=edit');
+    const publication = publish('accept-' + reader, mode, source);
+    for (const engine of browserEngines) await drive(engineBrowser(engine), publication, async page => {
+      const result = await field(page).evaluate((n, reader) => {
         n.focus();
         n.dispatchEvent(new CompositionEvent('compositionstart'));
         n.value = 'かな';
@@ -525,11 +527,51 @@ ${rows}`;
         const writes = [];
         const replace = n.setRangeText.bind(n);
         n.setRangeText = (...args) => { writes.push(args[0]); replace(...args); };
+        if (reader) n.dispatchEvent(new InputEvent('input', {bubbles:true}));
+        const before = n.value;
         n.dispatchEvent(new CompositionEvent('compositionend', {data:'かな'}));
-        return [writes, n.value, n.selectionStart];
+        const after = [n.value, n.selectionStart];
+        if (reader === 'change') n.dispatchEvent(new Event('change', {bubbles:true}));
+        return [writes, before, ...after];
+      }, reader);
+      expect(result, engine).toEqual([[], 'かな', 'かな', 1]);
+      expect([await text(page, 'draft'), await text(page, 'changes'), await text(page, 'reads')])
+        .toEqual(['かな', reader ? 'かな' : 'none', '1']);
+    });
+  });
+  test(`4 ${mode} a missing compositionend releases the rejected input`, async () => {
+    const source = fixture('controlled', 'none').replace('input=edit', 'input=observe compositionend=edit');
+    await drive(chromium, publish('missing-end', mode, source), async page => {
+      await field(page).evaluate(async n => {
+        n.dispatchEvent(new CompositionEvent('compositionstart'));
+        n.value = 'かな';
+        n.dispatchEvent(new InputEvent('input', {bubbles:true}));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        n.dispatchEvent(new CompositionEvent('compositionend', {data:'かな'}));
       });
-      expect(result).toEqual([[], 'かな', 1]);
-      expect(await text(page, 'draft')).toBe('かな');
+      expect([await field(page).inputValue(), await text(page, 'changes'), await text(page, 'reads')])
+        .toEqual(['A', 'かな', '0']);
+    });
+  });
+  test(`4 ${mode} readonly fields omit compositionend editor hooks`, async () => {
+    const source = fixture('controlled', 'none').replace('input=edit', 'readonly=true compositionend=edit');
+    const page = publish('readonly-end', mode, source);
+    expect(page.needs['index.html'].union).not.toContain('composition');
+    expect(readFileSync(publications.get(new URL(page.url).pathname), 'utf8')).not.toContain('function controlEditor(');
+  });
+  test(`4 ${mode} compositionend releases a removed input`, async () => {
+    const source = facts.removable.source
+      .replace('    reads = reads + 1', '  action finish(v: string):\n    reads = reads + 1')
+      .replace('input=edit', 'input=edit compositionend=finish')
+      .replace('press=act', 'focus=act');
+    await drive(chromium, publish('drop-end', mode, source), async page => {
+      const result = await field(page).evaluate(n => {
+        n.dispatchEvent(new CompositionEvent('compositionstart'));
+        const started = !!n._composition;
+        document.querySelector('[data-testid=act]').focus();
+        return [started, n.isConnected, !!n._composition];
+      });
+      expect(result).toEqual([true, false, false]);
     });
   });
   test(`4 ${mode} compositionend after an interrupted edit cannot use the old draft`, async () => {
