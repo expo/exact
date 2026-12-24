@@ -27,6 +27,22 @@ pub(super) fn checks() -> String {
         ..Default::default()
     };
     let food = encode(&[fade.clone()], range.clone());
+    let mut responsive = fade.clone();
+    responsive.stops[0].opacity = None;
+    responsive.stops[1].opacity = Some(0.);
+    responsive.stops[1].translate = Some([0., 0., 100., 0.]);
+    for stop in &mut responsive.stops {
+        stop.background = Some([0xff00_00ff, 0x00ff_00ff]);
+    }
+    let responsive = encode(&[responsive], range.clone());
+    let descending = encode(
+        &[fade.clone()],
+        WireTimeline {
+            range: [80., 20.],
+            percent_mask: 3,
+            ..range.clone()
+        },
+    );
     let step = encode(
         &[fade.clone()],
         WireTimeline {
@@ -94,6 +110,32 @@ pub(super) fn checks() -> String {
     clock.reduceMotionOverride = false
     root.refreshMotionAppearance()
     sample(8, 0.5)
+    tree.keyframeWires[3] = Array({responsive:?}.utf8)
+    root.overrideUserInterfaceStyle = .light
+    root.syncMotionApply([3])
+    check(food.layer.transform.m41 == 50 && food.layer.backgroundColor == clock.packedCGColor(0xff0000ff), "initial scroll pose")
+    food.bounds.size = CGSize(width: 200, height: 48)
+    root.syncMotionApply([3])
+    check(food.layer.transform.m41 == 100, "resize lost percentage translation")
+    root.overrideUserInterfaceStyle = .dark
+    root.refreshMotionAppearance()
+    check(food.layer.backgroundColor == clock.packedCGColor(0x00ff00ff), "stale timeline colour")
+    tree.effects[3] = ExactSceneEffect(node: 3, opacity: 0.5)
+    let transform = ExactSceneTransform(node: 3, tx: 10, ty: 0, tx_pct: 0, ty_pct: 0, tz: 0)
+    tree.transforms[3] = transform
+    root.syncMotionApply([3])
+    root.reapplyMotionTransforms(MockRevision(transforms: [transform]))
+    check(food.alpha == 0.25 && food.layer.transform.m41 == 105, "resting edit lost scroll pose")
+    tree.effects[3] = nil
+    tree.transforms[3] = nil
+    tree.keyframeWires[3] = Array({descending:?}.utf8)
+    root.syncMotionApply([3])
+    sample(35, 0)
+    sample(36, 1)
+    port.contentSize.width = 80
+    root.syncMotionApply([2])
+    check(food.alpha == 1 && food.layer.transform.m41 == 0, "a negative extent started a timeline")
+    port.contentSize.width = 140
     tree.keyframeWires[3] = Array({step:?}.utf8)
     root.syncMotionApply([3])
     sample(7, 0)
@@ -103,6 +145,7 @@ pub(super) fn checks() -> String {
     tree.keyframeAnims[2] = nil
     root.syncMotionApply([2, 3])
     check(food.alpha == 1 && bar.alpha == 1, "an absent source left a pose")
+    check(port.delegate == nil, "unbound timeline kept its delegate")
     install(2, port, 1, {source:?})
     root.syncMotionApply([2])
     sample(6, 0.375)
@@ -116,6 +159,11 @@ pub(super) fn checks() -> String {
     port.contentOffset.x = 0
     check(food.alpha == 1 && food.layer.transform.m41 == 0, "reused view followed its old source")
     MotionHost.detach(from: root)
+    check(port.delegate == nil, "detached timeline kept its delegate")
+    port.delegate = root
+    root.syncMotionApply([1, 2, 4])
+    MotionHost.detach(from: root)
+    check(port.delegate === root, "timeline cleared a shared delegate")
   }}
 "#
     )

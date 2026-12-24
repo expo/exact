@@ -4289,7 +4289,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_enter, bit 1 has_exit; wire is base64-encoded EXKA v1 enter+exit keyframe payload"
+        "flags": "bit 0 has_enter, bit 1 has_exit. Base64 EXKA carries keyframes in v1 and adds a timeline in v2."
       }
     },
     {

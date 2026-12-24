@@ -11,6 +11,7 @@ import UIKit
   private var rows: [UInt32: Binding] = [:]
   private var targets: [UInt32: [UInt32]] = [:]
   private weak var session: SessionView?
+  private let delegated = NSHashTable<UIScrollView>.weakObjects()
 
   func update(_ id: UInt32, _ timeline: MotionTimeline?, _ enter: [MotionAnimSpec]) -> Bool {
     rows[id] = timeline.map { Binding(timeline: $0, specs: enter) }
@@ -24,12 +25,33 @@ import UIKit
     targets.removeValue(forKey: id)
   }
 
+  func detach() {
+    NotificationCenter.default.removeObserver(self)
+    rows.removeAll()
+    targets.removeAll()
+    releaseDelegates()
+    session = nil
+  }
+
+  private func releaseDelegates() {
+    for scroll in delegated.allObjects {
+      let id = UInt32(clamping: scroll.tag)
+      if targets[id] != nil && session?.views[id] === scroll { continue }
+      if scroll.delegate === session && !endRevealActive(scroll) { scroll.delegate = nil }
+      delegated.remove(scroll)
+    }
+  }
+
   @objc private func preferenceChanged(_ note: Notification) {
     session?.refreshMotionAppearance()
   }
 
   func sync(_ host: MotionHost, _ session: SessionView) {
-    guard !rows.isEmpty, let snapshot = session.snapshot else { return }
+    guard !rows.isEmpty else {
+      if self.session != nil { detach() }
+      return
+    }
+    guard let snapshot = session.snapshot else { return }
     if self.session == nil {
       self.session = session
       NotificationCenter.default.addObserver(
@@ -75,9 +97,13 @@ import UIKit
           host.seek(id, specs: row.specs, progress: nil, on: session)
           continue
         }
-        if scroll.delegate == nil { scroll.delegate = session }
+        if scroll.delegate == nil {
+          scroll.delegate = session
+          delegated.add(scroll)
+        }
         targets[source, default: []].append(id)
       }
+      releaseDelegates()
       for id in targets.keys {
         if let scroll = session.views[id] as? UIScrollView {
           seek(id, scroll, host, session)
@@ -112,6 +138,8 @@ import UIKit
     }
   }
 }
+
+private func endRevealActive(_: some UIScrollView) -> Bool { false }
 
 @MainActor func scrollTimelineMotionHook(
   _ session: SessionView, _ id: UInt32, _ scroll: UIScrollView

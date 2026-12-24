@@ -627,7 +627,7 @@ fn ios_scroll_timeline_keeps_point_offsets_and_is_local_to_uikit() {
   to opacity=1
 component App
   view
-    column timeline-scope="--swipe"
+    column timeline-scope=" --unused, --swipe "
       scroll height=100 scroll-timeline="--swipe x"
         text "Food" animation="fade 1s linear both" animation-timeline="--swipe" animation-range="0px 16px"
       box animation="fade 1s linear(0, .8 50%, 1) both" animation-timeline="--swipe" animation-range="4px 80%"
@@ -636,6 +636,25 @@ component App
     admit_ios(&plan, false).unwrap();
     let links = emit_uikit(&plan, false, false, true, false).unwrap();
     assert!(links.contains("PiecewiseLinear"));
+    use exact_core_plan::{paint::Timeline, Declaration};
+    let timeline = |id| {
+        let b = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
+        let value = exact_core_plan::literal_value(&plan, &b).unwrap();
+        crate::parse_style(&plan, &b, &value).unwrap()
+    };
+    let Declaration::Timeline(Timeline::Scope(names)) = timeline(StyleId::TimelineScope) else {
+        panic!("missing scope")
+    };
+    assert_eq!(names.len(), 2);
+    assert_ne!(names[0], names[1]);
+    assert_eq!(
+        timeline(StyleId::ScrollTimelineName),
+        Declaration::Timeline(Timeline::Source(names[1]))
+    );
+    assert_eq!(
+        timeline(StyleId::AnimationTimeline),
+        Declaration::Timeline(Timeline::Consumer(names[1]))
+    );
     for value in [16f32, 4., 80.] {
         assert!(
             links.contains(&value.to_bits().to_string()),

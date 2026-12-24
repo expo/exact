@@ -285,6 +285,25 @@ struct ParityMain {
     precondition(jump.evaluate(at: 0.25) == 0.125 && jump.evaluate(at: 0.5) == 0.75)
     precondition(jump.reversed().evaluate(at: 0.75) == 0.875)
     let host = TrackHost()
+    let partial = MotionEasingSpec.piecewiseLinear([
+      MotionLinearStop(input: 0, output: 0.25), MotionLinearStop(input: 1, output: 0.75),
+    ])
+    let multi = MotionAnimSpec(
+      name: "segments", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,
+      direction: 0, fillMode: 0, easing: partial, stops: [
+        MotionStopSpec(offset: 0, easing: nil, opacity: 0),
+        MotionStopSpec(offset: 0.25, easing: nil, opacity: 0.5),
+        MotionStopSpec(offset: 0.5, easing: jump, opacity: 1),
+        MotionStopSpec(offset: 1, easing: nil, opacity: 0),
+      ])
+    for reverse in [false, true] {
+      let track = host.buildTrack(spec: multi, reverse: reverse, resting: Float(1)) { $0.opacity }!
+      let times: [Double] = [0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1]
+      let values: [Float] = [0.125, 0.375, 0.625, 0.875, 1, 0.75, 0.25, 0]
+      precondition(track.times.map(\.doubleValue) == times)
+      precondition(track.values == (reverse ? Array(values.reversed()) : values))
+      precondition(track.timings.count == times.count - 1)
+    }
     let specs: [MotionAnimSpec] = [
       MotionAnimSpec(
         name: "empty", durationMs: 300, delayMs: 0, iterations: 1, infinite: false,

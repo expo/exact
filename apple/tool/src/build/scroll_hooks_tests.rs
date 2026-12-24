@@ -548,6 +548,7 @@ fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
     let smooth = r#"block="end", behavior="smooth""#;
     for (container, options, enabled) in [
         ("list", smooth, true),
+        ("scroll", smooth, true),
         (
             "scroll",
             r#"block="end", inline="center", behavior="smooth""#,
@@ -572,6 +573,7 @@ fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
         let mut links = String::new();
         SwiftHooks {
             scroll: crate::selection::native(&plan, "Scroll"),
+            scroll_timelines: container == "scroll" && options == smooth,
             row_recycle: crate::selection::reports(&plan),
             owner: crate::build::swift_hooks::owner_policy(&plan),
             ..Default::default()
@@ -583,8 +585,10 @@ fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
             "{container} {options}"
         );
         assert_eq!(
-            links.contains("extension SessionView: UIScrollViewDelegate"),
-            enabled && container == "scroll",
+            links
+                .matches("extension SessionView: UIScrollViewDelegate")
+                .count(),
+            usize::from(enabled && container == "scroll"),
             "{container} {options}"
         );
     }

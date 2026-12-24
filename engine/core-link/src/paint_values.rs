@@ -194,8 +194,9 @@ pub(super) fn timeline(
     let key = |name: &str| {
         p.strings
             .iter()
+            .flat_map(|s| s.split(','))
             .position(|s| s.trim() == name)
-            .map(|i| i as u32 + 1)
+            .and_then(|i| u32::try_from(i + 1).ok())
     };
     Some(match id {
         StyleId::AnimationTimeline => {
@@ -220,7 +221,7 @@ pub(super) fn timeline(
         StyleId::TimelineScope => Timeline::Scope(match &patch.rare.timeline_scope {
             TimelineScope::None => Box::new([]),
             TimelineScope::All => Box::new([0]),
-            TimelineScope::Names(names) => names.split(", ").filter_map(key).collect(),
+            TimelineScope::Names(names) => names.split(", ").map(key).collect::<Option<_>>()?,
         }),
         StyleId::AnimationRange => {
             let ends = patch

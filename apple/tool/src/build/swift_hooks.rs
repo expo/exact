@@ -616,6 +616,8 @@ impl SwiftHooks {
                     "beginSnapDrag(self, scroll)",
                 );
                 *out += "}\n";
+            } else if self.scroll_timelines {
+                *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");

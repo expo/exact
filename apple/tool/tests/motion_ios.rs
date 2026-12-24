@@ -137,6 +137,11 @@ component App
 "#).unwrap();
     exact_apple_tool::admit_ios_plan(&plan, &repo_root().join("apps/hello"), false).unwrap();
     assert!(!exact_apple_tool::selection::reports(&plan));
+    for key in ["style.scroll_timeline_name", "style.scroll_timeline_axis"] {
+        let (actual, hint) = exact_apple_tool::admit::format_refusal_guidance(key);
+        assert_eq!(actual.as_deref(), Some(key));
+        assert!(hint.unwrap().contains("iOS"));
+    }
 }
 
 #[test]

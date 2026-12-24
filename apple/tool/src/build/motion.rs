@@ -41,12 +41,10 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
   func update(_: UInt32, _: MotionTimeline?, _: [MotionAnimSpec]) -> Bool { false }
   func drives(_: UInt32) -> Bool { false }
   func remove(_: UInt32) {}
+  func detach() {}
   func sync(_: MotionHost, _: SessionView) {}
 }
 "#];
-        hooks.scroll_timelines && !hooks.row_recycle && !hooks.snap => [
-            "extension SessionView: UIScrollViewDelegate {}\n"
-        ];
         hooks.scroll_timelines && !hooks.row_recycle => [r#"extension SessionView {
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)

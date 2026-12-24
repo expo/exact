@@ -123,6 +123,7 @@ final class MotionHost: NSObject {
         ghost.layer.removeFromSuperlayer()
       }
     }
+    host.timelines.detach()
     host.activeGhosts.removeAll()
     host.pressStates.removeAll()
     host.animStates.removeAll()

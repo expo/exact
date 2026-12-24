@@ -293,18 +293,35 @@ extension AppleKeyframeTracks {
     var previous = spec.easing
     var needsEnd = false
     var last = resting
+    var displacedEnd = false
     func emit(_ time: Double, _ easing: MotionEasingSpec, _ value: T) {
       var end = value
       if let start = times.last?.doubleValue {
         let curve = reverse ? easing.reversed() : previous
+        // At a jump the incoming and outgoing segments need separate values at the same time.
+        func begin(_ first: T) {
+          if times.count == 1 {
+            values[0] = first
+          } else {
+            times.append(keyTimeNumber(start))
+            values.append(first)
+            timings.append(linearTiming)
+          }
+        }
         if case .piecewiseLinear(let stops) = curve, time > start {
-          values[values.count - 1] = lerp(last, value, curve.evaluate(at: 0))
+          let initial = curve.evaluate(at: 0)
+          if displacedEnd || initial != 0 { begin(lerp(last, value, initial)) }
           for stop in stops where stop.input > 0 && stop.input < 1 {
             times.append(keyTimeNumber(start + (time - start) * Double(stop.input)))
             values.append(lerp(last, value, Double(stop.output)))
             timings.append(linearTiming)
           }
-          end = lerp(last, value, curve.evaluate(at: 1))
+          let final = curve.evaluate(at: 1)
+          end = lerp(last, value, final)
+          displacedEnd = final != 1
+        } else {
+          if displacedEnd && time > start { begin(last) }
+          displacedEnd = false
         }
         timings.append(curve.timingFunction())
       }

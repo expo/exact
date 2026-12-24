@@ -100,8 +100,8 @@ impl Rotation {
     }
 }
 
-/// Names are one-based indices in the plan string pool. A scope contains
-/// zero only for `all`. Each range end keeps its own unit until layout.
+/// Names index comma-separated tokens in the plan string pool from one.
+/// Zero denotes `all` in a scope. Range ends keep their units until layout.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Timeline {
     Source(u32),
