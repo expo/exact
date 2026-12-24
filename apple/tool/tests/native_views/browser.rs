@@ -293,7 +293,7 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}"
             );
         }
-        assert!(!fetched_download, "an ordinary tab fetched a download");
+        assert!(!fetched_download, "a refused download reached the server");
         assert!(!followed_redirect, "the download followed a redirect");
     });
     let result = run(bin.to_str().unwrap(), &[format!("http://{address}")]);

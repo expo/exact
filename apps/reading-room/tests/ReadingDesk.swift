@@ -56,7 +56,8 @@ import WebKit
       let event = NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
         windowNumber: window.windowNumber, context: nil, characters: key,
-        charactersIgnoringModifiers: key, isARepeat: false, keyCode: key == "[" ? 33 : 30)!
+        charactersIgnoringModifiers: key, isARepeat: false,
+        keyCode: ["[": 33, "]": 30, "r": 15][key]!)!
       return window.performKeyEquivalent(with: event)
     }
     window.makeFirstResponder(nil)
@@ -88,6 +89,15 @@ import WebKit
     }
     precondition(shortcut("]", in: panel), "The floating page missed Forward")
     try await wait("forward") { page.title == "/second" && !page.isLoading }
+    _ = try await page.evaluateJavaScript("document.title = 'Edited'")
+    try await wait("edited title") { page.title == "Edited" }
+    precondition(shortcut("r", in: panel), "The floating page missed Reload")
+    try await wait("reload") { page.title == "/second" && !page.isLoading }
+    // A declined, cancelled or finished download is no failed load.
+    func expectNoFailure() {
+      precondition(
+        !reports.contains { $0 == "Download failed" || $0.contains("interrupted") }, "\(reports)")
+    }
 
     let frames = Frames()
     let controller = page.configuration.userContentController
@@ -118,22 +128,26 @@ import WebKit
         reports.contains("Download declined") || panel.attachedSheet != nil
       }
       precondition(panel.attachedSheet == nil && page.url?.path == "/second")
-      precondition(!reports.contains("Download failed"))
-      let before = reports.count
-      try await focusPanel()
-      _ = try await page.evaluateJavaScript(
-        """
-        const save = document.createElement("a")
-        save.href = "/receipt"
-        save.download = "article.txt"
-        save.click()
-        """)
-      try await wait("save sheet") {
-        panel.attachedSheet != nil || reports.dropFirst(before).contains("Download declined")
+      expectNoFailure()
+      func saveSheet() async throws -> NSSavePanel {
+        let before = reports.count
+        try await focusPanel()
+        _ = try await page.evaluateJavaScript(
+          """
+          var save = document.createElement("a")
+          save.href = "/receipt"
+          save.download = "article.txt"
+          save.click()
+          """)
+        try await wait("save sheet") {
+          panel.attachedSheet != nil || reports.dropFirst(before).contains("Download declined")
+        }
+        guard let sheet = panel.attachedSheet as? NSSavePanel, !(sheet is NSOpenPanel) else {
+          fatalError("Missing save sheet: \(reports)")
+        }
+        return sheet
       }
-      guard let sheet = panel.attachedSheet as? NSSavePanel, !(sheet is NSOpenPanel) else {
-        fatalError("Missing save sheet: \(reports)")
-      }
+      var sheet = try await saveSheet()
       let existing = URL(fileURLWithPath: CommandLine.arguments[0])
       precondition(sheet.delegate === page.uiDelegate)
       // Swift cannot lower the optional throwing AppKit method through the protocol.
@@ -147,6 +161,16 @@ import WebKit
       try await wait("download cancellation") {
         panel.attachedSheet == nil && reports.contains("Download cancelled")
       }
+      sheet = try await saveSheet()
+      let folder = existing.deletingLastPathComponent()
+      let saved = folder.appendingPathComponent("\(UUID().uuidString).txt")
+      sheet.directoryURL = folder
+      sheet.nameFieldStringValue = saved.lastPathComponent
+      sheet.ok(nil)
+      try await wait("saved download") { reports.contains("Download finished") }
+      let article = try Data(contentsOf: saved)
+      precondition(article == Data("receipt".utf8))
+      expectNoFailure()
       reports.removeAll()
     }
 
@@ -180,7 +204,7 @@ import WebKit
     _ = try await page.evaluateJavaScript("link.href = '/redirect'; link.click()")
     try await wait("redirect cancellation") { reports.contains("Download redirect declined") }
     precondition(window.attachedSheet == nil && page.url?.path == "/second")
-    precondition(!reports.contains("Download failed"))
+    expectNoFailure()
     try pane.command("float", args: [:])
     try pane.command("toggle", args: [:])
     precondition(page.isHidden && page.window === window)
@@ -192,11 +216,32 @@ import WebKit
 
     let sink = Receipt()
     let browser = try makeBrowser(
-      src: base + "/first", events: ExactNativeEvents(emit: { _, _ in }, onIntrinsicSize: { _ in }),
+      src: base + "/first",
+      events: ExactNativeEvents(
+        emit: { _, text in precondition(!text.contains("onfailure"), text) },
+        onIntrinsicSize: { _ in }),
       downloads: sink)
     try await wait("receipt page") { browser.page.title == "/first" && !browser.page.isLoading }
+    // Neither a link nor an attachment in a child frame reaches the delegate. The server answers in
+    // order, so the last request shows that it has answered the attachment.
+    _ = try await browser.page.callAsyncJavaScript(
+      """
+      const child = (src) => new Promise((loaded) => {
+        const frame = document.createElement("iframe")
+        frame.onload = () => loaded(frame)
+        frame.src = src
+        document.body.append(frame)
+      })
+      const link = (await child("/first")).contentDocument.createElement("a")
+      link.download = "article.txt"
+      link.href = "/ordinary-download"
+      link.click()
+      child("/receipt")
+      await fetch("/second")
+      """, in: nil, contentWorld: .page)
     try browser.instance.setProps(["src": base + "/receipt"])
     try await wait("attachment") { sink.finished }
+    precondition(sink.requests == 1, "A child frame reached the download delegate")
     let bytes = try Data(contentsOf: sink.destination)
     precondition(bytes == Data("receipt".utf8))
     browser.instance.destroy()
@@ -207,11 +252,13 @@ import WebKit
   let destination = URL(fileURLWithPath: CommandLine.arguments[0])
     .deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
   var finished = false
+  var requests = 0
   func download(
     _ download: WKDownload, decideDestinationUsing response: URLResponse,
     suggestedFilename: String
   ) async -> URL? {
     precondition(response.url?.host == "127.0.0.1" && response.url?.path == "/receipt")
+    requests += 1
     return destination
   }
 

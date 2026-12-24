@@ -70,9 +70,9 @@ search, focus, a new-window request and teardown.
 ### App-owned controls
 
 A macOS app can compose a private tab in a native view when its plan also
-selects `Browser`. The Apple builder compiles linked package providers
-before app-owned providers, preserving plan order within each group.
-An app-owned provider can import `ExactWebview` and call
+selects `Browser`. The Apple builder puts linked package providers before
+app-owned providers, in plan order within each group. An app-owned
+provider that imports `ExactWebview` compiles after it and can call
 `makeBrowser` to get the instance and its WebKit view together. The caller
 owns the instance until `destroy()`. There is no lookup by window or tag.
 
