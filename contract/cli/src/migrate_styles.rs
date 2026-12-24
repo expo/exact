@@ -104,7 +104,7 @@ impl crate::CompileSession {
                 .filter(|e| e.id == "syntax-child-request-place")
                 .map(|e| e.span)
                 .collect();
-            // Only lowering knows which row calls can keep a component frame.
+            // Lowering can keep an earlier call to the same component and refuse a later one.
             if !expanded.task_frames.is_empty() {
                 if let Err(errors) = crate::compile_file_output(
                     &file,
@@ -118,7 +118,10 @@ impl crate::CompileSession {
                             .into_iter()
                             .filter(|e| {
                                 e.id == "syntax-child-request-place"
-                                    && expanded.task_frames.values().any(|&s| s == e.span)
+                                    && expanded.instances.iter().any(|i| {
+                                        i.span == Some(e.span)
+                                            && expanded.task_frames.contains_key(&i.component)
+                                    })
                             })
                             .map(|e| e.span),
                     );

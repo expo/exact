@@ -98,7 +98,8 @@ test "each avatar reveals its initials":
 
 In a `column` or a virtualized list, call `Avatar` directly in the loop.
 For a non-virtualized list, use `list listStyle="none":` and wrap the
-call in a `column`, `row` or `view` inside the loop.
+call in a `column`, `row` or `view` inside the loop. Windows refuses that
+list style, so use a `column` or the virtualized list above on Windows.
 
 The timer lives as long as the row's state. On native hosts, a virtualized
 list can keep nearby rows mounted outside the visible area. Once it drops
