@@ -1053,6 +1053,7 @@ component Chip
         &checked.expanded,
         true,
         true,
+        &Default::default(),
         None,
         &mut work,
     );

@@ -831,6 +831,7 @@ pub(crate) fn prepare(
         &checked.expanded,
         capture_callers,
         false,
+        &BTreeSet::new(),
         None,
         work,
     )
@@ -870,6 +871,7 @@ pub(crate) fn prepare_with_expanded_tier(
     expanded: &contract_syntax::Expanded,
     capture_callers: bool,
     allow_frames: bool,
+    apart: &BTreeSet<String>,
     mut census: Option<&mut crate::FramingCensus>,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
@@ -996,6 +998,8 @@ pub(crate) fn prepare_with_expanded_tier(
             && ct.derives.iter().all(contract_types::Ty::is_complete);
         let candidate = if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
             Err("page-root")
+        } else if apart.contains(&c.name) {
+            Err("button-look")
         } else if !allow_frames && (!shareable || !stateless) {
             Err("has-state-action-or-host-decls")
         } else if !shareable {

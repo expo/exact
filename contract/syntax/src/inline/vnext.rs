@@ -302,6 +302,7 @@ pub(super) fn inline_compiled_use(
         parent: Some(ctx.instance),
         span: ctx.capture_callers.then_some(span),
     });
+    let written = args;
     let mut args: Vec<Attr> = args
         .iter()
         .map(|a| Attr {
@@ -322,7 +323,7 @@ pub(super) fn inline_compiled_use(
             });
         });
     }
-    let children = if children.is_empty() {
+    let mut children = if children.is_empty() {
         Vec::new()
     } else {
         let before = ctx.lifted_work();
@@ -330,6 +331,16 @@ pub(super) fn inline_compiled_use(
         ctx.check_fill(name, span, before);
         fill
     };
+    if ctx.shows(name, true) {
+        // Without the fill, which stands beside the copy and mounts as this call places it.
+        let copy = Node::Use {
+            name: name.to_owned(),
+            args: written.to_vec(),
+            children: Vec::new(),
+            span,
+        };
+        children.extend(super::use_node::inline_use(&copy, subst, ctx)?);
+    }
     out.push(Node::Use {
         name: name.to_owned(),
         args,
@@ -352,8 +363,10 @@ pub(super) fn inline_let(
 ) -> Result<(), SyntaxError> {
     let value = subst_expr(value, subst);
     ctx.binders.push(name.to_owned());
+    ctx.lets.push((name.to_owned(), value));
     let body = inline_nodes(body, subst, ctx);
     ctx.binders.pop();
+    let (_, value) = ctx.lets.pop().expect("pushed above");
     let body = body?;
     out.push(Node::Let {
         name: name.to_owned(),

@@ -18,7 +18,7 @@
 
 use super::BOXES;
 use crate::LowerError;
-use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
+use contract_syntax::{Attr, Expr, Node, Span};
 use std::collections::BTreeSet;
 
 /// Why a control has no name, one diagnostic id each, in the order a better name wins: a
@@ -154,21 +154,9 @@ fn hidden_mark(tag: &str, attrs: &[Attr]) -> bool {
             })
 }
 
-/// Whether a value is the empty string, or only white space, as written.
-fn blank(value: &Expr) -> bool {
-    match value {
-        Expr::Str(v, _) => v.trim().is_empty(),
-        Expr::Template(parts, _) => parts.iter().all(|p| match p {
-            TemplatePart::Text(t) => t.trim().is_empty(),
-            TemplatePart::Expr(e) => blank(e),
-        }),
-        _ => false,
-    }
-}
-
 /// Whether the last written `name` is there and not blank.
 fn given(attrs: &[Attr], name: &str) -> bool {
-    (attrs.iter().rev().find(|a| a.name == name)).is_some_and(|a| !blank(&a.value))
+    (attrs.iter().rev().find(|a| a.name == name)).is_some_and(|a| !a.value.is_blank())
 }
 
 fn hidden(attrs: &[Attr]) -> bool {
@@ -201,7 +189,7 @@ fn content(nodes: &[Node], in_svg: bool) -> Option<Unnamed> {
             } => match tag.as_str() {
                 _ if own(attrs) => None,
                 "text" | "p" | "strong" | "em" | "tspan" => match positional.first() {
-                    Some(v) => blank(v).then_some(Unnamed::Nothing),
+                    Some(v) => v.is_blank().then_some(Unnamed::Nothing),
                     None => content(children, in_svg),
                 },
                 "image" => (!given(attrs, "alt")).then_some(Unnamed::Image),
@@ -232,7 +220,7 @@ fn unnamed(
     }
     let why = match positional.first() {
         _ if !from_content => Unnamed::Nothing,
-        Some(v) if !blank(v) => return None,
+        Some(v) if !v.is_blank() => return None,
         _ => content(children, false)?,
     };
     Some(match why {

@@ -192,6 +192,21 @@ fn value_names(c: &Component) -> BTreeSet<String> {
         .collect()
 }
 
+/// `expr`, which the root evaluates, inside the view `let`s that it reads.
+fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
+    for (name, value) in lets.iter().rev() {
+        if (expr.walk()).any(|e| matches!(e, Expr::Ident(read, _) if read == name)) {
+            expr = Expr::Let {
+                name: name.clone(),
+                value: Box::new(value.clone()),
+                span: expr.span(),
+                body: Box::new(expr),
+            };
+        }
+    }
+    expr
+}
+
 /// Refuse a use of `name`, which `ctx.path` holds at `at`.
 #[cold]
 fn refuse_recursion(ctx: &mut Ctx<'_>, name: &str, at: usize, span: crate::Span) {
@@ -992,7 +1007,7 @@ fn prepare_use<'a>(
         ctx.extra_states.push((
             Binding {
                 name: names[&st.name].clone(),
-                expr,
+                expr: with_lets(expr, &ctx.lets),
                 span: st.span,
             },
             state_owner,

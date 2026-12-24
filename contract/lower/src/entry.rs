@@ -341,7 +341,10 @@ fn lower_for_port_tier(
     let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
     let captured = capture_out.as_deref_mut();
-    let full = lower_expanded(checked, assets, args, warned, origin, options, captured)?;
+    let none = Default::default();
+    let full = lower_expanded(
+        checked, assets, args, warned, origin, options, captured, &none,
+    )?;
     let Some(next) = full.pruned else {
         return Ok(full.output);
     };
@@ -357,6 +360,7 @@ fn lower_for_port_tier(
         None,
         next.options,
         captured,
+        &none,
     ) else {
         return Ok(full.output);
     };
@@ -382,6 +386,8 @@ struct Pruned<'a> {
     options: LowerOptions,
 }
 
+/// Lower with every component in `apart` expanded.
+#[allow(clippy::too_many_arguments)]
 fn lower_expanded<'a>(
     checked_ref: &Checked<'a>,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
@@ -390,6 +396,7 @@ fn lower_expanded<'a>(
     origin: Option<&mut Origin>,
     options: LowerOptions,
     capture_out: Option<&mut LowerCapture>,
+    apart: &std::collections::BTreeSet<String>,
 ) -> Result<Lowered<'a>, Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
     let mut var_tokens = crate::var_tokens::FileTokens::new(checked_ref.file);
@@ -420,6 +427,7 @@ fn lower_expanded<'a>(
             full_ex,
             capture != CaptureSites::Verification,
             tier.compiles_frames(),
+            apart,
             census.as_mut(),
             #[cfg(test)]
             &mut crate::components::AdmissionWork::default(),
@@ -476,6 +484,11 @@ fn lower_expanded<'a>(
     let ordinary = origin.is_none();
     let retry = (ordinary && full_ex.decided_arms && full_ex.unexpanded.is_empty())
         .then(|| options.clone());
+    let undecided =
+        |c: &contract_syntax::Component| crate::buttons::undecided(&c.view).next().is_some();
+    let again = (selective.as_ref())
+        .filter(|p| p.called.iter().skip(1).any(undecided))
+        .map(|_| options.clone());
     let mut cx = LowerCx::from_options(options);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
@@ -510,6 +523,21 @@ fn lower_expanded<'a>(
         #[cfg(test)]
         None,
     );
+    if let Some(options) = again.filter(|_| !cx.apart.is_empty()) {
+        cx.apart.extend(apart.iter().cloned());
+        let args = (capture, profile, tier);
+        let assets = (asset_root, manifest);
+        return lower_expanded(
+            checked_ref,
+            assets,
+            args,
+            warned,
+            None,
+            options,
+            capture_out,
+            &cx.apart,
+        );
+    }
     if let Some(c) = &mut census {
         if let Ok((ref plan, _)) = result {
             c.finalize(plan, full_ex, selective.as_ref(), used_fallback);

@@ -135,6 +135,8 @@ pub struct Expanded {
     /// Instance slots needed before boot settlement.
     pub early: BTreeSet<usize>,
     /// Components left unexpanded during frontend checking (`LLP 1243.002` D4 / Wave 4).
+    /// The checks of the root still read each body once: the first call of a component is
+    /// expanded, or if it has a slot holds a copy of the body.
     /// Non-empty only when closed-interface components bypass full expansion to prevent
     /// $O(2^D)$ `slot` blowup or $O(U \cdot |C|)$ frontend work.
     pub unexpanded: BTreeSet<String>,
@@ -258,6 +260,8 @@ pub fn expand_all(file: &File, _mapped: bool) -> (Expanded, Vec<SyntaxError>) {
 #[derive(Clone, Copy)]
 enum Expansion {
     Full,
+    /// [`Self::Full`] with one body of each component it retains ([`Expanded::unexpanded`]).
+    Checked,
     Typed,
     Pruned,
 }
@@ -283,7 +287,7 @@ pub fn expand_checked_selective(
     unexpanded: &BTreeSet<String>,
 ) -> (Expanded, Vec<SyntaxError>) {
     let compiled = (!unexpanded.is_empty()).then_some(unexpanded);
-    let flags = (capture_callers, Expansion::Full);
+    let flags = (capture_callers, Expansion::Checked);
     let (mut expanded, errors) = expand_with_sites(file, flags, compiled);
     expanded.unexpanded = unexpanded.clone();
     (expanded, errors)
@@ -549,6 +553,7 @@ fn expand_once(
         row_blocked: false,
         virtual_panel: false,
         binders: Vec::new(),
+        lets: Vec::new(),
         first_root: true,
         declared_router: routes::declared_router(file).map(|r| r.slot.as_str()),
         tabs: false,
@@ -575,6 +580,7 @@ fn expand_once(
         compiled,
         compiled_sites,
         unshared,
+        shown: BTreeSet::new(),
         misplaced: BTreeSet::new(),
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
@@ -695,6 +701,8 @@ struct Ctx<'a> {
     virtual_panel: bool,
     /// Names bound by enclosing view arms and local declarations.
     binders: Vec<String>,
+    /// The view `let`s around the current site, with their values.
+    lets: Vec<(String, Expr)>,
     /// The first emitted element or region consumes the app's root position.
     first_root: bool,
     declared_router: Option<&'a str>,
@@ -737,6 +745,8 @@ struct Ctx<'a> {
     compiled_sites: Option<&'a KeepSite<'a>>,
     /// Calls to inline although their component is in `compiled`.
     unshared: &'a BTreeSet<crate::Span>,
+    /// Components with a body here for [`Expansion::Checked`].
+    shown: BTreeSet<&'a str>,
     /// Retained calls to inline ([`Ctx::check_fill`]).
     misplaced: BTreeSet<crate::Span>,
     parted_slots: std::cell::OnceCell<BTreeSet<&'a str>>,
@@ -786,6 +796,13 @@ impl Ctx<'_> {
             && self
                 .compiled_sites
                 .is_none_or(|keep| keep(name, span, popover))
+    }
+
+    /// Whether this call to a component with or without a `slot` shows its body.
+    fn shows(&mut self, name: &str, slot: bool) -> bool {
+        let component = (self.component_index.get(name)).map(|&i| &self.file.components[i]);
+        matches!(self.mode, Expansion::Checked)
+            && component.is_some_and(|c| c.slot == slot && self.shown.insert(&c.name))
     }
 
     /// A fresh region tag.
@@ -981,7 +998,8 @@ fn inline_nodes(
                 span,
             } if ctx.retained(name, *span, ctx.popover_child)
                 && !(Node::has_local_id_calls(children) && ctx.parts_fill(name))
-                && !ctx.lifts_state(children) =>
+                && !ctx.lifts_state(children)
+                && !ctx.shows(name, false) =>
             {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
             }

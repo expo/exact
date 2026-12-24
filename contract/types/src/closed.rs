@@ -402,6 +402,50 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
     closed
 }
 
+/// Drop from `closed` the components in which a retained call of `expanded` can leave a control
+/// without a name, by a blank text. Whether any was dropped: they need expansion for V11.
+pub(crate) fn drop_unnamed(
+    file: &File,
+    expanded: &contract_syntax::Expanded,
+    closed: &mut BTreeSet<String>,
+) -> bool {
+    let kept = || file.components.iter().filter(|c| closed.contains(&c.name));
+    let blank_derive = |c: &&Component| c.derives.iter().any(|d| d.expr.is_blank());
+    let mut stack: Vec<&str> = (kept().filter(blank_derive))
+        .map(|c| c.name.as_str())
+        .collect();
+    let bodies = kept().flat_map(|c| Node::walk(&c.view));
+    for node in Node::walk(&expanded.root.view).chain(bodies) {
+        if let Node::Use { name, args, .. } = node {
+            if args.iter().any(|a| a.value.is_blank()) {
+                stack.push(name);
+            }
+        }
+    }
+    // A component can hand the text on.
+    let mut seen = BTreeSet::new();
+    let mut unnamed = BTreeSet::new();
+    while let Some(name) = stack.pop() {
+        let Some(c) = file.components.iter().find(|c| c.name == name) else {
+            continue;
+        };
+        if seen.insert(name) {
+            let control = |n: &Node| matches!(n, Node::Element { tag, .. } if matches!(tag.as_str(), "button" | "link"));
+            if Node::walk(&c.view).any(control) {
+                unnamed.insert(c.name.clone());
+            }
+            stack.extend(direct_use_targets(c));
+        }
+    }
+    let before = closed.len();
+    closed.retain(|name| !unnamed.contains(name));
+    let dropped = closed.len() < before;
+    if dropped {
+        prune_closed_dag(file, closed);
+    }
+    dropped
+}
+
 /// The components that supply the root element of a page: those that a route names, and
 /// those at the root of such a component's view. This element carries its visit's
 /// `navigationKey`, which a body shared by several pages cannot read.

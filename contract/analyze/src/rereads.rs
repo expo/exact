@@ -614,25 +614,13 @@ pub(super) fn check(file: &File, expanded: &Expanded) -> Vec<AnalyzeError> {
 
 fn check_with(file: &File, expanded: &Expanded, #[cfg(test)] fault: Fault) -> Vec<AnalyzeError> {
     let mut out = Vec::new();
-    let mut check = |c: &Component| {
-        check_component_rereads(
-            file,
-            c,
-            &mut out,
-            #[cfg(test)]
-            fault,
-        )
-    };
-    check(&expanded.root);
-    // Check local actions in retained components too (LLP 1243.002 Wave 4).
-    if !expanded.unexpanded.is_empty() {
-        let (called, _) = contract_syntax::inline::calls::expand_file(file);
-        for c in called.components.iter().skip(1) {
-            if expanded.unexpanded.contains(&c.name) && !c.actions.is_empty() {
-                check(c);
-            }
-        }
-    }
+    check_component_rereads(
+        file,
+        &expanded.root,
+        &mut out,
+        #[cfg(test)]
+        fault,
+    );
     out
 }
 
