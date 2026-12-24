@@ -274,6 +274,7 @@ pub(super) fn live(
     scope: &Scope,
 ) -> Result<String, String> {
     let art = symbol(plan, source)?;
+    plan.facts.live_rows.borrow_mut().file_mask |= art.mask.is_some();
     let hidden = symbol_control(plan, NodesId(site as u32)).live(plan, scope)?;
     let role = match hidden.as_deref() {
         Some("true") => ",'aria-hidden':true".into(),
@@ -298,19 +299,17 @@ pub(super) fn live(
     ))
 }
 
-pub(crate) fn publish_mask_retry(plan: &Plan, page: &mut crate::projection::Page, embed: bool) {
-    // A split page can first mount a symbol in a deferred region.
-    page.file_symbol |= (page.boot.rows.has_artwork() || plan.facts.tx_split)
-        && crate::assets::icon_files(plan).next().is_some();
-    if page.file_symbol && !embed && !page.activation.is_empty() {
-        // The image can fail before the first input starts the session.
-        page.html.push_str(concat!(
-            "<script>(()=>{const r=document.currentScript.parentElement;document.currentScript.remove();",
-            include_str!("retry-masks.js"),
-            "})();</script>"
-        ));
-        page.has_inline_script = true;
+// The image can fail before the first input starts the session.
+pub(crate) fn emit_mask_retry(html: &mut Vec<u8>, fragment: Option<&str>) {
+    html.extend_from_slice(b"<script>(()=>{");
+    if let Some(id) = fragment {
+        html.extend_from_slice(crate::embed_build::fragment_root(id).as_bytes());
+    } else {
+        html.extend_from_slice(b"const r=document.body;");
     }
+    html.extend_from_slice(b"document.currentScript?.remove();");
+    html.extend_from_slice(include_bytes!("retry-masks.js"));
+    html.extend_from_slice(b"})();</script>");
 }
 
 /// WebKit paints the whole rectangle if the mask is on the rectangle itself.
@@ -384,13 +383,21 @@ pub(super) fn live_source(
     value: String,
 ) -> Result<String, String> {
     let src = format!("$symbolSource({value})");
-    if let Some(test) = symbol_control(plan, NodesId(site as u32)).live(plan, scope)? {
-        let mut symbol = false;
+    let hidden = symbol_control(plan, NodesId(site as u32)).live(plan, scope)?;
+    let files = !plan.facts.live_rows.borrow().file_mask
+        && crate::assets::icon_files(plan).next().is_some();
+    if hidden.is_some() || files {
+        let mut artwork = false;
+        let mut mask = false;
         let finite = expr::finite(plan, code, scope, &mut |v| {
-            symbol |= v.as_str().is_some_and(|s| s.starts_with("symbol:"));
+            if let Some(s) = v.as_str().filter(|s| s.starts_with("symbol:")) {
+                artwork = true;
+                mask |= files && symbol(plan, s).is_ok_and(|art| art.mask.is_some());
+            }
             Ok(String::new())
         });
-        if symbol || finite.is_err() {
+        plan.facts.live_rows.borrow_mut().file_mask |= files && (mask || finite.is_err());
+        if let Some(test) = hidden.filter(|_| artwork || finite.is_err()) {
             return Ok(format!(
                 "...((src,h)=>Array.isArray(src)?{{src,'aria-hidden':h}}:{{src}})({src},{test})"
             ));

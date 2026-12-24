@@ -1053,6 +1053,7 @@ fn prepare_inner(
         statuses,
         mut tabs_by_document,
         mut document_files,
+        mut mask_retries,
         route_records,
         readonly_sites,
         control_needs,
@@ -1094,9 +1095,16 @@ fn prepare_inner(
         &mut import_map,
     )?;
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
+    // A cold shell can mount its first mask from a sibling template.
+    if split.file_mask {
+        mask_retries.extend(split.scripted.iter().cloned());
+    }
     let mut tab_scripted = std::collections::BTreeSet::new();
     for file in &document_files {
         let bytes = files.get_mut(file).expect("a published document exists");
+        if mask_retries.contains(file) && !split.stripped.contains(file) {
+            projection::props::artwork::emit_mask_retry(bytes, options.fragment.as_deref());
+        }
         if let Some(script) = tabs_by_document.remove(file) {
             tab_scripted.insert(file.clone());
             tab_keys::emit(bytes, options.fragment.as_deref(), script);

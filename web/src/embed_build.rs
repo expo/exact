@@ -188,6 +188,12 @@ fn sanitize_embed_body(
     Ok(js)
 }
 
+// A script in a shadow tree has no currentScript.
+pub(crate) fn fragment_root(id: &str) -> String {
+    let host = crate::resource::quote(id);
+    format!("const r=document.currentScript?.parentElement??document.getElementById({host}).shadowRoot;")
+}
+
 /// Format a `--fragment` HTML snippet with its scoped stylesheet.
 pub(crate) fn fragment_document(
     root: &str,
@@ -229,7 +235,7 @@ pub(crate) fn bundle_module(
     let app_hash_json = serde_json::to_string(&app_hash).unwrap_or_else(|_| "\"app\"".into());
 
     let mut raw_body = std::borrow::Cow::Borrowed(unwrap_script(&page.activation));
-    if page.file_symbol {
+    if page.retry_masks() {
         raw_body.to_mut().push_str(include_str!("retry-masks.js"));
     }
     let sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;

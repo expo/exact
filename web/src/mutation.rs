@@ -170,8 +170,7 @@ pub(crate) fn script(
     if module_url {
         js.push_str("const r=regionScript.parentElement;");
     } else if let Some(id) = &census.fragment {
-        let host = quote(id);
-        js.push_str(&format!("const r=document.currentScript?.parentElement??document.getElementById({host}).shadowRoot;"));
+        js.push_str(&crate::embed_build::fragment_root(id));
     } else {
         js.push_str(ROOT);
     }

@@ -98,6 +98,11 @@ impl Page {
             .or_insert(true);
     }
 
+    pub(crate) fn retry_masks(&self) -> bool {
+        (self.inline_press || !self.activation.is_empty())
+            && (self.file_symbol || self.boot.rows.file_mask)
+    }
+
     pub(crate) fn shift_activation_view(&mut self, prefix: usize) {
         self.boot.root += prefix;
         if let Some(view) = &mut self.activation_view {
@@ -484,7 +489,6 @@ pub(crate) fn project_plan<'p>(
         page.has_inline_script = true;
     }
     crate::tooltip::publish(plan, &mut page);
-    props::artwork::publish_mask_retry(plan, &mut page, context.census.embed.is_some());
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page);

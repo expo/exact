@@ -130,8 +130,18 @@ component App:
         text "Missing"
 `;
   for (const [name, source] of Object.entries({counter, routed})) {
-    test(`a literal symbol retries until the page retires (${name})`, () =>
-      visitMark(build, visit, `literal-icon-${name}`, source, async (page, mark) => {
+    test(`a literal symbol retries until the page retires (${name})`, async () => {
+      const app = markApp(build, `literal-icon-${name}`, source);
+      await visitMark(visit, app, async (page, mark) => {
+        if (name === 'routed') {
+          const boot = app.result.regions.entries['index.html'].boot;
+          expect(boot).toBeString();
+          expect(await page.evaluate(path => performance.getEntriesByName(new URL(path, location).href).length, boot)).toBe(0);
+          const wake = page.waitForRequest(request => new URL(request.url()).pathname === boot);
+          await page.getByText('Toggle').click();
+          await wake;
+          await page.getByText('Yes', {exact:true}).waitFor();
+        }
         expect(await mark.evaluate(icon => {
           document.body.dispatchEvent(new Event('exact-retire'));
           const observer = new MutationObserver(() => {});
@@ -139,8 +149,134 @@ component App:
           dispatchEvent(new Event('online'));
           return observer.takeRecords().length;
         })).toBe(0);
-      }));
+      });
+    });
   }
+
+  test('symbol retry follows the route session and skips stripped documents', async () => {
+    // Eight parameter shells share the URL reader and project only their own rows.
+    const shells = Array.from({length:8}, (_, i) => `  page${i} "/page${i}/:id" render=request`).join('\n');
+    const app = markApp(build, 'split-icon', `routes nav:
+  home "/" render=build
+  catalog "/catalog" render=request
+${shells}
+  notfound render=build
+component App:
+  state on = false
+  action follow(url: string):
+    nav = go(nav, url)
+  action toggle:
+    on = !on
+  view:
+    column navigationKey="main" navigate=follow:
+      link "Catalog" href="/catalog"
+      if top(nav).name == "home":
+        column:
+          ${literal}
+          text searchParam(top(nav), "q")
+      elif top(nav).name == "catalog":
+        ${literal}
+      else:
+        button (on ? "Yes" : "Toggle") press=toggle
+`);
+    expect(app.read('index.html')).not.toContain('<script');
+    expect(app.result.static_route_reasons?.['index.html']).toBeUndefined();
+    await visitMark(visit, app, undefined, {
+      html:app.read('routes/2.html'), path:'/page0/42',
+      prepare:async page => {
+        await page.evaluate(() => window.opening = document);
+        await page.getByText('Catalog').click();
+        await page.getByRole('img', {name:'Mark'}).waitFor();
+        expect(await page.evaluate(() => window.opening === document)).toBe(true);
+      }
+    });
+  });
+
+  test('inline symbols in split views need no file retry listener', () => {
+    const paths = literal.replace('"symbol:icon.mark"', '(on ? "symbol:add" : "symbol:refresh")');
+    const source = routed.replace(literal, paths)
+      .replace('component App:', `source post() -> number[2]:
+  origin serving
+  url "/save"
+  method "POST"
+component App:
+  mutation saved as shape number[2]
+  action save:
+    send saved = post()`).replace('      link', '      button "Save" press=save\n      link');
+    const app = markApp(build, 'inline-only', source);
+    expect(app.result.regions.single_session).toBe(true);
+    expect(app.result.files.some(row => row.file.startsWith('assets/icons/mark.'))).toBe(true);
+    for (const file of Object.keys(app.result.regions.entries)) {
+      expect(app.read(file)).not.toContain('retryMasks');
+    }
+  });
+
+  test('a symbol beside a window mode press retries', async () => {
+    const app = markApp(build, 'window-icon', `component App:
+  action flip:
+    setMode("density", "roomy")
+  view:
+    column gap="space":
+      ${literal}
+      button "Roomy" press=flip
+`, [], `axes
+  density = compact | roomy
+theme
+  space = 4px
+    when density=roomy: 8px
+`);
+    await visitMark(visit, app, async page => {
+      await page.getByText('Roomy').click();
+      expect(await page.locator('body').getAttribute('data-exact-mode')).toBe('density=roomy');
+    });
+  });
+
+  test('a symbol retries inside a shadow fragment', async () => {
+    const app = markApp(build, 'fragment-icon', `component App:
+  state on = false
+  action show:
+    on = true
+  task start mount:
+    after(1, show)
+  view:
+    column:
+      ${literal}
+      if on:
+        text "Ready"
+`, ['--fragment', 'mount']);
+    await visitMark(visit, app, page => page.getByText('Ready').waitFor(), {
+      html:`<div id="mount"><template shadowrootmode="open">${app.read('index.html')}</template></div>`
+    });
+  });
+
+  test('embedded symbols stop retrying on destroy and abort', async () => {
+    const app = markApp(build, 'embed-icon', counter, ['--embed']);
+    await visitMark(visit, app, async page => {
+      expect(await page.evaluate(() => {
+        const icons = [one.shadowRoot.querySelector('svg'), two.querySelector('svg')];
+        const writes = icons.map(icon => {
+          const observer = new MutationObserver(() => {});
+          observer.observe(icon, {attributeFilter:['mask']});
+          return () => observer.takeRecords().length;
+        });
+        function reconnect() {
+          dispatchEvent(new Event('online'));
+          return writes.map(count => count());
+        }
+        first.destroy();
+        const active = reconnect();
+        controller.abort();
+        return [active, reconnect()];
+      })).toEqual([[0, 2], [0, 0]]);
+    }, {html:`<div id="one"></div><div id="two"></div><script type="module">
+      import {mount} from './index.js';
+      window.controller = new AbortController();
+      window.first = mount(one);
+      mount(two, {shadow:false, signal:controller.signal});
+    </script>`});
+    const fixed = markApp(build, 'fixed-icon', `component App:\n  view:\n    ${literal}\n`, ['--embed']);
+    expect(fixed.read('index.js')).not.toContain('retryMasks');
+  });
 
   test('symbols follow the current widget role', () => symbolRoles(publish, visit));
 
@@ -220,10 +356,10 @@ async function symbolRoles(publish, visit) {
   });
 }
 
-async function visitMark(build, visit, name, source, check) {
+function markApp(build, name, source, flags = [], design = '') {
   const {result, out} = build(name, source, false, {
     "app.forma": `forma chart
-icons
+${design}icons
   icon.mark = icon(svg "icons/mark.svg")
   icon.sunrise = icon(sf "sunrise.fill", svg "icons/sun-horizon.svg")
   icon.moon = icon(sf "moon.stars.fill", svg "icons/moon.svg")
@@ -231,17 +367,22 @@ icons
     "assets/icons/mark.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -24 24 24"><path fill="none" stroke="#333333" stroke-width="2" d="M2 -22L22 -2H2Z"/></svg>',
     "assets/icons/sun-horizon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M2 2H22V22H2Z\"/></svg>\n",
     "assets/icons/moon.svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path d=\"M12 2L22 22H2Z\"/></svg>\n"
-  });
+  }, flags);
   expect(result.exitCode, result.stdout.toString()).toBe(0);
+  return {result:JSON.parse(result.stdout).result, read:path => readFileSync(join(out, path), 'utf8')};
+}
+
+async function visitMark(visit, app, check, {html = app.read('index.html'), path = '/', prepare} = {}) {
   const icon = /\/assets\/icons\/mark\.[a-f0-9]{12}\.svg$/;
-  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
-    let failed;
-    await page.route(icon, route => {
-      failed = route.request().url();
-      return route.abort('internetdisconnected');
-    }, {times:1});
-    await page.goto(url.href);
-    const mark = page.getByRole('img', {name:'Mark'});
+  await visit(html, async (page, url) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const failed = page.waitForEvent('requestfailed', request => icon.test(request.url()));
+    await page.route(icon, route => route.abort('internetdisconnected'), {times:1});
+    await page.goto(new URL(path, url).href);
+    await prepare?.(page);
+    const urlToRetry = (await failed).url();
+    const mark = page.getByRole('img', {name:'Mark'}).first();
     const stroke = async () => {
       const {data, width} = decodePng(await mark.screenshot());
       const pixel = x => {
@@ -254,21 +395,23 @@ icons
     expect(await stroke()).toEqual([white, white]);
     await page.context().setOffline(true);
     const retry = page.waitForEvent('requestfinished', {
-      predicate: request => request.url() === failed, timeout:3000
+      predicate: request => request.url() === urlToRetry, timeout:3000
     });
     await page.context().setOffline(false);
     await retry;
     expect(await stroke()).toEqual([[18, 52, 86], white]);
-    await check(page, mark);
+    await check?.(page, mark);
+    expect(errors).toEqual([]);
   }, path => {
-    if (icon.test(path)) {
-      return new Response(readFileSync(join(out, path)), {headers:{'content-type':'image/svg+xml'}});
+    if (icon.test(path)) return new Response(app.read(path), {headers:{'content-type':'image/svg+xml'}});
+    if (path === '/index.js' || path.startsWith('/regions/')) {
+      return new Response(app.read(path), {headers:{'content-type':'text/javascript'}});
     }
   });
 }
 
 export async function functionIcons(build, visit) {
-  await visitMark(build, visit, 'function-icons', `fn choose(n: number) -> string = n == 25 ? "symbol:icon.sunrise" : "symbol:icon.moon"
+  const app = markApp(build, 'function-icons', `fn choose(n: number) -> string = n == 25 ? "symbol:icon.sunrise" : "symbol:icon.moon"
 type Viewport = { width: number, prefersReducedMotion: bool }
 component App:
   resource viewport = exactViewport() as shape Viewport
@@ -298,7 +441,8 @@ component App:
       if n == 75:
         button aria-label="Add" press=grow:
           image "symbol:add"
-`, async (page, mark) => {
+`);
+  await visitMark(visit, app, async (page, mark) => {
     expect(await page.getByRole('img', {name:'Sunrise'}).count()).toBe(1);
     const path = page.getByTestId('bar').locator('path');
     expect(await path.getAttribute('d')).toBe('M2 2H22V22H2Z');

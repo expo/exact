@@ -47,6 +47,7 @@ pub(crate) struct Out {
     pub(crate) statuses: BTreeMap<String, u16>,
     pub(crate) tabs_by_document: BTreeMap<String, tab_keys::Script>,
     pub(crate) document_files: BTreeSet<String>,
+    pub(crate) mask_retries: BTreeSet<String>,
     pub(crate) route_records: Vec<native_route::RouteRecord>,
     pub(crate) readonly_sites: BTreeSet<usize>,
     pub(crate) control_needs: BTreeMap<String, control::Needs>,
@@ -507,6 +508,9 @@ pub(crate) fn project(
             );
             continue;
         }
+        if census.embed.is_none() && page.retry_masks() {
+            out.mask_retries.insert(file.clone());
+        }
         // Group the finished scripts. Control hooks and launch code can differ by route.
         if census.defer_activation() {
             development_scripts
@@ -768,6 +772,7 @@ impl Out {
         self.statuses.extend(part.statuses);
         self.tabs_by_document.extend(part.tabs_by_document);
         self.document_files.extend(part.document_files);
+        self.mask_retries.extend(part.mask_retries);
         self.route_records.extend(part.route_records);
         self.readonly_sites.extend(part.readonly_sites);
         self.control_needs.extend(part.control_needs);
