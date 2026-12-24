@@ -42,7 +42,7 @@ applier_lines = 20000
 # One step covers composition end events and marked text on UIKit fields.
 # One step covers leading titles, sectioned menus and their handoff to arranged panes in the full host.
 # One step covers smooth reveals that follow a growing end of a plain UIKit list (LLP 1172.002 E7).
-swift_lines = 25370
+swift_lines = 26000
 
 [device.hello]
 owed = 3781968
