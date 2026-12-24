@@ -1403,6 +1403,8 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     // The buttons do not exist until the content is installed.
     assert!(!before_show.contains("bindAlertButtons("));
     assert!(after_show.contains("bindAlertButtons("));
+    // A field that wakes up later needs a window that takes the keyboard.
+    assert!(after_show.contains("clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)"));
     // A press blurs the editor before the engine runs the action.
     let listener = body("btn.setOnClickListener {");
     assert!(listener.trim_start().starts_with("chooseAlertAction("));
