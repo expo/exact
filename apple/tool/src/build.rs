@@ -565,31 +565,20 @@ fn build_at(
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
-        let main_thread_host = flags.scene_admission
-            || direct_input
-            || main_thread_paint
-            || hooks.visual_effects
-            || hooks.snap
+        let main_thread_host = hooks.reads_native_rows()
+            || own.config.list_selection
+            || flags.scene_admission
             || flags.nav_chrome
-            || hooks.viewport
             || flags.field_policy
-            || hooks.gestures
             || media
-            || hooks.select_control
-            || input_controls
-            || hooks.scroll_edge
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
-            || exact_core_link::plan_uses_button_face(&plan)
-            || hooks.padded_fields
-            || hooks.native_views
+            || hooks.needs_native_hints(&plan)
             || own.config.hatches
-            || hooks.material
-            || hooks.transform
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.shortcut_rows = !native_hints && shortcuts;
@@ -954,12 +943,6 @@ fn build_at(
         );
         if hooks.field {
             sources.swift(own.config.field_length, "controls/FieldLength");
-            if field_submit {
-                crate::swift_sources! { registry;
-                    enabled(selection::next_on_pad) => [include_str!("../../swift/FieldNext.swift")]
-                        else "let nextFieldTitle: String? = nil\n";
-                }
-            }
             captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut header,
@@ -970,6 +953,7 @@ fn build_at(
                     selected: selected_inputs,
                     companion,
                     submit: field_submit,
+                    next: enabled(selection::next_on_pad),
                     prompt_return: hooks.alerts
                         && hooks.alert_default
                         && (reloadable || flags.prompt_fields),

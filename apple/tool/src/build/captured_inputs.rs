@@ -245,7 +245,7 @@ impl DialogEntries {
 #[cfg(test)]
 mod editor_tests;
 
-#[cfg_attr(test, derive(Default))]
+#[derive(Default)]
 pub(super) struct FieldEntries {
     /// The view entries' prefix of an origin product, whose session is its origin's view.
     pub origin: Option<&'static str>,
@@ -253,6 +253,8 @@ pub(super) struct FieldEntries {
     pub selected: Option<CapturedInputs>,
     pub companion: bool,
     pub submit: bool,
+    /// A number pad has no Next key, so its toolbar carries one.
+    pub next: bool,
     pub prompt_return: bool,
     pub completion: bool,
     pub commands: bool,
@@ -394,6 +396,10 @@ pub(super) fn emit_field_entries(
         *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: UITextField) {}; func clearRecycledFieldSubmit(_ field: UITextField) {} }\n";
         return;
     }
+    crate::swift_sources! { *swift;
+        fields.next => [include_str!("../../../swift/FieldNext.swift")]
+            else "let nextFieldTitle: String? = nil\n";
+    }
     *header += &format!(
         "bool {post}submit(void *, const ExactSceneTarget *, const ExactShownIdentity *, bool *);\n"
     );
@@ -428,7 +434,7 @@ func readFieldCompletion(_ session: UnsafeMutableRawPointer, _ interaction: UInt
     }
 }
 
-pub(super) fn emit_field_capture(
+fn emit_field_capture(
     header: &mut String,
     swift: &mut String,
     shown: bool,
