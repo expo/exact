@@ -1,4 +1,4 @@
-use super::{host, Text, Verdict, VIEWPORT};
+use super::{host, Engine, Verdict, VIEWPORT};
 
 #[test]
 fn date_and_time_edits_supply_the_input_event() {
