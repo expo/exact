@@ -448,6 +448,7 @@ impl Selected {
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
+            self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.key_routes = crate::selection::window_keys(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
@@ -731,6 +732,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.tier2, TIER2_TEXT),
         (plan.switch_control, "exact_switch_control"),
         (plan.select_control, "exact_select_control"),
+        (plan.live_options, "exact_live_options"),
         (plan.grouped_rows, "exact_grouped_rows"),
         (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
@@ -760,6 +762,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.sheet_return, "exact_sheet_return"),
+            (plan.modal_blur, "exact_modal_blur"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
             (plan.shortcut_rows, "exact_shortcuts"),
@@ -813,6 +816,7 @@ fn dynamic_recipe(
         (true, "exact_wall_clock"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
+        (ios, "exact_modal_blur"),
         (ios, "exact_key_routes"),
         (ios, "exact_advisory"),
         (ios, "exact_file_input"),
@@ -821,6 +825,7 @@ fn dynamic_recipe(
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
         (true, "exact_select_control"),
+        (ios, "exact_live_options"),
     ]));
     catalogue_flags(&mut flags, catalogue, images);
     if flags.contains(&"exact_native") {
@@ -945,6 +950,7 @@ pub struct CoreArchivePlan {
     pub bound_path: bool,
     pub date_picker: bool,
     pub select_control: bool,
+    pub live_options: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
     pub localized: bool,
@@ -952,6 +958,7 @@ pub struct CoreArchivePlan {
     pub bundle_version: bool,
     pub button_metrics: bool,
     pub sheet_return: bool,
+    pub modal_blur: bool,
     pub root_settings: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).

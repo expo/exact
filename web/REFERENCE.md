@@ -221,7 +221,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
-| `web.motion-ignored` (warning) | The app declares `-exact-exit-animation` or `-exact-layout-transition`, which the web does not play. A node with an exit is removed at once and a layout change is immediate. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
+| `web.motion-ignored` (warning) | The browser skips a layout transition or an exit without independent scale factors. The change takes effect immediately. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the directory containing the TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=` or `change=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
 | `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
@@ -485,6 +485,48 @@ A browser reload opens the current URL in a fresh app session because the new
 document initializes transient app state and starts its resource requests.
 Compatible visit history comes from the browser's entries, including visit
 slots on scalar routes.
+
+### Slide between pages in one document
+
+For a web app with a single stack, set `web_routes` in the web app’s `app.json`.
+
+```json
+{
+  "app": {"id": "dev.exact.pages", "name": "Pages"},
+  "web_routes": {"client_shell": true, "transition": "slide"}
+}
+```
+
+Serve the generated `index.html` at every route and serve the files under `assets/` at their own paths. Bind the button’s `press` directly to an action on `App` that only writes the router. Pass the current router to `push` or `back`. A shared component’s action prop can have different effects at each use, so the publisher cannot always select a slide for it.
+
+This example slides Detail in from the right and slides its snapshot out on Back. The browser can show the snapshot even after the app releases the visit.
+
+```contract
+routes nav:
+  home "/":
+    detail "/detail"
+
+component App:
+  action showDetail(url: string):
+    nav = push(nav, url)
+  action returnHome:
+    nav = back(nav)
+  view:
+    main navigationKey=top(nav).id.toString() width="100%" height="100%":
+      for entry in stack(nav) key=entry.id:
+        if entry.name == "home":
+          column navigationKey=entry.id.toString() position="absolute" inset=0 background-color="light-dark(#114488, #113355)":
+            h1 "Home"
+            button "Open" press=showDetail("/detail")
+        if entry.name == "detail":
+          column navigationKey=entry.id.toString() position="absolute" inset=0 background-color="light-dark(#ffaa33, #774400)" testId="detail":
+            h1 "Detail"
+            button "Return" press=returnHome
+```
+
+Browser Back and Forward play the same 280 ms slide when they remove or add one visit. A new navigation can interrupt it. The browser suspends pointer hits on the captured page during the slide. Turning on reduced motion ends a running slide and skips new ones. Browsers without typed view transitions change pages immediately.
+
+Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Omit `transition` for native targets or to publish without the slide script and CSS.
 
 ## Elements and input
 
