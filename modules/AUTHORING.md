@@ -382,17 +382,17 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
 
-TypeScript can await an operation from an async function in `app.ts`.
-For example, add `import { describe as describeMeter } from "local/meter"`
+In an async function in `app.ts`, you can await an `async` or `present`
+operation. For example, add `import { describe as describeMeter } from "local/meter"`
 and call `await describeMeter({ label: "A" })`.
 
-The module exports each operation under its declared name. Since
+TypeScript imports use the declared operation name. Since
 `import` is a keyword, give it a local alias with
 `import { import as importWord } from "local/meter"` and call
 `await importWord({ label: "A" })`.
 
-Use `Uint8Array` for bytes. Keep subscriptions, published values and
-view bindings in Contract.
+Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
+published values and view bindings in Contract.
 
 On iOS and macOS, a Swift operation can throw `ModuleCallError.busy` or
 `ModuleCallError.invalidArgument`. In an app session, check the rejected

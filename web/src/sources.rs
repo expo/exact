@@ -1192,7 +1192,10 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
                 .module_named(plan.str(row.source))
                 .is_some_and(|m| plan.str(m.package).starts_with("local/"))
             {
-                return true;
+                return row
+                    .args
+                    .iter()
+                    .any(|arg| !crate::bindings::settled(plan, plan.arg(arg).expr, None));
             }
             if plan.router.is_some() {
                 return false;
@@ -1280,7 +1283,10 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
     let (args, carrier, input, origin) = if crate::modules::resource(plan, row) {
         (
             arguments(plan, row)?,
-            crate::modules::local::request(plan, row)?,
+            format!(
+                "request:args=>{}",
+                crate::modules::local::request(plan, row, true)?
+            ),
             "v".to_owned(),
             ",origin:'module'".to_owned(),
         )

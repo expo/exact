@@ -241,13 +241,21 @@ pub(super) fn release_for(
     artifact: &str,
     packages: &[&str],
 ) -> Result<Release, String> {
-    selected_release(app, target, artifact, packages, vec![])
+    selected_release(
+        app,
+        &exact_plan::Plan::default(),
+        target,
+        artifact,
+        packages,
+        vec![],
+    )
 }
 
 type LinkedCalls = Vec<(ModuleSchema, BTreeMap<String, String>)>;
 
 fn selected_release(
     app: &Path,
+    plan: &exact_plan::Plan,
     target: Target,
     artifact: &str,
     packages: &[&str],
@@ -292,6 +300,7 @@ fn selected_release(
             continue;
         }
         let (unit, files) = Workspace::read_inputs(&app, id, &[target])?;
+        check_operation_modes(plan, &unit.schema)?;
         if target.is_apple() {
             let sdk = app
                 .join("modules")
@@ -425,5 +434,5 @@ fn inspect_selected(
         .as_str()
         .or_else(|| manifest["id"].as_str())
         .ok_or("local modules need an app.id for a release")?;
-    selected_release(app, target, id, &packages, providers)
+    selected_release(app, plan, target, id, &packages, providers)
 }

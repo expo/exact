@@ -656,12 +656,33 @@ pub fn check_operation_modes(plan: &exact_plan::Plan, schema: &ModuleSchema) -> 
         .filter(|m| plan.str(m.package) == package)
     {
         let name = plan.str(row.declared);
-        if let Some(op) = schema.operations.iter().find(|op| op.name == name) {
-            if row.live || row.send == op.read_only {
-                return Err(format!(
-                    "{package}.{name} has a different call mode. Recompile the app with its current module.contract"
-                ));
+        let matches = if row.live {
+            schema.streams.iter().any(|s| s.name == name)
+        } else if row.send {
+            if name.contains('.') {
+                continue; // View commands have their own binding.
             }
+            schema
+                .operations
+                .iter()
+                .any(|op| op.name == name && !op.read_only)
+        } else {
+            // Published values and one-shot reads both use non-live source rows.
+            let metadata: Value = serde_json::from_str(plan.str(row.substitute))
+                .map_err(|e| format!("{package}.{name}: {e}"))?;
+            if metadata["publishedValue"] == true {
+                schema.published_values.iter().any(|v| v.name == name)
+            } else {
+                schema
+                    .operations
+                    .iter()
+                    .any(|op| op.name == name && op.read_only)
+            }
+        };
+        if !matches {
+            return Err(format!(
+                "{package}.{name} is missing or has a different call mode. Recompile the app with its current module.contract"
+            ));
         }
     }
     Ok(())

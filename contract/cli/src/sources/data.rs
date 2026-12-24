@@ -365,16 +365,21 @@ impl Loader<'_, '_> {
                     span,
                 )]);
             }
-            let modules = &file.modules;
-            if let Some(missing) = names
-                .iter()
-                .find(|n| !modules.iter().any(|m| m.declared == **n))
-            {
-                return Err(vec![super::name_error(
-                    "contract-use-unknown",
-                    format!("{described}, exports no value named `{missing}`"),
-                    span,
-                )]);
+            for member in &names {
+                let Some(module) = file.modules.iter().find(|m| m.declared == *member) else {
+                    return Err(vec![super::name_error(
+                        "contract-use-unknown",
+                        format!("{described}, exports no value named `{member}`"),
+                        span,
+                    )]);
+                };
+                if module.kind == contract_syntax::ModuleKind::Source {
+                    return Err(vec![super::name_error(
+                        "contract-module-kind",
+                        format!("Use `{member}` from `{name}` as a Contract resource. TypeScript can call only `async` and `present` operations."),
+                        span,
+                    )]);
+                }
             }
         }
         let all = imported.is_some_and(|bindings| bindings.all);

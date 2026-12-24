@@ -277,4 +277,59 @@ component App:
         assert_eq!(error.id, id, "{body}: {error:?}");
         assert!(error.message.contains(repair), "{body}: {error:?}");
     }
+    app.write(
+        "app.ts",
+        r#"export {searchCards as search} from "local/cards";"#,
+    );
+    let error = compile(&resource).unwrap_err();
+    assert_eq!(error.id, "contract-module-kind");
+    assert!(error.message.contains("searchCards") && error.message.contains("resource"));
+}
+
+#[test]
+fn a_saved_read_must_still_select_a_read_before_linking() {
+    use exact_module_schema::{local, Target};
+    let app = crate::diagnostics::App::new("module-stale-read");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/cards"]}"#,
+    );
+    let entry = app.write(
+        "app.contract",
+        "use lookup from \"local/cards\"\ncomponent App:\n  resource result = lookup() as shape string\n  view:\n    text result\n",
+    );
+    let declare = |member| {
+        app.write(
+            "modules/cards/module.contract",
+            &format!("module:\n  {member}\n"),
+        );
+    };
+    declare("read lookup() -> string");
+    let plan = contract::compile_path(&entry).unwrap();
+    let expect_stale = |why: String| {
+        assert!(
+            why.contains("local/cards.lookup") && why.contains("Recompile"),
+            "{why}"
+        );
+    };
+    for (target, file) in [
+        (Target::Linux, "linux/lib.rs"),
+        (Target::Android, "android/Cards.kt"),
+        (Target::Web, "web/index.mjs"),
+    ] {
+        app.write(&format!("modules/cards/{file}"), "// provider");
+        declare("read lookup() -> string");
+        local::inspect(&app.0, &plan, target).unwrap();
+        for member in [
+            "async lookup() -> string",
+            "read other() -> string",
+            "stream lookup: string latest-value",
+            "value lookup: string",
+        ] {
+            declare(member);
+            let schema = local::interface(&app.0, "local/cards").unwrap();
+            expect_stale(local::check_operation_modes(&plan, &schema).unwrap_err());
+            expect_stale(local::inspect(&app.0, &plan, target).unwrap_err());
+        }
+    }
 }

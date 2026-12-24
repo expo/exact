@@ -343,3 +343,69 @@ module:
     };
     assert_eq!(api("Id<Card>"), api("string"));
 }
+
+#[test]
+fn local_reads_keep_literal_arguments_scalar_and_check_page_inputs() {
+    use crate::resource::sources;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let dir = app.join("modules/cards");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/cards"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "module:\n  read lookup(key: number) -> number\n",
+    )
+    .unwrap();
+    let compile = |pages: &str| {
+        let entry = app.join("app.contract");
+        fs::write(
+            &entry,
+            format!(
+                r#"use lookup from "local/cards"
+component App:
+  resource first = lookup(key=7) as shape number
+  {pages}
+  view:
+    text first.toString()
+"#
+            ),
+        )
+        .unwrap();
+        contract::compile_path(&entry).unwrap()
+    };
+    let plain = compile("");
+    assert!(!sources::keyed(&crate::plan::Plan::new(&plain)));
+    let compiled = compile("resource feed = lookup(key=cursor ?? 1) pages cursor: number next n => some(n) limit 3 as shape number");
+    let mut plan = crate::plan::Plan::new(&compiled);
+    plan.facts.modules.ops.insert("lookup".into(), 0);
+    let first = super::local::resource_row(&plan, &plan.resources[0]).unwrap();
+    let feed = sources::paginated_row(&plan, &plan.resource_pages[0]).unwrap();
+    let check = r#"
+function moduleRequest(pkg,op,[options]){
+  if(pkg!=="local/cards"||op!=="lookup")throw Error("wrong binding");
+  return options.key;
+}
+if(first.request(first.inputs())!==7||feed.request(null)!==1||feed.request(4)!==4)
+  throw Error("wrong cursor");
+for(const run of [()=>first.request([[Infinity]]),()=>feed.request(NaN)]){
+  let refusal;
+  try{run()}catch(e){refusal=e.message}
+  if(refusal!=="source argument is not finite")throw Error("unchecked argument");
+}
+"#;
+    let script = format!(
+        "{}const first={first},feed={feed};{check}",
+        sources::page_helpers(false)
+    );
+    let output = crate::tests::bun::run(&script);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

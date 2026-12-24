@@ -171,32 +171,32 @@ pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
     api
 }
 
-/// Build the options object from the same inputs that identify this request.
-pub(crate) fn request(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
-    let keyed = !plan.resource_pages.is_empty() || crate::resource::sources::keyed(plan);
+/// Families and scalar page observers pass their identity inputs to dispatch.
+/// A page request instead evaluates the expressions with the current cursor.
+pub(crate) fn request(plan: &Plan, row: &ResourcesRow, indexed: bool) -> Result<String, String> {
     let args = row
         .args
         .iter()
         .enumerate()
         .map(|(i, id)| {
-            if keyed {
-                Ok(format!("args[{i}]"))
+            let value = if indexed {
+                format!("args[{i}]")
             } else {
-                crate::expr::request_expr(plan, plan.arg(id).expr)
-            }
+                crate::expr::request_expr(plan, plan.arg(id).expr)?
+            };
+            Ok(if plan.resource_pages.is_empty() {
+                value
+            } else {
+                format!("pageArgument({value})")
+            })
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, String>>()?;
     let call = plan
         .facts
         .modules
         .call(plan, plan.str(row.source), &args)?
         .ok_or("missing provider binding")?;
-    let input = if keyed && !args.is_empty() {
-        "args"
-    } else {
-        "()"
-    };
-    Ok(format!("request:{input}=>moduleRequest({call})"))
+    Ok(format!("moduleRequest({call})"))
 }
 
 pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
@@ -207,15 +207,19 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     let initial = sources::resource(plan, row)?;
     let gates = sources::gates(plan, row)?;
     let gate = crate::mutation::resource_gate(&gates, &initial);
-    let inputs = if plan.resource_pages.is_empty() {
-        String::new()
+    let paged = !plan.resource_pages.is_empty();
+    let (inputs, parameter) = if !paged {
+        (String::new(), "()")
     } else {
-        format!("inputs:()=>[{}],", sources::arguments(plan, row)?)
+        (
+            format!("inputs:()=>[{}],", sources::arguments(plan, row)?),
+            "args",
+        )
     };
-    let request = request(plan, row)?;
+    let request = request(plan, row, paged)?;
     let decode = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
     Ok(format!(
-        "{{value:{initial},pending:false,failed:false,failure:null,active:null,gate:{gate},{inputs}{request},decode:v=>{decode},source:{},origin:'module'}}",
+        "{{value:{initial},pending:false,failed:false,failure:null,active:null,gate:{gate},{inputs}request:{parameter}=>{request},decode:v=>{decode},source:{},origin:'module'}}",
         quote(plan.str(row.source))
     ))
 }
