@@ -353,6 +353,12 @@ for marked in [false, true] {
   } else {
     bare.selectAll(nil)
   }
+  let (draft, selection, mark) = (bare.string, bare.selectedRange(), bare.markedRange())
+  plain.setFrameSize(NSSize(width: plain.frame.width - 8, height: 24))
+  plain.layoutSubtreeIfNeeded()
+  precondition(
+    bare.string == draft && bare.selectedRange() == selection && bare.markedRange() == mark
+      && bare.hasMarkedText() == marked, "a resize changed the edit")
   bareClip.scroll(to: NSPoint(x: 5, y: bareClip.bounds.minY))
   plain.alignMacEditor(fieldNarrowed: true)
   precondition(bareClip.bounds.minX == 5, "a resize scrolled away")

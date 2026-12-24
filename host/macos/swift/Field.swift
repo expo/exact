@@ -235,7 +235,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
 
   // AppKit can resize the clip and reset its scroll origin before layout.
   override func setFrameSize(_ size: NSSize) {
-    let narrowed = size.width < frame.width
+    let narrowed = !isBezeled && !isBordered && size.width < frame.width
     super.setFrameSize(size)
     if narrowed { alignMacEditor(fieldNarrowed: true) }
   }
