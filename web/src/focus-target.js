@@ -72,17 +72,14 @@ function focusRowTargets(rows,key){
   }
 }
 
-/*covered{*/// A page under another stays in the document, inert, with its own copy of each id.
-const inCoveredPage=node=>node.closest('COVERED');
+/*covered{*/const inCoveredPage=node=>node.closest('COVERED');
 function liveTargets(nodes){
   return nodes.size<2?nodes:new Set([...nodes].filter(node=>!inCoveredPage(node)));
 }
-// While a command runs, the visit that was on top when its turn began.
 let commandVisit=null;
 function commandTargets({nodes,rows},key){
   const row=focusRowTargets(rows,key);
   const only=keep=>new Set([...nodes].filter(keep));
-  // After its turn opens a page, a command means that page and not the one it ran from.
   if(commandVisit!==null&&commandVisit!==routeTop()[0]){
     const under=node=>node.closest('UNDER');
     if(row&&![...row].some(under))return row;
@@ -90,8 +87,6 @@ function commandTargets({nodes,rows},key){
     if(opened.size)return opened;
   }
   if(row)return row;
-  // Any other command reaches its own page and what no other page covers. A covered page does not
-  // reach the page on top. The box around all pages has no key of its own.
   const own=page=>page?.dataset.k?.replace(/^n[0-9]+/,'').slice(0,-1);
   const holds=page=>own(page)&&key?.startsWith(own(page));
   return only(node=>{

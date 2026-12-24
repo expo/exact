@@ -132,7 +132,11 @@ pub(crate) fn wire_rows(plan: &Plan, hooks: &mut crate::control_emission::RowHoo
     }
 }
 
-/// The selectors of the pages of a plan that keeps covered pages in the document.
+/// The selectors of the pages of a plan that keeps covered pages in the document. A covered page
+/// has its own copy of each id. After its turn opens a page, `commandTargets` takes the copy in
+/// that page. `commandVisit` is the visit that was on top when the turn began. Any other command
+/// reaches its own page and what no other page covers, and a covered page does not reach the page
+/// on top. The box around all pages also matches `page`, but its element has no key of its own.
 pub(crate) struct Pages {
     /// Any page.
     page: &'static str,
