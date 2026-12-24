@@ -244,11 +244,9 @@ impl WgpuDevice {
                 continue;
             }
             if create_key(command).is_some() {
-                let oom = self.raw.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-                let internal = self.raw.push_error_scope(wgpu::ErrorFilter::Internal);
-                let validation = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
+                let guards = error_scopes(&self.raw);
                 self.command(frame, index);
-                for scope in [validation, internal, oom] {
+                for scope in guards {
                     scopes.push((index as u32, Box::pin(scope.pop()) as ErrorFuture));
                 }
             }
@@ -261,11 +259,9 @@ impl WgpuDevice {
             let serial = false;
             if pending_pipelines.len() == 1 || serial {
                 for (index, _, _) in pending_pipelines {
-                    let oom = self.raw.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-                    let internal = self.raw.push_error_scope(wgpu::ErrorFilter::Internal);
-                    let validation = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
+                    let guards = error_scopes(&self.raw);
                     self.command(frame, index);
-                    for scope in [validation, internal, oom] {
+                    for scope in guards {
                         scopes.push((index as u32, Box::pin(scope.pop()) as ErrorFuture));
                     }
                 }
@@ -291,20 +287,11 @@ impl WgpuDevice {
                                 chunk
                                     .iter()
                                     .map(|&(cmd_idx, h, d)| {
-                                        let oom =
-                                            raw.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-                                        let internal =
-                                            raw.push_error_scope(wgpu::ErrorFilter::Internal);
-                                        let validation =
-                                            raw.push_error_scope(wgpu::ErrorFilter::Validation);
+                                        let guards = error_scopes(raw);
                                         let pipeline = crate::execute::build_render_pipeline(
                                             raw, layouts, shaders, zero_bias, frame, d,
                                         );
-                                        let errors = [
-                                            poll_native_error(validation.pop()),
-                                            poll_native_error(internal.pop()),
-                                            poll_native_error(oom.pop()),
-                                        ];
+                                        let errors = guards.map(|s| poll_native_error(s.pop()));
                                         (cmd_idx as u32, h.index, pipeline, errors)
                                     })
                                     .collect::<Vec<_>>()
@@ -420,6 +407,10 @@ impl WgpuDevice {
         let timers_requested = self.table.capabilities.has(Capability::TimestampQueries);
         let mut timestamps = None;
         let mut need_slot = timers_requested;
+        #[cfg(debug_assertions)]
+        if self.seed_drop_timestamps {
+            need_slot = false;
+        }
         let mut i = 0;
         while i < frame.commands.len() {
             if create_key(&frame.commands[i]).is_some() {
@@ -583,8 +574,16 @@ impl WgpuDevice {
         }
     }
 }
+
+pub(crate) fn error_scopes(raw: &wgpu::Device) -> [wgpu::ErrorScopeGuard; 3] {
+    let oom = raw.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let internal = raw.push_error_scope(wgpu::ErrorFilter::Internal);
+    let validation = raw.push_error_scope(wgpu::ErrorFilter::Validation);
+    [validation, internal, oom]
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-fn poll_native_error(
+pub(crate) fn poll_native_error(
     future: impl std::future::Future<Output = Option<wgpu::Error>>,
 ) -> Option<wgpu::Error> {
     let mut future = std::pin::pin!(future);

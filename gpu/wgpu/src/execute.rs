@@ -1,4 +1,4 @@
-use crate::{WgpuDevice, convert as cv};
+use crate::{WgpuDevice, convert as cv, submit::error_scopes};
 use exact_gpu_device::*;
 #[cfg(not(target_arch = "wasm32"))]
 use std::task::{Context, Poll, Waker};
@@ -10,6 +10,7 @@ const TIMESTAMP_SLOTS: usize = 8;
 const MAX_TIMESTAMP_PASSES: usize = (wgpu::QUERY_SET_MAX_QUERIES / 2) as usize;
 
 enum Completion {
+    #[cfg(not(target_arch = "wasm32"))]
     Sampled,
     Mapped(bool),
 }
@@ -191,22 +192,25 @@ impl WgpuDevice {
     // Metal can lose the device if it cannot allocate another counter sample
     // buffer. Reserve the whole pool while the host can still retry untimed.
     pub(crate) async fn reserve_timestamps(&mut self) -> Result<(), String> {
-        let oom = self.raw.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let internal = self.raw.push_error_scope(wgpu::ErrorFilter::Internal);
-        let validation = self.raw.push_error_scope(wgpu::ErrorFilter::Validation);
-        self.timestamps = (0..TIMESTAMP_SLOTS)
+        let guards = error_scopes(&self.raw);
+        let slots = (0..TIMESTAMP_SLOTS)
             .map(|_| FrameTimestamps::new(&self.raw))
             .collect();
-        for scope in [validation.pop(), internal.pop(), oom.pop()] {
+        for scope in guards.map(wgpu::ErrorScopeGuard::pop) {
             if let Some(e) = scope.await {
                 return Err(format!(
                     "timestamp allocation failed: {e}; fix: retry without timestamps"
                 ));
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.raw.poll(wgpu::PollType::Poll).map_err(|e| {
+            format!("timestamp allocation failed: {e}; fix: retry without timestamps")
+        })?;
         if self.loss_signal.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("device lost reserving timestamps; fix: retry without timestamps".into());
         }
+        self.timestamps = slots;
         Ok(())
     }
 
@@ -217,20 +221,14 @@ impl WgpuDevice {
             submission: self.current,
             ready: ready.clone(),
         });
-        #[cfg(debug_assertions)]
-        if self.seed_drop_timestamps {
-            let _ = ready.set(Completion::Mapped(false));
-            self.timestamps.push(ts);
-            return;
-        }
         // On Metal, resolving before completion can return the previous
         // submission's final samples. Defer the resolve without blocking draws.
-        if self.adapter.backend == wgpu::Backend::Metal {
-            self.queue.on_submitted_work_done(move || {
+        match self.adapter.backend {
+            #[cfg(not(target_arch = "wasm32"))]
+            wgpu::Backend::Metal => self.queue.on_submitted_work_done(move || {
                 let _ = ready.set(Completion::Sampled);
-            });
-        } else {
-            ts.map(ready);
+            }),
+            _ => ts.map(ready),
         }
         self.timestamps.push(ts);
     }
@@ -239,22 +237,34 @@ impl WgpuDevice {
         let generation = self.generation();
         self.timestamps.retain_mut(|ts| {
             let Some(map) = &ts.mapping else { return true };
-            let current = map.generation == generation && !self.lost;
+            let current = map.generation == generation
+                && !self.lost
+                && !self.loss_signal.load(std::sync::atomic::Ordering::Relaxed);
             let mapped = match map.ready.get() {
                 None => return true,
+                #[cfg(not(target_arch = "wasm32"))]
                 Some(Completion::Sampled) => {
-                    if current {
-                        let mut encoder = self.raw.create_command_encoder(&Default::default());
-                        ts.encode_resolve(&mut encoder);
-                        self.queue.submit([encoder.finish()]);
-                        let ready = Arc::new(OnceLock::new());
-                        ts.map(ready.clone());
-                        ts.mapping = Some(TimestampMap { ready, ..*map });
-                    } else {
+                    if !current {
                         ts.mapping = None;
                         ts.passes.clear();
+                        return true;
                     }
-                    return true;
+                    let guards = error_scopes(&self.raw);
+                    let mut encoder = self.raw.create_command_encoder(&Default::default());
+                    ts.encode_resolve(&mut encoder);
+                    self.queue.submit([encoder.finish()]);
+                    if self.loss_signal.load(std::sync::atomic::Ordering::Relaxed) {
+                        return false;
+                    }
+                    let ready = Arc::new(OnceLock::new());
+                    ts.map(ready.clone());
+                    let errors = guards.map(|s| crate::submit::poll_native_error(s.pop()));
+                    if errors.iter().all(Option::is_none) {
+                        ts.mapping = Some(TimestampMap { ready, ..*map });
+                        return true;
+                    }
+                    // A rejected resolve leaves old bytes in the readback buffer.
+                    false
                 }
                 Some(Completion::Mapped(ok)) => *ok,
             };
@@ -280,7 +290,7 @@ impl WgpuDevice {
                     });
                 }
             }
-            // A failed map gives us no mapping to unmap. Retire that slot.
+            // Only a confirmed mapping can be read, unmapped and reused.
             if !mapped {
                 return false;
             }
@@ -1053,3 +1063,7 @@ pub(crate) fn build_render_pipeline(
         cache: None,
     })
 }
+
+#[cfg(test)]
+#[path = "timestamp_tests.rs"]
+mod timestamp_tests;

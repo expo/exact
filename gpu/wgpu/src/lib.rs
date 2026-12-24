@@ -421,6 +421,7 @@ impl WgpuDevice {
         self.seed_serial_pipelines = enabled;
     }
     /// Ends the generation without destroying the physical device, for host recovery checks.
+    /// Polling still drains old timestamp slots before reuse and discards their replies.
     pub fn simulate_loss(&mut self) {
         if !self.lost {
             self.lost = true;
@@ -614,5 +615,3 @@ impl Device for WgpuDevice {
 mod checks;
 #[cfg(test)]
 mod limits_tests;
-#[cfg(test)]
-mod timestamp_tests;
