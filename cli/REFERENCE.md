@@ -29,7 +29,7 @@ Verbs:
   wait             Wait for a condition or handle.
   provenance       Look up the compiler nodes at a source place or test id.
   lookup           List the nodes on screen a source place's declaration made.
-  inspect          Print where a node was declared and the tokens its style read.
+  inspect          Inspect a node's source, styles and layout.
   set-token        Set a Forma token or dial.
   set-style        Set or remove an authored style literal on an element.
   undo             Undo the session's last accepted source edit.
@@ -1682,16 +1682,17 @@ Its result, when it passes:
 ```text
 exact open: Open a URL in the app's session, starting the session if none runs.
 
-Usage: exact open [host] <url> [--handle]
+Usage: exact open [host] <url> [--handle] [--live]
 
-Opens this directory's app.contract at the URL. Later opens navigate.
-Web starts from the development publication. The session starts its
-hostless engine when an operation first needs it.
+Later opens navigate on the same clock.
+Web opens the development publication. The engine starts on demand.
+With --live, checkpoints read "live". Run exact close ios to switch clocks.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <url>, required. A URL the app's routes declare, such as /notes/2.
 Flags:
-  --handle  Return a session handle immediately; wait for its verdict with exact wait.
+  --handle  Return a handle. Read the verdict with exact wait.
+  --live    Use device time for iOS Simulator timers and performanceNow(). Disables clock, edits and replay.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -1765,7 +1766,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "handle": {
@@ -1855,7 +1856,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "released": {
@@ -1953,7 +1954,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "released": {
@@ -2049,7 +2050,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "released": {
@@ -2083,7 +2084,7 @@ exact scroll: Scroll a container to an edge or by pixels.
 
 Usage: exact scroll [host] <test-id> [--to <string>] [--by <string>]
 
-Move the container and deliver its edge observations. Refuse a target that does not scroll. The checkpoint replays the movement.
+Set the scroll offset and report edge observations. On iOS this moves the scroll view without a touch gesture.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, required. The scroll container test id.
@@ -2148,7 +2149,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "now_ms": {
@@ -2202,7 +2203,7 @@ exact clock: Advance the session clock.
 
 Usage: exact clock [host] <advance>
 
-Advance virtual time by +<ms>, firing deadlines in order, or settle to the next deadline. iOS moves its development clock.
+Advance virtual time by +<ms> or settle to the next deadline. Unavailable with open ios --live.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <advance>, required. +<ms> or settle.
@@ -2318,8 +2319,8 @@ exact wait: Wait for a condition or handle.
 
 Usage: exact wait [host] [test-id] [--state <string>] [--shows <string>] [--settled <integer>] --within <integer> [--presented]
 
-Check after each turn. A miss gives the last value or the running stage
-and elapsed time. Handles return open results or verify receipts.
+Check after each turn and poll on live iOS. A miss gives the last value
+or stage and elapsed time. Handles return open results or verify receipts.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, optional. Handle, test id, or revision.
@@ -2613,7 +2614,7 @@ Its result, when it passes:
   "additionalProperties": false,
   "properties": {
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "selection": {
@@ -3063,16 +3064,18 @@ Its result, when it passes:
 ### `inspect`
 
 ```text
-exact inspect: Print where a node was declared and the tokens its style read.
+exact inspect: Inspect a node's source, styles and layout.
 
-Usage: exact inspect [host] [test-id]
+Usage: exact inspect [host] [test-id] [--text-lines]
 
-The declaring component, its inlined calls from inner to outer, the use site
-of a shared instance, and the style tokens the node reads. The text_color and row_gap observations include the
-presented value and origin. Omit the target to inspect the held selection.
+Show the declaring component, inlined calls (inner first), shared use site,
+style tokens, and the value and origin of text_color and row_gap.
+Without an id, use the held selection; iOS needs an id.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, optional. The node's test id.
+Flags:
+  --text-lines  Add subtree boxes and line advances in CSS px (web).
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -3119,7 +3122,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "component": {
@@ -3128,6 +3131,172 @@ Its result, when it passes:
     },
     "file": {
       "type": "string"
+    },
+    "geometry": {
+      "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Inspecting a target on the engine or iOS reports unsupported.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "pending",
+                "unsupported"
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "nodes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "box": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bottom": {
+                        "type": "number"
+                      },
+                      "left": {
+                        "type": "number"
+                      },
+                      "right": {
+                        "type": "number"
+                      },
+                      "top": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "left",
+                      "top",
+                      "right",
+                      "bottom"
+                    ],
+                    "type": "object"
+                  },
+                  "node": {
+                    "description": "Mounted node number in this presentation.",
+                    "type": "integer"
+                  },
+                  "test_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "text": {
+                    "description": "Direct text only. Advances include preserved spaces and exclude ink overhangs. Equal edges mark a blank line.",
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "advance"
+                          },
+                          "lines": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "ascent": {
+                                  "type": "number"
+                                },
+                                "baseline": {
+                                  "description": "Alphabetic baseline y.",
+                                  "type": "number"
+                                },
+                                "descent": {
+                                  "type": "number"
+                                },
+                                "left": {
+                                  "type": "number"
+                                },
+                                "right": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "left",
+                                "right",
+                                "baseline",
+                                "ascent",
+                                "descent"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "lines"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "protected"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "unsupported"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "reason"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "node",
+                  "test_id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "presented": {
+              "type": "integer"
+            },
+            "status": {
+              "const": "ready"
+            }
+          },
+          "required": [
+            "status",
+            "presented",
+            "nodes"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "instance": {
       "additionalProperties": false,
@@ -3338,7 +3507,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "origin": {
@@ -3721,7 +3890,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "outstanding": {
@@ -3814,7 +3983,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "commit": {
@@ -3942,7 +4111,7 @@ Its result, when it passes:
   "additionalProperties": false,
   "properties": {
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "session": {
@@ -4058,7 +4227,7 @@ checkpoint. It stands only if the replay gives the same turn records; the
 session then continues from there.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: <checkpoint>, required. A checkpoint id, from any session verb's result.
+Target: <checkpoint>, required. A replayable checkpoint id.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -4502,6 +4671,16 @@ Its result, when it passes:
               "type": "string"
             },
             "type": "array"
+          },
+          "held_sends": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "description": "Pending reply counts by clock settle line and mutation slot.",
+            "type": "object"
           },
           "injected": {
             "items": {

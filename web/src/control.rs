@@ -383,6 +383,7 @@ pub(crate) struct Hooks {
     pub(crate) text_node: Option<u32>,
     textarea: bool,
     managed_textarea: bool,
+    atoms: bool,
     text_writer: bool,
     typed_input: bool,
     unbound_text: bool,
@@ -451,6 +452,14 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
 }
 
 impl Hooks {
+    fn textarea_targets(&self) -> &'static str {
+        if self.atoms {
+            "input,select,textarea,[data-exact-editor]"
+        } else {
+            "input,select,textarea"
+        }
+    }
+
     fn delivery(&self, text_only: bool) -> String {
         let detail = pick(self.input_detail, "raw:e,field:n,");
         let payload = format!("{{target:p,{detail}stopPropagation:()=>e.stopPropagation()}}");
@@ -487,12 +496,11 @@ impl Hooks {
     ) -> Self {
         let any_prop = |prop| (0..plan.nodes.len()).any(|site| props::has_prop(plan, site, prop));
         let mut hooks = Self {
+            atoms: plan.facts.replies.atoms,
             selected: crate::projection::nodes::controlled(plan),
             input_detail: plan.handlers.iter().any(|h| {
-                matches!(
-                    h.event,
-                    exact_plan::EventKind::Input | exact_plan::EventKind::Change
-                ) && plan.action(h.action).params.len == h.args.len + 2
+                matches!(h.event, Input | Change)
+                    && plan.action(h.action).params.len == h.args.len + 2
             }),
             retired_events,
             development: plan.facts.development,
@@ -514,7 +522,6 @@ impl Hooks {
                 crate::resource::comma(shape.fields.keys().map(|site| format!("'n{site}'")));
             hooks.freeze_gestures = !shape.frozen.is_empty();
         }
-        let mut managed = 0;
         for (site, node) in plan.view_nodes() {
             if !plan.facts.tx_split && !crate::regions::included(plan, node.parent, node.arm) {
                 continue;
@@ -534,26 +541,26 @@ impl Hooks {
             if kind == 0 {
                 continue;
             }
-            managed += 1;
             hooks.removable |= !facts::unconditional(plan, &node);
-            hooks.many |= managed > 1;
+            hooks.many |= hooks.text_rows || hooks.other_rows;
             hooks.unread_row |= !facts::listened(lowered, &node);
             let events = || plan.events(&node);
             hooks.submit |= events().any(|event| event == Submit);
             let change = events().any(|event| event == Change);
-            let input = events().any(|event| event == Input);
-            let reads = input || change;
+            let input = events().position(|event| event == Input);
+            let reads = input.is_some() || change;
             hooks.change |= change;
-            hooks.input |= input;
+            hooks.input |= input.is_some();
             hooks.readers |= !node.handlers.is_empty();
             hooks.general_events |= events().any(|event| kind == 1 || event != Input);
             if kind == 2 {
                 hooks.typed_input |= props::has_prop(plan, site, PropId::Type);
                 hooks.text_rows = true;
                 hooks.text_multi |= node.handlers.len > 1;
-                hooks.change_only_text |= change && !input;
-                hooks.bound_change |= change && props::has_prop(plan, site, PropId::Value);
-                let reader = match events().position(|kind| kind == Input) {
+                hooks.change_only_text |= change && input.is_none();
+                let bound = props::has_prop(plan, site, PropId::Value);
+                hooks.bound_change |= change && bound;
+                let reader = match input {
                     Some(index) if node.handlers.len > 1 => text::Reader::Multi(index),
                     Some(_) => text::Reader::Single,
                     None => text::Reader::Absent,
@@ -563,7 +570,7 @@ impl Hooks {
                         .reader
                         .map_or(reader, |previous| previous.join(reader)),
                 );
-                hooks.unbound_text |= !props::has_prop(plan, site, PropId::Value);
+                hooks.unbound_text |= !bound;
                 hooks.text |= reads;
                 hooks.editable |= !reads && bound_value(plan, &node) && editable(plan, site);
                 continue;
@@ -578,15 +585,7 @@ impl Hooks {
                     hooks.range = true;
                     hooks.slider_fill |= crate::plan::bindings(plan, &node)
                         .filter(props::dataset)
-                        .any(|b| {
-                            exact_plan::bytecode::instructions(plan.code(b.expr))
-                                .flatten()
-                                .any(|op| {
-                                    op.op == exact_plan::Opcode::Str
-                                        && plan.str(exact_plan::StrId(op.args[0] as u32))
-                                            == "exact-slider-fill"
-                                })
-                        });
+                        .any(|b| crate::events::mentions(plan, &b, "exact-slider-fill"));
                     hooks.range_reader |= reads;
                     hooks.range_cancel |= change;
                 }
@@ -1108,7 +1107,7 @@ impl Hooks {
             let observed = pick(gestures && self.text && self.input, "if(n._control===2)n._observed=e?.type==='input'&&e.target===n?e:p.value;");
             format!("{last}for(const [n,p] of pending){{{observed}{input}{change}}}")
         });
-        let targets = if self.textarea { "input,select,textarea" } else { "input,select" };
+        let targets = if self.textarea { self.textarea_targets() } else { "input,select" };
         let open = if early && self.ordinary {
             "let controlRestored;function controlSnapshot(e){".into()
         } else if early {
@@ -1169,7 +1168,8 @@ impl Hooks {
         let peers = if self.other_rows && !self.gesture_targets.is_empty() {
             "if(n._control===1){controlSnapshot(e,[...controlFields()].filter(other=>other!==n));return;}".to_owned()
         } else { String::new() };
-        let observations = observations.replace("/*control.gesture-events*/", gesture_events)
+        let observations = observations.replace("/*control.targets*/", self.textarea_targets())
+            .replace("/*control.gesture-events*/", gesture_events)
             .replace("/*control.choice-peers*/", &peers)
             .replace("/*control.fields*/", if self.gesture_targets.is_empty() { "[]" } else { "controlFields()" })
             .replace("/*control.arguments*/",if self.freeze_gestures {
@@ -1249,7 +1249,8 @@ impl Hooks {
         let value = if unbound_line {
             "row.attrs.value===undefined?undefined:String(row.attrs.value)".into()
         } else if self.textarea {
-            format!("node.localName==='textarea'?String(row.attrs.value??'').replace(/\\r\\n?/g,'\\n'):{value}")
+            let tag = if self.atoms { "row.tag" } else { "node.localName" };
+            format!("{tag}==='textarea'?String(row.attrs.value??'').replace(/\\r\\n?/g,'\\n'):{value}")
         } else {
             value
         };
@@ -1343,11 +1344,11 @@ impl Hooks {
             hooks.listeners.push_str(&format!("function controlListen(n,row){{{editable}}}"));
         }
         let targets = if self.single_line() {
-            "'input'"
+            "input"
         } else if self.textarea {
-            "'input,select,textarea'"
+            self.textarea_targets()
         } else {
-            "'input,select'"
+            "input,select"
         };
         let drop_composing = pick(self.text || self.editable, "c.composing=false;");
         let drop_offer = pick(self.change, "controlOffer(c,null);");
@@ -1365,11 +1366,11 @@ impl Hooks {
         };
         if self.drops_controls() {
             hooks.listeners.push_str(&format!(
-                "function controlDrop(n){{for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll({targets}):[])if(c._control){{{clear_node}}}}}"
+                "function controlDrop(n){{for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('{targets}'):[])if(c._control){{{clear_node}}}}}"
             ));
         }
         if self.change && self.routed {
-            hooks.listeners.push_str(&format!("function controlInside(n,run){{if(n._offer)run(n);for(const c of n.querySelectorAll({targets}))if(c._offer)run(c);}}"));
+            hooks.listeners.push_str(&format!("function controlInside(n,run){{if(n._offer)run(n);for(const c of n.querySelectorAll('{targets}'))if(c._offer)run(c);}}"));
         }
         hooks
     }
