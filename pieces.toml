@@ -1606,6 +1606,7 @@ grow = [
   [62, "A label or paragraph in a font with a line gap measures and draws at the font's ascent, descent and gap, as it does with an authored line height, and an app without its own fonts links none of it."],
   [6, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
   [16, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [200, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
 ]
 
 [[piece]]
@@ -2514,6 +2515,7 @@ grow = [
   [106, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [140, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [219, "The core keeps the text of password fields out of the turn record on every way an action can copy it, and drops edits to a field that the app has made read-only."],
+  [22, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
 ]
 
 [[piece]]
@@ -5165,6 +5167,7 @@ grow = [
   [1, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
   [118, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
   [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
+  [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
 ]
 
 [[piece]]
