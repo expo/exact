@@ -200,10 +200,17 @@ r.addEventListener('load',retryScroll,true);
 "#;
 
 pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
+    use crate::projection::props;
+    use exact_kernel_style::PropId;
     plan.nodes
         .iter()
         .enumerate()
-        .filter_map(|(i, node)| is_scroller(plan, i, &node).then_some(i))
+        .filter_map(|(i, node)| {
+            if props::literal(plan, i, PropId::ScrollRestoration).as_deref() == Some("manual") {
+                return None;
+            }
+            is_scroller(plan, i, &node).then_some(i)
+        })
         .collect()
 }
 
