@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once, rejectionMessage } from './differential.mjs';
 
-const names = (first, count) => JSON.stringify(Array.from({ length: count }, (_, i) => `${first}${i}`));
+const names = (first, count, start = 0) => JSON.stringify(Array.from({ length: count }, (_, i) => `${first}${start + i}`));
 // A request route splits the release scripts. Navigation hands the lists to the shared script.
 const routes = `routes nav:
   home "/" render=build
@@ -43,17 +43,30 @@ component App:
               input aria-label=name testId=\`late-\${name}\`
 `;
 
-const fixed = `${routes}
+const list = (items, child = 'text name height=40 testId="long-row"') => `${routes}
 component App:
   view:
     column:
       link "Other" href="/item/other" testId="other"
       list virtualized=true height=200 testId="long":
-        for name in ${names('r', 40)} key=name:
-          text name height=40 testId="long-row"
+        for name in ${items} key=name:
+          ${child}
       if top(nav).name == "item":
         text top(nav).params.id testId="id"
 `;
+
+const fixed = list(names('r', 40)) + `        row role="tablist":
+          button "One" role="tab"
+          button "Two" role="tab"
+        list listStyle="inset-grouped" testId="settings":
+          section:
+            row:
+              text "Settings"
+`;
+const filtered = list(`(top(nav).name == "item" ? ${names('r', 8, 32)} : ${names('r', 40)})`,
+  `row height=40:
+            text name testId="long-row"
+            input aria-label=name`);
 
 export function registerSplitLists({ cli, root, frames, browser }) {
   const visit = async (files, path, act, html = files) => {
@@ -71,21 +84,25 @@ export function registerSplitLists({ cli, root, frames, browser }) {
         return page.getByTestId(list + '-row').allTextContents();
       };
       const scroll = top => page.getByTestId('long').evaluate((list, top) => { list.scrollTop = top; }, top);
-      await act({ page, rows, scroll });
+      const whole = async (last, note) => {
+        await scroll(0);
+        expect((await rows('long')).slice(0, 5), note).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
+        await scroll(1e6);
+        const end = await rows('long');
+        expect(end.at(-1), note).toBe(last);
+        expect(new Set(end).size, note + ': each row is mounted once').toBe(end.length);
+        await scroll(0);
+      };
+      const navigate = async () => {
+        await page.getByTestId('other').click();
+        await page.getByTestId('id').filter({ hasText: 'other' }).waitFor();
+      };
+      await act({ page, rows, scroll, whole, navigate });
       expect(errors).toEqual([]);
     } finally { await page.close(); }
   };
 
-  const journey = item => async ({ page, rows, scroll }) => {
-    const whole = async (last, note) => {
-      await scroll(0);
-      expect((await rows('long')).slice(0, 5), note).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
-      await scroll(1e6);
-      const end = await rows('long');
-      expect(end.at(-1), note).toBe(last);
-      expect(new Set(end).size, note + ': each row is mounted once').toBe(end.length);
-      await scroll(0);
-    };
+  const journey = item => async ({ page, rows, whole, navigate }) => {
     expect(await rows('shared'), 'the first script adopts the published rows').toEqual(['a0', 'a1']);
     await whole('r39', 'first script');
     await page.getByTestId('shared-row').first().click();
@@ -98,8 +115,7 @@ export function registerSplitLists({ cli, root, frames, browser }) {
       expect(await rows('late')).toEqual(['c', 'd']);
       await page.getByTestId('late-d').fill('typed');
     }
-    await page.getByTestId('other').click();
-    await page.getByTestId('id').filter({ hasText: 'other' }).waitFor();
+    await navigate();
     expect(await rows('shared'), 'the next script adopts the rows of the first').toEqual(['b0']);
     await page.getByTestId('shared-row').click();
     expect(await page.getByTestId('got').textContent()).toBe('a0;b0;');
@@ -126,11 +142,49 @@ export function registerSplitLists({ cli, root, frames, browser }) {
   };
 
   test('release scripts of a split site scroll a list with fixed data', () =>
-    publish(fixed, 'release', read => visit(read, '/', async ({ rows, scroll }) => {
+    publish(fixed, 'release', read => visit(read, '/', async ({ page, rows, whole, navigate }) => {
       expect(await rows('long')).not.toContain('r39');
+      const port = await page.getByTestId('long').elementHandle();
+      await whole('r39', 'first script');
+      await navigate();
+      expect(await port.evaluate(node => node.isConnected)).toBe(true);
+      await whole('r39', 'next script');
+      await page.getByRole('tab', { name: 'One' }).press('ArrowRight');
+      expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Two');
+      const settings = page.getByTestId('settings');
+      expect(await settings.evaluate(node => getComputedStyle(node).getPropertyValue('--exact-background'))).not.toBe('');
+    })), 60000);
+
+  test('a split site keeps a scrolled draft when navigation filters the list', () =>
+    publish(filtered, 'release', read => visit(read, '/', async ({ page, rows, scroll, navigate }) => {
       await scroll(1e6);
       expect((await rows('long')).at(-1)).toBe('r39');
+      const field = page.getByLabel('r38');
+      const original = await field.elementHandle();
+      await field.fill('typed');
+      await navigate();
+      expect((await rows('long'))[0]).toBe('r32');
+      expect(await field.evaluate((node, old) => node === old, original)).toBe(true);
+      expect(await field.inputValue()).toBe('typed');
     })), 60000);
+
+  test('a split site leaves a complete fixed list script-free', async () => {
+    for (const count of [0, 6]) {
+      const short = list(`range(${count})`, 'text `r${name}` height=40 testId="long-row"');
+      await publish(short, 'release', read => {
+        const html = read('index.html');
+        expect(html.match(/data-testid="long-row"/g) ?? []).toHaveLength(count);
+        expect(html.match(/role="listitem"/g) ?? []).toHaveLength(count);
+        expect(html.includes('<script')).toBe(false);
+      });
+    }
+  }, 60000);
+
+  test('a split site completes a list taller than the published snapshot', () =>
+    publish(once(list(names('r', 40)), 'height=200', 'height=1600'), 'release', read =>
+      visit(read, '/', async ({ rows }) => {
+        expect(await rows('long')).toEqual(JSON.parse(names('r', 40)));
+      })), 60000);
 
   for (const mode of ['release', 'development']) test(`${mode} scripts of a split site share each virtualized list`, () =>
     publish(source, mode, async read => {

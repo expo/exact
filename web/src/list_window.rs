@@ -1,7 +1,8 @@
 //! Plan facts shared by cold projection and the browser window.
 use crate::control_emission::{choose, optional, pick, select_template, when};
-use crate::events::reach::EdgeMargin;
+use crate::events::{reach::EdgeMargin, Template};
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
+use exact_core_engine::SsrCollection;
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,9 +38,14 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    pub fn cold_count(self, count: usize) -> usize {
+    // Both the viewport and the snapshot limit the number of rows in the HTML.
+    pub fn cold_count(self, list: &SsrCollection) -> usize {
         let visible = (self.port.unwrap_or(960.0) / self.pitch).ceil() as usize;
-        count.min(visible.saturating_add(1))
+        list.rows.len().min(visible.saturating_add(1))
+    }
+
+    pub fn complete(self, list: Option<&SsrCollection>) -> bool {
+        list.is_some_and(|list| self.cold_count(list) == list.count)
     }
 
     pub fn row_fields(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
@@ -86,9 +92,7 @@ impl Window {
                 ",windowImageRows:true",
             ),
         ] {
-            if selected {
-                fields.push_str(property);
-            }
+            fields.push_if(selected, property);
         }
         Ok(fields)
     }
@@ -725,7 +729,7 @@ pub(crate) fn runtime(
     let (template, lazy_runtime) = lazy::parts(
         development,
         selection,
-        staged,
+        staged || continued,
         mixed_items,
         mixed_recycle,
         retained,
@@ -776,11 +780,7 @@ pub(crate) fn runtime(
     };
     let measured_port = port_part("port", "rail", "port===node?port:rail");
     let direct_width = kept && !either_port;
-    let width_argument = if direct_width {
-        String::new()
-    } else {
-        format!("{measured_port},")
-    };
+    let width_argument = optional(!direct_width, || format!("{measured_port},"));
     let listen_pins = "node.addEventListener('focusout',queue,{signal});document.addEventListener('selectionchange',queue,{signal});";
     // Start each gesture against the published rail, including a rail
     // that an accepted append has published before mounting its rows.
@@ -1095,21 +1095,15 @@ pub(crate) fn runtime(
         ],
     )?;
     // A slot that the first script made or adopted has a key. Its published item can be stale.
-    let adopt = select_template(include_str!("list-window-baked.js"), "continued", continued);
-    for (selected, runtime) in [
-        (baked, adopt.as_str()),
-        (
-            baked || selection.scroll || selection.keep,
-            include_str!("list-window-item.js"),
-        ),
-        (selection.scroll, include_str!("list-window-scroll.js")),
-        (selection.keep, include_str!("list-window-keep.js")),
-        (intersection, include_str!("list-window-intersection.js")),
-    ] {
-        if selected {
-            source.push_str(runtime);
-        }
+    if baked {
+        let slots = include_str!("list-window-baked.js");
+        source.push_str(&select_template(slots, "continued", continued));
     }
+    let keyed = baked || selection.scroll || selection.keep;
+    source.push_if(keyed, include_str!("list-window-item.js"));
+    source.push_if(selection.scroll, include_str!("list-window-scroll.js"));
+    source.push_if(selection.keep, include_str!("list-window-keep.js"));
+    source.push_if(intersection, include_str!("list-window-intersection.js"));
     source.push_str(&lazy_runtime);
     if record_scroll {
         let anchor = select_template(include_str!("list-window-anchor.js"), "window-kept", kept);
