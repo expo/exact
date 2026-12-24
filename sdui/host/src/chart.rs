@@ -330,9 +330,6 @@ pub fn lower_chart(
         }
     }
 
-    // Keep scrub targets monotonically sorted by x for O(log P) lookup.
-    hit_targets.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.point_idx.cmp(&b.point_idx)));
-
     let record = Record {
         view_box: Some([0.0, 0.0, viewport_w, viewport_h]),
         align: Align::Fit(1, 1),
@@ -364,7 +361,9 @@ pub fn lower_chart(
         )
     };
 
+    // The descriptor follows series order. Each host sorts its own lookup table by position.
     let hit_targets_wire = encode_hit_targets_wire(&hit_targets);
+    hit_targets.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.point_idx.cmp(&b.point_idx)));
     let wire_b64 = encode_base64(&wire);
 
     Ok(ChartVectorLowering {

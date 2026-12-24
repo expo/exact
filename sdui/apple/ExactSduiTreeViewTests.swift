@@ -35,6 +35,12 @@ private func collectSubviews(_ root: UIView) -> [UIView] {
   return out
 }
 
+private final class MiddlePan: UIPanGestureRecognizer {
+  override func location(in view: UIView?) -> CGPoint {
+    CGPoint(x: view!.bounds.midX, y: view!.bounds.midY)
+  }
+}
+
 private func runExactSduiUiTests() {
   let digest: UInt64 = 0x1222_BEEF_CAFE
   let bridge = ExactSduiSessionBridge(
@@ -71,6 +77,40 @@ private func runExactSduiUiTests() {
     expect(points.map { $0.xValue.__number } == [1, 2], "days at \(size)")
     expect(points.map { $0.yValue?.__number } == [10, 20], "minutes at \(size)")
   }
+  expect(bridge.setWidgetNumberCell(arenaId: 40, cellIndex: 0, value: 3) == 0, "add day three")
+  let tree = ExactSduiTreeView(profile: .sandboxed, bridge: bridge, arenaId: 40)
+  tree.frame = CGRect(x: 0, y: 0, width: 360, height: 224)
+  var installed: UIPanGestureRecognizer?
+  for count in [20, 25] {
+    expect(
+      bridge.setWidgetNumberCell(arenaId: 40, cellIndex: 1, value: Double(count)) == 0,
+      "update day two")
+    expect(tree.refreshFromBridge(), "render reading chart")
+    tree.layoutIfNeeded()
+    let views = collectSubviews(tree)
+    guard let vector = views.compactMap({ $0 as? VectorView }).first else {
+      expect(false, "mounted chart vector")
+      return
+    }
+    let pans = vector.gestureRecognizers?.compactMap { $0 as? UIPanGestureRecognizer } ?? []
+    expect(pans.count == 1 && pans[0].isEnabled, "one active pan per chart")
+    if let installed { expect(pans[0] === installed, "reuse the chart pan") }
+    installed = pans[0]
+    let points = vector.accessibilityChartDescriptor?.series.first?.dataPoints
+    expect(points?.map { $0.yValue?.__number } == [10, Double(count), 30], "accessible counts")
+    let labels = views.compactMap { $0 as? UILabel }
+    expect(!labels.contains { $0.text == "2: 20" }, "clear a stale callout")
+    expect(
+      UIApplication.shared.sendAction(
+        NSSelectorFromString("handleScrub:"), to: vector, from: MiddlePan(), for: nil),
+      "deliver the pan at the middle day")
+    expect(labels.contains { $0.text == "2: \(count)" }, "day two should show \(count)")
+  }
+  expect(bridge.setWidgetNumberCell(arenaId: 40, cellIndex: 0, value: 0) == 0, "empty series")
+  expect(tree.refreshFromBridge(), "render empty series")
+  let empty = collectSubviews(tree)
+  expect(!empty.contains { $0 is VectorView }, "remove stale chart and scrub targets")
+  expect(empty.contains { ($0 as? UILabel)?.text == "Chart unavailable" }, "empty chart label")
   expect(bridge.unmountArena(arenaId: 40) == 0, "unmount chart")
 
   // 1. 10x identical X3WD remounts never trip false quarantine (-6) + live slider/KPI update.
