@@ -30,7 +30,7 @@ Setup also measures what an hour of each builder costs. It is limited to one day
 
 A script draws the apps and platforms, because a model asked for a random idea picks a familiar one.
 
-- **Ideas.** A session that will not build writes thirty idea cards. Each has a paragraph on the product and one or two hard features with a number attached, such as "scrolls 100,000 rows while they change" or "eight people drawing on one canvas". A card also says which platforms can show its hard features. No card repeats an app in `apps/` or needs something `rules/DEFERRED.md` defers.
+- **Ideas.** A session that will not build writes thirty idea cards. Each has a paragraph on the product and one or two hard features with a number attached, such as "scrolls 100,000 rows while they change" or "eight people drawing on one canvas". A card also says which platforms can show its hard features. No card repeats an app in `apps/`.
 - **Platforms.** Each app gets three ready platforms. At least one is the web, iOS or macOS, at least one can show the card's hard features, and at most one app gets Windows, because there is one Windows machine.
 - **Seed.** The seed is the first commit to land on `main` after the cards are frozen. The script draws at random from the combinations these rules allow, once.
 
@@ -56,11 +56,13 @@ A builder writes a diary entry whenever something is wrong, missing, slow or con
 
 Builders do not change Exact, Snapback 7 or Ibex. They work around a problem and keep going. During the twelve hours a fixer steps in only when a builder is blocked, or an app crashes or loses data. It patches the pinned version, on a different machine.
 
+What an app needs and Exact lacks gets built, including native modules. A gap found during setup, such as a WebSocket client for app code, is built before the clock starts if the apps depend on it. A later gap is treated as any other problem.
+
 Everything else waits until the builders finish:
 
 1. Merge the diaries and remove duplicates.
 2. Take the problems in order: those that blocked a builder, those that crash or lose data, those met by two apps, then the rest.
-3. Reproduce each on current `main` with a test or command that fails, then fix it. Fixes land through each repository's normal process and rules, including `rules/DEFERRED.md` here.
+3. Reproduce each on current `main` with a test or command that fails, then fix it. Fixes land through each repository's normal process and rules.
 4. Rebuild each app on the fixed versions, remove its workarounds and deliver it again.
 
 Fixing stops when the list is empty or its money is spent. What remains goes to the owner in priority order.
@@ -69,7 +71,9 @@ Fixing stops when the list is empty or its money is spent. What remains goes to 
 
 An agent with a hard question asks the panel, reads the answers and decides. If the panel splits, the agent still decides and writes down why. It does not wait for the owner.
 
-Approving this document authorizes the fixes above, deployments of the run's own Workers, and preview links for the owner. These still go to the owner: spending past the limit, new accounts or credentials, publishing to a store or the public, work `rules/DEFERRED.md` defers, and changing or deleting any other resource.
+Approving this document authorizes the fixes above, deployments of the run's own Workers, and preview links for the owner. These still go to the owner: spending past the limit, new accounts or credentials, publishing to a store or the public, and changing or deleting any other resource.
+
+The owner waives `rules/DEFERRED.md` for features the three apps need on the platforms in the pool. The commit that builds one says so and names the app.
 
 ## 6. Limits
 
