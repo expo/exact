@@ -639,7 +639,7 @@ extension SessionView {
     }
     syncMacTabs(self, snapshot, placementIds)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
-    for restore in readers { restore() }
+    if macosHasScroll { for restore in readers { restore() } }
     positions.apply(self, revision, touched)
     drainMacWorldCommands(self)
 

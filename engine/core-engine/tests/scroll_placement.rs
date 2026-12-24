@@ -1374,14 +1374,17 @@ fn writing_the_current_end_does_not_release_following() {
             "scrollIntoView(\"feed\", 0, block=\"start\")",
             "requested = requested == 1400 ? 1401 : 1400",
         );
-    let mut lab = Lab::from_source(&app, Some(0.5));
-    lab.drag_to(1400., 1400.);
-    // AppKit clamps both writes to the same offset, so neither sends a report.
-    for _ in 0..2 {
-        lab.press("jump");
-        assert_eq!(lab.row(), None);
+    // AppKit can round the end by one physical pixel.
+    for offset in [1400., 1399.5] {
+        let mut lab = Lab::from_source(&app, Some(0.5));
+        lab.drag_to(offset, 1400.);
+        // AppKit clamps both writes to the same offset, so neither sends a report.
+        for _ in 0..2 {
+            lab.press("jump");
+            assert_eq!(lab.row(), None);
+        }
+        lab.press("add");
+        assert_eq!(lab.row().map(|row| row.kind), Some(0));
+        assert!(lab.mounted("item-40"));
     }
-    lab.press("add");
-    assert_eq!(lab.row().map(|row| row.kind), Some(0));
-    assert!(lab.mounted("item-40"));
 }

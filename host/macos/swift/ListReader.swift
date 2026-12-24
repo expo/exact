@@ -6,13 +6,16 @@ extension SceneScrollView: MacResizeReader {
     let rows = readingRows
     guard rows > 0, !isLiveScrolling, !isHiddenOrHasHiddenAncestor,
       clip.scrollPosition.y > 0, leavesMeasuredEnd(at: clip.scrollPosition.y),
+      !inspectorReader.holdsPosition,
       let host, let snapshot = host.snapshot, !snapshot.inert(nodeId)
     else { return nil }
 
     // Prefer the first visible label near the horizontal centre. A nested scroll
     // view keeps its own reading position.
-    let port = clip.bounds
-    var best: (id: UInt32, text: MacTextRaster, rank: (CGFloat, CGFloat))?
+    var port = clip.bounds
+    port.origin.y = visibleDocumentTop
+    port.size.height = max(0, clip.bounds.maxY - port.minY)
+    var best: (id: UInt32, text: MacReadingText, rank: (CGFloat, CGFloat))?
     func visit(_ parent: UInt32) {
       for id in snapshot.children(parent) {
         guard let view = host.views[id] else {
@@ -22,7 +25,7 @@ extension SceneScrollView: MacResizeReader {
         guard !view.isHidden, !(view is NSScrollView) else { continue }
         let box = view.convert(view.bounds, to: clip)
         guard box.intersects(port) else { continue }
-        guard let text = view as? MacTextRaster else {
+        guard let text = view as? MacReadingText else {
           visit(id)
           continue
         }
@@ -51,6 +54,30 @@ extension SceneScrollView: MacResizeReader {
       else { return }
       self.moveReadingRow(y: clip.scrollPosition.y + after - original)
       host.enqueueMacScroll(self, allowQuiet: false, interactive: false)
+    }
+  }
+}
+
+extension SceneTextView: MacReadingText {
+  func readingLine(at point: CGPoint) -> (() -> CGFloat?) {
+    guard point.y > 0, let label else { return { 0 } }
+    let (lines, origins) = textLines(label, readerText(label))
+    // Only the descenders of the last line can remain below the top edge.
+    guard let i = origins.firstIndex(where: { $0.y >= point.y }) ?? lines.indices.last
+    else { return { 0 } }
+    let offset = CTLineGetStringIndexForPosition(
+      lines[i], CGPoint(x: point.x - origins[i].x, y: 0))
+    let source = label.text as NSString
+    guard offset != kCFNotFound, source.length > 0 else { return { 0 } }
+    let index = source.rangeOfComposedCharacterSequence(at: min(offset, source.length - 1)).location
+    return {
+      guard let label = self.label else { return nil }
+      let (lines, origins) = self.textLines(label, self.readerText(label))
+      for (line, origin) in zip(lines, origins) {
+        let range = CTLineGetStringRange(line)
+        if index >= range.location && index < range.location + range.length { return origin.y }
+      }
+      return nil
     }
   }
 }

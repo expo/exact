@@ -147,15 +147,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[cfg(exact_host_appkit)]
     pub fn note_list_top(&mut self, id: SlotId) {
         let top = self.list_top(id);
-        // AppKit sends no report for a write clamped to the current end.
-        let at_end = top.is_some_and(|y| {
+        // AppKit clamps this write to the end, where a pinned list already rests.
+        let to_end = top.is_some_and(|y| {
             self.observed_window_position(id)
-                .is_some_and(|(at, end)| at == end && f64::from(y) >= end)
+                .is_some_and(|(_, end)| f64::from(y) >= end)
         });
         if let Some(list) = self.placing_mut(id) {
             let p = &mut list.placement;
             let changed = core::mem::replace(&mut p.top, top) != top;
-            if changed && top.is_some() && !p.revealed && !(at_end && p.planner.pinned()) {
+            if changed && top.is_some() && !p.revealed && !(to_end && p.planner.pinned()) {
                 p.reveal(false);
             }
         }

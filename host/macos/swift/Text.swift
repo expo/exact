@@ -590,6 +590,10 @@ struct MacLabel: Hashable {
 
 @MainActor protocol MacTextRaster: NSView {
   func updateLayer(allowDefer: Bool)
+}
+
+@MainActor protocol MacReadingText: NSView {
+  /// Finds the line at `point` now and returns its height in the current layout when called.
   func readingLine(at point: CGPoint) -> (() -> CGFloat?)
 }
 
@@ -738,26 +742,6 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       return appRowImage(
         self, label, ink, scale, space, { self.drawText(label, ink, scale, space) },
         centered: boxPaint != nil)
-    }
-  }
-
-  func readingLine(at point: CGPoint) -> (() -> CGFloat?) {
-    guard point.y > 0, let label else { return { 0 } }
-    let (lines, origins) = textLines(label, readerText(label))
-    guard let i = origins.firstIndex(where: { $0.y >= point.y }) else { return { 0 } }
-    let offset = CTLineGetStringIndexForPosition(
-      lines[i], CGPoint(x: point.x - origins[i].x, y: 0))
-    let source = label.text as NSString
-    guard offset != kCFNotFound, source.length > 0 else { return { 0 } }
-    let index = source.rangeOfComposedCharacterSequence(at: min(offset, source.length - 1)).location
-    return {
-      guard let label = self.label else { return nil }
-      let (lines, origins) = self.textLines(label, self.readerText(label))
-      for (line, origin) in zip(lines, origins) {
-        let range = CTLineGetStringRange(line)
-        if index >= range.location && index < range.location + range.length { return origin.y }
-      }
-      return nil
     }
   }
 
