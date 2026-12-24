@@ -766,7 +766,6 @@ extension SessionView {
         followCaret?()
       #endif
     #endif
-    writes.apply(to: self)
     #if VIEWPORT
       applyViewportFit(cover: cover, revision: revision)
     #endif
@@ -821,10 +820,11 @@ extension SessionView {
     reapplyMotionTransformsHook(self, revision)
     stageListPlacementsHook(self)
     finishRowRasterApply(self, snapshot)
+    applySystemBars(self, revision)
+    writes.apply(to: self)
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
     #endif
-    applySystemBars(self, revision)
     return autofocus
   }
   #if !APPEARANCE

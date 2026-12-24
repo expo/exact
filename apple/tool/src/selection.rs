@@ -482,7 +482,10 @@ pub fn appearance(plan: &Plan) -> bool {
         || selects_style(plan, |style| {
             let field = style.name();
             (!StyleMask::LAYOUT.has(style)
-                && !matches!(style, StyleId::OutlineStyle | StyleId::PositionArea))
+                && !matches!(
+                    style,
+                    StyleId::OutlineStyle | StyleId::PositionArea | StyleId::ScrollBehavior
+                ))
                 || field.starts_with("border_")
                 || ["overflow_x", "overflow_y"].contains(&field)
         })
@@ -1134,7 +1137,8 @@ pub fn navigation_chrome(plan: &Plan) -> bool {
     use PropId::{NavigationBar, NavigationScroll, ViewportFit};
     plan.router.is_some()
         && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
-            || listens(plan, EventKind::Navigate)
+            || exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
+                .any(|(_, node)| node.node_type != NodeType::WebView as u8)
             || replacement_back(plan))
 }
 
