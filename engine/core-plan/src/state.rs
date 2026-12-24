@@ -362,8 +362,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn drain_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         self.state
             .as_mut()
-            .map(|s| core::mem::take(&mut s.commands))
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |s| core::mem::take(&mut s.commands))
     }
     /// Drain commands whose names match `pred` in one single ordered pass, leaving all
     /// other queued commands untouched (`LLP 1258.001` D3).
@@ -402,6 +401,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .into_iter()
             .map(|(_, args)| args)
             .collect()
+    }
+    /// Drop uncollected launches before the next continuation can add its own.
+    pub fn discard_launches(&mut self) {
+        use crate::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
+        if const { SELECT & HOST_COMMANDS != 0 && (ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
+            if let Some(state) = self.state.as_mut() {
+                state.commands.retain(|(name, args)| {
+                    !(name == "openURL" && args.len() == 1 || NATIVE_SHARE && name == "share")
+                });
+            }
+        }
     }
     /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
     pub fn set_validate_dialog_commands(&mut self, enabled: bool) {

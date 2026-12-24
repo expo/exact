@@ -629,7 +629,7 @@ component App:
 "#
     );
     let unguarded = source.replace("      when signedIn else redirect login\n", "");
-    for (attached, guarded) in [(false, false), (false, true), (true, true)] {
+    for (attached, guarded) in [(false, false), (false, true), (true, false), (true, true)] {
         let plan = contract::compile(if guarded { &source } else { &unguarded }).unwrap();
         assert_eq!(plan.route_guards.is_empty(), !guarded);
         let app = ExactApp::new(plan);
@@ -649,7 +649,7 @@ component App:
         assert_eq!(engine.url(), "/login");
         let h = take_and_ack(&mut engine).header;
         assert_eq!(engine.navigation_epoch(), 1);
-        assert_eq!(app.auth_epoch(), u64::from(attached));
+        assert_eq!(app.auth_epoch(), u64::from(attached && guarded));
         if !launches.is_empty() {
             let ack = Acknowledgement::new(h.session, h.revision, h.generation);
             let commands = engine.take_acknowledged_host_commands(ack);
@@ -661,6 +661,81 @@ component App:
         }
         check_next_press(&mut engine);
     }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn a_later_continuation_in_the_same_reply_can_launch_after_sign_out() {
+    use exact_engine_api::{Calls, Deadlines};
+    use exact_plan::Value;
+
+    let source = r#"routes nav:
+  home "/":
+    secret "/secret":
+      when signedIn else redirect login
+  login "/login"
+
+component App:
+  state signedIn = true
+  state ticks = 0
+  mutation first as shape number then signOut
+  mutation second as shape number then launch
+  task spinner when pending(first):
+    every(10, tick, wait=update)
+  action tick:
+    ticks = ticks + 1
+  action sendBoth:
+    openURL("https://example.com/pending")
+    share(text="Pending")
+    send first = save(1)
+    send second = save(2)
+  action signOut:
+    openURL("https://example.com/old")
+    share(text="Old")
+    signedIn = false
+    nav = reset(nav, "/login")
+  action launch:
+    openURL("https://example.com/new")
+    share(text="New")
+  view:
+    button (pending(first) ? "Saving" : "Save") press=sendBoth testId="send"
+"#;
+    let app = ExactApp::new(contract::compile(source).unwrap());
+    let mut engine = CoreEngine::new(app.plan(), 1, host(390.)).unwrap();
+    engine.attach_app(app.clone(), true, || {});
+    engine.open("/").unwrap();
+    take_and_ack(&mut engine);
+    let node = find_node(&mut engine, "send");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let [first, second] = engine.take_calls().try_into().ok().expect("two sends");
+
+    // Hold the frame so the spinner waits. Completing `first` disarms
+    // the spinner and releases both continuations in declaration order.
+    let h = engine.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(engine.live_clock(Box::new(|| 20.)), Verdict::Accepted);
+    let reply = || Reply::Called(Ok(Value::Number(1.).to_bytes()));
+    assert_eq!(
+        engine.deliver(&second.capability, reply()),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.url(), "/");
+    assert_eq!(
+        engine.deliver(&first.capability, reply()),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.url(), "/login");
+    assert_eq!(app.auth_epoch(), 1);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    assert!(engine.take_acknowledged_host_commands(ack).is_empty());
+    use exact_core_engine::HostCommand::{OpenUrl, Share};
+    let commands = engine.take_host_commands();
+    assert!(
+        matches!(commands.as_slice(), [OpenUrl(url), Share(Some(request))]
+        if url == "https://example.com/new" && request.text == "New"),
+        "{commands:?}"
+    );
 }
 
 #[test]

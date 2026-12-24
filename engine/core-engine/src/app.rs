@@ -558,11 +558,8 @@ where
     /// Pop the next commit-scoped outbound [`exact_engine_api::WindowIntent`] in FIFO order.
     pub fn pop_window_intent(&mut self) -> Option<exact_engine_api::WindowIntent> {
         self.sync_auth_fence();
-        if self.window.intents.is_empty() {
-            None
-        } else {
-            Some(self.window.intents.remove(0))
-        }
+        let intents = &mut self.window.intents;
+        (!intents.is_empty()).then(|| intents.remove(0))
     }
 
     /// Compute canonical `targetContentIdentifier` for the currently committed URL
@@ -571,8 +568,7 @@ where
         if !ROUTES || self.url.is_empty() {
             return None;
         }
-        let session = self.session.as_ref()?;
-        let (routes, _) = session.route()?;
+        let (routes, _) = self.session.as_ref()?.route()?;
         routes
             .entity_key(&self.url, None, self.window.webpage_origin.as_deref())
             .ok()
@@ -592,7 +588,7 @@ where
         &mut self.window.android_launches
     }
 
-    pub(super) fn discard_launches(&mut self) {
+    pub(super) fn discard_window_launches(&mut self) {
         use exact_core_plan::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
         fn keep<I, T>(command: &crate::HostCommand<I, T>) -> bool {
             use crate::HostCommand::{OpenUrl, Share};
@@ -600,11 +596,6 @@ where
         }
         if const { SELECT & HOST_COMMANDS == 0 || !(ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
             return;
-        }
-        if let Some(session) = &mut self.session {
-            session.drain_command_overloads(|name, n| {
-                name == "openURL" && n == 1 || NATIVE_SHARE && name == "share"
-            });
         }
         let window = &mut self.window;
         window.pending_host_commands.retain(keep);
@@ -645,7 +636,10 @@ where
             return false;
         }
         self.window.seen_auth_epoch = epoch;
-        self.discard_launches();
+        self.discard_window_launches();
+        if let Some(session) = &mut self.session {
+            session.discard_launches();
+        }
         // Drop all pre-fence queued inputs and rotate async reply authority (`P14`).
         // `self.view.generation` stays bound to `self.view.scene`'s immutable consumer generation;
         // `apply_local_fence_reset` mints disjoint VisitIds and fresh mounted node ids.
@@ -700,11 +694,7 @@ where
 
     /// Export a fenced per-window [`NavSnapshot`] for OS window state restoration (`LLP 1212.000` D4).
     pub fn export_nav_snapshot(&self) -> Option<Vec<u8>> {
-        if !ROUTES {
-            return None;
-        }
-        let session = self.session.as_ref()?;
-        let (routes, value) = session.route()?;
+        let (routes, value) = ROUTES.then(|| self.session.as_ref()?.route())??;
         let router = routes.router(value)?;
         let snap = NavSnapshot {
             schema_version: NAV_SNAPSHOT_SCHEMA,
@@ -731,8 +721,7 @@ where
                 snap.schema_version
             ));
         }
-        let expected_digest = NavSnapshot::route_table_digest(&self.plan);
-        if snap.plan_route_digest != expected_digest {
+        if snap.plan_route_digest != NavSnapshot::route_table_digest(&self.plan) {
             return Err("nav snapshot route table digest mismatch".into());
         }
         if snap.auth_epoch != self.snapshot_epoch() {

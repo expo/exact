@@ -576,6 +576,7 @@ where
             &mut writes,
         );
         if broadcast && verdict == Verdict::Accepted && self.record_reset() {
+            self.session.as_mut().unwrap().discard_launches();
             self.broadcast_auth_fence_if_attached();
         }
         self.record(Cause::Open(self.url.clone()), verdict, writes);
@@ -1087,7 +1088,7 @@ where
         // Retire launches before a later timer in this wake can issue a new one.
         #[cfg(not(exact_core_no_std))]
         if guarded {
-            self.discard_launches();
+            self.discard_window_launches();
         }
         guarded
     }
