@@ -1418,8 +1418,8 @@ impl Expr {
         self.site().token()
     }
 
-    /// Parameter of a generated field setter. No authored name can capture it.
-    pub const BIND_PARAM: &str = "@bind";
+    /// `$` avoids authored names. An `@` prefix would exempt the payload from argument checks.
+    pub const BIND_PARAM: &str = "__bind$";
 
     /// Generated option binders contain `$`, which cannot occur in an authored
     /// identifier. Inlining can append a suffix without losing this distinction.

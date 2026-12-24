@@ -32,6 +32,10 @@ impl DataSource for EmptySource {
 
 pub(crate) fn boot<S: DataSource>(src: &str, source: S) -> (Plan, Runner<S>) {
     let plan = contract::compile(src).unwrap_or_else(|e| panic!("compile failed: {e}\n{src}"));
+    boot_plan(plan, source)
+}
+
+fn boot_plan<S: DataSource>(plan: Plan, source: S) -> (Plan, Runner<S>) {
     let decoded = Plan::decode(&plan.encode()).expect("plan round-trip");
     let runner = Runner::boot(
         decoded,
@@ -1098,6 +1102,35 @@ fn bind_edits_the_current_record() {
 }
 
 #[test]
+fn bind_imported_field_writes_only_the_childs_draft() {
+    let source = draft_source();
+    let (editor, field) = source.split_at(source.find("component WordField").unwrap());
+    let app = editor.replace(
+        "component App:",
+        r#"component App:
+  state draft = Draft(front="outer", back="")
+  view:
+    column:
+      text draft.front testId="outer"
+      Editor()
+component Editor:"#,
+    );
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let entry = dir.join("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(
+        &entry,
+        format!("use WordField from \"./field.contract\"\n{app}"),
+    );
+    session.set_contract_overlay(dir.join("field.contract"), field);
+    let (_, mut r) = boot_plan(session.compile_path(&entry).unwrap(), EmptySource);
+    r.dispatch(view_id(&r, "word"), Event::Input("dog".into()))
+        .unwrap();
+    assert_eq!(text_of(&r, "result"), "dog 猫");
+    assert_eq!(text_of(&r, "outer"), "outer");
+}
+
+#[test]
 fn bind_requires_an_unambiguous_writable_target() {
     let draft = draft_source();
     let shadowed = draft.replace(
@@ -1154,6 +1187,10 @@ component App:
         r.dispatch(view_id(&r, field), Event::Custom(event, vec![payload]))
             .unwrap();
     }
+    let invalid = Event::Custom(Input, vec![Value::Number(f64::INFINITY)]);
+    let error = r.dispatch(view_id(&r, "level"), invalid).err().unwrap();
+    assert!(error.contains("NonFiniteValue"), "{error}");
+    assert!(error.contains(contract_syntax::Expr::BIND_PARAM), "{error}");
     assert_eq!(
         r.slot("v"),
         Some(&Value::record(vec![
@@ -1175,6 +1212,10 @@ fn bind_pairs_are_checked_at_declaration_and_use() {
         contract::compile(&duplicate).unwrap_err().id,
         "syntax-duplicate-declaration"
     );
+    let twice = draft.replace("bind=draft.front)", "bind=draft.front, bind=draft.back)");
+    let error = contract::compile(&twice).unwrap_err();
+    assert_eq!(error.id, "syntax-duplicate-attr");
+    assert!(error.message.contains("bind"), "{error}");
     let pair = "bind value = edit";
     for (from, to, expected) in [
         (pair, "bind value = edit\n  bind value = edit", "bind"),
@@ -1217,6 +1258,26 @@ component Field(value: string, edit: {ty}):
         let err = contract::compile(&source).unwrap_err();
         assert_eq!(err.span.line, 5, "{err}");
         assert!(err.message.contains("action(string)"), "{err}");
+    }
+}
+
+#[test]
+fn bind_reports_only_the_actionable_error_in_a_component_file() {
+    let path = Path::new("field.contract");
+    let root = "component App:\n  view:\n    text \"Unused\"\n";
+    for (prefix, read, edit, expected) in [
+        (root, "Missing", "string", "type-unknown"),
+        (root, "string", "Missing", "type-unknown"),
+        ("", "string", "number", "type-action-signature"),
+    ] {
+        let mut session = contract::CompileSession::new();
+        let src = format!(
+            "{prefix}component Field(value: {read}, edit: action({edit})):\n  bind value = edit\n  view:\n    text value\n"
+        );
+        session.set_contract_overlay(path, src);
+        let errors = session.symbols_json(path, None).unwrap_err().errors;
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].id, expected);
     }
 }
 

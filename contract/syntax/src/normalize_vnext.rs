@@ -1350,6 +1350,16 @@ impl Bindings<'_> {
                 } => {
                     if let Some((prop, event, ty)) = self.pairs.get(name) {
                         if let Some(pos) = args.iter().position(|a| a.name == "bind") {
+                            if let Some(second) = args[pos + 1..].iter().find(|a| a.name == "bind")
+                            {
+                                return Err(SyntaxError {
+                                    id: "syntax-duplicate-attr",
+                                    message: format!(
+                                        "Remove the second `bind` argument to `{name}`"
+                                    ),
+                                    span: second.span,
+                                });
+                            }
                             if let Some(arg) =
                                 args.iter().find(|a| a.name == *prop || a.name == *event)
                             {

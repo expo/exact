@@ -824,3 +824,29 @@ test('a bound field edits the latest draft and keeps the other field', async () 
     expect(await edit('Word').inputValue()).toBe('puppy');
   });
 }, 20000);
+
+test('a bound numeric field refuses a non-finite edit and accepts the next edit', async () => {
+  const source = `routes nav:
+  home "/" render=build
+type Draft = { amount: number }
+component App:
+  state draft = Draft(amount=6)
+  view:
+    column:
+      Amount(bind=draft.amount)
+      text \`Amount \${draft.amount}\` testId="result"
+component Amount(value: number, edit: action(number)):
+  bind value = edit
+  view:
+    column:
+      button "Divide" press=edit(value / 0)
+      button "Halve" press=edit(value / 2)
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+    await page.goto('https://app.test/');
+    await click('Divide');
+    expect(await page.getByTestId('result').textContent()).toBe('Amount 6');
+    await click('Halve');
+    await show('Amount 3');
+  });
+}, 20000);

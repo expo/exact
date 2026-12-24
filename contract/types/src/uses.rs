@@ -13,6 +13,9 @@ pub(super) fn check_binding_pair(c: &Component, ct: &ComponentTypes, sink: &mut 
     };
     let value = &ct.props[pair.value];
     let edit = &ct.props[pair.edit];
+    if *value == Ty::Unknown || *edit == Ty::Unknown {
+        return;
+    }
     if !matches!(edit, Ty::Action(Some(params)) if params.as_slice() == std::slice::from_ref(value))
     {
         let read = &c.props[pair.value].name;
