@@ -2656,6 +2656,7 @@ grow = [
   [105, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
   [10, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [30, "An anchored popover can open beside a word and keep its full width when the available space changes."],
+  [20, "Android panels and cards play layout transitions with their children inside."],
 ]
 
 [[piece]]
@@ -4015,6 +4016,7 @@ grow = [
   [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
   [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
+  [11, "Android panels and cards play layout transitions with their children inside."],
 ]
 
 [[piece]]
