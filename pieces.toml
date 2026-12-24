@@ -505,6 +505,7 @@ grow = [
   [289, "The web publisher shares repeated component arguments, loop keys and parsed paths while keeping row state independent and refusing invalid edits after reload."],
   [8, "A published button is as wide as the longest title it can show before any script runs."],
   [123, "Web menus focus the requested item even when it loads later, shared buttons respect toolbar key handlers, and Tab returns to the checked radio or selected tab."],
+  [6, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
@@ -691,6 +692,7 @@ grow = [
   [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],
   [13, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [3, "`exact check ios` warns about an HTTP source or `app.ts` that `exact dev ios` refuses beside a canvas or the app's own Swift."],
+  [10, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
@@ -1751,6 +1753,7 @@ grow = [
   [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
   [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
   [55, "Gives a watch app's timers a clock that counts the time asleep, and gives its session the device's time before each turn."],
+  [386, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
