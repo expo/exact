@@ -123,8 +123,77 @@ struct StyleCornerClipMain {
     }
   }
 
+  static func borderedScroll() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 150, height: 120))
+    let scene = host.snapshot!
+    let box = CGRect(x: 10, y: 10, width: 120, height: 80)
+    let scroll = SceneScroll(frame: box)
+    scroll.host = host
+    scroll.tag = 1
+    host.views[1] = scroll
+    host.addSubview(scroll)
+    scene.nodes[1] = ExactSceneNode(node: 1, flags: SceneFlag.scrolls, frame: box)
+    scene.clips[1] = ExactSceneClipRect(x: 1, y: 1, width: 118, height: 78)
+    let row = SceneControl(frame: CGRect(x: -1, y: 40, width: 120, height: 50))
+    scroll.addSubview(row)
+    for radius: Float in [16, 0] {
+      scene.paints[1] = ExactScenePaint(
+        top: 1, right: 1, bottom: 1, left: 1, top_left_x: radius, top_left_y: radius,
+        top_right_x: radius, top_right_y: radius, bottom_right_x: radius, bottom_right_y: radius,
+        bottom_left_x: radius, bottom_left_y: radius)
+      host.style(1)
+      scroll.frame = scrollBacking(scroll, box)
+      scroll.contentSize.height = 9002 - host.scrollEdges(scroll)
+      check(scroll.frame == box.insetBy(dx: 1, dy: 1), "port missed its padding edge")
+      check(scroll.contentSize.height - scroll.bounds.height == 8922, "border changed travel")
+      for y: CGFloat in [40, 43, -42, 0] {
+        scroll.contentOffset.y = y
+        scroll.layoutIfNeeded()
+        check(scroll.layer.mask == nil && !scroll.hasClipMask, "bordered scroll still moves a mask")
+        check(
+          scroll.clipsToBounds && scroll.layer.cornerRadius == max(0, CGFloat(radius) - 1),
+          "scroll lost the inner radius")
+        check(host.layers[1]?.frame == box, "border moved with the content")
+        check(host.hitTest(CGPoint(x: 10.5, y: 40), with: nil) === scroll, "border lost its pan")
+        if y >= 40 {
+          check(host.hitTest(CGPoint(x: 40, y: 13), with: nil) === row, "visible row missed")
+          check(
+            (host.hitTest(CGPoint(x: 12, y: 12), with: nil) === row) == (radius == 0),
+            "corner exposed the wrong hit target")
+        }
+      }
+    }
+    scene.list = 1
+    host.style(1)
+    check(
+      scrollBacking(scroll, box) == box && scroll.layer.mask is CAShapeLayer,
+      "list lost the outer box")
+    scene.list = nil
+    scene.paints[1]?.top_left_x = 24
+    scene.paints[1]?.top_left_y = 16
+    host.style(1)
+    check(
+      scrollBacking(scroll, box) == box && scroll.layer.mask is CAShapeLayer,
+      "elliptical corner lost its shape mask")
+    scene.paints[1] = nil
+    scene.nodes[1]?.frame.size.width = 120.25
+    scene.clips[1] = ExactSceneClipRect(width: 120.25, height: 80)
+    host.style(1)
+    scroll.frame = scrollBacking(scroll, box)
+    scroll.layoutIfNeeded()
+    check(scroll.layer.mask == nil && scroll.layer.cornerRadius == 0, "snapped width added a mask")
+    scene.paints[1] = ExactScenePaint(top_left_x: 16, top_left_y: 16)
+    host.style(1)
+    check(
+      scroll.layer.mask == nil && scroll.layer.cornerRadius == 16, "snapped radius added a mask")
+    scene.clips[1]?.width = 120
+    host.style(1)
+    check(scroll.layer.mask is CAShapeLayer, "partial clip expanded to the full width")
+  }
+
   static func main() {
     navigationList()
+    borderedScroll()
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
     let s = host.snapshot!
 

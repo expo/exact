@@ -588,7 +588,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
     private func stripSides(
       _ strip: ViewportScroll, _ lists: [UInt32: UIEdgeInsets]?, _ page: UIView?
     ) -> UIEdgeInsets {
-      guard let listSides = lists,
+      guard let listSides = lists, scrollBorder(strip) == 0,
         strip.contentInsetAdjustmentBehavior == .automatic, strip.transform.isIdentity
       else { return .zero }
       let rect = strip.frame.inset(by: strip.stripInsets)
@@ -686,6 +686,13 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           updatePolicy || modeChanged
           ? setScrollPolicy(scroll, id, route, positions[id], policy?.mode, modeChanged) : nil
         var overlap = terms.overlap
+        let border = Float(scrollBorder(scroll))
+        if border > 0 {
+          overlap.top = max(0, overlap.top - border)
+          overlap.left = max(0, overlap.left - border)
+          overlap.bottom = max(0, overlap.bottom - border)
+          overlap.right = max(0, overlap.right - border)
+        }
         #if NAV_CHROME
           // Before the first sheet report this is the presenting window's overlap.
           if scroll.window == nil, awaitingSheetBounds(route) { overlap = .init() }
@@ -747,7 +754,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           overlap.left = max(overlap.left, Float(sides.left))
           overlap.right = max(overlap.right, Float(sides.right))
         }
-        let bottom = max(overlap.bottom, terms.keyboard.bottom - terms.reach.bottom)
+        let bottom = max(overlap.bottom, terms.keyboard.bottom - terms.reach.bottom - border)
         let before = scroll.adjustedContentInset
         let own = scroll.contentInset
         let safe = scroll.safeAreaInsets
@@ -1203,6 +1210,7 @@ private func sendViewportSample<T: UIView>(
 
 @inline(__always) func refreshScrollTerms<T: UIView>(_: T, within: UIView? = nil) {}
 private func usesScrollTerms(_: some UIView) -> Bool { false }
+private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 private func scrollTermsHook(_: some UIView, _: UInt64, _: UInt32) -> ExactScrollTerms? { nil }
 private func prepareEditorReveal(_: some UIView, _: UIScrollView, _: CGFloat?, _: CGFloat) -> (
   () -> Void

@@ -78,8 +78,9 @@ extension SessionView {
       x: -inset.left, y: -inset.top,
       width: max(0, scroll.contentSize.width - size.width + inset.left + inset.right),
       height: max(0, scroll.contentSize.height - size.height + inset.top + inset.bottom))
+    let border = scrollBorder(scroll)
     let visible = CGRect(
-      x: inset.left + credit.left, y: inset.top + credit.top,
+      x: inset.left + credit.left + border, y: inset.top + credit.top + border,
       width: max(0, size.width - inset.left - inset.right - credit.left - credit.right),
       height: max(0, size.height - inset.top - inset.bottom - credit.top - credit.bottom))
     target.pointee = s.snapAreas.target(
@@ -90,4 +91,5 @@ extension SessionView {
   }
 }
 
+private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 private func finishDeleteSwipe(_: some UIView, _: UIScrollView, _: inout CGFloat) {}

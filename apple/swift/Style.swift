@@ -16,6 +16,37 @@ func suppressLayerActions(_ layer: CALayer) {
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false
+  #if BOX_PAINT && SCROLL
+    fileprivate var portBorder: CGFloat = 0
+
+    fileprivate func updateBorder(_ id: UInt32, _ layer: CALayer?, _ snapshot: Snapshot?) {
+      // The sibling paints the border at the outer box. Only a native
+      // uniform border gives the scroll view a matching inner shape.
+      portBorder = 0
+      if let layer, layer.borderWidth > 0, layer.mask == nil,
+        let rect: ExactSceneClipRect = snapshot?.row(id, .cliprect),
+        let size = snapshot?.node(id)?.frame.size, snapshot?.role(id) != .list,
+        maximumZoomScale == 1
+      {
+        let b = layer.borderWidth
+        if CGFloat(rect.x) == b, CGFloat(rect.y) == b,
+          rect.width > 0, rect.height > 0,
+          CGFloat(rect.width) == size.width - 2 * b, CGFloat(rect.height) == size.height - 2 * b
+        {
+          portBorder = b
+        }
+      }
+    }
+
+    // A pan can start on the border, but a clipped row cannot receive the touch.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+      if portBorder == 0 { return super.point(inside: point, with: event) }
+      return bounds.insetBy(dx: -portBorder, dy: -portBorder).contains(point)
+    }
+  #else
+    fileprivate var portBorder: CGFloat { 0 }
+    fileprivate func updateBorder(_: UInt32, _: CALayer?, _: Snapshot?) {}
+  #endif
   var topPaintRank: CGFloat = 0
   var hasFocusableChildren = false
   override var bounds: CGRect {
@@ -72,6 +103,24 @@ final class SceneScroll: SceneScrollBase {
     return super.focusItems(in: rect)
   }
 }
+#if BOX_PAINT && SCROLL
+  @MainActor func scrollBorder(_ view: UIView?) -> CGFloat {
+    (view as? SceneScroll)?.portBorder ?? 0
+  }
+
+  extension SessionView {
+    func retainedBorder(_ id: UInt32, whole: Bool) -> CGFloat {
+      whole ? 0 : scrollBorder(views[id])
+    }
+    func scrollEdges(_ scroll: UIScrollView) -> CGFloat { 2 * scrollBorder(scroll) }
+  }
+
+  @MainActor func scrollBacking(_ view: UIView, _ rect: CGRect) -> CGRect {
+    let border = scrollBorder(view)
+    return border == 0 ? rect : rect.insetBy(dx: border, dy: border)
+  }
+#endif
+
 final class SceneControl: SceneControlBase {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
@@ -199,8 +248,10 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   if !inside && view.clipsToBounds { return nil }
   let mask = view.layer.mask as? CAShapeLayer
   let clipped =
-    mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } }
-    ?? inBoundsClipCutout(view.layer, point)
+    ((view as? SceneScroll)?.portBorder ?? 0 > 0 && view.clipsToBounds
+      && !view.bounds.contains(point))
+    || (mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } }
+      ?? inBoundsClipCutout(view.layer, point))
   // A module can tag its own views. Only UIKit knows how to hit-test that subtree.
   if isNativeViewContainer(view) { return clipped ? nil : view.hitTest(point, with: event) }
   var scrollSurface: UIView?
@@ -416,24 +467,35 @@ extension SessionView {
         r.height = Float(view.bounds.height)
       }
     #endif
+    let border = scroll?.portBorder ?? 0
     #if BOX_PAINT
-      if let scroll,
-        scroll.clipsToBounds && r.x == 0 && r.y == 0
-          && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)
-          && CGFloat(r.height) == view.bounds.height
-      {
-        if !rounded { return clearMask() }
-        if let paint = layers[id], paint.mask == nil, paint.cornerRadius > 0 {
-          if layer.cornerCurve != paint.cornerCurve { layer.cornerCurve = paint.cornerCurve }
-          return clearMask(paint.cornerRadius, paint.maskedCorners)
+      if scroll != nil, clipToBounds {
+        let width = stripClipWidth(view, view.bounds.width)
+        let height = view.bounds.height
+        // Flex columns can round either edge independently at placement.
+        let size = CGSize(width: CGFloat(r.width), height: CGFloat(r.height))
+        let full =
+          r.x == 0 && r.y == 0 && snapshot?.node(id)?.frame.size == size
+          && abs(size.width - width) < 1 && abs(size.height - height) < 1
+        if border > 0 || full {
+          if !rounded { return clearMask() }
+          if let paint = layers[id], paint.mask == nil, paint.cornerRadius > 0 {
+            if layer.cornerCurve != paint.cornerCurve { layer.cornerCurve = paint.cornerCurve }
+            return clearMask(max(0, paint.cornerRadius - border), paint.maskedCorners)
+          }
         }
       }
     #endif
     let bounds = paintBounds(id, view)
+    // A glass press can temporarily extend the clip past the native port.
     let rect = CGRect(
-      x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height))
+      x: CGFloat(r.x) - border, y: CGFloat(r.y) - border,
+      width: CGFloat(r.width), height: CGFloat(r.height))
     let inner = painted.flatMap {
-      rounded ? insetRadii(radii, $0, radiusScale(radii, bounds.width, bounds.height)) : nil
+      rounded
+        ? insetRadii(
+          radii, $0, radiusScale(radii, bounds.width + 2 * border, bounds.height + 2 * border))
+        : nil
     }
     if boundsClipping {
       let whole = boundsClip(rect, inner, bounds.size)
@@ -649,7 +711,9 @@ extension SessionView {
     clipVideoCornersHook(self, id, layer)
     clipNativeViewCornersHook(self, id, layer)
     clipMaterialCornersHook(self, id, layer)
-    if let scroll = views[id] as? SceneScroll { clip(id, scroll) }
+    guard let scroll = views[id] as? SceneScroll else { return }
+    scroll.updateBorder(id, layer, snapshot)
+    clip(id, scroll)
   }
   func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] {
     let raw = snapshot.children(id)

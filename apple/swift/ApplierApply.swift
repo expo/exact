@@ -423,11 +423,16 @@ extension SessionView {
         if stableTree && !gated && translated.contains(id) { continue }
       #endif
       let prev = trackViews ? views[id] : nil
+      let border = retainedBorder(id, whole: whole)
       update(id, skipAccess: gated) {
         guard !whole else { return }
         gates.insert(id)
         geometry.append(id)
         replaced.append(id)
+      }
+      if border != retainedBorder(id, whole: whole) {
+        geometry.append(id)
+        geometry += snapshot.children(id)
       }
       guard trackViews, views[id] !== prev else { continue }
       finishFieldSwap(self, prev, id, &gates, &geometry, &replaced)
@@ -1120,8 +1125,11 @@ extension SessionView {
     // Keep the paragraph offer intact. Rounding a label's width or height
     // down can wrap a word or hide a line that fit during measurement.
     if n.kind == SceneKind.text.rawValue { drawn.size = frame.size }
+    let border = scrollBorder(resolved)
+    if border != 0 { drawn = drawn.offsetBy(dx: -border, dy: -border) }
     return (resolved, drawn)
   }
+  private func retainedBorder<T>(_: T, whole: Bool) -> CGFloat { 0 }
   private func childPositions<T: AnyObject>(_ children: [T]) -> [ObjectIdentifier: Int] {
     var index = [ObjectIdentifier: Int]()
     for (i, child) in children.enumerated() { index[ObjectIdentifier(child)] = i }
@@ -1276,7 +1284,7 @@ extension SessionView {
           // when the label's origin is on a pixel. Never lose a final line.
           backing.size.height = ceil(backing.height * scale) / scale
         }
-        var resolved = stripBacking(object, backing)
+        var resolved = stripBacking(object, scrollBacking(object, backing))
         #if APPEARANCE && SCROLL && VIEWPORT && NAV_CHROME
           if object is SceneScroll
             || (object is SceneBox && target is SceneContent && target.tag == object.tag)
@@ -1460,6 +1468,8 @@ private func finishFieldSwap(
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
   view.accessibilityTraits = traits
 }
+private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
+private func scrollBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func stripBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func syncRouteBarSettings(_: some UIView, _: Revision, _: Bool) {}
 private func syncScrollEdgeBars(_: some UIView, _: Revision, _: Bool) {}
