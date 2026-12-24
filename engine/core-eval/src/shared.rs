@@ -5,9 +5,9 @@
 use super::*;
 
 /// Only a body with its own call or callback warrants a lookup. Follow its
-/// at-read dependencies too, since any one of them may have an effect.
+/// inputs through lazy component arguments, which can refuse navigation.
 fn candidate(plan: &Plan, derive: u32) -> bool {
-    use exact_plan::bytecode::{instructions, transitive_instructions};
+    use exact_plan::bytecode::{input_instructions, instructions};
     use Opcode::*;
     let Option::Some(row) = plan.unsettled_body(derive) else {
         return false;
@@ -16,7 +16,7 @@ fn candidate(plan: &Plan, derive: u32) -> bool {
     if !instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter))) {
         return false;
     }
-    let mut steps = transitive_instructions(plan, &code);
+    let mut steps = input_instructions(plan, &code);
     steps.all(|step| {
         let Ok(step) = step else { return false };
         match step.op {
@@ -173,7 +173,7 @@ mod cache {
         let deepest = core::mem::replace(&mut f.fuel.deepest, f.depth);
         let earlier = f.scope.reads().map(core::mem::take);
         let result = body(f);
-        let cells = match (f.scope.reads(), earlier) {
+        let mut cells = match (f.scope.reads(), earlier) {
             (Some(reads), Some(earlier)) => {
                 let cells = core::mem::replace(reads, earlier);
                 reads.extend(&cells);
@@ -183,10 +183,13 @@ mod cache {
         };
         let inputs = core::mem::replace(&mut f.fuel.inputs, outer).unwrap();
         let value = result?;
-        if f.fuel.inputs.is_some() {
-            for &input in &inputs {
-                f.fuel.record(input);
+        for &input in &inputs {
+            // Only a window subscribes to an owned slot. Replay it through the
+            // next reader's scope instead of copying the window's subscription.
+            if let Input::Slot(id) = input {
+                cells.remove(&(id.0 as usize));
             }
+            f.fuel.record(input);
         }
         let frame = region.filter(|_| !inputs.is_empty());
         let levels = f.fuel.deepest - f.depth;

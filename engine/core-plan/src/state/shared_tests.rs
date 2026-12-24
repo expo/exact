@@ -118,6 +118,20 @@ fn a_hundred_readers_share_a_computed_prop() {
 }
 
 #[test]
+fn children_in_distinct_rows_share_a_derive_of_root_state() {
+    let source = child(
+        &format!("component Child(n: number, tag: number):\n  derive low = {LOW}\n  view:\n    text `${{low}}` testId=`t${{tag}}`\n"),
+        "      for item in items key=item:\n        Child(n=n, tag=item)",
+    );
+    let mut pair = Pair::new(&source, contract::ComponentTier::Inline);
+    assert_eq!(pair.action("more"), [1, 3]);
+    assert_eq!([pair.text("t5"), pair.text("t7")], ["4", "4"]);
+    pair.action("move");
+    assert_eq!(pair.action("more"), [1, 4]);
+    assert_eq!([pair.text("t9"), pair.text("t5")], ["5", "5"]);
+}
+
+#[test]
 fn each_row_keeps_its_own_child_derive() {
     for tier in TIERS {
         let source = child(
@@ -334,7 +348,7 @@ fn window_rows_subscribe_to_what_a_shared_derive_read() {
 fn a_window_ignores_a_local_behind_a_closed_guard() {
     for tier in TIERS {
         let source = child(
-            "component Child(n: number):\n  state extra = 0\n  derive low = range(n).length + (n > 3 ? extra : 0)\n  action add:\n    extra = extra + 1\n  view:\n    column:\n      button \"Add\" press=add testId=\"add\"\n      list listStyle=\"none\" virtualized=true estimated-item-height=24 height=96 width=120:\n        for i in range(6) key=i:\n          view height=24:\n            text `${low + i}` testId=`t${i}`\n",
+            "component Child(n: number):\n  state extra = 0\n  derive low = range(n).length + (n > 3 ? extra : 0)\n  action add:\n    extra = extra + 1\n  view:\n    column:\n      button \"Add\" press=add testId=\"add\"\n      list listStyle=\"none\" virtualized=true estimated-item-height=24 height=96 width=120:\n        for i in range(6) key=i:\n          view height=24:\n            text `${low + i}` testId=`t${i}`\n      text `${low}` testId=\"after\"\n",
             "      if on:\n        Child(n=n)",
         );
         let mut pair = Pair::new(&source, tier);
@@ -346,7 +360,7 @@ fn a_window_ignores_a_local_behind_a_closed_guard() {
         assert_eq!(pair.text("t1"), "4");
         pair.action("more");
         pair.turn(add);
-        assert_eq!(pair.text("t1"), "7");
+        assert_eq!([pair.text("t1"), pair.text("after")], ["7", "6"]);
     }
 }
 
@@ -423,4 +437,33 @@ fn two_framed_children_keep_separate_lazy_arguments() {
     assert_eq!([pair.text("a99"), pair.text("b99")], ["102", "103"]);
     assert_eq!(pair.action("more"), [2, 2]);
     assert_eq!([pair.text("a99"), pair.text("b99")], ["103", "104"]);
+}
+
+#[test]
+fn a_route_verb_in_a_lazy_argument_rules_out_sharing() {
+    let source = r#"routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state url = "/missing"
+  view:
+    column:
+      Child(n=depth(nav))
+      Child(n=depth(push(nav, url)))
+component Child(n: number):
+  derive low = floor(n)
+  view:
+    column:
+      text `${low}`
+      text `${low}`
+"#;
+    let tier = contract::ComponentTier::Frames;
+    for (arg, shares) in [("nav", true), ("push(nav, url)", false)] {
+        let pair = Pair::new(&source.replace("push(nav, url)", arg), tier);
+        assert_eq!(pair.plan.component_uses.len(), 2);
+        assert!(pair.plan.component_use_frames.is_empty());
+        assert!(pair.plan.component_def_frames.is_empty());
+        assert_eq!(pair.sessions[0].journal().len(), usize::from(!shares));
+        assert_eq!(exact_core_eval::shares(&pair.plan), shares, "{arg}");
+    }
 }
