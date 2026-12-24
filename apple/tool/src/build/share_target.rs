@@ -58,7 +58,7 @@ pub(crate) fn check(
         })) =>
         refuse("GET with only url, title or text in share_target.params and no share_target.apple overrides"));
     let named: Vec<_> = params.into_iter().flatten().collect();
-    reject_if!(named.iter().map(|(_, name)| name.as_str()).collect::<BTreeSet<_>>().len() < named.len() =>
+    reject_if!(named.iter().map(|(_, name)| name.as_str()).collect::<std::collections::BTreeSet<_>>().len() < named.len() =>
         refuse("a different query parameter for each name in share_target.params"));
     reject_if!(exact_core_route::route_table(plan).matches_pattern(action).is_none() =>
         refuse("a share_target.action that matches a declared route and its published pages"));
