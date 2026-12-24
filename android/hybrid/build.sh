@@ -368,6 +368,7 @@ material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
 gestures=$(provider_flag gestures)
 field_length=$(provider_flag field_length)
+viewport_scheme=$(provider_flag viewport_scheme)
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
@@ -455,11 +456,19 @@ fi
 if [ "$has_images" = "1" ]; then
     rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
 fi
+if [ "$has_image_events" = "1" ]; then
+    rustflags="--cfg exact_android_image_events $rustflags"
+fi
 if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
     rustflags="--cfg exact_typography $rustflags"
 fi
 if [ "$has_scene_admission" = "1" ]; then
     rustflags="--cfg exact_scene_admission $rustflags"
+fi
+field_scheme=0
+if [ "$has_color_scheme$has_keyboard" = 11 ]; then
+    field_scheme=1
+    rustflags="--cfg exact_field_scheme $rustflags"
 fi
 if [ "$has_caret_color" = "1" ]; then
     rustflags="--cfg exact_caret_color $rustflags"
@@ -467,27 +476,19 @@ fi
 if [ "$has_clock" = "1" ]; then
     rustflags="--cfg exact_clock $rustflags"
 fi
-if [ "$has_wall_clock" = "1" ]; then
-    rustflags="--cfg exact_wall_clock $rustflags"
-fi
-if [ "$has_page" = "1" ]; then
-    rustflags="--cfg exact_page $rustflags"
-fi
-if [ "$has_reduced_motion" = "1" ]; then
-    rustflags="--cfg exact_reduced_motion $rustflags"
-fi
-if [ "$has_video" = "1" ]; then
-    rustflags="--cfg exact_video $rustflags"
-fi
-if [ "$has_field_commands" = "1" ]; then
-    rustflags="--cfg exact_field_commands $rustflags"
-fi
-if [ "$has_list_reveals" = "1" ]; then
-    rustflags="--cfg exact_list_reveals $rustflags"
-fi
-if [ "$has_invokers" = "1" ]; then
-    rustflags="--cfg exact_invokers $rustflags"
-fi
+for option in \
+    "$has_wall_clock:--cfg exact_wall_clock" \
+    "$has_page:--cfg exact_page" \
+    "$has_reduced_motion:--cfg exact_reduced_motion" \
+    "$has_video:--cfg exact_video" \
+    "$has_field_commands:--cfg exact_field_commands" \
+    "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_invokers:--cfg exact_invokers"
+do
+    if [ "${option%:*}" = 1 ]; then
+        rustflags="${option#*:} $rustflags"
+    fi
+done
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
 fi
@@ -590,7 +591,7 @@ if [ "$has_haptics" = 1 ]; then
     rustflags="--cfg exact_android_haptics $rustflags"
 fi
 # Each option names its part of the version map and the JNI functions that it exports.
-jni_exports="Java_exact_android_Native_*;"
+jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
 for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
     "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
@@ -678,8 +679,7 @@ else
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
-# Published module previews admit each plan above, then read its styles and
-# layout through the dynamic engine. Releases keep the emitted product links.
+# Published module previews read layout through the dynamic engine.
 links=""
 stub_gestures=0
 if [ "$use_core" = 1 ] && {
@@ -691,12 +691,16 @@ if [ "$use_core" = 1 ] && {
         host_tool exact-android-tool ibex-links "$stage/assets/app.ibc" >> "$links"
     fi
     rustflags="--cfg exact_core_product $rustflags"
+    if [ "$viewport_scheme" = 1 ]; then
+        rustflags="--cfg exact_viewport_scheme $rustflags"
+    fi
     if [ "$has_pan" = 1 ]; then
         rustflags="--cfg exact_canvas_pans $rustflags"
     fi
 else
-    # A reloaded plan can introduce a layout pan.
+    # A reloaded plan can introduce a layout pan or a viewport reader.
     has_pan=1
+    viewport_scheme=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle
 # even for a literal label, while the fixed publisher carries only Text and Font.
@@ -798,6 +802,8 @@ for f in "$host_dir"/*.kt; do
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
     fi
     case "$base" in
+        WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;
+        ExactDocumentActivityStub.kt) [ ! -f "$nv_stage/src/document-activity" ] || f="$host_dir/window/ExactDocumentActivity.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
@@ -811,13 +817,9 @@ for f in "$host_dir"/*.kt; do
         CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
         ProgressStub.kt) [ "$has_progress" = 0 ] || f="$host_dir/controls/Progress.kt" ;;
         MaterialBackdropStub.kt) [ "$material_backdrop" = 0 ] || f="$host_dir/glass/MaterialBackdrop.kt" ;;
+        ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
+        InputEditText.kt) [ "$has_inputs" != 0 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
     esac
-    if [ "$base" = ExactPickerHostStub.kt ] && [ "$has_date_picker" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/pickers/ExactPickerHost.kt"
-    fi
-    if [ "$base" = InputEditText.kt ] && [ "$has_inputs" = 0 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/fields/InputEditTextStub.kt"
-    fi
     if [ "$base" = FieldCommandsStub.kt ] && [ "$has_field_commands" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/fields/FieldCommands.kt"
     fi
@@ -910,6 +912,7 @@ for f in "$host_dir"/*.kt; do
         "$has_transforms:transforms/ExactTransforms.kt" \
         "$has_gradients:gradients/ExactGradients.kt" \
         "$has_backdrop_blur:backdrop/ExactBackdropBlur.kt" \
+        "$field_scheme:fields/FieldScheme.kt" \
         "$field_length:fields/FieldLength.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
@@ -1175,11 +1178,12 @@ compile_host() {
             TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
             ExactPickerHostStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
-            ExactPageStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
+            ExactPageStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
             ProgressStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
+            FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
             InputEditTextStubKt.class GrowingFieldStubKt.class FieldLengthStubKt.class \
-            WheelScrollStubKt.class
+            WheelScrollStubKt.class ExactDocumentActivityStubKt.class
     )
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
