@@ -292,8 +292,8 @@ fn seeded_a_sideways_key_starts_at_the_offset_shown() {
     let key = |display: &mut Display<()>, name| {
         send(display, Stroke(name, Default::default(), false));
     };
-    // The second strip is below the window.
-    for _ in 0..6 {
+    // The second strip is below the window, so it stays when the first is at its end.
+    for _ in 0..8 {
         key(&mut display, "ArrowRight");
     }
     assert_eq!(across(&display), [100., 0.]);
@@ -376,4 +376,51 @@ fn seeded_a_sideways_key_passes_a_strip_on_its_last_stop() {
     let shown = across(&display);
     assert_eq!(shown[0], 100.);
     assert!(shown[1] > 0., "{shown:?}");
+}
+
+#[test]
+fn seeded_a_small_step_reaches_the_first_stop_after_it() {
+    let source = r##"component App:
+  view:
+    scroll width=200 height=SIZE scroll-snap-type="y KIND":
+      column width=200:
+        for n in range(ROWS) key=n:
+          box width=200 height=EACH flex-shrink=0 scroll-snap-align="start"
+"##;
+    let after = |[size, kind, rows, each]: [&str; 4], name| {
+        let source = source.replace("SIZE", size).replace("KIND", kind);
+        let mut display = open(&source.replace("ROWS", rows).replace("EACH", each));
+        send(&mut display, Stroke(name, Default::default(), false));
+        offsets(&display).1
+    };
+    // A twentieth of this port is longer than a row.
+    assert_eq!(after(["1000", "mandatory", "100", "40"], "ArrowDown"), 40.);
+    assert_eq!(after(["1000", "mandatory", "100", "40"], "End"), 3000.);
+    // A stop holds a third of the port around it. The page rests freely past that.
+    assert_eq!(after(["180", "proximity", "8", "150"], "ArrowDown"), 61.);
+}
+
+#[test]
+fn seeded_the_wheel_passes_a_scroller_on_its_last_stop() {
+    let mut display = open(
+        r##"component App:
+  view:
+    scroll width=200 height=200:
+      column width=200:
+        scroll width=200 height=100 flex-shrink=0 scroll-snap-type="y mandatory":
+          column width=200:
+            box width=200 height=100 flex-shrink=0 scroll-snap-align="start"
+            box width=200 height=100 flex-shrink=0 scroll-snap-align="start"
+            box width=200 height=20 flex-shrink=0
+        box width=200 height=900 flex-shrink=0
+"##,
+    );
+    let down = |display: &Display<()>| {
+        let shown = &display.host.presented().unwrap().scrollers;
+        shown.iter().map(|s| s.offset).collect::<Vec<_>>()
+    };
+    send(&mut display, Wheel(20, 20, 100.));
+    assert_eq!(down(&display), [0., 100.]);
+    send(&mut display, Wheel(20, 20, 60.));
+    assert_eq!(down(&display), [60., 100.]);
 }

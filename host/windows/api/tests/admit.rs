@@ -103,6 +103,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
   state name = "Georgia"
   state choice: string? = none
   derive derived = on ? "serif" : "system-ui, monospace"
+  derive matched = match choice {{ case some(v) => "serif", case none => "monospace" }}
   derive named = on ? "Georgia" : "serif"
   action go:
     on = !on
@@ -115,18 +116,44 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
     };
     for value in [
         r#"(on ? "serif" : "monospace")"#,
-        r#""system-ui, sans-serif""#,
-        r#"(match choice { case some(v) => "serif", case none => "monospace" })"#,
+        r#"(name.length > 0 ? "serif" : on && name != "a" ? "monospace" : "inherit")"#,
+        r#"(match choice { case some(v) => "serif", case none => on ? "ui-serif" : "monospace" })"#,
+        // The first name is the font in use.
+        r#""system-ui, Roboto, sans-serif""#,
         "derived",
+        "matched",
     ] {
         assert_eq!(family(value), "", "{value}");
     }
     for value in [
         "name",
         "named",
+        "(on ? name : \"serif\")",
+        r#"(match choice { case some(v) => v, case none => "serif" })"#,
         r#"(match choice { case some(v) => "Georgia", case none => "serif" })"#,
+        // The painter would draw this list in the system font.
+        r#""ui-monospace, monospace""#,
     ] {
         assert!(family(value).contains("generic font"), "{value}");
+    }
+}
+
+#[test]
+fn seeded_a_theme_names_only_families_that_are_drawn() {
+    let page = |family: &str| {
+        let folder = tempfile::tempdir().unwrap();
+        let entry = folder.path().join("app.contract");
+        let source = "component App:\n  view:\n    text \"Title\" font-family=\"family.title\"\n";
+        std::fs::write(&entry, source).unwrap();
+        let design = format!("forma t\n\ntheme\n  family.title: family = {family}\n");
+        std::fs::write(folder.path().join("app.forma"), design).unwrap();
+        refused(&contract::compile_path(&entry).unwrap_or_else(|e| panic!("{e}")))
+    };
+    assert_eq!(page("serif"), "");
+    assert_eq!(page("system-ui, sans-serif"), "");
+    for family in ["Georgia, serif", "ui-monospace, monospace"] {
+        let found = page(family);
+        assert!(found.contains("generic font"), "{family}: {found}");
     }
 }
 

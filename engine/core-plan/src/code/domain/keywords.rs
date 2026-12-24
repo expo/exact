@@ -1,7 +1,5 @@
 use super::*;
-use Opcode::{
-    BindLocal, DropLocal, Jump, JumpIfFalse, JumpIfNone, Number, Pop, StoreSlot, Str, Unwrap,
-};
+use Opcode::{BindLocal, DropLocal, Jump, JumpIfFalse, JumpIfNone, Pop, StoreSlot, Str, Unwrap};
 
 fn escapes(steps: &[Step], end: u64) -> bool {
     steps.iter().any(|&(_, op, to)| {
@@ -13,14 +11,14 @@ fn escapes(steps: &[Step], end: u64) -> bool {
     })
 }
 
-// Both arms discard the option and return a literal word or number. No branch in
+// Both arms discard the option and return a literal. No branch in
 // the scrutinee may bypass the match and supply its own result.
 pub(super) fn matched<'a>(
     p: &Plan,
     steps: &'a [Step],
     ret: u64,
 ) -> Option<(&'a [Step], [Value; 2])> {
-    let [ref guard @ .., (decision, JumpIfNone, other), (_, Unwrap, _), (_, BindLocal, _), (_, some @ (Str | Number), yes), (_, DropLocal, _), (_, Jump, end), (none, Pop, _), (_, empty @ (Str | Number), no)] =
+    let [ref guard @ .., (decision, JumpIfNone, other), (_, Unwrap, _), (_, BindLocal, _), (_, Str, yes), (_, DropLocal, _), (_, Jump, end), (none, Pop, _), (_, Str, no)] =
         *steps
     else {
         return None;
@@ -28,7 +26,7 @@ pub(super) fn matched<'a>(
     if other != none || end != ret || escapes(guard, decision) {
         return None;
     }
-    Some((guard, [literal(p, some, yes)?, literal(p, empty, no)?]))
+    Some((guard, [literal(p, Str, yes)?, literal(p, Str, no)?]))
 }
 
 pub(super) fn stores(

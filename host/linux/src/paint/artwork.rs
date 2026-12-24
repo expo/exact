@@ -91,7 +91,7 @@ pub(super) fn icon<const HARDWARE: bool>(
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
 ) -> Option<Rect> {
-    let artwork: &Artwork = view.artwork?;
+    let artwork: &Artwork = view.artwork.filter(|all| !all.symbols.is_empty())?;
     let mut stack = vec![button];
     // A symbol after the caption's text is drawn after it.
     let mut last = false;

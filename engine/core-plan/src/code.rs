@@ -506,10 +506,38 @@ mod domain {
         Some(values)
     }
 
-    /// The two literals of a `match` on an option whose arms are literals.
-    pub fn matched_literals(p: &Plan, row: &BindingsRow) -> Option<[Value; 2]> {
-        let (steps, ret) = decode(&p.code_at(row.expr))?;
-        keywords::matched(p, &steps, ret).map(|(_, pair)| pair)
+    /// The literals that can be the result, whatever the conditions between them compute.
+    /// A result of any other kind has no such list.
+    pub fn result_literals(p: &Plan, row: &BindingsRow) -> Option<Vec<Value>> {
+        use Opcode::{DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadDerive, Map, Return};
+        let (mut values, mut seen) = (Vec::new(), BTreeSet::new());
+        let mut codes = vec![row.expr];
+        while let Some(code) = codes.pop() {
+            let (steps, ret) = decode(&p.code_at(code))?;
+            // A place is reached from the step before it and from each jump to it.
+            let mut ends = vec![ret];
+            while let Some(end) = ends.pop() {
+                let before = steps.partition_point(|step| step.0 < end);
+                for (index, &(pc, op, arg)) in steps[..before].iter().enumerate() {
+                    let last = index + 1 == before;
+                    match op {
+                        Return => return None,
+                        Jump if arg == end => ends.push(pc),
+                        JumpIfFalse | JumpIfNone | Filter | Map if arg == end => return None,
+                        Jump => (),
+                        DropLocal if last => ends.push(pc),
+                        LoadDerive if last => {
+                            if seen.insert(arg) {
+                                codes.push(alternative_body(p, arg.try_into().ok()?)?);
+                            }
+                        }
+                        _ if last => values.push(literal(p, op, arg)?),
+                        _ => (),
+                    }
+                }
+            }
+        }
+        Some(values)
     }
 
     pub(super) fn alternative_body(p: &Plan, id: u32) -> Option<exact_plan::Code> {
@@ -825,8 +853,8 @@ mod domain {
 }
 
 pub use domain::{
-    display_toggles, literal_numbers, literal_values, matched_literals, optional_displays,
-    plain_list_border,
+    display_toggles, literal_numbers, literal_values, optional_displays, plain_list_border,
+    result_literals,
 };
 pub(crate) use domain::{external_slot, local_display_guard, value_expr, values as binding_values};
 

@@ -205,19 +205,15 @@ where
     /// Where `by` takes a scroller on one axis, if it moves that way.
     pub(super) fn destination(&self, node: u32, axis: Axis, by: f32) -> Option<f32> {
         let (from, most, page) = self.extent(node, axis)?;
+        let wanted = (from + by).clamp(0., most);
+        if wanted == from {
+            return None;
+        }
         let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
-        let mut wanted = (from + by).clamp(0., most);
-        if stops.is_empty() {
-            return (wanted != from).then_some(wanted);
+        match stops.is_empty() {
+            true => Some(wanted),
+            false => stops.step(from, wanted, page.into(), (most + page).into()),
         }
-        let rest = |at: f32| stops.destination(at.into(), page.into(), (most + page).into()) as f32;
-        let onward = |at: f32| (by > 0. && rest(at) > from) || (by < 0. && rest(at) < from);
-        // Go on to the next stop when this step would fall back.
-        let step = by.abs().max(page / 20.).max(1.).copysign(by);
-        while !onward(wanted) && wanted > 0. && wanted < most {
-            wanted = (wanted + step).clamp(0., most);
-        }
-        onward(wanted).then(|| rest(wanted))
     }
 
     fn travel(&mut self, node: u32, axis: Axis, by: f32) {

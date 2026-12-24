@@ -4,8 +4,11 @@
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
 use exact_core_plan::{native_tables::literal_string, AdmissionSite, StyleColumn};
-use exact_kernel_style::StyleValue;
-use exact_plan::{BindingKind, BindingsRow, EventKind, FetchesRow, NodesId, NodesRow, Plan, Value};
+use exact_kernel_style::{style::theme::typeface, StyleValue};
+use exact_plan::{
+    BindingKind, BindingsRow, EventKind, FetchesRow, NodesId, NodesRow, Plan, StackMemberKind,
+    Value,
+};
 use exact_schema::{NodeType, PropId, StyleId};
 use sha2::{Digest, Sha256};
 
@@ -451,9 +454,8 @@ impl Report<'_> {
         }
         if style == StyleId::FontFamily {
             // A name the page computes can be any installed font.
-            let choice = || exact_core_plan::matched_literals(self.plan, b).map(Vec::from);
-            let values = exact_core_plan::literal_values(self.plan, b).or_else(choice);
-            if !values.is_some_and(|all| all.iter().all(|v| generic_family(self.plan, v))) {
+            let values = exact_core_plan::result_literals(self.plan, b);
+            if !values.is_some_and(|all| all.iter().all(|v| draws_family(self.plan, v))) {
                 self.refuse(FONT.into(), Some(site));
             }
         }
@@ -494,15 +496,23 @@ fn css(style: StyleId) -> String {
     out
 }
 
-/// Whether a `font-family` value names no installed or packaged font. A literal is a stack
-/// of the plan (LLP 1019 D1). One read through a derive is still the text that was written.
-fn generic_family(plan: &Plan, value: &Value) -> bool {
+/// Whether a `font-family` value is drawn in the font it asks for. A literal is a stack of the
+/// plan (LLP 1019 D1). One read through a derive is still the text that was written.
+fn draws_family(plan: &Plan, value: &Value) -> bool {
+    use StackMemberKind::{SansSerif, SystemUi, UiRounded, UiSansSerif};
+    // The plan starts with one stack for each generic family. The painter draws any other
+    // stack in the system font, and a list is drawn in its first generic family.
+    let system = |kind| matches!(kind, SystemUi | UiSansSerif | SansSerif | UiRounded);
+    let names = |names: &str| {
+        let members = typeface::family_members(names);
+        let first = members.first().filter(|(named, _)| !named);
+        let kind = first.and_then(|(_, name)| exact_core_plan::generic_font_stack(name));
+        kind.is_some_and(|(kind, _)| members.len() == 1 || system(kind))
+    };
     if let Value::Number(n) = value {
         let stack = plan.stacks.get(*n as usize);
-        return stack.is_some_and(|s| {
-            let mut members = s.members.iter();
-            members.all(|id| plan.stack_member(id).family.is_none())
-        });
+        let first = stack.and_then(|stack| stack.members.iter().next());
+        return *n < 8. || first.is_some_and(|id| system(plan.stack_member(id).kind));
     }
     // No value and a CSS-wide word both leave the default font.
     let Some(text) = value.as_str() else {
@@ -510,15 +520,12 @@ fn generic_family(plan: &Plan, value: &Value) -> bool {
     };
     let mut theme = plan.theme.iter();
     let token = theme.find(|row| row.kind == 6 && plan.str(row.name) == text);
-    let names = token.map_or(text, |row| plan.str(row.value));
-    StyleValue::text_unsets(names, StyleId::FontFamily)
-        || names
-            .split(',')
-            .all(|name| exact_core_plan::generic_font_stack(name.trim()).is_some())
+    names(token.map_or(text, |row| plan.str(row.value)))
+        || StyleValue::text_unsets(text, StyleId::FontFamily)
 }
 
 const FONT: &str =
-    "Windows draws only the generic font families, such as `sans-serif`, `serif` and `monospace`.";
+    "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list that starts with `system-ui` or `sans-serif`.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
