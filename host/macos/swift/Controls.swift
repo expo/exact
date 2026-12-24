@@ -121,7 +121,8 @@ class SceneBoxView: SceneLayerNode {
     syncAccessibility(role: .group, label: "", identifier: "", enabled: true)
     if appearance != nil { appearance = nil }
     removeAppMaterialFromBox(self)
-    applyClip(nil)
+    // The next row usually clips too, so its children stay in place until `applyClip` decides.
+    clipMaskLayer = Self.paddingMask(childContainer ?? self, nil, nil)
     if let layer {
       if layer.zPosition != 0 { layer.zPosition = 0 }
       if layer.shadowOpacity != 0 { layer.shadowOpacity = 0 }
@@ -291,7 +292,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func applyClip(_ clip: ExactSceneClipRect?) {
-    guard clip != nil || clipMaskLayer != nil, let layer else { return }
+    guard clip != nil || clipMaskLayer != nil || childContainer != nil, let layer else { return }
     // A glass group already has a flipped container for the box's children.
     if clip != nil, let p = paint, max(p.top, p.right, p.bottom, p.left) > 0 {
       if childContainer == nil { addSubview(makeContent()) }

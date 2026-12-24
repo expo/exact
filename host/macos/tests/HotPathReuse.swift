@@ -108,6 +108,23 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   precondition(!ctrl.isAccessibilitySelected())
   ctrl.removeFromSuperview()
 
+  // A reused card leaves its children where they are. A borderless one takes them back.
+  let card = SceneBoxView(nodeId: 30, frame: NSRect(x: 0, y: 0, width: 80, height: 30))
+  let clip = ExactSceneClipRect(node: 30, x: 1, y: 1, width: 78, height: 28)
+  card.paint = uniformRounded
+  card.applyClip(clip)
+  let content = card.childContainer!
+  let label = NSView(frame: NSRect(x: 2, y: 2, width: 20, height: 10))
+  content.addSubview(label)
+  card.resetForRecycle(newId: 31)
+  precondition(label.superview === content && content.layer?.mask == nil)
+  card.paint = uniformRounded
+  card.applyClip(clip)
+  precondition(card.childContainer === content && content.layer?.mask != nil)
+  card.resetForRecycle(newId: 32)
+  card.applyClip(nil)
+  precondition(label.superview === card && card.childContainer == nil)
+
   var revNum: UInt64 = 0
   // Keep the style row when a visible child takes over from the native caption.
   // Contract refuses an explicit button style with an arbitrary child box.
