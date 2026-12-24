@@ -59,8 +59,8 @@ fn plain_key(plan: &Plan, row: &exact_plan::RegionsRow) -> bool {
             return false;
         };
         let ty = field.map_or(Some(item), |field| plan.field_type(item, field));
-        return ty
-            .is_some_and(|ty| matches!(plan.type_(ty).kind, TypeKind::Bool | TypeKind::Number));
+        // A number inside a list or record can be infinite. JSON spells it as null.
+        return ty.is_some_and(|ty| plan.type_(ty).kind == TypeKind::Bool);
     }
     field.is_none() && (crate::list_hint::literal_range_count(plan, row.subject).is_some()
         || ops(plan, row.subject).is_some_and(|ops| matches!(ops.as_slice(), [values @ .., list, _] if list.op == Opcode::List && values.iter().all(|i| matches!(i.op, Opcode::Number | Opcode::Bool)))))

@@ -991,6 +991,34 @@ component App:
 }
 
 #[test]
+fn numeric_field_keys_keep_the_json_spelling_after_division_by_zero() {
+    use crate::component_factories::component_dom::{extract_scripts, run};
+    let source = r#"type Row = { id: number }
+component App:
+  state denom = 1
+  derive rows = [Row(id=1 / denom)]
+  action zero:
+    denom = 0
+  view:
+    column:
+      button "Zero" press=zero
+      for row in rows key=row.id:
+        text "Row"
+"#;
+    let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const key = () => root.firstElementChild.children[1].dataset.k;
+assert.match(key(), /"1:0"/);
+buttons(root)[0].onclick(ev());
+assert.match(key(), /"null:0"/);
+"#,
+    );
+}
+
+#[test]
 fn seeded_release_keys_share_only_the_current_row_projection() {
     let source = r#"type Row = { id: string }
 component App:
