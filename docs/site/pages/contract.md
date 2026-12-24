@@ -1085,6 +1085,8 @@ component App:
       button("Use browser language", press=system)
 ```
 
-When an action succeeds, the page saves its last choice in local storage for this app. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
+When an action succeeds, the page saves its last choice in local storage for this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. On reload, that choice takes precedence over the browser language. If storage is blocked, the choice lasts for the current session. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
+
+If the page reads `clock.resolvedLocale`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
 
 Keep `setLocale` in the web entry. Native targets check both arms of `if page.platform == "web"` and reject the command even inside that guard.

@@ -626,12 +626,6 @@ fn prepare_inner(
         .as_str()
         .or_else(|| manifest["app"]["webpageOrigin"].as_str())
         .map(str::to_owned);
-    // A saved choice can take a network round trip. The first paint uses the base table.
-    let lang = if commands::selected(&plan).locale && !compiled.locales.is_empty() {
-        compiled.str(compiled.locales[0].name)
-    } else {
-        lang
-    };
     if commands::selected(&plan).scheme {
         let id = manifest["app"]["id"]
             .as_str()

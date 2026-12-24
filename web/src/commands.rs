@@ -810,12 +810,8 @@ pub(crate) fn wire(
         }
         let mut turn =
             crate::routes::select_template(include_str!("focus-turn.js"), "module", data_module);
-        if selection.locale && crate::wall_time::reads(plan).contains("resolvedLocale") {
-            // A refused clock observation can commit on a later turn.
-            turn.after(
-                "if(result==='Accepted'){",
-                "if(document.documentElement.lang!==$textsReady)document.documentElement.lang=$textsReady;",
-            )?;
+        if selection.locale {
+            crate::texts::publish(plan, &mut turn)?;
         }
         script.push_str(&crate::routes::select_template(
             &turn,

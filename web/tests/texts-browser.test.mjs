@@ -289,7 +289,7 @@ component App:
       button "Switch" press=change
 ${Array.from({ length: 320 }, (_, i) => `      if count > ${i}:\n        text \`Row ${i} of a long page, now \${count}\``).join('\n')}
 `, async (page, url, requests) => {
-    await page.addInitScript(() => localStorage.setItem('exact:locale:dev.exact.web.texts', 'de-AT'));
+    await page.addInitScript(() => localStorage.setItem('exact:locale:dev.exact.web.texts', 'de-AT-1901'));
     await page.goto(url.href);
     expect(await page.evaluate(() => document.documentElement.lang)).toBe('de-AT');
     await page.getByText('Switch').click();
@@ -354,39 +354,127 @@ component App:
   });
 }, 60000);
 
-test('a second press retries a failed table and a later turn can accept its language', async () => {
-  await picker('retry', `component App:
-  resource clock = exactTime()
+for (const clock of [true, false]) {
+  test(`a failed fetch and refused render retry ${clock ? 'with' : 'without'} a clock`, async () => {
+    await picker('retry-' + clock, `component App:
+  ${clock ? 'resource clock = exactTime()' : ''}
   state allowed = false
-  derive value = 10 / ((clock.resolvedLocale == "de" && !allowed) ? 0 : 1)
+  derive value = 10 / ((${clock ? 'clock.resolvedLocale == "de"' : 't("add") == "Mehr"'} && !allowed) ? 0 : 1)
   action change:
     setLocale("de")
   action allow:
     allowed = true
   view:
     column:
-      text clock.resolvedLocale testId="locale"
+      ${clock ? 'text clock.resolvedLocale testId="locale"' : ''}
       text t("add") testId="label"
       text value.toString()
       button "Switch" press=change
       button "Allow" press=allow
 `, async (page, url, requests) => {
-    await page.route('**/exact-texts/de.json', route => route.fulfill({ status: 503 }), { times: 1 });
+      await page.route('**/exact-texts/de.json', route => route.fulfill({ status: 503 }), { times: 1 });
+      await page.goto(url.href);
+      const failed = page.waitForEvent('console', message => message.text().includes('did not load'));
+      const press = () => page.getByText('Switch').click();
+      await press();
+      await failed;
+      expect(await page.evaluate(preference)).toBe('de');
+      await observeTable(page);
+      await press();
+      await page.evaluate(() => window.settled);
+      expect(await texts(page)).toEqual(clock ? ['en', 'Add'] : ['Add']);
+      expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
+      await page.getByText('Allow').click();
+      expect(await texts(page)).toEqual(clock ? ['de', 'Mehr'] : ['Mehr']);
+      expect(await page.evaluate(() => document.documentElement.lang)).toBe('de');
+      expect(requests).toEqual(['/exact-texts/de.json', '/exact-texts/de.json']);
+    });
+  }, 60000);
+}
+
+test('a gated clock publishes a ready language when it opens', async () => {
+  await picker('gated', `component App:
+  state enabled = false
+  resource clock = exactTime() when enabled
+  action change:
+    setLocale("de")
+  action open:
+    enabled = true
+  view:
+    column:
+      text clock.resolvedLocale testId="locale"
+      text t("add") testId="label"
+      button "Switch" press=change
+      button "Enable" press=open
+`, async (page, url) => {
     await page.goto(url.href);
-    const failed = page.waitForEvent('console', message => message.text().includes('did not load'));
-    const press = () => page.getByText('Switch').click();
-    await press();
-    await failed;
-    expect(await page.evaluate(preference)).toBe('de');
     await observeTable(page);
-    await press();
+    await page.getByText('Switch').click();
     await page.evaluate(() => window.settled);
-    expect(await texts(page)).toEqual(['en', 'Add']);
     expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
-    await page.getByText('Allow').click();
+    expect(await texts(page)).toEqual(['', 'Add']);
+    await page.getByText('Enable').click();
     expect(await texts(page)).toEqual(['de', 'Mehr']);
     expect(await page.evaluate(() => document.documentElement.lang)).toBe('de');
-    expect(requests).toEqual(['/exact-texts/de.json', '/exact-texts/de.json']);
+  });
+}, 60000);
+
+for (const clock of [true, false]) {
+  test(`a route guard sees the new language on replay ${clock ? 'with' : 'without'} a clock`, async () => {
+    // The mutation selects a shared session. The detail view loads in its own module.
+    await picker('redirect-' + clock, `routes nav:
+  home "/":
+    when allowed else redirect settings
+  settings "/settings"
+  notfound
+type Reply = { ok: bool }
+component App:
+  ${clock ? 'resource clock = exactTime()' : ''}
+  derive allowed = t("add") == "Add"
+  mutation saved as shape Reply
+  action change:
+    setLocale("de")
+  view:
+    column:
+      ${clock ? 'text clock.resolvedLocale testId="locale"' : ''}
+      text t("add") testId="label"
+      button "Switch" press=change
+      if top(nav).name == "settings":
+        column:
+          text "Detail"
+          text "${'x'.repeat(1300)}"
+`, async (page, url) => {
+      await page.goto(url.href);
+      const view = page.waitForRequest('**/regions/*.js');
+      await page.getByText('Switch').click();
+      await view;
+      await page.getByText('Detail').waitFor();
+      expect(await texts(page)).toEqual(clock ? ['de', 'Mehr'] : ['Mehr']);
+      expect(await page.evaluate(() => document.documentElement.lang)).toBe('de');
+    });
+  }, 60000);
+}
+
+test('a scriptless route keeps the manifest language beside a live picker', async () => {
+  await picker('static', `routes nav:
+  home "/" render=build
+  settings "/settings" render=build
+component App:
+  action change:
+    setLocale("de")
+  view:
+    column:
+      if top(nav).name == "settings":
+        button "Switch" press=change
+      else:
+        text "Accueil"
+`, async (page, url) => {
+    await page.goto(new URL('/settings', url).href);
+    await page.getByText('Switch').click();
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe('de');
+    await page.goto(url.href);
+    expect(await page.locator('script').count()).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe('fr');
   });
 }, 60000);
 

@@ -1,6 +1,6 @@
 //! Localized texts on the web (LLP 1060). The locale slot changes only once
 //! the selected table is available.
-use crate::{plan::Plan, resource::quote};
+use crate::{events::Template, plan::Plan, resource::quote};
 use exact_plan::LocalesRow;
 use std::collections::BTreeMap;
 
@@ -88,6 +88,61 @@ fn messages(plan: &Plan, js: &mut String) {
     js.push_str(r"return s.replace(/\\(.)/g,'$1');}");
 }
 
+// A clock behind a closed gate keeps its previous answer. Wait until at
+// least one clock can publish the selected language.
+fn clock_gate(plan: &Plan) -> String {
+    let mut enabled = Vec::new();
+    for (i, row) in plan.resources.iter().enumerate() {
+        if plan.str(row.source) != crate::wall_time::SOURCE {
+            continue;
+        }
+        if row.gate.is_empty() {
+            return String::new();
+        }
+        enabled.push(format!("resources[{i}].enabled"));
+    }
+    format!("if({})", enabled.join("||"))
+}
+
+pub(crate) fn prepare(plan: &Plan, runtime: &mut String) -> Result<(), String> {
+    let Some(i) = clock_slot(plan) else {
+        return Ok(());
+    };
+    // Route guards can read t(). Only a gated clock needs to wait for
+    // the resource sweep to know whether it has opened in this turn.
+    let gate = clock_gate(plan);
+    let at = if gate.is_empty() {
+        "/*guard.enforce*/"
+    } else {
+        "/*clock.prepare*/"
+    };
+    runtime.before(at, &format!("{gate}s{i}=$textsReady;"))
+}
+
+// A routed turn can wait for a view module and run again. Publish the
+// document language only on the turn that accepts the corresponding view.
+pub(crate) fn publish(plan: &Plan, turn: &mut String) -> Result<(), String> {
+    let clock = crate::wall_time::reads(plan).contains("resolvedLocale");
+    if !clock && !loads(plan) {
+        return Ok(());
+    }
+    let mut accept = if clock && slot(plan).is_none() {
+        clock_gate(plan)
+    } else {
+        String::new()
+    };
+    let shown = slot(plan).map_or_else(|| "$textsReady".into(), |i| format!("s{i}"));
+    accept.push_str(&format!(
+        "if(document.documentElement.lang!=={shown})document.documentElement.lang={shown};"
+    ));
+    if !clock {
+        // Retry a refused table after the next successful action. Keep that
+        // action independent so a bad translation cannot block other input.
+        accept.push_str(&format!("if({shown}!==$wanted&&$texts[$wanted]&&!commands.some(([f])=>f===$textsKeep))$textsSelect();"));
+    }
+    turn.after("if(result==='Accepted'){", &accept)
+}
+
 pub(crate) fn runtime(plan: &Plan, app_id: Option<&str>) -> Result<String, String> {
     let slot = slot(plan);
     let picker = crate::commands::selected(plan).locale;
@@ -114,19 +169,17 @@ pub(crate) fn runtime(plan: &Plan, app_id: Option<&str>) -> Result<String, Strin
     if plan.locales.len() == 1 && !picker {
         return Ok(js);
     }
-    // The clock publishes the language on acceptance, including a replay.
-    let lang = if picker && !clock {
-        let ready = slot.map_or(String::new(), |i| format!("s{i}===l&&"));
-        format!("if({ready}document.documentElement.lang!==l)document.documentElement.lang=l;")
-    } else {
-        String::new()
-    };
     let lookup = lookup(plan);
     if let Some(slot) = slot.filter(|_| plan.locales.len() > 1) {
         let (current, apply) = if clock {
             (
                 "$textsReady".to_owned(),
                 "$textsReady=l;platformSample(true);".to_owned(),
+            )
+        } else if picker {
+            (
+                format!("s{slot}"),
+                format!("turn(()=>{{if($wanted===l)write({slot},l);}});"),
             )
         } else {
             (format!("s{slot}"), format!("turn(()=>write({slot},l));"))
@@ -141,16 +194,17 @@ pub(crate) fn runtime(plan: &Plan, app_id: Option<&str>) -> Result<String, Strin
                 "if(!response.ok)throw Error('HTTP '+response.status);$texts[l]=await response.json();}}",
                 "catch(e){{console.error('Exact texts for '+l+' did not load',e);return;}}",
                 "finally{{$loading.delete(l);}}}}",
-                "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}{lang}}}"
+                "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}}}"
             ),
-            lookup = lookup, dir = DIR, current = current, apply = apply, lang = lang
+            lookup = lookup, dir = DIR, current = current, apply = apply
         ));
     } else {
         js.push_str(&format!("function $textsSelect(){{if(hidden||!r.isConnected)return;{lookup}const l=resolved??tags[0];"));
         if clock {
             js.push_str("if($textsReady!==l){$textsReady=l;platformSample(true);}");
+        } else {
+            js.push_str("if(document.documentElement.lang!==l)document.documentElement.lang=l;");
         }
-        js.push_str(&lang);
     }
     js.push_str(concat!(
         "}queueMicrotask($textsSelect);addEventListener('languagechange',$textsSelect);",
