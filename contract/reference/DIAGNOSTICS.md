@@ -8241,7 +8241,7 @@ component A:
 ```
 
 ```text
-4:7 [lower-scroll-unbounded] `scroll` has no `height`, `max-height`, or `flex`, and its parent stacks it top to bottom, so it will grow with its content and never scroll
+4:7 [lower-scroll-unbounded] `scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column
 ```
 
 ### `lower-search-tab-last`

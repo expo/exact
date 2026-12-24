@@ -1791,7 +1791,6 @@ grow = [
   [41, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [14, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
-  [153, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
 ]
 
 [[piece]]
@@ -2768,7 +2767,7 @@ grow = [
   [63, "The plan queries stand one a line, so two features that add one do not conflict."],
   [132, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [48, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
-  [125, "Keep visible list rows under the reader’s finger as edits, height measurements and viewport changes arrive during a drag on iOS and Android."],
+  [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
 ]
 
 [[piece]]
@@ -5524,6 +5523,7 @@ grow = [
   [120, "Keeps the line a person is reading in place when a list changes width."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
+  [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
 ]
 
 [[piece]]
@@ -5630,11 +5630,11 @@ path = "engine/list-index"
 check = "cargo test -p exact-list-index"
 seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
 interface = "engine/list-index/src/lib.rs"
-ceiling = 905
+ceiling = 900
 
 [[piece]]
 path = "engine/scroll-placement"
 check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
-ceiling = 371
+ceiling = 329
