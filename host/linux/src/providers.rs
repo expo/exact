@@ -662,6 +662,10 @@ impl Calls for Services {
                 .get(source)
                 .ok_or("unknown Linux module operation")?;
             let fields = export.arguments(args)?;
+            #[cfg(feature = "notifications")]
+            if export.package == NOTIFICATIONS {
+                notifications::validate(&fields)?;
+            }
             self.shared
                 .lock()
                 .unwrap()

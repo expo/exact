@@ -18,28 +18,22 @@ struct Reminders {
 }
 
 impl Package {
-    pub(super) fn reminders(
-        bytes: &[u8],
-        closed: Sender<Result<(), String>>,
-    ) -> Result<Self, String> {
-        Self::linked(bytes, move || {
-            Box::new(Reminders {
-                prefix: glib::uuid_string_random(),
-                bus: None,
-                posted: BTreeSet::new(),
-                closed,
-            })
-        })
-    }
-
     /// The window has closed when the runner returns. Give the worker a bounded
     /// chance to withdraw its posts before the executable exits.
     pub fn with_reminders(
         bytes: &[u8],
         run: impl FnOnce(Self) -> Result<(), String>,
     ) -> Result<(), String> {
-        let (send, receive) = channel();
-        let result = run(Self::reminders(bytes, send)?);
+        let (closed, receive) = channel();
+        let package = Self::linked(bytes, move || {
+            Box::new(Reminders {
+                prefix: glib::uuid_string_random(),
+                bus: None,
+                posted: BTreeSet::new(),
+                closed,
+            })
+        })?;
+        let result = run(package);
         let cleanup = match receive.recv_timeout(Duration::from_secs(3)) {
             Ok(answer) => answer,
             Err(RecvTimeoutError::Disconnected) => Ok(()), // No call opened the worker.
@@ -58,6 +52,21 @@ fn failure(error: glib::Error) -> String {
     }
 }
 
+pub(super) fn validate(args: &Fields) -> Result<(), String> {
+    if args
+        .get("id")
+        .and_then(Json::as_str)
+        .is_none_or(|id| id.trim().is_empty())
+        || args
+            .values()
+            .filter_map(Json::as_str)
+            .any(|s| s.contains('\0'))
+    {
+        return Err("Use a nonempty reminder id and text without null characters".into());
+    }
+    Ok(())
+}
+
 impl Service for Reminders {
     fn invoke(&mut self, ctx: &Context, _: &str, args: &Fields) -> Result<Json, String> {
         let id = args
@@ -69,13 +78,6 @@ impl Service for Reminders {
             .and_then(Json::as_str)
             .ok_or("Missing reminder title")?;
         let body = args.get("body").and_then(Json::as_str);
-        if id.trim().is_empty()
-            || [id, title, body.unwrap_or_default()]
-                .iter()
-                .any(|s| s.contains('\0'))
-        {
-            return Err("Use a nonempty reminder id and text without null characters".into());
-        }
         let id = format!("{}.{id}", self.prefix);
         if self.posted.len() >= MAX_REMINDERS && !self.posted.contains(&id) {
             return Err("Unavailable: Reuse an existing reminder id in this session.".into());
@@ -89,7 +91,7 @@ impl Service for Reminders {
         if ctx.cancelled() {
             return Err("Cancelled".into());
         }
-        bus.call_sync(
+        let reply = bus.call_sync(
             Some(DESKTOP),
             PATH,
             INTERFACE,
@@ -99,11 +101,17 @@ impl Service for Reminders {
             gio::DBusCallFlags::NONE,
             2000,
             gio::Cancellable::NONE,
-        )
-        .map_err(failure)?;
-        self.bus = Some(bus);
-        self.posted.insert(id);
-        Ok(Json::Null)
+        );
+        // A timeout leaves delivery uncertain. The portal may already have the post.
+        if reply.is_ok()
+            || reply
+                .as_ref()
+                .is_err_and(|e| e.matches(gio::IOErrorEnum::TimedOut))
+        {
+            self.bus = Some(bus);
+            self.posted.insert(id);
+        }
+        reply.map(|_| Json::Null).map_err(failure)
     }
 }
 

@@ -31,6 +31,38 @@ component App:
   view:
     button "Remind" press=remind
 "#;
+    let boot = linux_bootstrap(&mut Fixture::new()).to_string();
+    for (key, setting) in [
+        ("updates", json!({"mode":"nextLaunch"})),
+        ("updates", json!({"mode":"live","slots":{}})),
+        ("drawing", json!({"drawers":["chart"]})),
+    ] {
+        let manifest = json!({
+            "app":{"id":"test.app","name":"Example"},
+            "packages":["@exact/notifications"], "grants":["notifications.deliver"],
+            "host":{"linux":{(key):setting}}
+        })
+        .to_string();
+        for cmd in ["exact check linux", PLAN] {
+            let (out, _) = run(
+                cmd,
+                &[
+                    ("app.contract", app),
+                    ("app.json", manifest.as_bytes()),
+                    ("delivery.json", boot.as_bytes()),
+                ],
+            );
+            assert_ne!(out.exit_code, 0);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|e| e.message.contains("scheduleLocal")
+                        && e.message.contains(&format!("host.linux.{key}"))),
+                "{cmd} {key} {:?}",
+                out.findings
+            );
+        }
+    }
     let build = |source: &[u8], grant: Option<&str>| {
         let mut manifest = json!({"app":{"id":"org.example.notes","name":"Notes"}});
         if let Some(name) = grant {

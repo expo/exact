@@ -24,8 +24,12 @@ impl Sources {
             clipboard: exact_core_link::app_clipboard_writer(plan, &root.join("app.json"))?,
             ..Self::default()
         };
-        let (release, reminders) =
-            local::linux_providers(root, plan, exact_pkg_notifications::schema)?;
+        let (release, reminders) = local::linux_providers(
+            root,
+            plan,
+            exact_pkg_notifications::schema,
+            include_bytes!("../../../../host/linux/src/providers/notifications.rs"),
+        )?;
         if let Some(schema) = reminders {
             out.files.insert(
                 "src/reminders.json".into(),

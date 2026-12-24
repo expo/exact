@@ -138,12 +138,18 @@ fn ordinary(
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
-    if api::providers::reminders(plan)
-        && (package.is_some() || root.join("app.ts").exists() || root.join("app.ibc").exists())
-    {
-        return Err("On Linux, use scheduleLocal in a Contract app without an app worker.".into());
+    let drawing = drawing::setting(root)?;
+    if api::providers::reminders(plan) {
+        if drawing.is_some() {
+            return Err(
+                "To use scheduleLocal on Linux, omit host.linux.drawing from app.json.".into(),
+            );
+        }
+        if package.is_some() || root.join("app.ts").exists() || root.join("app.ibc").exists() {
+            return Err("Use scheduleLocal without an app worker on Linux. Omit app.ts, app.ibc and rust.module.package.".into());
+        }
     }
-    if let Some(drawing) = drawing::setting(root)? {
+    if let Some(drawing) = drawing {
         let name = package
             .as_deref()
             .ok_or("A Linux drawing needs rust.module.package.")?;

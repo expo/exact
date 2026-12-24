@@ -22,7 +22,8 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - Standalone macOS and Linux apps without collections can call
-  `scheduleLocal`. On Linux, omit the app worker.
+  `scheduleLocal`. On Linux, omit the app worker, `host.linux.updates`
+  and `host.linux.drawing`.
 
 Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit.
 
@@ -429,8 +430,9 @@ component App:
 ### `@exact/notifications`
 
 The web supports `scheduleLocal`, as do standalone macOS and Linux apps
-without collections. On Linux, keep the app logic in Contract and omit
-the app worker. Standalone iOS apps without collections, Canvas drawers
+without collections. On Linux, keep the app logic in Contract. Omit
+`app.ts`, `app.ibc`, the Rust worker, `host.linux.updates` and
+`host.linux.drawing`. Standalone iOS apps without collections, Canvas drawers
 or `worlds` support both `scheduleLocal` and registration with Apple Push
 Notification service (APNs).
 
@@ -467,10 +469,14 @@ On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-po
 takes the title and optional body. The desktop controls whether to
 display the reminder. `requestPermission` opens no prompt. A missing
 portal fails the call with `Unavailable` and an explicit denial with
-`PermissionDenied`. Reuse an id to replace a reminder. If an action posts
-the same id several times, only its last value goes to the portal. Each
-session can post up to 128 distinct ids and requests their removal on
-exit. Linux does not deliver clicks or support push registration.
+`PermissionDenied`.
+
+Use an id with at least one non-whitespace character. The id, title and
+body must be free of null characters. Reuse the exact id to replace a
+reminder. If an action posts the same id several times, only the last
+valid post goes to the portal. Each session can post up to 128 distinct
+ids and requests their removal on exit. Linux does not deliver clicks or
+support push registration.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls

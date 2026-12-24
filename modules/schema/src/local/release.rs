@@ -249,7 +249,7 @@ fn resolve(
     target: Target,
     artifact: &str,
     packages: &[&str],
-    standard: Option<&ModuleSchema>,
+    standard: Option<(&ModuleSchema, &[u8])>,
 ) -> Result<Release, String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let mut schemas = Vec::new();
@@ -264,16 +264,13 @@ fn resolve(
         None
     };
     let mut recording = false;
-    if let Some(schema) = standard {
+    if let Some((schema, source)) = standard {
         let id = &schema.package_id;
         let slice = &schema.slices[0];
         for grant in &slice.grants {
             approved_capability(&manifest, id, grant)?;
         }
-        let digest = crate::digest::sha256_hex(include_bytes!(
-            "../../../../host/linux/src/providers/notifications.rs"
-        ));
-        implementations.insert(id.clone(), digest);
+        implementations.insert(id.clone(), crate::digest::sha256_hex(source));
         slices.push((id.clone(), slice.name.clone()));
         schemas.push(schema.clone());
     }
@@ -408,6 +405,7 @@ pub fn linux_providers(
     app: &Path,
     plan: &exact_plan::Plan,
     notifications: impl FnOnce() -> ModuleSchema,
+    source: &[u8],
 ) -> Result<(Release, Option<ModuleSchema>), String> {
     let standard = provider_ids(plan)
         .find(|id| provider_interface(id) == NOTIFICATIONS)
@@ -421,7 +419,8 @@ pub fn linux_providers(
             )
         })
         .transpose()?;
-    let release = inspect_with(app, plan, Target::Linux, standard.as_ref())?;
+    let binding = standard.as_ref().map(|schema| (schema, source));
+    let release = inspect_with(app, plan, Target::Linux, binding)?;
     Ok((release, standard))
 }
 
@@ -429,7 +428,7 @@ fn inspect_with(
     app: &Path,
     plan: &exact_plan::Plan,
     target: Target,
-    standard: Option<&ModuleSchema>,
+    standard: Option<(&ModuleSchema, &[u8])>,
 ) -> Result<Release, String> {
     let packages = recorded_providers(plan)
         .collect::<BTreeSet<_>>()
