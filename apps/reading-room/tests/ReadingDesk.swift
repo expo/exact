@@ -20,7 +20,7 @@ import WebKit
     let pane = try provider.views["article-pane"]!.create(
       module: module, props: ["src": base + "/first"], events: events)
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 480, height: 320), styleMask: .borderless,
+      contentRect: NSRect(x: 0, y: 0, width: 660, height: 390), styleMask: .borderless,
       backing: .buffered, defer: false)
     let root = pane.view
     root.frame = window.contentView!.bounds
@@ -35,18 +35,64 @@ import WebKit
     }
     try await wait("first") { reports.contains("/first") && !page.isLoading }
     precondition(!page.configuration.websiteDataStore.isPersistent && !page.isInspectable)
+    try await checkPermissions(page, wait)
     try pane.command("toggle", args: [:])
     precondition(page.isHidden)
     try pane.setProps(["src": base + "/second"])
     try await wait("hidden page") { reports.contains("/second") && !page.isLoading }
     try pane.command("toggle", args: [:])
     try pane.command("focus", args: [:])
-    let back = NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
-      windowNumber: window.windowNumber, context: nil, characters: "[",
-      charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33)!
-    precondition(root.performKeyEquivalent(with: back))
+    func press(_ key: String) -> Bool {
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: key,
+        charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!
+      return root.performKeyEquivalent(with: event)
+    }
+    precondition(press("["))
     try await wait("shortcut") { page.title == "/first" && page.canGoForward && !page.isLoading }
+    func pages() -> [WKWebView] { root.subviews.compactMap { $0 as? WKWebView } }
+    _ = try await page.evaluateJavaScript(
+      """
+      localStorage.setItem('note', 'first')
+      document.querySelector('a').click()
+      """)
+    try await wait("separate tab for the link") { pages().count == 2 }
+    let linked = pages().first { $0 !== page }!
+    try await wait("linked article") {
+      linked.title == "/new" && !linked.isLoading && reports.last == "/new"
+    }
+    precondition(page.isHidden && !linked.isHidden && page.canGoForward)
+    let isolated = try await linked.evaluateJavaScript("localStorage.getItem('note') === null")
+    precondition(isolated as? Bool == true)
+    _ = try await page.evaluateJavaScript("document.title = 'Background'")
+    try await wait("background title") { page.title == "Background" }
+    precondition(reports.last == "/new" && press("1"))
+    precondition(!page.isHidden && linked.isHidden && reports.last == "Background")
+    precondition(press("=") && page.pageZoom > 1 && linked.pageZoom == 1)
+    precondition(press("0") && page.pageZoom == 1)
+    let controls = root.subviews.flatMap(\.subviews)
+    let strip = controls.compactMap { $0 as? NSSegmentedControl }.first!
+    precondition(strip.label(forSegment: 0) == "Background" && strip.selectedSegment == 0)
+    precondition(press("f"))
+    let search = controls.compactMap { $0 as? NSSearchField }.first!
+    precondition(search.currentEditor() != nil)
+    search.stringValue = "Find this"
+    precondition(search.sendAction(search.action, to: search.target))
+    try await wait("toolbar search") { reports.last == "Match found" }
+    strip.selectedSegment = 1
+    precondition(strip.sendAction(strip.action, to: strip.target))
+    precondition(press("w"))
+    precondition(pages().count == 1 && linked.navigationDelegate == nil && linked.uiDelegate == nil)
+    precondition(!page.isHidden && page.canGoForward)
+    precondition(press("t"))
+    try await wait("new article") { pages().count == 2 && pages().last?.title == "/second" }
+    precondition(press("t") && press("t") && press("t"))
+    precondition(pages().count == 4 && reports.last == "Close a tab before opening another article")
+    precondition(press("w") && press("w") && press("w") && !page.isHidden)
+    window.makeFirstResponder(nil)
+    precondition(!press("t") && pages().count == 1)
+    try pane.command("focus", args: [:])
     try pane.command("capture", args: [:])
     try await wait("snapshot") { root.subviews.contains { ($0 as? NSImageView)?.image != nil } }
     precondition(page.isHidden)
@@ -85,6 +131,35 @@ import WebKit
     precondition(bytes == Data("receipt".utf8))
     browser.instance.destroy()
   }
+
+  @MainActor private static func checkPermissions(
+    _ page: WKWebView, _ wait: @MainActor (String, () -> Bool) async throws -> Void
+  ) async throws {
+    let frame = MainDocument()
+    let controller = page.configuration.userContentController
+    controller.add(frame, contentWorld: .defaultClient, name: "document")
+    _ = try await page.evaluateJavaScript(
+      "window.webkit.messageHandlers.document.postMessage('ready'); true", in: nil,
+      contentWorld: .defaultClient)
+    try await wait("main document") { frame.value != nil }
+    controller.removeScriptMessageHandler(forName: "document", contentWorld: .defaultClient)
+    let source = frame.value!
+    var decision: WKPermissionDecision?
+    page.uiDelegate?.webView?(
+      page, requestMediaCapturePermissionFor: source.securityOrigin,
+      initiatedByFrame: source, type: .cameraAndMicrophone
+    ) { decision = $0 }
+    try await wait("capture policy") { decision != nil }
+    precondition(decision == .deny)
+    if #available(macOS 27, *) {
+      var location: WKPermissionDecision?
+      page.uiDelegate?.webView?(
+        page, requestGeolocationPermissionFor: source.securityOrigin, initiatedByFrame: source
+      ) { location = $0 }
+      try await wait("location policy") { location != nil }
+      precondition(location == .deny)
+    }
+  }
 }
 
 @MainActor private final class Receipt: NSObject, WKDownloadDelegate {
@@ -100,4 +175,13 @@ import WebKit
   }
 
   func downloadDidFinish(_ download: WKDownload) { finished = true }
+}
+
+@MainActor private final class MainDocument: NSObject, WKScriptMessageHandler {
+  var value: WKFrameInfo?
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    if message.frameInfo.isMainFrame { value = message.frameInfo }
+  }
 }
