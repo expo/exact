@@ -480,7 +480,7 @@ component App
                 .into_iter()
                 .find_map(|id| Some((id, h.scene.row::<TabBar>(id)?)))
                 .unwrap();
-            (id, row.hidden)
+            (id, row.0.hidden)
         };
         let (top, bottom) = (h.node("top"), h.node("bottom"));
         for wide in [false, true, false] {
