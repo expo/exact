@@ -447,6 +447,18 @@ fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
 }
 
 #[test]
+fn dynamic_archives_reorder_sections_on_ios_only() {
+    for (target, cfgs, expected) in [
+        ("aarch64-apple-ios", &[][..], true),
+        ("aarch64-apple-darwin", &["exact_host_appkit"][..], false),
+    ] {
+        let args = dynamic_recipe("out", target, "rust-vectors", "inputs", true, cfgs);
+        let linked = args.iter().any(|a| a.contains("exact_section_reorder"));
+        assert_eq!(linked, expected, "{target}");
+    }
+}
+
+#[test]
 fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
     let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
@@ -567,5 +579,24 @@ fn grouped_reorder_links_focus_and_row_lookup_only_for_a_bound_list() {
         }
         .emit(&mut links);
         assert_eq!(links.contains("func hasReorderGrips("), expected);
+    }
+}
+
+#[test]
+fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
+    for simulator in [false, true] {
+        assert!(archive_recipes(simulator)
+            .iter()
+            .all(|args| args.iter().any(|s| s.contains("exact_no_field_defaults"))));
+    }
+    let plan = contract::compile_path(&crate::root().join("apps/notes/app.contract")).unwrap();
+    for development in [false, true] {
+        let mut selected = Selected::for_build(&BuildAction::Link, development);
+        selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let (dedicated, archive) = selected.select_session_archive(Some(&plan), false, false, None);
+        assert!(!dedicated, "Notes exercises the general session");
+        assert!(archive.unwrap().field_defaults);
     }
 }
