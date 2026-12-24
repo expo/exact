@@ -12,7 +12,7 @@ class Text {
   contains(n){return n===this;}
 }
 class Element {
-  constructor(tag,document){this.tagName=tag.toUpperCase();this.ownerDocument=document;this.childNodes=[];this.attrs={};this.dataset={};this.parentElement=null;this._value='';}
+  constructor(tag,document){this.tagName=tag.toUpperCase();this.ownerDocument=document;this.childNodes=[];this.attrs={};this.dataset={};this.parentElement=null;this._value='';this.style={};}
   get parentNode(){return this.parentElement;}
   get isConnected(){return this===this.ownerDocument.body||this.parentElement?.isConnected===true;}
   get children(){return this.childNodes.filter(n=>n instanceof Element);}
@@ -120,7 +120,7 @@ export async function run(p,html,door){
     go(url);
     for(const handler of [...handlers,interception.handler].filter(Boolean))await handler();
   }
-  const context=vm.createContext({document,navigation,requestAnimationFrame(){},scrollTo(){},console,crypto,AbortController,DOMException,structuredClone,performance,
+  const context=vm.createContext({document,navigation,requestAnimationFrame(){},scrollTo(){},getComputedStyle:()=>({}),console,crypto,AbortController,DOMException,structuredClone,performance,
     location,URL,URLSearchParams,history:{state:null,length:1,pushState(state,_,url){this.state=state;this.length++;go(url);},replaceState(state,_,url){this.state=state;go(url);},back(){},forward(){},go(){}},
     addEventListener(name,f){listeners.set(name,f);},
     removeEventListener(name,f){if(listeners.get(name)===f)listeners.delete(name);},
