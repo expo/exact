@@ -1271,7 +1271,7 @@ pub fn uikit_node_style<'p, 'plan>(
                 && presentation::carries(plan, binding)
         };
         let carried = carried
-            // UIKit chooses the side for menus and panels anchored to their invoker.
+            // Only an anchored panel can prefer a side. UIKit places menus itself.
             || (id == StyleId::PositionArea as u32 && anchored(site))
             || presented
             || presentation::scale_origin(plan, &node, binding)
