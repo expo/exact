@@ -403,7 +403,8 @@ pub type SlotChanges<'a> = (
 pub trait Scope {
     /// If `derive` is a value-prop placeholder of the active compiled-once component frame,
     /// evaluate the caller's argument expression in the caller's lexical scope (`LLP 1243.002` D2).
-    /// Returns `Ok(None)` outside a component frame or for non-prop derives.
+    /// A scope can also answer another at-read derive whose value it can look up.
+    /// `Ok(None)` leaves the derive's body to run.
     fn component_prop(
         &mut self,
         _plan: &Plan,

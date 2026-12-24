@@ -123,6 +123,17 @@ impl DevFrame {
             slots: Vec::new(),
         }
     }
+
+    /// The region whose at-read derives this frame owns.
+    fn region(&self) -> Option<u32> {
+        match self.kind {
+            FrameKind::When { region, .. }
+            | FrameKind::Row { region, .. }
+            | FrameKind::Bound { region, .. } => Some(region),
+            FrameKind::ComponentUse { carrier_region, .. } => Some(carrier_region),
+            FrameKind::Fill { .. } => None,
+        }
+    }
 }
 
 #[inline]
@@ -373,6 +384,26 @@ impl DevScope<'_> {
         index.lookup(query, &list, key.as_str()?)
     }
 
+    /// Answer an at-read derive from the index. The reader can stand in a row below the
+    /// derive's owner, so the key reads only the frames up to the owner.
+    fn owned_lookup(&mut self, derive: u32) -> Option<Value> {
+        let row = self.plan.unsettled_body(derive)?;
+        if self.tracked_reads.is_some() || self.state.index.lookups.is_empty() {
+            return None;
+        }
+        let end = row.owner.map_or(Some(0), |arm| {
+            let region = Some(self.plan.arm(arm).region.0);
+            Some(self.frames.iter().rposition(|f| f.region() == region)? + 1)
+        })?;
+        let mut owner = DevScope {
+            frames: &self.frames[..end],
+            extra_derives: self.extra_derives,
+            tracked_reads: None,
+            ..*self
+        };
+        owner.lookup(row.body)
+    }
+
     fn frame_at(&self, depth: u16, pc: usize) -> Result<&FrameKind, Trap> {
         row_or_bound_frame_at(self.frames, depth).ok_or(Trap::BadScope { pc, depth })
     }
@@ -386,7 +417,10 @@ impl Scope for DevScope<'_> {
         _pc: usize,
         _depth: usize,
     ) -> Result<Option<Value>, Trap> {
-        Ok(frame_prop(self.frames, derive).and_then(|(_, v)| v.cloned()))
+        Ok(match frame_prop(self.frames, derive) {
+            Some((_, value)) => value.cloned(),
+            None => self.owned_lookup(derive),
+        })
     }
 
     fn routes(&self) -> Option<&Routes> {
@@ -535,21 +569,14 @@ impl Scope for DevScope<'_> {
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         let mut depth = 0u16;
         for f in self.frames.iter().rev() {
-            match &f.kind {
-                FrameKind::ComponentUse { carrier_region, .. } => {
-                    if region == Some(*carrier_region) {
-                        return Some(depth);
-                    }
-                }
-                FrameKind::When { region: r, .. }
-                | FrameKind::Row { region: r, .. }
-                | FrameKind::Bound { region: r, .. } => {
-                    if region == Some(*r) {
-                        return Some(depth);
-                    }
-                    depth = depth.checked_add(1)?;
-                }
-                FrameKind::Fill { .. } => {}
+            if region.is_some() && region == f.region() {
+                return Some(depth);
+            }
+            if !matches!(
+                f.kind,
+                FrameKind::ComponentUse { .. } | FrameKind::Fill { .. }
+            ) {
+                depth = depth.checked_add(1)?;
             }
         }
         region.is_none().then_some(depth)
