@@ -86,4 +86,5 @@
 # The end of a composition carries text that the address check follows (+1 line).
 # A box can keep its place out of Back and Forward, and any other word for it is refused (+40 lines).
 # A session places the window for a page that scrolls the document, under its pinned header (+52 lines).
-lines = 6421
+# Changes land side by side, so the limit keeps room for about thirty lines.
+lines = 6450
