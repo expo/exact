@@ -29,7 +29,7 @@ type FocusListener = (exact_core::SlotId, EventKind, Option<Value>);
 
 pub(super) struct Receiver {
     #[cfg(exact_mac_focus)]
-    focus_out: Option<(exact_core::SlotId, Vec<FocusListener>)>,
+    pub(super) focus_out: Option<(exact_core::SlotId, Vec<FocusListener>)>,
     #[cfg(exact_geometry_observers)]
     pub readings: input::observations::Readings,
     pub(super) epoch: reply_authority::ReplyEpoch,
