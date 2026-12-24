@@ -124,6 +124,8 @@ fn launch(
             font,
             channels,
             false,
+            #[cfg(feature = "notifications")]
+            None,
         )
     });
     input.send(Action::Size(540, 480)).unwrap();

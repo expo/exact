@@ -468,6 +468,8 @@ impl ViewCommand {
 }
 
 pub struct Services {
+    #[cfg(all(feature = "script", feature = "notifications"))]
+    pub(crate) application: Option<crate::worker::Worker<false>>,
     methods: BTreeMap<String, Method>,
     pub(crate) mounts: Mounts,
     pub(crate) foreground: Arc<Foreground>,
@@ -605,6 +607,8 @@ impl Services {
             pending: BTreeMap::new(),
         }));
         Ok(Self {
+            #[cfg(all(feature = "script", feature = "notifications"))]
+            application: None,
             foreground: Arc::default(),
             mounts: Mounts::default(),
             methods,
@@ -655,6 +659,12 @@ impl Calls for Services {
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
+        #[cfg(all(feature = "script", feature = "notifications"))]
+        if !self.exports.contains_key(source) {
+            if let Some(worker) = &mut self.application {
+                return worker.call(source, args, answer);
+            }
+        }
         let key = answer.key();
         let prepare = || {
             let export = self

@@ -60,9 +60,6 @@ pub(super) fn collection(
     release: bool,
 ) -> Result<(api::App, exact_plan::Plan), String> {
     let root = map.compiled_app_root();
-    if api::providers::reminders(plan.plan()) {
-        return Err("On Linux, use scheduleLocal in a standalone app without collections.".into());
-    }
     if drawing::setting(root)?.is_some() {
         return Err("Linux drawings need an ordinary Contract app.".into());
     }
@@ -79,6 +76,13 @@ pub(super) fn collection(
         return Err(
             "Use app.ts without bundled bytecode or a Rust worker in a Linux collection.".into(),
         );
+    }
+    if api::providers::reminders(plan.plan()) {
+        if plan.account_partition().is_some() {
+            return Err("Use scheduleLocal with a device-local collection on Linux. Omit the account partition.".into());
+        }
+        let app = providers::reminders(map, plan.plan(), dev, release, Some(bytes))?;
+        return Ok((app, plan.plan().clone()));
     }
     if plan.account_partition().is_none() {
         if !script {
@@ -145,8 +149,11 @@ fn ordinary(
                 "To use scheduleLocal on Linux, omit host.linux.drawing from app.json.".into(),
             );
         }
-        if package.is_some() || root.join("app.ts").exists() || root.join("app.ibc").exists() {
-            return Err("Use scheduleLocal without an app worker on Linux. Omit app.ts, app.ibc and rust.module.package.".into());
+        if root.join("app.ts").exists() || package.is_some() || root.join("app.ibc").exists() {
+            return Ok((
+                providers::reminders(map, plan, dev, release.is_some(), None)?,
+                None,
+            ));
         }
     }
     if let Some(drawing) = drawing {

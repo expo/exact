@@ -205,7 +205,7 @@ fn notebook_script(path: &str, runner: &str) {
             "  resource summary = heading(draft) as shape string else empty()\n  resource wall",
         )
         .replace("    column gap=8:", "    column gap=8:\n      text summary");
-    fs::write(root.join("app.contract"), source).unwrap();
+    fs::write(root.join("app.contract"), &source).unwrap();
     fs::write(
         root.join("app.ts"),
         r#"import type { TypeScriptSources } from "./app.contract";
@@ -229,6 +229,38 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
     assert_eq!(presenter.runner(), runner);
     assert!(super::needs_verification(presenter, false));
     assert!(!super::can_prelaunch(presenter));
+    if path == "fixtures/local" {
+        let manifest = root.join("app.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        json["packages"] = serde_json::json!(["@exact/notifications"]);
+        json["grants"] = serde_json::json!(["notifications.deliver"]);
+        fs::write(manifest, json.to_string()).unwrap();
+        let body = source
+            .replace(
+                "  action add:",
+                r#"  action remind:
+    post(id="one", title=summary)
+  action add:"#,
+            )
+            .replace(
+                "      text summary",
+                r#"      button "Remind" press=remind"#,
+            );
+        fs::write(
+            root.join("app.contract"),
+            format!("use scheduleLocal as post from \"@exact/notifications\"\n{body}"),
+        )
+        .unwrap();
+        let (linked, plan, _) = build().unwrap();
+        assert_eq!(linked.provider(&plan), super::api::Provider::Providers);
+        let bytes = super::api::encode(&linked, &plan).unwrap();
+        use sha2::{Digest, Sha256};
+        let decode = super::api::providers::decode;
+        assert!(decode(&bytes, [0; 32]).is_err());
+        let (_, decoded) = decode(&bytes, Sha256::digest(&bytes).into()).unwrap();
+        assert_eq!(decoded, plan);
+    }
     fs::write(
         module,
         "export const preview = (s: string): string => s.length;",

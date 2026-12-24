@@ -68,7 +68,7 @@ pub struct App {
 #[derive(Clone, Debug)]
 pub enum Payload {
     #[cfg(feature = "providers")]
-    Providers([u8; 32]),
+    Providers(providers::Linked),
     #[cfg(feature = "activities")]
     Activities(Vec<activity::Placement>),
     #[cfg(feature = "activity-queries")]
@@ -610,6 +610,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
+            #[cfg(feature = "providers")]
+            Provider::Providers if providers::collection(app) && !other_commands => {}
             provider if provider.collection() && !other_commands && app.workspace.is_none() => {}
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "script")]
@@ -1298,10 +1300,7 @@ pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
     app.images.photos.append(&mut body);
     match &app.payload {
         #[cfg(feature = "providers")]
-        Some(Payload::Providers(id)) => {
-            body.extend_from_slice(id);
-            body.extend_from_slice(&plan.encode());
-        }
+        Some(Payload::Providers(data)) => data.encode(&mut body, plan),
         #[cfg(feature = "activities")]
         Some(Payload::Activities(entry)) => activity::encode(&mut body, entry, plan)?,
         #[cfg(feature = "activity-queries")]

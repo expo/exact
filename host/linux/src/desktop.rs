@@ -3,7 +3,7 @@
 pub mod account;
 #[cfg(feature = "documents")]
 mod documents;
-#[cfg(feature = "script")]
+#[cfg(any(feature = "script", all(feature = "notifications", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
@@ -689,6 +689,31 @@ pub fn run_providers(
     let editors = editor::Inbox::connect(&mut calls, factories, &views)?;
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return Ok(());
+    }
+    #[cfg(feature = "notifications")]
+    if let Some(api::Payload::Providers(data)) = &app.payload {
+        #[cfg(feature = "script")]
+        if let Some(code) = &data.module {
+            calls.application = Some(script::Worker::open(plan.clone(), code.clone(), None)?);
+        }
+        #[cfg(feature = "origin")]
+        if let Some(envelope) = data.envelope()? {
+            let mut options = Options::collection(true, &plan, dev);
+            options.entry = entry;
+            options.editors = editors;
+            return window(app.name.clone(), options, move |font, channels| {
+                origin::run(
+                    data_dir(&app)?,
+                    app,
+                    envelope,
+                    catalogue,
+                    font,
+                    channels,
+                    dev,
+                    Some(calls),
+                )
+            });
+        }
     }
     use api::providers::Transport;
     let options = Options {

@@ -23,8 +23,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone macOS and Linux apps without collections can call
-  `scheduleLocal`. On Linux, omit the app worker, `host.linux.updates`
+- Standalone macOS apps without collections can call `scheduleLocal`.
+- On Linux, ordinary apps and device-local collections can call
+  `scheduleLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
@@ -475,9 +476,9 @@ component App:
 
 ### `@exact/notifications`
 
-The web supports local reminders and Web Push. Standalone macOS and Linux
-apps without collections support `scheduleLocal`. On Linux, keep the app
-logic in Contract. Omit `app.ts`, `app.ibc`, the Rust worker,
+The web supports local reminders and Web Push. Standalone macOS apps
+without collections support `scheduleLocal`. Linux also supports device-local
+collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates` and `host.linux.drawing`. Standalone iOS apps without
 collections, Canvas drawers or `worlds` support both `scheduleLocal` and
 registration with Apple Push Notification service (APNs).

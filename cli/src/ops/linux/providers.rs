@@ -79,7 +79,7 @@ impl Sources {
     fn verified(root: &Path, plan: &Plan, app: &api::App) -> Result<(Self, [u8; 32]), String> {
         let sources = Self::collect(root, plan)?;
         let input = sources.identity();
-        if !matches!(&app.payload, Some(api::Payload::Providers(id)) if *id == input) {
+        if !matches!(&app.payload, Some(api::Payload::Providers(data)) if data.input == input) {
             return Err("Linux provider inputs changed during the build".into());
         }
         Ok((sources, input))
@@ -169,6 +169,41 @@ pub(super) fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<api::App, 
         return Err("Linux module packages cannot yet be combined with an app worker".into());
     }
     api::providers::describe(root, plan, dev, Sources::collect(root, plan)?.identity())
+}
+
+pub(super) fn reminders(
+    map: &contract::SourceMap,
+    plan: &Plan,
+    dev: bool,
+    release: bool,
+    collection: Option<Vec<u8>>,
+) -> Result<api::App, String> {
+    let root = map.compiled_app_root();
+    if root.join("app.ibc").exists()
+        || exact_static_web::rust_snapshot::package(root)
+            .map_err(|e| e.detail)?
+            .is_some()
+    {
+        return Err("To use scheduleLocal on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.".into());
+    }
+    if !contract::kept_secret_names(root).is_empty() {
+        return Err("Use scheduleLocal without kept secrets on Linux.".into());
+    }
+    let linked = api::providers::Linked {
+        input: Sources::collect(root, plan)?.identity(),
+        collection,
+        module: root
+            .join("app.ts")
+            .exists()
+            .then(|| super::compile_script(map, plan, &[], release))
+            .transpose()?,
+    };
+    if let Some(envelope) = linked.envelope()? {
+        if envelope.plan() != plan {
+            return Err("The Linux collection changed during the build.".into());
+        }
+    }
+    linked.describe(root, plan, dev)
 }
 
 const MANIFEST: &str = r#"
@@ -272,11 +307,27 @@ pub(super) fn link(
         Transport::Reads => ("reads", "reads.lock"),
         Transport::Sends => ("sends", "sends.lock"),
     };
+    let mut bound = app.clone();
+    let Some(api::Payload::Providers(data)) = &mut bound.payload else {
+        unreachable!()
+    };
     let mut features = extra.to_owned();
     if sources.files.contains_key("src/reminders.json") {
         features.push_str(r#"", "notifications"#);
     }
     let mut lock = lock.to_owned();
+    for (name, needed) in [
+        ("origin", data.collection.is_some()),
+        ("script", data.module.is_some()),
+    ] {
+        if needed {
+            features.push_str(&format!(r#"", "{name}"#));
+            lock = format!("{name}-{lock}");
+        }
+    }
+    if data.collection.is_some() && data.module.is_none() {
+        features.push_str(r#"", "commands"#);
+    }
     for (name, needed) in [("camera", sources.camera), ("clipboard", sources.clipboard)] {
         if needed {
             features.push_str(&format!(r#"", "{name}"#));
@@ -305,8 +356,7 @@ pub(super) fn link(
     ] {
         hash.update(Sha256::digest(part));
     }
-    let mut bound = app.clone();
-    bound.payload = Some(api::Payload::Providers(hash.finalize().into()));
+    data.input = hash.finalize().into();
     let data = api::encode(&bound, plan)?;
     sources.main(&data);
     let tmp = tempfile::tempdir().map_err(io)?;
