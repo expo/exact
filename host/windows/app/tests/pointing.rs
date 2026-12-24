@@ -359,6 +359,22 @@ fn seeded_a_key_rests_on_a_snap_position() {
 }
 
 #[test]
+fn seeded_end_reaches_the_end_of_a_long_snapping_list() {
+    let mut display = open(
+        r##"component App:
+  view:
+    list width="100%" height="100%" listStyle="none" virtualized=true estimated-item-height=100 scroll-snap-type="y mandatory":
+      for n in range(1000) key=n:
+        box width=200 height=100 flex-shrink=0 scroll-snap-align="start"
+"##,
+    );
+    for (name, offset) in [("End", 99_800.), ("ArrowUp", 99_700.), ("Home", 0.)] {
+        send(&mut display, Stroke(name, Default::default(), false));
+        assert_eq!(offsets(&display).1, offset, "{name}");
+    }
+}
+
+#[test]
 fn seeded_a_key_goes_on_from_the_control_that_the_focus_shows() {
     let mut display = open(
         r##"component App:

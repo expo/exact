@@ -165,8 +165,10 @@ where
             }
             if let Some((next, most)) = self.scroll_step(id, &by) {
                 #[cfg(feature = "pointing")]
-                if self.snaps(id, crate::bars::Axis::Down) {
-                    let by = by(self.port(id).unwrap().0.height);
+                let by = by(self.port(id).unwrap().0.height);
+                // Home and End pass the rows that a long list holds now, so they go to its ends.
+                #[cfg(feature = "pointing")]
+                if by.is_finite() && self.snaps(id, crate::bars::Axis::Down) {
                     let Some(rest) = self.destination(id, crate::bars::Axis::Down, by) else {
                         continue;
                     };
