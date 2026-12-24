@@ -803,7 +803,10 @@ pub(crate) fn script(
     }
     js.push_str(&crate::app_data::esm::runtime(plan));
     js.push_str(&crate::world::runtime(plan, development));
-    js.push_str(&crate::modules::runtime(plan, census));
+    let (providers, close) = crate::modules::runtime(plan, census);
+    js.push_str(&providers);
+    // Retire requests first so a provider's own shutdown can't fail a live request.
+    runtime.patch("/*modules.retire*/", &close)?;
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan, page.cold));
     js.push_str(crate::wall_time::elements(plan));

@@ -632,13 +632,13 @@ pub(crate) fn handler(
     local::handler(plan, h, handler)
 }
 
-pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
-    if !plan.facts.modules.enabled() {
-        return String::new();
-    }
+pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> (String, String) {
     let m = &plan.facts.modules;
+    if !m.enabled() {
+        return Default::default();
+    }
     // A popup must open in the press handler, even before the module host downloads.
-    let mut init = optional(m.browser, || {
+    let reader = optional(m.browser, || {
         let source = include_str!("../../modules/packages/in-app-browser/web/in-app-browser.mjs")
             .strip_prefix("export ")
             .unwrap();
@@ -648,23 +648,20 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let host = !m.loaders.is_empty();
     let mounted = "$modReady.then(h=>h.call(ext,op,args,signal,command,v=>moduleSample(entry,v)))";
     let direct = "$browser[op](args[0],signal)";
-    let (call, stop) = match (m.browser, host) {
-        (true, true) => (
-            format!("(ext==='{BROWSER}'?{direct}:{mounted})"),
-            "{$browser.destroy();$modHost?.destroy();}",
-        ),
-        (true, false) => (direct.into(), "$browser.destroy();"),
-        _ => (mounted.into(), "$modHost?.destroy();"),
+    let call = match (m.browser, host) {
+        (true, true) => format!("(ext==='{BROWSER}'?{direct}:{mounted})"),
+        (true, false) => direct.into(),
+        _ => mounted.into(),
     };
-    if host {
-        init.push_str(&module_host(plan, census));
-    }
-    format!(
-        "{init}function moduleSend(idx,ext,op,args,command){{send(idx,[ext,op,command],args);}}\
+    let close = pick(m.browser, "$browser.destroy();");
+    let unmount = pick(host, "$modHost?.destroy();");
+    let mount = optional(host, || module_host(plan, census));
+    let setup = format!(
+        "{reader}{mount}function moduleSend(idx,ext,op,args,command){{send(idx,[ext,op,command],args);}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;\
-        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
-        addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
-    )
+        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}"
+    );
+    (setup, format!("{close}{unmount}"))
 }
 
 fn module_host(plan: &Plan, census: &crate::census::Census) -> String {

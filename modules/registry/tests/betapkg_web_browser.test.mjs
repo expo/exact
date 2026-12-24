@@ -491,7 +491,9 @@ test("published source links isolate the tab and answer when it closes", async (
     }));
     writeFileSync(join(app, "app.contract"), `use openBrowser, BrowserResult from "@exact/in-app-browser"
 component App:
-  mutation reader as shape BrowserResult
+  state errors = 0 persist
+  mutation reader as shape BrowserResult on failed(e):
+    errors = errors + 1
   derive done = match reader { case some(r) => r.dismissed, case none => false }
   action read(link: string):
     send reader = openBrowser(url=link)
@@ -499,6 +501,7 @@ component App:
     column:
       button "Invalid" press=read("file:///private")
       button "Source" press=read("https://example.org/article")
+      text \`\${errors}\` testId="errors"
       text (done ? "Dismissed" : failed(reader) ? "Failed" : "Ready")
 `);
     publishApp(app, site);
@@ -529,6 +532,8 @@ component App:
       await page.getByText("Invalid").click();
       await page.getByText("Failed").waitFor();
       expect(page.context().pages()).toHaveLength(1);
+      const errors = page.getByTestId("errors");
+      expect(await errors.textContent()).toBe("2");
       const popup = page.waitForEvent("popup");
       await page.getByText("Source").click();
       const tab = await popup;
@@ -547,6 +552,8 @@ component App:
       const closed = pending.waitForEvent("close");
       await page.reload();
       await closed;
+      // Only the blocked popup and the invalid URL failed.
+      expect(await errors.textContent()).toBe("2");
       await page.close();
     });
   } finally {
