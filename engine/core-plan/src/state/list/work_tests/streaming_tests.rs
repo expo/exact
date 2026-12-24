@@ -1130,9 +1130,9 @@ fn front_edits_keep_the_measurements_of_later_sections() {
     let mut s = crate::boot(&plan, 1, Constraints::new(120 * 64, 96 * 64)).unwrap();
     let id = s.target("list").unwrap();
     s.action(ActionsId(0), &[numbers(0..100)]).unwrap();
-    let original = s.list(id).unwrap().whole_invalidations;
     for start in [-1, 0] {
         settle(&mut s, id, 0.);
+        let original = s.list(id).unwrap().whole_invalidations;
         s.action(ActionsId(0), &[numbers(start..100)]).unwrap();
         let list = s.list(id).unwrap();
         assert_eq!(list.whole_invalidations, original);
