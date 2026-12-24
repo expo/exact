@@ -1199,6 +1199,8 @@ fn macos_recording_level_rejects_a_late_start() {
         "swiftc",
         "-swift-version",
         "6",
+        "-sdk",
+        ctx.sdk,
         "-target",
         ctx.triple,
         "-I",
