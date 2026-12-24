@@ -1109,6 +1109,10 @@ for (const [what, name, routes, path] of [
   ['the first page of a tab also decides the other tabs', 'guard-tab', `  tab detail "/" render=request
   tab account "/account" render=request
     when "no" == "yes" else redirect login`, '/'],
+  ['a page above a tab that stands on another page decides', 'guard-nested-tab', `  section "/section" render=build
+    tab home "/" render=request
+      detail "/detail" render=client
+        when "no" == "yes" else redirect login`, '/detail'],
 ]) published(`a guard on ${what}`, name, `routes nav:
 ${routes}
   login "/login" render=request
