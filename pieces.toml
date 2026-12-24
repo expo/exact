@@ -2664,6 +2664,7 @@ grow = [
   [30, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [56, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
   [20, "Android panels and cards play layout transitions with their children inside."],
+  [2, "The viewport keeps the last report of a screen reader."],
 ]
 
 [[piece]]
@@ -5366,6 +5367,7 @@ grow = [
   [57, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [54, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [9, "Clip macOS box shadows at the border and drop them downward. An outer shadow with a positive vertical offset rose above its box, and a negative spread left a faint shape inside a translucent box."],
+  [168, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
 ]
 
 [[piece]]
