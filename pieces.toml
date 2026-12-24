@@ -522,6 +522,7 @@ grow = [
   [1, "Reserve the web marker of a list section's position. A windowed grouped list on the web marks the wrapper of each section with `data-section-pos`."],
   [152, "Web pages retire hidden component state, refresh copied rows and returning labels, preserve shared drafts and fragment focus, replay early input and close menus when Tab leaves them."],
   [65, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
+  [18, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
 ]
 
 [[piece]]
@@ -3975,6 +3976,7 @@ grow = [
   [18, "A list of displays that Windows does not finish is an error, and the question before a screen picture can belong to the window that asks."],
   [389, "An app can read one foreground position on iOS, Android and the web without its own native modules, and a request ends with its caller, its deadline or its screen."],
   [74, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
+  [349, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
 ]
 
 [[piece]]
