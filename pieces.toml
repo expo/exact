@@ -1572,6 +1572,7 @@ grow = [
   [264, "Apple providers and the Mac release host can import Swift packages that depend on C libraries by using the selected destination’s module maps, header paths and system links."],
   [246, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
   [1, "Link UIKit glass and blur in the stampable iOS device host. Both development templates can load a plan that uses materials even when the placeholder does not."],
+  [8, "A UIKit link menu rejects commands from a replaced page even when the new page reuses the same link and destination."],
 ]
 
 [[piece]]
