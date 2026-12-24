@@ -179,19 +179,24 @@ fn empty_day_is_unselected_until_chosen() {
     let file = fs::read_to_string(apple.join("swift/FilePicker.swift")).unwrap();
     let selected = date.replace("value.valid ? components : nil", "components");
     let retained = file.replace("superview == nil", "superview != nil");
-    let stale = file.replace(
+    let stale_cancel = file
+        .replace("let input = finish(request)", "finish(request) != nil")
+        .replace(r#"deliver(input, "","#, r#"deliver(request.input, "","#);
+    let stale_import = file.replace(
         "let input, self?.deliver(input, files.payload)",
         "input != nil, self?.deliver(request.input, files.payload)",
     );
     assert_ne!(date, selected);
     assert_ne!(file, retained);
-    assert_ne!(file, stale);
+    assert_ne!(file, stale_cancel);
+    assert_ne!(file, stale_import);
     let date_path = dir.path().join("DatePicker.swift");
     let file_path = dir.path().join("FilePicker.swift");
     for (calendar, documents, expected) in [
         (&selected, &file, "Unexpected selected day"),
         (&date, &retained, "Removed input received cancel"),
-        (&date, &stale, "Stale import revision"),
+        (&date, &stale_cancel, "Stale cancel revision"),
+        (&date, &stale_import, "Stale import revision"),
         (&date, &file, "Calendar checks passed"),
     ] {
         fs::write(&date_path, calendar).unwrap();

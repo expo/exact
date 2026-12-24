@@ -168,7 +168,7 @@ final class SessionView {
     file.documentPickerWasCancelled(current)
     file.documentPickerWasCancelled(current)
     precondition(host.events == ["filecancel"] && host.turns == before + 1)
-    precondition(host.fileRevisions == [scene.header.revision])
+    if host.fileRevisions != [scene.header.revision] { report("Stale cancel revision") }
     let stale = await openFile(from: owner)
     scene.generation += 1
     file.documentPickerWasCancelled(stale)
@@ -181,13 +181,16 @@ final class SessionView {
     owner.present(sheet, animated: false)
     await wait { sheet.view.window != nil && !sheet.isBeingPresented }
     sheet.view.addSubview(file)
+    func reuseBeforeApply() {
+      host.views.removeValue(forKey: 8)
+      file.removeFromSuperview()
+      // Reattach before a new generation can mask a retained request.
+      host.views[8] = file
+      sheet.view.addSubview(file)
+    }
     let removed = await openFile(from: sheet)
     host.events.removeAll()
-    host.views.removeValue(forKey: 8)
-    file.removeFromSuperview()
-    // Reattach without applying a new generation so only retirement can reject the late reply.
-    host.views[8] = file
-    sheet.view.addSubview(file)
+    reuseBeforeApply()
     file.documentPickerWasCancelled(removed)
     if !host.events.isEmpty { report("Removed input received cancel") }
     await wait { sheet.presentedViewController == nil }
@@ -199,7 +202,9 @@ final class SessionView {
     let bytes = Data("document".utf8)
     try bytes.write(to: source)
     let directory = root.appendingPathComponent("picked")
-    enum Outcome: CaseIterable { case delivered, replaced, disabled, inert, refused, inputOnly }
+    enum Outcome: CaseIterable {
+      case delivered, replaced, disabled, inert, refused, inputOnly, failed, removedDuringFailure
+    }
     for outcome in Outcome.allCases {
       let turns = host.turns
       host.events.removeAll()
@@ -217,20 +222,27 @@ final class SessionView {
       file.documentPicker(removed, didPickDocumentsAt: [source])
       file.documentPickerWasCancelled(removed)
       precondition(sheet.presentedViewController === active && host.events.isEmpty)
+      let title = file.currentTitle
+      let fails = outcome == .failed || outcome == .removedDuringFailure
+      let url = fails ? root.appendingPathComponent("missing.txt") : source
+      file.documentPicker(active, didPickDocumentsAt: [url])
       active.dismiss(animated: false)
-      file.documentPicker(active, didPickDocumentsAt: [source])
       file.documentPicker(active, didPickDocumentsAt: [source])
       file.documentPickerWasCancelled(active)
       // Advance the scene before the copy can return to the main actor.
       scene.header.revision += 3
       scene.authority = NSObject()
       if outcome == .replaced { scene.generation += 1 }
+      if outcome == .removedDuringFailure { reuseBeforeApply() }
       scene.blocked = outcome == .inert
       scene.flags = outcome == .disabled ? SceneFlag.disabled : 0
       // The request holds the opening authority until the copy finishes.
       precondition(host.fileAuthority != nil)
       await wait { self.host.fileAuthority == nil }
-      if outcome == .replaced || outcome == .disabled || outcome == .inert {
+      if fails {
+        precondition(host.events.isEmpty && host.turns == turns)
+        precondition((file.currentTitle != title) == (outcome == .failed))
+      } else if outcome == .replaced || outcome == .disabled || outcome == .inert {
         precondition(host.events.isEmpty && host.turns == turns)
         scene.blocked = false
         scene.flags = 0
