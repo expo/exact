@@ -302,6 +302,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.dismiss_menu(depth);
                 Ok(())
             }
+            Action::Click(t, x, y, held, detail) => {
+                self.press_with(t.node, held.click(t.node, x, y, detail))
+            }
             Action::Press(t) | Action::Menu(t, _) => self.press(t.node),
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {

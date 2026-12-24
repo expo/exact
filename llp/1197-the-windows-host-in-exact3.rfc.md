@@ -499,7 +499,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Primary click.** On [button release](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-lbuttonup)
   take Shift and Control from the message and Alt and Meta from the
   window thread's keyboard state. Keep these with the signed client
-  point. Use the displayed scale for both the hit and the coordinates
+  point. Treat `WM_LBUTTONDBLCLK` as a second down and send the count
+  on release. Use the displayed scale for both the hit and the coordinates
   sent to the handler. Require the original control to remain under
   the pointer. Cancel on capture loss or a stale release. A handler
   can request a trailing `MouseEvent` after its bound arguments

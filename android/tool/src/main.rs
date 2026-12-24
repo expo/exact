@@ -101,7 +101,10 @@ fn run() -> Result<()> {
             flag("child_order", host::needs_child_order(&plan));
             flag("material_backdrop", host::needs_material_backdrop(&plan));
             flag("gestures", host::needs_gestures(&plan));
-            flag("tap_positions", plan.uses_tap_positions());
+            flag(
+                "tap_positions",
+                plan.uses_tap_positions() || plan.reads_mouse_record(),
+            );
             use exact_plan::{input::TEXT_ROOT_TABLES, Plan};
             let fixed = exact_core_plan::plain_text_root(&plan)
                 && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok();

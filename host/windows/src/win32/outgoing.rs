@@ -135,7 +135,7 @@ pub(super) fn receive<C: crate::Sources>(
     let ticket = message.lift.take()?;
     let view = &display.view;
     match view.accept(message)? {
-        Input::Down(..) => return Some(ticket),
+        Input::Down(..) | Input::DoubleDown(..) => return Some(ticket),
         Input::Tick if ticket.live(view.targets.version.load(Ordering::Acquire)) => {
             let (x, y) = ticket.at;
             let at = crate::position(&display.host, Some(view), x, y);

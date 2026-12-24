@@ -372,6 +372,7 @@ pub struct Host<
     pressed: Option<u32>,
     /// A change of target cancels the click but leaves pointer capture intact.
     click_canceled: bool,
+    clicks: Option<Box<pointer::Clicks>>,
     #[cfg(feature = "slider")]
     slider: Option<pointer::Slider>,
     #[cfg(feature = "places")]

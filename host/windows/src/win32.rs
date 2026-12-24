@@ -270,6 +270,7 @@ pub unsafe fn with_window_class(
     pump: impl FnOnce(HWND) -> Result<(), String>,
 ) -> Result<(), String> {
     let class = WNDCLASSW {
+        style: CS_DBLCLKS,
         hInstance: GetModuleHandleW(null()),
         hCursor: LoadCursorW(null_mut(), IDC_ARROW),
         lpszClassName: name,
@@ -799,7 +800,9 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         let event = {
             let mut event = event;
             #[cfg(feature = "text-drag")]
-            if let (Input::Down(x, y), Some(window)) = (input, &(*sender).outgoing) {
+            if let (Input::Down(x, y) | Input::DoubleDown(x, y), Some(window)) =
+                (input, &(*sender).outgoing)
+            {
                 event.lift = window.down(hwnd, x, y);
             }
             if matches!(
@@ -872,10 +875,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 Err(_) => PostQuitMessage(1),
             }
         }
-        WM_LBUTTONDOWN => {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             #[cfg(feature = "slider")]
             (*sender).drag.take();
-            post(Input::Down(x, y));
+            post(if message == WM_LBUTTONDBLCLK {
+                Input::DoubleDown(x, y)
+            } else {
+                Input::Down(x, y)
+            });
             SetCapture(hwnd);
         }
         #[cfg(feature = "slider")]

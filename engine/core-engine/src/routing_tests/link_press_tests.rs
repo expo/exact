@@ -146,6 +146,7 @@ component App:
                 x: 0.,
                 y: 0.,
                 modifiers: 0,
+                detail: 1,
             };
             assert_eq!(h.engine.post(click), Verdict::Queued);
             assert_eq!(h.engine.run(), Verdict::Dropped, "click {case}");

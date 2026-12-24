@@ -770,7 +770,18 @@ impl Model {
             let held = self.held.take();
             if self.thumb.take().is_none() && self.editor.is_none() {
                 if let Some(h) = held.filter(|&h| self.pick(x, y) == Some(h)) {
-                    self.activate(h);
+                    if let Hit::Control(t) = h {
+                        if !self
+                            .placement(t)
+                            .is_some_and(|p| self.frame.controls[p.index].meta.mouse_press)
+                        {
+                            return self.activate(h);
+                        }
+                        let held = self.keyboard.as_ref().map(|k| k.held()).unwrap_or_default();
+                        let _ = self.input.send(Action::Click(t, x, y, held, self.clicks.1));
+                    } else {
+                        self.activate(h);
+                    }
                 }
             }
             return;

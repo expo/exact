@@ -1,6 +1,21 @@
 package exact.android
 
+import android.view.KeyEvent
 import android.view.MotionEvent
+
+internal fun GestureController.pressSample(event: MotionEvent, index: Int, id: Int, detail: Int): String? {
+    val x = event.getX(index) / density
+    val y = event.getY(index) / density
+    val point = scene.tapPositions(longArrayOf(id.toLong()), canvasRoot, x, y, ::transformFor)
+    if (point.isEmpty()) return null
+    val state = event.metaState
+    var modifiers = 0
+    if (state and KeyEvent.META_SHIFT_ON != 0) modifiers = modifiers or 1
+    if (state and KeyEvent.META_CTRL_ON != 0) modifiers = modifiers or 2
+    if (state and KeyEvent.META_ALT_ON != 0) modifiers = modifiers or 4
+    if (state and KeyEvent.META_META_ON != 0) modifiers = modifiers or 8
+    return "$x,$y,$modifiers,$detail,${Double.fromBits(point[1])},${Double.fromBits(point[2])}"
+}
 
 // Track slop from touch-down, but project the lift in the canvas as it is now.
 internal fun GestureController.liftPositions(event: MotionEvent, index: Int, chain: LongArray): LongArray? {

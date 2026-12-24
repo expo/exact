@@ -384,3 +384,45 @@ mod field {
         }
     }
 }
+
+// Read the button's own gesture while it emits clicked. A keyboard or
+// accessibility activation has no current release, even after a cancelled drag.
+pub(super) fn button_release(button: &Button) -> Result<impl Fn(Target) -> Option<Action>, String> {
+    use gdk::{EventType, ModifierType as M};
+    let gesture = button
+        .observe_controllers()
+        .iter::<gtk4::EventController>()
+        .find_map(|controller| controller.ok()?.downcast::<gtk4::GestureClick>().ok())
+        .ok_or("button has no click gesture")?;
+    let count = Rc::new(Cell::new(1));
+    let presses = count.clone();
+    gesture.connect_pressed(move |_, n, _, _| presses.set(n.max(1) as u32));
+    let gesture = gesture.downgrade();
+    Ok(move |target| {
+        let gesture = gesture.upgrade()?;
+        let event = gesture.current_event()?;
+        if !matches!(
+            event.event_type(),
+            EventType::ButtonRelease | EventType::TouchEnd
+        ) {
+            return None;
+        }
+        let (x, y) = event.position()?;
+        let window = gesture.widget()?.native().and_downcast::<Window>()?;
+        let (dx, dy) = window.surface_transform();
+        let mask = event.modifier_state();
+        let held = crate::Held {
+            shift: mask.contains(M::SHIFT_MASK),
+            control: mask.contains(M::CONTROL_MASK),
+            alt: mask.contains(M::ALT_MASK),
+            meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
+        };
+        Some(Action::Click(
+            target,
+            (x - dx) as f32,
+            (y - dy) as f32,
+            held,
+            count.get(),
+        ))
+    })
+}

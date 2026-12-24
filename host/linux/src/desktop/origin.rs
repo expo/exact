@@ -717,6 +717,9 @@ impl Display {
             {
                 return self.field(engine, t, FieldAction::Hover(entered));
             }
+            Action::Click(t, x, y, held, detail) => {
+                return self.shown(engine, t.generation, held.click(t.node, x, y, detail));
+            }
             Action::Press(t) => {
                 #[cfg(feature = "commands")]
                 if let Some(meta) = self

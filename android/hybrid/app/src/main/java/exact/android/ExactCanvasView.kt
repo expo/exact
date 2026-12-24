@@ -1345,7 +1345,8 @@ class ExactCanvasView(
                             !(DATE_PICKERS && scene.isPicker(downTargetId))
                         ) {
                             val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
-                            onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, "0,0,0,$detail")
+                            val sample = gestures.pressSample(event, index, downTargetId, detail)
+                            if (sample != null) onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, sample)
                         } else {
                             onPress(downTargetRev, downTargetId, downTargetGen)
                         }

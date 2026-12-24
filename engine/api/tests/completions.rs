@@ -40,8 +40,9 @@ fn closed_input(event: exact_engine_api::Event) {
             x,
             y,
             modifiers,
+            detail,
         } => {
-            let _ = (node, x, y, modifiers);
+            let _ = (node, x, y, modifiers, detail);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         Event::Touch(touch) => {

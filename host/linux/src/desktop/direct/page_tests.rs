@@ -172,7 +172,11 @@ fn seeded_partial_painting_leaves_the_pixels_of_a_full_repaint() {
 
 #[test]
 fn seeded_a_click_repaints_its_button_alone() {
-    let mut window = Window::open(CARDS, ONE);
+    let source = CARDS.replace(
+        "action like\n    liked = !liked",
+        "action like(e: MouseEvent)\n    liked = e.offsetX == 22 && e.offsetY == 12 && e.detail == 1",
+    );
+    let mut window = Window::open(&source, ONE);
     assert_eq!(window.pixel(12, 20), 0xdddddd);
     window.host.press(30., 20., true);
     window.host.press(30., 20., false);

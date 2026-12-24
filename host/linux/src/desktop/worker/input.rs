@@ -99,7 +99,11 @@ impl Action {
     pub(super) fn activates(&self) -> bool {
         matches!(
             self,
-            Action::Press(_) | Action::Menu(..) | Action::Back(_) | Action::Jump(_)
+            Action::Press(_)
+                | Action::Click(..)
+                | Action::Menu(..)
+                | Action::Back(_)
+                | Action::Jump(_)
         )
     }
 }
@@ -143,6 +147,7 @@ pub(in crate::desktop) enum Action {
     Scroll(Target, exact_engine_api::ScrollPosition),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
+    Click(Target, f32, f32, crate::Held, u32),
     RowPress(Target, Snapshot),
     #[cfg(all(feature = "commands", feature = "origin"))]
     Link(Target, origin::links::Request),

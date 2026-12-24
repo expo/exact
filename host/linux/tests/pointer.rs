@@ -728,3 +728,34 @@ fn seeded_lift_owns_one_visible_press_and_keeps_the_original_text() {
     up(&mut host);
     assert!(host.find("opened").is_some());
 }
+
+#[test]
+fn seeded_pointer_count_and_point_belong_to_the_pressed_button() {
+    let mut host = support::boot(
+        r#"component App:
+  state result = ""
+  action pick(e: MouseEvent):
+    result = `${e.detail} ${e.offsetX} ${e.offsetY}`
+  view:
+    column:
+      button "Chart" appearance="none" height=48 margin-left=8 press=pick testId="chart"
+      text result testId="result"
+"#,
+        (320, 200),
+    );
+    let rect = shown(&host, "chart");
+    let (x, y) = (rect.x as f32 + 10., rect.y as f32 + 15.);
+    let start = std::time::Instant::now();
+    for (time, count) in [(100, 1), (250, 2), (1250, 1)] {
+        let at = start + std::time::Duration::from_millis(time);
+        host.pointer_down_at(x, y, at, None).unwrap();
+        host.pointer_up(x, y).unwrap();
+        host.frame().unwrap();
+        assert_eq!(text(&host, "result"), format!("{count} 10 15"), "at {time}");
+    }
+    host.touch_down(7, x, y);
+    host.touch_move(7, x + 2., y + 3.).unwrap();
+    host.touch_up(7).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "result"), "1 12 18");
+}

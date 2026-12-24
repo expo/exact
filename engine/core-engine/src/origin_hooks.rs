@@ -151,6 +151,24 @@ where
         view.frame_epoch = view.last.as_ref().map(|_| epoch);
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn press_offset(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+        point: [f64; 2],
+    ) -> [f64; 2] {
+        let reader = session.reader();
+        view.scene
+            .snapshot()
+            .press_offset(node, point, |port| {
+                view.numbers
+                    .resolve(&reader, port)
+                    .map_or([0.; 2], |slot| Self::travel(session, &view.numbers, slot))
+            })
+            .unwrap_or_default()
+    }
+
     /// How far a scroller's content has travelled across and down.
     pub(crate) fn travel(
         session: &Session<DATA, SELECT>,

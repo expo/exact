@@ -111,6 +111,7 @@ where
 
     pub(super) fn refused_at_posting(&self, event: &Event) -> Option<Verdict> {
         match event {
+            Event::MousePress { detail: 0, .. } => Some(Verdict::AppRefused),
             Event::MousePress {
                 x, y, modifiers, ..
             } if !x.is_finite() || !y.is_finite() || *modifiers > 15 => Some(Verdict::AppRefused),
@@ -651,20 +652,21 @@ where
                             return Verdict::Dropped;
                         }
                     }
+                    #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                     if let Event::MousePress {
-                        x, y, modifiers, ..
+                        node,
+                        x,
+                        y,
+                        modifiers,
+                        detail,
                     } = *event
                     {
                         let sample = self.prepare_input();
                         let session = self.session.as_mut().expect("mounted target");
-                        let result = session.dispatch_press_at(id, sample, &|| {
-                            exact_core_plan::mouse_record(
-                                modifiers,
-                                x.into(),
-                                y.into(),
-                                1.,
-                                [0.; 2],
-                            )
+                        let result = session.dispatch_press_at(id, sample, &|session| {
+                            let (x, y) = (x.into(), y.into());
+                            let offset = Self::press_offset(&self.view, session, node, [x, y]);
+                            exact_core_plan::mouse_record(modifiers, x, y, detail.into(), offset)
                         });
                         return self.finish_input(id, EventKind::Press, result, writes);
                     }
@@ -1132,7 +1134,7 @@ where
             EventKind::Press
                 if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
             {
-                let edge = gesture_commit::padding_edge(self.view.scene.snapshot(), target.node);
+                let edge = self.view.scene.snapshot().padding_edge(target.node);
                 let Some(record) = gesture_commit::mouse(value, edge) else {
                     return Verdict::AppRefused;
                 };

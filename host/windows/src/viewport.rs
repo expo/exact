@@ -30,6 +30,7 @@ impl Viewport {
             #[cfg(feature = "shell")]
             Input::Stroke(..) if message.version != 0 => message.input,
             Input::Down(..)
+            | Input::DoubleDown(..)
             | Input::Up(..)
             | Input::MouseUp(..)
             | Input::Context(..)

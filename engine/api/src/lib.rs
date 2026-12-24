@@ -221,12 +221,13 @@ pub enum Event {
         text: String,
     },
     /// Primary release in layout pixels. Modifier bits 0 through 3 are Shift, Control,
-    /// Alt and Meta. Keyboard and assistive activation use Press.
+    /// Alt and Meta. The click count starts at one. Keyboard and assistive activation use Press.
     MousePress {
         node: Node,
         x: f32,
         y: f32,
         modifiers: u8,
+        detail: u32,
     },
     /// A complete key press addressed to the focused control in an authored test.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]

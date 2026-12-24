@@ -266,7 +266,7 @@ impl Port {
         if let Some(field) = self.controls().find(|c| c.hwnd.0 == hwnd) {
             return Some(field.handle(self, msg, WPARAM(w), LPARAM(l)).map(|v| v.0));
         }
-        if hwnd == self.hwnd && matches!(msg, WM_LBUTTONDOWN | WM_CONTEXTMENU) {
+        if hwnd == self.hwnd && matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_CONTEXTMENU) {
             let field = self.sender(GetFocus()).ok()?;
             let _ = SetFocus(Some(HWND(self.hwnd)));
             if let Err(e) = self.post_field(self.targets.field_focus(field, false)) {
