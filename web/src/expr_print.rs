@@ -4,6 +4,7 @@ use super::{
 };
 use crate::plan::Plan;
 use crate::resource::{comma, guarded, quote};
+use crate::visit_writes::finite_writes;
 use exact_plan::bytecode::{
     js_binary_operator, js_number_literal, stdlib_list_stepped, stdlib_returns_option, Instruction,
     MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES,
@@ -235,7 +236,10 @@ pub(crate) fn fold_function(plan: &Plan, f: Stdlib, args: &[Value]) -> Option<Va
     asm.call(f);
     let bytes = asm.finish();
     let steps = exact_core_eval::lower(&bytes).ok()?;
-    let mut scope = super::calls::CallScope { params: args };
+    let mut scope = crate::bindings::ConstantScope {
+        params: args,
+        ..Default::default()
+    };
     exact_core_eval::run(&steps, plan, &mut scope).ok()
 }
 
@@ -268,20 +272,15 @@ pub(crate) fn event_arguments(
     let mut checks = String::new();
     for (index, (arg, param)) in args.iter().zip(action.params.iter()).enumerate() {
         let code = plan.arg(arg).expr;
-        let param = plan.param(param);
-        let name = plan.str(param.name);
         let mut value = census.expression(plan, code, &scope, site);
         let local = format!("p{index}");
-        if !name.starts_with('@')
-            && crate::active::numeric(plan, param.ty)
-            && guarded(plan, Some(code))
-        {
-            plan.facts.expr_finite.set(true);
-            let name = quote(name);
+        let place = finite_writes::Site::Argument(code);
+        if let Some(check) = finite_writes::argument_check(plan, handler.action, param, place) {
+            let name = quote(plan.str(plan.param(param).name));
             if authored == 1 {
-                value = format!("finite({value},{name})");
+                value = format!("{check}({value},{name})");
             } else {
-                checks.push_str(&format!("finite({local},{name});"));
+                checks.push_str(&format!("{check}({local},{name});"));
             }
         }
         parameters.push(local);
@@ -324,8 +323,8 @@ pub(super) fn inline_derive(
 ) -> Checked<Entry> {
     let d = &plan.derives[id as usize];
     let option = plan.type_(d.ty).kind == exact_plan::TypeKind::Option;
-    if let Some(cache) = &scope.proof_derives {
-        return super::analysis::proof_read(plan, scope, cache, id, option);
+    if let Some(kind) = scope.proof_kind {
+        return super::analysis::proof_read(plan, scope, kind, id, option);
     }
     let owner = scope.owner(plan, d.owner)?;
     let mut value = super::lower_checked(plan, d.body, &owner, errors, traps, None)?;
@@ -348,7 +347,8 @@ pub(super) fn inline_derive(
 }
 
 pub(super) fn ordered_instruction(plan: &Plan, instruction: &Instruction) -> bool {
-    matches!(instruction.op, Opcode::Div | Opcode::Rem) || can_refuse(plan, instruction)
+    matches!(instruction.op, Opcode::CallFn | Opcode::Div | Opcode::Rem)
+        || can_refuse(plan, instruction)
 }
 
 pub(crate) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {

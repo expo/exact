@@ -56,6 +56,8 @@ pub(super) struct WindowState {
     pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
     pub(super) seen_auth_epoch: u64,
+    #[cfg(exact_android_open_url)]
+    pub(super) android_launches: Vec<String>,
     #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
     pub(super) navigation_epoch: u64,
     #[cfg(not(exact_core_no_std))]
@@ -312,6 +314,9 @@ impl HostConfig {
 /// Recorded turn history, forgetting watermark, and refusal diagnostics.
 #[derive(Default)]
 pub(super) struct TurnLog {
+    /// A design edit replaces scene sites but leaves the recorded state in place.
+    #[cfg(any(exact_native, exact_engine_development))]
+    pub(super) passwords: Option<Box<input::fields::Passwords>>,
     /// The turns kept, oldest first; `forgotten` turns before them are dropped.
     pub(super) turns: Vec<Turn>,
     pub(super) forgotten: u64,
@@ -672,12 +677,9 @@ pub(super) struct TestState {
     pub(super) policy_scans: core::cell::Cell<u32>,
     pub(super) seed: Seed,
     pub(super) check: Option<(usize, Vec<String>)>,
-    /// Entries inspected for input coverage or a controller allocation.
+    /// Entries inspected for a controller allocation.
     #[cfg(not(exact_native))]
     pub(super) entries_read: core::cell::Cell<u64>,
-    /// The route declarations that coverage has read.
-    #[cfg(not(exact_native))]
-    pub(super) declarations_read: core::cell::Cell<u64>,
     /// As `check`, of each scroll's coverage.
     pub(super) coverage: core::cell::RefCell<Option<(usize, Vec<String>)>>,
 }

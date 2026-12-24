@@ -49,7 +49,6 @@ impl LayoutJob {
             retired,
             reclaim_next,
             accepted,
-            last_layout_used_cold: _, // Non-owning hint for lazy cache seeding from accepted.
             cancellations: _,
             shaping,
             shaper: _, // Session-local host shaper; holds no transactional tree state.
@@ -81,7 +80,7 @@ impl LayoutJob {
                 o.missed,
                 o.held,
                 o.standing,
-                o.mixed,
+                o.mixed(),
                 o.accepted(),
             );
             if let Some(id) = o.accepted() {
@@ -105,8 +104,7 @@ impl LayoutJob {
         let mut above: Vec<_> = patched_above.nodes().collect();
         above.sort_by_key(|(key, _)| *key);
         let _ = writeln!(out, "held below {above:?}\naccepted {accepted:?}");
-        let waiting =
-            || (deferred.waiting.iter()).flat_map(|r| r.records.iter().map(move |o| (r, o)));
+        let waiting = || (deferred.waiting.iter()).flat_map(|r| r.records().map(move |o| (r, o)));
         for (resize, o) in waiting() {
             let _ = writeln!(
                 out,
@@ -158,7 +156,8 @@ impl LayoutJob {
         for id in owners
             .chain(asked)
             .chain(tables)
-            .chain(waiting().map(|(_, o)| o.fragment))
+            .chain(waiting().filter(|(_, o)| o.held).map(|(_, o)| o.fragment))
+            .chain(deferred.waiting.iter().map(|r| r.layout))
             .chain(*accepted)
             .chain(held)
         {
@@ -210,12 +209,14 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         isolated: _, // Discarded before revalidation returns.
         scratch_heap,
         scratch_queued,
+        walked: _, // Read by the next step of the revalidation that sets it.
+        moved,
         pending_obs: _,
         run_before: _,
     } = txn;
     let _ = writeln!(
         out,
-        "turn active {active} begun {turn_begun} dirty {} {} undo {} suspended repair {} recycled {} saved {} {} {} {legacy_saved} removed {removed_on_commit:?} retired {retired:?} scratch {} {}",
+        "turn active {active} begun {turn_begun} moved {moved} dirty {} {} undo {} suspended repair {} recycled {} saved {} {} {} {legacy_saved} removed {removed_on_commit:?} retired {retired:?} scratch {} {}",
         dirty.len(),
         dirty_set.len(),
         undo.len(),

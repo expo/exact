@@ -377,6 +377,7 @@ component NotFound
     assert!(out.contains("routeSplits="));
     assert!(out.contains("routeFoldMedia=matchMedia('(horizontal-viewport-segments:2)')"));
     assert!(out.contains("routeSplitDeclCommit"));
+    assert!(!out.contains("routeSplitOpen"));
     assert!(out.contains(":not([data-route-list])"));
     // P9 (LLP 1212.002 D2): fixed split emits 0 B splitter code.
     assert!(!out.contains("routeSplitSyncRail"));
@@ -557,6 +558,7 @@ component Folders
     goFolder: action
   view
     column
+      text (splitCollapsed(nav, "folders") ? "List" : "Shortcuts")
       link href="/folders/7"
         text "Folder 7"
       button press=goFolder
@@ -626,6 +628,7 @@ component NotFound
     assert!(mem_js.contains("export function mount(host,opts={})"));
     assert!(mem_js.contains("customElements.define(\"x-notes-embed\""));
     assert!(mem_js.contains("@container exact-split (min-width:600px)"));
+    assert!(mem_js.contains("routeSplitOpen"));
     assert!(mem_js.contains("@scope ([data-exact-app="));
     assert!(mem_js.contains("const doc=r.getRootNode()"));
     assert!(mem_js.contains("a&&r.contains(a)"));
@@ -826,16 +829,16 @@ component NotFound
             [3, 'note', '/folders/1/notes/2'],
           ],
         }};
-        const fNode = makeEl('div'); fNode.dataset.k = '[[0,"1:0"]]'; fNode.dataset.routeTop = 'false'; host.appendChild(fNode);
-        const nNode = makeEl('div'); nNode.dataset.k = '[[0,"2:0"]]'; nNode.dataset.routeTop = 'false'; host.appendChild(nNode);
-        const dNode = makeEl('div'); dNode.dataset.k = '[[0,"3:0"]]'; dNode.dataset.routeTop = 'true'; host.appendChild(dNode);
-
         const api = new Function('r', 'nav', 'routeRows', {rt} + `
-          return {{ routeSplitKeyPrefix, routeSplitNodes, routeSplitDeclCommit, routeSplitSaveW }};
+          return {{ routeSplitKeyPrefix, routeSplitRemember, routeSplitDeclCommit }};
         `)(r, nav, routeRows);
-        api.routeSplitNodes.set(fNode, {{ attrs: {{ 'data-route-top': 'false' }} }});
-        api.routeSplitNodes.set(nNode, {{ attrs: {{ 'data-route-top': 'false' }} }});
-        api.routeSplitNodes.set(dNode, {{ attrs: {{ 'data-route-top': 'true' }} }});
+        const [fNode, nNode, dNode] = nav.stack.map(([id]) => {{
+          const node = makeEl('div');
+          node.dataset.routeTop = String(id === nav.stack.at(-1)[0]);
+          host.appendChild(node);
+          api.routeSplitRemember(node, {{ attrs: {{ 'data-exact-visit': String(id) }} }});
+          return node;
+        }});
 
         store.set(api.routeSplitKeyPrefix + 'folders', '500');
         store.set(api.routeSplitKeyPrefix + 'notes', '500');
@@ -870,6 +873,8 @@ component NotFound
         if (store.get(api.routeSplitKeyPrefix + 'folders') !== '500' || store.get(api.routeSplitKeyPrefix + 'notes') !== '500') {{
           throw Error('container shrink overwrote persisted preferences');
         }}
+        sepFor('notes').dispatch('dblclick', {{}});
+        if (store.get(api.routeSplitKeyPrefix + 'notes') !== '200') throw Error('reset saved a width outside the separator range');
 
         // 3. Expand to 1,200 px and drag/keyboard-resize both separators aggressively.
         host.clientWidth = 1200;

@@ -18,8 +18,9 @@ fn check_app_files(program: &str) -> std::process::Output {
 #[test]
 #[ignore = "compiles the AppKit image loader once for each seeded mutation"]
 fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
-    let mut program = exact_apple_tool::build::image_data_swift(false);
+    let mut program = exact_apple_tool::build::image_loader_swift(false, false);
     program.push_str(concat!(
+        include_str!("../../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../../apple/image-pipeline/ImagePixels.swift"),
         include_str!("../../swift/ActualSize.swift"),
         include_str!("../../swift/IdentifiedView.swift"),
@@ -70,6 +71,12 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
             "$0 != \"..\"",
             "true",
             "was not refused with NSCocoaErrorDomain 258",
+        ),
+        (
+            "an image's limit on a player's file",
+            "== mode_t(S_IFREG)\n",
+            "== mode_t(S_IFREG), info.st_size <= 16 << 20\n",
+            "a player has the size limit of an image",
         ),
     ];
     std::thread::scope(|scope| {

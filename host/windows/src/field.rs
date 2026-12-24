@@ -39,7 +39,7 @@ impl Keyboard {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Face {
     pub field: Field,
     pub area: Rect,
@@ -105,9 +105,25 @@ impl Face {
 
 pub(crate) enum Event {
     Edit(Edit),
+    #[cfg(feature = "forms")]
+    Draft(exact_windows_editor::draft::Sent),
     Submit(Field, u64, u64),
     Find(Field, u64, u64, bool),
     Route(Field, Input),
+}
+
+impl Event {
+    /// Whether this is typing, which can queue in the thousands. A draft holds
+    /// the whole text, so a long one counts as an ordinary message.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn small(&self) -> bool {
+        match self {
+            Self::Edit(edit) => !edit.composing && edit.inserted.len() <= 4,
+            #[cfg(feature = "forms")]
+            Self::Draft(sent) => sent.text.len() <= 4096,
+            _ => false,
+        }
+    }
 }
 
 pub(crate) struct Entry {
@@ -216,23 +232,14 @@ impl Entry {
         if face.multiline {
             face.submit = C::CTRL_ENTER.is_some_and(|(id, _)| meta.id.as_deref() == Some(id));
         }
-        let max = face.max_length.unwrap_or(4096);
-        if !(1..=4096).contains(&max) {
-            return Err("set maxlength between 1 and 4096 on the input".into());
-        }
-        face.max_length = Some(max);
         let flags = snap.item(node).unwrap().node.flags;
         if flags & (flag::EDITABLE | flag::DISABLED) != flag::EDITABLE
             || face.secure
             || face.read_only
-            || initial.contains(['\0', '\r'])
-            || initial.encode_utf16().count() > max as usize
         {
-            return Err("use an editable field within maxlength and LF line endings".into());
+            return Err("use an editable plain text field".into());
         }
-        if face.label.trim().is_empty() {
-            return Err("label the input with aria-label".into());
-        }
+        face.max_length = Some(admit::display_limit(&face.label, face.max_length, initial)?);
         Ok(Self {
             face,
             accepted: 0,
@@ -288,6 +295,8 @@ impl Entry {
         let field = self.face.field;
         let edit = match event {
             Event::Edit(edit) => edit,
+            #[cfg(feature = "forms")]
+            Event::Draft(_) => return Ok(()),
             Event::Route(_, input) => return self.route(host, input),
             Event::Find(_, _, revision, shift) => {
                 if C::FIND_KEYS && self.focused(host) && revision == self.accepted {
@@ -350,7 +359,7 @@ fn press_button<C: Sources>(host: &mut Host<C>, id: &str) -> Result<(), String> 
 }
 
 impl Targets {
-    fn route(&self, field: Field, input: Input) -> Message {
+    pub(crate) fn route(&self, field: Field, input: Input) -> Message {
         let mut message = self.capture(Input::Tick);
         message.field = Some(Event::Route(field, input));
         message
@@ -420,6 +429,8 @@ impl<C: Sources> Display<C> {
                 (*field, *displayed)
             }
             Event::Route(field, _) => (*field, shown),
+            #[cfg(feature = "forms")]
+            Event::Draft(sent) => (sent.field, shown),
         };
         if displayed > 0 && displayed <= shown {
             if let Some(entry) = self.view.entries.iter_mut().flatten().find(|e| {

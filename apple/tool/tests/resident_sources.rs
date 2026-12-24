@@ -43,14 +43,15 @@ fn prebuilt_apps_share_code_and_refresh_their_plan() {
     let outside = out.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::copy(root().join("apps/hello/app.json"), outside.join("app.json")).unwrap();
-    for text in ["First outside plan", "Edited outside plan"] {
-        std::fs::write(
-            outside.join("app.contract"),
-            format!("component Outside\n  view\n    text \"{text}\"\n"),
-        )
-        .unwrap();
+    for source in [
+        "component Outside\n  view\n    text \"First outside plan\"\n",
+        include_str!("ratchet_inputs/images.contract"),
+    ] {
+        std::fs::write(outside.join("app.contract"), source).unwrap();
         let resident =
             Resident::launch("prebuilt", &out.join("external-product"), &outside).unwrap();
+        let plist = std::fs::read_to_string(resident.bundle.join("Info.plist")).unwrap();
+        assert!(!plist.contains("NSAppTransportSecurity"), "{plist}");
         assert!(
             unsigned_code(&resident.executable, &out) == *code.as_ref().unwrap(),
             "the external app changes host code"
@@ -73,6 +74,24 @@ fn unsigned_code(executable: &std::path::Path, out: &std::path::Path) -> Vec<u8>
     )
     .unwrap();
     std::fs::read(unsigned).unwrap()
+}
+
+#[test]
+fn resident_names_toolchain_providers_that_need_a_standalone_build() {
+    use exact_module_schema::local::{browser, translation, MAPS};
+
+    let packages = root().join("modules/packages");
+    for (fixture, package) in [
+        ("translation/tests/reader", translation::PACKAGE_ID),
+        ("in-app-browser/tests/reader", browser::PACKAGE_ID),
+        ("maps/tests/places", MAPS),
+    ] {
+        let error = Resident::preflight("reader", &packages.join(fixture)).unwrap_err();
+        assert!(
+            matches!(&error, exact_apple_tool::Failure::ResidentSwift { provider, .. } if provider == package),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -114,7 +133,7 @@ fn resident_interactive_launches_and_presents() {
         std::process::id()
     ));
     let publication =
-        Resident::launch("dev-interactive", &out, &root().join("apps/hello")).unwrap();
+        Resident::launch_live("dev-interactive", &out, &root().join("apps/hello")).unwrap();
     let mut device = Simulator::named(&format!("interactive-{}", std::process::id())).unwrap();
     let pin = simulator::pin();
     let sim = interactive::HumanSimulator {
@@ -199,5 +218,7 @@ fn resident_launch_omits_the_standalone_record() {
     std::fs::remove_dir_all(&out).unwrap();
 }
 
+#[path = "resident/interactive_http.rs"]
+mod interactive_http;
 #[path = "resident/stages.rs"]
 mod stages;

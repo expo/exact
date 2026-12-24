@@ -4,6 +4,8 @@ use super::*;
 #[path = "pickers.rs"]
 mod pickers;
 
+#[path = "captions.rs"]
+mod captions;
 #[path = "composition.rs"]
 mod composition;
 #[path = "ground_fills.rs"]
@@ -648,6 +650,7 @@ fn worker_frames(
         input.send(action).unwrap();
     }
     run(Channels {
+        whole: false,
         opening: None,
         open_web: Box::new(|_| panic!("unexpected web link")),
         scale: 1,
