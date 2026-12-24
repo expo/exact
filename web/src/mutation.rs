@@ -1246,15 +1246,18 @@ pub(crate) fn script(
     if plan.facts.tx_split {
         page.boot.writer = crate::region_tx::Writer::record(&mut js);
     }
+    // Positional adoption stamps component and list keys only if the root has one child per row.
+    // The startup and split readers already skip the script. Platform pages remove it below.
+    let count_keyed_rows =
+        page.stamp_keys && !cold_patch && !startup && !plan.facts.tx_split && !platform;
+    let navigation_shell = || {
+        crate::routes::joined(plan)
+            && plan.nodes.iter().enumerate().any(|(id, _)| {
+                crate::resource::navigation_shell(plan, exact_plan::NodesId(id as u32))
+            })
+    };
     let mut tail_remove = None;
-    if !remove_script
-        && crate::routes::joined(plan)
-        && plan
-            .nodes
-            .iter()
-            .enumerate()
-            .any(|(id, _)| crate::resource::navigation_shell(plan, exact_plan::NodesId(id as u32)))
-    {
+    if !remove_script && (count_keyed_rows || navigation_shell()) {
         tail_remove = Some(js.len());
         js.push_str(remove);
     }
