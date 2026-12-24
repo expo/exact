@@ -98,66 +98,37 @@ pub(crate) fn verify(
 ) -> Result<()> {
     const ACTIVITY: &str = "          E: activity ";
     let invalid = "unexpected Android protocol intent filter in packaged manifest";
-    let named = |section: &str, expected: &str| {
-        matches!(crate::verify::attribute(section, ACTIVITY, "name(0x01010003)").as_deref(),
-            Some([name]) if quoted(name) == Some(expected))
-    };
-    let launcher = if document {
-        let (offset, _) = tree
-            .match_indices(ACTIVITY)
-            .nth(1)
-            .ok_or("missing Android protocol document activity")?;
-        let (first, second) = tree.split_at(offset);
-        let (primary, secondary) = if named(first, DOCUMENT) {
-            (second, first)
-        } else {
-            (first, second)
-        };
-        let attr = |key| crate::verify::attribute(secondary, ACTIVITY, key);
-        if !named(secondary, DOCUMENT)
-            || attr("exported(0x01010010)").as_deref() != Some(&["false"])
-            || !matches!(attr("launchMode(0x0101001d)").as_deref(), Some([] | ["0"]))
-        {
-            bail!("Android protocol windows require a private {DOCUMENT} with the standard launch mode");
-        }
-        for key in [
-            "screenOrientation(0x0101001e)",
-            "configChanges(0x0101001f)",
-            "windowSoftInputMode(0x0101022b)",
-            "resizeableActivity(0x010104f6)",
-        ] {
-            if attr(key) != crate::verify::attribute(primary, ACTIVITY, key) {
-                bail!(
-                    "Android protocol windows require the same {key} on {DOCUMENT} and {activity}"
-                );
-            }
-        }
-        primary
-    } else {
-        tree
-    };
-    if !routes.is_empty() {
-        let attribute = |key| crate::verify::attribute(launcher, ACTIVITY, key);
-        if !named(launcher, activity)
-            || attribute("exported(0x01010010)").as_deref() != Some(&["true"])
-        {
-            bail!("Android protocol filters require the exported launch activity");
-        }
-        if attribute("launchMode(0x0101001d)").as_deref() != Some(&["1"]) {
-            bail!("Set android:launchMode=\"singleTop\" on {activity} for protocol links");
-        }
-    }
-
+    let linked = !routes.is_empty();
+    let (mut launcher, mut window) = (None, None);
     let mut lines = tree.lines().peekable();
     let mut in_launcher = false;
     while let Some(line) = lines.next() {
         let element = line.trim_start();
         if element.starts_with("E: ") && line.len() - element.len() <= 10 {
             in_launcher = line.starts_with(ACTIVITY);
-        } else if let Some(value) = line.strip_prefix(
-            "            A: http://schemas.android.com/apk/res/android:name(0x01010003)=",
-        ) {
-            in_launcher &= quoted(value) == Some(activity);
+            if in_launcher {
+                let mut block = format!("{line}\n");
+                while let Some(attr) = lines.next_if(|s| s.starts_with("            A: ")) {
+                    block.push_str(attr);
+                    block.push('\n');
+                }
+                let names = crate::verify::attribute(&block, ACTIVITY, "name(0x01010003)");
+                let exported = crate::verify::attribute(&block, ACTIVITY, "exported(0x01010010)");
+                let Some([name]) = names.as_deref() else {
+                    return Err(invalid.into());
+                };
+                in_launcher = quoted(name) == Some(activity);
+                if (in_launcher && launcher.is_some())
+                    || exported != Some(vec![if in_launcher { "true" } else { "false" }])
+                {
+                    return Err(format!("Set android:exported to true only for {activity}, the Android protocol launcher, and to false for every other activity."));
+                }
+                if in_launcher {
+                    launcher = Some(block);
+                } else if quoted(name) == Some(DOCUMENT) && window.replace(block).is_some() {
+                    bail!("Android protocol windows require one {DOCUMENT}");
+                }
+            }
         }
         if !element.starts_with("E: intent-filter ") {
             continue;
@@ -184,6 +155,31 @@ pub(crate) fn verify(
     }
     if let Some(scheme) = routes.keys().next() {
         bail!("packaged Android manifest lacks protocol {scheme}");
+    }
+
+    fn read<'a>(activity: &'a Option<String>, key: &str) -> Option<Vec<&'a str>> {
+        crate::verify::attribute(activity.as_deref()?, ACTIVITY, key)
+    }
+    const MODE: &str = "launchMode(0x0101001d)";
+    if linked && read(&launcher, MODE).as_deref() != Some(&["1"]) {
+        bail!("Set android:launchMode=\"singleTop\" on {activity} for protocol links");
+    }
+    if document {
+        if !matches!(read(&window, MODE).as_deref(), Some([] | ["0"])) {
+            bail!("Android protocol windows require a private {DOCUMENT} with the standard launch mode");
+        }
+        for key in [
+            "screenOrientation(0x0101001e)",
+            "configChanges(0x0101001f)",
+            "windowSoftInputMode(0x0101022b)",
+            "resizeableActivity(0x010104f6)",
+        ] {
+            if read(&window, key) != read(&launcher, key) {
+                bail!(
+                    "Android protocol windows require the same {key} on {DOCUMENT} and {activity}"
+                );
+            }
+        }
     }
     Ok(())
 }

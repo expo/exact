@@ -19,6 +19,9 @@
     public *;
 }
 -keep class exact.android.ExactDocumentActivity { public <init>(); }
+-keep class exact.android.HapticNative {
+    public static native <methods>;
+}
 -keep class exact.android.OpenUrlNative {
     public static native <methods>;
 }
