@@ -1091,6 +1091,19 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         {
+            #[cfg(any(not(exact_core_product), exact_control_label))]
+            if SELECT & exact_core_plan::PROPERTY_WORDS != 0
+                && kind == Kind::Box
+                && row
+                    .properties
+                    .string(StringProperty::SemanticTag)
+                    .is_some_and(|tag| tag == "label")
+            {
+                side(
+                    sides,
+                    exact_scene::FormControl::new(node, 0, 0., 0., 0., 0.),
+                );
+            }
             // A listener alone needs a form row even without carried properties.
             let cancel = cfg!(any(not(exact_core_product), exact_file_cancel))
                 && kind == Kind::File

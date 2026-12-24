@@ -820,7 +820,7 @@ fn build_at(
         }
         sources.swift(
             flags.authored_inert && !hooks.accessibility,
-            "swift/Accessibility",
+            "accessibility/Accessibility",
         );
         if hooks.test_identifiers {
             if origin.is_some() {
@@ -906,8 +906,8 @@ fn build_at(
         }
         hooks.heading = navigation || selection::heading(&plan);
         let has_buttons = hooks.button || selection::native(&plan, "Pressable");
-        hooks.scroll_touch =
-            scroll && (has_buttons || hooks.hrefs || hooks.inline_controls || hooks.text_controls);
+        let has_controls = hooks.inline_controls || hooks.text_controls || hooks.control_label;
+        hooks.scroll_touch = scroll && (has_buttons || hooks.hrefs || has_controls);
         if has_buttons && !hooks.accessibility {
             registry += "@inline(__always) func hasButtonCaptions(_: Snapshot) -> Bool { true }\n";
         }
@@ -1008,7 +1008,7 @@ fn build_at(
             let file = out.join("SceneAccessibility.swift");
             fs::write(&file, accessibility).map_err(|e| e.to_string())?;
             sources.push(file);
-            sources.push(root().join("apple/swift/Accessibility.swift"));
+            sources.push(root().join("apple/accessibility/Accessibility.swift"));
             if hooks.accessibility_acceptance {
                 sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
             }
@@ -1038,7 +1038,7 @@ fn build_at(
             app_bytecode.as_deref(),
         );
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
-        sources.swift(hooks.test_identifiers, "swift/TestIdentifiers");
+        sources.swift(hooks.test_identifiers, "accessibility/TestIdentifiers");
         let ordinary_resident = resident.is_some_and(|recipe| !recipe.kind.draws());
         hooks = swift_hooks::SwiftHooks {
             appearance,

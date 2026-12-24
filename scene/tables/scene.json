@@ -3548,8 +3548,13 @@
           "f32"
         ]
       ],
+      "raises": {
+        "uikit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      },
       "rules": {
-        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes."
       }
     },
     {
@@ -5777,8 +5782,8 @@
   "advisory_version_bit": 524288,
   "field_decorations_version_bit": 2097152,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 322,
-  "admission_version": 323,
+  "native_version": 326,
+  "admission_version": 327,
   "field_traits": {
     "content": [
       [
@@ -6490,8 +6495,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 324,
-  "admission_vector_version": 325,
+  "native_vector_version": 328,
+  "admission_vector_version": 329,
   "vector_kinds": [
     {
       "name": "Svg",

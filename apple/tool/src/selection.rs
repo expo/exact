@@ -412,6 +412,7 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || control_label(plan)
         || menu_commands(plan)
         || marked_input(plan)
         || composition_end(plan)
@@ -561,6 +562,11 @@ pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
 /// A dynamic role can produce a heading; the property id comes from the kernel table.
 pub fn heading(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityRole])
+}
+
+pub fn control_label(plan: &Plan) -> bool {
+    property_values(plan, PropId::SemanticTag)
+        .any(|expr| literal_string(plan, expr) == Some("label"))
 }
 
 /// Whether this UIKit product links `Select.swift`.

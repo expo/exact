@@ -217,6 +217,7 @@ selection_flags! {
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         date_picker: true derived(base.day_picker || base.time_picker),
+        control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: false,
         switch_control: false,
@@ -287,7 +288,7 @@ selection_flags! {
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
-        form_controls: true [shown] from plan_uses_form_controls(plan),
+        form_controls: true [shown] derived(base.archive_plan.control_label || plan_uses_form_controls(plan)),
         day_picker: true from selection::native(plan, "Date"),
         time_picker: true from selection::native(plan, "Time"),
         tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),

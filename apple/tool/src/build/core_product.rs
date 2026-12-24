@@ -498,6 +498,7 @@ impl Selected {
         self.config.images = images;
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
+            self.config.control_label = crate::selection::control_label(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.key_routes = crate::selection::window_keys(plan);
@@ -802,6 +803,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.worlds, "exact_apple_world"),
         (actor, "exact_data_actor"),
         (plan.tier2, TIER2_TEXT),
+        (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
         (plan.select_control, "exact_select_control"),
         (plan.date_picker, "exact_date_input"),
@@ -907,6 +909,7 @@ fn dynamic_recipe(
         (true, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
+        (true, "exact_control_label"),
         (ios, "exact_section_reorder"),
         (!ios, "exact_mac_paragraph_menus"),
         (true, "exact_select_control"),
@@ -1042,6 +1045,7 @@ pub struct CoreArchivePlan {
     pub slider_text: bool,
     pub bound_path: bool,
     pub date_picker: bool,
+    pub control_label: bool,
     pub select_control: bool,
     pub live_options: bool,
     pub switch_control: bool,
