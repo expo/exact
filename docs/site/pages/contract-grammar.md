@@ -823,7 +823,7 @@ component App:
 - `Card(id=selected) key=selected` gives one child a string, finite number or Boolean key. While the key stays equal, the child receives new props and keeps its state. Changing the key starts the child and its descendants afresh. Inside the parentheses, `key` is an ordinary prop.
 - `for` needs `key=`, a value that no two items share, so that each row keeps its state. A loop over a collection takes no `key=`.
 - `empty:` follows a `for` at the same indentation, and draws when the list has no items.
-- `match` draws one case of an option, an enum or a resource. A resource's cases are `Ok(value)`, `Pending`, `Failed(e)` and `Idle`.
+- `match` draws one case of an option, an enum, a string or the outcome of a resource or mutation. The outcome cases are `Ok(value)`, `Pending` and `Failed(e)`. Every mutation also has an `Idle` case. A resource has one only if it declares `when`.
 
 ### Local defaults
 
@@ -936,6 +936,8 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
 
+On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. iOS skips types it cannot resolve and lists them once in the development log. If none resolve, the picker offers every file. Check the contents before importing.
+
 A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
 
 Give the size in bytes, dimensions in pixels and duration in seconds. Use `none` for unknown dimensions or duration. Building or updating a `Picked` record does not read the file or grant access to it.
@@ -1009,7 +1011,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `persist`, `tool` | The root component (`type-persist-child`, `tool-root`). |
 | `routes`, `app` | Once in an app. |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm or a tab panel cannot own it. |
-| A child's `mutation` | At a fixed use or, except in a static web build, under `if` and view `match` arms. A row, an option `match` arm, a tab panel, a route screen or a component `key=` cannot own it (`syntax-child-request-place`). |
+| A child's `mutation` | At a fixed use or under `if` and view `match` arms. A row, an option `match` arm, a tab panel, a route screen or a component `key=` cannot own it (`syntax-child-request-place`). |
 | A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row, a child that keeps its own state in a component frame can own `after`, `every` or `every(frame)` without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
@@ -1044,7 +1046,8 @@ Read the value directly. To show when a read is idle, test its `when` condition 
 
 ### Accessible controls
 
-- `press` needs a control. Use a `button` or a `link`, or give a `view` a role such as `role="button"` (`lower-press-not-control`).
+- Use `press` on a control or give the element a widget role, as in `text "Apple" role="option" press=choose`. A computed role can come from state or data. Each literal arm must name a widget, including `row`, or clear the role with `""` or `"none"`. At least one arm must be able to name a widget (`lower-press-not-control`).
+- A [hidden mark](accessibility.md#focus) with a literal `aria-hidden=true` can also take `press` if the same action is available another way.
 - A field needs a name, such as `aria-label` (`lower-control-unnamed`).
 
 ### Restrictions on the web
@@ -1222,7 +1225,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 ### Popover position-area
 
-`position-area` says which side of its button a [popover](interactions.md#popovers) opens on. The web follows it. iOS, macOS and Android accept every value and place the popover themselves. Linux accepts only `right span-bottom`, on a menu.
+`position-area` says which side of its button a [popover](interactions.md#popovers) opens on. The web follows the full value. On iOS and macOS, the first word gives an anchored panel its preferred physical side, even in a right-to-left layout. For example, `top right` prefers above. The system centers the panel on the button, so `span-…` has no effect. Omit the property or use `center` or `none` for the system default. Android centers the panel on the screen. Linux accepts only `right span-bottom`, on a menu.
 
 | Side | Values |
 | --- | --- |
@@ -1234,7 +1237,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 | Over the button | `center` |
 | Not set | `none` |
 
-`span-right` starts the popover at the button's left edge and extends it to the right. The other `span-` values follow the same pattern.
+On the web, `span-right` starts the popover at the button's left edge and extends it to the right. The other `span-` values follow the same pattern.
 
 ## Events
 
@@ -1262,7 +1265,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `press` | A control | | `MouseEvent` | All five. Only the web and macOS accept reads of `detail`, the click count. |
+| `press` | A control or a hidden mark | | `MouseEvent` | All five. Only the web and macOS accept reads of `detail`, the click count. |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string` | `InputEvent` | All five |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | Web, iOS, macOS, Linux |
 | `change` | A checkbox or switch | `checked: bool` | `InputEvent` | All five |
@@ -1397,10 +1400,11 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. |
-| `error` | `image`, `video`, `audio` | `message: string` | iOS, macOS, Android and Linux on an `image`. Web on a `video` or `audio`. |
-| `loadedmetadata`, `canplay`, `play`, `playing`, `pause`, `waiting`, `ended`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
-| `timeupdate` | `video`, `audio` | `currentTime: number` | Web |
-| `durationchange` | `video`, `audio` | `duration: number` | Web |
+| `error` | `image`, `video`, `audio` | `message: string` | iOS, macOS, Android and Linux on an `image`. Web on a `video` or `audio`. iOS on an `audio`. |
+| `play`, `pause`, `ended` | `video`, `audio` | | Web. iOS on an `audio`. |
+| `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
+| `timeupdate` | `video`, `audio` | `currentTime: number` | Web. iOS on an `audio`. |
+| `durationchange` | `video`, `audio` | `duration: number` | Web. iOS on an `audio`. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
 | `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web on a `video` with a `src` |
 | `pictureinpictureerror` | `video`, `image` | `message: string` | Web on a `video` with a `src` |
@@ -1579,7 +1583,8 @@ and returns immediately.
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `load(id)`, `fastSeek(id, seconds)` | Loads a `video` or `audio` again, or moves it to a time. | None yet |
+| `load(id)` | Loads a `video` or `audio` again. | None yet |
+| `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time. | iOS on an `audio` |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. The options are for an `image`. | Web for a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |
