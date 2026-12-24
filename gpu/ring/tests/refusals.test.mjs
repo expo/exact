@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { frameSchema } from '../frame-schema.mjs';
 import { encodeWire } from '../ring.mjs';
 import { encodeFrame } from './frame-codec.mjs';
-import { fixture, implementation } from './upload-fixture.mjs';
+import { fixture, handle, implementation } from './upload-fixture.mjs';
 
 // The refusal corpus the shared validator, the reference and Metal answer
 // (`gpu/wgpu/tests/fixtures/refusals.rs`): a release ring, with no
@@ -223,60 +223,75 @@ test('ReadTexture teardown guards #readback after close or rejection without unm
   }
 });
 
-// WebGPU's default limits are the ones a page gets, so a scene that draws
-// natively can pass them: the refusal must say by how much.
-const LIMITS = { maxBufferSize: 1024, maxTextureDimension2D: 64, maxTextureArrayLayers: 4 };
-const texture = (width, height, layers = 0, format = 'Rgba8Unorm') => ({ name: 'CreateTexture', handle: { index: 1, generation: 1 },
-  desc: { size: { width, height }, format: { name: format }, usage: 1, samples: { name: 'One' }, layers } });
-const buffer = (size, usage) => [{ name: 'CreateBuffer', handle: { index: 1, generation: 1 }, desc: { size, usage } }];
-const read = (...size) => [texture(...size), { name: 'ReadTexture', texture: { index: 1, generation: 1 }, into: 1n }];
-const past = (n, what, most, fix = `ask for at most ${most} ${what}`) => `Error: ${n} ${what} exceed the device's limit of ${most}; fix: ${fix}`;
-const pastRead = n => past(n, 'texture readback bytes, with rows padded to 256,', 1024, 'read a smaller texture');
+const texture = (width, height, layers = 0, format = 'Rgba8Unorm') => ({
+  name: 'CreateTexture', handle,
+  desc: { size: { width, height }, format: { name: format }, usage: 1, samples: { name: 'One' }, layers },
+});
+const mip = width => [{ ...texture(width, 1), name: 'CreateMipTexture', levels: 2 }];
+const buffer = (size, usage) => [{ name: 'CreateBuffer', handle, desc: { size, usage } }];
+const read = (...size) => [
+  texture(...size),
+  { name: 'ReadTexture', texture: handle, into: 1n },
+  { name: 'Destroy', kind: { name: 'Texture' }, handle },
+];
+const past = (n, what, most, fix = `use at most ${most} ${what}`) => `Error: ${n} ${what} exceed the device limit of ${most}; fix: ${fix}`;
+const pastRead = n => past(n, 'readback bytes (256-byte row alignment)', 1024, 'read a smaller texture');
 const limited = [
   ['vertex buffer', buffer(1024n, 10), buffer(1025n, 10), past(1025, 'vertex buffer bytes', 1024)],
   ['index buffer', buffer(1024n, 6), buffer(1025n, 6), past(1025, 'index buffer bytes', 1024)],
   ['storage buffer', buffer(1024n, 34), buffer(1025n, 34), past(1025, 'storage buffer bytes', 1024)],
   ['vertex and index buffer', buffer(1024n, 14), buffer(1025n, 14), past(1025, 'vertex buffer bytes', 1024)],
   ['copy buffer', buffer(1024n, 3), buffer(1025n, 3), past(1025, 'buffer bytes', 1024)],
-  ['largest buffer', buffer(0n, 10), buffer(0xffffffffffffffffn, 10), past(0xffffffffffffffffn, 'vertex buffer bytes', 1024)],
-  ['texture width', [texture(64, 1)], [texture(65, 1)], past(65, 'texture pixels per side', 64)],
-  ['texture height', [texture(1, 64)], [texture(1, 65)], past(65, 'texture pixels per side', 64)],
+  ['largest buffer', buffer(1024n, 10), buffer(0xffffffffffffffffn, 10), past(0xffffffffffffffffn, 'vertex buffer bytes', 1024)],
+  ['texture width', [texture(64, 1)], [texture(65, 1)], past(65, 'pixels per texture side', 64)],
+  ['texture height', [texture(1, 64)], [texture(1, 65)], past(65, 'pixels per texture side', 64)],
+  ['mip texture', mip(64), mip(65), past(65, 'pixels per texture side', 64)],
   ['texture layers', [texture(1, 1, 4)], [texture(1, 1, 5)], past(5, 'texture layers', 4)],
   ['readback', read(64, 4), read(1, 5), pastRead(1280)],
   ['wide readback', read(64, 2, 0, 'Rgba16Float'), read(33, 3, 0, 'Rgba16Float'), pastRead(1536)],
 ];
+
 async function limits(api) {
-  const s = await fixture(api), wrong = [];
-  Object.assign(s.raw.limits, LIMITS);
-  let calls = 0;
-  for (const key of ['createBuffer', 'createTexture']) s.raw[key] = () => { calls++; return { destroy() {} }; };
-  try {
-    for (const [i, [name, fits, over, text]] of limited.entries()) {
-      try { s.access.preflight(s.access.scan(encodeFrame({ commands: fits, bytes: new Uint8Array() }))); } catch (e) { wrong.push(`${name} at the limit: ${e}`); }
-      const bytes = encodeFrame({ commands: over, bytes: new Uint8Array() });
-      s.device.submit_bytes(BigInt(2 * i), bytes);
+  api ??= await implementation();
+  for (const [name, fits, over, text] of limited) for (const direct of [false, true]) {
+    const s = await fixture(api), label = `${name}, ${direct ? 'direct' : 'staged'}`;
+    Object.assign(s.raw.limits, { maxBufferSize: 1024, maxTextureDimension2D: 64, maxTextureArrayLayers: 4 });
+    let textures = 0;
+    s.raw.createTexture = () => { textures++; return { destroy() {} }; };
+    s.raw.createCommandEncoder = () => ({ copyTextureToBuffer() {}, finish: () => [] });
+    async function submit(id, commands) {
+      const bytes = encodeFrame({ commands, bytes: new Uint8Array() });
+      if (direct) s.submit({ bytes, arenaLength: 0, staging: true }, id);
+      else s.device.submit_bytes(id, bytes);
       await s.microtasks();
-      const staged = s.replies()[0]?.body;
-      if (calls) wrong.push(`${name}: ${calls} GPU calls before the refusal`);
-      // An encoder's own frame runs as it is read, so the texture of a readback is made first.
-      s.submit({ bytes, arenaLength: 0, staging: true }, BigInt(2 * i + 1));
-      await s.microtasks();
-      calls = 0;
-      const direct = s.replies()[0]?.body;
-      if (staged?.name !== 'Refused' || staged.refusal.reason !== text) wrong.push(`${name}: ${staged?.name} ${staged?.refusal?.reason ?? staged?.reason}`);
-      if (!(direct?.refusal?.reason ?? direct?.reason)?.startsWith(text)) wrong.push(`${name}, direct: ${direct?.name} ${direct?.refusal?.reason ?? direct?.reason}`);
+      return s.replies().find(r => r.submission === id)?.body;
     }
-  } finally { s.device.free(); }
-  return wrong;
+    try {
+      const reply = await submit(1n, over);
+      assert.equal(reply?.name, direct ? 'Fault' : 'Refused', label);
+      const reason = direct ? reply.reason : reply.refusal.reason;
+      const effects = '; frame may have run part-way; applied 0 write bytes and 0 command buffers; creations unpublished';
+      assert.equal(reason, direct ? text + effects : text, label);
+      assert.equal(s.counts().allocations, 0, label);
+      // The direct reader can stage a texture before seeing the readback.
+      if (!direct || over.length === 1) assert.equal(textures, 0, label);
+      assert.equal((await submit(2n, fits))?.name, 'Committed', `${label} at the limit`);
+      if (fits.length > 1) {
+        assert.equal(s.buffers[0].size, 1024, label);
+        await s.deliver();
+        assert.equal(s.replies()[0]?.body.name, 'Readback', label);
+      }
+    } finally { s.device.free(); }
+  }
 }
-test('a frame past a device limit is refused with its size and the limit', async () => {
-  assert.deepEqual(await limits(), []);
-});
+test('a frame past a device limit is refused with its size and the limit', () => limits());
 for (const [name, from, to] of [
-  ['limit itself refused', 'if(n>most)throw', 'if(n>=most)throw'],
-  ['height unread', 'within(Math.max(c.desc.size.width,c.desc.size.height)', 'within(c.desc.size.width'],
-  ['direct path unchecked', 'this.#preflightCommand(c,frame,textures,this.#raw.limits,texture);', ''],
-  ['row padding unread', 'within(Math.ceil(d.size.width*bpp/256)*256*d.size.height', 'within(d.size.width*bpp*d.size.height'],
+  ['limit itself refused', 'if(n>most)fail', 'if(n>=most)fail'],
+  ['height unread', 'side=Math.max(d.size.width,d.size.height)', 'side=d.size.width'],
+  ['direct path unchecked', 'this.#preflightCommand(c,frame,overlay);', ''],
+  ['row padding unread', 'rowPitch=bytes=>Math.ceil(bytes/256)*256', 'rowPitch=bytes=>bytes'],
+  ['later destroy hides the readback size', 'overlay.get(kind)?.get(h.index)?.desc??this.#lookup(kind,h).desc', 'this.#lookup(kind,h,overlay).desc'],
 ]) test(`seed: ${name}`, async () => {
-  assert((await limits(await implementation(`limits-${name.replaceAll(' ', '-')}`, from, to))).length > 0, 'the seeded ring met every limit');
+  const api = await implementation(`limits-${name.replaceAll(' ', '-')}`, from, to);
+  await assert.rejects(limits(api), { code: 'ERR_ASSERTION' });
 });
