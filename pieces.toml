@@ -507,6 +507,7 @@ grow = [
   [123, "Web menus focus the requested item even when it loads later, shared buttons respect toolbar key handlers, and Tab returns to the checked radio or selected tab."],
   [647, "A release build can require a route to load separately, and reads from the published files which routes do and why the others do not."],
   [78, "The web publisher names each module, gesture and preview script by its contents, so that apps on one origin keep their own."],
+  [121, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
 ]
 
 [[piece]]
@@ -2716,6 +2717,7 @@ grow = [
   [42, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
   [67, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
   [4, "Starts the timers of a state that arrives from another device at the current time."],
+  [37, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
 ]
 
 [[piece]]
