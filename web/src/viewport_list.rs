@@ -37,7 +37,9 @@ pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
         let page =
             |r: &exact_plan::ResourcesRow| plan.str(r.source) == exact_plan_analysis::page::SOURCE;
         let pages = plan.resources.iter().any(page);
-        if !pages && !crate::web_persist::has_persisted_slots(plan) {
+        if !crate::resource::sources::platforms(plan)
+            && !crate::web_persist::has_persisted_slots(plan)
+        {
             return a;
         }
         let sampled =
@@ -46,10 +48,10 @@ pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
             Opcode::LoadSlot if plan.slots[id as usize].persist => {
                 a.defaults.insert(id);
             }
-            Opcode::CurrentResource if pages => {
+            Opcode::CurrentResource if sampled(id) => {
                 a.current.insert(id);
             }
-            Opcode::PendingResource if pages => {
+            Opcode::PendingResource if sampled(id) => {
                 a.pending.insert(id);
             }
             op if pages && reads_resource(op) => a.platform |= sampled(id),
@@ -414,7 +416,12 @@ pub(crate) fn rollback(bindings: &str) -> Checked<String> {
 
 pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) -> Checked<String> {
     let platforms = crate::resource::sources::platforms(plan);
-    if !platforms && !window {
+    // Retire the old branch before placing its siblings. Otherwise the cursor
+    // still points at it and every editor before the focused one moves.
+    let prune = platforms
+        || !adoption(plan).defaults.is_empty()
+            && source.contains(crate::control_emission::FOCUSED_CURSOR);
+    if !prune && !window {
         return Ok(source);
     }
     // A patcher that leaves a focused row in place declares its focus after this.
@@ -442,7 +449,7 @@ pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) 
     let reuse = platforms && !plan.facts.compared_rows.borrow().is_empty();
     let (open, close) = if reuse {
         ("if(!ordered&&old.size){", "}")
-    } else if platforms {
+    } else if prune {
         ("", "")
     } else {
         ("if(parent._windowRail){", "}")
