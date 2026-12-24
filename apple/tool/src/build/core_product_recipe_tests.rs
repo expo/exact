@@ -57,6 +57,60 @@ pub(super) fn recipe_with_options(
 }
 
 #[test]
+fn seeded_intersection_follows_the_standalone_uikit_plan() {
+    let source = r#"component App:
+  state last = -1
+  action seen(i: number, e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      last = i
+  view:
+    scroll height=200:
+      for i in range(40) key=i:
+        column height=44 intersect=seen(i):
+          text `Row ${i}`
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    for (binding, listens) in [(" intersect=seen(i)", true), ("", false)] {
+        let plan = contract::compile(&source.replace(" intersect=seen(i)", binding)).unwrap();
+        crate::admit::admit_ios_plan(&plan, dir.path(), false).unwrap();
+        let origin = crate::admit::admit_ios_plan(&plan, dir.path(), true);
+        assert_eq!(origin.is_err(), listens);
+        if let Err(errors) = origin {
+            assert!(errors.iter().any(|error| error.key.as_deref()
+                == Some("handlers.event.intersect")
+                && error.message.contains("standalone UIKit")));
+        }
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(selected.config.geometry_observers, listens);
+        assert_eq!(crate::selection::reports(&plan), listens);
+        let inputs = CapturedInputs::for_plan(&plan, false, true, false, false).unwrap();
+        assert_eq!(inputs.shown, listens);
+        let mut swift = String::new();
+        selected.link_intersections(&mut swift, false);
+        assert_eq!(swift.contains("final class GeometryObservers"), listens);
+        assert_eq!(swift.contains("EXACT_GEOMETRY_INTERSECT"), listens);
+        let archive =
+            selected.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter()
+                .any(|arg| arg.contains("exact_geometry_observers")),
+            listens
+        );
+        let mut shared = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+        assert_eq!(
+            shared
+                .select_app_providers(&plan, &serde_json::Value::Null, true)
+                .is_err(),
+            listens
+        );
+    }
+}
+
+#[test]
 fn described_controls_select_the_hint_publisher() {
     for (element, enabled) in [
         (r#"button "Share" title="Send""#, false),
@@ -567,55 +621,33 @@ fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
 }
 
 #[test]
-fn seeded_intersection_follows_the_standalone_uikit_plan() {
-    let source = r#"component App:
-  state last = -1
-  action seen(i: number, e: IntersectionObserverEntry):
-    if e.isIntersecting:
-      last = i
-  view:
-    scroll height=200:
-      for i in range(40) key=i:
-        column height=44 intersect=seen(i):
-          text `Row ${i}`
-"#;
+fn live_options_link_only_for_changing_menus_or_reload() {
     let dir = tempfile::tempdir().unwrap();
-    for (binding, listens) in [(" intersect=seen(i)", true), ("", false)] {
-        let plan = contract::compile(&source.replace(" intersect=seen(i)", binding)).unwrap();
-        crate::admit::admit_ios_plan(&plan, dir.path(), false).unwrap();
-        let origin = crate::admit::admit_ios_plan(&plan, dir.path(), true);
-        assert_eq!(origin.is_err(), listens);
-        if let Err(errors) = origin {
-            assert!(errors.iter().any(|error| error.key.as_deref()
-                == Some("handlers.event.intersect")
-                && error.message.contains("standalone UIKit")));
-        }
-        let mut selected = Selected::of(&BuildAction::Link);
-        selected
-            .select_app_providers(&plan, &serde_json::Value::Null, true)
+    for (body, live) in [
+        ("option \"Calm\"", false),
+        ("for m in [\"Calm\"] key=m:\n        option m", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    select aria-label=\"Mood\":\n      {body}\n"
+        ))
+        .unwrap();
+        let args = native_archive_args(&plan, true);
+        assert_eq!(args.iter().any(|a| a.contains("exact_live_options")), live);
+        for (resident, dynamic) in [(false, false), (true, false), (false, true)] {
+            let hooks = swift_link::select_opt_in_hosts(
+                &plan,
+                dir.path(),
+                false,
+                resident,
+                dynamic,
+                &mut Vec::new(),
+                &Selected::default(),
+            )
             .unwrap();
-        assert_eq!(selected.config.geometry_observers, listens);
-        assert_eq!(crate::selection::reports(&plan), listens);
-        let inputs = CapturedInputs::for_plan(&plan, false, true, false, false).unwrap();
-        assert_eq!(inputs.shown, listens);
-        let mut swift = String::new();
-        selected.link_intersections(&mut swift, false);
-        assert_eq!(swift.contains("final class GeometryObservers"), listens);
-        assert_eq!(swift.contains("EXACT_GEOMETRY_INTERSECT"), listens);
-        let archive =
-            selected.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
-        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter()
-                .any(|arg| arg.contains("exact_geometry_observers")),
-            listens
-        );
-        let mut shared = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
-        assert_eq!(
-            shared
-                .select_app_providers(&plan, &serde_json::Value::Null, true)
-                .is_err(),
-            listens
-        );
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            let expected = live || resident || dynamic;
+            assert!(swift.contains(&format!("linksLiveOptions() -> Bool {{ {expected} }}")));
+        }
     }
 }
