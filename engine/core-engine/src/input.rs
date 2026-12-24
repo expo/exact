@@ -651,7 +651,7 @@ where
                                 [0.; 2],
                             )
                         });
-                        return self.finish_input(id, EventKind::Press, result, writes);
+                        return self.finish_input(id, EventKind::Press, None, result, writes);
                     }
                     (EventKind::Press, None)
                 };
@@ -854,6 +854,10 @@ where
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
                 };
+                #[cfg(exact_android_frames)]
+                if node == Some(Kind::WebView) && self.stale_document(kind, target, value) {
+                    return Verdict::Dropped;
+                }
                 // An earlier timer can change the source or close a dialog in this turn.
                 #[cfg(exact_android_image_events)]
                 if image
@@ -923,7 +927,7 @@ where
                         .as_mut()
                         .unwrap()
                         .dispatch_marked(id, Value::str(value), sample);
-                self.finish_input(id, event_kind, result, writes)
+                self.finish_input(id, event_kind, None, result, writes)
             }
             #[cfg(any(not(exact_core_product), exact_file_cancel))]
             NativeEvent::FileCancel => {
@@ -959,6 +963,14 @@ where
                     }
                 }
                 if session.handler(id, event_kind).is_none() {
+                    #[cfg(exact_list_selection)]
+                    if let (NativeEvent::ControlChange, Ok(selected)) = (kind, value.parse()) {
+                        let sample = self.prepare_input();
+                        let session = self.session.as_mut().expect("mounted target");
+                        if let Some(result) = session.set_row_selected(id, selected, sample) {
+                            return self.finish_input(id, event_kind, result, writes);
+                        }
+                    }
                     return Verdict::Accepted;
                 }
                 if kind == NativeEvent::Contextmenu {
@@ -1071,7 +1083,7 @@ where
         let sample = self.prepare_input();
         let session = self.session.as_mut().expect("mounted target");
         let result = session.dispatch_at_args(id, kind, extra_args, sample);
-        self.finish_input(id, kind, result, writes)
+        self.finish_input(id, kind, None, result, writes)
     }
 
     #[cfg(exact_native)]
@@ -1206,7 +1218,7 @@ where
         let sample = self.prepare_input();
         let session = self.session.as_mut().expect("mounted target");
         let result = session.dispatch_at(id, kind, payload, sample);
-        self.finish_input(id, kind, result, writes)
+        self.finish_input(id, kind, None, result, writes)
     }
 
     pub(super) fn prepare_input(&mut self) -> Option<f64> {
@@ -1215,10 +1227,11 @@ where
         self.sample_turn_clock()
     }
 
-    fn finish_input(
+    pub(super) fn finish_input(
         &mut self,
         id: SlotId,
         kind: EventKind,
+        action: Option<exact_plan::ActionsId>,
         result: Result<Vec<SlotsId>, exact_core_plan::ActionError>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
@@ -1229,7 +1242,7 @@ where
                 self.log.refused.push((
                     self.log.next_index(),
                     refusal::Reason::Action(ActionRefusal::new(
-                        session.handler(id, kind),
+                        action.or_else(|| session.handler(id, kind)),
                         error,
                         false,
                     )),
