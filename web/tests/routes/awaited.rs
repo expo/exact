@@ -7,13 +7,17 @@ pub fn observations() -> Vec<Value> {
             app: generate::root().join(subject), out: dir.path().join("site"),
             development: false, fragment: None,
         });
-        if subject==generate::NOTES && r.exit_code==0 {
-            let limits:Vec<Value>=serde_json::from_value(recorded::json("notes-bytes")).unwrap();
-            let growth=byte_failures(&without_digest(&dir.path().join("site"),&r.result["files"]),&limits);assert!(growth.is_empty(),"{}",growth.join("\n"));
+        let record = match subject {
+            generate::NOTES => Some("notes-bytes"),
+            generate::FIXTURE => Some("routes-bytes"),
+            _ => None,
+        };
+        if let Some(record) = record.filter(|_| r.exit_code == 0) {
+            let limits: Vec<Value> = serde_json::from_value(recorded::json(record)).unwrap();
+            let growth = byte_failures(&without_digests(&dir.path().join("site"), &r.result["files"]), &limits);
+            assert!(growth.is_empty(), "{}", growth.join("\n"));
         }
         if subject == generate::FIXTURE && r.exit_code == 0 {
-            let limits: Vec<Value> = serde_json::from_value(recorded::json("routes-bytes")).unwrap();
-            let growth=byte_failures(r.result["files"].as_array().unwrap(),&limits);assert!(growth.is_empty(),"{}",growth.join("\n"));
             let probes: Vec<Value> = serde_json::from_value(recorded::json("routes-awaited")).unwrap();
             let mut findings=vec![];
             for probe in probes.iter().find(|p|p["check"]==format!("routes-behaviour/{subject}")).unwrap()["awaits"].as_array().unwrap() {
@@ -29,24 +33,31 @@ pub fn observations() -> Vec<Value> {
         }
     }).collect()
 }
-/// Leaves out the plan digest in the key of saved replies, and calls the module that holds it
-/// `kept`. Both change with every plan format, and move the Brotli size of an equal page.
-fn without_digest(site: &std::path::Path, files: &Value) -> Vec<Value> {
-    let rows = files.as_array().unwrap().iter();
-    let name = |row: &Value| row["file"].as_str().unwrap().to_owned();
-    let read = |row| std::fs::read_to_string(site.join(name(row))).unwrap();
+/// Writes `module` for the name of each module and leaves out the plan digest in the key of saved
+/// replies. Both are digests, whose letters alone move the Brotli size of a page. The module with
+/// that key is listed as `kept`, because its name changes with every plan format.
+fn without_digests(site: &std::path::Path, files: &Value) -> Vec<Value> {
+    let files = files.as_array().unwrap().iter();
+    let files = files.map(|row| row["file"].as_str().unwrap());
+    let modules = files.clone().filter(|file| file.starts_with("regions/"));
+    let modules: Vec<_> = modules
+        .map(|file| &file["regions/".len()..file.len() - ".js".len()])
+        .collect();
     let key = "KEPT_PRE='exact:kept:v1:";
-    let module = name(rows.clone().find(|row| read(row).contains(key)).unwrap());
-    let module = &module["regions/".len()..module.len() - ".js".len()];
-    rows.map(|row| {
-        let mut text = read(row).replace(module, "kept");
-        if let Some(at) = text.find(key) {
-            text.replace_range(at + key.len()..at + key.len() + 12, "");
-        }
-        let brotli = super::script_brotli(&text);
-        json!({"file":name(row).replace(module, "kept"),"raw":text.len(),"brotli":brotli})
-    })
-    .collect()
+    files
+        .map(|file| {
+            let mut text = std::fs::read_to_string(site.join(file)).unwrap();
+            for module in &modules {
+                text = text.replace(*module, "module");
+            }
+            let digest = text.find(key).map(|at| at + key.len());
+            if let Some(at) = digest {
+                text.replace_range(at..at + 12, "");
+            }
+            let file = digest.map_or(file, |_| "regions/kept.js");
+            json!({"file":file,"raw":text.len(),"brotli":super::script_brotli(&text)})
+        })
+        .collect()
 }
 pub fn validate(rows: &[Value], results: &[Value]) -> Vec<String> {
     let mut failures = vec![];
@@ -124,7 +135,7 @@ fn seeded_routes_awaited_stale_missing_and_wrong_reason() {
     }
 }
 #[test]
-fn seeded_routes_growth_shows_without_the_digest() {
+fn seeded_routes_growth_shows_without_the_digests() {
     let site = tempfile::tempdir().unwrap();
     std::fs::create_dir(site.path().join("regions")).unwrap();
     let measure = |module: &str, digest: &str, more: &str| {
@@ -132,7 +143,7 @@ fn seeded_routes_growth_shows_without_the_digest() {
         let script = format!("const KEPT_PRE='exact:kept:v1:{digest}:';{more}");
         std::fs::write(site.path().join(&file), script).unwrap();
         std::fs::write(site.path().join("index.html"), &file).unwrap();
-        without_digest(site.path(), &json!([{"file":file},{"file":"index.html"}]))
+        without_digests(site.path(), &json!([{"file":file},{"file":"index.html"}]))
     };
     let limits = measure("Qx7", "0123456789ab", "");
     assert_eq!(measure("fJ2", "ba9876543210", ""), limits);
