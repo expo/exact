@@ -347,7 +347,7 @@ impl ComputedStyle {
 mod tests;
 
 impl ComputedStyle {
-    /// Whether the boxes of this column or row stand apart as SwiftUI's do.
+    /// Whether each two boxes of this column have the distance that SwiftUI gives them.
     pub fn system_gap(&self) -> bool {
         super::SYSTEM_SPACING && self.gap[0] == StyleValue::SYSTEM_GAP
     }

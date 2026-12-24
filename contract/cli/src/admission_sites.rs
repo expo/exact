@@ -153,6 +153,10 @@ pub(crate) fn check_saved_host_support(
     if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
         errors.push(alert_checkbox_refusal(target, Span::default()));
     }
+    // A plan without its sources holds a padding as the number.
+    if exact_core_plan::needs_system_spacing(plan) {
+        errors.extend(system_spacing_error(target, Span::default()));
+    }
     if let Err(other) = target_result {
         errors.extend(other);
     }
@@ -160,6 +164,14 @@ pub(crate) fn check_saved_host_support(
         error.file.get_or_insert_with(|| input.into());
     }
     errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
+        id: "lower-attr-value",
+        message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
+        span,
+    }.into())
 }
 
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
@@ -252,15 +264,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        if let Some(span) = sites
-            .system_spacing
-            .filter(|_| !matches!(target, "ios" | "macos"))
-        {
-            errors.push(refusal(
-                "lower-attr-value", span,
-                format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
-            ));
-        }
+        errors.extend(
+            sites
+                .system_spacing
+                .and_then(|span| system_spacing_error(target, span)),
+        );
         if target == "web" {
             return self.resolve_refusals(errors);
         }

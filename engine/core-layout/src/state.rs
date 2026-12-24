@@ -152,7 +152,8 @@ impl CoreLayoutDriver {
             );
         }
         system_spacing! {
-            if let Some(spacing) = spacing {
+            // A refused turn can leave the empty table of a column that is gone again.
+            if let Some(spacing) = spacing.as_ref().filter(|s| !s.taken.is_empty()) {
                 let _ = writeln!(out, "spaced {:?}", spacing.taken);
             }
         }

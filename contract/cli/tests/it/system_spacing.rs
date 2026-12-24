@@ -105,6 +105,13 @@ fn only_apple_hosts_have_the_systems_distances() {
             assert!(words.iter().all(|w| message.contains(w)), "{message}");
         }
     }
+    // A saved plan without its sources is refused too.
+    let saved = compile(&app(r#"column gap="-exact-system""#)).unwrap();
+    let path = std::path::Path::new("saved.plan");
+    for (target, fits) in [("ios", true), ("web", false), ("android", false)] {
+        let checked = contract::check_plan_target(&saved, target, None, path);
+        assert_eq!(checked.is_ok(), fits, "{target}: {checked:?}");
+    }
     let boxes = r#"column gap=(picked == "-exact-system" ? 8 : 4)"#;
     let path = files.write("compared.contract", &app(boxes));
     compile_path_ported_for_target(&path, "web").unwrap_or_else(|e| panic!("{e:?}"));
