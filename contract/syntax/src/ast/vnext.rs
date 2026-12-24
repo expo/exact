@@ -8,7 +8,8 @@ use crate::ast::{Action, Attr, Binding, Component, Expr, Node, Param, Stmt, Type
 use crate::Span;
 use std::collections::BTreeMap;
 
-/// The start of the name that the compiler gives the action behind `prop: action = noop`.
+/// The start of the name that the compiler gives the action behind `prop: action = noop`. The
+/// name of the prop follows, for messages.
 pub const NOOP: &str = "@noop:";
 
 impl Action {

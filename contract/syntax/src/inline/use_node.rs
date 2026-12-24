@@ -107,7 +107,7 @@ pub(super) fn bind_injects<'a>(
 /// substitution erases the component boundary.
 fn ascribe_input(p: &Param, value: Expr, typed: bool) -> Expr {
     match &p.ty {
-        Some(ty) if untyped_leaf(&value) || ty.contains_enum() || typed && !is_action(ty) => {
+        Some(ty) if untyped_leaf(&value) || !is_action(ty) && (typed || ty.contains_enum()) => {
             let span = value.span();
             Expr::Typed(Box::new(value), ty.clone(), span)
         }
@@ -460,7 +460,13 @@ fn prepare_use<'a>(
             // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
             subst_expr(&a.value, subst)
         } else if let Some(def) = ctx.file.filled_default(&c.name, &p.name) {
-            def
+            match &def {
+                // The action behind `noop` is the parent's own, so it is renamed as those are.
+                Expr::Ident(name, _) if name.starts_with(crate::ast::NOOP) => {
+                    subst_expr(&def, subst)
+                }
+                _ => def,
+            }
         } else {
             child_subst.insert(p.name.clone(), absent(*span));
             continue;
@@ -551,12 +557,10 @@ fn prepare_use<'a>(
     let mut captures = captures;
     let mut called: BTreeMap<String, (String, Vec<Expr>, crate::Span)> = BTreeMap::new();
     for (pi, prop) in c.props.iter().chain(&c.injects).enumerate() {
-        let is_action = prop.ty.as_ref().is_some_and(|ty| {
-            matches!(ty, TypeExpr::Action(Some(_), _))
-                || ((matches!(ty, TypeExpr::Action(None, _))
-                    || matches!(ty, TypeExpr::Named(name, _) if name == "action"))
-                    && !ctx.file.shapes.iter().any(|s| s.name == "action"))
-        });
+        let is_action = prop
+            .ty
+            .as_ref()
+            .is_some_and(|ty| super::is_callback(ty, &ctx.file.shapes));
         let used = is_action
             && !crate::HOST_COMMANDS.contains(&prop.name.as_str())
             && c.actions.iter().any(|a| commands(&a.body, &prop.name));

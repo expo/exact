@@ -867,7 +867,7 @@ component Tag
 ```
 
 - To make a callback optional, declare `closed: action(string) = noop`. A use that omits it gets
-  an action that does nothing. No other default fits an `action` prop. An injected action takes none.
+  an action that does nothing. Give the types of the arguments, as here. No other default fits an `action` prop. An injected action takes none.
 - Pass results of root tasks, mutations and resources as props.
 
 ## inject: values and actions a component shares with the components inside it

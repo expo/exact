@@ -7,7 +7,9 @@ use super::{
     shadows, strings, ComponentTypes, Ref, Scope, Shapes, Stdlib, Ty, TypeError, Types,
 };
 use contract_syntax::inline::calls::{shown, MARK};
-use contract_syntax::{one_spelling_edit, Action, Component, Expanded, Expr, Span, Stmt, UnOp};
+use contract_syntax::{
+    one_spelling_edit, Action, Component, Expanded, Expr, Span, Stmt, UnOp, NOOP,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Root slots and guards run before the split resource settles. A file
@@ -593,6 +595,9 @@ pub(super) fn check(
     let open = own.len().saturating_sub(*curried);
     if own.len() != curried + authored {
         let message = match binding {
+            _ if action.starts_with(NOOP) => format!(
+                "`{name}` is a bare `action`, whose default `noop` takes no arguments, given {authored}. Give the types of its arguments, as in `{name}: action(string) = noop`"
+            ),
             Some(at) if *curried > 0 => format!(
                 "`{name}` takes {open} argument(s) after the {curried} curried at line {}, given {authored}",
                 at.line

@@ -365,7 +365,6 @@ component App:
     hits = hits + n
   view:
     column:
-      Modal()
       Modal(closed=record)
       Wrapper()
       text `${hits}` testId="hits"
@@ -375,8 +374,9 @@ component Wrapper:
 component Modal(closed: action(number) = noop, dismissed: action = noop, moved: action(Pt) = noop):
   state n = 0
   action close:
-    n = n + 1
-    closed(n)
+    let next = n + 1
+    n = next
+    closed(next)
   view:
     column:
       button `Close ${n}` press=close
@@ -385,8 +385,114 @@ component Modal(closed: action(number) = noop, dismissed: action = noop, moved: 
 "#;
 
 #[test]
-fn action_prop_default_noop_allows_omitting_optional_callbacks() {
+fn a_use_can_omit_a_callback_whose_default_is_noop() {
     contract::compile(MODAL).unwrap();
+    let route = MODAL
+        .replacen(
+            "component App",
+            "routes nav:\n  home \"/\" Modal\ncomponent App",
+            1,
+        )
+        .replace("      Wrapper()\n", "      outlet\n");
+    contract::compile(&route).unwrap();
+}
+
+#[test]
+fn a_use_can_pass_or_omit_a_callback_with_an_enum_parameter() {
+    let app = r#"component App:
+  state last = "off"
+  action choose(to: enum<"on", "off">):
+    last = to
+  view:
+    column:
+      text last
+      Child(picked=choose)
+component Child(picked: action(enum<"on", "off">) = noop):
+  action go:
+    picked("on")
+  view:
+    button "Go" press=go testId="go"
+"#;
+    contract::compile(app).unwrap();
+    contract::compile(&app.replace("Child(picked=choose)", "Child()")).unwrap();
+}
+
+#[test]
+fn a_value_named_noop_does_not_replace_the_default() {
+    let child = |prop: &str| {
+        format!("component Child({prop}):\n  view:\n    button \"Go\" press=hit testId=\"b\"\n")
+    };
+    let app = |head: &str, child: &str| {
+        format!("{head}component App:\n  view:\n    column:\n      Child()\n{child}")
+    };
+    let value = "data noop: number = 1\n";
+    contract::compile(&app(value, &child("hit: action = noop"))).unwrap();
+    // `action` can name a shape, and `noop` a value of it.
+    let shape = "type action = {\n  n: number,\n}\ndata noop: action = action(n=1)\n";
+    let record = "component Child(hit: action = noop):\n  view:\n    text `${hit.n}`\n";
+    contract::compile(&app(shape, record)).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, source: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, source).unwrap();
+        path
+    };
+    write("child.contract", &child("hit: action = noop"));
+    write("values.contract", value);
+    let own = format!("use Child from \"./child.contract\"\n{value}");
+    contract::compile_path(&write("own.contract", &app(&own, ""))).unwrap();
+    let alias = "use noop as other from \"./values.contract\"\n";
+    let alias = write("alias.contract", &app(alias, &child("hit: action = other")));
+    let error = contract::compile_path(&alias).unwrap_err();
+    assert_eq!(error.id, "type-prop", "{error}");
+}
+
+#[test]
+fn a_refusal_names_the_callback_and_not_its_noop() {
+    let go = "  view:\n    button \"Go\" press=go testId=\"go\"\n";
+    for (prop, body, said) in [
+        (
+            "hit: action",
+            format!("  action go:\n    hit(\"a\")\n{go}"),
+            "`hit: action(string) = noop`",
+        ),
+        (
+            "hit: action",
+            go.replace("press=go", "press=hit(\"a\")"),
+            "declare `hit: action(string)`",
+        ),
+        (
+            "hit: action(number)",
+            "  view:\n    input value=\"\" change=hit testId=\"go\"\n".into(),
+            "`change=` passes a `string` to `hit`, which declares a `number` there",
+        ),
+        (
+            "hit: action(number)",
+            format!("  state n = 0\n  action go:\n    n = n + 1\n    hit(n)\n{go}"),
+            "called action `hit`",
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      Child()\ncomponent Child({prop} = noop):\n{body}"
+        );
+        let error = contract::compile(&source).unwrap_err().to_json();
+        assert!(error.contains(said), "{said}: {error}");
+        assert!(
+            !error.contains("noop:") && !error.contains("_p0"),
+            "{error}"
+        );
+    }
+    let tool = MODAL.replacen(
+        "  view:",
+        "  tool add writes \"Add.\" = missing\n  view:",
+        1,
+    );
+    let error = contract::compile(&tool).unwrap_err().to_string();
+    assert!(
+        error.contains("its actions: record\n") || error.ends_with("its actions: record"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -410,7 +516,7 @@ component Modal(closed: action(number) = noop):
 #[test]
 fn a_component_that_joins_a_checked_file_can_omit_a_callback() {
     let base = MODAL
-        .replace("      Modal()\n", "")
+        .replace("      Modal(closed=record)\n", "")
         .replace("Wrapper()", "text \"w\"");
     let mut file = contract_syntax::parse(&base).unwrap();
     let joined = contract_syntax::parse(MODAL).unwrap();
@@ -421,8 +527,8 @@ fn a_component_that_joins_a_checked_file_can_omit_a_callback() {
     let noops =
         |c: &contract_syntax::Component| c.actions.iter().filter(|a| !a.is_authored()).count();
     let noops: Vec<_> = file.components.iter().map(noops).collect();
-    // `closed`, `dismissed` and `moved` have three types.
-    assert_eq!(noops, [3, 3, 0]);
+    // The app passes `closed` alone. `Wrapper` passes nothing.
+    assert_eq!(noops, [2, 3, 0]);
 }
 
 #[test]

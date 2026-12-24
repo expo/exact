@@ -847,7 +847,7 @@ fn collect_why_matches(
             }
         }
         for (ai, a) in c.actions.iter().enumerate() {
-            if a.name == query || format!("{}.{}", c.name, a.name) == query {
+            if a.is_authored() && (a.name == query || format!("{}.{}", c.name, a.name) == query) {
                 let mut writes = BTreeSet::new();
                 for eff in a.effects() {
                     writes.insert(eff.target.to_string());

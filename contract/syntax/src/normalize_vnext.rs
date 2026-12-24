@@ -173,7 +173,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     }
 
     crate::scope::fill_shape_field_defaults(file);
-    synthesize_action_prop_noops(file);
+    declare_noops(file);
     crate::inline::routes::normalize_stack_splits(file);
     crate::scope::local_ids::expand(file)
 }
@@ -1242,53 +1242,76 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
     out
 }
 
+/// Mark the `noop` that is the default of an `action` prop. Do it as the file is parsed: scoping
+/// gives a value of another file its own name, which can be `noop`.
+pub(crate) fn mark_noops(file: &mut File) {
+    let Some(vn) = file.names.vnext.as_deref_mut() else {
+        return;
+    };
+    for ((owner, prop), default) in &mut vn.prop_defaults {
+        let owner = file.components.iter().find(|c| c.name == *owner);
+        let prop = owner.and_then(|c| c.props.iter().find(|p| p.name == *prop));
+        let ty = prop.and_then(|p| p.ty.as_ref());
+        if let Expr::Ident(name, _) = default {
+            if name == "noop" && ty.is_some_and(|ty| crate::inline::is_callback(ty, &file.shapes)) {
+                *name = NOOP.into();
+            }
+        }
+    }
+}
+
 /// `prop: action = noop` lets a use omit a callback. Declare an empty action in each component
-/// that omits one. Its name holds the types of its parameters, so that callbacks share it and
-/// this step can run again when a file gains a component.
-fn synthesize_action_prop_noops(file: &mut File) {
+/// that omits one. This step can run again when a file gains a component.
+fn declare_noops(file: &mut File) {
     let Some(vn) = file.names.vnext() else {
         return;
     };
     let mut noops = Vec::new();
     for (key, default) in &vn.prop_defaults {
-        let owner = file.components.iter().find(|c| c.name == key.0);
-        let prop = owner.and_then(|c| c.props.iter().find(|p| p.name == key.1));
-        let (Expr::Ident(id, span), Some(ty)) = (default, prop.and_then(|p| p.ty.as_ref())) else {
+        let Expr::Ident(marked, span) = default else {
             continue;
         };
-        if (id == "noop" || id.starts_with(NOOP)) && crate::inline::is_action(ty) {
-            let types = match ty {
-                TypeExpr::Action(Some(types), _) => types.clone(),
-                _ => Vec::new(),
-            };
-            noops.push((key.clone(), types, *span));
+        if !marked.starts_with(NOOP) {
+            continue;
         }
-    }
-    for (key, types, span) in noops {
-        let written: Vec<_> = types.iter().map(ToString::to_string).collect();
-        let name = format!("{NOOP}{}", written.join(","));
-        let params = types.into_iter().enumerate().map(|(i, ty)| Param {
+        let owner = file.components.iter().find(|c| c.name == key.0);
+        let prop = owner.and_then(|c| c.props.iter().find(|p| p.name == key.1));
+        let types = match prop.and_then(|p| p.ty.as_ref()) {
+            Some(TypeExpr::Action(Some(types), _)) => types.as_slice(),
+            _ => &[],
+        };
+        let params = types.iter().enumerate().map(|(i, ty)| Param {
             name: format!("_p{i}"),
-            ty: Some(ty),
-            span,
+            ty: Some(ty.clone()),
+            span: *span,
         });
         let action = Action {
-            name: name.clone(),
+            name: format!("{NOOP}{}:{}", key.1, key.0),
             params: params.collect(),
             requires: Vec::new(),
             body: Vec::new(),
-            span,
+            span: *span,
         };
+        noops.push((key.clone(), action));
+    }
+    if noops.is_empty() {
+        return;
+    }
+    // The root's outlet uses the components of the routes.
+    let root = file.components.first();
+    let routed = root.and_then(|c| crate::inline::routes::expand_outlets(file, &c.view));
+    for (key, action) in noops {
         let omits = |n: &Node| {
             matches!(n, Node::Use { name, args, .. }
                 if *name == key.0 && !args.iter().any(|a| a.name == key.1))
         };
-        for c in &mut file.components {
-            if Node::walk(&c.view).any(omits) && !c.actions.iter().any(|a| a.name == name) {
+        for (i, c) in file.components.iter_mut().enumerate() {
+            let view = routed.as_ref().filter(|_| i == 0).unwrap_or(&c.view);
+            if Node::walk(view).any(omits) && !c.actions.iter().any(|a| a.name == action.name) {
                 c.actions.push(action.clone());
             }
         }
         let defaults = &mut file.names.vnext_mut().prop_defaults;
-        defaults.insert(key, Expr::Ident(name, span));
+        defaults.insert(key, Expr::Ident(action.name, action.span));
     }
 }
