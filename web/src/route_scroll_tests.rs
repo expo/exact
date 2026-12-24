@@ -116,7 +116,7 @@ fn route_scroll_skips_window_reset_when_document_scroller_is_inert() {
 component App:
   view:
     column:
-      scroll height=120:
+      scroll document height=120 inert=(top(nav).name == "detail"):
         text "Feed"
 "#;
     let compiled = contract::compile(source).unwrap();
@@ -127,7 +127,7 @@ component App:
             .unwrap();
     assert!(
         emitted.contains(
-            "if(saved||(!restore&&!r.querySelector('[data-exact-scroll-document][inert],[inert] [data-exact-scroll-document]')))place(window,left,top);"
+            "still=routePagesLeft?.has(page)&&page.closest('[inert]');\nif(saved||!restore&&!still)place(window,"
         ),
         "expected inert document-scroller guard before place(window, left, top)"
     );
