@@ -147,10 +147,7 @@ final class GestureShadow: CALayer {
     let reorder = include_str!("../../../motion/ReorderGesture.swift");
     let overlay = &reorder[reorder.find("  func reorderImage(").unwrap()..];
     let overlay = overlay.split_once("\n}").unwrap().0;
-    let presenter = section(
-        "  private func setVisual(",
-        "  private func ancestorHitChain(",
-    );
+    let presenter = section("  private func setVisual(", "  func forEachBridge(");
     let preference = section(
         "    raw = exact_gesture_session_create()",
         "  private static func installed",
