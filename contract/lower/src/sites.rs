@@ -150,6 +150,8 @@ pub struct Sites {
     pub textarea_dismissal: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
+    /// First explicit default button in a header or alert.
+    pub return_default: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
@@ -544,6 +546,7 @@ impl Sites {
             section_reorder: None,
             textarea_dismissal: None,
             svg_filters: Default::default(),
+            return_default: None,
             scale_pair: None,
             frame_sizing: Default::default(),
             interest: None,

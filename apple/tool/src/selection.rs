@@ -416,6 +416,9 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
+        || selects_style(plan, |id| {
+            exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
+        })
         || exact_core_plan::field_decorations(plan)
 }
 
@@ -593,7 +596,8 @@ mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
-    date_picker, field_submit, growing_textarea, markdown_editor, search_field, textarea,
+    alert_default, date_picker, field_submit, growing_textarea, header_default, markdown_editor,
+    prompt_fields, search_field, textarea,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
@@ -1034,23 +1038,6 @@ pub fn dialog_sheet(plan: &Plan) -> bool {
     })
 }
 
-pub fn prompt_fields(plan: &Plan) -> bool {
-    let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
-
-    plan.nodes.iter().enumerate().any(|(index, field)| {
-        field.node_type == NodeType::TextInput as u8
-            && std::iter::once(NodesId(index as u32))
-                .chain(mounts.ancestors(&field))
-                .any(|id| {
-                    node_props(plan, &plan.node(id)).any(|row| {
-                        row.id == PropId::AccessibilityRole as u16
-                            && names_role(plan, row.expr, &["alertdialog"])
-                    })
-                })
-    })
-}
-
 fn native_style_group(plan: &Plan, group: &str) -> bool {
     plan.bindings.iter().any(|b| {
         b.kind == BindingKind::Style
@@ -1188,14 +1175,6 @@ pub(crate) fn leading_titles(plan: &Plan) -> bool {
         }
     });
     selected
-}
-
-pub fn header_default(plan: &Plan) -> bool {
-    let defaults = plan.nodes.iter().filter(|node| {
-        node_props(plan, node)
-            .any(|b| b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default"))
-    });
-    in_header(plan, defaults, true)
 }
 
 pub(crate) fn prominent_header_button(plan: &Plan) -> bool {

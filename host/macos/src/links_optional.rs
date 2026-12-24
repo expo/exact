@@ -912,6 +912,16 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 @inline(__always) func syncAppEditorKeys(_ window: ExactWindow) {}
 @inline(__always) func syncAppMenuCommands(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool, changed: Set<UInt32>, removed: [UInt32], reordered: Bool) {}
 "#);
+    hooks! { swift, selected.prompt_fields && selected.alert_default;
+        @MainActor "macPromptReturn(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{
+  guard let host, let dialogs = host.dialogHostStorage as? MacDialogHost,
+    let sheet = editor.window, sheet.firstResponder === editor,
+    let prompt = dialogs.openAlerts.values.first(where: { $0.window === sheet }),
+    prompt.actions.contains(where: \.preferred)
+  else { return false }
+  return pressFieldDefault(host, id, editor, sheet) { _ in dialogs.ownsAlert(prompt) }
+}"#], "false";
+    }
     hooks! { swift, selected.dialogs && selected.native_hints;
         "appDialogRowsChanged(_ revision: Revision) -> Bool" => ["{ !revision.dialogs.isEmpty }"], "false";
         "retireAppPresentations(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePresentations()";
@@ -942,6 +952,15 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
+        if selected.alert_default {
+            include_str!("../swift/AlertKeys.swift")
+        } else {
+            r#"extension MacAlertPresentation {
+  @inline(__always) func installKeys(on alert: NSAlert) {}
+  @inline(__always) func syncButtons(in snapshot: Snapshot) {}
+}
+"#
+        },
         if selected.prompt_fields {
             include_str!("../swift/Prompt.swift")
         } else {
@@ -1010,12 +1029,12 @@ func snapshotDialogSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacDialogSpec? {
     if part?.part == 2 || (kind == .text && snapshot.parent(sub) == Int64(id)) {
       let t = snapshot.text(sub)
       if !t.isEmpty { msgParts.append(t) }
-    } else if part?.part == 4 {
+    } else if let part, part.owner == id, part.part == 4 {
       let label = snapshot.name(sub).isEmpty ? snapshot.text(sub) : snapshot.name(sub)
       actions.append(MacDialogActionSpec(
         node: sub, generation: sn.generation, title: label.isEmpty ? "OK" : label,
-        enabled: (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
-        destructive: (part?.style ?? 0) == 2))
+        style: part.style, preferred: part.preferred != 0,
+        enabled: (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub)))
     }
   }
   return MacDialogSpec(
@@ -1081,8 +1100,22 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
     swift_sources! { swift;
         confirmation => [include_str!("../swift/HeaderDefault.swift")]
             else "@MainActor @inline(__always) func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Snapshot) {}\n";
-        confirmation && selected.field => [include_str!("../swift/FieldDefault.swift")]
-            else "@MainActor @inline(__always) func confirmFromField(_: SessionView?, _: UInt32, _: NSTextView) -> Bool { false }\n";
+        (confirmation && selected.field) || (selected.prompt_fields && selected.alert_default)
+            => [include_str!("../swift/FieldDefault.swift")];
+    }
+    hooks! { swift, confirmation && selected.field;
+        @MainActor "confirmFromField(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{
+  guard let host, let window = editor.window,
+    let button = window.defaultButtonCell?.controlView as? NSButton,
+    let action = UInt32(exactly: button.tag), let target = host.snapshot?.node(action),
+    let row: ExactSceneChromeItem = host.snapshot?.row(action, .chromeitem),
+    row.flags & (1 << 12) != 0, window.toolbar?.items.contains(where: { $0.view === button }) == true
+  else { return false }
+  return pressFieldDefault(host, id, editor, window) { current in
+    macInputWindow(host) === window && appOpenDialogsCount(host) == 0
+      && host.snapshot?.node(action)?.generation == target.generation && current.tag == Int(action)
+  }
+}"#], "false";
     }
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
     swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]

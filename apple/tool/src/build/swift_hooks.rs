@@ -200,6 +200,7 @@ impl SwiftHooks {
         self.recycled_glass_groups = self.ordered_materials
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
+        self.alert_default = reloadable || selection::alert_default(plan);
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
@@ -394,6 +395,7 @@ pub(super) struct SwiftHooks {
     pub scroll_edge: bool,
     pub refresh: bool,
     pub motion: bool,
+    pub scroll_timelines: bool,
     pub native_tab_bar: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
@@ -432,6 +434,7 @@ pub(super) struct SwiftHooks {
     pub owner: window_hooks::OwnerPolicy,
     pub clock: bool,
     pub alerts: bool,
+    pub alert_default: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
     pub canvas: bool,
@@ -674,6 +677,8 @@ impl SwiftHooks {
                     "beginSnapDrag(self, scroll)",
                 );
                 *out += "}\n";
+            } else if self.scroll_timelines {
+                *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
@@ -1290,11 +1295,15 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("}\n");
         }
         if self.alerts {
+            if self.alert_default {
+                out.push_str(include_str!("../../../controls/AlertReturn.swift"));
+            }
             if self.menu_commands {
                 out.push_str("@MainActor func dialogMenuChanged(_: DialogHost) { if usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() } }\n");
             }
             out.push_str("extension DialogHost {\n");
             methods! { out, "@inline(__always) ";
+                self.alert_default, "installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController)" => "if part.preferred != 0 { alert.setDefault(action) }";
                 self.alerts_acceptance, "allowsRetiredAlertHandler() -> Bool" => r#"CommandLine.arguments.contains("--retired-alert-handler")"#, "false";
             }
             methods! { out;

@@ -508,6 +508,7 @@ impl Lowerer<'_> {
     pub(crate) fn check_menu_shapes(
         &mut self,
         tag: &str,
+        parent: Option<&str>,
         attrs: &[Attr],
         children: &[Node],
         span: Span,
@@ -519,6 +520,64 @@ impl Lowerer<'_> {
                     "`hr` is a void element, HTML's separator: it takes no children",
                     child.span(),
                 );
+            }
+        }
+        const RETURN: &str = "-exact-return-presses";
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == RETURN) {
+            if literal(attrs, RETURN) == Some("default") {
+                let header = parent == Some("header")
+                    && has(attrs, "press")
+                    && !has(attrs, "popovertarget")
+                    && !has(attrs, "commandfor");
+                if tag != "button"
+                    || (!header && self.menu_parent != Some(crate::menu_rows::Parent::Alert))
+                {
+                    return err(
+                        "lower-attr-tag",
+                        r#"`-exact-return-presses="default"` needs an alert button or a button with a `press` handler directly in a route’s `header`. Move the action there or remove the attribute"#,
+                        a.span,
+                    );
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.return_default.get_or_insert(a.span);
+                }
+            } else if tag == "button" {
+                return err(
+                    "lower-attr-value",
+                    r#"On a button, write `-exact-return-presses="default"` literally. Put "descendants" or "none" on its container"#,
+                    a.span,
+                );
+            }
+        }
+        if tag == "header" {
+            let mut rows = Vec::new();
+            self.rows(children, false, &mut Vec::new(), &mut rows);
+            let defaults: Vec<_> = rows
+                .iter()
+                .filter(|r| literal(&r.attrs, RETURN) == Some("default"))
+                .collect();
+            if let Some(first) = defaults.first() {
+                if !matches!(
+                    self.nav_place,
+                    crate::routes::NavPlace::InRoute {
+                        bar_child: true,
+                        ..
+                    }
+                ) || literal(attrs, "appearance") == Some("none")
+                {
+                    return err(
+                        "lower-attr-tag",
+                        r#"`-exact-return-presses="default"` needs a native navigation bar. Put the header first in a keyed route with `navigationBar="auto"` and remove `appearance="none"`"#,
+                        first.span,
+                    );
+                }
+                if defaults.iter().any(|r| r.repeats) || most(&defaults, 0) > 1 {
+                    return err(
+                        "lower-attr-value",
+                        r#"Only one visible header button can take `-exact-return-presses="default"`. Remove it from the other buttons and keep it outside repeated rows"#,
+                        first.span,
+                    );
+                }
             }
         }
         let dialog = tag == "dialog";
@@ -564,6 +623,29 @@ impl Lowerer<'_> {
             if let Some(sites) = &mut self.sites {
                 sites.alert_checkboxes.insert(row.span);
             }
+        }
+        let mut defaults: Vec<&Row> = Vec::new();
+        for row in rows
+            .iter()
+            .filter(|r| literal(&r.attrs, RETURN) == Some("default"))
+        {
+            if !alert
+                || (has(attrs, "closedby") && literal(attrs, "closedby") != Some("closerequest"))
+            {
+                return err(
+                    "lower-alertdialog",
+                    r#"An action sheet cannot take `-exact-return-presses="default"`. Remove it or use an alert with text, one cancel and at most three buttons"#,
+                    row.span,
+                );
+            }
+            if defaults.iter().any(|earlier| !earlier.exclusive(row)) {
+                return err(
+                    "lower-alertdialog",
+                    r#"Only one visible alert button can take `-exact-return-presses="default"`. Remove it from the other button"#,
+                    row.span,
+                );
+            }
+            defaults.push(row);
         }
         // A prompt asks one thing, whatever its `id`:
         // fields on arms of one `if` or `match` never show together.
@@ -692,70 +774,6 @@ impl Lowerer<'_> {
             );
         }
         Ok(alert)
-    }
-
-    pub(crate) fn check_header_default(
-        &self,
-        tag: &str,
-        parent: Option<&str>,
-        attrs: &[Attr],
-        children: &[Node],
-    ) -> Result<(), LowerError> {
-        const KEY: &str = "-exact-return-presses";
-        if let Some(attr) = attrs.iter().rev().find(|a| a.name == KEY) {
-            if literal(attrs, KEY) == Some("default") {
-                if tag != "button"
-                    || parent != Some("header")
-                    || !has(attrs, "press")
-                    || has(attrs, "popovertarget")
-                    || has(attrs, "commandfor")
-                {
-                    return err(
-                        "lower-attr-tag",
-                        r#"`-exact-return-presses="default"` needs a button with a `press` handler directly in a route's `header`. Move the action there or remove the attribute"#,
-                        attr.span,
-                    );
-                }
-            } else if tag == "button" {
-                return err(
-                    "lower-attr-value",
-                    r#"On a button, write `-exact-return-presses="default"` literally. Put "descendants" or "none" on its container"#,
-                    attr.span,
-                );
-            }
-        }
-        if tag == "header" {
-            let mut rows = Vec::new();
-            self.rows(children, false, &mut Vec::new(), &mut rows);
-            let defaults: Vec<_> = rows
-                .iter()
-                .filter(|r| literal(&r.attrs, KEY) == Some("default"))
-                .collect();
-            if let Some(first) = defaults.first() {
-                if !matches!(
-                    self.nav_place,
-                    crate::routes::NavPlace::InRoute {
-                        bar_child: true,
-                        ..
-                    }
-                ) || literal(attrs, "appearance") == Some("none")
-                {
-                    return err(
-                        "lower-attr-tag",
-                        r#"`-exact-return-presses="default"` needs a native navigation bar. Put the header first in a keyed route with `navigationBar="auto"` and remove `appearance="none"`"#,
-                        first.span,
-                    );
-                }
-                if defaults.iter().any(|r| r.repeats) || most(&defaults, 0) > 1 {
-                    return err(
-                        "lower-attr-value",
-                        r#"Only one visible header button can take `-exact-return-presses="default"`. Remove it from the other buttons and keep it outside repeated rows"#,
-                        first.span,
-                    );
-                }
-            }
-        }
-        Ok(())
     }
 
     /// The element rows `nodes` produce, through `for`, `if` and `match`;

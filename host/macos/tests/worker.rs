@@ -217,7 +217,7 @@ fn return_presses_links_the_default_only_for_a_marked_header() {
         let selected = select_for_plan(&plan, &config, true);
         let (_, swift) = emit_links(&selected);
         assert_eq!(selected.archive_plan.header_default, enabled);
-        assert!(!selected.return_presses);
+        assert!(!selected.return_presses && !selected.alert_default);
         assert_eq!(swift.contains("window.defaultButtonCell = cell"), enabled);
     }
 }
@@ -225,6 +225,11 @@ fn return_presses_links_the_default_only_for_a_marked_header() {
 #[test]
 fn return_presses_links_only_for_plans_with_a_policy() {
     let config = MacosAppConfig::defaults_for("Keys");
+    let prompt = contract::compile(include_str!("mail/rename.contract")).unwrap();
+    let selected = select_for_plan(&prompt, &config, true);
+    assert!(selected.alert_default && !selected.archive_plan.header_default);
+    assert!(!emit_links(&selected).1.contains("row.flags >> 2"));
+
     for (attr, policy) in [
         ("", false),
         ("tabindex=1", false),

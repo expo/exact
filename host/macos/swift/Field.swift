@@ -858,7 +858,9 @@ extension MacTextDraft {
   func handleLineCommand(_ sel: Selector, in editor: NSTextView) -> Bool {
     host?.prepareFieldTraversal(sel, editor: editor)
     if sel != #selector(NSResponder.insertNewline(_:)) || editor.hasMarkedText() { return false }
-    if confirmFromField(host, nodeId, editor) { return true }
+    if macPromptReturn(host, nodeId, editor) || confirmFromField(host, nodeId, editor) {
+      return true
+    }
     host?.deliverFieldSubmit(nodeId: nodeId)
     return true
   }

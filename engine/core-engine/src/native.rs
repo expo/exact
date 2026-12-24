@@ -34,7 +34,7 @@ pub(super) fn modal_target(
         .then_some(inv.target)
 }
 
-fn is_header_default(props: &Properties) -> bool {
+fn is_return_default(props: &Properties) -> bool {
     props.carried().is_some_and(
         |c| matches!(c.get(PropId::ReturnPresses as u16), Some(Value::Str(s)) if *s == "default"),
     )
@@ -472,7 +472,7 @@ impl Navigation {
                                     && numbers
                                         .resolve(reader, id)
                                         .and_then(|slot| reader.get(slot))
-                                        .is_some_and(|row| is_header_default(&row.properties))
+                                        .is_some_and(|row| is_return_default(&row.properties))
                                 {
                                     item.flags |= 1 << 12;
                                 }
@@ -1127,7 +1127,12 @@ impl Dialogs {
                     } else {
                         u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))
                     };
-                    side(&mut tables.sides, DialogPart::new(child, node, 4, style));
+                    let preferred = root.kind == 0
+                        && authored.is_some_and(|(props, _)| is_return_default(props));
+                    side(
+                        &mut tables.sides,
+                        DialogPart::new(child, node, 4, style, preferred.into()),
+                    );
                     continue;
                 }
                 let mut fallback = None;
@@ -1147,7 +1152,7 @@ impl Dialogs {
                     }
                 }
                 if let Some(part) = part.or(fallback) {
-                    side(&mut tables.sides, DialogPart::new(child, node, part, 0));
+                    side(&mut tables.sides, DialogPart::new(child, node, part, 0, 0));
                 }
                 stack.extend(item.children.iter().copied().rev());
             }

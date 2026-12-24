@@ -1,4 +1,7 @@
-use super::{handles, literal_string, native};
+use super::{
+    handles, in_header, literal_string, names_role, native, node_props, ComponentCache, Mounts,
+    NodesId,
+};
 use exact_core_plan::{node_bindings, BindingKey};
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
@@ -165,4 +168,42 @@ pub fn field_submit(plan: &Plan) -> bool {
 pub(crate) fn field_completion(plan: &Plan) -> bool {
     use EventKind::{Change, Input};
     inputs(plan).any(|node| handles(plan, &node, Input) && handles(plan, &node, Change))
+}
+
+fn in_alert(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> bool {
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+
+    plan.nodes.iter().enumerate().any(|(index, field)| {
+        selected(&field)
+            && std::iter::once(NodesId(index as u32))
+                .chain(mounts.ancestors(&field))
+                .any(|id| {
+                    node_props(plan, &plan.node(id)).any(|row| {
+                        row.id == PropId::AccessibilityRole as u16
+                            && names_role(plan, row.expr, &["alertdialog"])
+                    })
+                })
+    })
+}
+
+pub fn prompt_fields(plan: &Plan) -> bool {
+    in_alert(plan, |node| node.node_type == NodeType::TextInput as u8)
+}
+
+fn is_default(plan: &Plan, node: &NodesRow) -> bool {
+    node_props(plan, node)
+        .any(|b| b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default"))
+}
+
+pub fn alert_default(plan: &Plan) -> bool {
+    in_alert(plan, |node| is_default(plan, node))
+}
+
+pub fn header_default(plan: &Plan) -> bool {
+    in_header(
+        plan,
+        plan.nodes.iter().filter(|n| is_default(plan, n)),
+        true,
+    )
 }
