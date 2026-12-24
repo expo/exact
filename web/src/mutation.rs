@@ -542,7 +542,7 @@ pub(crate) fn script(
         adopt_site.push_str("if(row.control)controlRow(node,row,false,true);");
     } else if !controls.ordinary && controls.adopt_discrete {
         crate::control::admission::writer();
-        adopt_site.push_str("if(row.control===1)controlRow(node,row,false);");
+        adopt_site.push_str("if(row.control===1)controlRow(node,row);");
     }
     let offsets = crate::projection::props::offsets(plan);
     if offsets {
