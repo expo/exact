@@ -12,7 +12,7 @@ use members::{
 };
 #[path = "support/script_bytes.rs"]
 mod script_bytes;
-use script_bytes::{inline_script_sizes, script_failures};
+use script_bytes::{script_failures, script_sizes};
 
 const MANIFEST: (&str, &str) = ("app.json", include_str!("../../apps/hello/app.json"));
 
@@ -1055,6 +1055,21 @@ fn covered_members_fixture_publishes() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The document with the same letters for the name of each module. A name is a digest of the
+/// module, whose letters alone move the Brotli size of the scripts that list it.
+fn without_module_names(root: &Path, file: &str) -> String {
+    let mut html = script_bytes::activation::document(root, file);
+    for module in std::fs::read_dir(root.join("regions"))
+        .into_iter()
+        .flatten()
+    {
+        let module = module.unwrap().path();
+        let name = module.file_stem().unwrap().to_str().unwrap();
+        html = html.replace(name, &"module".repeat(8)[..name.len()]);
+    }
+    html
+}
+
 #[derive(serde::Deserialize)]
 struct RedoScriptRatchet {
     route_redo_scripts: ScriptLimits,
@@ -1078,7 +1093,7 @@ impl RedoScriptRatchet {
             .remove(name)
             .or_else(|| limits.release_ceilings.remove(name))
             .unwrap_or_else(|| base.iter().map(|bytes| bytes + 130).collect());
-        let sizes = inline_script_sizes(root, file);
+        let sizes = script_sizes(&without_module_names(root, file));
         if matches!(
             name,
             "member-selector-12-release" | "member-selector-distinct-16-release"
