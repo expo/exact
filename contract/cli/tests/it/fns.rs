@@ -1,6 +1,4 @@
-//! LLP 1017 P5: `fn` in Contract, proven on the runner. A `fn` of arithmetic on its
-//! number parameters is compiled once into `plan.functions` and called with `CallFn`;
-//! every other `fn` expands inline.
+//! Contract functions share repeated arithmetic and otherwise expand inline (LLP 1017 P5).
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
@@ -293,8 +291,7 @@ component App:
   view:
     text `${result}`
 "#;
-    // `mix` is arithmetic, so it is shared: `x + 1` is its argument, not a local.
-    let runner = run_forwarded(source, 2);
+    let runner = run_forwarded(source, 3);
     assert_eq!(runner.slot("result"), Some(&Value::Number(739.0)));
 }
 
@@ -361,56 +358,49 @@ fn only_an_arithmetic_fn_is_compiled_once() {
     for action in ["a3", "a5", "b"] {
         runner.act(action, vec![]).unwrap();
     }
-    // score(1, 3) = 81; score(81, 5) = 2592; nested: score(2592, 1) = 80367.
     assert_eq!(runner.slot("n"), Some(&Value::Number(80367.0)));
     assert_eq!(runner.slot("s"), Some(&Value::str("+")));
 }
 
-/// A shared call takes no call depth or call budget, as the expression it
-/// replaces takes none: a chain of helpers, or helpers mapped over many items,
-/// compile and evaluate as their inline copies do. `twin` keeps each body
-/// inline by making it a conditional.
+// Four calls per item exceed the derive budget if a numeric call consumes it.
 #[test]
 fn shared_calls_keep_the_inline_work_limits() {
-    let outcome = |source: &str| {
-        let plan = contract::compile(source).map_err(|e| format!("{e:?}"))?;
-        let shared = plan.functions.len();
-        let mut runner = boot(plan);
-        runner.act("run", vec![]).map_err(|e| format!("{e:?}"))?;
-        Ok::<_, String>((shared, runner.slot("out").cloned()))
-    };
-    let chain = |twin: bool| {
-        let leaf = if twin {
-            "(x > 0 ? x + 1 : x + 1)"
-        } else {
-            "x + 1"
-        };
-        let mut s = format!("fn f0(x: number) -> number = {leaf}\n");
-        for i in 1..30 {
-            s += &format!("fn f{i}(x: number) -> number = f{}(x) + 1\n", i - 1);
+    let source = r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state out = 0
+  action run:
+    out = sum(range(16385).map(i => score(i, 1) - score(i, 2) + score(i, 3) - score(i, 4)))
+  view:
+    text `${out}`
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.functions.len(), 1);
+    let mut runner = boot(plan);
+    runner.act("run", vec![]).unwrap();
+    assert_eq!(runner.slot("out"), Some(&Value::Number(-34. * 16385.)));
+}
+
+#[test]
+fn a_shared_leaf_counts_towards_depth_and_expanded_work() {
+    let leaf = ["x"; 20].join(" + ");
+    for (height, repeated, limit) in [(33, false, "lower-fn-depth"), (10, true, "lower-fn-size")] {
+        let mut source = format!("fn f0(x: number) -> number = {leaf}\n");
+        for i in 1..=height {
+            let prev = i - 1;
+            source += &format!("fn f{i}(x: number) -> number = f{prev}(x)");
+            if repeated {
+                source += &format!(" + f{prev}(x + 1)");
+            }
+            source += "\n";
         }
-        s + "component App:\n  state out = 0\n  action run:\n    out = f29(1)\n  view:\n    text `${out}`\n"
-    };
-    let mapped = |twin: bool| {
-        let leaf = if twin {
-            "(x > 0 ? x * 2 : x * 2)"
-        } else {
-            "x * 2"
-        };
-        format!("fn h0(x: number) -> number = {leaf}\nfn h1(x: number) -> number = h0(x) + 1\nfn h2(x: number) -> number = h1(x) - h0(x)\nfn h3(x: number) -> number = h2(x) + h1(x)\ncomponent App:\n  state out = 0\n  action run:\n    out = range(16385).map(i => h3(i)).length\n  view:\n    text `${{out}}`\n")
-    };
-    for (name, make, expected) in [
-        ("chain", &chain as &dyn Fn(bool) -> String, 31.0),
-        ("mapped", &mapped, 16385.0),
-    ] {
-        let (inline, twin) = outcome(&make(true)).unwrap_or_else(|e| panic!("{name} inline: {e}"));
-        assert_eq!(inline, 0, "{name}: the twin stays inline");
-        let (shared, out) = outcome(&make(false)).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(
-            (out, twin),
-            (Some(Value::Number(expected)), Some(Value::Number(expected))),
-            "{name}"
-        );
-        assert_eq!(shared, 1, "{name}: only the leaf is shared");
+        source += &format!("component App:\n  state n = 2\n  action warm:\n    n = f0(n) + f0(1) + f0(2)\n  action run:\n    n = f{height}(n)\n  view:\n    text `${{n}}`\n");
+        let err = contract::compile(&source).err().expect(limit);
+        assert_eq!(err.id, limit, "{err}");
     }
+}
+
+#[test]
+fn a_single_call_does_not_add_a_function_table() {
+    let source = "fn one(x: number) -> number = x * 31 + x * 17 - x % 7\ncomponent App:\n  state n = 2\n  action run:\n    n = one(n)\n  view:\n    text `${n}`\n";
+    assert!(contract::compile(source).unwrap().functions.is_empty());
 }

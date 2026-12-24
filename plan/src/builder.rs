@@ -12,6 +12,7 @@ use crate::{Bytes, Code, Plan, PlanError, StrId};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
+mod functions;
 mod runs;
 mod sheets;
 mod timers;

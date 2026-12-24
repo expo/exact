@@ -2,12 +2,6 @@
 use crate::{bytecode, code_pool, Opcode, Plan, PlanError};
 
 impl Plan {
-    /// How many values `CallFn` of `functions[id]` takes from the stack; 0 for an
-    /// index the plan does not hold, which validation refuses.
-    pub fn call_arity(&self, id: u64) -> usize {
-        (self.functions.get(id as usize)).map_or(0, |f| usize::from(f.arity))
-    }
-
     /// A function body is arithmetic over its own arguments: numbers,
     /// argument loads and the number operators, ending in one `Return`. It
     /// makes no call, jump or callback, so a call costs what the expression
@@ -22,6 +16,9 @@ impl Plan {
                 row: i as u32,
                 field,
             };
+            if row.arity == 0 {
+                return Err(bad("arity"));
+            }
             let bytes = code.get(row.body).ok_or(bad("body"))?;
             let (mut depth, mut returned) = (0usize, false);
             let mut ops = bytecode::instructions(&bytes).peekable();

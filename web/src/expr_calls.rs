@@ -42,7 +42,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::Jump | O::JumpIfFalse | O::JumpIfNone => Lowered("a conditional expression or statements, with equal arm stack shapes"),
         O::Unwrap | O::Pop | O::BindLocal | O::DropLocal | O::Return => Lowered("the stack discipline it states"),
         O::LoadLocal => Lowered("the local, by its index from the first"),
-        O::CallFn => Lowered("((p0,…)=>body)(args)"),
+        O::CallFn => Elsewhere("arithmetic functions, checked by the scalar and mapped score pages"),
         O::Call => Lowered("by the function's own disposition"),
         O::Map => Lowered("{0}.map((x,i)=>body)"),
         O::Filter => Lowered("{0}.filter((x,i)=>body)"),
@@ -160,46 +160,17 @@ pub(crate) fn can_refuse(function: Stdlib) -> bool {
 #[path = "expr_calls_tests.rs"]
 mod tests;
 
-/// A compiled-once `fn` body (arithmetic on its arguments, as plan validation
-/// checks) called with `args`: an arrow over its parameters, so an argument
-/// is computed once however often the body reads it.
-pub(super) fn call_fn(
-    plan: &crate::plan::Plan,
-    body: exact_plan::Code,
-    args: &[String],
-) -> Result<String, String> {
-    use exact_plan::Opcode as O;
-    let mut stack = Vec::new();
-    for ins in exact_plan::bytecode::instructions(plan.code(body)) {
-        let ins = ins.map_err(|e| format!("{e:?}"))?;
-        let value = match ins.op {
-            O::Number => crate::expr::literal(&Value::Number(ins.number)).ok_or("function body")?,
-            O::LoadLocal => format!("p{}", ins.args[0]),
-            O::Neg => format!("(-{})", stack.pop().ok_or("function body")?),
-            O::Return => break,
-            op => {
-                let b = stack.pop().ok_or("function body")?;
-                let a = stack.pop().ok_or("function body")?;
-                let sign = match op {
-                    O::Add => "+",
-                    O::Sub => "-",
-                    O::Mul => "*",
-                    O::Div => "/",
-                    O::Rem => "%",
-                    _ => return Err(format!("function body {op:?}")),
-                };
-                format!("({a}{sign}{b})")
-            }
-        };
-        stack.push(value);
-    }
-    let [value] = &stack[..] else {
-        return Err("function body".into());
+/// Both page writers use the same arithmetic printer. Arrow parameters bind
+/// computed arguments once, even when the body reads a parameter twice.
+pub(crate) fn arithmetic_fn(
+    plan: &super::Plan,
+    row: &exact_plan::FunctionsRow,
+) -> super::Checked<String> {
+    let scope = super::Scope {
+        fn_arity: row.arity,
+        ..Default::default()
     };
-    let params: Vec<String> = (0..args.len()).map(|n| format!("p{n}")).collect();
-    Ok(format!(
-        "(({})=>{value})({})",
-        params.join(","),
-        args.join(",")
-    ))
+    let body = super::lower(plan, row.body, &scope)?;
+    let params: Vec<_> = (0..row.arity).map(|i| format!("p{i}")).collect();
+    Ok(format!("(({})=>{body})", params.join(",")))
 }

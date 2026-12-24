@@ -125,7 +125,6 @@ pub fn compile_assert_plan(
         part_names: Vec::new(),
         library_nodes: Vec::new(),
         components: components::Compiled::default(),
-        compiled_fns: std::collections::HashMap::new(),
         cx: crate::cx::LowerCx::default(),
     };
 
@@ -304,7 +303,6 @@ pub fn compile_route_pages_plan(
         part_names: Vec::new(),
         library_nodes: Vec::new(),
         components: components::Compiled::default(),
-        compiled_fns: std::collections::HashMap::new(),
         cx: crate::cx::LowerCx::default(),
     };
 

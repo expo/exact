@@ -165,16 +165,7 @@ fn prepare_value(
     scope: &Scope,
 ) -> Result<Option<Ty>, LowerError> {
     if l.fn_budget.depth > 0 {
-        if l.fn_budget.steps >= MAX_FN_STEPS {
-            return err(
-                "lower-fn-size",
-                format!(
-                    "`fn` expansion exceeded {MAX_FN_STEPS} steps: each `fn` call expands inline; move shared work into a `derive`"
-                ),
-                e.span(),
-            );
-        }
-        l.fn_budget.steps += 1;
+        l.fn_budget.charge(1, e.span())?;
     }
     if !scope.in_action() {
         if let Some((row, ty)) = l.shared_expression(e, scope)? {
@@ -194,30 +185,16 @@ pub(crate) struct FnBudget {
     depth: u32,
     expansions: u32,
     steps: u32,
+    shared: std::collections::HashMap<String, Option<(exact_plan::FunctionsId, u32)>>,
     ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
 const MAX_FN_DEPTH: u32 = 32;
-
-/// Whether `f` is numbers, its parameters and the number operators, over
-/// number parameters to a number: what `Plan::validate_functions_in` admits.
-fn arithmetic(f: &contract_syntax::FnDecl, (params, ret): &(Vec<Ty>, Ty)) -> bool {
-    !f.params.is_empty()
-        && params.iter().chain([ret]).all(|t| *t == Ty::Number)
-        && f.body.walk().all(|e| match e {
-            Expr::Number(..) | Expr::Ident(..) => true,
-            Expr::Unary(op, ..) => *op == UnOp::Neg,
-            Expr::Binary(op, ..) => {
-                matches!(
-                    op,
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
-                )
-            }
-            _ => false,
-        })
-}
 const MAX_FN_EXPANSIONS: u32 = 4096;
 const MAX_FN_STEPS: u32 = 32_768;
+
+#[path = "functions.rs"]
+mod functions;
 
 // A shared read can compile its own body. Reserve the emitter's frame only
 // once the expression will be emitted here.
@@ -665,37 +642,6 @@ fn compile_call(
         return record(l, asm, name, args, scope, locals);
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {
-        // A `fn` whose body is arithmetic on its number parameters compiles once into
-        // `plan.functions` and each call runs it (`CallFn`). It makes no call, so it
-        // costs what its inline copy costs; every other `fn` expands inline.
-        if !motion && arithmetic(f, &l.types.shapes.fns[name]) {
-            let fn_id = match l.compiled_fns.get(name) {
-                Some(&id) => id,
-                None => {
-                    let param_tys = &l.types.shapes.fns[name].0;
-                    let params = (f.params.iter().zip(param_tys).enumerate())
-                        .map(|(i, (p, ty))| (p.name.clone(), Ref::Local(i as u32), ty.clone()))
-                        .collect();
-                    let mut body_scope = Scope::default();
-                    body_scope.push(params);
-                    let mut body_locals = f.params.len() as u16;
-                    let mut body = Asm::new();
-                    compile_value(l, &mut body, shared, &body_scope, &mut body_locals, false)?;
-                    let code = l.b.code(body);
-                    let id = l.b.function(f.params.len() as u16, code);
-                    l.compiled_fns.insert(name.to_owned(), id);
-                    id
-                }
-            };
-            let param_tys = l.types.shapes.fns[name].0.clone();
-            for (arg, want) in args.iter().zip(&param_tys) {
-                let have = compile(l, asm, arg, scope, locals)?;
-                crate::tagged_enums::coerce_id(asm, &have, want);
-            }
-            asm.call_fn(fn_id);
-            return Ok(l.types.shapes.fns[name].1.clone());
-        }
-        // Expand in a scope containing only the parameters (LLP 1017 P5).
         if l.fn_budget.depth > MAX_FN_DEPTH {
             return err(
                 "lower-fn-depth",
@@ -703,12 +649,18 @@ fn compile_call(
                 span,
             );
         }
+        let share = !motion && l.fn_budget.shared.contains_key(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
-        let mut params = Vec::with_capacity(f.params.len());
+        let mut params = Vec::new();
         for ((param, arg), want) in f.params.iter().zip(args).zip(param_tys) {
-            let local = argument_local(l, asm, arg, &want, scope, locals)?;
-            params.push((param.name.clone(), local, want));
+            if share {
+                let have = compile(l, asm, arg, scope, locals)?;
+                crate::tagged_enums::coerce_id(asm, &have, &want);
+            } else {
+                let local = argument_local(l, asm, arg, &want, scope, locals)?;
+                params.push((param.name.clone(), local, want));
+            }
         }
         if l.fn_budget.depth == 0 {
             l.fn_budget.expansions = 0;
@@ -718,16 +670,21 @@ fn compile_call(
             return err(
                 "lower-fn-size",
                 format!(
-                    "`{name}` expands past {MAX_FN_EXPANSIONS} calls: each `fn` call expands inline; move shared work into a `derive`"
+                    "`{name}` expands past {MAX_FN_EXPANSIONS} calls: move shared work into a `derive`"
                 ),
                 span,
             );
         }
         l.fn_budget.expansions += 1;
-        let mut inner = Scope::default();
-        inner.push(params);
         l.fn_budget.depth += 1;
-        let body = compile_value(l, asm, shared, &inner, locals, motion);
+        let body = if share {
+            functions::call(l, asm, f, span)
+        } else {
+            // Inline bodies see only their own parameters (LLP 1017 P5).
+            let mut inner = Scope::default();
+            inner.push(params);
+            compile_value(l, asm, shared, &inner, locals, motion)
+        };
         l.fn_budget.depth -= 1;
         body?;
         while *locals > base {

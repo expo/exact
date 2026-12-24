@@ -135,10 +135,7 @@ fn every_table_operand_traps_as_malformed_at_its_position() {
 fn a_function_call_takes_no_operand_from_outside_its_callback() {
     let mut b = exact_plan::builder::PlanBuilder::from_plan(plan());
     let mut body = exact_plan::asm::Asm::new();
-    body.load_local(0)
-        .load_local(1)
-        .simple(Opcode::Add)
-        .simple(Opcode::Return);
+    body.load_local(0).load_local(1).simple(Opcode::Add);
     let code = b.code(body);
     b.function(2, code);
     let p = b.finish().unwrap();
@@ -768,4 +765,47 @@ fn seeded_projected_drop_keeps_the_result_across_a_branch() {
             assert_eq!(row.reads, 2);
         }
     }
+}
+
+#[test]
+fn function_bodies_are_checked_when_a_plan_is_built_or_decoded() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, FunctionsId};
+    let mut b = PlanBuilder::from_plan(plan());
+    let mut code = Asm::new();
+    code.load_local(0).simple(Opcode::Neg);
+    let valid = b.code(code);
+    b.function(1, valid);
+    let mut p = b.finish().unwrap();
+    Plan::decode(&p.encode()).unwrap();
+    let mut accepted = Vec::new();
+    for (name, seed) in [
+        ("foreign local", Asm::new().load_local(1)),
+        ("state", Asm::new().load_slot(SlotsId(0))),
+        ("boolean", Asm::new().bool(true)),
+        (
+            "recursion",
+            Asm::new().load_local(0).call_fn(FunctionsId(0)),
+        ),
+        ("underflow", Asm::new().number(1.).simple(Opcode::Add)),
+        ("two results", Asm::new().number(1.).number(2.)),
+        ("early return", Asm::new().number(1.).simple(Opcode::Return)),
+        ("empty", &mut Asm::new()),
+    ] {
+        let bytes = std::mem::take(seed).finish();
+        let body = exact_plan::Code {
+            offset: p.code_len() as u32,
+            len: bytes.len() as u32,
+        };
+        p.code_mut().extend(bytes);
+        p.functions[0].body = body;
+        assert!(p.validate_semantics().is_err(), "{name}");
+        if p.validate().is_ok() {
+            accepted.push((name, "validate"));
+        }
+        if Plan::decode(&p.encode()).is_ok() {
+            accepted.push((name, "decode"));
+        }
+        p.code_mut().truncate(body.offset as usize);
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
 }

@@ -273,8 +273,8 @@ example :
 /-- A function runs on its arguments and the caller continues after the call. -/
 example :
     (match run [] [.num 0x4008000000000000, .num 0x4010000000000000, .callFn 0, .num 0x3FF0000000000000, .add, .ret]
-      { functions := [(2, [.loadLocal 0, .loadLocal 1, .mul, .ret])] } [] 100 with
-      | .ok (.num x, _) => x == 13
+      { functions := [(2, [.loadLocal 0, .loadLocal 1, .sub, .ret])] } [] 100 with
+      | .ok (.num x, _) => x == 0
       | _ => false) = true := by native_decide
 
 end Contract.VmRows

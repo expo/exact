@@ -42,7 +42,3 @@ impl PlanBuilder {
             .push(RouteInspectorsRow { route });
     }
 }
-
-// `builder.rs` is at the line cap; the functions table's builder lives beside it.
-#[path = "functions.rs"]
-mod functions;

@@ -61,6 +61,7 @@ fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest(
             | table_id::COMPONENT_MASK
             | table_id::FRAMES_MASK
             | table_id::PAGINATED_MASK
+            | table_id::FUNCTION_MASK
             | table_id::FAILURE_MASK
             | table_id::REFUSAL_MASK
             | table_id::TIMER_MASK,

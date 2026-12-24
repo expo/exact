@@ -955,51 +955,46 @@ pub mod op {
         failed_mutation => mutation(true),
     }
 
-    /// A function body is arithmetic on its arguments, which plan validation
-    /// checks, so it runs here on numbers: no steps to select, no frame and no
-    /// call budget, as the inline expression it replaces takes none.
+    /// Keep arguments below a private stack floor. Arithmetic uses the caller's
+    /// existing storage and handlers without entering a derive or a callback.
     pub fn call_fn(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let id = f.index(s, f.plan.functions.len())?;
         let row = &f.plan.functions[id as usize];
         let malformed = || Trap::Malformed { pc: s.pc };
         let at = f.arguments(usize::from(row.arity)).ok_or_else(malformed)?;
-        let mut args = Vec::with_capacity(f.stack.len() - at);
-        for value in &f.stack[at..] {
-            let Value::Number(n) = value else {
-                return Err(s.mismatch(Opcode::CallFn));
-            };
-            args.push(*n);
+        if !f.stack[at..].iter().all(|v| matches!(v, Value::Number(_))) {
+            return Err(s.mismatch(Opcode::CallFn));
         }
-        let mut values = Vec::with_capacity(4);
-        for ins in exact_plan::bytecode::instructions(&f.plan.code_at(row.body)) {
+        let base = f.stack_base;
+        f.stack_base = f.stack.len();
+        let body = f.plan.code_at(row.body);
+        for ins in exact_plan::bytecode::instructions(&body) {
             let ins = ins.map_err(|_| malformed())?;
-            let binary = |values: &mut Vec<f64>, op: fn(f64, f64) -> f64| {
-                let b = values.pop().ok_or_else(malformed)?;
-                let a = values.last_mut().ok_or_else(malformed)?;
-                *a = op(*a, b);
-                Ok(())
-            };
             match ins.op {
-                Opcode::Number => values.push(ins.number),
+                Opcode::Number => f.stack.push(Value::Number(ins.number)),
                 Opcode::LoadLocal => {
-                    values.push(*args.get(ins.args[0] as usize).ok_or_else(malformed)?)
+                    let arg = f.stack[at..f.stack_base]
+                        .get(ins.args[0] as usize)
+                        .ok_or_else(malformed)?;
+                    f.stack.push(arg.clone());
                 }
-                Opcode::Neg => *values.last_mut().ok_or_else(malformed)? *= -1.0,
-                Opcode::Add => binary(&mut values, |a, b| a + b)?,
-                Opcode::Sub => binary(&mut values, |a, b| a - b)?,
-                Opcode::Mul => binary(&mut values, |a, b| a * b)?,
-                Opcode::Div => binary(&mut values, |a, b| a / b)?,
-                Opcode::Rem => binary(&mut values, expressions::rem_f64)?,
-                Opcode::Return => break,
+                Opcode::Neg => neg(f, s)?,
+                Opcode::Add => add(f, s)?,
+                Opcode::Sub => sub(f, s)?,
+                Opcode::Mul => mul(f, s)?,
+                Opcode::Div => div(f, s)?,
+                Opcode::Rem => rem(f, s)?,
+                Opcode::Return if f.stack.len() == f.stack_base + 1 => {
+                    let result = f.pop(s.pc)?;
+                    f.stack_base = base;
+                    f.stack.truncate(at);
+                    f.stack.push(result);
+                    return Ok(());
+                }
                 _ => return Err(malformed()),
             }
         }
-        let [value] = values[..] else {
-            return Err(malformed());
-        };
-        f.stack.truncate(at);
-        f.stack.push(Value::Number(value));
-        Ok(())
+        Err(malformed())
     }
     fn resource(f: &mut Frame<'_>, s: &Step, part: ResourcePart) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
@@ -1146,7 +1141,7 @@ handlers! {
             Lt => less, Le => at_most, Gt => greater, Ge => at_least,
         }
         None => {
-            Pop => pop, BindLocal => bind, DropLocal => drop_local,
+            Pop => pop, BindLocal => bind, DropLocal => drop_local, CallFn => call_fn,
             Record => record, List => list,
         }
     }
@@ -1166,7 +1161,7 @@ handlers! {
     other {
         StoreSlot => store_slot, Return => finish,
         Refresh => refresh, MoreResource => more, RetryResource => retry,
-        Command => command, CallFn => call_fn, Send => send, CallActionProp => call_action_prop,
+        Command => command, Send => send, CallActionProp => call_action_prop,
         Jump => jump, JumpIfFalse => conditional, JumpIfNone => if_none,
         Map => map, Filter => filter, NativeProps => native_props,
     }

@@ -21,6 +21,7 @@ pub(crate) enum Expr {
     Slot(u32),
     Op(Opcode, Args),
     Function(Stdlib, Args),
+    ArithmeticFn(String, Args),
     Choose(Rc<Expr>, Rc<Expr>, Rc<Expr>),
     Option(Option<Rc<Expr>>),
     All(Args),
@@ -39,6 +40,7 @@ impl Expr {
         match self {
             Self::Op(_, args)
             | Self::Function(_, args)
+            | Self::ArithmeticFn(_, args)
             | Self::All(args)
             | Self::Fits(args)
             | Self::CheckedConcat(args)
@@ -78,6 +80,7 @@ impl Expr {
 
     pub fn arithmetic(&self) -> bool {
         match self {
+            Self::ArithmeticFn(..) => true,
             Self::Op(Opcode::Add | Opcode::Sub | Opcode::Mul | Opcode::Div | Opcode::Rem, _) => {
                 true
             }
@@ -121,7 +124,7 @@ impl Expr {
 
     fn extent_check(&self) -> Option<Rc<Self>> {
         match self {
-            Self::Op(_, args) | Self::Function(_, args) => {
+            Self::Op(_, args) | Self::Function(_, args) | Self::ArithmeticFn(_, args) => {
                 let mut checks = args
                     .iter()
                     .filter_map(|arg| arg.extent_check())
@@ -230,6 +233,12 @@ impl Expr {
                     *last = format!("({last})");
                 }
                 expr::primitive(*op, &operands, true)
+            }
+            Self::ArithmeticFn(arrow, args) => {
+                format!(
+                    "{arrow}({})",
+                    args.iter().map(js).collect::<Vec<_>>().join(",")
+                )
             }
             Self::Function(f, args) => {
                 let (Disposition::Lowered(form), _) =
@@ -423,6 +432,7 @@ fn known_refusal(plan: &Plan, i: &Instruction) -> Option<String> {
         | Opcode::LoadParam
         | Opcode::LoadDerive
         | Opcode::StoreSlot
+        | Opcode::CallFn
         | Opcode::BindLocal
         | Opcode::LoadLocal
         | Opcode::DropLocal
@@ -656,6 +666,11 @@ fn lower_at(
                 ));
                 continue;
             }
+            Opcode::CallFn => {
+                let row = plan.functions.get(id as usize).ok_or("function index")?;
+                let args = operands(&mut frame.stack, usize::from(row.arity))?;
+                Expr::ArithmeticFn(expr::arithmetic_fn(plan, row)?, args)
+            }
             Opcode::Call => {
                 let f = Stdlib::from_wire(id as u8).ok_or("unknown standard function")?;
                 let args = operands(&mut frame.stack, f.arity())?;
@@ -696,7 +711,7 @@ fn lower_at(
         let stage = match i.op {
             Opcode::Call => matches!(value, Expr::Function(Stdlib::EscapeHtml, _)),
             Opcode::Concat => matches!(value, Expr::CheckedConcat(_)),
-            Opcode::Div | Opcode::Rem => true,
+            Opcode::CallFn | Opcode::Div | Opcode::Rem => true,
             _ => false,
         };
         if checked && stage {

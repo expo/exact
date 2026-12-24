@@ -380,7 +380,6 @@ pub(crate) struct Lowerer<'a> {
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
     pub(crate) components: components::Compiled<'a>,
-    pub(crate) compiled_fns: std::collections::HashMap<String, exact_plan::FunctionsId>,
     pub(crate) cx: cx::LowerCx,
 }
 
@@ -481,7 +480,7 @@ fn lower_with_sites(
             .zip(&shared)
             .map(|(f, body)| (f.name.as_str(), (f, body)))
             .collect(),
-        fn_budget: expr::FnBudget::default(),
+        fn_budget: expr::FnBudget::new(file, root, &types.shapes),
         svg_depth: 0,
         in_dl_group: false,
         element_children: false,
@@ -518,7 +517,6 @@ fn lower_with_sites(
         part_names: Vec::new(),
         library_nodes: Vec::new(),
         components: components::Compiled::default(),
-        compiled_fns: std::collections::HashMap::new(),
         cx: std::mem::take(cx),
     };
     // A refusal that stops lowering is said after those collected before it

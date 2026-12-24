@@ -155,6 +155,8 @@ pub struct Tables {
     pub components: bool,
     /// Resource pagination metadata, independent of code pool paging.
     pub paginated: bool,
+    /// Shared arithmetic functions.
+    pub functions: bool,
     /// Private failure actions for mutations.
     pub failures: bool,
     /// Fallback JSON members for failed HTTP requests.
@@ -186,6 +188,9 @@ impl Tables {
     /// Table IDs the wire reader may admit for this product.
     pub const fn mask(&self) -> u128 {
         let mut mask = Self::base(self.components, self.paginated);
+        if self.functions {
+            mask |= crate::table_id::FUNCTION_MASK;
+        }
         if self.failures {
             mask |= crate::table_id::FAILURE_MASK;
         }
@@ -200,7 +205,7 @@ impl Tables {
 
     /// Choose a specialized entry so unused tables have no validation code.
     pub const fn validator(&self) -> Validator {
-        use crate::table_id::{FAILURE_MASK, REFUSAL_MASK, TIMER_MASK};
+        use crate::table_id::{FAILURE_MASK, FUNCTION_MASK, REFUSAL_MASK, TIMER_MASK};
         macro_rules! select {
             ($extra:expr) => {{
                 const BASE: u128 = Tables::base(false, false) | $extra;
@@ -215,12 +220,21 @@ impl Tables {
                 }
             }};
         }
+        macro_rules! functions {
+            ($extra:expr) => {{
+                if self.functions {
+                    select!($extra | FUNCTION_MASK)
+                } else {
+                    select!($extra)
+                }
+            }};
+        }
         macro_rules! failures {
             ($extra:expr) => {{
                 if self.refusals {
-                    select!($extra | REFUSAL_MASK)
+                    functions!($extra | REFUSAL_MASK)
                 } else {
-                    select!($extra)
+                    functions!($extra)
                 }
             }};
         }

@@ -1306,7 +1306,7 @@
       ]
     },
     {
-      "name": "functions", "format_extension": true, "component_extension": true, "component_frames_extension": true,
+      "name": "functions", "format_extension": true, "function_extension": true,
       "_comment": "A Contract fn of arithmetic on its number parameters, compiled once. CallFn runs its body with the top arity values as its first locals.",
       "fields": [
         {"name": "arity", "codec": "u16"},

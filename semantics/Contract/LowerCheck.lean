@@ -251,8 +251,12 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
     let (bytes, owner) ← row
     let code ← (decode pool (unhex bytes)).toOption
     pure { code, owner }
-  let functions := pi.functions.map fun (arity, bytes) =>
-    (arity, (decode pool (unhex bytes)).toOption.getD [])
+  let mut bodies := #[]
+  for ((arity, bytes), i) in pi.functions.zipIdx do
+    match decode pool (unhex bytes) with
+    | .ok code => bodies := bodies.push (arity, code)
+    | .error why => return [s!"UNDECODED function {i}: {why}", "sum 0 0 0 0 0 0 1"]
+  let functions := bodies.toList
   let mut t : Tally := {}
   let mut out : Array String := #[]
   -- The configurations to check in: boot, and after each event. A refused

@@ -1,4 +1,4 @@
-use super::super::*;
+use super::*;
 
 impl PlanBuilder {
     /// A compiled-once Contract `fn`, run by `Opcode::CallFn` with its arguments as locals.

@@ -131,13 +131,9 @@ impl Asm {
         self.emit(Opcode::Call, &[f as u8])
     }
 
-    /// Call a compiled-once Contract `fn` (`functions[id]`); its `arity` arguments are on the stack.
-    #[inline]
-    pub fn call_fn(&mut self, id: crate::FunctionsId) -> &mut Self {
-        self.emit(Opcode::CallFn, &id.0.to_le_bytes())
-    }
-
     emit_wrapped! {
+        /// Call a shared arithmetic function with its arguments on the stack.
+        call_fn(crate::FunctionsId, CallFn);
         /// Push a string.
         str(StrId, Str);
         /// Push a slot's value.

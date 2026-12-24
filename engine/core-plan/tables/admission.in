@@ -140,8 +140,6 @@ admission! {
         ("table.hatches", Metadata),
         ("table.icons", Metadata),
         ("table.keyframes", Metadata),
-        // Arithmetic bodies a call runs with `CallFn`, which every engine links.
-        ("table.functions", Metadata),
         ("node.Control", Node(LayoutKind::Container)),
         ("node.Pressable", Node(LayoutKind::Link)),
         ("table.params", Metadata),

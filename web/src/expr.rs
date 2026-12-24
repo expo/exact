@@ -28,7 +28,7 @@ pub(crate) use analysis::{
 };
 use analysis::{hint_values, reused, Navigation};
 pub(crate) use calls::{
-    can_refuse as call_can_refuse, check as call_check, function, opcode, CallCheck,
+    arithmetic_fn, can_refuse as call_can_refuse, check as call_check, function, opcode, CallCheck,
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
@@ -65,6 +65,7 @@ pub(crate) type RangeReads = std::rc::Rc<std::cell::RefCell<std::collections::BT
 
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
+    fn_arity: u16,
     pub turns: bool,
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
@@ -405,7 +406,10 @@ fn lower_checked(
     traps: &mut bool,
     mut navigation: Option<&mut Navigation<'_>>,
 ) -> Checked<Entry> {
-    let (mut stack, mut locals) = (Vec::<Entry>::new(), Vec::<Entry>::new());
+    let mut stack = Vec::<Entry>::new();
+    let mut locals: Vec<_> = (0..scope.fn_arity)
+        .map(|i| entry(format!("p{i}"), true))
+        .collect();
     let mut choices: Vec<(Entry, _, _, _, _)> = vec![];
     let mut statements = String::new();
     let mut callback_reads = std::collections::BTreeSet::new();
@@ -1108,7 +1112,12 @@ fn lower_checked(
                     let at = (stack.len().checked_sub(usize::from(row.arity)))
                         .ok_or("call_fn arguments")?;
                     let args: Vec<String> = stack.drain(at..).map(|arg| arg.js).collect();
-                    Some(entry(calls::call_fn(plan, row.body, &args)?, false))
+                    let arrow = arithmetic_fn(plan, row)?;
+                    let mut value = entry(format!("{arrow}({})", args.join(",")), true);
+                    if ordered {
+                        materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                    }
+                    Some(value)
                 }
                 Opcode::Call if id == Stdlib::RangeFrame as u32 => {
                     let end = pop(&mut stack)?.js;
