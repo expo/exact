@@ -46,7 +46,7 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
      - Empty updates (`t with {}`) are refused with `syntax-record-empty-update` ("provide at least one field to update, or use the base expression directly").
      - `/-` slashdash inside `{ ... }` discards one `field: expr` entry cleanly via `Parser::discarding`.
    - **`{` stays out of `primary()`:** `button press={add}` and other JSX-style brace mistakes continue to hit `syntax-expected-expression` with the existing JSX handler hint.
-2. **AST Representation (`contract/syntax/src/ast.rs`):**
+2. **AST Representation (`contract/syntax/src/ast/expr.rs`):**
    - Add one expression variant:
      ```rust
      /// `base with { field: expr, ... }`: immutable nominal record update (`LLP 1249` D1).
@@ -91,7 +91,7 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
 
 ### D3. Zero-Overhead Lowering & Lean Emission (`contract/lower/`, `contract/cli/src/lean.rs`)
 
-1. **Plan Lowering (`contract/lower/src/expr.rs`):**
+1. **Plan Lowering (`contract/lower/src/expr/records.rs`):**
    - `compile_record_update(l, asm, base, fields, span, scope, locals)`:
      1. Compile `base` once: `let base_ty = compile(l, asm, base, scope, locals)?;`
      2. Extract `Ty::Record(shape)` directly from `base_ty` (zero re-inference — strictly `O(N)` in chain length for type inference and bytecode emission).
