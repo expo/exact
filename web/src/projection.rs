@@ -407,6 +407,7 @@ pub(crate) fn project_plan<'p>(
         page.cold = crate::control::ColdControls {
             routed: page.cold.routed,
             discrete: page.cold.discrete,
+            login: page.cold.login,
             mounted_reader: page.cold.mounted_reader,
             mounted: page.cold.mounted,
             persisted_text: page.cold.persisted_text,
@@ -464,15 +465,17 @@ pub(crate) fn project_plan<'p>(
             .map_err(unsupported)?;
     }
     let before = page.html.len();
-    if !context.census.native && context.census.embed.is_none() {
-        submit::document(plan, &mut page);
+    let active = !page.activation.is_empty() || page.inline_press;
+    if active && live {
+        submit::document(plan, &mut page, context.census, runner);
     }
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
         &page.cold_unread,
-        !page.activation.is_empty() || page.inline_press,
+        active,
         crate::control::retain_focus(plan),
+        context.census.fragment.as_deref(),
     );
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
@@ -1267,8 +1270,8 @@ fn open(
             live_key('g')
         ));
     }
-    let login = submit::owner(plan, site.0 as usize, census.fragment.as_deref())
-        .map(|base| base + &exact_location::encode_uri_component(&qualified()));
+    let login = submit::cold(plan, site, census, qualified, &mut attrs);
+    page.cold.login |= !*live && login.is_some() && census.embed.is_none();
     if form {
         if enabled && !crate::control::admission::outside(plan) {
             crate::control::admission::writer();
@@ -1276,8 +1279,6 @@ fn open(
             attrs.push_str(" data-submit");
         }
         submit::open(&mut page.html, form_attrs, login.as_deref(), live_key('f'));
-    } else if let Some(id) = &login {
-        attrs.push_str(&format!(" form=\"{id}\""));
     }
     if census.development {
         page.elements.insert(path.clone(), range);
@@ -1328,10 +1329,7 @@ fn open(
     }
     let void = nodes::is_void(tag);
     let mut close = crate::control_emission::optional(!void, || format!("</{tag}>"));
-    close.push_if(
-        form && login.is_some(),
-        "<button type=\"submit\" hidden data-k=\"submit\"></button>",
-    );
+    close.push_if(login.is_some(), submit::BUTTON);
     close.push_if(form, "</form>");
     close.push_if(part.wrapper.is_some(), "</div>");
     if void || cold_mount && window.is_none() {

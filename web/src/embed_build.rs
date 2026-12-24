@@ -188,6 +188,12 @@ fn sanitize_embed_body(
     Ok(js)
 }
 
+// A script running inside a shadow tree has no document.currentScript.
+pub(crate) fn fragment_root(id: &str) -> String {
+    let host = crate::resource::quote(id);
+    format!("document.currentScript?.parentElement??document.getElementById({host}).shadowRoot")
+}
+
 /// Format a `--fragment` HTML snippet with its scoped stylesheet.
 pub(crate) fn fragment_document(
     root: &str,

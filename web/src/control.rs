@@ -217,15 +217,22 @@ pub(crate) fn cold_doors(
     unread: &[u32],
     active: bool,
     retain_focus: bool,
+    fragment: Option<&str>,
 ) {
+    let login = optional(active && cold.login, || submit::install(false));
+    let root = fragment
+        .filter(|_| !login.is_empty())
+        .map(crate::embed_build::fragment_root);
     let focus = pick(retain_focus, include_str!("control/retain-focus.js"));
-    let login = optional(cold.login, || submit::install(false));
     if active && cold.persisted_text {
         html.insert_str(0, ordinary::RELOAD_EDITS);
     }
     if active && (cold.actions() || cold.reader) {
         admission::writer();
-        let mut script = String::from("<script>{const s=document.currentScript,r=s.parentNode;");
+        let mut script = format!(
+            "<script>{{const s=document.currentScript,r={};",
+            root.as_deref().unwrap_or("s.parentNode")
+        );
         script.push_if(cold.actions(), "const q=r._log=[];");
         let sample = pick(cold.ordered(), "sample();");
         if cold.ordered() {
@@ -335,10 +342,20 @@ pub(crate) fn cold_doors(
         script.push_script(&login);
         script.push_script(focus);
         // Native history restoration counts this position, even if scripts were blocked.
-        script.push_str("s.replaceWith('');}</script>");
+        script.push_str(choose(
+            root.is_some(),
+            "s?.replaceWith('');}</script>",
+            "s.replaceWith('');}</script>",
+        ));
         html.insert_str(0, &owned(&script));
-    } else if retain_focus || cold.login {
-        html.push_str("<script>(()=>{const script=document.currentScript,r=script.parentElement;\nscript.remove();\n");
+    } else if retain_focus || !login.is_empty() {
+        if let Some(root) = root {
+            html.push_str(&format!(
+                "<script>(()=>{{const r={root};document.currentScript?.remove();"
+            ));
+        } else {
+            html.push_str("<script>(()=>{const script=document.currentScript,r=script.parentElement;\nscript.remove();\n");
+        }
         html.push_str(&login);
         html.push_str(focus);
         html.push_str("})();</script>");

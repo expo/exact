@@ -4,8 +4,8 @@ use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind;
 use std::collections::BTreeMap;
 
-// The two inputs must mount together. A username with its own submit action
-// already has an owner. Never move it or pair across branches or containers.
+// Labels and layout containers can separate the fields. An arm boundary
+// can change which instances mount, so pair only within one arm.
 fn logins<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, usize> {
     plan.facts.login_forms.get_or_init(|| {
         let mut pairs = BTreeMap::new();
@@ -17,8 +17,7 @@ fn logins<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, usize> {
             if node.node_type != NodeType::TextInput as u8 {
                 continue;
             }
-            let group = (node.parent, node.arm);
-            let previous = pending.remove(&group);
+            let previous = pending.remove(&node.arm);
             let Some(tokens) = props::direct(plan, site, PropId::Autocomplete) else {
                 continue;
             };
@@ -27,11 +26,10 @@ fn logins<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, usize> {
                 continue;
             };
             let section = tokens.map(str::to_ascii_lowercase).collect::<Vec<_>>();
-            if field.eq_ignore_ascii_case("username")
-                && !events::form(plan, &node)
+            if (field.eq_ignore_ascii_case("username") || field.eq_ignore_ascii_case("email"))
                 && !super::textarea(plan, &node)
             {
-                pending.insert(group, (site, section));
+                pending.insert(node.arm, (site, section));
             } else if field.eq_ignore_ascii_case("current-password")
                 && props::direct(plan, site, PropId::Type)
                     .is_some_and(|s| s.eq_ignore_ascii_case("password"))
@@ -47,11 +45,12 @@ fn logins<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, usize> {
     })
 }
 
-pub(crate) fn owner(plan: &Plan, site: usize, fragment: Option<&str>) -> Option<String> {
+fn owner(plan: &Plan, site: usize, fragment: Option<&str>) -> Option<(String, bool)> {
     let password = logins(plan).get(&site)?;
-    Some(format!(
-        "_exact_login_{}@{password}",
-        fragment.unwrap_or_default()
+    let prefix = fragment.unwrap_or_default();
+    Some((
+        format!("_exact_login_{prefix}@{password}"),
+        site == *password,
     ))
 }
 
@@ -69,9 +68,12 @@ pub(crate) fn needed(plan: &Plan) -> bool {
         .any(|&site| crate::focus::reachable(plan, site))
 }
 
+pub(crate) const BUTTON: &str = r#"<button type="submit" hidden data-k="submit"></button>"#;
+
 // A form with two text fields needs a default button for implicit submission.
 // Keep its synthetic click out of authored presses and allow the default only
-// when the password inside the form has focus. The username is outside.
+// for the password. If the username also submits, its enclosing form
+// still carries that action even though the password form owns both inputs.
 pub(crate) fn install(embedded: bool) -> String {
     let options = choose(
         embedded,
@@ -89,19 +91,53 @@ pub(crate) fn split_guard(plan: &Plan) -> String {
     })
 }
 
-pub(crate) fn document(plan: &Plan, page: &mut crate::projection::Page) {
-    if !plan.facts.tx_split {
-        page.cold.login = needed(plan);
+pub(crate) fn document(
+    plan: &Plan,
+    page: &mut crate::projection::Page,
+    census: &crate::census::Census,
+    runner: &exact_core_engine::DevStyleSnapshot,
+) {
+    if census.native || census.embed.is_some() || !needed(plan) {
         return;
+    }
+    if !plan.facts.tx_split && !census.split_regions {
+        page.cold.login = true;
+        return;
+    }
+    // The first request document supplies the whole continuation, even
+    // when its own route has no fields and will lose its activation.
+    if census.split_regions && plan.facts.route_arms.is_none() {
+        if let Some(arms) = crate::regions::own_selection(plan, runner) {
+            let mut route = plan.selection();
+            route.facts.route_arms = Some(arms);
+            if !needed(&route) {
+                return;
+            }
+        }
     }
     // A deferred route drops its early recorder. Keep the guard ahead of
     // the fields and let later route templates share it on this root.
     let guard = split_guard(plan);
-    if !guard.is_empty() {
-        let script = format!(
-            "<script>{{const s=document.currentScript,r=s.parentNode;{guard}s.remove()}}</script>"
-        );
-        page.html.insert_str(0, &script);
+    let script = format!(
+        "<script>{{const s=document.currentScript,r=s.parentNode;{guard}s.remove()}}</script>"
+    );
+    page.html.insert_str(0, &script);
+}
+
+pub(crate) fn cold(
+    plan: &Plan,
+    site: exact_plan::NodesId,
+    census: &crate::census::Census,
+    path: impl FnOnce() -> String,
+    attrs: &mut String,
+) -> Option<String> {
+    let (base, password) = owner(plan, site.0 as usize, census.fragment.as_deref())?;
+    let id = base + &exact_location::encode_uri_component(&path());
+    if password {
+        Some(id)
+    } else {
+        attrs.push_str(&format!(" form=\"{id}\""));
+        None
     }
 }
 
@@ -121,13 +157,13 @@ pub(crate) fn live(
     fragment: Option<&str>,
     attrs: &mut Vec<String>,
 ) -> Option<String> {
-    let base = owner(plan, site, fragment)?;
+    let (base, password) = owner(plan, site, fragment)?;
     let id = if scoped(plan, site) {
         format!("'{base}'+encodeURIComponent(k)")
     } else {
         format!("'{base}'")
     };
-    if logins(plan)[&site] == site {
+    if password {
         Some(id)
     } else {
         attrs.push(format!("form:{id}"));
