@@ -355,9 +355,7 @@ pub(super) fn opens_alike(plan: &Plan, code: Code) -> bool {
                     Opcode::LoadSlot => {
                         let slot = &plan.slots[id as usize];
                         codes.push(slot.init);
-                        slot.owner.is_none()
-                            && !slot.persist
-                            && !host.contains(&Some(SlotsId(id)))
+                        slot.owner.is_none() && !slot.persist && !host.contains(&Some(SlotsId(id)))
                     }
                     Opcode::LoadDerive => {
                         codes.push(plan.derives[id as usize].body);
