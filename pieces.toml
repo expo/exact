@@ -4910,6 +4910,7 @@ grow = [
   [74, "Gives a Mac app that declares Japanese the standard menus in Japanese, and finds a standard menu by a fixed identifier so that a translated title never decides where a command goes."],
   [11, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
   [1, "Keep Mac draft text visible across appearance changes. AppKit can refresh the session while the editor still reports its previous appearance."],
+  [127, "Mac apps follow the outer corners of buttons and materials, keep motion continuous when a scale keyframe changes and include focus, navigation and paste handling only where needed."],
 ]
 
 [[piece]]
