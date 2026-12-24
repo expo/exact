@@ -10,9 +10,9 @@ mod lex;
 mod locals;
 use analysis::{
     brace_opens_object_literal, eval_const_string_expr, find_matching_rparen, inspect_bracket_key,
-    is_assignment_target, is_continuation, is_forbidden_builtin_specifier, is_foreign_global,
-    is_nondeterministic_global, is_provably_numeric_bracket, is_safe_math_member,
-    static_member_after, ConstStrEval,
+    is_assignment_target, is_computed_member_bracket, is_continuation,
+    is_forbidden_builtin_specifier, is_foreign_global, is_nondeterministic_global,
+    is_provably_numeric_bracket, is_safe_math_member, static_member_after, ConstStrEval,
 };
 use lex::{import_meta_at, is_member_op, tokenize, Tok, TokKind};
 pub use locals::check_actor_globals;
@@ -219,22 +219,57 @@ fn inspect(
     }
 
     const BRACE_FN: u8 = 1 << 0;
-    const BRACE_OBJ: u8 = 1 << 1;
-    const BRACE_CLASS: u8 = 1 << 2;
+    const BRACE_ASYNC: u8 = 1 << 1;
+    const BRACE_OBJ: u8 = 1 << 2;
+    const BRACE_EXPR: u8 = 1 << 3;
+    const BRACE_CLASS: u8 = 1 << 4;
     let mut brace_flags: Vec<u8> = Vec::with_capacity(16);
+    let mut paren_for_state: Vec<Option<bool>> = Vec::with_capacity(8); // Some(saw_semi) when `for (...)`
     let mut fn_depth = 0usize;
     let mut pending_fn_paren_depth: Option<usize> = None;
-    let mut pending_class_braces = Vec::new();
+    let mut pending_fn_is_expr = false;
+    let mut pending_async = false;
+    let mut pending_class_braces: Vec<(bool, usize)> = Vec::new();
     let mut paren_depth = 0usize;
+    let mut last_rbrace_was_expr = false;
 
     let mut i = 0usize;
     while i < tokens.len() {
         let tok = &tokens[i];
+        let is_expr_pos = i > 0
+            && !matches!(
+                &tokens[i - 1].kind,
+                TokKind::Other(';') | TokKind::LBrace | TokKind::RBrace | TokKind::ControlRParen
+            )
+            && !matches!(
+                &tokens[i - 1].kind,
+                TokKind::Ident(id) if matches!(id.as_ref(), "export" | "default" | "async")
+            );
         match &tok.kind {
+            TokKind::Ident(id) if id == "async" => {
+                pending_async = true;
+            }
             TokKind::Ident(id) if id == "function" => {
                 pending_fn_paren_depth = Some(paren_depth);
+                let prev_async_expr = i >= 2
+                    && matches!(&tokens[i - 1].kind, TokKind::Ident(a) if a == "async")
+                    && !matches!(
+                        &tokens[i - 2].kind,
+                        TokKind::Other(';')
+                            | TokKind::LBrace
+                            | TokKind::RBrace
+                            | TokKind::ControlRParen
+                    )
+                    && !matches!(
+                        &tokens[i - 2].kind,
+                        TokKind::Ident(id) if matches!(id.as_ref(), "export" | "default")
+                    );
+                pending_fn_is_expr = is_expr_pos || prev_async_expr;
             }
-            TokKind::Ident(id) if id == "class" => pending_class_braces.push(paren_depth),
+            TokKind::Ident(id) if id == "class" => {
+                pending_class_braces.push((is_expr_pos, paren_depth));
+                pending_async = false;
+            }
             TokKind::Other('=')
                 if matches!(
                     tokens.get(i + 1).map(|t| &t.kind),
@@ -243,29 +278,57 @@ fn inspect(
             {
                 if matches!(tokens.get(i + 2).map(|t| &t.kind), Some(TokKind::LBrace)) {
                     pending_fn_paren_depth = Some(paren_depth);
+                    pending_fn_is_expr = true;
                 }
             }
-            TokKind::LParen => paren_depth += 1,
+            TokKind::LParen => {
+                let is_for = i > 0
+                    && ((matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "for")
+                        && (i < 2 || !is_member_op(&tokens[i - 2].kind)))
+                        || (i >= 2
+                            && matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "await")
+                            && matches!(&tokens[i - 2].kind, TokKind::Ident(id) if id == "for")
+                            && (i < 3 || !is_member_op(&tokens[i - 3].kind))));
+                paren_for_state.push(is_for.then_some(false));
+                paren_depth += 1;
+            }
             TokKind::RParen | TokKind::ControlRParen => {
+                let _ = paren_for_state.pop();
                 paren_depth = paren_depth.saturating_sub(1);
             }
             TokKind::LBrace => {
-                let is_class = pending_class_braces
-                    .pop_if(|depth| *depth == paren_depth)
-                    .is_some();
+                let class_expr = if pending_class_braces
+                    .last()
+                    .is_some_and(|&(_, pd)| pd == paren_depth)
+                {
+                    pending_class_braces.pop().map(|(is_e, _)| is_e)
+                } else {
+                    None
+                };
+                let is_class = class_expr.is_some();
                 let is_fn = !is_class && pending_fn_paren_depth == Some(paren_depth);
+                let is_async = is_fn && pending_async;
                 let is_obj = !is_class
                     && brace_opens_object_literal(&tokens, i, pending_fn_paren_depth.is_some());
+                let is_expr = is_obj || class_expr == Some(true) || (is_fn && pending_fn_is_expr);
                 if is_fn {
                     pending_fn_paren_depth = None;
+                    pending_fn_is_expr = false;
+                    pending_async = false;
                     fn_depth += 1;
                 }
                 let mut flags = 0u8;
                 if is_fn {
                     flags |= BRACE_FN;
                 }
+                if is_async {
+                    flags |= BRACE_ASYNC;
+                }
                 if is_obj {
                     flags |= BRACE_OBJ;
+                }
+                if is_expr {
+                    flags |= BRACE_EXPR;
                 }
                 if is_class {
                     flags |= BRACE_CLASS;
@@ -277,6 +340,15 @@ fn inspect(
                     if flags & BRACE_FN != 0 {
                         fn_depth = fn_depth.saturating_sub(1);
                     }
+                    last_rbrace_was_expr = flags & BRACE_EXPR != 0;
+                } else {
+                    last_rbrace_was_expr = false;
+                }
+            }
+            TokKind::Other(';') => {
+                pending_async = false;
+                if let Some(Some(saw_semi)) = paren_for_state.last_mut() {
+                    *saw_semi = true;
                 }
             }
             _ => {}
@@ -293,12 +365,16 @@ fn inspect(
         let in_prop_key_pos =
             i > 0 && matches!(tokens[i - 1].kind, TokKind::LBrace | TokKind::Other(','));
 
-        // The confined profile changes only unresolved keys at parsed sites.
-        // Keep scanning inside each bracket for independent refusals.
+        // Check the key expression even when a package may select the property at run time.
         if matches!(tok.kind, TokKind::LBracket) {
             if let Some((eval, close)) = inspect_bracket_key(&tokens, i) {
                 let end = tokens[close].end;
                 let safe = || bundle.locals().safe_brackets.contains(&(base + end));
+                let is_computed_prop_key = in_prop_key_pos
+                    && matches!(
+                        tokens.get(close + 1).map(|t| &t.kind),
+                        Some(TokKind::Other(':'))
+                    );
                 match eval {
                     ConstStrEval::TooDeep => {
                         report.findings.push(Finding {
@@ -331,10 +407,28 @@ fn inspect(
                         }
                     }
                     ConstStrEval::Dynamic => {
-                        if !is_provably_numeric_bracket(&tokens, i, close) && !safe() {
-                            let sites = bundle.locals();
-                            if sites.runtime_members.contains(&(base + end))
-                                || sites.data_properties.contains(&(base + tok.start))
+                        let in_for_of_lhs =
+                            paren_for_state.last().copied().flatten() == Some(false);
+                        let in_async_context = !in_fn
+                            || pending_async
+                            || brace_flags
+                                .iter()
+                                .rev()
+                                .find(|&&f| f & BRACE_FN != 0)
+                                .is_some_and(|&f| f & BRACE_ASYNC != 0);
+                        if (is_computed_member_bracket(
+                            &tokens,
+                            i,
+                            in_for_of_lhs,
+                            in_async_context,
+                            last_rbrace_was_expr,
+                        ) || is_computed_prop_key
+                            || parsed.is_some_and(|p| p.unproved_members.contains(&end)))
+                            && !is_provably_numeric_bracket(&tokens, i, close)
+                            && !safe()
+                        {
+                            if origin == ModuleOrigin::NodeModules
+                                && bundle.locals().runtime_key(base + tok.start, base + end)
                             {
                                 report.runtime_keys.push(tok.line);
                                 i += 1;
@@ -384,7 +478,8 @@ fn inspect(
 
         if prev_is_member {
             if let TokKind::Ident(prop) = &tok.kind {
-                if prop == "constructor"
+                if origin == ModuleOrigin::NodeModules
+                    && prop == "constructor"
                     && bundle
                         .locals
                         .get()

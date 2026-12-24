@@ -283,6 +283,84 @@ pub(crate) fn find_matching_rparen(tokens: &[Tok<'_>], open_idx: usize) -> Optio
     None
 }
 
+/// Whether `LBracket` at `open_idx` is a computed member access (`recv[key]`) rather than
+/// an array literal, destructuring pattern, or computed object-property declaration.
+/// Includes `RBrace` and `Regex` receivers (`function(){}[k]`, `/a/[k]`) while distinguishing
+/// `for (... of [arr])`, `yield [arr]`, and async-context `await [arr]` from receiver variables.
+pub(crate) fn is_computed_member_bracket(
+    tokens: &[Tok<'_>],
+    open_idx: usize,
+    in_for_of_lhs: bool,
+    in_async_context: bool,
+    last_rbrace_was_expr: bool,
+) -> bool {
+    // A non-null assertion (`recv![key]`) leaves the receiver before it.
+    let Some(prev_idx) = tokens[..open_idx]
+        .iter()
+        .rposition(|t| t.kind != TokKind::Other('!'))
+    else {
+        return false;
+    };
+    let prev_after_dot = prev_idx
+        .checked_sub(1)
+        .is_some_and(|j| matches!(tokens[j].kind, TokKind::Dot | TokKind::OptDot));
+    match &tokens[prev_idx].kind {
+        TokKind::RBrace => last_rbrace_was_expr,
+        TokKind::RParen
+        | TokKind::RBracket
+        | TokKind::Regex
+        | TokKind::Str(_)
+        | TokKind::Num
+        | TokKind::TemplateEnd
+        | TokKind::OptDot => true,
+        TokKind::Ident(id) => {
+            if prev_after_dot {
+                return true;
+            }
+            if id == "of" {
+                let is_for_of_kw = in_for_of_lhs
+                    && prev_idx.checked_sub(1).is_some_and(|b| {
+                        let b_dot = b
+                            .checked_sub(1)
+                            .is_some_and(|j| matches!(tokens[j].kind, TokKind::Dot | TokKind::OptDot));
+                        matches!(&tokens[b].kind, TokKind::RBracket | TokKind::RBrace | TokKind::RParen)
+                            || matches!(&tokens[b].kind, TokKind::Ident(lhs) if b_dot || !matches!(lhs.as_ref(),
+                                "typeof" | "void" | "delete" | "new" | "in" | "instanceof"
+                                | "return" | "throw" | "yield" | "await" | "const" | "let" | "var" | "of"))
+                    });
+                return !is_for_of_kw;
+            }
+            if id == "yield" {
+                return false;
+            }
+            if id == "await" {
+                return !in_async_context;
+            }
+            !matches!(
+                id.as_ref(),
+                "const"
+                    | "let"
+                    | "var"
+                    | "return"
+                    | "throw"
+                    | "typeof"
+                    | "delete"
+                    | "void"
+                    | "in"
+                    | "instanceof"
+                    | "new"
+                    | "case"
+                    | "else"
+                    | "do"
+                    | "export"
+                    | "default"
+                    | "extends"
+            )
+        }
+        _ => false,
+    }
+}
+
 /// Whether `tokens[open_idx + 1 .. close_idx]` matches a closed provably-numeric index grammar:
 /// `[Num]`, `[+x]`/`[-x]`/`[~x]` (`x` is `Num` or `Ident`), `[x | Num]`, `[x & Num]`, or
 /// `[x >>> Num]`. Rejects all conditionals, logical/nullish operators, commas, and strings.

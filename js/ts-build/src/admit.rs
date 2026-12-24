@@ -304,7 +304,7 @@ fn admit(
     };
     let mut out = String::with_capacity(bundle_mjs.len());
     let mut runtime_keys = BTreeMap::new();
-    let bundle = if confined {
+    let bundle = if confined && origins.contains(&ModuleOrigin::NodeModules) {
         Bundle::confined_stateless(bundle_mjs)
             .map_err(|why| BuildError::new("contract-ts-admission", why))?
     } else {
@@ -383,12 +383,12 @@ fn admit(
             .admit_segment(start_byte..byte_off, origin, grants)
             .map_err(|rep| raw_fail(origin, &rep.findings[0], start_line))?;
         for line in report.runtime_keys {
-            let location = decoded.location(start_line + line - 1);
-            let owner = match &location {
-                None => "generated",
-                Some(loc) => loc.file.to_str().and_then(node_module_pkg).unwrap_or("app"),
-            };
-            *runtime_keys.entry(owner.to_owned()).or_default() += 1;
+            let (source, _, _) = decoded.locs[start_line + line - 1].ok_or_else(malformed_map)?;
+            let package =
+                node_module_pkg(&decoded.sources[source as usize].0).ok_or_else(malformed_map)?;
+            *runtime_keys
+                .entry(format!("node_modules/{package}"))
+                .or_default() += 1;
         }
         out.push_str(&admitted);
     }

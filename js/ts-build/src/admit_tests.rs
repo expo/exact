@@ -155,11 +155,18 @@ mod sdk;
 fn stateless_counts_runtime_keys_without_rewriting_the_bundle() {
     let src =
         "all[name];\nx?.[k];\nconst obj = { [k]: x[k] };\nfor (let i = 0; i < 4; i++) x[i]++;\n";
-    let map = r#"{"version":3,"sources":["node_modules/@scope/pkg/index.js","app.ts"],"mappings":";AAAA;ACAA;AACA"}"#;
+    let inputs = [
+        "node_modules/app/a.js",
+        "node_modules/generated/b.js",
+        "node_modules/@scope/pkg/c.js",
+        "app.ts",
+    ];
+    let map = serde_json::json!({"version":3,"sources":inputs,"mappings":"AAAA;ACAA;ACAA;ACAA"})
+        .to_string();
     let (output, analysis, _) = super::admit(
         src,
-        map,
-        &["node_modules/@scope/pkg/index.js", "app.ts"],
+        &map,
+        &inputs,
         Default::default(),
         &Default::default(),
         true,
@@ -169,12 +176,34 @@ fn stateless_counts_runtime_keys_without_rewriting_the_bundle() {
     assert_eq!(
         analysis.runtime_keys,
         [
-            ("generated".into(), 1),
-            ("@scope/pkg".into(), 1),
-            ("app".into(), 2)
+            ("node_modules/app".into(), 1),
+            ("node_modules/generated".into(), 1),
+            ("node_modules/@scope/pkg".into(), 2),
         ]
         .into()
     );
+}
+
+#[test]
+fn stateless_keeps_app_and_unmapped_refusals() {
+    let inputs = ["node_modules/pkg/index.js", "app.ts"];
+    for mapping in ["AAAA;ACAA", "AAAA;A", "AAAA;"] {
+        let map = serde_json::json!({"version":3,"sources":inputs,"mappings":mapping}).to_string();
+        let check = |confined| {
+            super::admit(
+                "const n = 1;\no[key];",
+                &map,
+                &inputs,
+                Default::default(),
+                &Default::default(),
+                confined,
+            )
+            .err()
+            .unwrap()
+            .message
+        };
+        assert_eq!(check(true), check(false));
+    }
 }
 
 #[test]
@@ -220,20 +249,18 @@ fn only_stateless_allows_constructor_reads() {
         "new date.constructor(n)",
         "x[k].constructor",
     ] {
-        for origin in [AppAuthored, NodeModules] {
-            assert!(Bundle::new(src)
-                .admit_segment(0..src.len(), origin, Default::default())
-                .is_err());
-            let (unchanged, report) = Bundle::confined_stateless(src)
-                .unwrap()
-                .admit_segment(0..src.len(), origin, Default::default())
-                .unwrap();
-            assert_eq!(unchanged, src);
-            assert_eq!(
-                report.runtime_keys.len(),
-                if src.starts_with("x[") { 2 } else { 1 }
-            );
-        }
+        assert!(Bundle::new(src)
+            .admit_segment(0..src.len(), NodeModules, Default::default())
+            .is_err());
+        let (unchanged, report) = Bundle::confined_stateless(src)
+            .unwrap()
+            .admit_segment(0..src.len(), NodeModules, Default::default())
+            .unwrap();
+        assert_eq!(unchanged, src);
+        assert_eq!(
+            report.runtime_keys.len(),
+            if src.starts_with("x[") { 2 } else { 1 }
+        );
     }
     for src in [
         "x.constructor = 1",
@@ -252,7 +279,7 @@ fn only_stateless_allows_constructor_reads() {
         let bundle = Bundle::confined_stateless(src).unwrap();
         assert!(
             bundle
-                .admit_segment(0..src.len(), AppAuthored, Default::default())
+                .admit_segment(0..src.len(), NodeModules, Default::default())
                 .is_err(),
             "{src}"
         );
@@ -261,16 +288,16 @@ fn only_stateless_allows_constructor_reads() {
 
 #[test]
 fn stateless_runtime_keys_do_not_grant_a_cached_crypto_call() {
-    use super::{Bundle, GrantedCapabilities, ModuleOrigin::AppAuthored};
+    use super::{Bundle, GrantedCapabilities, ModuleOrigin::NodeModules};
     let src = r#"
         var c = typeof globalThis == "object" && "crypto" in globalThis ? globalThis.crypto : void 0;
-        function fill(table, key) { return c.getRandomValues(table[key]); }
+        const bytes = c.getRandomValues(table[key]);
     "#;
     let bundle = Bundle::confined_stateless(src).unwrap();
     let check = |crypto_random| {
         bundle.admit_segment(
             0..src.len(),
-            AppAuthored,
+            NodeModules,
             GrantedCapabilities {
                 crypto_random,
                 ..Default::default()

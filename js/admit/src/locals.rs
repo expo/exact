@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct Locals {
     pub parsed: bool,
     pub constructor_reads: HashSet<usize>,
-    pub data_properties: HashSet<usize>,
+    data_properties: HashSet<usize>,
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
     pub view_comparisons: HashSet<usize>,
@@ -28,7 +28,8 @@ pub(crate) struct Locals {
     // Closing brackets of proven members and of arrays, which have no key.
     pub safe_brackets: HashSet<usize>,
     // Use the full parse even when a segment starts in the middle of a receiver.
-    pub runtime_members: HashSet<usize>,
+    runtime_members: HashSet<usize>,
+    pub unproved_members: HashSet<usize>,
     // Ibex evaluates an asserted operand even in `typeof window!`.
     pub asserted_typeof: HashSet<usize>,
     // Erased spans in source order and whether they end a statement.
@@ -36,6 +37,10 @@ pub(crate) struct Locals {
 }
 
 impl Locals {
+    pub fn runtime_key(&self, start: usize, end: usize) -> bool {
+        self.runtime_members.contains(&end) || self.data_properties.contains(&start)
+    }
+
     pub fn erase_types(&self, tokens: &mut Vec<super::Tok<'_>>) {
         if self.types.is_empty() {
             return;
@@ -210,6 +215,8 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                     || !typescript && record_lookup(&built.semantic, member, &mut locals).is_some()
                 {
                     locals.safe_brackets.insert(member.span.end as usize);
+                } else if typescript {
+                    locals.unproved_members.insert(member.span.end as usize);
                 } else if matches!(scope, Scope::Confined) {
                     locals.runtime_members.insert(member.span.end as usize);
                 }
@@ -225,9 +232,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                 continue;
             }
             // Without semicolons an array can follow what looks like its receiver.
-            AstKind::ArrayExpression(_)
-            | AstKind::ArrayAssignmentTarget(_)
-            | AstKind::ArrayPattern(_) => {
+            AstKind::ArrayExpression(_) | AstKind::ArrayAssignmentTarget(_) => {
                 locals.safe_brackets.insert(node.kind().span().end as usize);
                 continue;
             }
@@ -369,6 +374,42 @@ fn joined_name(src: &str, expression: &Expression<'_>) -> Option<IntlUse> {
     (end == tokens.len()).then(|| intl_property(&key))
 }
 
+// A list can establish a provider requirement even when the selected
+// index is unknown. It never proves that an arbitrary lookup is safe.
+fn list_usage(
+    src: &str,
+    sem: &Semantic<'_>,
+    known: &[Option<Fact>],
+    key: &Expression<'_>,
+) -> Option<IntlUse> {
+    let Expression::ComputedMemberExpression(item) = key.get_inner_expression() else {
+        return None;
+    };
+    let mut list = item.object.get_inner_expression();
+    if let Some(symbol) = binding(sem, list) {
+        let AstKind::VariableDeclarator(var) =
+            sem.nodes().kind(sem.scoping().symbol_declaration(symbol))
+        else {
+            return None;
+        };
+        list = var.init.as_ref()?.get_inner_expression();
+    }
+    let Expression::ArrayExpression(array) = list else {
+        return None;
+    };
+    array
+        .elements
+        .iter()
+        .filter_map(|element| {
+            let name = element.as_expression()?;
+            match classify(name, known, 0) {
+                Some(Fact::Name(usage)) => Some(usage),
+                _ => joined_name(src, name),
+            }
+        })
+        .min()
+}
+
 fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
     let nodes = semantic.nodes();
     loop {
@@ -429,6 +470,11 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                     } else if let AstKind::ComputedMemberExpression(m) = kind {
                         match classify(&m.expression, known, 0) {
                             Some(Fact::Name(usage)) => usage,
+                            _ if locals.runtime_members.contains(&(m.span.end as usize)) => {
+                                list_usage(src, semantic, known, &m.expression)
+                                    .or_else(|| joined_name(src, &m.expression))
+                                    .unwrap_or(IntlUse::None)
+                            }
                             _ => joined_name(src, &m.expression).unwrap_or(IntlUse::None),
                         }
                     } else {
