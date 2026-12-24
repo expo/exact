@@ -132,7 +132,7 @@ macro_rules! selection_flags {
 
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
-                    target: _, deployment_target: _, catalogue: _, piece: _,
+                    target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
                     mac_store, mac_store_package, mac_store_sources, data_actor, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
@@ -195,7 +195,6 @@ selection_flags! {
         delivery_check: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         orientationlock: false,
-        audio: false,
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
@@ -206,16 +205,18 @@ selection_flags! {
         arrangement: false,
         hatches: false,
         key_routes: false,
+        press_detail: false,
         file_picker: false,
         file_cancel: false,
         slider_text: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
-        date_picker: true from selection::date_picker(plan, false, false),
+        date_picker: true derived(base.day_picker || base.time_picker),
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: false,
         switch_control: false,
         grouped_rows: false,
+        section_reorder: false,
         localized: false from plan.locale.is_some(),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
@@ -223,6 +224,7 @@ selection_flags! {
         sheet_return: false,
         modal_blur: false,
         root_settings: false from plan.root_settings_required(),
+        watch_state: false,
         shared_settings: false derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
     }
@@ -277,6 +279,8 @@ selection_flags! {
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
         form_controls: true [shown] from plan_uses_form_controls(plan),
+        day_picker: true from selection::native(plan, "Date"),
+        time_picker: true from selection::native(plan, "Time"),
         tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
         radio_strips: true from plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
         choice_states: true from selection::native_property(plan, &[
@@ -336,6 +340,7 @@ selection_flags! {
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
         header_subtitle: true from selection::header_subtitle(plan),
+        search_controls: true [hint] from selection::search_controls(plan),
         header_search: true derived(base.nav_chrome && base.field && selection::header_search(plan)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
         drag_links: true from selection::drag_links(plan),
