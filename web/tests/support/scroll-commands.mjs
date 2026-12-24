@@ -8,6 +8,7 @@ const commands = {
   show: 'scrollIntoView("mark", block="start")',
   reveal: 'scrollIntoView("mark", block="start")',
   nudge: 'scrollBy("box", 0, 90)',
+  slide: 'scrollBy("box", 90, 0)',
   row: 'scrollIntoView("rows", 30, block="start")',
   enter: 'scrollIntoView("rows", 30, block="start")\n    focus("row-30")',
   field: 'focus("deep")',
@@ -98,6 +99,7 @@ const run = ({evaluate}, command) => evaluate(`(async()=>{
 const cases = {
   reveal: [300, 0, 0, false, ''],
   nudge: [90, 0, 0, false, ''],
+  slide: [0, 0, 0, false, ''],
   row: [0, 1200, 0, false, ''],
   enter: [0, 1200, 0, false, 'row-30'],
   field: [0, 0, 0, true, 'deep'],
@@ -122,9 +124,12 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
       }, {seed:html => held(html).replace('kept.set(', '[].push(')});
   });
 
-  test('the frame places the boxes and axes that no command moved', async () => {
-    for (const [command, place] of [['row', [0, 0]], ['nudge', [0, 200]]])
-      await page('release', source, async p => {
+  test('the frame places what no command moved and what the app binds', async () => {
+    const bound = source.replace('id="box"', 'id="box" scrollTop=50');
+    for (const [command, place, app = source] of [
+      ['row', [0, 0]], ['nudge', [0, 200]], ['slide', [150, 0]], ['nudge', [0, 50], bound],
+    ])
+      await page('release', app, async p => {
         expect(await p.evaluate(`(async()=>{
           await release();
           hold();

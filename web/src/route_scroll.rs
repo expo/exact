@@ -178,7 +178,7 @@ function placeNow(apply){
  }
  /*}else{*//*}private-offsets*/const p=node!==window?node:document.scrollingElement,move=(a,b,n)=>a!==b&&(Math.abs(b)<=n||live&&Math.sign(b)*n!==a);
  /*kept{*/const [x,y]=kept?.visit===routeTop()[0]&&kept.get(p)||[];
- [left,top]=[x?p.scrollLeft:left,y?p.scrollTop:top];
+ [left,top]=[left||(x?p.scrollLeft:0),top||(y?p.scrollTop:0)];
  /*}else{*//*}kept*//*scroll-task{*/if(task){const x=p.scrollLeft,y=p.scrollTop;if(x!==left||y!==top)(undo??=[]).push([p,x,y]);}/*}else{*//*}scroll-task*/
  if(/*scroll-task{*/task||/*}else{*/!restore&&node!==window||/*}scroll-task*/move(p.scrollLeft,left,p.scrollWidth-p.clientWidth)||move(p.scrollTop,top,p.scrollHeight-p.clientHeight))node.scrollTo({left,top,behavior:'instant'});
 }
