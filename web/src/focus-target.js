@@ -91,14 +91,12 @@ function commandTargets({nodes,rows},key){
   }
   if(row)return row;
   // Any other command reaches its own page and what no other page covers. A covered page does not
-  // reach the page on top.
-  const holds=page=>{
-    const own=page.dataset.k?.replace(/^n[0-9]+/,'').slice(0,-1);
-    return own&&key?.startsWith(own);
-  };
+  // reach the page on top. The box around all pages has no key of its own.
+  const own=page=>page?.dataset.k?.replace(/^n[0-9]+/,'').slice(0,-1);
+  const holds=page=>own(page)&&key?.startsWith(own(page));
   return only(node=>{
     const page=node.closest('PAGE');
-    return !page||holds(page)||!inCoveredPage(node)&&![...r.querySelectorAll('COVERED')].some(holds);
+    return holds(page)||!inCoveredPage(node)&&(!own(page)||![...r.querySelectorAll('COVERED')].some(holds));
   });
 }
 

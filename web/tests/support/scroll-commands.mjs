@@ -214,7 +214,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
     test(`${mode} a command does not reach a covered page, nor leave it`, async () => {
       const active = `document.activeElement.id.split('@')[0]`;
       const unscoped = html => once(html, '.some(holds)', '.some(()=>false)');
-      const confined = html => once(html, 'return !page||', 'return page&&');
+      const confined = html => once(html, '(!own(page)||', '(page&&');
       for (const [source, focused, seed] of [
         [coveredSource(plainSearch), ''],
         [coveredSource('Finder()'), ''],
