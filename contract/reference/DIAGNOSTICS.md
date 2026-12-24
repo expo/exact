@@ -9142,6 +9142,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` and `present` operations.
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
+`…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
 `…` is an event of `…`: the root hears it, `…=action` on the root component's outermost node
 ```
 
@@ -10086,6 +10087,13 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ```text
 On `…` a native … supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page.
 `…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android.
+```
+
+### `mouse-offset-target`
+
+```text
+On iOS a native … supplies no press point. Omit `…` here or use an ordinary button in the page.
+`…` cannot locate a press within its element. Omit `…` or target web, iOS or macOS.
 ```
 
 ### `ndjson-post-target`
