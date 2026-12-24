@@ -119,8 +119,6 @@ pub struct Sites {
     pub binding_spans: Option<BindingSpans>,
     /// Names of root tool declarations, in plan order, for host admission.
     pub tool_names: Box<[Span]>,
-    /// Selected sheet height fields on modal routes, for host admission.
-    pub modal_detents: Box<[Span]>,
     /// Drop handlers on fully mounted tile grids.
     pub grid_reorder: std::collections::BTreeSet<Span>,
     /// Reads of host-dependent fields, keyed by qualified name.
@@ -419,7 +417,6 @@ impl Sites {
         file: &contract_syntax::File,
         ex: &Expanded,
         capture: CaptureSites,
-        android_target: bool,
     ) -> Sites {
         let root = &ex.root;
         let declared = |name: &str, span: Span, instance: u32| Declared {
@@ -459,22 +456,6 @@ impl Sites {
                 root.tools
                     .iter()
                     .map(|tool| file.names.name(tool.span))
-                    .collect()
-            } else {
-                Box::default()
-            },
-            modal_detents: if capture == CaptureSites::Admission {
-                file.routes
-                    .iter()
-                    .flat_map(|routes| &routes.rows)
-                    .filter(|row| {
-                        matches!(
-                            row.presentation.as_deref(),
-                            Some("modal" | "modal-on-compact")
-                        )
-                    })
-                    .filter_map(|row| crate::routes::detents(row, android_target))
-                    .map(|(_, span)| span)
                     .collect()
             } else {
                 Box::default()
