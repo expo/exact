@@ -137,14 +137,23 @@ extension NSTextField {
     }
   }
 
-  func alignMacEditor() {
+  func alignMacEditor(fieldNarrowed: Bool = false) {
     // AppKit retains the clip installed at selection time across padding
     // changes. Resize it in place so marked text and selection stay intact.
     guard let cell = cell as? MacInsetCell,
       let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
     else { return }
     let rect = cell.drawingRect(forBounds: bounds)
+    let narrowed = fieldNarrowed || rect.width < clip.frame.width
     if clip.frame != rect { clip.frame = rect }
+    guard !isBezeled, !isBordered, let editor = clip.documentView as? NSTextView,
+      !editor.hasMarkedText(), editor.selectedRange().length == 0
+    else { return }
+    if editor.frame.width <= rect.width {
+      if editor.frame.origin != clip.bounds.origin { clip.scroll(to: editor.frame.origin) }
+    } else if narrowed && rect.width > 0 {
+      editor.scrollRangeToVisible(editor.selectedRange())
+    }
   }
 }
 
@@ -197,6 +206,13 @@ extension MacInsetCell {
 
 final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, MacSingleLine {
   var edgeLayers: MacBorderLayers?
+
+  // AppKit can resize the clip and reset its scroll origin before layout.
+  override func setFrameSize(_ size: NSSize) {
+    let narrowed = size.width < frame.width
+    super.setFrameSize(size)
+    if narrowed { alignMacEditor(fieldNarrowed: true) }
+  }
 
   override func layout() {
     super.layout()
@@ -470,7 +486,9 @@ class SceneTextAreaView: NSTextView {
     let availW = max(0, max(bounds.width, hostSize.width) - padX - (contentEdges?.right ?? padX))
     let availH = max(
       0, max(bounds.height, hostSize.height) - padY - (contentEdges?.bottom ?? padY))
-    let targetFrame = NSRect(x: padX, y: padY, width: availW, height: availH)
+    // The label cell draws inside its frame. Align the text with the insertion point.
+    let content = NSRect(x: padX, y: padY, width: availW, height: availH)
+    let targetFrame = placeholderField.frame(forAlignmentRect: content)
     if placeholderField.frame != targetFrame { placeholderField.frame = targetFrame }
   }
 

@@ -225,3 +225,36 @@ for method in ["unmark", "cancel", "blur"] {
   precondition(plain.draftText == saved && plain.pendingValue == nil, "held write on \(method)")
   precondition(host.changes.count == 2)
 }
+
+precondition(window.makeFirstResponder(other))
+plain.isBezeled = false
+plain.isBordered = false
+plain.font = .systemFont(ofSize: 14)
+plain.stringValue = "First"
+let bareCell = plain.cell as! SceneTextFieldCell
+bareCell.edges = NSEdgeInsets(top: 4, left: 33, bottom: 4, right: 11)
+let shared = other.currentEditor() as! NSTextView
+let originalPadding = shared.textContainer?.lineFragmentPadding
+precondition(window.makeFirstResponder(plain))
+plain.layoutSubtreeIfNeeded()
+let bare = plain.activeEditor!
+let content = bareCell.contentRect(plain.bounds)
+let origin = bare.convert(bare.textContainerOrigin, to: plain)
+precondition(origin.x + bare.textContainer!.lineFragmentPadding == content.minX)
+precondition(origin.y == content.minY)
+
+// An edit can reveal another control alongside the field.
+bareCell.edges = NSEdgeInsets()
+plain.setFrameSize(NSSize(width: 140, height: 24))
+let query = "Sidebar שלום 42 خطة?"
+bare.insertText(query, replacementRange: NSRange(location: 0, length: bare.string.utf16.count))
+let end = NSRange(location: query.utf16.count, length: 0)
+bare.scrollRangeToVisible(end)
+plain.setFrameSize(NSSize(width: 112, height: 24))
+plain.layoutSubtreeIfNeeded()
+let rect = bare.firstRect(forCharacterRange: end, actualRange: nil)
+let visible = window.convertToScreen(bare.convert(bare.visibleRect, to: nil))
+precondition(bare.string == query && bare.selectedRange() == end)
+precondition(rect.height > 0 && rect.minX >= visible.minX - 0.5 && rect.minX <= visible.maxX + 0.5)
+precondition(window.makeFirstResponder(other))
+precondition(shared.textContainer?.lineFragmentPadding == originalPadding)
