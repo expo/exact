@@ -769,7 +769,7 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
   }
 }
 
-@MainActor func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
+func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   host.flushPendingFocusOut()
   guard let session = host.session else { return false }
   return host.shortcutInput.holdEquivalent(event, session)
