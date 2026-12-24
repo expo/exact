@@ -554,6 +554,7 @@ grow = [
   [39, "Hostless tests catch a lost key when focus moves before a reply arrives."],
   [14, "The command that creates or installs a local module checks the app's manifest through the handle that locks it and replaces it by a rename, which is what lets app authors use it on Windows."],
   [7, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
+  [20, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
 ]
 
 [[piece]]
@@ -685,6 +686,7 @@ grow = [
   [30, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
   [1, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
   [1, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [19, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
 ]
 
 [[piece]]
@@ -2394,6 +2396,7 @@ grow = [
   [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
   [46, "Android apps include the localized link label only when a control can be a link, even when its role and destination depend on the same state."],
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [90, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
 ]
 
 [[piece]]
@@ -4995,6 +4998,7 @@ grow = [
   [22, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
   [63, "Mac apps can emphasize a primary action in the system accent and keep native button feedback, selection and keyboard behavior."],
   [170, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [11, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
 ]
 
 [[piece]]
