@@ -5,7 +5,7 @@ use exact_apple_stamp::{
     SdkTarget,
 };
 
-fn linked_minimum(build: &str) -> Result<String> {
+pub(super) fn linked_minimum(build: &str) -> Result<String> {
     let mut versions = build.lines().filter_map(|line| {
         let (field, value) = line.trim().split_once(char::is_whitespace)?;
         (field == "minos").then(|| value.trim())
@@ -17,17 +17,6 @@ fn linked_minimum(build: &str) -> Result<String> {
     exact_apple_stamp::plist::validate_apple_version("minos", version)
         .map_err(|err| err.to_string())?;
     Ok(version.to_owned())
-}
-
-#[test]
-fn host_floor_comes_from_minos_not_the_sdk() {
-    for version in ["16.0", "17.0", "18.2.1"] {
-        let build = format!("  cmd LC_BUILD_VERSION\n    minos {version}\n      sdk 27.3");
-        assert_eq!(linked_minimum(&build).unwrap(), version);
-    }
-    for invalid in ["sdk 27.3", "minos unknown", "minos 16.0\nminos 17.0"] {
-        assert!(linked_minimum(invalid).is_err());
-    }
 }
 
 fn detect_sdk_metadata(simulator: bool, executable: &Path) -> Result<SdkMetadata> {
@@ -88,11 +77,11 @@ fn emit_pack(
     let host = &mut manifest.hosts[0];
     let bundle_dst = out.join(&host.bundle_dir);
     if bundle_dst.exists() {
-        fs::remove_dir_all(&bundle_dst).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(&bundle_dst)?;
     }
     resident::copy(bundle, &bundle_dst)?;
     if bundle_dst.join("_CodeSignature").exists() {
-        fs::remove_dir_all(bundle_dst.join("_CodeSignature")).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(bundle_dst.join("_CodeSignature"))?;
     }
     // Strip placeholder per-app payloads; the stamper writes the target app's own plan,
     // development tables, and baked vectors, and `verify-payload` admits only the host
@@ -105,7 +94,7 @@ fn emit_pack(
     ] {
         let p = bundle_dst.join(placeholder);
         if p.is_file() {
-            fs::remove_file(&p).map_err(|e| e.to_string())?;
+            fs::remove_file(&p)?;
         }
     }
     // The local simulator product is ad hoc signed. The signature is also
@@ -120,10 +109,10 @@ fn emit_pack(
         )?;
     }
     let executable = bundle_dst.join(&host.executable_name);
-    let exec_bytes = fs::read(&executable).map_err(|e| e.to_string())?;
+    let exec_bytes = fs::read(&executable)?;
     host.host_bytes = exec_bytes.len() as u64;
     host.executable_sha256 = sha256_hex(&exec_bytes);
-    let link_map = fs::read(link_map).map_err(|e| e.to_string())?;
+    let link_map = fs::read(link_map)?;
     let base_ledger = ledger::of_link_map(&link_map, host.host_bytes)?;
     let ledger_rel = format!("apple/{}/ledger.json", host.id);
     write_pretty(out.join(&ledger_rel), &base_ledger)?;
@@ -140,7 +129,7 @@ fn emit_pack(
 /// Packs an unsigned `dev-sim` (`ios-sim-host`, `PLATFORM_IOSSIMULATOR = 7`) directory
 /// with `apple/manifest.json`, `apple/dev-sim/Hello.app`, and compact `ledger.json`.
 pub fn pack_dev_sim(out: &Path, commit: &str) -> Result<PathBuf> {
-    let prepared = prebuilt::prepare_for(ResidentKind::Core, |_| Ok(()))?;
+    let prepared = prebuilt::prepare_for(prebuilt::Recipe::SIMULATOR_PACK, |_| Ok(()))?;
     emit_pack(
         out,
         commit,

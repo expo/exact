@@ -104,7 +104,7 @@ pub struct Sites {
     pub binding_spans: Option<BindingSpans>,
     /// Names of root tool declarations, in plan order, for host admission.
     pub tool_names: Box<[Span]>,
-    /// Authored sheet heights on modal routes, for host admission.
+    /// Selected sheet height fields on modal routes, for host admission.
     pub modal_detents: Box<[Span]>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
@@ -112,6 +112,10 @@ pub struct Sites {
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
+    /// Authored uses of each inline SVG filter element, before component reuse.
+    pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
+    /// Explicit iframe sizing declarations, including the default `auto`.
+    pub frame_sizing: std::collections::BTreeSet<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
@@ -250,6 +254,16 @@ impl Origin {
 }
 
 impl Sites {
+    pub(crate) fn record_filter(&mut self, tag: &crate::tags::Tag, span: Span) {
+        use exact_kernel_style::{NodeType, PropId};
+        let name = match (tag.node_type, tag.fixed_props) {
+            (NodeType::SvgFilter, _) => "filter",
+            (NodeType::SvgFe, [(PropId::Fe, name)]) => *name,
+            _ => return,
+        };
+        self.svg_filters.entry(name).or_default().insert(span);
+    }
+
     pub(crate) fn record_bindings(
         &mut self,
         node: exact_plan::NodesId,
@@ -351,6 +365,7 @@ impl Sites {
         file: &contract_syntax::File,
         ex: &Expanded,
         capture: CaptureSites,
+        android_target: bool,
     ) -> Sites {
         let root = &ex.root;
         let declared = |name: &str, span: Span, instance: u32| Declared {
@@ -404,9 +419,8 @@ impl Sites {
                             Some("modal" | "modal-on-compact")
                         )
                     })
-                    .flat_map(|row| &row.fields)
-                    .filter(|field| field.name == "detents")
-                    .map(|field| field.span)
+                    .filter_map(|row| crate::routes::detents(row, android_target))
+                    .map(|(_, span)| span)
                     .collect()
             } else {
                 Box::default()
@@ -414,6 +428,8 @@ impl Sites {
             mouse_detail: None,
             share_paths: Default::default(),
             backdrop: None,
+            svg_filters: Default::default(),
+            frame_sizing: Default::default(),
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,

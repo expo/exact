@@ -1,7 +1,8 @@
 //! Native control metrics and the layout contexts that can use them.
 use super::{
-    css_whitespace, grid_labels, parity, values, BTreeMap, BTreeSet, Child, Display, Document,
-    FloatSide, LengthValue, Position, Resolved, VerticalAlign, WhiteSpace, Writing,
+    css_whitespace, first_line::NestedGridBox, grid_labels, parity, values, BTreeMap, BTreeSet,
+    Child, Display, Document, FloatSide, LengthValue, Position, Resolved, VerticalAlign,
+    WhiteSpace, Writing,
 };
 use crate::{
     document::{form_control, DomNode},
@@ -31,6 +32,7 @@ pub(super) fn declarations(
     item: bool,
     parent: Option<&Resolved>,
     rules: &BTreeMap<String, String>,
+    nested_grid_box: Option<NestedGridBox>,
 ) -> Result<(), String> {
     let display = rules.get("display").map(String::as_str);
     let select = name == "select";
@@ -38,6 +40,12 @@ pub(super) fn declarations(
     let button = name == "button" && matches!(display, Some("flex" | "grid"));
     let field =
         matches!(name, "input" | "textarea") && parent.is_some_and(|p| p.display == Display::Flex);
+    if name == "input"
+        && nested_grid_box == Some(NestedGridBox::Item)
+        && parent.is_some_and(|p| p.nested_grid_box == Some(NestedGridBox::Baseline))
+    {
+        return Ok(());
+    }
     if button || item || contained || field || select {
         if !rules.iter().all(|(key, value)| match key.as_str() {
             "display" => button || (contained && display == Some("inline-block")),
@@ -98,6 +106,19 @@ pub(crate) fn select_size(multiple: bool, size: u16) -> Result<[LayoutUnit; 2], 
     Ok([LayoutUnit::ZERO, parity::unit(16. * f32::from(rows))])
 }
 
+fn native_select(node: &DomNode) -> Result<[LayoutUnit; 2], String> {
+    let size = node.size_or_cols().ok_or("select size")?;
+    select_size(node.attrs.contains_key("multiple"), size)
+}
+
+pub(super) fn contained_select(node: &DomNode, style: &mut super::BoxStyle) -> Result<(), String> {
+    let native = native_select(node)?;
+    let axes = style.size_containment_mut();
+    axes.inline.get_or_insert(native[0]);
+    axes.block.get_or_insert(native[1]);
+    Ok(())
+}
+
 pub(super) fn selects(
     doc: &Document<'_>,
     styles: &[Resolved],
@@ -144,14 +165,10 @@ pub(super) fn selects(
         {
             return Err("select context".into());
         }
-        let size = node.size_or_cols().ok_or("select size")?;
-        let natural = select_size(node.attrs.contains_key("multiple"), size)?;
         if styles[i].size_containment.is_some() {
-            let axes = computed[i].style.size_containment_mut();
-            axes.inline.get_or_insert(natural[0]);
-            axes.block.get_or_insert(natural[1]);
+            contained_select(node, &mut computed[i].style)?;
         } else {
-            leaves[i] = Some(Rc::new(LeafMetrics::fixed(natural)));
+            leaves[i] = Some(Rc::new(LeafMetrics::fixed(native_select(node)?)));
         }
     }
     Ok(BTreeSet::from([body]))
@@ -216,6 +233,7 @@ pub(super) fn prepare(
     computed: &mut [parity::Computed],
     leaves: &mut [Option<Rc<dyn MeasureLeaf>>],
     generated: bool,
+    grid_fields: &BTreeSet<usize>,
 ) -> Result<BTreeSet<usize>, String> {
     let mut labels = BTreeSet::new();
     let elements = &doc.elements;
@@ -247,6 +265,10 @@ pub(super) fn prepare(
     });
     for (id, control) in controls {
         let parent = control.parent.ok_or("form control")?;
+        if grid_fields.contains(&id) {
+            leaves[id] = Some(Rc::new(field_metrics(control)?));
+            continue;
+        }
         if control.name == "button" && matches!(styles[id].display, Display::Flex | Display::Grid) {
             if parent != body || !doc.actions.is_empty() || styles[id].writing != Writing::default()
             {

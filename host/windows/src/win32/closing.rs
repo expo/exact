@@ -89,10 +89,10 @@ pub(super) fn notify(handle: usize) -> Result<(), String> {
 pub(super) fn commit<C: crate::Sources>(
     handle: usize,
     decisions: &Decisions,
-    display: &Display<C>,
+    _display: &Display<C>,
 ) -> Result<bool, String> {
     #[cfg(feature = "fields")]
-    let revision = display
+    let revision = _display
         .view
         .entries
         .each_ref()

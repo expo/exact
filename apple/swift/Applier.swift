@@ -80,8 +80,7 @@ func measureText(
           "Exact refused: %@ did not settle after %ld retries; inspect stuck presentation",
           operation(), modalRetryLimit)
       #endif
-      onExhausted()
-      return
+      return onExhausted()
     }
     retryAfterTransition(coordinator, retry)
   }
@@ -193,11 +192,10 @@ final class SessionView: UIView {
       if let root, let paint = layers[root] ?? views[root]?.layer,
         paint.superlayer === layer, !paint.isHidden, paint.opacity == 1,
         paint.mask == nil, paint.cornerRadius == 0, paint.frame.contains(bounds),
-        let fill = paint.backgroundColor, fill.alpha == 1,
+        let fill = opaqueGroundColor(of: paint, in: host.traitCollection),
         snapshot?.row(root, .paint) as ExactScenePaint? != nil
       {
-        if host.layer.backgroundColor == fill { return }
-        ground = UIColor(cgColor: fill)
+        ground = fill
       }
       if host.backgroundColor != ground { host.backgroundColor = ground }
     }
@@ -277,7 +275,9 @@ final class SessionView: UIView {
   #if FIELD
     let textAreaSelections = TextAreaSelections()
     var applyingFieldRevision = false
-    var fieldValues: [UInt32: String] = [:], dirtyFields: [UInt32: String?] = [:]
+    var fieldValues: [UInt32: String] = [:]
+    enum FieldUpdate { case input, assignment, composition }
+    var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
     #if DEVELOPMENT
       var privateFieldCaptures: Set<UInt32> = []
     #endif
@@ -382,18 +382,24 @@ final class SessionView: UIView {
   #if SCROLL && VIEWPORT
     var scrollInsets = ViewportScrollInsets()
   #endif
+  @inline(__always) private static func requireSession(
+    _ raw: UnsafeMutableRawPointer, _ accepted: Bool
+  ) throws {
+    if !accepted {
+      throw NSError(domain: stringBytes { exact_session_error(raw, $0) }, code: 1)
+    }
+  }
   #if DEVELOPMENT
     static func installDevelopmentSites(_ raw: UnsafeMutableRawPointer) throws {
       guard let table = Bundle.main.url(forResource: "hello", withExtension: "sites") else {
         throw NSError(domain: "embed the development site table; rebuild the bundle", code: 1)
       }
       let sites = try Data(contentsOf: table)
-      let accepted = sites.withUnsafeBytes {
-        exact_session_development_sites(raw, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-      }
-      if !accepted {
-        throw NSError(domain: stringBytes { exact_session_error(raw, $0) }, code: 1)
-      }
+      try requireSession(
+        raw,
+        sites.withUnsafeBytes {
+          exact_session_development_sites(raw, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        })
     }
 
     var workHistory: [[String: Any]] = [], workFailures: [String] = [], refusedChanges = 0
@@ -520,7 +526,6 @@ final class SessionView: UIView {
         var committed = false
         defer { if !committed { exact_session_free(raw) } }
         enableListPlacement(raw)
-        func rawError() -> String { stringBytes { exact_session_error(raw, $0) } }
         try prepareButtonMetrics(self, raw, openAtCreation)
         #if DEVELOPMENT
           try Self.installDevelopmentSites(raw)
@@ -531,19 +536,17 @@ final class SessionView: UIView {
               throw NSError(domain: "embed fixtures.json; rebuild the bundle", code: 1)
             }
             let fixtures = try Data(contentsOf: url)
-            if !fixtures.withUnsafeBytes({
-              exact_session_fixtures(raw, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-            }) {
-              throw NSError(domain: rawError(), code: 1)
-            }
+            try Self.requireSession(
+              raw,
+              fixtures.withUnsafeBytes {
+                exact_session_fixtures(raw, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+              })
           }
         #endif
-        guard installAppInputs(raw) else { throw NSError(domain: rawError(), code: 1) }
+        try Self.requireSession(raw, installAppInputs(raw))
         #if CLOCK && !RESIDENT && !CANVAS
           if openAtCreation {
-            guard exact_session_live_clock(raw, { hostNow() }) else {
-              throw NSError(domain: rawError(), code: 1)
-            }
+            try Self.requireSession(raw, exact_session_live_clock(raw, { hostNow() }))
             wake.live = true
           }
         #endif
@@ -568,9 +571,7 @@ final class SessionView: UIView {
             let raw = try makeMountedCanvasSession()
             var committed = false
             defer { if !committed { exact_session_free(raw) } }
-            guard installAppInputs(raw) else {
-              throw NSError(domain: stringBytes { exact_session_error(raw, $0) }, code: 1)
-            }
+            try Self.requireSession(raw, installAppInputs(raw))
             session = raw
             committed = true
             #if !VIEWPORT
@@ -624,7 +625,7 @@ final class SessionView: UIView {
   }
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
-    (bodyFont, typographyCache, inkCache) = (nil, nil, [:])
+    (bodyFont, typographyCache) = (nil, nil)
     for (id, view) in views {
       if let label = view as? UILabel {
         label.font = platformFont(id)
@@ -638,7 +639,7 @@ final class SessionView: UIView {
     if colourChanged { scheduleHatchAppearanceRefresh(self) }
     #if COLOUR_SCOPES
       // UIKit updates descendants after this callback. Resolve their layer colours at layout.
-      if previous?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+      if colourChanged {
         needsAppearanceRefresh = true
       }
     #else
@@ -717,7 +718,7 @@ final class SessionView: UIView {
       #endif
       (viewport, self.font) = (size, font)
       if exact_session_resize(session, Float(size.width), Float(size.height), font) {
-        take()
+        take(resizingDialog: changed && hasMeasuredDialog(self))
       } else {
         refuse(sessionError())
       }
@@ -771,26 +772,27 @@ final class SessionView: UIView {
         wake.live = true
       }
     #endif
+    #if VIEWPORT
+      let covered = launching && viewportCover
+      if covered, let error = prepareOpeningViewport() { return refuse(error) }
+    #endif
     let opened = openAppSession(self, session, location, launching: launching)
     let refusal = opened ? nil : sessionError()
-    if let refusal {
-      if launching {
-        let root: StaticString = "/"
-        guard exact_session_open(session, root.utf8Start, root.utf8CodeUnitCount) else {
-          return refuse(refusal)
-        }
-      } else {
-        #if VIEWPORT
-          if snapshot?.header.revision != 0 { return refuse(refusal) }
-        #else
-          return refuse(refusal)
-        #endif
-      }
+    if let refusal, launching {
+      let root: StaticString = "/"
+      guard exact_session_open(session, root.utf8Start, root.utf8CodeUnitCount)
+      else { return refuse(refusal) }
+    } else if let refusal {
+      #if VIEWPORT
+        if snapshot?.header.revision != 0 { return refuse(refusal) }
+      #else
+        return refuse(refusal)
+      #endif
     }
     if launching { pumpAppTransport(self) }
     _ = pumpIbexCarrier(self)
     #if VIEWPORT
-      if let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
+      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
     failure?.removeFromSuperview()
     failure = nil
@@ -1055,6 +1057,7 @@ private func closeWorkerHost(_: some UIView) {}
 private func closeHapticCommands(_: some UIView) {}
 private func updateHapticWindow(_: some UIView) {}
 private func closeFoldHost(_: some UIView) {}
+private func hasMeasuredDialog(_: some UIView) -> Bool { false }
 typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
 func setViewportAck(_: some UIView, _: SceneAckHandler?) {}
 private func disposeAccess(_: some UIView) {}

@@ -1,16 +1,9 @@
 #![cfg(target_os = "macos")]
 
-//! Automated iOS Simulator regression test for opt-in software keyboard viewport resize:
-//! compiles production `apple/swift/App.swift`, `apple/swift/KeyboardHost.swift`, and
-//! `apple/swift/FoldHost.swift` for `iphonesimulator` and verifies that `KeyboardHost`
-//! observes UIKit keyboard notifications (`keyboardWillChangeFrameNotification`,
-//! `keyboardWillShowNotification`, `keyboardWillHideNotification`), handles the first-open
-//! `keyboardLayoutGuide` race via `laidOutMinY`, resizes `SessionView` for both
-//! `viewport-fit="cover"` and safe-area layouts, handles offset windows and wrapped views,
-//! restores full height on dismiss even when `keyboardLayoutGuide.layoutFrame` lags, reveals carets
-//! beside floating keyboards, avoids redundant relayout on duplicate notifications (`P1`), keeps
-//! `FoldHost.sampleKeyboardHeight` aligned with `ScreenController` (`P11`), releases without
-//! retain cycles, and leaves apps without `KeyboardHost.swift` at zero `KeyboardHost` symbols (`P9`).
+//! Exercise the production keyboard, app and fold hosts in an iOS simulator.
+//! Check guide and notification races, floating and docked caret visibility,
+//! hardware typing, settled heights, duplicate layouts, ownership and erasure.
+//! Compile each fault separately and require its own diagnostic.
 
 use exact_apple_tool::simulator::Simulator;
 use std::fs;
@@ -42,46 +35,17 @@ import UIKit
 }
 "#;
 
-const KEYBOARD_RESIZE_HARNESS_SWIFT: &str = r#"
+const KEYBOARD_RESIZE_HARNESS_SWIFT: &str = concat!(
+    r#"
 import Foundation
 import UIKit
 
 typealias LaunchAppDelegate = UIResponder
-typealias LaunchScreen = UIViewController
+typealias WindowScreen = UIViewController
 func observeLaunchForeground(_ screen: ScreenController) {}
 func prepareAppTransport(_ screen: ScreenController) {}
 func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 
-struct ExactSafeAreaInsets {
-  var top: Float = 0; var right: Float = 0; var bottom: Float = 0; var left: Float = 0
-}
-struct ExactLayoutRegions {
-  var present: Bool = false
-  var edges: (
-    (Float, Float, Float, Float),
-    (Float, Float, Float, Float),
-    (Float, Float, Float, Float),
-    (Float, Float, Float, Float),
-    (Float, Float, Float, Float)
-  ) = ((0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0))
-}
-struct ExactSegmentRect { var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0 }
-struct ExactViewportFold {
-  var posture: UInt8 = 0; var cols: UInt8 = 1; var rows: UInt8 = 1
-  var separating: Bool = false; var segment_count: UInt8 = 0
-  var hinge_x: Float = 0; var hinge_w: Float = 0; var hinge_y: Float = 0; var hinge_h: Float = 0
-  var segments: (ExactSegmentRect, ExactSegmentRect, ExactSegmentRect, ExactSegmentRect) = (
-    ExactSegmentRect(), ExactSegmentRect(), ExactSegmentRect(), ExactSegmentRect()
-  )
-}
-struct ExactViewportSample {
-  var width: Float; var height: Float; var font: Float
-  var safe_area: ExactSafeAreaInsets; var regions: ExactLayoutRegions
-  var keyboard_height: Float; var fold: ExactViewportFold
-  var preferences: UInt32 = 0
-}
-struct ExactColumnRect { var column: UInt32 = 0; var x_px: Float = 0; var width_px: Float = 0; var visible: Bool = false }
-struct ExactNativeBand {}
 func exact_session_resize_placed_chain(
   _ session: UnsafeMutableRawPointer?, _ sample: UnsafePointer<ExactViewportSample>?, _ gap: Float,
   _ bands: UnsafePointer<ExactNativeBand>?, _ count: Int
@@ -144,6 +108,7 @@ struct FocusScene {
   var textInputIsEnabled: Bool { get }
 }
 @MainActor final class SearchEvents {
+  var disabledObservation: NSKeyValueObservation?
   static let key = unsafeBitCast(SearchEvents.self, to: UnsafeRawPointer.self)
   weak var editor: UISearchTextField?
   weak var host: SessionView?
@@ -165,41 +130,6 @@ extension UISearchTextField: TextInputView {
   var textInputHost: SessionView? { searchFieldOwner(self) }
   var textInputIsEnabled: Bool { true }
 }
-final class SearchEditor: UISearchTextField {
-  var editingNow = true
-  var marked: UITextRange?
-  override var markedTextRange: UITextRange? { marked }
-  var attempts = 0
-  override var isFirstResponder: Bool { editingNow }
-  override func becomeFirstResponder() -> Bool {
-    attempts += 1
-    editingNow = true
-    return true
-  }
-  var dismissed = false
-  override func endEditing(_ force: Bool) -> Bool {
-    dismissed = true
-    return true
-  }
-}
-final class EditorContainer: UIView {
-  override var isFirstResponder: Bool { subviews.first?.isFirstResponder == true }
-}
-final class CommandField: UITextField, TextInputView {
-  weak var textInputHost: SessionView?
-  var mockEditing = false
-  override var isFirstResponder: Bool { mockEditing }
-  override func endEditing(_ force: Bool) -> Bool {
-    textInputHost?.calls.append(force ? "forced" : "editor blur")
-    return true
-  }
-  var textInputIsEnabled: Bool { isEnabled }
-  override var canBecomeFirstResponder: Bool { true }
-  override func becomeFirstResponder() -> Bool {
-    textInputHost?.calls.append("focus")
-    return true
-  }
-}
 typealias Receive = @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void
 func takeFieldCommands(_ owner: UnsafeMutableRawPointer, _ buffer: UnsafeMutableRawPointer, _ receive: Receive) -> UInt32 {
   receive(buffer, 2, 7)
@@ -218,17 +148,11 @@ func acknowledgeFieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: inout Exa
 #endif
 
 final class SessionView: UIView {
+  func flushWindowResize() {}
   #if VIEWPORT
     var rotatingFrom: CGSize?
     let session = UnsafeMutableRawPointer(bitPattern: 1)
     var views: [UInt32: UIView] = [:]
-    struct Insets {
-      struct Contribution {
-        var keyboard = true
-        var credit = UIEdgeInsets.zero
-      }
-      var applied: [UInt32: Contribution] = [:]
-    }
     var scrollInsets = Insets()
     var snapshot: FocusScene? = FocusScene()
     func textInputPermitsEdit(_ input: UITextField) -> Bool { input.isEnabled }
@@ -245,8 +169,8 @@ final class SessionView: UIView {
   var rested: [Float] = []
   var animatedHeights: [CGFloat] = []
   #if VIEWPORT
-    func publishPendingViewport(forKeyboard: Bool) {
-      if forKeyboard && KeyboardHost.animatingResize(self) { animatedHeights.append(frame.height) }
+    func publishKeyboardResize() {
+      if KeyboardHost.animatingResize(self) { animatedHeights.append(frame.height) }
     }
   #endif
   var resizeCount = 0
@@ -961,7 +885,9 @@ struct KeyboardResizeMain {
     exit(0)
   }
 }
-"#;
+"#,
+    include_str!("navigation/ViewportTypes.swift")
+);
 
 #[test]
 #[ignore = "runs production and seeded hosts on a dedicated iOS simulator"]
@@ -995,6 +921,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         format!("{rotation}\n{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
     let fold_src = include_str!("../../swift/FoldHost.swift");
 
+    let caret = include_str!("navigation/KeyboardCaret.swift");
+    let harness = format!("{KEYBOARD_RESIZE_HARNESS_SWIFT}{caret}");
     let compile_full = |dir: &Path, kb: &str, name: &str| -> PathBuf {
         let app_path = dir.join("App.swift");
         let kb_path = dir.join("KeyboardHost.swift");
@@ -1006,15 +934,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         fs::write(&kb_path, kb).unwrap();
         fs::write(&fold_path, fold_src).unwrap();
         fs::write(&links_path, KEYBOARD_LINKS_SWIFT).unwrap();
-        fs::write(
-            &harness_path,
-            [
-                KEYBOARD_RESIZE_HARNESS_SWIFT,
-                include_str!("navigation/KeyboardCaret.swift"),
-            ]
-            .concat(),
-        )
-        .unwrap();
+        fs::write(&harness_path, &harness).unwrap();
         let out = Command::new("xcrun")
             .args([
                 "swiftc",
@@ -1111,18 +1031,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "P9: binary compiled without KeyboardHost.swift must contain zero KeyboardHost symbols"
     );
 
-    fault(
-        "keyboard_late",
-        kb_src.replacen(
-            "view.publishPendingViewport(forKeyboard: true)",
-            "_ = view",
-            1,
-        ),
-        "viewport missed the keyboard animation",
-    );
     let bin = compile_full(tmp.path(), &kb_src, "ios_keyboard_resize");
 
-    // Each fault must trip its own assertion on the simulator.
     let race_seed_src = kb_src.replacen(
         "    observedFrame = rect",
         "    let prev = controller?.viewIfLoaded.flatMap { openKeyboardMinY(in: $0) }\n    observedFrame = rect",
@@ -1134,6 +1044,48 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "first-open keyboardWillChangeFrameNotification must shrink",
     );
     for (name, from, to, failure) in [
+        (
+            "swipe_stale_top",
+            "y: guide.minY, width: bounds.width",
+            "y: local.minY, width: bounds.width",
+            "back swipe handoff: content ends",
+        ),
+        (
+            "swipe_lost_report",
+            "if moved || resized { keyboardGuideMoved(controller) }",
+            "if moved { keyboardGuideMoved(controller) }",
+            "handoff missed the local guide change",
+        ),
+        (
+            "swipe_foreign_editor",
+            "controller?.sessions.contains(where: { Self.owns(input, in: $0) }) == true",
+            "true",
+            "a foreign editor claimed the sideways guide",
+        ),
+        (
+            "keyboard_late",
+            "view.publishKeyboardResize()",
+            "_ = view",
+            "viewport missed the keyboard animation",
+        ),
+        (
+            "keyboard_lower_edge",
+            "abs(field.maxY - clip.maxY) <= tolerance",
+            "false",
+            "a docked field lost its lower edge",
+        ),
+        (
+            "keyboard_animated_field",
+            "port.animatedReveal == field",
+            "false",
+            "reflow lost the animated field target",
+        ),
+        (
+            "keyboard_inset_reader",
+            "caretPosition(input, in: scroll, owner: owner) != .hidden",
+            "true",
+            "a shorter keyboard reclaimed a manual scroll",
+        ),
         (
             "short_keyboard_spring",
             "duration: duration, dampingRatio: 1",
@@ -1274,9 +1226,39 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_resized_port",
-            "guard endsAtKeyboard(scroll),",
-            "guard false,",
+            "guard owner.views[id] === scroll,",
+            "guard owner.views[id] === scroll, !endsAtKeyboard(scroll),",
             "a shorter port must reveal the caret without a second inset",
+        ),
+        (
+            "keyboard_narrower_list",
+            "reflow || scroll.bounds.height < size.height",
+            "(atEdge && reflow) || scroll.bounds.height < size.height",
+            "a narrower list left the visible caret behind the keyboard",
+        ),
+        (
+            "keyboard_resized_inset_list",
+            "guard owner.views[id] === scroll,",
+            "guard owner.views[id] === scroll, owner.scrollInsets.applied[id]?.keyboard != true,",
+            "a shorter inset list left the caret covered",
+        ),
+        (
+            "keyboard_resized_without_keys",
+            "guard owner.views[id] === scroll,",
+            "guard owner.views[id] === scroll, owner.scrollInsets.applied[id]?.keyboard == true || endsAtKeyboard(scroll),",
+            "a shorter list clipped the editor without a software keyboard",
+        ),
+        (
+            "keyboard_resize_reader",
+            "return !caret.isEmpty && clip.contains(caret)",
+            "return !caret.isEmpty",
+            "a shorter list reclaimed a manual scroll",
+        ),
+        (
+            "keyboard_hardware",
+            "if !docked || owner.scrollInsets.applied",
+            "if owner.scrollInsets.applied",
+            "typing with no software keyboard left the caret hidden",
         ),
         (
             "keyboard_unpaid",
@@ -1451,6 +1433,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "guard let end, end == observedFrame",
             "guard let end",
             "stale completion must be ignored",
+        ),
+        (
+            "keyboard_child_dock",
+            "let root = source.controller?.viewIfLoaded",
+            "let root = Optional(host)",
+            "floating keyboard spanning a child reserved its bottom edge",
         ),
         (
             "keyboard_partial_width",

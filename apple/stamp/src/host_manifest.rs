@@ -170,6 +170,14 @@ pub struct HostTemplate {
     pub view_margins: bool,
     #[serde(default)]
     pub system_bars: bool,
+    #[serde(default)]
+    pub gesture_bridge: bool,
+    #[serde(default)]
+    pub svg_vectors: bool,
+    #[serde(default)]
+    pub images: bool,
+    #[serde(default)]
+    pub custom_fonts: bool,
     pub surface_set: ArtifactSurfaceSet,
     #[serde(default)]
     pub required_privacy_apis: Vec<RequiredPrivacyApi>,
@@ -196,6 +204,22 @@ impl HostTemplate {
             .entries
             .iter()
             .any(|e| e.package_id == "runtime/ibex3")
+    }
+
+    pub(crate) fn has_image_reader(&self) -> bool {
+        self.images || self.engine == "interim" || self.supports_surface("exact/images", "image")
+    }
+
+    pub(crate) fn has_font_reader(&self) -> bool {
+        self.custom_fonts
+            || self.engine == "interim"
+            || self.supports_surface("exact/fonts", "fonts")
+    }
+
+    pub(crate) fn has_vector_reader(&self) -> bool {
+        self.svg_vectors
+            || self.engine == "interim"
+            || self.supports_surface("exact/vectors", "svg")
     }
 }
 
@@ -239,6 +263,7 @@ pub struct VerifiedHost {
     pub template: HostTemplate,
     pub bundle_dir: PathBuf,
     pub executable_path: PathBuf,
+    pub(crate) stamped_executable: String,
     pub(crate) executable: Vec<u8>,
     pub ledger: BTreeMap<String, u64>,
     pub unpinned_host_pack: bool,
@@ -395,6 +420,9 @@ impl HostPackManifest {
                 sdk.as_str()
             );
         };
+        let inside = executable_path.strip_prefix(&bundle_dir).unwrap();
+        let stamped_executable = macho::ios_executable_path(inside, &template.executable_name)
+            .map_err(|e| StampError::new("stamp.invalid-path", e.to_string()))?;
         let ledger = match &template.ledger_path {
             Some(rel) => {
                 let p = manifest_entry(host_pack_dir, rel)?;
@@ -409,6 +437,7 @@ impl HostPackManifest {
             template,
             bundle_dir,
             executable_path,
+            stamped_executable,
             executable,
             ledger,
             unpinned_host_pack,
@@ -445,6 +474,10 @@ impl HostPackManifest {
                 scroll_policy: true,
                 view_margins: true,
                 system_bars: true,
+                gesture_bridge: true,
+                svg_vectors: true,
+                images: true,
+                custom_fonts: true,
                 surface_set: empty_surface_set(id),
                 required_privacy_apis: Vec::new(),
                 ledger_path: None,

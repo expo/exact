@@ -564,7 +564,9 @@ fn scale_origin_tracks_the_mounted_border_box() {
     assert_eq!(row(&snapshot, panel).tx, -60.);
 }
 
-fn motion_engine(plan: Plan) -> CoreEngine {
+include!("native_views/accessibility.rs");
+
+fn uikit_engine(plan: Plan) -> CoreEngine {
     let host = HostInputs {
         column: StyleColumn::Ios,
         platform: Box::new(FixedMeasure),
@@ -603,7 +605,7 @@ component App:
           transition=(dragging == (name == "badge") ? "scale 450ms ease-in" : "none")
           -exact-layout-transition=(dragging ? "none" : "180ms ease")
 "#).unwrap();
-    let mut engine = motion_engine(plan);
+    let mut engine = uikit_engine(plan);
     let mut scene = Snapshot::default();
     apply_next(&mut engine, &mut scene);
     let mut find = |name: &str| match engine
@@ -658,7 +660,7 @@ fn layout_transition_publishes_the_duration_its_state_selects() {
       button "Step" testId="step" press=step
       view testId="panel" width=(100 + ms) height=80 -exact-layout-transition=(ms > 0 ? (ms <= 100 ? "100ms ease-out" : ms <= 200 ? "200ms ease-out" : "400ms ease-out") : "none")
 "#).unwrap();
-    let mut engine = motion_engine(plan);
+    let mut engine = uikit_engine(plan);
     let mut scene = Snapshot::default();
     apply_next(&mut engine, &mut scene);
     let mut find = |name: &str| match engine
@@ -1152,14 +1154,17 @@ fn check_picker(
 }
 
 #[test]
-fn file_cancel_needs_no_carried_properties() {
+fn file_cancel_and_switch_press_need_no_carried_properties() {
     let plan = contract::compile(
         r#"component App:
   state cancelled = false
   action stop:
     cancelled = true
   view:
-    input type="file" cancel=stop aria-label="Import"
+    column:
+      input type="file" cancel=stop aria-label="Import"
+      input type="checkbox" switch press=stop aria-label="Stop"
+      input type="checkbox" switch aria-label="Unbound"
 "#,
     )
     .unwrap();
@@ -1177,13 +1182,21 @@ fn file_cancel_needs_no_carried_properties() {
     let revision = engine.take_revision().unwrap().unwrap();
     let mut scene = Snapshot::default();
     scene.apply(&revision).unwrap();
-    let input = scene.roots()[0];
-    assert_eq!(scene.item(input).unwrap().node.kind, Kind::File as u32);
+    let children = &scene.item(scene.roots()[0]).unwrap().children;
+    let controls = children.iter().map(|&id| {
+        let node = scene.item(id).unwrap().node;
+        (
+            Kind::of(node.kind).unwrap(),
+            scene.row::<exact_scene::FormControl>(id).map(|r| r.0.flags),
+        )
+    });
     assert_eq!(
-        scene
-            .row::<exact_scene::FormControl>(input)
-            .map(|r| r.0.flags),
-        Some(64)
+        controls.collect::<Vec<_>>(),
+        [
+            (Kind::File, Some(64)),
+            (Kind::Switch, Some(128)),
+            (Kind::Switch, None),
+        ]
     );
 }
 
@@ -1383,7 +1396,7 @@ fn mount_voice(source: &str, names: &[&str]) -> (CoreEngine, Snapshot, Vec<u32>)
 }
 
 fn mount(plan: Plan, names: &[&str]) -> (CoreEngine, Snapshot, Vec<u32>) {
-    let mut engine = motion_engine(plan);
+    let mut engine = uikit_engine(plan);
     let mut scene = Snapshot::default();
     apply_next(&mut engine, &mut scene);
     let nodes: Vec<_> = names

@@ -975,6 +975,9 @@ fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()
 }
 
 #[cfg(target_os = "macos")]
+#[path = "native_views/browser.rs"]
+mod browser;
+#[cfg(target_os = "macos")]
 #[path = "native_views/fixture.rs"]
 mod local_fixture;
 
@@ -1086,30 +1089,22 @@ fn preference_links_survive_a_process_restart() -> exact_apple_tool::Result<()> 
 }
 
 #[cfg(target_os = "macos")]
-fn check_native_fixture(
-    name: &str,
-    contract: &str,
-    test: &str,
-    source: &str,
-) -> exact_apple_tool::Result<()> {
-    use exact_apple_tool::{build, simulator::Simulator};
-    let product = build::build_app_core_from(
-        build::Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        name,
-        &repo_root().join("apple/tool/tests").join(contract),
-    )?;
-    let mut device = Simulator::named(&format!("{name}-{}", std::process::id()))?;
-    let result = device.install(&product).and_then(|()| {
-        let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
-        xctest::run_xctest(&device, test, &source)
-    });
-    device.delete()?;
-    result
+#[test]
+#[ignore = "drives a cancelled and completed Back swipe with live UIKit fields"]
+fn duo_keyboard_handoff() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "duo-lab",
+        "../../../apps/duo-lab/app.contract",
+        "testKeyboardHandoff",
+        include_str!("navigation/KeyboardHandoff.swift"),
+    )
 }
+
+#[cfg(target_os = "macos")]
+#[path = "native_views/simulator.rs"]
+mod simulator;
+#[cfg(target_os = "macos")]
+use simulator::check_native_fixture;
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -1163,8 +1158,13 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
         &source,
         r#"component App:
   state name = "Towering Peaks"
+  state automatic = true
   action edit(value: string):
     name = value
+  action setAutomatic(on: bool):
+    automatic = on
+  action mark:
+    name = "Pressed"
   view:
     main:
       column:
@@ -1176,11 +1176,11 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
         row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
           column flex=1:
             text "Automatic"
-          input type="checkbox" switch aria-label="Automatic"
+          input type="checkbox" switch checked=automatic change=setAutomatic aria-label="Automatic"
         row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
           column flex=1:
             text "Explicit"
-          input type="checkbox" switch width=63 aria-label="Explicit"
+          input type="checkbox" switch width=63 press=mark aria-label="Explicit"
 "#,
     )
     .unwrap();
@@ -1214,9 +1214,16 @@ final class FieldProbe: ExactNativeInstance {
     var fields = [UITextField]()
     var labels = [UILabel]()
     var switches = [CGRect]()
+    var failures = [String]()
     func visit(_ view: UIView) {
       if let toggle = view as? UISwitch {
         switches.append(toggle.convert(toggle.bounds, to: child))
+        let name = toggle.accessibilityLabel ?? "unnamed"
+        let events = toggle.allControlEvents
+        if !events.contains(.valueChanged) { failures.append("\(name) lost valueChanged") }
+        if events.contains(.touchUpInside) != (name == "Explicit") {
+          failures.append("\(name) has the wrong touchUpInside binding")
+        }
         return
       }
       if let field = view as? UITextField {
@@ -1228,7 +1235,6 @@ final class FieldProbe: ExactNativeInstance {
     }
     visit(window)
     fields.sort { $0.convert($0.bounds, to: window).minY < $1.convert($1.bounds, to: window).minY }
-    var failures = [String]()
     if fields.count != 3 || labels.count != 1 { failures.append("fields \(fields.count), labels \(labels.count)") }
     for (index, field) in fields.enumerated() {
       let native = UITextField()

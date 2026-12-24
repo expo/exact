@@ -2,7 +2,7 @@
 use super::Budget;
 use alloc::rc::Rc;
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
-use core::cell::{Cell, RefCell};
+use core::cell::{Cell, OnceCell, RefCell};
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
     schedule::{Group, Place, Site, Topology},
@@ -14,9 +14,10 @@ use exact_plan::{BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
 
 mod components;
 mod leaves;
+mod selectors;
 mod store;
 pub use components::{component_fills, component_scopes, Call, ComponentScope};
-pub use leaves::{LeafBinding, LeafBindingPlan};
+pub use leaves::{LeafBinding, LeafBindingPlan, RetainedLabel};
 pub(crate) use store::{eval_literal, ExecBody};
 
 type Body = Vec<Step>;
@@ -43,7 +44,8 @@ pub struct Forest {
     bodies: RefCell<store::StepArena>,
     nodes: RefCell<Declarations<BindingsId>>,
     regions: RefCell<Sparse<crate::Region<u32>>>,
-    scopes: Vec<u32>,
+    selectors: OnceCell<Box<selectors::Cache>>,
+    scopes: Box<[u32]>,
     calls: RefCell<Sparse<Rc<Call>>>,
     initializers: Vec<(u32, SlotsId)>,
     arms: ArmFlags,
@@ -95,6 +97,7 @@ pub struct Keyed {
 pub struct Occurrence<'a> {
     pub plan: &'a Plan,
     pub at: (u32, &'a str, &'a Context<Value>),
+    pub depth: u16,
     pub previous: &'a Instances<Value>,
     pub writes: &'a LocalWrites<Value>,
     pub keyed: &'a Keyed,
@@ -191,7 +194,7 @@ impl<'a> ScopePath<'a> {
         Some((link.context, arm, link.caller))
     }
 
-    fn site(self, region: u32, node: String, context: &Context<Value>) -> SoleSite {
+    fn site(self, region: u32, node: String, context: &Context<Value>, depth: u16) -> SoleSite {
         let mut frames = Vec::new();
         for link in core::iter::successors(self.chain, |link| link.up) {
             frames.push(link.frame.clone());
@@ -199,6 +202,7 @@ impl<'a> ScopePath<'a> {
         frames.reverse();
         SoleSite {
             region,
+            depth,
             path: format!("{node}/0"),
             node,
             frames,
@@ -233,27 +237,7 @@ impl Scope for CallerScope<'_> {
         super::read_slot(self.context, self.base, self.track_owned, id, pc)
     }
     crate::forward_reads!(base);
-    fn cut(&self, region: Option<u32>) -> Option<u16> {
-        self.context.cut(region)
-    }
-    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.context
-            .bound(depth)
-            .cloned()
-            .ok_or(Trap::BadScope { pc, depth })
-    }
-    fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.context
-            .item(depth)
-            .map(|(v, _)| v.clone())
-            .ok_or(Trap::BadScope { pc, depth })
-    }
-    fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.context
-            .item(depth)
-            .map(|(_, i)| Value::Number(i as f64))
-            .ok_or(Trap::BadScope { pc, depth })
-    }
+    exact_core_eval::context_reads!();
 }
 
 /// The frame of an enclosing arm: its region, item, index and lexical context.
@@ -276,6 +260,8 @@ pub struct Link<'a> {
 #[derive(Clone)]
 pub struct SoleSite {
     pub region: u32,
+    /// Levels below the interval parent, including the node holding these rows.
+    pub depth: u16,
     pub node: String,
     pub path: String,
     pub frames: Vec<Enclosing>,
@@ -287,6 +273,7 @@ impl SoleSite {
     pub fn root(region: u32) -> Self {
         Self {
             region,
+            depth: 0,
             path: "/0".into(),
             node: String::new(),
             frames: Vec::new(),
@@ -547,7 +534,10 @@ fn build_topology(
         .map(|id| id.0);
     let root = p.node(NodesId(span.parent));
     if root.arm.is_some()
-        || root_kind(&root).is_none_or(|k| k.is_leaf() || k == LayoutKind::Metadata)
+        || root_kind(&root).is_none_or(|k| {
+            k == LayoutKind::Metadata
+                || (k.is_leaf() && !matches!(k, LayoutKind::Text | LayoutKind::AbsentText))
+        })
     {
         return Err("regions.container");
     }
@@ -664,6 +654,7 @@ impl Template {
             bodies: RefCell::new(store::StepArena::new(lower)),
             nodes: RefCell::default(),
             regions: RefCell::default(),
+            selectors: OnceCell::new(),
             scopes: self.scopes.into_iter().map(ComponentScope::pack).collect(),
             calls: RefCell::default(),
             initializers,

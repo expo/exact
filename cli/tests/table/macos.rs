@@ -1,6 +1,46 @@
 use super::{finding, finding_sites, run, Files, Verdict};
 
 #[test]
+fn text_export_grant_locates_only_callable_text_saves() {
+    let source = r#"component App:
+  action unused:
+    saveFile("draft", text="Draft", suggestedName="Draft.txt")
+  action save:
+    saveFile("path", "app:/data/tea.tsv", "Tea.tsv")
+    saveFile("export", text="Tea", suggestedName="Tea.md")
+    saveFile("other", text="Coffee", suggestedName="Coffee.md")
+  view:
+    button "Export" press=save
+"#;
+    let files: Files = &[
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.export","name":"Export"}}"#,
+        ),
+    ];
+    let (mac, _) = run("exact check macos", files);
+    let key = "command.saveFile.text";
+    assert_eq!(
+        finding_sites(&mac, key),
+        [("app.contract", 6), ("app.contract", 7)]
+    );
+    let grant = finding(&mac, key).unwrap();
+    let range = grant.range.as_ref().unwrap();
+    assert_eq!(&source[range.start..range.end], "saveFile");
+    assert!(grant.message.contains("fs.write doc:/"));
+    assert_eq!(
+        finding_sites(&mac, "command.saveFile"),
+        [("app.contract", 5)]
+    );
+    let (ios, _) = run("exact check ios", files);
+    assert_eq!(
+        finding_sites(&ios, "command.saveFile"),
+        [3, 5, 6, 7].map(|line| ("app.contract", line))
+    );
+}
+
+#[test]
 fn macos_apple_sign_in_plans_require_an_external_profile() {
     let files: Files = &[
         ("app.json", br#"{"app":{"id":"test.probe","name":"Probe"},"packages":["local/probe"],"grants":["signin.apple"]}"#),
@@ -70,6 +110,54 @@ component App:
     assert_eq!(plan.result["state"], "prepared");
     assert!(plan.result.get("entitlements").is_none());
     assert!(plan.result.get("steps").is_none());
+}
+
+#[test]
+fn frame_sizing_is_specific_to_web_previews() {
+    let source = r#"component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.detail
+  view:
+    column:
+      iframe src="https://preview.example/message" sandbox="" frame-sizing="content-height"
+      iframe src="https://preview.example/message" sandbox="" frame-sizing="auto"
+      dialog aria-label="Message":
+        ::backdrop:
+          background-color="red"
+        button "Open" press=pick
+"#;
+    let files: Files = &[
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    let (web, _) = run("exact check web --strict", files);
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for host in ["macos", "ios", "android", "linux"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let mut lines = Vec::new();
+        for error in &out.findings {
+            if error.message.contains("Omit `frame-sizing` or target web") {
+                assert_eq!(error.actual.as_deref(), Some("[lower-attr-tag]"));
+                let range = error.range.as_ref().unwrap();
+                assert_eq!(&source[range.start..range.end], "frame-sizing");
+                lines.push(range.line);
+            }
+        }
+        assert_eq!(lines, [7, 8], "{host} {:?}", out.findings);
+        assert!(out
+            .findings
+            .iter()
+            .any(|e| e.message.contains("::backdrop")));
+        assert_eq!(
+            finding(&out, "[mouse-detail-target]").is_some(),
+            host != "macos"
+        );
+    }
 }
 
 #[test]
@@ -291,4 +379,54 @@ fn check_admits_video_controls_and_refuses_audio() {
         "{:?}",
         refused.findings
     );
+}
+
+#[test]
+fn macos_workspace_refusals_locate_the_authored_declaration() {
+    let source = include_str!("../../../host/macos/tests/words/app.contract");
+    let manifest = include_str!("../../../host/macos/tests/words/app.json");
+    let duplicate = source.replace("id=\"last\"", "id=\"reads\"");
+    let missing = manifest.replace("\"vocabulary\"", "\"absent\"");
+    let wrong = manifest.replace("\"vocabulary\"", "[\"vocabulary\"]");
+    let unknown = manifest.replace(
+        "\"vocabulary\"",
+        "\"vocabulary\", \"sortColumn\": \"absent\"",
+    );
+    let syntax = source.replace(" key=w.id", "");
+    for (code, json, file, token) in [
+        (duplicate.as_str(), manifest, "app.contract", "th"),
+        (source, &missing, "app.json", "\"absent\""),
+        (source, &wrong, "app.json", "[\"vocabulary\"]"),
+        (source, &unknown, "app.json", "\"sortColumn\""),
+        (syntax.as_str(), manifest, "app.contract", ":"),
+    ] {
+        let files: Files = &[
+            ("app.json", json.as_bytes()),
+            ("app.contract", code.as_bytes()),
+        ];
+        let mut expected = None;
+        for cmd in [
+            "exact check macos",
+            "exact build macos --release --unsigned",
+        ] {
+            if cmd.contains("build") && !cfg!(target_os = "macos") {
+                continue;
+            }
+            let (out, dir) = run(cmd, files);
+            assert_eq!(out.exit_code, 1, "{out:?}");
+            let issue = &out.findings[0];
+            let span = issue.range.as_ref().unwrap_or_else(|| panic!("{issue:?}"));
+            assert_eq!(span.file, file);
+            let text = if file == "app.json" { json } else { code };
+            assert_eq!(&text[span.start..span.end], token);
+            if token == "th" {
+                assert_eq!(
+                    span.start,
+                    duplicate.rfind("th scope=\"col\" id=\"reads\"").unwrap()
+                );
+            }
+            assert_eq!(expected.get_or_insert(span.clone()), span);
+            assert!(!dir.0.join(".exact/build/macos").exists());
+        }
+    }
 }

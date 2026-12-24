@@ -35,10 +35,37 @@ fn typescript_requires_tools_and_names_the_entry_that_refuses_the_module() {
     let msg = errors[0]["message"].as_str().unwrap();
     assert!(msg.contains("EXACT_TS_TOOLS_DIR") && msg.contains("bin/exact-ts-build"));
     assert!(!msg.contains("toolchain install"));
+    // A widget whose kind happens to be "watch" is still a snapshot.
+    app.write(
+        "app.contract",
+        r#"type Props = { value: string }
+component App:
+  view:
+    text "hello"
+
+component Card:
+  props:
+    value: string
+  view:
+    text value
+"#,
+    );
     for kind in ["watch", "widget"] {
+        app.write(
+            "app.json",
+            &serde_json::json!({
+                "app":{"id":"dev.exact.test","name":"Test"},
+                "widgets":[{"kind":kind,"component":"Card","props":"Props","refresh":"read",
+                    "families":["systemSmall"],"preview":{"value":"hello"}}]
+            })
+            .to_string(),
+        );
         let output = app.run(&["app.contract", "--json", "--entry", kind, "-o", "out.plan"]);
         let errors = diagnostics(&output, 1);
-        assert_eq!(errors[0]["id"], "contract-typescript-unsupported");
+        assert_eq!(
+            errors[0]["id"], "contract-typescript-unsupported",
+            "{errors:?}"
+        );
         let message = errors[0]["message"].as_str().unwrap();
         assert!(message.contains(&format!("{kind} entry")), "{message}");
         assert!(!app.0.join("out.plan").exists());
@@ -54,6 +81,82 @@ fn typescript_requires_tools_and_names_the_entry_that_refuses_the_module() {
     for name in [BUNDLE, MANIFEST] {
         assert!(!app.0.join(name).exists());
     }
+}
+
+#[test]
+fn watch_entry_needs_no_phone_code_and_refuses_app_calls_before_publishing() {
+    let app = App::new("watch-typescript");
+    let mut manifest = serde_json::json!({
+        "app": {"id": "dev.exact.test", "name": "Test"},
+        "watch": {"source": "wrist.contract", "component": "Wrist"}
+    });
+    app.write("app.json", &manifest.to_string());
+    app.write(
+        "app.contract",
+        r#"component Phone:
+  resource count = getCount() as shape number
+  view:
+    text `${count}`
+"#,
+    );
+    let module = app.write("app.ts", "export function getCount() { return 5; }");
+    let wrist = "use SetLabel from \"./set.contract\"\ncomponent Wrist:\n  view:\n    SetLabel()\n";
+    app.write("wrist.contract", wrist);
+    app.write(
+        "set.contract",
+        "component SetLabel:\n  view:\n    text \"Done\"\n",
+    );
+    let run = || {
+        app.run(&[
+            "app.contract",
+            "--json",
+            "--entry",
+            "watch",
+            "-o",
+            "watch.plan",
+        ])
+    };
+    let plan = app.0.join("watch.plan");
+    let sidecar = contract::package_admission_path(&plan);
+    let product = || [fs::read(&plan).unwrap(), fs::read(&sidecar).unwrap()];
+    assert!(diagnostics(&run(), 0).is_empty());
+    let before = product();
+    assert!(!app.0.join("app.ibc").exists());
+    assert!(!app.0.join(BUNDLE).exists());
+    fs::remove_file(&module).unwrap();
+    assert!(diagnostics(&run(), 0).is_empty());
+    assert_eq!(product(), before);
+    fs::write(module, "export function getCount() { return 8; }").unwrap();
+    manifest["dataActor"] = serde_json::json!({"scope": "session-reset", "sources": ["getCount"]});
+    app.write("app.json", &manifest.to_string());
+    assert!(diagnostics(&run(), 0).is_empty());
+    assert_eq!(product(), before);
+
+    app.write(
+        "set.contract",
+        r#"component SetLabel:
+  resource count = getCount() as shape number
+  mutation saved as shape number
+  action finish:
+    send saved = saveCount(count)
+  view:
+    button press=finish:
+      text `${count}`
+"#,
+    );
+    let errors = diagnostics(&run(), 1);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for (name, line) in [("getCount", 2), ("saveCount", 5)] {
+        let error = errors.iter().find(|error| error["line"] == line).unwrap();
+        assert_eq!(error["id"], "contract-typescript-unsupported");
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.contains("watch entry") && message.contains(name),
+            "{message}"
+        );
+        assert!(error["file"].as_str().unwrap().ends_with("set.contract"));
+    }
+    assert_eq!(product(), before);
 }
 
 #[test]
@@ -335,4 +438,72 @@ fn typescript_driver_publishes_and_rolls_back_app_ibc_atomically() {
         "{msg}"
     );
     assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0\x02\x00ok");
+}
+
+#[test]
+fn maps_selects_a_typed_view_and_refuses_hosts_without_a_provider() {
+    let app = App::new("maps");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"]}"#,
+    );
+    let source = r#"use Map, MapCenter, MapRegion from "@exact/maps"
+
+component App:
+  state north = 0
+  action moved(region: MapRegion):
+    north = region.bounds.north
+  view:
+    column:
+      map center=MapCenter(latitude=37.78, longitude=-122.42) zoom=12 width="100%" height=320 onregionchange=moved
+      text `North: ${north}`
+"#;
+    app.write("app.contract", source);
+    let build = |target| {
+        app.run(&[
+            "app.contract",
+            "--target",
+            target,
+            "--json",
+            "-o",
+            "out.plan",
+        ])
+    };
+    for target in ["ios", "macos"] {
+        diagnostics(&build(target), 0);
+    }
+    let file = app.0.join("out.plan");
+    let mut plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        [("@exact/maps".into(), "core".into())]
+    );
+    contract::check_plan_target(&plan, "ios", None, &file).unwrap();
+    for target in ["android", "linux", "windows", "tvos", "web"] {
+        let saved = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
+        assert_eq!(saved[0].id, "contract-module-target-unsupported");
+        let errors = diagnostics(&build(target), 1);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e["id"] == "contract-module-target-unsupported"
+                    && e["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("@exact/maps") && m.contains(target))),
+            "{errors:?}"
+        );
+    }
+    plan.views[0].extension = plan.views[0].tag;
+    let stale = contract::check_plan_target(&plan, "ios", None, &file).unwrap_err();
+    assert_eq!(stale[0].id, "contract-use-standard-unavailable");
+    for invalid in [
+        source.replace("zoom=12", ""),
+        source.replace("zoom=12", "zoom=\"near\""),
+        source
+            .replace("MapRegion):", "number):")
+            .replace("region.bounds.north", "region"),
+    ] {
+        app.write("app.contract", &invalid);
+        diagnostics(&build("ios"), 1);
+    }
 }

@@ -1,4 +1,5 @@
 //! Static and live attribute rows share their element scope and value printer.
+pub(crate) use super::nodes::Target;
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::expr::{lower, Scope};
@@ -12,7 +13,7 @@ pub(crate) mod destructive;
 #[path = "idref.rs"]
 pub(crate) mod idref;
 use idref::instance_id;
-pub(crate) use idref::{target_site, MountedIds};
+pub(crate) use idref::MountedIds;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Printer {
@@ -27,24 +28,6 @@ pub(crate) enum Printer {
     Image,
     Media,
     Href,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Target {
-    Any,
-    Input,
-    FormControl,
-    Disableable,
-    Field,
-    Value,
-    Button,
-    HtmlButton,
-    Dialog,
-    Html(&'static str),
-    Image,
-    Media,
-    Video,
-    Link,
-    Svg(&'static str),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Disposition {
@@ -62,9 +45,11 @@ pub(crate) enum Disposition {
 }
 
 #[rustfmt::skip]
-pub(crate) const fn disposition(id: PropId) -> Disposition {
+pub(crate) fn disposition(id: PropId) -> Disposition {
     use Disposition::*;
     use PropId as P;
+    let named = |name, tags| Attribute(name, Printer::String, Target::Svg(tags));
+    let svg = |tags| named(id.name(), tags);
     match id {
         P::Id => Attribute("id", Printer::String, Target::Any),
         P::TestId => Attribute("data-testid", Printer::String, Target::Any),
@@ -116,13 +101,14 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::ImageSource => Attribute("src", Printer::Image, Target::Image),
         P::Decoding => Attribute("decoding", Printer::String, Target::Image),
         P::DefaultSurface => Inert("the browser paints its default popover surface"),
+        P::ProgressiveBlurRadius => Elsewhere("a rule sets the radius of the material's layer"),
         P::GlassGroup => Inert("a glass group draws nothing and changes no layout off Apple hosts"),
         P::SafeAreaExtend => Inert("the browser paints the image within its authored box"),
         P::Loading => Attribute("loading", Printer::String, Target::Image),
         P::Fetchpriority => Attribute("fetchpriority", Printer::String, Target::Image),
         P::Placeholder => Attribute("placeholder", Printer::String, Target::Input),
         P::Value => Attribute("value", Printer::String, Target::Value),
-        P::Type => Attribute("type", Printer::String, Target::FormControl),
+        P::Type => Attribute("type", Printer::String, Target::Type),
         P::InputMode => Attribute("inputmode", Printer::String, Target::Input),
         P::Autocapitalize => Attribute("autocapitalize", Printer::String, Target::Input),
         P::Autocorrect => Attribute("autocorrect", Printer::String, Target::Input),
@@ -151,39 +137,56 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::Target => Attribute("target", Printer::String, Target::Link),
         P::Rel => Attribute("rel", Printer::String, Target::Link),
         P::Href => Attribute("href", Printer::Href, Target::Link),
-        P::ViewBox => Attribute("viewBox", Printer::String, Target::Svg("svg symbol marker pattern")),
-        P::PreserveAspectRatio => Attribute("preserveAspectRatio", Printer::String, Target::Svg("svg symbol image marker pattern")),
-        P::Points => Attribute("points", Printer::String, Target::Svg("polyline polygon")),
-        P::D => Attribute("d", Printer::String, Target::Svg("path")),
-        P::X1 => Attribute("x1", Printer::String, Target::Svg("line linearGradient")),
-        P::X2 => Attribute("x2", Printer::String, Target::Svg("line linearGradient")),
-        P::Y1 => Attribute("y1", Printer::String, Target::Svg("line linearGradient")),
-        P::Y2 => Attribute("y2", Printer::String, Target::Svg("line linearGradient")),
-        P::Fx => Attribute("fx", Printer::String, Target::Svg("radialGradient")),
-        P::Fy => Attribute("fy", Printer::String, Target::Svg("radialGradient")),
-        P::Fr => Attribute("fr", Printer::String, Target::Svg("radialGradient")),
-        P::GradientUnits => Attribute("gradientUnits", Printer::String, Target::Svg("linearGradient radialGradient")),
-        P::GradientTransform => Attribute("gradientTransform", Printer::String, Target::Svg("linearGradient radialGradient")),
-        P::SpreadMethod => Attribute("spreadMethod", Printer::String, Target::Svg("linearGradient radialGradient")),
-        P::Offset => Attribute("offset", Printer::String, Target::Svg("stop")),
-        P::ClipPathUnits => Attribute("clipPathUnits", Printer::String, Target::Svg("clipPath")),
-        P::TextX => Attribute("x", Printer::String, Target::Svg("text tspan")),
-        P::TextY => Attribute("y", Printer::String, Target::Svg("text tspan")),
-        P::TextDx => Attribute("dx", Printer::String, Target::Svg("text tspan")),
-        P::TextDy => Attribute("dy", Printer::String, Target::Svg("text tspan")),
-        P::MarkerWidth => Attribute("markerWidth", Printer::String, Target::Svg("marker")),
-        P::MarkerHeight => Attribute("markerHeight", Printer::String, Target::Svg("marker")),
-        P::RefX => Attribute("refX", Printer::String, Target::Svg("marker")),
-        P::RefY => Attribute("refY", Printer::String, Target::Svg("marker")),
-        P::Orient => Attribute("orient", Printer::String, Target::Svg("marker")),
-        P::MarkerUnits => Attribute("markerUnits", Printer::String, Target::Svg("marker")),
-        P::MaskUnits => Attribute("maskUnits", Printer::String, Target::Svg("mask")),
-        P::MaskContentUnits => Attribute("maskContentUnits", Printer::String, Target::Svg("mask")),
-        P::PatternUnits => Attribute("patternUnits", Printer::String, Target::Svg("pattern")),
-        P::PatternContentUnits => Attribute("patternContentUnits", Printer::String, Target::Svg("pattern")),
-        P::PatternTransform => Attribute("patternTransform", Printer::String, Target::Svg("pattern")),
-        P::FilterUnits => Attribute("filterUnits", Printer::String, Target::Svg("filter")),
-        P::PrimitiveUnits => Attribute("primitiveUnits", Printer::String, Target::Svg("filter")),
+        P::ViewBox => svg("svg symbol marker pattern"),
+        P::PreserveAspectRatio => svg("svg symbol image marker pattern"),
+        P::Points => svg("polyline polygon"),
+        P::D => svg("path"),
+        P::X1 | P::X2 | P::Y1 | P::Y2 => svg("line linearGradient"),
+        P::Fx | P::Fy | P::Fr => svg("radialGradient"),
+        P::GradientUnits | P::GradientTransform | P::SpreadMethod => svg("linearGradient radialGradient"),
+        P::Offset => svg("stop feFuncR feFuncG feFuncB feFuncA"),
+        P::ClipPathUnits => svg("clipPath"),
+        P::TextX => named("x", "text tspan"),
+        P::TextY => named("y", "text tspan"),
+        P::TextDx => named("dx", "text tspan"),
+        P::TextDy => named("dy", "text tspan"),
+        P::MarkerWidth | P::MarkerHeight | P::RefX | P::RefY | P::Orient | P::MarkerUnits => svg("marker"),
+        P::MaskUnits | P::MaskContentUnits => svg("mask"),
+        P::PatternUnits | P::PatternContentUnits | P::PatternTransform => svg("pattern"),
+        P::FilterUnits | P::PrimitiveUnits => svg("filter"),
+        P::Fe => Element,
+        P::In => svg("feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix \
+             feDiffuseLighting feDisplacementMap feDropShadow \
+             feGaussianBlur feMergeNode feMorphology feOffset feSpecularLighting feTile"),
+        P::In2 => svg("feBlend feComposite feDisplacementMap"),
+        P::Result => svg("feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix \
+             feDiffuseLighting feDisplacementMap feDropShadow feFlood \
+             feGaussianBlur feMerge feMorphology feOffset feSpecularLighting feTile feTurbulence"),
+        P::StdDeviation => svg("feGaussianBlur feDropShadow"),
+        P::FeDx => named("dx", "feOffset feDropShadow"),
+        P::FeDy => named("dy", "feOffset feDropShadow"),
+        P::Operator => svg("feComposite feMorphology"),
+        P::K1 | P::K2 | P::K3 | P::K4 => svg("feComposite"),
+        P::Mode => svg("feBlend"),
+        P::Values => svg("feColorMatrix"),
+        P::EdgeMode => svg("feGaussianBlur feConvolveMatrix"),
+        P::FeRadius => named("radius", "feMorphology"),
+        P::TableValues | P::Slope | P::Intercept | P::Amplitude | P::Exponent => svg("feFuncR feFuncG feFuncB feFuncA"),
+        P::BaseFrequency | P::NumOctaves | P::Seed | P::StitchTiles => svg("feTurbulence"),
+        P::FeScale => named("scale", "feDisplacementMap"),
+        P::XChannelSelector | P::YChannelSelector => svg("feDisplacementMap"),
+        P::FeOrder => named("order", "feConvolveMatrix"),
+        P::KernelMatrix | P::Divisor | P::Bias | P::TargetX | P::TargetY | P::PreserveAlpha => svg("feConvolveMatrix"),
+        P::KernelUnitLength => svg("feConvolveMatrix feDiffuseLighting feSpecularLighting"),
+        P::SurfaceScale => svg("feDiffuseLighting feSpecularLighting"),
+        P::DiffuseConstant => svg("feDiffuseLighting"),
+        P::SpecularConstant => svg("feSpecularLighting"),
+        P::SpecularExponent => svg("feSpecularLighting feSpotLight"),
+        P::Azimuth | P::Elevation => svg("feDistantLight"),
+        P::LightX => named("x", "fePointLight feSpotLight"),
+        P::LightY => named("y", "fePointLight feSpotLight"),
+        P::LightZ => named("z", "fePointLight feSpotLight"),
+        P::PointsAtX | P::PointsAtY | P::PointsAtZ | P::LimitingConeAngle => svg("feSpotLight"),
         P::PathLength => Attribute("pathLength", Printer::Number, Target::Svg("path circle ellipse rect line polyline polygon")),
         P::Text => Text,
         P::Markup => Elsewhere("constant reader pieces lower into ordinary child elements"),
@@ -275,16 +278,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::ScrollLeft | P::EmojiPicker | P::NavigationSource | P::ListItemKey |
         P::EstimatedItemWidth | P::InitialItemCount |
         P::NavigationSplit | P::ScrollRestoration | P::ScrollStart | P::Action | P::ScrollDocument |
-        P::BitmapWidth | P::BitmapHeight | P::Fe | P::In | P::In2 | P::Result |
-        P::StdDeviation | P::FeDx | P::FeDy | P::Operator | P::K1 | P::K2 | P::K3 | P::K4 |
-        P::Mode | P::Values | P::EdgeMode | P::FeRadius | P::TableValues |
-        P::Slope | P::Intercept | P::Amplitude | P::Exponent | P::BaseFrequency |
-        P::NumOctaves | P::Seed | P::StitchTiles | P::FeScale | P::XChannelSelector |
-        P::YChannelSelector | P::FeOrder | P::KernelMatrix | P::Divisor | P::Bias |
-        P::TargetX | P::TargetY | P::PreserveAlpha | P::SurfaceScale | P::DiffuseConstant |
-        P::SpecularConstant | P::SpecularExponent | P::Azimuth | P::Elevation | P::LightX |
-        P::LightY | P::LightZ | P::PointsAtX | P::PointsAtY | P::PointsAtZ |
-        P::LimitingConeAngle | P::SymbolEffectValue | P::SharedElement |
+        P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
         P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::ListRows | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
@@ -500,7 +494,7 @@ fn publisher_data_names_are_reserved() {
 
 #[path = "paint_parts.rs"]
 mod paint_parts;
-pub(crate) use paint_parts::{part_rule, surface_paint};
+pub(crate) use paint_parts::{install_materials, part_rule, pressable_reset, surface_paint};
 
 pub(crate) fn data_name(word: &str) -> Result<String, String> {
     let name = format!("data-{word}");
@@ -553,44 +547,47 @@ pub(crate) fn offsets(plan: &Plan) -> bool {
     })
 }
 
+fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {
+    use exact_kernel_style::NodeType;
+    paint_parts::is_material(binding)
+        || binding.kind == exact_plan::BindingKind::Prop
+            && matches!(
+                NodeType::from_wire(node.node_type),
+                Some(NodeType::SvgFilter | NodeType::SvgFe)
+            )
+}
+
+/// The document's markup already holds everything this binding can show.
+pub(crate) fn fixed_markup(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    binding: &exact_plan::BindingsRow,
+) -> bool {
+    inert_binding(binding)
+        || dataset(binding)
+        || crate::bindings::fixed_style(plan, binding)
+        || state_attribute(node, binding)
+            && !crate::active::reads_changing_state(plan, binding.expr)
+}
+
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
         || plan.view_nodes().any(|(id, node)| {
             node.node_type == exact_kernel_style::NodeType::Image as u8
                 && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
                     .any(|code| crate::active::depends(plan, code))
+                || crate::plan::bindings(plan, &node).any(|b| {
+                    (b.kind == exact_plan::BindingKind::Prop
+                        && matches!(
+                            PropId::from_wire(b.id),
+                            Some(PropId::Editable | PropId::RetainFocus)
+                        )
+                        && crate::active::reads_state(plan, b.expr))
+                        || state_attribute(&node, &b)
+                            && crate::active::reads_changing_state(plan, b.expr)
+                        || (dataset(&b) && crate::active::depends(plan, b.expr))
+                })
         })
-        || plan.view_bindings().any(|b| {
-            (b.kind == exact_plan::BindingKind::Prop
-                && matches!(
-                    PropId::from_wire(b.id),
-                    Some(PropId::Editable | PropId::RetainFocus)
-                )
-                && crate::active::reads_state(plan, b.expr))
-                || (dataset(&b) && crate::active::depends(plan, b.expr))
-        })
-}
-
-pub(crate) fn accepts(target: Target, tag: &str, namespace: &str) -> bool {
-    match target {
-        Target::Any => true,
-        Target::Input => matches!(tag, "input" | "textarea"),
-        Target::FormControl => matches!(tag, "input" | "textarea" | "button" | "select"),
-        Target::Disableable => matches!(tag, "input" | "textarea" | "button" | "select" | "option"),
-        Target::Field => matches!(tag, "input" | "textarea" | "select"),
-        Target::Value => matches!(tag, "input" | "textarea" | "select" | "option" | "progress"),
-        Target::Button => matches!(tag, "button" | "input"),
-        Target::HtmlButton => tag == "button" && namespace == super::nodes::HTML,
-        Target::Dialog => tag == "dialog",
-        Target::Html(name) => tag == name && namespace == super::nodes::HTML,
-        Target::Image => tag == "img",
-        Target::Media => matches!(tag, "video" | "audio") && namespace == super::nodes::HTML,
-        Target::Video => tag == "video" && namespace == super::nodes::HTML,
-        Target::Link => matches!(tag, "a" | "use" | "image"),
-        Target::Svg(tags) => {
-            namespace == super::nodes::SVG && tags.split_ascii_whitespace().any(|t| t == tag)
-        }
-    }
 }
 
 fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer), String> {
@@ -607,7 +604,7 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
         {
             Ok((name, printer))
         }
-        Disposition::Attribute(name, printer, target) if accepts(target, tag, namespace) => {
+        Disposition::Attribute(name, printer, target) if target.accepts(tag, namespace) => {
             Ok((name, printer))
         }
         Disposition::Attribute(..) => Err(format!(
@@ -624,17 +621,6 @@ fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer)
     }
 }
 
-#[cfg(test)]
-pub(crate) fn attribute(
-    id: PropId,
-    value: &PropValue,
-    tag: &str,
-    namespace: &str,
-    ids: &[String],
-) -> Result<String, String> {
-    attribute_with_plan(None, id, value, tag, namespace, ids)
-}
-
 pub(crate) fn html_attribute(name: &str, text: &str) -> String {
     format!(" {name}=\"{}\"", super::escape(text))
 }
@@ -646,16 +632,18 @@ fn inert(id: PropId) -> bool {
     )
 }
 
-fn attribute_with_plan(
+pub(crate) fn attribute(
     plan: Option<&Plan>,
     id: PropId,
     value: &PropValue,
     tag: &str,
     namespace: &str,
-    ids: &[String],
 ) -> Result<String, String> {
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) && plan.is_some() {
         return Ok(String::new());
+    }
+    if paint_parts::MATERIAL.contains(&id) {
+        return paint_parts::material_attribute(plan, id, value, tag);
     }
     if id == PropId::Dataset {
         let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
@@ -685,11 +673,7 @@ fn attribute_with_plan(
         }
         return Ok(out);
     }
-    if inert(id)
-        || id == PropId::ScrollDocument && value.as_bool() == Some(false)
-        || id == PropId::BackgroundMaterial
-            && matches!(value.as_str(), Some("glass" | "sidebar" | "none"))
-    {
+    if inert(id) || id == PropId::ScrollDocument && value.as_bool() == Some(false) {
         return Ok(String::new());
     }
     let (name, printer) = row(id, tag, namespace)?;
@@ -710,7 +694,6 @@ fn attribute_with_plan(
         },
         _ => value.as_str().ok_or_else(bad)?.to_string(),
     };
-    references(id, printer, &text, ids)?;
     let text = printer.static_text(plan, text, namespace)?;
     Ok(html_attribute(name, &text))
 }
@@ -767,19 +750,11 @@ impl Printer {
     }
 }
 
-fn references(id: PropId, printer: Printer, text: &str, ids: &[String]) -> Result<(), String> {
-    if matches!(printer, Printer::Reference | Printer::References) {
-        let names: Vec<_> = text.split_ascii_whitespace().collect();
-        if printer == Printer::Reference && names.len() > 1 {
-            return Err(format!("property {} needs one id", id.name()));
-        }
-        for name in names {
-            if ids.iter().filter(|id| id.as_str() == name).count() != 1 {
-                return Err(format!("property {} references unresolved or duplicate id {name}; give exactly one element that id", id.name()));
-            }
-        }
-    }
-    Ok(())
+fn is_reference(id: PropId) -> bool {
+    matches!(
+        disposition(id),
+        Disposition::Attribute(_, Printer::Reference | Printer::References, _)
+    )
 }
 
 /// A live row uses native attribute semantics too. `null` removes a presence
@@ -819,20 +794,9 @@ fn expression(
         if !plan.facts.fragment_href.get() && routes::fragment_link(plan, code) {
             plan.facts.fragment_href.set(true);
         }
-        return Ok(if plan.facts.route_options.external_paths.is_empty() {
-            format!("href:routeHref({value})")
-        } else {
-            format!("...((s,h=routeHref(s))=>({{href:h,'data-exact-local':+(s!==h)}}))({value})")
-        });
+        return Ok(routes::link(plan, code, value).0);
     }
     let (name, printer) = row(id, tag, namespace)?;
-    if matches!(printer, Printer::Reference | Printer::References) {
-        let text: String = serde_json::from_str(value)
-            .map_err(|_| "id references need a constant target; author a stable id")?;
-        for target in text.split_ascii_whitespace() {
-            target_site(plan, None, target)?;
-        }
-    }
     let value = if matches!(printer, Printer::Presence | Printer::InversePresence) {
         let (yes, no) = if printer == Printer::Presence {
             ("\"\"", "null")
@@ -847,12 +811,15 @@ fn expression(
     } else {
         printer.live_text(plan, value, namespace)?
     };
-    let name = if name.contains('-') {
-        format!("'{name}'")
+    Ok(script_attribute(name, &value))
+}
+
+fn script_attribute(name: &str, value: &str) -> String {
+    if name.contains('-') {
+        format!("'{name}':{value}")
     } else {
-        name.into()
-    };
-    Ok(format!("{name}:{value}"))
+        format!("{name}:{value}")
+    }
 }
 
 /// Sources from app data may name browser network URLs or relative paths.
@@ -979,12 +946,8 @@ pub(crate) fn expression_scoped(
             .map(|text| Ok(format!("'{name}':{}", crate::resource::quote(&text))))
             .unwrap_or_else(|| Err(format!("property {} has no site value", id.name())));
     }
-    if id == PropId::BackgroundMaterial {
-        crate::expr::finite(plan, code, scope, &mut |value| match value.as_str() {
-            Some("glass" | "sidebar" | "none") => Ok(String::new()),
-            _ => Err("use an authored background-color for the web surface".into()),
-        })?;
-        return Ok("...{}".into());
+    if paint_parts::MATERIAL.contains(&id) {
+        return paint_parts::live_material(plan, site, id, code, scope, tag);
     }
     if tag == "a" && ns == super::nodes::HTML {
         let target_lit = direct(plan, site, PropId::Target);
@@ -1053,10 +1016,7 @@ pub(crate) fn expression_scoped(
         })?;
         return Ok(format!("...({choices})"));
     }
-    if matches!(
-        disposition(id),
-        Disposition::Attribute(_, Printer::Reference | Printer::References, _)
-    ) {
+    if is_reference(id) {
         let (name, printer) = row(id, tag, ns)?;
         return idref::expression(plan, site, id, value, name, printer, scope, retained);
     }
@@ -1304,6 +1264,32 @@ pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usiz
     Ok(content)
 }
 
+impl MountedIds {
+    // A reference can precede its target, including in another root.
+    pub(super) fn check(
+        &self,
+        runner: &exact_core_engine::DevStyleSnapshot,
+        census: &mut crate::census::Census,
+    ) {
+        for (name, &(count, site, id)) in &self.names {
+            if count > 1 {
+                census.refuse(
+                    super::property_owner(runner, site, id),
+                    format!("id {name:?} matches {count} elements; give each target a distinct id"),
+                );
+            }
+        }
+        for (name, site, id) in &self.references {
+            if !self.names.contains_key(name) {
+                census.refuse(
+                    super::property_owner(runner, *site, *id),
+                    idref::nonconstant(),
+                );
+            }
+        }
+    }
+}
+
 pub(crate) fn attribute_at(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
@@ -1311,7 +1297,7 @@ pub(crate) fn attribute_at(
     id: PropId,
     value: &PropValue,
     (tag, ns): (&str, &str),
-    ids: &MountedIds,
+    ids: &mut MountedIds,
 ) -> Result<String, String> {
     if tag == "input"
         && id == PropId::Type
@@ -1323,10 +1309,10 @@ pub(crate) fn attribute_at(
     if id == PropId::Value && matches!(tag, "select" | "textarea") {
         return Ok(String::new());
     }
-    let (site, path) = runner
+    let (source, path) = runner
         .view_site_path(node.id)
         .ok_or("property has no plan site")?;
-    let site = site.0 as usize;
+    let site = source.0 as usize;
     if let Disposition::GroupedRow(name) = disposition(id) {
         return Ok(crate::grouped::row(plan, site, value.as_bool())?
             .map(|text| html_attribute(name, &text))
@@ -1357,10 +1343,16 @@ pub(crate) fn attribute_at(
         }
         Ok(format!("{name}@{:?}", found[0]))
     };
-    if let Disposition::Attribute(_, printer @ (Printer::Reference | Printer::References), _) =
-        disposition(id)
-    {
-        let (name, _) = row(id, tag, ns)?;
+    let shared = !plan.component_defs.is_empty() && !plan.facts.mounted_refs;
+    let mut reference = |target, name: &str| -> Result<String, String> {
+        let resolved = target_id(target, name)?;
+        if shared {
+            ids.references.push((resolved.clone(), source, id));
+        }
+        Ok(resolved)
+    };
+    if is_reference(id) {
+        let (name, printer) = row(id, tag, ns)?;
         let text = value.as_str().ok_or("id references need text")?;
         if printer == Printer::Reference && text.split_ascii_whitespace().count() > 1 {
             return Err(format!("property {} needs one id", id.name()));
@@ -1370,36 +1362,55 @@ pub(crate) fn attribute_at(
         }
         let resolved = text
             .split_ascii_whitespace()
-            .map(|name| target_id(idref::reference_target(plan, site, id, name)?, name))
+            .map(|name| reference(idref::reference_target(plan, site, id, name)?, name))
             .collect::<Result<Vec<_>, _>>()?;
         return Ok(html_attribute(name, &resolved.join(" ")));
     }
-    if id == PropId::Id && idref::repeated_id(plan, site).is_some() {
-        let name = value.as_str().ok_or("id needs text")?;
-        return Ok(html_attribute("id", &format!("{name}@{:?}", node.id)));
-    }
-    if id == PropId::AlertPart {
-        if value.as_str() == Some("actions") || node.props.str(PropId::Id).is_some() {
-            return Ok(String::new());
+    // Keep the first copy's fragment target. Both the dialog and its direct
+    // child know the dialog's view ID, so later copies need no row search.
+    let mut alert_id = |part, dialog| -> Result<String, String> {
+        let name = idref::alert_id(plan, part)?;
+        if !has_prop(plan, part, PropId::Id)
+            && idref::repeated_site(plan, part)
+            && *ids.first_alert.entry(part).or_insert(dialog) != dialog
+        {
+            return Ok(format!("{name}@{dialog}"));
         }
-        return Ok(format!(
-            " id=\"{}\"",
-            target_id(site, &format!("_exact_alert_{site}"))?
-        ));
+        Ok(name)
+    };
+    if matches!(id, PropId::Id | PropId::AlertPart) {
+        let name = if id == PropId::AlertPart {
+            if value.as_str() == Some("actions") || node.props.str(PropId::Id).is_some() {
+                return Ok(String::new());
+            }
+            let dialog = node.parent.ok_or("alert part has no dialog")?;
+            alert_id(site, dialog)?
+        } else {
+            let name = value.as_str().ok_or("id needs text")?;
+            if idref::repeated_id(plan, site).is_some() {
+                format!("{name}@{:?}", node.id)
+            } else {
+                name.to_owned()
+            }
+        };
+        let attr = html_attribute("id", &name);
+        ids.declare(plan, name, source, id);
+        return Ok(attr);
     }
     if id == PropId::AccessibilityLabel
         && literal(plan, site, PropId::AlertPart).as_deref() == Some("message")
     {
         return Ok(String::new());
     }
-    let mut out = attribute_with_plan(Some(plan), id, value, tag, ns, &ids.names)?;
+    let tag = paint_parts::layer_tag(plan, site, id, tag);
+    let mut out = attribute(Some(plan), id, value, tag, ns)?;
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(" data-exact-own-ink");
     }
     if id == PropId::AccessibilityRole && value.as_str() == Some("alertdialog") {
         for (attr, target) in alert_targets(plan, site)? {
-            let name = idref::alert_id(plan, target)?;
-            out.push_str(&html_attribute(attr, &target_id(target, &name)?));
+            let name = alert_id(target, node.id)?;
+            out.push_str(&html_attribute(attr, &reference(target, &name)?));
         }
     }
     if id == PropId::ImageSource {
@@ -1414,12 +1425,14 @@ pub(crate) fn attribute_at(
 }
 
 pub(crate) fn image_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::image_runtime_js(), "$imageAssets")
+    asset_runtime(plan, crate::sanitize::image_runtime_js, "$imageAssets")
 }
 pub(crate) fn media_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::media_runtime_js(), "$mediaAssets")
+    asset_runtime(plan, crate::sanitize::media_runtime_js, "$mediaAssets")
 }
-fn asset_runtime(plan: &Plan, base: String, name: &str) -> String {
+/// A web module can create object URLs for picked files and media streams.
+fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str) -> String {
+    let base = guard(pick(plan.facts.modules.enabled(), &["blob"]));
     if plan.facts.asset_urls.is_empty() {
         return base;
     }

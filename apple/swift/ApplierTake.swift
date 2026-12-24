@@ -31,7 +31,7 @@ extension SessionView {
     }
   #endif
 
-  func take() {
+  func take(resizingDialog: Bool = false) {
     // A field's acknowledgement takes a keyboard resize after the edit is current.
     guard !applyingFieldRevision else { return }
     #if VIEWPORT && DEVELOPMENT
@@ -87,8 +87,7 @@ extension SessionView {
         #if CANVAS && IMAGES
           if let opening, error.isEmpty, exact_canvas_waiting_on_mount(session) {
             nextOpenFrame = opening
-            exerciseDeferredCanvasOpen()
-            return
+            return exerciseDeferredCanvasOpen()
           }
         #endif
         opening?.finish(error.isEmpty ? .presented : .refused(error))
@@ -117,12 +116,10 @@ extension SessionView {
       defer { CATransaction.commit() }
     #else
       var revision = Revision(raw)
+      let autofocus: [UInt32]
     #endif
     seedCanvasRevision(&revision)
     let applyStops = pendingSheetStops(self, revision)
-    #if !CANVAS
-      let autofocus: [UInt32]
-    #endif
     do {
       try loadVectorsIfNeeded()
       #if CANVAS
@@ -184,12 +181,10 @@ extension SessionView {
           #endif
           if retry {
             nextOpenFrame = opening
-            take()
-          } else {
-            opening.finish(.refused(message))
-            refuse(message)
+            return take()
           }
-          return
+          opening.finish(.refused(message))
+          return refuse(message)
         }
       #endif
       settleSheetReturn(self, false)
@@ -328,7 +323,9 @@ extension SessionView {
     setViewportAck(self, acknowledge)
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
-    if flushOwnerLayout(self, revision) { acknowledge(acknowledgement, .beforeWaiting) }
+    if flushOwnerLayout(self, revision) || resizingDialog {
+      acknowledge(acknowledgement, .beforeWaiting)
+    }
   }
 
   @objc func press(_ control: UIControl) {
@@ -355,7 +352,7 @@ extension SessionView {
           let shown: CapturedPress? = nil
           let captured = target
         #endif
-        heldDialogPresses.append { [weak self, weak control] in
+        return heldDialogPresses.append { [weak self, weak control] in
           guard let self, let control, control.window != nil else { return }
           if let front = self.dialogues.owner(), front !== self.dialogues.hostController() {
             guard let view = front.viewIfLoaded, control.isDescendant(of: view) else { return }
@@ -368,7 +365,6 @@ extension SessionView {
           }
           self.dispatchPress(node, target: captured, shown: shown)
         }
-        return
       }
     #endif
     dispatchPress(n.node, generation: n.generation, snapshot: snapshot)

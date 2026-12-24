@@ -50,6 +50,15 @@ pub fn hears_pan(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Pan)
 }
 
+pub(crate) fn owns_drag(plan: &Plan, node: &NodesRow) -> bool {
+    may_have_gesture(plan, node)
+        || node_bindings(plan, node).any(|b| {
+            b.is_prop(PropId::ReorderFor)
+                || b.is_prop(PropId::HeightDragFor)
+                || b.is_prop(PropId::TransformDragFor)
+        })
+}
+
 pub const ROTATION_GUARDS: u32 = BOUND_STYLE | GUARD_CALLS | VIEWPORT_GUARD;
 
 pub(crate) struct RotationChecks {
@@ -100,7 +109,7 @@ pub fn rotation_guards(p: &Plan, host: AdmissionHost) -> u32 {
     let mut guards = BOUND_STYLE;
     for node in p.nodes.iter() {
         for b in node_bindings(p, &node).filter(|b| b.is_style(StyleId::Rotate)) {
-            if host == AdmissionHost::AppKit && !crate::computed::needs_guard_calls(p, &b) {
+            if host == AdmissionHost::AppKit && !crate::computed::inline_guard_calls(p, &b) {
                 continue;
             }
             // Omit each reader in turn so a derive can require either or both.
@@ -159,7 +168,7 @@ fn rotation_on_node_with<const SELECT: u32>(
         computed |= SELECT & BOUND_STYLE != 0
             && crate::literal_value(p, &angle).is_none()
             && (host != AdmissionHost::AppKit
-                || SELECT & GUARD_CALLS != 0 && crate::computed::needs_guard_calls(p, &angle));
+                || SELECT & GUARD_CALLS != 0 && crate::computed::inline_guard_calls(p, &angle));
         axes.next()
             .is_some_and(|axis| p.code_at(axis.expr) == p.code_at(angle.expr))
             && (!computed || (index == 0 && scalar_choice::<SELECT>(p, node.arm, &angle, calls)))
@@ -618,12 +627,12 @@ pub fn has_grouped_rows(plan: &Plan) -> bool {
 }
 
 pub fn grouped_row(b: &BindingsRow) -> bool {
-    b.kind == BindingKind::Prop && !b.written && b.id == PropId::GroupedRowSeparator as u16
+    !b.written && b.is_prop(PropId::GroupedRowSeparator)
 }
 
 // Only delete= generates a trailing action. An authored swipe can use the same id.
 fn generated_delete(b: &BindingsRow) -> bool {
-    b.kind == BindingKind::Prop && !b.written && b.id == PropId::SwipeTrailing as u16
+    !b.written && b.is_prop(PropId::SwipeTrailing)
 }
 
 pub fn has_grouped_delete(plan: &Plan) -> bool {
@@ -641,43 +650,26 @@ fn list_symbol(plan: &Plan, node: &NodesRow) -> bool {
     }
     let mut leading = false;
     for b in node_bindings(plan, node) {
-        if b.kind != BindingKind::Style {
-            continue;
-        }
-        use exact_schema::StyleId as S;
-        match StyleId::from_bit(b.id.into()) {
-            Some(S::Width | S::Height | S::FontSize | S::FontWeight | S::ObjectFit)
-                if b.written =>
-            {
-                return false
-            }
-            Some(S::Width) => {
-                leading = crate::literal_value(plan, &b)
-                    .is_some_and(|v| v.as_str() == Some("-exact-grouped-symbol-width"))
-            }
+        use exact_schema::StyleId::*;
+        match b.style_id() {
+            Some(Width | Height | FontSize | FontWeight | ObjectFit) if b.written => return false,
+            Some(Width) => leading = b.direct_text(plan) == Some("-exact-grouped-symbol-width"),
             _ => {}
         }
     }
     leading
 }
 
-fn grouped_edges(plan: &Plan, node: &NodesRow) -> u32 {
+fn grouped_edges(plan: &Plan, node: &NodesRow, uikit: bool) -> u32 {
+    use exact_schema::StyleId::*;
     let mut edges = 1;
     for b in node_bindings(plan, node) {
-        if matches!(
-            AdmissionHost::CURRENT,
-            AdmissionHost::UIKit | AdmissionHost::Portable
-        ) && generated_delete(&b)
-        {
+        if uikit && generated_delete(&b) {
             edges |= 16;
-        } else if b.written && b.kind == BindingKind::Style {
-            edges |= match StyleId::from_bit(b.id.into()) {
-                Some(StyleId::BorderWidthTop | StyleId::BorderStyleTop) => 2,
-                Some(
-                    StyleId::BorderWidthBottom
-                    | StyleId::BorderStyleBottom
-                    | StyleId::BackgroundImage,
-                ) => 4,
+        } else if b.written {
+            edges |= match b.style_id() {
+                Some(BorderWidthTop | BorderStyleTop) => 2,
+                Some(BorderWidthBottom | BorderStyleBottom | BackgroundImage) => 4,
                 _ => 0,
             };
         }
@@ -690,22 +682,36 @@ pub fn resolve(plan: &Plan) -> Policies {
 }
 
 pub(crate) fn resolve_with(plan: &Plan, parse: Option<StyleLink>) -> Policies {
+    resolve_for(plan, parse, AdmissionHost::CURRENT)
+}
+
+pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -> Policies {
+    use exact_schema::StyleId::{BackgroundColor, BorderWidthTop};
+    let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
     let mut rows = BTreeMap::<u32, Presentation>::new();
     let selection = crate::uses_selection_group(plan);
     for (i, node) in plan.nodes.iter().enumerate() {
         let mut row = Presentation::default();
-        if matches!(
-            AdmissionHost::CURRENT,
-            AdmissionHost::UIKit | AdmissionHost::Portable
-        ) && list_symbol(plan, &node)
-        {
+        if uikit && list_symbol(plan, &node) {
             row.grouped_edges = 8;
         }
-        for b in node_bindings(plan, &node).filter(|b| resolves_policy(b) || grouped_row(b)) {
-            if b.kind == BindingKind::Style {
+        for b in node_bindings(plan, &node) {
+            if grouped_row(&b) {
+                row.grouped_edges |= grouped_edges(plan, &node, uikit);
+            } else if host == AdmissionHost::UIKit
+                && !b.written
+                && matches!(b.style_id(), Some(BackgroundColor | BorderWidthTop))
+            {
+                row.grouped_edges |= match b.direct_text(plan) {
+                    Some("-exact-grouped-ground" | "-exact-grouped-page-ground") => 32,
+                    Some("-exact-grouped-card-fill") => 64,
+                    Some("-exact-grouped-edge-width") => 128,
+                    _ => 0,
+                };
+            } else if !resolves_policy(&b) {
+                continue;
+            } else if b.kind == BindingKind::Style {
                 row.style(plan, &b, parse);
-            } else if grouped_row(&b) {
-                row.grouped_edges = grouped_edges(plan, &node);
             } else {
                 let photo = b.id == PropId::TransformDragFor as u16;
                 if let Some((target, depth)) = drag(plan, NodesId(i as u32), photo) {
@@ -847,7 +853,7 @@ fn dataset_key<const PRESENCE: bool>(
 pub fn uses_native_panes(dataset: &str) -> bool {
     matches!(
         exact_core_eval::native_props::string_property(dataset, "pane-layout").as_deref(),
-        None | Some("automatic" | "split" | "horizontal" | "vertical" | "overlay")
+        None | Some("automatic" | "split" | "horizontal" | "vertical" | "vertical-fit" | "overlay")
     )
 }
 
@@ -954,7 +960,6 @@ fn dataset_expression<const PRESENCE: bool>(
                 1
             }
             Op::DropLocal => continue,
-            Op::Some | Op::Unwrap | Op::Field | Op::Neg | Op::Not => 1,
             Op::Pop | Op::BindLocal => {
                 stack.pop()?;
                 continue;
@@ -962,51 +967,7 @@ fn dataset_expression<const PRESENCE: bool>(
             Op::Call => Stdlib::from_wire(id as u8)?.arity(),
             Op::List => id,
             Op::Record => plan.type_(TypesId(id as u32)).fields.len as usize,
-            Op::Add
-            | Op::Sub
-            | Op::Mul
-            | Op::Div
-            | Op::Rem
-            | Op::Eq
-            | Op::Ne
-            | Op::Lt
-            | Op::Le
-            | Op::Gt
-            | Op::Ge
-            | Op::Concat => 2,
-            Op::Return
-            | Op::Send
-            | Op::Command
-            | Op::CallActionProp
-            | Op::StoreSlot
-            | Op::Refresh
-            | Op::MoreResource
-            | Op::RetryResource => return None,
-            Op::Number
-            | Op::Bool
-            | Op::Str
-            | Op::None
-            | Op::Unit
-            | Op::LoadSlot
-            | Op::LoadDerive
-            | Op::LoadResource
-            | Op::LoadParam
-            | Op::LoadItem
-            | Op::LoadIndex
-            | Op::LoadBound
-            | Op::LoadLocal
-            | Op::PendingResource
-            | Op::FailedResource
-            | Op::CurrentResource
-            | Op::FailureResource
-            | Op::HasMoreResource
-            | Op::CappedResource
-            | Op::PendingMoreResource
-            | Op::FailedMoreResource
-            | Op::FailureMoreResource
-            | Op::PendingMutation
-            | Op::FailedMutation
-            | Op::FailureMutation => 0,
+            op => exact_core_eval::fixed_inputs(op)?,
         };
         let start = stack.len().checked_sub(pop)?;
         stack.truncate(start);

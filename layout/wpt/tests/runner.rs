@@ -3,8 +3,8 @@
 
 use crate::{
     ahem::{FaceSizes, Font},
-    compare::{Checks, Reading},
-    document::Document,
+    compare::{Checks, Progress, Reading},
+    document::{metadata, Child, Document},
     input::Files,
     model::{self, LaidOut},
     mutations::{flex::Edit, ElementRef, ScriptAction},
@@ -15,6 +15,122 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
+
+mod measurements;
+
+fn publish(laid: &mut LaidOut, root_node: NodeKey) -> Result<Result<(), LayoutRefusal>, String> {
+    let writing = laid.job.tree().style(root_node).writing;
+    let vp = if writing.mode.is_vertical() {
+        [crate::VIEWPORT[1], crate::VIEWPORT[0]]
+    } else {
+        crate::VIEWPORT
+    };
+    let mut space = ConstraintSpace::root(
+        vp.map(|px| Available::Definite(crate::parity::unit(px))),
+        EnvRevision(1),
+    );
+    space.writing = writing;
+    let solver = match laid.job.tree().style(root_node).display {
+        Display::Flex => Solver::Flex,
+        Display::Grid => Solver::Grid,
+        _ => Solver::Block,
+    };
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root_node, space, solver)];
+    let reval_res = {
+        let mut fut = laid.job.txn_revalidate_roots(&roots, &slices);
+        loop {
+            let mut budget = Budget::new(4096);
+            match slices.poll(fut.as_mut(), &mut budget) {
+                std::task::Poll::Ready(res) => break res,
+                std::task::Poll::Pending => (),
+            }
+        }
+    };
+    while !laid.job.commit_txn(&mut Budget::new(4096)) {}
+    match reval_res {
+        Ok(_) => {
+            laid.root = laid.job.accepted_root().unwrap_or(laid.root);
+            Ok(Ok(()))
+        }
+        Err(LayoutRefusal::InvalidLength(_)) => Err("length out of range".into()),
+        Err(reason) => Ok(Err(reason)),
+    }
+}
+
+// check-layout-th.js registers a test for each selected node but accumulates
+// checkedLayout across the whole call. Grids waiting for their first edit
+// must still be visited, then checked by the same query after that edit.
+fn staged_grids(doc: &Document<'_>, case: &model::Case) -> Option<BTreeSet<usize>> {
+    if doc.calls < 2 || doc.inline_call {
+        return None;
+    }
+    let body = ElementRef::Body.resolve(doc)?;
+    let mut edited = BTreeSet::new();
+    let mut measured = BTreeSet::new();
+    let mut queries = Vec::new();
+    for action in &doc.actions {
+        match action {
+            ScriptAction::SetStyle {
+                target: ElementRef::Index(i),
+                prop,
+                ..
+            } if matches!(
+                prop.as_str(),
+                "grid-template-rows" | "grid-template-columns"
+            ) =>
+            {
+                let style = case.tree().style(case.nodes[*i]);
+                if doc.elements[*i].parent != Some(body)
+                    || style.display != Display::Grid
+                    || style.position != Position::Relative
+                    || style.float != FloatSide::None
+                    || style.margin != [LengthValue::Px(0.); 4]
+                {
+                    return None;
+                }
+                edited.insert(*i);
+            }
+            ScriptAction::SetDataAttr {
+                target: ElementRef::Index(i),
+                ..
+            } => {
+                measured.insert(doc.elements[*i].parent?);
+            }
+            ScriptAction::Check {
+                selectors,
+                done: false,
+            } if !edited.is_empty() && edited == measured => {
+                queries.push(selectors);
+            }
+            _ => return None,
+        }
+    }
+    if edited.len() < 2
+        || !doc.stable_when_logging()
+        || !doc.rules.iter().all(crate::css::Rule::class_list)
+        || [0, body].into_iter().any(|i| {
+            doc.elements[i]
+                .attrs
+                .keys()
+                .any(|k| !matches!(k.as_str(), "lang" | "onload"))
+        })
+        || !doc.elements[body].children.iter().all(|child| match child {
+            Child::Text(s) => s.chars().all(crate::css::space),
+            Child::Element(i) => metadata(&doc.elements[*i].name) || edited.contains(i),
+        })
+    {
+        return None;
+    }
+    queries
+        .iter()
+        .all(|query| {
+            doc.select_indices(query)
+                .into_iter()
+                .eq(edited.iter().copied())
+        })
+        .then_some(edited)
+}
 
 /// Execute a scripted WPT document (with `doc.actions` non-empty) using real
 /// `LayoutJob` incremental transactions and return the combined `Outcome`,
@@ -27,13 +143,15 @@ pub fn evaluate_scripted(
     select: impl Fn(&str) -> bool,
 ) -> Result<(Outcome, Reading, &'static str, String), String> {
     let mut inline_overrides: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
-    let mut attr_overrides: BTreeMap<usize, BTreeMap<String, String>> = BTreeMap::new();
+    let mut attr_overrides = crate::compare::AttributeWrites::new();
 
     // Build initial model and start a persistent `LayoutSession`.
     let mut faces = FaceSizes::default();
     let mut initial_case =
         model::convert_with_overrides(doc, path, files, font, &inline_overrides, &mut faces)?;
     let area = initial_case.area;
+    let mut grids = staged_grids(doc, &initial_case);
+    let mut after_first = false;
     let initial_reading = std::mem::take(&mut initial_case.reading);
     let html_reading = crate::reading::html(doc, &initial_reading);
     let nodes = initial_case.nodes.clone();
@@ -72,6 +190,7 @@ pub fn evaluate_scripted(
         |target: &ElementRef| target.resolve(doc).ok_or_else(|| "script".to_owned());
     let mut styles_dirty = false;
     let mut changed_field = None;
+    let mut loaded_image = None;
     // Remove each root once. After commit, skip the entire subtree by DOM index.
     let mut pending_removals = BTreeSet::new();
     let mut removed = BTreeSet::new();
@@ -191,52 +310,9 @@ pub fn evaluate_scripted(
             }
         }
         *hidden = updated.hidden;
-        laid.unverified_rows = updated.unverified_rows;
+        laid.lines = updated.lines;
         *rtl = updated.rtl;
         Ok(())
-    }
-
-    fn publish(
-        laid: &mut LaidOut,
-        root_node: NodeKey,
-    ) -> Result<Result<(), LayoutRefusal>, String> {
-        let writing = laid.job.tree().style(root_node).writing;
-        let vp = if writing.mode.is_vertical() {
-            [crate::VIEWPORT[1], crate::VIEWPORT[0]]
-        } else {
-            crate::VIEWPORT
-        };
-        let mut space = ConstraintSpace::root(
-            vp.map(|px| Available::Definite(crate::parity::unit(px))),
-            EnvRevision(1),
-        );
-        space.writing = writing;
-        let solver = match laid.job.tree().style(root_node).display {
-            Display::Flex => Solver::Flex,
-            Display::Grid => Solver::Grid,
-            _ => Solver::Block,
-        };
-        let slices = LayoutCheckpoints::default();
-        let roots = [(root_node, space, solver)];
-        let reval_res = {
-            let mut fut = laid.job.txn_revalidate_roots(&roots, &slices);
-            loop {
-                let mut budget = Budget::new(4096);
-                match slices.poll(fut.as_mut(), &mut budget) {
-                    std::task::Poll::Ready(res) => break res,
-                    std::task::Poll::Pending => (),
-                }
-            }
-        };
-        while !laid.job.commit_txn(&mut Budget::new(4096)) {}
-        match reval_res {
-            Ok(_) => {
-                laid.root = laid.job.accepted_root().unwrap_or(laid.root);
-                Ok(Ok(()))
-            }
-            Err(LayoutRefusal::InvalidLength(_)) => Err("length out of range".into()),
-            Err(reason) => Ok(Err(reason)),
-        }
     }
 
     for action in &doc.actions {
@@ -249,6 +325,7 @@ pub fn evaluate_scripted(
         if reads_layout
             && (styles_dirty
                 || changed_field.is_some()
+                || loaded_image.is_some()
                 || temporary.is_some()
                 || !pending_removals.is_empty())
         {
@@ -258,6 +335,9 @@ pub fn evaluate_scripted(
                 // value edit. Revalidate the measured leaf at the next read.
                 let metrics = model::field_metrics(&doc.elements[index])?;
                 laid.job.txn_set_leaf(nodes[index], Some(Rc::new(metrics)));
+            }
+            if let Some((index, src)) = loaded_image.take() {
+                crate::replaced::load_png(&mut laid.job, nodes[index], src, path, files)?;
             }
             if let Some((grid, size)) = temporary.take() {
                 let child = laid.job.txn_insert(
@@ -308,6 +388,10 @@ pub fn evaluate_scripted(
         let indices = match action {
             ScriptAction::SetInputValue(index) => {
                 changed_field = Some(*index);
+                continue;
+            }
+            ScriptAction::LoadImage { index, src } => {
+                loaded_image = Some((*index, src.as_str()));
                 continue;
             }
             ScriptAction::TemporaryGridItem { grid, size } => {
@@ -361,6 +445,9 @@ pub fn evaluate_scripted(
                 value,
             } => {
                 let idx = resolve_target(target)?;
+                if let Some(pending) = &mut grids {
+                    pending.remove(&idx);
+                }
                 // CSSOM leaves the previous inline value intact on a parse error.
                 if prop == "grid-auto-flow" && crate::css::invalid_auto_flow(value) {
                     continue;
@@ -519,7 +606,12 @@ pub fn evaluate_scripted(
             &hidden,
             &visit_lists,
             &attr_overrides,
+            Progress::Script {
+                pending: grids.as_ref(),
+                after_first,
+            },
         )?;
+        after_first = true;
         let step = checks.compare(doc, &nodes, &hidden, rtl, &laid, &select)?;
         total.elements += step.elements;
         total.expectations += step.expectations;

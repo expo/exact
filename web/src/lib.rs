@@ -52,6 +52,7 @@ mod list_window;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
 pub(crate) mod expr;
+mod ground;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
@@ -393,6 +394,19 @@ fn prepare_for(
     }
 }
 
+fn lower_plan(
+    plan: &mut exact_plan::Plan,
+    manifest: &contract::Manifest,
+    production: bool,
+) -> Result<(), Box<Diagnostic>> {
+    admission::auth::lower(plan, &manifest.json);
+    app_data::delivery(plan, manifest, production)?;
+    admission::authored_data(&manifest.json)?;
+    admission::omit_native_hatch_props(plan);
+    grouped::neutral(plan);
+    Ok(())
+}
+
 fn prepare_inner(
     options: &Build,
     census: &mut census::Census,
@@ -467,11 +481,7 @@ fn prepare_inner(
     }
     let authored = compiled;
     let mut compiled = compiled.clone();
-    admission::auth::lower(&mut compiled, manifest);
-    app_data::delivery(&mut compiled, admitted, !options.development)?;
-    admission::authored_data(manifest)?;
-    admission::omit_native_hatch_props(&mut compiled);
-    grouped::neutral(&mut compiled);
+    lower_plan(&mut compiled, admitted, !options.development)?;
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
     // Reuse the SourceMap's already-loaded sources and design directly instead of
@@ -582,7 +592,7 @@ fn prepare_inner(
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
                 if !module.local_imports {
-                    type_warning = app_data::types::check(authored, map, &modules)?;
+                    type_warning = app_data::types::check(app, authored, map, &modules)?;
                 }
                 inputs.extend(modules);
                 app_module = module;
@@ -595,6 +605,7 @@ fn prepare_inner(
     let location_params = routes::location_params(&compiled);
     let location_rows = routes::location_rows(&compiled, &location_params);
     let locations = routes::CheckedLocations::new(&location_rows);
+    let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
@@ -704,7 +715,6 @@ fn prepare_inner(
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
     let style_candidate = resource::has_live_style(&plan);
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
-    let preview_head = previews.document_head(&mut assets);
     let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
     admission::admit(
         &plan,
@@ -715,6 +725,7 @@ fn prepare_inner(
         style_candidate || drag,
         census,
     )?;
+    let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
@@ -837,10 +848,14 @@ fn prepare_inner(
             Default::default(),
         )
     } else if routed {
-        let (routes, table, shells) = routes::documents(&plan, exact_paths)?;
+        let (routes, table, shells) = routes::documents(&plan, exact_paths, map.wrote_notfound())?;
         (routes, Some(table), shells)
     } else {
-        (routes::literal_documents(&plan)?, None, Default::default())
+        (
+            routes::literal_documents(&plan, map.wrote_notfound())?,
+            None,
+            Default::default(),
+        )
     };
     if let Some(table) = &mut route_table {
         head::populate_cold_urls(&plan, manifest, &mut routes, &shells, table)
