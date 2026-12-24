@@ -47,4 +47,5 @@ component Cards:
         button "End" press=end
       list virtualized=true direction="rtl" bind=picks height=104 estimated-item-height=48 testId="rtl":
         for item in other key=item:
-          button item press=open(item) height=48 testId=item
+          button press=open(item) height=48 testId=item:
+            text item text-align="center"
