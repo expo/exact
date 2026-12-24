@@ -535,8 +535,9 @@ pub(crate) fn script(
         .view_nodes()
         .any(|(site, _)| shapes.site(site).is_some());
     let mut adopt_site = page.cold.bind_action(plan, shaped);
+    let adopt_window = page.window_baked && adoption_inputs.structural;
     adopt_site.push_if(
-        page.window_baked && adoption_inputs.structural,
+        adopt_window,
         "if(row.windowPitch!==undefined)windowRows(node,row);",
     );
     if !controls.ordinary && controls.activates_early() {
@@ -1285,8 +1286,19 @@ pub(crate) fn script(
     let mut adoption = crate::routes::requests::adopt(plan).to_owned();
     if isolated {
         let capture = locals.then_some(&instance_slots);
-        adoption_inputs.wire(plan, &mut js, &mut head, &projection, defer, capture)?;
-        adoption = adoption.replace("view()", "publishedView()");
+        adoption_inputs.wire(
+            plan,
+            (&mut head, &mut js),
+            &projection,
+            defer,
+            adopt_window,
+            capture,
+        )?;
+        if adopt_window {
+            adoption.patch("adopt(r,view());", "publishedView(adopt);")?;
+        } else {
+            adoption.patch("view()", "publishedView()")?;
+        }
     }
     if startup {
         page.boot.startup = Some(crate::routes::requests::startup_activation(

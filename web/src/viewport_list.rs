@@ -113,10 +113,10 @@ impl Adoption {
     pub(crate) fn wire(
         &self,
         plan: &Plan,
-        js: &mut String,
-        head: &mut String,
+        (head, js): (&mut String, &mut String),
         init: &str,
         defer: bool,
+        window: bool,
         capture: Option<&crate::routes::InstanceSlots>,
     ) -> Checked<()> {
         if defer {
@@ -143,9 +143,14 @@ impl Adoption {
                 ),
             )?;
         }
-        js.push_str("function publishedView(){const saved=snapshot();");
+        js.push_str("function publishedView(");
+        js.push_if(window, "bind");
+        js.push_str("){const saved=snapshot();");
         js.push_str(init);
         js.push_str("const rows=view();");
+        // A window evaluates its visible children during adoption. Resolve
+        // them before restoring live slots, just as for eager children.
+        js.push_if(window, "bind?.(r,rows);");
         js.push_if(
             capture.is_some(),
             "if(publishedLocals===undefined){publishedLocals=routeLocals;",
