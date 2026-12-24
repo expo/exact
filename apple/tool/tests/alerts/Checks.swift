@@ -231,6 +231,32 @@ final class AlertChecks {
       return
     }
     ticks = 0
+    if CommandLine.arguments.contains("--alert-default") {
+      if stage == 0 {
+        press("Discard")
+      } else {
+        guard
+          let alert = host.window?.rootViewController?.presentedViewController
+            as? UIAlertController,
+          alert.actions.count == 2
+        else {
+          check(false, "missing discard alert")
+          return finish()
+        }
+        if CommandLine.arguments.contains("--first-button") {
+          alert.preferredAction = alert.actions.first
+        }
+        let keep = alert.actions[1]
+        check(alert.actions[0].style == .destructive && alert.actions[0].isEnabled, "Delete")
+        check(keep.style == .cancel && alert.preferredAction === keep, "preferred cancel")
+        check(keep.isEnabled == (stage == 1), "default enabled state")
+        if stage == 2 { return finish() }
+        update("Disable action")
+      }
+      stage += 1
+      DispatchQueue.main.async { self.next() }
+      return
+    }
     if CommandLine.arguments.contains("--nested-sheet") {
       checkPresenter(host)
       return

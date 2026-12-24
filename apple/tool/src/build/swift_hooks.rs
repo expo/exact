@@ -194,6 +194,7 @@ impl SwiftHooks {
         self.recycled_glass_groups = self.ordered_materials
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
+        self.alert_default = reloadable || selection::alert_default(plan);
         self.shortcuts = reloadable || selection::shortcuts(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
@@ -418,6 +419,7 @@ pub(super) struct SwiftHooks {
     pub owner: window_hooks::OwnerPolicy,
     pub clock: bool,
     pub alerts: bool,
+    pub alert_default: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
     pub canvas: bool,
@@ -1153,8 +1155,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("}\n");
         }
         if self.alerts {
+            if self.alert_default {
+                out.push_str(include_str!("../../../swift/AlertReturn.swift"));
+            }
             out.push_str("extension DialogHost {\n");
             methods! { out, "@inline(__always) ";
+                self.alert_default, "installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController)" => "if part.preferred != 0 { alert.setDefault(action) }";
                 self.alerts_acceptance, "allowsRetiredAlertHandler() -> Bool" => r#"CommandLine.arguments.contains("--retired-alert-handler")"#, "false";
             }
             methods! { out;

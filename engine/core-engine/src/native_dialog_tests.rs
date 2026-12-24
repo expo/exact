@@ -291,6 +291,27 @@ fn outside_buttons_resolve_repeated_ids_in_tree_order() {
 }
 
 #[test]
+fn the_default_action_keeps_its_alert_style() {
+    let mut host = presented(
+        r#"component App:
+  state deleted = false
+  action remove:
+    deleted = true
+  view:
+    dialog id="discard" role="alertdialog":
+      text "Discard edits?"
+      button "Delete" press=remove destructive=true commandfor="discard" command="close" testId="delete"
+      button "Keep Editing" commandfor="discard" command="close" testId="keep" -exact-return-presses="default"
+"#,
+    );
+    for (name, expected) in [("delete", (2, 0)), ("keep", (1, 1))] {
+        let node = host.node(name);
+        let part = host.scene.row::<exact_scene::DialogPart>(node).unwrap().0;
+        assert_eq!((part.style, part.preferred), expected);
+    }
+}
+
+#[test]
 fn close_on_a_popover_is_not_a_cancel_button() {
     let mut host = presented(
         r#"component App:

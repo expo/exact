@@ -40,16 +40,36 @@ pub fn binding_declarations(
 }
 
 impl SourceMap {
+    pub(crate) fn alert_default_error(target: &str, span: Span) -> CompileError {
+        contract_lower::LowerError {
+            id: "lower-attr-value",
+            span,
+            message: format!(
+                r#"`{target}` does not support `-exact-return-presses="default"`. Remove it or use an explicit confirmation control."#
+            ),
+        }.into()
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
-        if target == "web" {
-            return Ok(());
-        }
         let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
         let mut errors = Vec::new();
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        if let Some(span) = sites
+            .alert_default
+            .filter(|_| !matches!(target, "ios" | "macos"))
+        {
+            let error = Self::alert_default_error(target, span);
+            if target == "web" {
+                return Err(vec![self.sources.resolve(error)]);
+            }
+            errors.push(error);
+        }
+        if target == "web" {
+            return Ok(());
+        }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
                 "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \

@@ -31,7 +31,16 @@ extension ExactMacAppDelegate {
       else { fatalError("expected focus on \(expected)") }
       return editor
     }
-    func click(_ label: String, fieldID: String = "name") {
+    func key(_ value: String, _ code: UInt16) {
+      let sheet = dialogs.inputWindow!
+      NSApp.sendEvent(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+          context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false,
+          keyCode: code)!)
+    }
+    func action(_ label: String) -> NSButton {
       func button(_ view: NSView) -> NSButton? {
         if let button = view as? NSButton, button.title == label { return button }
         return view.subviews.lazy.compactMap(button).first
@@ -39,7 +48,10 @@ extension ExactMacAppDelegate {
       guard let action = button(dialogs.inputWindow!.contentView!) else {
         fatalError("missing \(label)")
       }
-      action.performClick(nil)
+      return action
+    }
+    func click(_ label: String, fieldID: String = "name") {
+      action(label).performClick(nil)
       until("dismissal") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
       guard let field = host.views[find(fieldID)!], field.window === window,
         field.isHiddenOrHasHiddenAncestor
@@ -51,9 +63,33 @@ extension ExactMacAppDelegate {
     editor.selectAll(nil)
     editor.insertText("Lesson", replacementRange: editor.selectedRange())
     editor.insertText("s", replacementRange: editor.selectedRange())
-    click("Save")
+    precondition(
+      dialogs.inputWindow?.defaultButtonCell === action("Save").cell, "Save must be the default")
+    key("\r", 36)
+    until("Return saves the name") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
     precondition(parent.subviews == order, "Save changed the field’s sibling order")
     until("saved last character") { host.snapshot?.text(find("saved")!) == "Lessons" }
+    for escape in [false, true] {
+      precondition(host.performAccessiblePress(find("discard")!))
+      until("discard alert") { dialogs.inputWindow?.sheetParent === window }
+      let sheet = dialogs.inputWindow!
+      let keep = action("Weiter bearbeiten")
+      let delete = action("Delete")
+      guard sheet.defaultButtonCell === keep.cell, keep.keyEquivalent == "\r",
+        delete.keyEquivalent != "\r", delete.hasDestructiveAction
+      else { fatalError("Return must keep editing even when Delete comes first") }
+      if !escape {
+        precondition(host.performAccessiblePress(find("toggle")!))
+        until("disabled default") { !keep.isEnabled }
+        key("\r", 36)
+        precondition(host.performAccessiblePress(find("toggle")!))
+        until("enabled default") { keep.isEnabled }
+        precondition(sheet.sheetParent === window && delete.isEnabled)
+      }
+      if escape { key("\u{1b}", 53) } else { key("\r", 36) }
+      until("keep editing") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
+      precondition(host.snapshot?.text(find("saved")!) == "Lessons")
+    }
     let next = open("Lessons")
     next.selectAll(nil)
     next.insertText("discard", replacementRange: next.selectedRange())

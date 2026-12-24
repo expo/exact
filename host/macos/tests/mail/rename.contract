@@ -1,6 +1,11 @@
 component App:
   state draft = "Practice"
   state saved = "Practice"
+  state disabled = false
+  action toggle:
+    disabled = !disabled
+  action remove:
+    saved = "Deleted"
   action edit(value: string):
     draft = value
   action save:
@@ -15,8 +20,14 @@ component App:
       dialog id="rename" role="alertdialog" aria-label="Rename deck" close=reset:
         if draft != "":
           input bind=draft testId="name" aria-label="Deck name"
-        button "Save" press=save command="close" commandfor="rename"
         button "Cancel" command="close" commandfor="rename"
+        button "Save" press=save command="close" commandfor="rename" -exact-return-presses="default"
+      button "Discard" commandfor="discard" command="show-modal" testId="discard"
+      button "Toggle" testId="toggle" press=toggle
+      dialog id="discard" role="alertdialog" aria-label="Discard edits?":
+        text "Unsaved edits will be lost."
+        button "Delete" press=remove destructive=true commandfor="discard" command="close"
+        button "Weiter bearbeiten" commandfor="discard" command="close" -exact-return-presses="default" disabled=disabled
       button "Rename on commit" testId="commit" command="show-modal" commandfor="deferred"
       dialog id="deferred" role="alertdialog" aria-label="Rename deck":
         input value=draft change=edit testId="pending" aria-label="Deck name"

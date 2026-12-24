@@ -521,6 +521,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         action.isEnabled = actionEnabled(part.node, in: s, host: host)
         identifierAction(part.node, action)
         alert.addAction(action)
+        installDefault(part, action, on: alert)
       }
       #if FIELD
         let fieldID = s.subtree([id]).first { s.node($0)?.kind == SceneKind.field.rawValue }
@@ -781,7 +782,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         if alert.actions.count == actionParts.count {
           for (action, part) in zip(alert.actions, actionParts) {
             let enabled = actionEnabled(part.node, in: s, host: host)
-            if action.isEnabled != enabled { action.isEnabled = enabled }
+            if action.isEnabled != enabled {
+              action.isEnabled = enabled
+              installDefault(part, action, on: alert)
+            }
           }
         }
         DialogHost.scheduleAlertActionDeduplication(alert)
