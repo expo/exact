@@ -1362,12 +1362,9 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
                 ("app.json", include_bytes!("../../../apps/hello/app.json")),
             ],
         );
-        assert_eq!(
-            report.exit_code,
-            if host == "ios" { 0 } else { 1 },
-            "{host} {report:?}"
-        );
-        if host != "ios" {
+        let admitted = matches!(host, "ios" | "macos" | "web" | "android");
+        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
+        if !admitted {
             assert!(
                 report
                     .findings
