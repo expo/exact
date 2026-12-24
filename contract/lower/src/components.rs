@@ -424,14 +424,14 @@ impl<'a> Lowerer<'a> {
         let mut root = Mappings::new(self.root);
         self.swap_mappings(&mut root);
         let flags = (self.menu_parent, self.button_context);
-        let lowered = self.lower_bodies(&root);
+        let lowered = self.lower_bodies(&root.resources);
         (self.menu_parent, self.button_context) = flags;
         self.components.active_def = None;
         self.swap_mappings(&mut root);
         lowered
     }
 
-    fn lower_bodies(&mut self, root: &Mappings<'_>) -> Result<(), LowerError> {
+    fn lower_bodies(&mut self, root_resources: &[ResourcesId]) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         let mut child_templates = None;
         for def in self.components.defs.values().cloned().collect::<Vec<_>>() {
@@ -468,7 +468,7 @@ impl<'a> Lowerer<'a> {
                         r.span,
                     );
                 };
-                tables.resources.push(root.resources[i as usize]);
+                tables.resources.push(root_resources[i as usize]);
             }
             // Only the root owns the media-query viewport: `component_scope` gives every other
             // component an unbound `@exact_rm`, so bind the root's resource here.
@@ -488,17 +488,7 @@ impl<'a> Lowerer<'a> {
                     bound,
                     ty.clone(),
                 )];
-                tables.resources.push(root.resources[i as usize]);
-                scope.push(frame);
-            }
-            // A page component reads the app's router, which `component_scope` leaves unbound too.
-            let router = self.types.shapes.route_slot.as_deref().unwrap_or_default();
-            if let (Some((Ref::Slot(u32::MAX), ty)), Some((Ref::Slot(i), _))) =
-                (scope.lookup(router), self.sharing.root_scope.lookup(router))
-            {
-                let bound = Ref::Slot(tables.slots.len() as u32);
-                let frame = vec![(router.to_owned(), bound, ty.clone())];
-                tables.slots.push(root.slots[i as usize]);
+                tables.resources.push(root_resources[i as usize]);
                 scope.push(frame);
             }
             self.swap_mappings(&mut tables);

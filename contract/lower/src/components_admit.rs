@@ -134,6 +134,7 @@ fn shared_inputs<'a>(
     file: &contract_syntax::File,
     family_tokens: &FamilyTokens<'_>,
     keep_ids: bool,
+    styles: &BTreeMap<&str, &[Attr]>,
 ) -> Option<SharedInputs<'a>> {
     use crate::{
         tags::{self, AttrTarget},
@@ -180,6 +181,21 @@ fn shared_inputs<'a>(
             return None;
         }
         for a in attrs {
+            // AppKit decides whether to show the text menu from the caller's action.
+            if a.name == "contextmenu"
+                && tag == "text"
+                && props.values().any(|ty| matches!(ty, Ty::Action(_)))
+            {
+                let style = |name: &str| styles.get(name).copied();
+                let class = crate::class::rows(attrs, &style, &[]).ok()?;
+                let rows = class.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
+                if attrs.iter().chain(rows).any(|row| {
+                    row.name == "user-select"
+                        && !matches!(&row.value, Expr::Str(s, _) if s == "none")
+                }) {
+                    return None;
+                }
+            }
             // The web publisher counts literal targets after substituting the caller's props.
             // A shared declaration would hide repeated IDs from that check.
             if keep_ids && a.name == "id" {
@@ -548,12 +564,9 @@ type UseContexts<'a> = BTreeMap<&'a str, Vec<(Span, Option<ContextKey>, Option<&
 
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its
 /// nearest element is a [`PLAIN`] container with no tainting ancestor and the
-/// caller supplies suitable SVG tints and action bindings. `router` names the slot of a
-/// `routes` declaration: the root element of a page carries its visit's `navigationKey`,
-/// which a shared body cannot read, so a use that supplies this root is inlined.
+/// caller supplies suitable SVG tints and action bindings.
 fn use_contexts<'a>(
     caller: &'a Component,
-    (router, unexpanded): (Option<&str>, &BTreeSet<String>),
     task_frames: &BTreeMap<String, Span>,
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
@@ -582,19 +595,11 @@ fn use_contexts<'a>(
                 })
         })
     };
-    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor,
-    // styled virtual cell), and whether the node is at the root of a page.
+    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor, styled virtual cell)
     let mut stack: Vec<_> = (caller.view.iter().rev())
-        .map(|n| ((n, false, false, false, false, false), false))
+        .map(|n| (n, false, false, false, false, false))
         .collect();
-    while let Some(((n, plain, pop, merged, bad, cell), page)) = stack.pop() {
-        let page = match n {
-            Node::Element { .. } => false,
-            Node::Each { list, .. } => {
-                page || router.is_some_and(|slot| crate::routes::is_stack_list(list, slot))
-            }
-            _ => page,
-        };
+    while let Some((n, plain, pop, merged, bad, cell)) = stack.pop() {
         let (plain, pop, merged, bad, cell) = match n {
             Node::Use {
                 name,
@@ -608,8 +613,6 @@ fn use_contexts<'a>(
                     (None, Some("unproved_action"))
                 } else if !tint_ok {
                     (None, Some("unproved_tint"))
-                } else if page && !unexpanded.contains(name) {
-                    (None, Some("page_root"))
                 } else if plain && !bad && (!cell || task_frames.contains_key(name)) {
                     (
                         Some(ContextKey {
@@ -630,7 +633,7 @@ fn use_contexts<'a>(
                         children
                             .iter()
                             .rev()
-                            .map(|c| ((c, plain, pop, merged, bad, cell), false)),
+                            .map(|c| (c, plain, pop, merged, bad, cell)),
                     );
                 }
                 continue;
@@ -666,7 +669,7 @@ fn use_contexts<'a>(
             stack.extend(
                 kids.iter()
                     .rev()
-                    .map(|c| ((c, plain, pop, merged, bad, cell), page)),
+                    .map(|c| (c, plain, pop, merged, bad, cell)),
             );
         }
     }
@@ -903,6 +906,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 .collect()
         })
     };
+    let page_roots = contract_types::page_roots(file, types);
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
@@ -939,7 +943,9 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if !allow_frames && (!shareable || !stateless) {
+        let candidate = if page_roots.contains(c.name.as_str()) && !single_use(&c.name) {
+            Err("page-root")
+        } else if !allow_frames && (!shareable || !stateless) {
             Err("has-state-action-or-host-decls")
         } else if !shareable {
             Err("has-host-or-ambient-decls")
@@ -967,7 +973,7 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             // A negative size stops a shared page as it starts, and an expanded page ignores
             // it. Admission can refuse a constant one only if the prop is the number.
-            let inputs = shared_inputs(c, ct, types, file, &family_tokens, keep_ids)
+            let inputs = shared_inputs(c, ct, types, file, &family_tokens, keep_ids, &style_map)
                 .filter(|inputs| !inputs.number_within)
                 .ok_or("literal-input")?;
             Ok((framed, untyped, inputs))
@@ -1005,10 +1011,16 @@ pub(crate) fn prepare_with_expanded_tier(
             .flat_map(crate::components_frames::direct_use_targets)
             .collect();
         for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
-            if !held.contains(c.name.as_str()) || !crate::components_frames::copyable(c, classes) {
+            // A component that a route names can read the router, which only the root owns.
+            if !held.contains(c.name.as_str())
+                || types.shapes.route_components.contains(&c.name)
+                || !crate::components_frames::copyable(c, classes)
+            {
                 continue;
             }
-            if let Some(mut inputs) = shared_inputs(c, ct, types, file, &family_tokens, keep_ids) {
+            if let Some(mut inputs) =
+                shared_inputs(c, ct, types, file, &family_tokens, keep_ids, &style_map)
+            {
                 // The body's label would include text that the caller's value hides.
                 if !inputs.hidden_prop {
                     copied.insert(c.name.as_str());
@@ -1070,8 +1082,6 @@ pub(crate) fn prepare_with_expanded_tier(
     // Retain every `(name, ContextKey)` variant with `>= min_uses` (capped at 2 variants per
     // component) while selectively inlining singleton, tainted, or unproved-tint sites.
     let mut allowed_sites: Option<SiteContexts> = None;
-    let router =
-        contract_syntax::inline::routes::declared_router(file).map(|routes| routes.slot.as_str());
     loop {
         if keep.is_empty() {
             return None;
@@ -1091,7 +1101,6 @@ pub(crate) fn prepare_with_expanded_tier(
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
             &ex.root,
-            (router, &expanded.unexpanded),
             &expanded.task_frames,
             &style_map,
             &svg_tint_props,
@@ -1104,7 +1113,6 @@ pub(crate) fn prepare_with_expanded_tier(
                 if keep.contains(&c.name) {
                     let body_ctxs = use_contexts(
                         c,
-                        (router, &expanded.unexpanded),
                         &expanded.task_frames,
                         &style_map,
                         &svg_tint_props,

@@ -494,7 +494,8 @@ assert.equal(walk(root).at(-1), '3');
     );
 }
 
-// The page below the top one is covered by the key on its root element.
+// The key on a page's root element lets the script cover the page below, so the script is the
+// one that separate components get.
 #[test]
 fn two_routes_can_name_one_page_component() {
     let shared = r#"routes nav

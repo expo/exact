@@ -364,9 +364,10 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
         return BTreeSet::new();
     }
 
+    let page_roots = page_roots(file, types);
     let mut closed = BTreeSet::new();
     for (ci, c) in file.components.iter().enumerate().skip(1) {
-        if types.shapes.route_components.contains(&c.name) {
+        if page_roots.contains(c.name.as_str()) {
             continue;
         }
         let use_count = counts.get(c.name.as_str()).copied().unwrap_or(0);
@@ -399,6 +400,49 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
     // closed component targets another closed component.
     prune_closed_dag(file, &mut closed);
     closed
+}
+
+/// The components that supply the root element of a page: those that a route names, and
+/// those at the root of such a component's view. This element carries its visit's
+/// `navigationKey`, which a body shared by several pages cannot read.
+pub fn page_roots<'a>(file: &'a File, types: &'a Types) -> BTreeSet<&'a str> {
+    fn roots<'a>(nodes: &'a [Node], out: &mut Vec<&'a Node>) {
+        for node in nodes {
+            match node {
+                // `key=` on a use is a loop, and it needs the component's own frame.
+                Node::Element { .. } | Node::Each { .. } => {}
+                Node::Use { .. } | Node::Children { .. } => out.push(node),
+                _ => (node.child_lists().into_iter()).for_each(|list| roots(list, out)),
+            }
+        }
+    }
+    let views: BTreeMap<&str, Vec<&Node>> = (file.components.iter())
+        .map(|c| {
+            let mut out = Vec::new();
+            roots(&c.view, &mut out);
+            (c.name.as_str(), out)
+        })
+        .collect();
+    let mut found = BTreeSet::new();
+    let mut pending = Vec::new();
+    for name in &types.shapes.route_components {
+        if found.insert(name.as_str()) {
+            pending.extend(views.get(name.as_str()).into_iter().flatten().copied());
+        }
+    }
+    while let Some(node) = pending.pop() {
+        let Node::Use { name, children, .. } = node else {
+            continue;
+        };
+        let view = views.get(name.as_str()).map_or(&[][..], Vec::as_slice);
+        if view.iter().any(|n| matches!(n, Node::Children { .. })) {
+            roots(children, &mut pending);
+        }
+        if found.insert(name) {
+            pending.extend(view);
+        }
+    }
+    found
 }
 
 fn prune_closed_dag(file: &File, keep: &mut BTreeSet<String>) {

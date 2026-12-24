@@ -478,9 +478,111 @@ component Badge(label: string)
     assert_eq!(lower(&synthetic).component_defs.len(), 1);
 }
 
-/// A component that a route names reads the app's router wherever it stands.
+/// The plan of a routed app, and how many elements carry a `navigationKey`.
+fn routed(source: &str) -> (exact_plan::Plan, usize) {
+    let plan = lower_with_census(source, None, crate::ComponentTier::Frames, false).0;
+    let keys = (plan.bindings.iter())
+        .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+        .filter(|b| b.id == exact_kernel_style::PropId::NavigationKey as u16)
+        .count();
+    (plan, keys)
+}
+
+/// The root element of a page carries its visit's key. A body that several pages share
+/// would lose it.
 #[test]
-fn a_shared_body_reads_the_router() {
+fn the_root_of_a_page_stays_out_of_a_shared_body() {
+    let routes = |home: &str, far: &str| {
+        format!(
+            "routes nav\n  home \"/\" {home}\n  far \"/far\" {far}\n  notfound Lost\n\
+             component App\n  view\n    column\n      outlet\n\
+             component Lost\n  view\n    text \"Lost\"\n"
+        )
+    };
+    let page = "component Page\n  view\n    column\n      text \"Page\"\n      text \"Text\"\n";
+    let frame =
+        "component Frame\n  slot\n  view\n    column\n      text \"Title\"\n      children\n\
+                 component Badge\n  view\n    column\n      text \"One\"\n      text \"Two\"\n";
+    let using = |name: &str, body: &str| format!("component {name}\n  view\n    {body}\n");
+    let home = using("Home", "Page()");
+    let far = using("Far", "Page()");
+    let fill = "Frame()\n      Badge()\n      Badge()";
+    let filled = [using("Home", fill), using("Far", fill)].concat();
+    // Eight calls of one component leave the often used ones unexpanded for the checks.
+    let many = "Frame()\n      Badge()\n      Badge()\n      Badge()\n      Badge()";
+    let often = [using("Home", many), using("Far", many)].concat();
+    for (source, uses) in [
+        (format!("{}{page}", routes("Page", "Page")), 0),
+        (format!("{}{page}{home}{far}", routes("Home", "Far")), 0),
+        (format!("{}{frame}{filled}", routes("Home", "Far")), 4),
+        (format!("{}{frame}{often}", routes("Home", "Far")), 8),
+    ] {
+        let (plan, keys) = routed(&source);
+        // One on each of the three pages, and one on the app's root.
+        assert_eq!(keys, 4, "{source}");
+        assert_eq!(plan.component_uses.len(), uses, "{source}");
+    }
+}
+
+/// Neither a keyed frame, a field called `stack` nor a list of the visits is a page.
+#[test]
+fn only_a_page_leaves_its_shared_body() {
+    let keyed = r#"routes nav
+  home "/" Home
+  item "/items/:id" Item
+  far "/far/:id" Far
+component App
+  view
+    column
+      outlet
+component Home
+  view
+    text "Home"
+component Item(id: string)
+  view
+    Editor() key=id
+component Far(id: string)
+  view
+    Editor() key=id
+component Editor
+  state count = 0
+  view
+    column
+      text `${count}`
+"#;
+    assert_eq!(routed(keyed).0.component_uses.len(), 2);
+    let listed = r#"type Deck = { stack: string[] }
+routes nav
+  home "/" Home
+  far "/far" Far
+component App
+  state deck: Deck = Deck(stack=["a", "b"])
+  view
+    column
+      for card in deck.stack key=card
+        Crumb(name=card)
+      row
+        for e in stack(nav) key=e.id
+          Crumb(name=e.name)
+      outlet
+component Crumb(name: string)
+  view
+    column
+      text name
+component Home
+  view
+    text "Home"
+component Far
+  view
+    text "Far"
+"#;
+    assert_eq!(routed(listed).0.component_uses.len(), 2);
+}
+
+/// A component that a route names reads the app's router wherever it stands, also in the
+/// label that a shared caller merges from it.
+#[test]
+fn a_page_component_reads_the_router_at_its_other_uses() {
     let source = r#"routes nav
   home "/" Name
   both "/both" Both
@@ -494,46 +596,21 @@ component Both
     column
       Name()
       Name()
+      Summary()
+      Summary()
+component Summary
+  view
+    column a11y-merge=true
+      Name()
 component Name
   STATE
   view
     column
       text top(nav).name
 "#;
-    let lower = |src: &str| lower_with_census(src, None, crate::ComponentTier::Frames, false).0;
     for state in ["", "state count = 0"] {
-        let plan = lower(&source.replace("STATE", state));
-        assert_eq!(plan.component_defs.len(), 1, "{state}");
-        assert_eq!(plan.component_uses.len(), 2, "{state}");
-    }
-}
-
-/// The root element of a page carries its visit's key. A shared body would lose it, so the
-/// use at a page's root is inlined, whether a route or a page component names it.
-#[test]
-fn the_root_of_a_page_stays_out_of_a_shared_body() {
-    let app = r#"component App
-  view
-    column
-      outlet
-component Page
-  view
-    column
-      text "Page"
-      text "Text"
-"#;
-    let direct = "routes nav\n  home \"/\" Page\n  far \"/far\" Page\n  notfound Page\n";
-    let nested = "routes nav\n  home \"/\" Home\n  far \"/far\" Far\n  notfound Page\n";
-    let pages = "component Home\n  view\n    Page()\ncomponent Far\n  view\n    Page()\n";
-    for source in [format!("{direct}{app}"), format!("{nested}{app}{pages}")] {
-        let plan = lower_with_census(&source, None, crate::ComponentTier::Frames, false).0;
-        let keyed = (plan.bindings.iter())
-            .filter(|b| b.kind == exact_plan::BindingKind::Prop)
-            .filter(|b| b.id == exact_kernel_style::PropId::NavigationKey as u16)
-            .count();
-        // One on each of the three pages, and one on the app's root.
-        assert_eq!(keyed, 4, "{source}");
-        assert_eq!(plan.component_uses.len(), 0);
+        let (plan, _) = routed(&source.replace("STATE", state));
+        assert_eq!(plan.component_uses.len(), 0, "{state}");
     }
 }
 
