@@ -1,96 +1,123 @@
 package exact.android.images
 
 import exact.android.KIND_IMAGE
+import exact.android.SceneNode
 import exact.android.SceneState
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 // NativeEvent ordinals checked against the scene table by the hybrid session test.
 internal const val IMAGE_LOAD = 21
 internal const val IMAGE_ERROR = 38
 
-/** A new object for each mount or source change, including A -> B -> A. */
-internal class ImageRequest(
-    val id: Int,
-    val generation: Int,
-    val sceneGeneration: Int,
-    val url: String,
-) {
-    val completed = AtomicBoolean(false)
-    var deferred: Int? = null
-    var demanded = false
+/** A source reports once per mount, even when its handler changes the requested size. */
+internal class ImageMount(node: SceneNode, private val sceneGeneration: Int) {
+    val id = node.id
+    val generation = node.generation
+    private val url = node.imageUrl
+    private var token = node.inputIdentity()
+    @Volatile var request: ImageRequest? = null
+    var delivered = false
+    @Volatile var demanded = false
 
     fun blocked(scene: SceneState): Boolean {
         val node = scene.nodes[id] ?: return true
         return !demanded || node.isDisabled || node.inert
     }
 
-    fun current(scene: SceneState): Boolean {
+    fun current(scene: SceneState, recovering: Boolean = false): Boolean {
         val node = scene.nodes[id] ?: return false
-        return scene.generation == sceneGeneration && node.generation == generation &&
-            node.kind == KIND_IMAGE && node.imageUrl == url
+        if (scene.generation != sceneGeneration || node.generation != generation ||
+            node.kind != KIND_IMAGE || node.imageUrl != url
+        ) return false
+        // A torn delta cleared the entire node pool, including surviving input tokens.
+        if (recovering) token = node.inputIdentity()
+        return node.inputToken === token
     }
+
+    fun target(key: ImageCacheKey?, cachedFailure: Boolean = false): ImageRequest? {
+        val old = request
+        if (old != null && old.key == key) {
+            val kind = old.kind.get()
+            if (kind == 0) return old
+            if (kind == IMAGE_LOAD || cachedFailure) return null
+        }
+        // A retry or a cached success supersedes a queued failure, even at the same size.
+        return ImageRequest(this, key).also { request = it }
+    }
+}
+
+internal class ImageRequest(val mount: ImageMount, val key: ImageCacheKey?) {
+    val kind = AtomicInteger()
+    var deferred = false
+    fun current() = mount.request === this
 }
 
 /** Workers claim a single completion per request. The UI owns the displayed targets. */
 internal class ImageResults(
     private val scene: SceneState,
-    private val post: (Long, Int, Int, Int, (Boolean) -> Unit) -> Unit,
+    private val post: (Long, ImageRequest, (Boolean) -> Unit) -> Unit,
 ) {
-    private val active = HashMap<Int, ImageRequest>()
-    private val ready = ConcurrentLinkedQueue<Pair<ImageRequest, Int>>()
+    private val active = HashMap<Int, ImageMount>()
+    private val ready = ConcurrentLinkedQueue<ImageRequest>()
     private var posting = false
+    private var recovering = false
+
+    fun suspendDelivery() {
+        recovering = true
+    }
 
     fun sync(specs: List<ImageDemandSpec>): Boolean {
         // Covered routes and closed dialogs keep their mounts but leave the demand list.
         active.values.removeAll {
             it.demanded = false
-            !it.current(scene)
+            val retired = !it.current(scene, recovering)
+            if (retired) it.request = null
+            retired
         }
-        var resumed = false
+        recovering = false
         for (spec in specs) {
             val node = scene.nodes[spec.nodeId] ?: continue
             if (node.kind != KIND_IMAGE || node.imageUrl != spec.url) continue
-            val request = active.getOrPut(node.id) {
-                ImageRequest(node.id, node.generation, scene.generation, spec.url)
-            }
-            request.demanded = true
-            spec.request = request.takeUnless { it.completed.get() }
-            val kind = request.deferred
-            if (kind != null && !request.blocked(scene)) {
-                request.deferred = null
-                ready.add(request to kind)
-                resumed = true
+            val mount = active.getOrPut(node.id) { ImageMount(node, scene.generation) }
+            mount.demanded = true
+            spec.mount = mount.takeUnless { it.delivered }
+            val request = mount.request ?: continue
+            if (request.deferred && !mount.blocked(scene)) {
+                request.deferred = false
+                ready.add(request)
             }
         }
-        return resumed
+        return !posting && ready.isNotEmpty()
     }
 
     fun complete(request: ImageRequest, loaded: Boolean) {
-        if (request.completed.compareAndSet(false, true)) {
-            ready.add(request to if (loaded) IMAGE_LOAD else IMAGE_ERROR)
+        if (request.kind.compareAndSet(0, if (loaded) IMAGE_LOAD else IMAGE_ERROR)) {
+            ready.add(request)
         }
     }
 
     fun flush() {
-        if (posting) return
+        if (posting || recovering) return
         while (true) {
-            val (request, kind) = ready.peek() ?: return
-            if (active[request.id] !== request || !request.current(scene)) {
+            val request = ready.peek() ?: return
+            val mount = request.mount
+            if (!request.current() || mount.delivered || !mount.current(scene)) {
                 ready.remove()
                 continue
             }
             // Hold this outcome without blocking its siblings.
-            if (request.blocked(scene)) {
-                request.deferred = kind
+            if (mount.blocked(scene)) {
+                request.deferred = true
                 ready.remove()
                 continue
             }
-            // One handler can replace the next image. Wait for its publication and
-            // retry the head only if another publication preceded us on the owner.
             posting = true
-            post(scene.revision, request.id, request.generation, kind) { retry ->
-                if (!retry) ready.remove()
+            post(scene.revision, request) { retry ->
+                if (!retry) {
+                    mount.delivered = true
+                    ready.remove()
+                }
                 posting = false
                 flush()
             }
@@ -101,7 +128,7 @@ internal class ImageResults(
 
 open class ImageTarget {
     internal var nodeId = 0
-    internal var request: ImageRequest? = null
+    internal var mount: ImageMount? = null
 }
 
 open class ImageEventHost {
@@ -110,8 +137,8 @@ open class ImageEventHost {
     internal fun syncTargets(specs: List<ImageDemandSpec>) = results?.sync(specs) == true
     internal fun flushTargets() = results?.flush()
 
-    internal fun reportCached(spec: ImageDemandSpec?, loaded: Boolean): Boolean {
-        val request = spec?.request ?: return false
+    internal fun reportCached(spec: ImageDemandSpec?, key: ImageCacheKey?, loaded: Boolean): Boolean {
+        val request = spec?.mount?.target(key, cachedFailure = !loaded) ?: return false
         results?.complete(request, loaded)
         return true
     }
@@ -124,13 +151,13 @@ open class ImageEventHost {
 }
 
 internal open class FlightTargets {
-    private var listeners: MutableMap<ImageRequest, ImageCacheKey>? = null
+    private var listeners: MutableMap<ImageMount, ImageRequest>? = null
     private val decoded = HashSet<ImageCacheKey>()
 
     internal fun listen(spec: ImageDemandSpec?, key: ImageCacheKey) {
-        val request = spec?.request ?: return
-        val targets = listeners ?: LinkedHashMap<ImageRequest, ImageCacheKey>().also { listeners = it }
-        targets[request] = key
+        val request = spec?.mount?.target(key) ?: return
+        val targets = listeners ?: LinkedHashMap<ImageMount, ImageRequest>().also { listeners = it }
+        targets[request.mount] = request
     }
 
     // A listener can join the flight after its size has decoded.
@@ -141,7 +168,7 @@ internal open class FlightTargets {
     internal fun report(results: ImageResults): Boolean {
         val targets = listeners ?: return false
         listeners = null
-        for ((request, key) in targets) results.complete(request, key in decoded)
+        for (request in targets.values) results.complete(request, request.key in decoded)
         return true
     }
 }

@@ -564,6 +564,9 @@ for option in \
     fi
 done
 jni_map_file="$storage/jni.map"
+if [ "$has_image_events" = "1" ]; then
+    rustflags="--cfg exact_android_image_events $rustflags"
+fi
 if [ "$has_image_sizes" = "1" ]; then
     rustflags="--cfg exact_android_image_sizes $rustflags"
 fi

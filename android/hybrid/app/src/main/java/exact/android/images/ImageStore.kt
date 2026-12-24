@@ -230,7 +230,7 @@ class ImageStore(
         for (spec in liveSpecs) {
             if (spec.url.isEmpty()) continue
             if (spec.url.startsWith("exact-vec:")) {
-                if (IMAGE_EVENTS && reportCached(spec, true)) scheduleBatch()
+                if (IMAGE_EVENTS && reportCached(spec, null, true)) scheduleBatch()
                 continue
             }
             val key = cacheKey(spec.url, spec.widthPx, spec.heightPx, spec.fit)
@@ -255,7 +255,7 @@ class ImageStore(
         val appFile = url.startsWith("app:/")
         if (appFile && !appImages.wanted(key)) {
             if (IMAGE_SIZES) appImages[key]?.let { sizes?.decoded(key, it) }
-            if (IMAGE_EVENTS && reportCached(spec, appImages[key] != null)) scheduleBatch()
+            if (IMAGE_EVENTS && reportCached(spec, key, appImages[key] != null)) scheduleBatch()
             return
         }
         val assetPath = if (isHttp || appFile) null else bundledAssetPath(url)
@@ -268,7 +268,7 @@ class ImageStore(
             assetPath == null || failedAssets.contains(url)
         }
         if (loaded || failed) {
-            if (IMAGE_EVENTS && reportCached(spec, loaded)) scheduleBatch()
+            if (IMAGE_EVENTS && reportCached(spec, key, loaded)) scheduleBatch()
             return
         }
 

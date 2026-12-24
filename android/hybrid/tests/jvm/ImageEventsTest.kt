@@ -3,6 +3,7 @@ package exact.android
 import android.content.ContextWrapper
 import exact.android.images.IMAGE_ERROR
 import exact.android.images.IMAGE_LOAD
+import exact.android.images.ImageRequest
 import exact.android.images.ImageResults
 import exact.android.images.ImageStore
 import java.awt.image.BufferedImage
@@ -49,16 +50,21 @@ internal object ImageEventsTest {
             val scene = SceneState()
             val delivered = ArrayList<String>()
             val pending = ArrayDeque<(Boolean) -> Unit>()
-            store.results = ImageResults(scene) { rev, id, gen, event, settle ->
-                delivered.add("$rev/$id/$gen/$event")
+            lateinit var queued: ImageRequest
+            store.results = ImageResults(scene) { rev, request, settle ->
+                queued = request
+                val mount = request.mount
+                delivered.add("$rev/${mount.id}/${mount.generation}/${request.kind.get()}")
                 pending.addLast(settle)
             }
             fun show(vararg nodes: Pair<Int, String>, generation: Int = 1, transparentParent: Boolean = false) {
                 scene.revision++
+                val old = scene.nodes.toMap()
                 scene.nodes.clear()
                 scene.imageNodesByUrl.clear()
                 for ((id, url) in nodes) {
                     scene.nodes[id] = SceneNode(id).also {
+                        it.inputToken = old[id]?.inputToken
                         it.kind = KIND_IMAGE
                         it.generation = generation
                         it.imageUrl = url
@@ -311,7 +317,71 @@ internal object ImageEventsTest {
             redisplay("late", "private, no-store", orange)
             redisplay("visible", "private, No-Store", orange)
 
+            // A file can arrive while the owner is waiting for a new image size.
+            for (width in listOf(32f, 80f)) {
+                val resized = 1 to "app:/data/resized-$width.png"
+                show(resized)
+                drain()
+                val before = scene.revision
+                png.copyTo(File(data, "resized-$width.png"))
+                scene.nodes.getValue(1).width = width
+                scene.revision++
+                syncSceneImageDemands(scene, store, 1f, 100f, 100f)
+                drain()
+                val stale = queued.retryAfterDrain({ false }) { error("posted an obsolete bitmap") }
+                expect("$before/1/1/$IMAGE_ERROR", retry = stale)
+                var busy = false
+                val retry = queued.retryAfterDrain({ busy }) {
+                    busy = true
+                    false
+                }
+                expect("${scene.revision}/1/1/$IMAGE_LOAD", retry)
+                busy = false
+                val retryAccepted = queued.retryAfterDrain({ busy }) {
+                    busy = true
+                    true
+                }
+                expect("${scene.revision}/1/1/$IMAGE_LOAD", retryAccepted)
+                show(resized)
+                store.drainReadyUrls(ArrayList())
+                check(delivered.isEmpty()) { "resizing replayed an accepted load" }
+            }
+
+            // A closed dialog can retain the mount and the same source.
             show(missing)
+            drain()
+            val open = scene.revision
+            dialog(false)
+            val hidden = queued.retryAfterDrain({ false }) { error("posted to a closed dialog") }
+            expect("$open/1/1/$IMAGE_ERROR", hidden)
+            check(delivered.isEmpty())
+            dialog(true)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+            show(good)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_LOAD")
+
+            // The UI batch can run between rejecting a torn delta and applying its replacement.
+            show(missing)
+            scene.resetOnDecodeFailure()
+            store.suspendImageEvents()
+            drain()
+            check(delivered.isEmpty())
+            show(missing)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+            scene.resetOnDecodeFailure()
+            store.suspendImageEvents()
+            show(missing)
+            store.drainReadyUrls(ArrayList())
+            check(delivered.isEmpty()) { "recovery replayed an accepted failure" }
+            scene.nodes.getValue(1).inputToken = null
+            show(missing)
+            drain()
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+
+            show(good)
             store.shutdown()
             drain()
             check(delivered.isEmpty() && pending.isEmpty())

@@ -824,14 +824,15 @@ impl Session {
             };
             // A source can change in place without renewing the node generation.
             // Other captured inputs may legitimately refer to an older revision.
-            #[cfg(exact_canvas_images)]
-            if matches!(kind, NativeEvent::ImageError | NativeEvent::Load)
-                && (revision != self.snapshot.header.revision || self.has_pending_revision())
+            let image = cfg!(all(
+                exact_canvas_images,
+                any(exact_android_image_events, not(exact_core_product))
+            )) && matches!(kind, NativeEvent::ImageError | NativeEvent::Load)
                 && self
                     .snapshot
                     .item(node)
-                    .is_some_and(|item| item.node.kind == exact_scene::Kind::Image as u32)
-            {
+                    .is_some_and(|item| item.node.kind == exact_scene::Kind::Image as u32);
+            if image && (revision != self.snapshot.header.revision || self.has_pending_revision()) {
                 return false;
             }
             #[cfg(all(
@@ -868,11 +869,17 @@ impl Session {
                 request: 0,
                 value,
             };
-            #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
-            if matches!(
-                kind,
-                NativeEvent::Pan | NativeEvent::PanRelease | NativeEvent::PanCancel
-            ) {
+            #[cfg(all(
+                exact_android_canvas,
+                any(exact_canvas_pans, exact_android_image_events, not(exact_core_product))
+            ))]
+            if image
+                || (cfg!(any(exact_canvas_pans, not(exact_core_product)))
+                    && matches!(
+                        kind,
+                        NativeEvent::Pan | NativeEvent::PanRelease | NativeEvent::PanCancel
+                    ))
+            {
                 let posted = exact_engine_api::ShownInputs::post_shown(
                     &mut self.engine,
                     self.shown_identity,
@@ -880,12 +887,14 @@ impl Session {
                     generation,
                     ev,
                 );
-                // Earlier timer work may refuse a turn while the pan itself was accepted.
+                // Earlier timer work may refuse a turn while the callback itself was accepted.
                 let accepted = posted == Verdict::Queued
                     && self.drain_engine() != Verdict::Idle
                     && self.engine.last_dispatch_verdict() == Verdict::Accepted;
-                #[cfg(exact_dialogs)]
-                self.engine.set_pan_shows(&[]);
+                #[cfg(all(exact_dialogs, any(exact_canvas_pans, not(exact_core_product))))]
+                if !image {
+                    self.engine.set_pan_shows(&[]);
+                }
                 if posted == Verdict::Queued {
                     self.pump_loader(now_ms);
                 }
