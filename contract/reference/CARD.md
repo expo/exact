@@ -32,7 +32,7 @@ functions: call -> result
   frame(id) -> Geometry  (action)
   go(router, location) -> Router
   s.includes(x) -> bool  (text or list)
-  s.indexOf(x) -> number  (-1 for none)
+  s.indexOf(x) -> number
   s.isEmpty() -> bool
   xs.join(sep) -> string
   s.length -> number  (text or list)
@@ -57,7 +57,7 @@ functions: call -> result
   sharedFiles(entry, name) -> SharedFiles
   sin(rad) -> number
   s.slice(start, end?) -> text|list
-  sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+  sortBy(xs, x => key, "desc"?) -> T[]
   text.split(separator) -> string[]
   stack(router) -> Entry[]
   text.startsWith(prefix) -> bool
