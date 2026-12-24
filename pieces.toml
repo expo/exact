@@ -496,6 +496,7 @@ grow = [
   [571, "A web page can be scrolled by the window itself, so Page Down works from the first moment, a phone's browser hides its toolbar, and a header stays in place."],
   [18, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
   [49, "Keyed lists keep their published buttons, replay early presses and reuse unchanged rows across selections, filters and refused edits when CSS handles every viewport read."],
+  [1, "Stop windows with a refused tab from resetting each other for ever. A guard that refuses the first page of a tab resets the session, and every reset tells the other windows."],
 ]
 
 [[piece]]
