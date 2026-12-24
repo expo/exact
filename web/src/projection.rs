@@ -930,6 +930,9 @@ fn open(
                 PropId::Dataset => {
                     let fields =
                         props::dataset_attributes(Some(plan), value, &mut custom).map_err(needs)?;
+                    if !custom.is_empty() {
+                        census.local_insets |= styles::reads_local_inset(&custom);
+                    }
                     attrs.push_str(&fields);
                 }
                 PropId::ImageSource if inline_symbol => {

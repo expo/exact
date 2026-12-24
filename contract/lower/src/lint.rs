@@ -774,7 +774,7 @@ fn lint_components(
                             }
                             if a.name == "gesture"
                                 || dataset::paint_part(&a.name)
-                                || dataset::authored(&a.name)
+                                || dataset::authored(tag, &a.name)
                             {
                                 errors.extend(dataset::refused(a));
                                 continue;

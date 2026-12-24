@@ -100,7 +100,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         if census.sdui_document {
             runtime.patch(
                 "if(node.getAttribute('style')!==value)node.setAttribute('style',value);",
-                "$sduiStyle(node,value);",
+                "$sduiStyle(node,value,hostStyles[site]);",
             )?;
         }
         // Edits and returning nodes both rebind the site's styles before restoring its properties.

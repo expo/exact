@@ -1702,8 +1702,10 @@ and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css
 
-Write `--slider-progress=progress` on an element to publish a CSS custom property to a
-web stylesheet or the DOM. Children inherit it. Use lowercase letters, digits and hyphens
+Write `--slider-progress=progress` on a built-in element that takes styles to publish a
+CSS custom property to a web stylesheet or the DOM. Children inherit it. Put it on `svg`
+itself for SVG content. On an app-owned native view, `--accent` is a module prop.
+Use lowercase letters, digits and hyphens
 after `--`. Exact reserves `--exact-*` and `--x-*`. A string can supply units such as
 `"42%"`. Numbers have no unit. Both can be optional, and `none` or `""` removes the
 declaration. Choose the value on the element, outside style, media and state blocks.

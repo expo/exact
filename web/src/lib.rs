@@ -575,10 +575,16 @@ fn prepare_inner(
     } else {
         grouped::PointerChecks::default()
     };
-    let pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
+    let mut pointer_local_insets = projection::styles::reads_local_inset(&census.pointer.css);
     resource::sources::omit_unread_viewport(&mut compiled);
     census.row_markup = None;
     let readers_plan = plan::Plan::new(&compiled);
+    // A later action can select an inset expression absent from the opening markup.
+    if expr::dataset::has_custom_properties(&readers_plan) {
+        for text in compiled.strings.iter().filter(|s| s.contains("--exact-")) {
+            pointer_local_insets |= projection::styles::reads_local_inset(text);
+        }
+    }
     let mut replies = live_replies::Replies::read(manifest, &readers_plan, map).map_err(
         input_error("Check the event_streams and web_live_markdown declarations in app.json"),
     )?;

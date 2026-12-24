@@ -26,7 +26,20 @@ pub(crate) fn script(
     if super::Helper::Custom.needed(plan) {
         let adopt = if census.sdui_document {
             use crate::sdui::publish::STYLE_BODY;
-            definitions.push_str(&format!("function $sduiStyle(node,value){{{STYLE_BODY}}}"));
+            let mut body = STYLE_BODY.to_owned();
+            if census.development {
+                use crate::events::Template;
+                // The host table contains complete static CSS. Only the live suffix
+                // goes through the bounded writer for dynamic declarations.
+                body.patch("for(const d of sv.split(';'))", r#"
+if(base){
+  const style=document.createElement('div').style;
+  style.cssText=base;
+  for(const k of style)node.style.setProperty(k,style.getPropertyValue(k),style.getPropertyPriority(k));
+}
+for(const d of sv.slice(base?.length||0).split(';'))"#)?;
+            }
+            definitions.push_str(&format!("function $sduiStyle(node,value,base){{{body}}}"));
             // Retire the published class so removing a live property cannot reveal its initial value.
             definitions.push_str("function $unhoist(node){const c=node.classList[0];if(c?.startsWith('x3s-'))node.classList.remove(c);}");
             "$unhoist(node)"

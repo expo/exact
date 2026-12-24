@@ -2,7 +2,7 @@
 mod css;
 
 use contract_syntax::lex_raw::{scan_raw, RawKind};
-use contract_syntax::migrate::{converted, is_retired, migrate_checked, press_property};
+use contract_syntax::migrate::{converted, is_retired, migrate_with_format, press_property};
 use contract_syntax::{Attr, Expr, File, Node, Span, SyntaxError, TemplatePart};
 use css::Scope;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// Migrate retired syntax and scoped style values in one file.
 pub fn migrate_source(source: &str) -> Result<String, Vec<SyntaxError>> {
-    let (migrated, edits) = migrate_checked(source, scoped_edits)?;
+    let (migrated, edits) = migrate_with_format(source, scoped_edits)?;
     if edits.is_empty() {
         return Ok(migrated);
     }
@@ -212,8 +212,9 @@ fn task_warning(root: &str, child: &str, task: &contract_syntax::Task) -> Syntax
 type Edits = Vec<(Range<usize>, String)>;
 
 /// The edits that replace a file's scoped properties with their values, in source order.
-fn scoped_edits(source: &str) -> Result<Edits, Vec<SyntaxError>> {
-    if !source.contains("--")
+fn scoped_edits(source: &str, legacy: bool) -> Result<Edits, Vec<SyntaxError>> {
+    if !legacy
+        || !source.contains("--")
         || !scan_raw(source)
             .iter()
             .any(|t| t.kind == RawKind::Ident && t.text(source).starts_with("--"))

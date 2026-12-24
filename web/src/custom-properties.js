@@ -1,3 +1,6 @@
+function $customValue(value){
+  return typeof value==='number'||typeof value==='string'&&!value.includes('\0')?String(value):null;
+}
 function $customData(attrs){
   const css={};
   for(const name in attrs)if(name.startsWith('--')){

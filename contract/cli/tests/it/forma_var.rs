@@ -461,6 +461,21 @@ fn element_custom_properties_cost_no_native_plan_bytes() {
 }
 
 #[test]
+fn registered_insets_remain_style_rows() {
+    contract::compile(
+        r#"style Padding:
+  --exact-safe-area-inset-top="8px"
+component App:
+  view:
+    box class=Padding:
+      @media (min-width: 700px):
+        --exact-safe-area-inset-bottom="0px"
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
 fn custom_property_refusals_name_the_declaration_and_remedy() {
     for (name, value, hint) in [
         ("--exact-a", "1", "reserved"),

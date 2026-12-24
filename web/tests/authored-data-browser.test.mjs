@@ -27,7 +27,7 @@ beforeAll(async () => {
         expect(answer, 'a request has a declared reply').toBeDefined();
         return Response.json(await answer.promise);
       }
-      if (!/^((false|true)-(8|64)-(0|1)-false|(resource|refused-recovery)-(false|true)|cache-(false|true)-(1|2)|(snapshot-constant|snapshot-constant-seeded|input|plain-input|aggregate|aggregate-single|aggregate-many|projected-record|projected-record-cold|window-input|plain-window-input)-(false|true))$/.test(fixture)) {
+      if (!/^((false|true)-(8|64)-(0|1)-false|(resource|property|refused-recovery)-(false|true)|cache-(false|true)-(1|2)|(snapshot-constant|snapshot-constant-seeded|input|plain-input|aggregate|aggregate-single|aggregate-many|projected-record|projected-record-cold|window-input|plain-window-input)-(false|true))$/.test(fixture)) {
         return new Response('', { status: 404 });
       }
       let html = await Bun.file(join(root, fixture, 'site/index.html')).text();
@@ -515,6 +515,15 @@ for (const development of modes) {
     expect(await read(live)).toEqual(coldAfter);
   });
 
+  test(`an invalid custom property leaves the resource available (development=${development})`, async () => {
+    const [answer, pause, resume] = Array.from({ length: 3 }, () => Promise.withResolvers());
+    const page = await resourcePage(development, { answer: [answer], pause: [pause], resume: [resume] }, '', 'property');
+    answer.resolve('red\0blue');
+    await page.delivered(1);
+    expect(await page.reading()).toEqual(['ready', 'present', null]);
+    expect(await page.ink()).toBe('');
+  });
+
   test(`a refused resource value stays out and a fresh reply sets the attribute (development=${development})`, async () => {
     const [refused, accepted, pause, resume] = Array.from({ length: 4 }, () => Promise.withResolvers());
     const page = await resourcePage(development, { answer: [refused, accepted], pause: [pause], resume: [resume] });
@@ -656,6 +665,29 @@ async function propertyPage(name, selector, {path = '/', cold = false, init} = {
   return page;
 }
 
+test('a custom property alone selects the host inset', async () => {
+  const {evaluate} = await propertyPage('inset', '[data-testid=pane]', {cold: true});
+  const read = selector => `getComputedStyle(document.querySelector('${selector}')).getPropertyValue('--window-top').trim()`;
+  expect(await evaluate(read('[data-testid=pane]'))).toBe('0px');
+  const live = await propertyPage('live-inset', 'button');
+  expect(await live.evaluate(read('button'))).toBe('23px');
+  await live.evaluate("document.querySelector('button').click()");
+  expect(await live.evaluate(read('button'))).toBe('0px');
+});
+
+test('an authored progress value leaves the range gradient intact', async () => {
+  const {evaluate} = await propertyPage('range', 'input');
+  expect(await evaluate(`(() => {
+    const input = document.querySelector('input');
+    // Resolve the native track's background on the input with the same variables.
+    const track = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules])
+      .flatMap(rule => [...rule.cssRules ?? []]).find(rule => rule.selectorText?.includes('::-webkit-slider-runnable-track'));
+    input.style.background = track.style.background;
+    const style = getComputedStyle(input);
+    return [style.getPropertyValue('--progress'), style.backgroundImage.includes('linear-gradient')];
+  })()`)).toEqual(['42', true]);
+});
+
 test('the URL shell publishes its actual path parameter', async () => {
   const page = await propertyPage('shell', '[data-testid=pane]', {path: '/items/rose'});
   expect(await page.evaluate("getComputedStyle(document.querySelector('[data-testid=pane]')).getPropertyValue('--item')")).toBe('rose');
@@ -714,6 +746,9 @@ for (const name of ['surface', 'surface-dev']) test(`${name} preserves static an
     const pane = document.querySelector('[data-testid=pane]');
     return [pane.offsetWidth, pane.offsetHeight, getComputedStyle(pane).getPropertyValue('--ink')];
   })()`);
+  const clip = () => evaluate("getComputedStyle(document.querySelector('[data-testid=clip]')).clipPath");
+  const path = await clip();
+  expect(path.length).toBeGreaterThan(256);
   expect(await read()).toEqual([100, 40, 'green']);
   const editing = name === 'surface-dev';
   if (editing) {
@@ -725,6 +760,7 @@ for (const name of ['surface', 'surface-dev']) test(`${name} preserves static an
   }
   await evaluate("document.querySelector('button').click()");
   expect(await read()).toEqual([200, editing ? 60 : 40, '']);
+  expect(await clip()).toBe(path);
 });
 
 for (const name of ['recycle', 'surface-recycle']) test(`${name} drops custom properties owned by the previous row`, async () => {

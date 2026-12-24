@@ -52,7 +52,9 @@ Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android
 
 ## Publish a value to a web stylesheet
 
-Declare a [CSS custom property](https://www.w3.org/TR/css-variables-1/) on the element that owns the value. The web build writes it into the element's inline style. A stylesheet can read it on that element or a descendant, and a browser test can read it with `getComputedStyle(element).getPropertyValue("--slider-progress")`.
+Declare a [CSS custom property](https://www.w3.org/TR/css-variables-1/) on a built-in element that takes styles. On an SVG, put it on `svg` itself. Shapes inside it cannot declare one. On an app-owned native view such as `map-view`, `--accent` is a module prop.
+
+The web build publishes the property in the element's style. A stylesheet can read it on that element or a descendant, and a browser test can read it with `getComputedStyle(element).getPropertyValue("--slider-progress")`.
 
 ```contract
 component App:
@@ -71,9 +73,11 @@ Put `#fill { width: var(--slider-progress, 0%) }` in `assets/slider.css` and add
 - Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*` and `--x-*`.
 - Supply a string, a unitless number or an option of either. Use `none` or `""` to remove the declaration. For a boolean, write `--dragging=(dragging ? 1 : 0)`.
 - Choose the value on the element. Keep the declaration outside `style`, `@media`, state blocks such as `:hover` and parts such as `::backdrop`.
-- Give one CSS value with balanced quotes and brackets. Omit `<` and top-level `;`, `}` and `!`. The compiler refuses an invalid literal and the web page omits an invalid computed value.
+- Give one CSS value with balanced quotes and brackets. Omit `<` and top-level `;`, `}` and `!`. The compiler refuses an invalid literal. The page omits an invalid computed value, including text with a NUL character.
 
 In a Contract style row, `var(--name)` still names a [design token](forma.md). Native hosts check the declaration and omit it from the plan.
+
+`contract migrate` preserves declarations in Slate files. When converting older syntax to Slate, it inlines local CSS values in Contract styles where it can.
 
 ## States
 

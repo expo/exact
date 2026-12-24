@@ -12,7 +12,9 @@ use crate::state::{state_attr, STATES};
 
 impl Parser<'_> {
     pub(super) fn check_property_owner(name: &str, span: Span, owner: &str) -> R<()> {
-        if name.starts_with("--") {
+        // The four local inset overrides are typed style rows (LLP 1123 D9).
+        let inset = name.strip_prefix("--exact-safe-area-inset-");
+        if name.starts_with("--") && !matches!(inset, Some("top" | "right" | "bottom" | "left")) {
             return Err(SyntaxError {
                 id: "syntax-expected-attr",
                 message: format!("`{name}` cannot be declared in {owner}. Write it on the element and choose its value there"),

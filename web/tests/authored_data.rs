@@ -583,10 +583,12 @@ component App:
   view:
     main:
       column testId="pane" height=40 width=(wide ? 200 : 100) --ink=(wide ? none : some("green"))
+      box testId="clip" clip-path="path('M 0 0 PATH Z')" --ink=(wide ? none : some("blue"))
       button "Toggle" press=toggle
       remote-surface testId="slot":
         text "Slot"
 "#;
+    let surface = surface.replace("PATH", &"L 30 40 L 50 60 ".repeat(24));
     let shell = r#"routes nav:
   home "/" render=build
   item "/items/:id" render=request
@@ -625,6 +627,23 @@ component App:
         box --n=i height=42:
           text `row ${i} count ${count}`
 "#;
+    let inset = r#"component App:
+  view:
+    box testId="pane" --window-top="var(--exact-safe-area-inset-top, 91px)"
+"#;
+    let live_inset = r#"component App:
+  state show = false
+  action reveal:
+    show = true
+  view:
+    button "Show" press=reveal --window-top=(show ? "var(--exact-safe-area-inset-top, 91px)" : "23px")
+"#;
+    let range = r##"component App:
+  view:
+    input type="range" aria-label="Level" value=42 --progress=42:
+      ::slider-fill:
+        background-color="#336699"
+"##;
     let values = r#"component App:
   state samples = ["hello!", "red!x", "red!important", "red;position:fixed", "a<b", "a}", "f(]", "a[", "/*", "'x", "green", "'ok!;'", "fn(!)", "a\\!"]
   state show = true
@@ -639,10 +658,13 @@ component App:
     for (name, source, development) in [
         ("split", split.as_str(), false),
         ("shell", shell, false),
-        ("surface", surface, false),
-        ("surface-dev", surface, true),
+        ("surface", &surface, false),
+        ("surface-dev", &surface, true),
         ("recycle", rows, false),
         ("surface-recycle", &recycled, false),
+        ("range", range, false),
+        ("inset", inset, false),
+        ("live-inset", live_inset, false),
         ("values", values, false),
         ("viewport", viewport, false),
     ] {
@@ -763,6 +785,7 @@ component App
         );
         for (fixture, source) in [
             ("resource", source.clone()),
+            ("property", source.replace("data-tone=tone ", "")),
             (
                 "refused-recovery",
                 source.replace(

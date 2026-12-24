@@ -168,7 +168,11 @@ fn attribute(plan: &Plan, name: &str, value: Entry) -> Checked<Option<String>> {
         },
         None => {
             Helper::Data.require(plan);
-            format!("$dataValue({key},{})", value.js)
+            if name.starts_with("--") {
+                format!("$customValue({})", value.js)
+            } else {
+                format!("$dataValue({key},{})", value.js)
+            }
         }
     };
     Ok(Some(format!("{key}:{text}")))

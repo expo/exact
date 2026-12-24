@@ -154,8 +154,12 @@ pub fn word(name: &str) -> Option<&str> {
     name.strip_prefix("data-")
 }
 
-pub(crate) fn authored(name: &str) -> bool {
-    name.starts_with("--") || word(name).is_some()
+fn custom(tag: &str, name: &str) -> bool {
+    name.starts_with("--") && !crate::tags::style(name) && !crate::native::is_module_tag(tag)
+}
+
+pub(crate) fn authored(tag: &str, name: &str) -> bool {
+    word(name).is_some() || custom(tag, name)
 }
 
 /// The web publisher also checks keys before writing a declaration into HTML.
@@ -568,7 +572,7 @@ impl Lowerer<'_> {
             }
         }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
-        for a in attrs.iter().filter(|a| a.name.starts_with("--")) {
+        for a in attrs.iter().filter(|a| custom(tag, &a.name)) {
             match self.check_custom(a, scope) {
                 Err(error) => self.errors.push(error),
                 Ok(()) if self.cx.web_target || tag == "head" => words.push(a),
