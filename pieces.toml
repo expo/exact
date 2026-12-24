@@ -1611,6 +1611,7 @@ grow = [
   [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
   [129, "Lets a phone app send chosen saved states to its watch app, and lets the watch app take each one in a single turn when it can hold it."],
   [2, "A full swipe keeps Delete visible until the write finishes or the next horizontal drag dismisses it."],
+  [193, "A streaming chat can keep its growing last line in view while yielding to a drag or a jump and preserving the settled position across inset changes."],
 ]
 
 [[piece]]
