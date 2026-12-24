@@ -347,8 +347,19 @@ pub(crate) fn script(
         js.push(']');
     }
     js.push(';');
+    let preparation_failures = !plan.mutation_failures.is_empty()
+        && plan.fetches.iter().any(|f| {
+            !f.headers.is_empty() || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
+        });
     if crate::resource::sources::extended(plan) {
-        js.push_str(&crate::resource::sources::helpers(plan));
+        let mut helpers = crate::resource::sources::helpers(plan);
+        if preparation_failures {
+            helpers.patch(
+                "would have a line break');",
+                "would have a line break',{cause:'error'});",
+            )?;
+        }
+        js.push_str(&helpers);
     }
     let write_start = js.len();
     js.push_str(crate::tx_opt::apply_write(plan, development));
@@ -481,6 +492,13 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
+        if delivery && !plan.mutation_failures.is_empty() {
+            host::failure_actions(
+                &mut template,
+                preparation_failures,
+                !plan.resources.is_empty(),
+            )?;
+        }
         if development && !crate::admission::auth::declared(plan) {
             template.patch("crypto.randomUUID()", PREVIEW_ID)?;
         }
@@ -1250,15 +1268,18 @@ pub(crate) fn script(
     if plan.facts.tx_split {
         page.boot.writer = crate::region_tx::Writer::record(&mut js);
     }
+    // Positional adoption stamps component and list keys only if the root has one child per row.
+    // The startup and split readers already skip the script. Platform pages remove it below.
+    let count_keyed_rows =
+        page.stamp_keys && !cold_patch && !startup && !plan.facts.tx_split && !platform;
+    let navigation_shell = || {
+        crate::routes::joined(plan)
+            && plan.nodes.iter().enumerate().any(|(id, _)| {
+                crate::resource::navigation_shell(plan, exact_plan::NodesId(id as u32))
+            })
+    };
     let mut tail_remove = None;
-    if !remove_script
-        && crate::routes::joined(plan)
-        && plan
-            .nodes
-            .iter()
-            .enumerate()
-            .any(|(id, _)| crate::resource::navigation_shell(plan, exact_plan::NodesId(id as u32)))
-    {
+    if !remove_script && (count_keyed_rows || navigation_shell()) {
         tail_remove = Some(js.len());
         js.push_str(remove);
     }
