@@ -866,6 +866,14 @@ fn open(
     if let Some(m) = census.layout_marker(plan, site, tag, heading.is_some(), pressable, mask) {
         attrs.push_str(&format!(" data-exact-layout=\"{m}\""));
     }
+    if authored
+        .handlers
+        .iter()
+        .any(|id| plan.reads_mouse_offsets(&plan.handler(id)))
+    {
+        attrs.push_str(" data-exact-point");
+        page.cold.press_point |= records_press;
+    }
     if records_press && control_press && !crate::control::admission::outside(plan) {
         crate::control::admission::writer();
         attrs.push_str(" data-control-press");
