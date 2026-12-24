@@ -662,6 +662,8 @@ component App:
                 assert!(expected.remove(key), "{key}");
                 assert_eq!(lookup(key), None, "{key}");
             }
+        } else {
+            expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
         }
         let stop = "style.scroll_snap_stop";
         if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
