@@ -75,7 +75,8 @@ fn line(n: usize, words: &[&str]) -> Option<Line> {
         }
         ["held", ref words @ ..] => return held_line(n, words),
         ["draw", phase] => return Some(Line::Draw(number(phase)? as f32)),
-        ["args", hex] if hex.len() % 2 == 0 => {
+        // `from_str_radix` alone would take a leading `+`.
+        ["args", hex] if hex.len() % 2 == 0 && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
             let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
             let bytes: Option<Vec<u8>> = (0..hex.len()).step_by(2).map(byte).collect();
             return bytes.map(Line::Args);
@@ -919,9 +920,12 @@ pub fn write(command: &Command, world: &mut World, drawn: &Drawn) -> Result<Stri
     )
 }
 
+fn write_error(path: &Path, error: std::io::Error) -> String {
+    format!("{}: {error}; fix: name a writable path", path.display())
+}
+
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    std::fs::write(path, bytes)
-        .map_err(|e| format!("{}: {e}; fix: name a writable path", path.display()))
+    std::fs::write(path, bytes).map_err(|e| write_error(path, e))
 }
 
 fn write_capture(
@@ -958,7 +962,7 @@ fn write_with(
         let save = world.session.save()?;
         writer
             .replace(path, &save, |_| {})
-            .map_err(|error| format!("{}: {error}; fix: name a writable path", path.display()))?;
+            .map_err(|e| write_error(path, e))?;
     }
     world.persist()?;
     Ok(match (command.hash, &drawn.sound) {
