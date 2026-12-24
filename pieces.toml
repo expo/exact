@@ -625,6 +625,7 @@ grow = [
   [105, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
   [67, "The CLI names openBrowser when a chosen host cannot present a source link and preserves build requirements for apps that only list the package."],
   [1, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [17, "The iOS check compiles named TypeScript sources as the standalone build does and warns when the tools are missing."],
 ]
 
 [[piece]]
