@@ -429,6 +429,8 @@ grow = [
   [193, "The static web publisher checks computed image URLs against published assets and routes so an app can catch missing images at build time while keeping working redirects."],
   [231, "Web sign-in fields share a form for saved logins and preserve each field’s Enter action through page activation, navigation, repeated rows and embedded views."],
   [140, "Routed pages keep the first button press through script loading, including browser commands and presses on icons drawn by shared components."],
+  [636, "Deliver early image, frame and player events in order with presses and edits while preserving the user's playback choices."],
+  [17, "Publish toFixed, case mapping, replaceAll and encodeURIComponent over changing web state. A small release page refused these five calls when their value could change, although pages with a route or a text field already publish them."],
 ]
 
 [[piece]]
@@ -3461,6 +3463,7 @@ grow = [
   [212, "Choose the breaks of balanced flex lines, and resolve the gaps and limits of ordinary wrapping at the fitted width as Chromium does (LLP 1186.000 S5.3)."],
   [11, "Pass, on a text edit, the boxes that only add up the heights of their children, and write a changed pixel size without deriving what cannot change (LLP 1186.006)."],
   [52, "Lay out only the changed items of a long column of given height after an edit, answer an automatic size where a flex item's box is read, and keep the former answer of a held box without a copy (LLP 1186.006)."],
+  [26, "Tables size captions against the used columns, padding, borders and spacing so percentage margins stay aligned when the table changes width."],
 ]
 
 [[piece]]
