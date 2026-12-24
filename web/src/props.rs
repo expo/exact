@@ -314,10 +314,7 @@ pub(crate) fn editor_scope(control: bool, editable: bool) -> Result<(), String> 
 pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
     hatch(binding)
         || (binding.kind == exact_plan::BindingKind::Prop
-            // viewport_meta checks document policy before any element can own it.
-            && (binding.id == PropId::ViewportFit as u16
-                || binding.id == PropId::InteractiveWidget as u16
-                || binding.id == PropId::FocusGuide as u16
+            && (binding.id == PropId::FocusGuide as u16
                 || binding.id == PropId::GlassGroup as u16
                 || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
@@ -1426,7 +1423,7 @@ pub(crate) mod artwork;
 #[path = "viewport_meta.rs"]
 mod viewport;
 pub(crate) use artwork::symbol;
-pub(crate) use viewport::viewport_meta;
+pub(crate) use viewport::{settle_fits, viewport_meta};
 
 pub(crate) const RASTER_TINT: &str = "style tint_color on browser images needs a template image mask; use a symbol or inline SVG with currentColor";
 

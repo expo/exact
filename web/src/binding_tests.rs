@@ -473,6 +473,9 @@ fn a_shared_root_can_declare_one_document_fit() {
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert_eq!(html.matches(r#"<meta name="viewport""#).count(), 1);
         assert_eq!(html.matches("viewport-fit=").count(), 1);
+        assert!(!std::str::from_utf8(&site.files["404.html"])
+            .unwrap()
+            .contains("viewport-fit"));
         assert!(html.contains(r#"viewport-fit=contain,interactive-widget=resizes-content""#));
         assert!(html.contains("env(safe-area-inset-top)"));
         if !development {
@@ -517,6 +520,8 @@ fn a_document_fit_only_overrides_a_dynamic_root_binding() {
   action toggle:
     full = !full
   view:
+    let local = layout == "edge" ? "cover" : "auto"
+    let literal = "cover"
     main ROOT:
       button press=toggle CHILD:
         text (full ? "Full" : "Normal")
@@ -545,6 +550,8 @@ fn a_document_fit_only_overrides_a_dynamic_root_binding() {
             (Some("auto"), r#"viewport-fit="cover""#, "", "conflicts"),
             (Some("auto"), "viewport-fit=fixed", "", "conflicts"),
             (Some("auto"), "viewport-fit=chosen", "", "conflicts"),
+            (Some("auto"), "viewport-fit=literal", "", "conflicts"),
+            (Some("auto"), "viewport-fit=local", "", "viewport-fit"),
             (
                 None,
                 r#"interactive-widget=(true ? "resizes-content" : "resizes-visual")"#,
@@ -562,6 +569,27 @@ fn a_document_fit_only_overrides_a_dynamic_root_binding() {
                 "{development} {setting:?} {root} {child}: {:?}",
                 result.findings
             );
+        }
+
+        // The page that mounts a fragment or a module owns the tag.
+        for (setting, fragment) in [(None, true), (Some("auto"), true), (Some("auto"), false)] {
+            let mut manifest = serde_json::json!({"app":{"id":"dev.exact.shared","name":"Shared"}});
+            if let Some(fit) = setting {
+                manifest["web_viewport_fit"] = fit.into();
+            }
+            let root = if fragment { "" } else { dynamic };
+            let child = if fragment { dynamic } else { "" };
+            let contract = source.replace("ROOT", root).replace("CHILD", child);
+            let (_dir, mut request) = crate::regressions_tests::fixture(&contract);
+            std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
+            request.development = development;
+            request.fragment = fragment.then(|| "mount".into());
+            let result = if fragment {
+                crate::build(&request)
+            } else {
+                crate::build_embed(&request, &Default::default())
+            };
+            assert_ne!(result.exit_code, 0, "{development} {setting:?} {fragment}");
         }
     }
 }

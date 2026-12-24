@@ -1,11 +1,53 @@
 //! The viewport policy a document states before it has layout.
+use crate::active::{reads_resource, walk};
+use crate::bindings::constant_value;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
 use exact_kernel_style::PropId;
+use exact_plan::{BindingKind, Code, Opcode, Value};
 
-/// The viewport tag's values after the width and scale. `document_fit` is the app's own
-/// choice for standalone documents. It stands in for a fit that the root computes at
-/// runtime, and every fit known at build time must agree with it.
+/// Write each `viewport-fit` as a constant where the app declares `document_fit`. A fit that
+/// reads state or a resource takes that value on the root and stays as it is elsewhere, for
+/// `viewport_meta` to refuse. The page then has no fit to compute or to watch.
+pub(crate) fn settle_fits(compiled: &mut exact_plan::Plan, document_fit: &str) {
+    let plan = Plan::new(compiled);
+    let mut settled = Vec::new();
+    for node in plan.nodes.iter() {
+        for id in node.bindings.iter() {
+            let binding = plan.binding(id);
+            if binding.kind != BindingKind::Prop || binding.id != PropId::ViewportFit as u16 {
+                continue;
+            }
+            let value = known(&plan, binding.expr).or_else(|| {
+                (node.parent.is_none() && node.arm.is_none() && live(&plan, binding.expr))
+                    .then(|| Value::str(document_fit))
+            });
+            settled.extend(value.filter(|v| v.as_str().is_some()).map(|v| (id, v)));
+        }
+    }
+    for (id, value) in settled {
+        let expr = crate::viewport_pointer::literal(compiled, &value);
+        compiled.bindings.to_mut()[id.0 as usize].expr = expr;
+    }
+}
+
+fn known(plan: &Plan, code: Code) -> Option<Value> {
+    // Lowering reads through a `let` of the view, which the evaluator cannot run.
+    let printed = lower(plan, code, &Scope::default()).ok();
+    printed
+        .and_then(|text| serde_json::from_str::<String>(&text).ok())
+        .map(Value::str)
+        .or_else(|| constant_value(plan, code))
+}
+
+fn live(plan: &Plan, code: Code) -> bool {
+    walk(plan, vec![code])
+        .iter()
+        .any(|op| op.op == Opcode::LoadSlot || reads_resource(op.op))
+}
+
+/// The viewport tag's values after the width and scale. Every fit must agree with
+/// `document_fit`, the app's own choice for its standalone documents.
 pub(crate) fn viewport_meta(
     plan: &Plan,
     fragment: bool,
@@ -28,29 +70,23 @@ pub(crate) fn viewport_meta(
         if fragment && prop == PropId::ViewportFit {
             continue;
         }
-        let fit = document_fit.filter(|_| prop == PropId::ViewportFit);
-        let mut selected = fit.map(str::to_owned);
+        let mut selected = document_fit
+            .filter(|_| prop == PropId::ViewportFit)
+            .map(str::to_owned);
         for (site, node) in plan.nodes.iter().enumerate() {
-            for binding in crate::plan::bindings(plan, &node).filter(|binding| {
-                binding.kind == exact_plan::BindingKind::Prop && binding.id == prop as u16
-            }) {
+            for binding in crate::plan::bindings(plan, &node)
+                .filter(|binding| binding.kind == BindingKind::Prop && binding.id == prop as u16)
+            {
                 if prop == PropId::InteractiveWidget && (fragment || root != Some(site)) {
                     return Err((
                         site,
                         format!("{name} belongs on the first root of a standalone document"),
                     ));
                 }
-                let value = match fit {
-                    // Evaluate, since a development build prints a derive as a read.
-                    Some(fit) => match crate::bindings::constant_value(plan, binding.expr) {
-                        Some(value) => value.as_str().map(str::to_owned),
-                        None => (root == Some(site)).then(|| fit.to_owned()),
-                    },
-                    None => lower(plan, binding.expr, &Scope::default())
-                        .ok()
-                        .and_then(|value| serde_json::from_str(&value).ok()),
-                }
-                .ok_or_else(|| (site, format!("{name} needs constant document metadata")))?;
+                let value: String = lower(plan, binding.expr, &Scope::default())
+                    .ok()
+                    .and_then(|value| serde_json::from_str(&value).ok())
+                    .ok_or_else(|| (site, format!("{name} needs constant document metadata")))?;
                 if !choices.contains(&value.as_str())
                     || selected.as_ref().is_some_and(|old| old != &value)
                 {

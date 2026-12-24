@@ -550,6 +550,11 @@ fn prepare_inner(
         || json!({"bytes":inputs.values().map(Vec::len).sum::<usize>()}),
     );
     let comparing = timed();
+    let standalone = options.fragment.is_none() && census.embed.is_none();
+    let document_fit = manifest["web_viewport_fit"].as_str().filter(|_| standalone);
+    if let Some(fit) = document_fit {
+        projection::props::settle_fits(&mut compiled, fit);
+    }
     let grouped_pointer = if options.fragment.is_none() {
         let grouped = grouped::pointer_checks(&compiled);
         census.pointer = viewport_pointer::lower(&mut compiled);
@@ -637,7 +642,6 @@ fn prepare_inner(
                 .map_err(input_error("Choose a cookie-safe app base path"))?,
         });
     }
-    let standalone = options.fragment.is_none() && census.embed.is_none();
     let collected = assets::collect(
         &plan,
         app,
@@ -730,17 +734,18 @@ fn prepare_inner(
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
     grouped::admit(&plan, map, app, census, &grouped_pointer);
-    let fit = manifest["web_viewport_fit"].as_str();
-    let viewport_meta = projection::props::viewport_meta(&plan, options.fragment.is_some(), fit)
-        .map_err(|(site, why)| {
-            let mut diagnostic = refusal(
+    let viewport_meta =
+        projection::props::viewport_meta(&plan, options.fragment.is_some(), document_fit).map_err(
+            |(site, why)| {
+                let mut diagnostic = refusal(
                 diagnostic::STATIC,
                 why,
-                "Use a fixed policy for each document. For a dynamic root fit, set web_viewport_fit in app.json.",
+                "Use one constant policy. For a root that computes its fit, set web_viewport_fit",
             );
-            diagnostic.range = provenance::range(map, site, app).ok();
-            diagnostic
-        });
+                diagnostic.range = provenance::range(map, site, app).ok();
+                diagnostic
+            },
+        );
     let mut digest = Sha256::new();
     digest.update(b"exact-static-web-v1\0");
     for (name, bytes) in &inputs {
