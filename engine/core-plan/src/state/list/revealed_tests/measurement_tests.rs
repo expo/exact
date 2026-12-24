@@ -21,17 +21,29 @@ fn quiet_steps_keep_the_reader_and_refill_from_the_last_report() {
             settle(s, list, start - direction * 200.);
             settle(s, list, start);
         }
-        // A 200-point report leaves 190 points of measured travel in front.
+        // A 200-point report leaves 190 points of measured travel. UIKit
+        // requests another report after 105 points of the 300-point lead.
+        let uikit = crate::DYNAMIC
+            .admission_host()
+            .uikit_viewport(crate::DYNAMIC.style_column);
+        let stride = if uikit { 6.5 } else { 12.5 };
         for i in 1..=16 {
-            let at = start + direction * f64::from(i) * 12.5;
+            let distance = if i == 16 { 200. } else { f64::from(i) * stride };
+            let at = start + direction * distance;
             settle(&mut every, other, at);
             assert_eq!(quiet.move_quiet_window(id, at), i < 16);
             if i == 16 {
                 settle(&mut quiet, id, at);
-                assert_eq!(
-                    quiet.window_quiet_interval(id),
-                    crate::lists::fixed_row_interval(start, at, 200., 3200., 40.)
-                );
+                let (mut lo, mut hi) =
+                    crate::lists::fixed_row_interval(start, at, 200., 3200., 40.).unwrap();
+                if uikit {
+                    if direction > 0. {
+                        hi = at + 105.;
+                    } else {
+                        lo = at - 105.;
+                    }
+                }
+                assert_eq!(quiet.window_quiet_interval(id), Some((lo, hi)));
             }
             assert_eq!(quiet.window_position(id), every.window_position(other));
             assert_eq!(
@@ -67,7 +79,7 @@ fn resizing_after_quiet_travel_matches_reporting_every_step() {
             let mut s = crate::boot(&plan, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
             drain(&mut s);
             let id = s.target("window").unwrap();
-            settle(&mut s, id, 1200.);
+            settle(&mut s, id, 1000.);
             settle(&mut s, id, 1400.);
             // The final resize makes the 150 points of travel exceed three viewports.
             for at in [1450., 1500., 1550.] {
@@ -639,7 +651,7 @@ fn uikit_crossing_a_tall_card_keeps_the_previous_card_for_the_next_report() {
 
 #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
 #[test]
-fn uikit_quiet_steps_spend_the_fling_buffer_without_renewing_it() {
+fn uikit_quiet_steps_gradually_reduce_the_fling_buffer() {
     let source = r#"component App:
   view:
     list virtualized=true listStyle="none" height=800 width=120 estimated-item-height=65 testId="window":
@@ -649,6 +661,8 @@ fn uikit_quiet_steps_spend_the_fling_buffer_without_renewing_it() {
     for (start, direction, step, buffer) in [
         (0., 1., 800., 1200.),
         (4530., -1., 800., 1200.),
+        (0., 1., 1440., 1944.),
+        (4530., -1., 1440., 1944.),
         (0., 1., 1600., 2160.),
         (4530., -1., 1600., 2160.),
     ] {
@@ -691,4 +705,35 @@ fn uikit_quiet_steps_spend_the_fling_buffer_without_renewing_it() {
         assert!(lead(edge, travel) < 865., "still carrying the fling buffer");
         assert!(reports <= 7, "{reports} reports for 64 steps");
     }
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn uikit_only_shortens_quiet_travel_for_small_rows_without_a_scroll_handler() {
+    let source = r#"component App
+  state position = 0
+  action moved(x: number, y: number)
+    position = y
+  view
+    list virtualized=true listStyle="none" height=800 width=120 estimated-item-height=280 testId="window"
+      for i in range(82) key=i
+        view height=280
+"#;
+    // At 280 points a row just fits the ordinary quiet distance.
+    for (height, limit) in [("280", 1220.), ("281", 1490.)] {
+        let (mut s, id) = uikit_list(&source.replace("280", height), 800);
+        settle(&mut s, id, 0.);
+        settle(&mut s, id, 800.);
+        assert_eq!(s.window_quiet_interval(id).unwrap().1, limit, "{height}");
+    }
+    let source = source
+        .replace("280", "65")
+        .replace("listStyle", "scroll=moved listStyle");
+    let (mut s, id) = uikit_list(&source, 800);
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 1600.);
+    assert_eq!(s.window_quiet_interval(id), None);
+    assert_eq!(mounted_rows(&s, id).last(), Some(&70));
+    settle(&mut s, id, 1632.);
+    assert_eq!(mounted_rows(&s, id).last(), Some(&49));
 }

@@ -1315,3 +1315,26 @@ fn mac_keeps_only_the_contiguous_reserve_after_a_deferred_prepend() {
         assert!(!lab.mounted(&format!("item-{}", first + 200)));
     }
 }
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn uikit_releases_the_fling_buffer_on_the_resting_report() {
+    let source = r#"component App
+  view
+    list virtualized=true listStyle="none" height=800 width=320 estimated-item-height=65 testId="list"
+      for i in range(82) key=i
+        view height=65 testId=`item-${i}`
+"#;
+    let mut lab = Lab::with_screen(source, Some(0.), 800.);
+    lab.scroll(0., 4530.);
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(1600., 4530.);
+    assert!(lab.mounted("item-70"));
+    assert!(!lab.mounted("item-71"));
+    assert!(lab.engine.scroll_quiet_interval(lab.list).unwrap().1 >= 1800.);
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(1800., 4530.);
+    // The visible rows end at 2,600. One more viewport ends within row 52.
+    assert!(lab.mounted("item-52"));
+    assert!(!lab.mounted("item-53"));
+}

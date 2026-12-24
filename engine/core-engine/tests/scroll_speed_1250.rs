@@ -1,5 +1,6 @@
 //! W1 tests for LLP 1250.000 D3 (`scroll_quiet_interval`) and D4 (`revision.replaces` row pairing).
 use exact_core_engine::{CoreEngine, HostInputs};
+use exact_core_plan::StyleColumn;
 use exact_engine_api::*;
 use exact_scene::Table;
 
@@ -16,6 +17,10 @@ fn boot(source: &str) -> (CoreEngine, u32) {
 }
 
 fn boot_report(source: &str) -> (CoreEngine, exact_scene::Observation) {
+    boot_column(source, StyleColumn::Web)
+}
+
+fn boot_column(source: &str, column: StyleColumn) -> (CoreEngine, exact_scene::Observation) {
     let plan = contract::compile(source).unwrap();
     let host = HostInputs {
         viewport: Viewport {
@@ -24,7 +29,7 @@ fn boot_report(source: &str) -> (CoreEngine, exact_scene::Observation) {
             font: 16.,
         },
         platform: Box::new(Fixed),
-        column: exact_kernel_style::style::metrics::Column::Web,
+        column,
     };
     let mut engine = CoreEngine::new(&plan, 1, host).unwrap();
     #[cfg(not(target_os = "android"))]
@@ -168,9 +173,26 @@ fn scroll_quiet_returns_bounded_interval_for_settled_list_and_respects_follow_en
     }
 }
 
+fn row(engine: &mut CoreEngine, index: usize) -> Option<u32> {
+    let Ok(Answered::Node(id)) = engine.sync(Question::Find {
+        test_id: format!("row-{index}"),
+    }) else {
+        panic!("failed to query row {index}")
+    };
+    id
+}
+
 #[test]
 fn directional_refills_grow_gradually_and_keep_fast_fling_coverage() {
-    let (mut engine, list) = boot(VIRTUAL_LIST);
+    check_refills(StyleColumn::Web, cfg!(target_os = "ios"));
+    #[cfg(not(any(target_os = "ios", exact_host_appkit, exact_android_canvas)))]
+    check_refills(StyleColumn::Ios, true);
+}
+
+fn check_refills(column: StyleColumn, uikit: bool) {
+    let source = VIRTUAL_LIST.replace("row width=", "row testId=`row-${i}` width=");
+    let (mut engine, scroll) = boot_column(&source, column);
+    let list = scroll.node;
     let _ = scroll_and_take(&mut engine, list, ScrollMotion::Offset(0.));
     let _ = scroll_and_take(&mut engine, list, ScrollMotion::Offset(400.));
     // A 200-point viewport retains a 130-point guard. Rows round the
@@ -198,11 +220,31 @@ fn directional_refills_grow_gradually_and_keep_fast_fling_coverage() {
             } else {
                 (ahead, 200.)
             };
-            let buffer = front + 130.;
+            // UIKit can ask for a report before reaching the guard.
+            // Check the mounted edge independently of the quiet interval.
+            let (inside, outside) = if direction > 0. {
+                let end = ((at + 200. + ahead) / 40.).ceil() as usize;
+                (end - 1, end)
+            } else {
+                let start = ((at - ahead) / 40.).floor() as usize;
+                (start, start - 1)
+            };
             assert!(
-                (ahead - 1.0..ahead + 40.).contains(&buffer),
-                "step {step} direction {direction} mounted {buffer} points ahead"
+                row(&mut engine, inside).is_some(),
+                "missing row {inside} at {at}"
             );
+            assert!(
+                row(&mut engine, outside).is_none(),
+                "extra row {outside} at {at}"
+            );
+            if uikit {
+                assert!(
+                    (front - 0.35 * ahead).abs() < 0.2,
+                    "step {step} travel {front}"
+                );
+            } else {
+                assert!((ahead - 1.0..ahead + 40.).contains(&(front + 130.)));
+            }
             assert!(
                 (trailing..trailing + 40.).contains(&(back + 130.)),
                 "step {step} direction {direction} mounted {} points behind",
@@ -219,14 +261,6 @@ fn a_stationary_pane_keeps_measured_rows_through_a_small_height_change() {
         .replace("row width=", "row testId=`row-${i}` width=");
     let (mut engine, list) = boot(&source);
     let _ = scroll_and_take(&mut engine, list, ScrollMotion::Offset(0.));
-    let row = |engine: &mut CoreEngine, index: usize| {
-        let Ok(Answered::Node(id)) = engine.sync(Question::Find {
-            test_id: format!("row-{index}"),
-        }) else {
-            panic!("failed to query row {index}")
-        };
-        id
-    };
     let last = row(&mut engine, 9).expect("ten rows at height 200");
     let resize = |engine: &mut CoreEngine, height| {
         assert_eq!(
