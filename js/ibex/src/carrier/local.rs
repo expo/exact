@@ -128,10 +128,6 @@ impl Drop for Invocation {
         if self.engine.is_retired() || !self.engine.last_used_template() {
             return;
         }
-        // the shell may be reused by a different call. release the sink before borrowing the pool.
-        if let Some(vm) = self.engine.pooled_vm.as_mut() {
-            drop(vm.take_profiler());
-        }
         let Some(pool) = self.shell_pool.upgrade() else {
             return;
         };
@@ -171,9 +167,8 @@ impl IbexAppCarrier {
         )
     }
 
-    /// observe just this invocation, including turns after a provider replies.
-    /// the profiler is attached after realm preparation and dies with the call.
-    /// pass the same frame collector to `complete_observed` for later turns.
+    /// Profile one invocation after realm preparation, including provider continuations.
+    /// Pass the same frame collector to `complete_observed` for later turns.
     pub fn start_profiled_local_call(
         &self,
         source: &str,
@@ -355,18 +350,18 @@ impl Invocation {
         let vm = engine.pooled_vm.as_mut().unwrap();
         let exports = vm.push_root(initial);
         let params = decode_plan_bytes_args_to_vm(vm, args, Some(&signature.args))?;
+        // A profiled VM owns its sink until it drops. Keep it out of the pool so
+        // ordinary calls have no profiler cleanup on completion or cancellation.
+        let shell_pool = if let Some(profiler) = profiler {
+            vm.set_profiler(Some(profiler));
+            Weak::new()
+        } else {
+            Rc::downgrade(pool)
+        };
         let ret = {
             let _gate = engine.http_gate(target, source);
             let vm = engine.pooled_vm.as_mut().unwrap();
-            Host::invoke_observed(
-                vm,
-                &engine.config,
-                exports,
-                source,
-                params,
-                profiler,
-                on_throw,
-            )?
+            Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw)?
         };
         let vm = engine.pooled_vm.as_mut().unwrap();
         let promise = vm.push_root(ret);
@@ -378,7 +373,7 @@ impl Invocation {
             result: signature.result.clone(),
             exports,
             promise,
-            shell_pool: Rc::downgrade(pool),
+            shell_pool,
         })
     }
 
@@ -437,7 +432,7 @@ impl Host {
         source: &str,
         params: std::ops::Range<usize>,
     ) -> Result<JsValue, RuntimeFault> {
-        Self::invoke_observed(vm, config, exports, source, params, None, |_| {})
+        Self::invoke_observed(vm, config, exports, source, params, |_| {})
     }
 
     fn invoke_observed(
@@ -446,7 +441,6 @@ impl Host {
         exports: usize,
         source: &str,
         params: std::ops::Range<usize>,
-        profiler: Option<Box<dyn ProfilerSink>>,
         mut on_throw: impl FnMut(&[ResolvedFrame]),
     ) -> Result<JsValue, RuntimeFault> {
         let atom = vm.roots.atoms.intern(source);
@@ -457,9 +451,6 @@ impl Host {
             return Err(RuntimeFault::UnknownExport {
                 name: source.into(),
             });
-        }
-        if let Some(profiler) = profiler {
-            vm.set_profiler(Some(profiler));
         }
         call_with_rooted_args(vm, callee, params).map_err(|e| thrown(vm, e, config, on_throw))
     }

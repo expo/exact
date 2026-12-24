@@ -337,8 +337,8 @@ pub(crate) fn input<'a>(app: &Path, path: &'a Path) -> Result<&'a Path, Box<Diag
     })
 }
 
-// the compiler watches local providers for every host. only the web adapter and
-// shared declarations contribute to this receipt (llp 1172.008.003 d3).
+// The compiler watches providers for every host. The web receipt covers only
+// the web adapter and shared declarations (LLP 1172.008.003 D3).
 pub(crate) fn web_watches<'a>(
     app: &Path,
     paths: &'a [PathBuf],

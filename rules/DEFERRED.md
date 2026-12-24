@@ -397,6 +397,11 @@ than the beta still needs that reason answered.
   ([LLP 1209.004](../llp/1209.004-fault-capture-symbolication-and-telemetry.rfc.md) D1): one
   optional `P9` fault-capture link unit plus `exact symbolicate` over build-time release symbol
   archives (0 B when unconfigured).
+- **App-owned Sentry reporting** (LLP 1209.004 D3). The owner waiver of
+  2026-12-23 covers the [checkout example](../apps/sentry/GUIDE.md) on
+  web, iOS, macOS and Android. The app selects the SDK and controls
+  consent, tracing, profiling and replay. Shared field telemetry stays
+  separate from the example.
 - **Table-generated beta editor basics**
   ([LLP 1209.009](../llp/1209.009-authoring-ergonomics-and-ide-tooling.rfc.md) D3): compiler-table
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.

@@ -15,7 +15,7 @@ function compile(app, site) {
 function recipe(root) {
   const file = join(sample, '../../contract/reference/docs/recipes/sentry.md');
   const guide = readFileSync(file, 'utf8');
-  const ts = [...guide.matchAll(/^```ts\n([\s\S]*?)^```$/gm)].map(match => match[1]);
+  const ts = [...guide.matchAll(/^```ts app\.ts\n([\s\S]*?)^```$/gm)].map(match => match[1]);
   const contract = guide.match(/^```contract\n([\s\S]*?)^```$/m)[1];
   const app = join(root, 'recipe');
   mkdirSync(app);
@@ -23,7 +23,7 @@ function recipe(root) {
     cpSync(join(sample, path), join(app, path), { recursive: true });
   }
   writeFileSync(join(app, 'app.contract'), contract);
-  writeFileSync(join(app, 'app.ts'), ts[0] + '\n' + ts.at(-1));
+  writeFileSync(join(app, 'app.ts'), ts.join('\n'));
   execFileSync('exact', ['check', join(app, 'app.contract'), '--strict']);
   const plan = join(root, 'app.plan');
   const source = join(app, 'app.contract');

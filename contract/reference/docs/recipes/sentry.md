@@ -1,8 +1,11 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: report a failed action to Sentry
 
-A mutation turns a rejected promise into a result the view can handle.
-Report the error inside the TypeScript operation while its stack is
-available. Keep the failure path the caller already uses.
+Report a failed checkout from TypeScript while its stack is available.
+Let the caller handle the original failure even if reporting fails.
+
+**Targets** Web, iOS, Android, macOS
 
 Run [the Sentry example](https://github.com/expo/exact/tree/main/apps/sentry)
 in an Exact checkout. Start the receiver in its own terminal.
@@ -27,7 +30,7 @@ This registers `local/reporter` and adds its sources. The app owns the
 implementation. See the example for other targets. Start reporting once
 you have permission. In `app.ts`, begin with the loopback address.
 
-```ts
+```ts app.ts
 import { initialize } from 'local/reporter';
 import { reportingOptions } from './report';
 
@@ -75,7 +78,7 @@ copy. With the reporting resource above, use `--skip startReporting`.
 For an app without that resource, use `--initialize startReporting`.
 The wrapper then waits for the function before each operation and
 reports only when it returns `true`. Skip operations you already
-report. The example's README covers the build steps and limitations.
+report. The [guide](../../../../apps/sentry/GUIDE.md#cover-several-typescript-operations) covers the build steps and limitations.
 
 ## Report a request that failed in Contract
 
@@ -86,7 +89,7 @@ and wrapping its source with `reportAction` can report the same error twice.
 For a small test, keep `startReporting` above. Put these functions beside
 it in `app.ts`. Replace `saveOrder` with your real source after testing.
 
-```ts
+```ts app.ts
 import { captureException } from 'local/reporter';
 import { reportContractFailure } from './report';
 
