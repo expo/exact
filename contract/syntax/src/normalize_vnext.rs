@@ -18,7 +18,7 @@
 
 use crate::ast::vnext::{FragmentDecl, MatchPattern, VNextSyntax, STYLE_LIST_ATTR};
 use crate::ast::{
-    Attr, Component, Expr, Field, File, Node, ResourceDecl, ShapeDecl, Stmt, StyleDecl, TypeExpr,
+    Action, Attr, Component, Expr, Field, File, Node, Param, ResourceDecl, ShapeDecl, Stmt, StyleDecl, TypeExpr,
 };
 use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -146,6 +146,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     }
 
     crate::scope::fill_shape_field_defaults(file);
+    synthesize_action_prop_noops(file);
     crate::inline::routes::normalize_stack_splits(file);
     Ok(())
 }
@@ -1370,4 +1371,86 @@ fn desugar_binds_in_nodes(
 #[allow(dead_code)]
 fn _pattern_check(p: &MatchPattern) -> usize {
     p.bindings().len()
+}
+
+/// Rewrite `prop: action = noop` (and `prop: action(T...) = noop`) defaults into
+/// synthesized empty actions on the root component (and any non-root component that
+/// omits the prop when calling it, for compiled/framed callers) so callers can omit
+/// optional callbacks.
+fn synthesize_action_prop_noops(file: &mut File) {
+    let Some(vn) = file.names.vnext() else {
+        return;
+    };
+    if vn.prop_defaults.is_empty() || file.components.is_empty() {
+        return;
+    }
+    let mut rewrites: Vec<((String, String), Vec<TypeExpr>, crate::Span)> = Vec::new();
+    for ((comp_name, prop_name), def_expr) in &vn.prop_defaults {
+        let Expr::Ident(id, span) = def_expr else {
+            continue;
+        };
+        if id != "noop" {
+            continue;
+        }
+        let Some(comp) = file.components.iter().find(|c| &c.name == comp_name) else {
+            continue;
+        };
+        let Some(prop) = comp.props.iter().find(|p| &p.name == prop_name) else {
+            continue;
+        };
+        let Some(ty) = &prop.ty else {
+            continue;
+        };
+        if !crate::inline::is_action(ty) {
+            continue;
+        }
+        let params = match ty {
+            TypeExpr::Action(Some(ps), _) => ps.clone(),
+            _ => Vec::new(),
+        };
+        rewrites.push(((comp_name.clone(), prop_name.clone()), params, *span));
+    }
+    if rewrites.is_empty() {
+        return;
+    }
+    let base_idx = file.components[0]
+        .actions
+        .iter()
+        .filter_map(|a| a.name.strip_prefix("@noop:")?.parse::<usize>().ok())
+        .max()
+        .map_or(0, |m| m + 1);
+    for (offset, (key, param_tys, span)) in rewrites.into_iter().enumerate() {
+        let synth_name = format!("@noop:{}", base_idx + offset);
+        let params: Vec<Param> = param_tys
+            .into_iter()
+            .enumerate()
+            .map(|(i, ty)| Param {
+                name: format!("_p{i}"),
+                ty: Some(ty),
+                span,
+            })
+            .collect();
+        let stub = Action {
+            name: synth_name.clone(),
+            params,
+            requires: Vec::new(),
+            body: Vec::new(),
+            span,
+        };
+        file.components[0].actions.push(stub.clone());
+        for comp in file.components.iter_mut().skip(1) {
+            let omits_prop = Node::walk(&comp.view).any(|n| match n {
+                Node::Use { name, args, .. } if name == &key.0 => {
+                    !args.iter().any(|a| a.name == key.1)
+                }
+                _ => false,
+            });
+            if omits_prop && !comp.actions.iter().any(|a| a.name == synth_name) {
+                comp.actions.push(stub.clone());
+            }
+        }
+        if let Some(def) = file.names.vnext_mut().prop_defaults.get_mut(&key) {
+            *def = Expr::Ident(synth_name, span);
+        }
+    }
 }

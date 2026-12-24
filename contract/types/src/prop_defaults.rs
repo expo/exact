@@ -45,15 +45,21 @@ fn check_default(
     default: &Expr,
 ) -> Result<(), TypeError> {
     let component = c.declared_name();
-    // Only a component declares actions, so no file-level value is one.
-    if matches!(want, Ty::Action(_)) && !matches!(default, Expr::Hole(_)) {
-        return Err(TypeError::new(
-            "type-prop",
-            format!(
-                "`{prop}` is an `action` prop, which takes no default: only a component declares actions, and a default is read outside every component. Pass an action where `{component}` is used"
-            ),
-            default.span(),
-        ));
+    // Only a component declares actions, so no file-level value is one,
+    // except the synthesized empty action default (`= noop`, lowered to `@noop:<idx>`).
+    if matches!(want, Ty::Action(_)) {
+        if matches!(default, Expr::Ident(name, _) if name.starts_with("@noop:")) {
+            return Ok(());
+        }
+        if !matches!(default, Expr::Hole(_)) {
+            return Err(TypeError::new(
+                "type-prop",
+                format!(
+                    "`{prop}` is an `action` prop, which takes no default: only a component declares actions, and a default is read outside every component. Pass an action where `{component}` is used"
+                ),
+                default.span(),
+            ));
+        }
     }
     let scope = Scope::default();
     let have = infer(default, &scope, &types.shapes).map_err(|mut e| {

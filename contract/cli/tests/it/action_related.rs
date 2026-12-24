@@ -357,3 +357,27 @@ component Item:
     assert!(error.message.contains("pick"), "{error}");
     contract::compile(&source.replace("callback()", "callback(1)")).unwrap();
 }
+
+#[test]
+fn action_prop_default_noop_allows_omitting_optional_callbacks() {
+    let source = r#"component App:
+  state hits = 0
+  action record(n: number):
+    hits = hits + n
+  view:
+    column:
+      Modal()
+      Modal(closed=record)
+      Wrapper()
+      text `${hits}`
+component Wrapper:
+  view:
+    Modal()
+component Modal(closed: action(number) = noop, dismissed: action = noop):
+  view:
+    column:
+      button "Close" press=closed(1)
+      button "Dismiss" press=dismissed()
+"#;
+    contract::compile(source).unwrap();
+}
