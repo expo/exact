@@ -424,7 +424,10 @@ test('Markdown block handle moves whole source ranges with one Undo',async()=>{
     await page.keyboard.press('ControlOrMeta+z');
     expect(await model()).toBe(source);
     await hover(3);
+    // Undo can report its restored selection after the next pointer movement.
+    await field.dispatchEvent('selectionchange');
     await button.click();
+    expect(await selected()).toBe(title);
     await down.click();
     expect(await model()).toBe([note,title,plan].join('\n\n'));
     await page.keyboard.press('ControlOrMeta+z');
