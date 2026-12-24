@@ -18,7 +18,7 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   weak var host: SessionView?
   private let names: Set<String>
   private var bindings: [String: UInt32] = [:], initialWidths: [String: CGFloat] = [:]
-  private let split = MacDividers()
+  private let split = MacWorkspaceDividers()
   fileprivate var table: MacDataTable?
   private let preferences: UserDefaults?
   private var layout: MacWorkspaceLayout
@@ -259,14 +259,8 @@ final class MacWorkspace: NSObject, NSSplitViewDelegate {
   }
 }
 
-private final class MacDividers: NSSplitView {
+private final class MacWorkspaceDividers: MacDividers {
   private(set) var dragging = false
-
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    guard !isHidden, frame.contains(point), let superview else { return nil }
-    let local = convert(point, from: superview)
-    return arrangedSubviews.dropLast().contains { abs($0.frame.maxX - local.x) <= 3 } ? self : nil
-  }
 
   override func mouseDown(with event: NSEvent) {
     dragging = true

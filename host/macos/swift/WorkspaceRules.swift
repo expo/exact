@@ -19,10 +19,13 @@ enum MacDrop {
 enum MacPaneResize {
   static let editorMinimum: CGFloat = 420
   // Reserve space for the editor, including after a window shrink.
-  static func width(proposal: CGFloat, total: CGFloat, other: CGFloat, min: CGFloat, max: CGFloat)
+  static func width(
+    proposal: CGFloat, total: CGFloat, other: CGFloat, min: CGFloat, max: CGFloat,
+    reserve: CGFloat = editorMinimum
+  )
     -> CGFloat
   {
-    Swift.max(min, Swift.min(proposal.rounded(), max, total - other - editorMinimum))
+    Swift.max(min, Swift.min(proposal.rounded(), max, total - other - reserve))
   }
 }
 

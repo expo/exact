@@ -61,6 +61,22 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
             else include_str!("../swift/NoInspectorReader.swift"));
     }
     let prefix = selected.session_prefix();
+    swift_sources!(swift; selected.workspace || !selected.route_dividers.is_empty() => [include_str!("../swift/Dividers.swift")]);
+    if !selected.route_dividers.is_empty() {
+        bindings! { header, swift, prefix;
+            true, "int32_t", "set_split_width", "void *, uint32_t, uint32_t" => "private let macSetSplitWidth";
+        }
+        swift.push_str("private let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [\n");
+        for (route, width, min, max) in &selected.route_dividers {
+            writeln!(swift, "  {route}: ({width}, {min}, {max}),").unwrap();
+        }
+        swift.push_str("]\n");
+        swift.push_str(include_str!("../swift/RouteDivider.swift"));
+    } else {
+        swift.push_str(
+            "@inline(__always) func syncMacRouteDividers(_: SessionView, _: Snapshot) {}\n",
+        );
+    }
     if selected.archive_plan.wakelock {
         exact_apple_tool::build::wakelock::register(prefix, header, swift);
         swift.push_str(include_str!("../../../apple/wakelock/WakeCombiner.swift"));

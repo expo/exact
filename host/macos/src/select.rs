@@ -48,6 +48,7 @@ macro_rules! selection_flags {
             pub(crate) workspace_columns: Vec<String>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
+            pub route_dividers: Vec<(u32, u32, u32, u32)>,
             pub route_heights: Vec<(u32, String)>,
             pub form_widths: Vec<(u32, f64)>,
             pub reader_loads: Vec<usize>,
@@ -148,6 +149,7 @@ macro_rules! selection_flags {
                 add("store", mac_store.is_some() || mac_store_package.is_some() || !mac_store_sources.is_empty());
                 add("launch", !self.launch.is_empty());
                 add("tooltip_delays", self.archive_plan.interest && self.tooltip_delays != [None; 2]);
+                add("route_dividers", !self.route_dividers.is_empty());
                 add("route_heights", !self.route_heights.is_empty() || !self.form_widths.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
                     || !self.reader_messages.is_empty() || !self.reader_closes.is_empty());
@@ -179,6 +181,7 @@ selection_flags! {
         composition: true [shown] from handles(plan, &[Compositionend]),
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         field_length: false,
+        mac_split_resize: false,
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
@@ -643,6 +646,13 @@ pub(crate) fn select_with_modules(
                 && exact_core_plan::any_command(plan, |name, _| {
                     matches!(name, "focus" | "blur" | "setRangeText")
                 })));
+    s.route_dividers.extend(
+        plan.route_splits
+            .iter()
+            .filter(|r| r.max_pane > r.min_pane)
+            .map(|r| (r.route.0 + 1, r.width, r.min_pane, r.max_pane)),
+    );
+    s.archive_plan.mac_split_resize = s.worker_engine && !s.route_dividers.is_empty();
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
     s.archive_plan.mac_reader = s.worker_engine && s.webview;
 

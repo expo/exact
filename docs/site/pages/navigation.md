@@ -222,7 +222,8 @@ For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=
 | --- | --- |
 | Web | Drag the divider. |
 | iPadOS 26 or later | Drag the edge between two columns in a regular-width window. |
-| Earlier iPadOS, macOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
+| macOS | Drag the divider or focus it and press Left or Right. Double-click to return to `width`. |
+| Earlier iPadOS, Android, Linux and Windows | The declared width stays fixed where the host shows a split. |
 
 **On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also read `splitCollapsed`, the host cannot report the split state, so the preview refuses to launch.
 
