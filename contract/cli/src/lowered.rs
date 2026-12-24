@@ -1180,6 +1180,7 @@ fn compile_file_as_shared<'a>(
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
         android_target: host == Some("android"),
+        ios_target: host == Some("ios"),
         web_target,
         reserve_literals,
         declared_views: declared_views.clone(),
