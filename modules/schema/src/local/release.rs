@@ -234,11 +234,22 @@ fn swift_pins(app: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(pins)
 }
 
+#[cfg(test)]
 pub(super) fn release_for(
     app: &Path,
     target: Target,
     artifact: &str,
     packages: &[&str],
+) -> Result<Release, String> {
+    resolve(app, target, artifact, packages, None)
+}
+
+fn resolve(
+    app: &Path,
+    target: Target,
+    artifact: &str,
+    packages: &[&str],
+    standard: Option<&ModuleSchema>,
 ) -> Result<Release, String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let mut schemas = Vec::new();
@@ -253,6 +264,19 @@ pub(super) fn release_for(
         None
     };
     let mut recording = false;
+    if let Some(schema) = standard {
+        let id = &schema.package_id;
+        let slice = &schema.slices[0];
+        for grant in &slice.grants {
+            approved_capability(&manifest, id, grant)?;
+        }
+        let digest = crate::digest::sha256_hex(include_bytes!(
+            "../../../../host/linux/src/providers/notifications.rs"
+        ));
+        implementations.insert(id.clone(), digest);
+        slices.push((id.clone(), slice.name.clone()));
+        schemas.push(schema.clone());
+    }
     for id in packages {
         if *id == MAPS_PROVIDER {
             let schema = maps::schema();
@@ -376,6 +400,37 @@ pub fn release_record(
 
 /// The empty candidate remains inspectable when an update removes its last use.
 pub fn inspect(app: &Path, plan: &exact_plan::Plan, target: Target) -> Result<Release, String> {
+    inspect_with(app, plan, target, None)
+}
+
+/// Keep the provider's schema, grants and reachable symbols bound to the same executable.
+pub fn linux_providers(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    notifications: impl FnOnce() -> ModuleSchema,
+) -> Result<(Release, Option<ModuleSchema>), String> {
+    let standard = provider_ids(plan)
+        .find(|id| provider_interface(id) == NOTIFICATIONS)
+        .map(|id| {
+            linked_slice(
+                plan,
+                id,
+                notifications(),
+                &[("local", &[SCHEDULE])],
+                include_bytes!("../../../registry/declarations/notifications.json"),
+            )
+        })
+        .transpose()?;
+    let release = inspect_with(app, plan, Target::Linux, standard.as_ref())?;
+    Ok((release, standard))
+}
+
+fn inspect_with(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    target: Target,
+    standard: Option<&ModuleSchema>,
+) -> Result<Release, String> {
     let packages = recorded_providers(plan)
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -385,5 +440,5 @@ pub fn inspect(app: &Path, plan: &exact_plan::Plan, target: Target) -> Result<Re
         .as_str()
         .or_else(|| manifest["id"].as_str())
         .ok_or("local modules need an app.id for a release")?;
-    release_for(app, target, id, &packages)
+    resolve(app, target, id, &packages, standard)
 }

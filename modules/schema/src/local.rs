@@ -23,7 +23,7 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{inspect, protocol_routes, release, release_record, Release};
+pub use release::{inspect, linux_providers, protocol_routes, release, release_record, Release};
 
 fn valid_scheme(scheme: &str) -> bool {
     scheme
@@ -645,7 +645,7 @@ pub fn load(app: &Path, package_id: &str, target: Target) -> Result<ModuleSchema
     Ok(unit.schema)
 }
 
-const NOTIFICATIONS: &str = "@exact/notifications";
+pub const NOTIFICATIONS: &str = "@exact/notifications";
 const SCHEDULE: &str = "scheduleLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
@@ -679,7 +679,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
-            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos"),
+            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
         };

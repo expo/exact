@@ -60,6 +60,9 @@ pub(super) fn collection(
     release: bool,
 ) -> Result<(api::App, exact_plan::Plan), String> {
     let root = map.compiled_app_root();
+    if api::providers::reminders(plan.plan()) {
+        return Err("On Linux, use scheduleLocal in a standalone app without collections.".into());
+    }
     if drawing::setting(root)?.is_some() {
         return Err("Linux drawings need an ordinary Contract app.".into());
     }
@@ -135,6 +138,11 @@ fn ordinary(
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
+    if api::providers::reminders(plan)
+        && (package.is_some() || root.join("app.ts").exists() || root.join("app.ibc").exists())
+    {
+        return Err("On Linux, use scheduleLocal in a Contract app without an app worker.".into());
+    }
     if let Some(drawing) = drawing::setting(root)? {
         let name = package
             .as_deref()
@@ -366,9 +374,11 @@ fn stamp(
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
     use exact_plan::{BindingKind, Opcode, StrId};
     let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
+    if camera || api::providers::reminders(plan) {
+        packages.push("xdg-desktop-portal");
+    }
     if camera {
         packages.extend([
-            "xdg-desktop-portal",
             "gstreamer1.0-pipewire",
             "gstreamer1.0-plugins-base",
             "gstreamer1.0-plugins-good",

@@ -21,7 +21,8 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone macOS apps without collections can also call `scheduleLocal`.
+- Standalone macOS and Linux apps without collections can call
+  `scheduleLocal`. On Linux, omit the app worker.
 
 Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit.
 
@@ -427,9 +428,10 @@ component App:
 
 ### `@exact/notifications`
 
-The web supports `scheduleLocal`, as do standalone macOS apps without
-collections. Standalone iOS apps without collections, Canvas drawers or
-`worlds` support both `scheduleLocal` and registration with Apple Push
+The web supports `scheduleLocal`, as do standalone macOS and Linux apps
+without collections. On Linux, keep the app logic in Contract and omit
+the app worker. Standalone iOS apps without collections, Canvas drawers
+or `worlds` support both `scheduleLocal` and registration with Apple Push
 Notification service (APNs).
 
 | Operation | Options | Result | Grants |
@@ -460,6 +462,14 @@ with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
 The notification belongs to the current session. Closing it removes
 the notifications it posted.
+
+On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
+takes the title and optional body. The desktop controls whether to
+display the reminder. `requestPermission` opens no prompt. A missing
+portal fails the call with `Unavailable` and an explicit denial with
+`PermissionDenied`. Reuse an id to replace a reminder. Each session can
+post up to 128 distinct ids and requests their removal on exit. Linux
+does not deliver clicks or support push registration.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls

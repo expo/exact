@@ -449,7 +449,7 @@ pub fn schema() -> ModuleSchema {
         ],
         providers: vec![ProviderDecl {
             name: "default".into(),
-            default_for_targets: vec![Target::Ios, Target::Android, Target::Web, Target::Macos],
+            default_for_targets: vec![Target::Ios, Target::Android, Target::Web, Target::Macos, Target::Linux],
             targets: vec![
                 TargetSupport {
                     target: Target::Ios,
@@ -475,7 +475,11 @@ pub fn schema() -> ModuleSchema {
                     "UNUserNotificationCenter",
                     "macOS supports scheduleLocal only. Remote push is unavailable.",
                 ),
-                refused(Target::Linux, desktop),
+                local_only(
+                    Target::Linux,
+                    "org.freedesktop.portal.Notification",
+                    "Remote push is unavailable on Linux. Use scheduleLocal for a local reminder.",
+                ),
                 refused(Target::Windows, desktop),
                 refused(Target::Tvos, "tvOS does not show interactive notification banners."),
             ],
