@@ -1297,16 +1297,19 @@ pub fn workspace_table(
 pub fn uses_image_sizes(plan: &Plan) -> bool {
     use crate::Declaration::Set;
     use exact_core::style_ir::{image_needs_measurement, specifies_image_size, StyleValue};
-    use exact_schema::StyleId::{
-        AspectRatio, Height, MaxHeight, MaxWidth, MinHeight, MinWidth, Width,
-    };
+    use exact_schema::StyleId::*;
+    let bounds = [MinWidth, MaxWidth, MinHeight, MaxHeight];
     plan.nodes.iter().any(|node| {
+        let last = |key| {
+            node_bindings(plan, &node)
+                .filter(|b| b.is_style(key))
+                .last()
+        };
         let specified = |key| {
             if key == Height {
                 return crate::style_selection::definite_image_height(plan, node);
             }
-            let bindings = node_bindings(plan, &node).filter(|b| b.is_style(key));
-            bindings.last().is_some_and(|b| {
+            last(key).is_some_and(|b| {
                 // A numeric ratio can be zero.
                 key == Width && !crate::may_return_unit(plan, &b, "")
                     || crate::lists::every_value(plan, &b, |v| {
@@ -1316,10 +1319,7 @@ pub fn uses_image_sizes(plan: &Plan) -> bool {
             })
         };
         let intrinsic_bound = |b: BindingsRow| {
-            matches!(
-                b.style_id(),
-                Some(MinWidth | MaxWidth | MinHeight | MaxHeight)
-            ) && crate::may_return_unit(plan, &b, "")
+            crate::may_return_unit(plan, &b, "-content")
                 && !crate::lists::every_value(plan, &b, |v| {
                     let parsed = crate::parse_scalar_open(plan, &b, v);
                     !matches!(parsed, Some(Set(StyleValue::Keyword(_))))
@@ -1327,6 +1327,6 @@ pub fn uses_image_sizes(plan: &Plan) -> bool {
         };
         node.node_type == NodeType::Image as u8
             && (image_needs_measurement([Width, Height, AspectRatio].map(specified))
-                || node_bindings(plan, &node).any(intrinsic_bound))
+                || bounds.into_iter().filter_map(last).any(intrinsic_bound))
     })
 }

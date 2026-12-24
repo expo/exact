@@ -119,6 +119,8 @@ fn what_the_walk_cannot_be_sure_of_is_not_named() {
     for body in [
         // The scroller's own height bounds it, whatever its wrapper does.
         "column flex=1\n  scroll id=\"s\" height=200",
+        // A wrapper change cannot shrink the scroller below its own minimum.
+        "column flex=1\n  scroll id=\"s\" flex=1 min-height=\"min-content\"",
         // Out of flow, or computed.
         "column flex=1 position=\"absolute\" top=0 bottom=0\n  scroll id=\"s\" flex=1",
         "column flex=1 min-height=(true ? 0 : 10)\n  scroll id=\"s\" flex=1",

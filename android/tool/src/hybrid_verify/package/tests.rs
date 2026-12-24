@@ -1320,11 +1320,32 @@ component Logo(width: number):
 }
 
 #[test]
+fn fixed_images_skip_natural_sizes_for_length_bounds() {
+    let plan = contract::compile(
+        r#"component App:
+  state w = 100
+  state gap = 2
+  view:
+    column:
+      image "assets/logo.png" width=150 height=36 max-width=`${w}px`
+      image "assets/logo.png" width=150 height=36 min-width=`calc(50% - ${gap}px)`
+      image "assets/logo.png" width=150 height=36 min-height=(w > 10 ? w + 1 : w * 2)
+      image "assets/logo.png" width=150 height=36 max-height=(w > 10 ? `${w}px` : "none")
+"#,
+    )
+    .unwrap();
+    assert!(!Features::for_plan(&plan)
+        .link_flags
+        .contains(&"--cfg=exact_android_image_sizes"));
+}
+
+#[test]
 fn image_sizing_can_become_automatic() {
     for style in [
         r#"width=(fixed ? 150 : "AUTO")"#,
         "aspect-ratio=(fixed ? 2 : 0)",
         r#"width=100 max-height=(fixed ? "fit-content" : "none")"#,
+        r#"width=100 min-width=`${fixed ? "min" : "max"}-content`"#,
     ] {
         let plan = contract::compile(&format!(
             r#"component App:

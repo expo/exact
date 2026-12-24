@@ -403,6 +403,8 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
     let mut reader = exact_plan::bytes::Reader::new(&code);
     let mut possible = true;
     let mut fixed_suffix = false;
+    // A sizing keyword must end in -content. A unit can also occur inside a function.
+    let check_arms = matches!(unit, "" | "-content");
     while !reader.is_empty() {
         let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
             return true;
@@ -410,9 +412,9 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
         let arg = args[0] as u32;
         possible = match op {
             Return => return possible,
-            // Require a number both where an arm skips the next arm and at return.
-            JumpIfFalse if unit.is_empty() => true,
-            Jump if unit.is_empty() && !possible => true,
+            // Rule out the suffix both where an arm skips the next arm and at return.
+            JumpIfFalse if check_arms => true,
+            Jump if check_arms && !possible => true,
             Jump | JumpIfFalse | JumpIfNone | Map | Filter => return true,
             Number | Add | Sub | Mul | Div | Rem | Neg | LoadIndex => false,
             LoadSlot => plan.type_(plan.slot(SlotsId(arg)).ty).kind != TypeKind::Number,
@@ -431,6 +433,7 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
                         && strip_unit(plan.str(row.value).trim(), unit).is_some()
                 })
         };
+        possible &= !(check_arms && fixed_suffix);
     }
     true
 }

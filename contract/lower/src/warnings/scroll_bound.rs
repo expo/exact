@@ -400,6 +400,7 @@ fn min_height(rows: &[&Attr]) -> Option<bool> {
 /// whatever its wrapper's minimum), and has nothing else bounding its height.
 fn grows_unbounded(rows: &[&Attr]) -> bool {
     let bounded = rows.iter().any(|a| match a.name.as_str() {
+        "min-height" => matches!(&a.value, Expr::Str(v, _) if IntrinsicSize::parse(v).is_some()),
         "height" => !matches!(&a.value, Expr::Str(v, _) if v.trim() == "auto"),
         "max-height" => caps_height(&a.value),
         "position" => {
