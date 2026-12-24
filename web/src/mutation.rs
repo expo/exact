@@ -1075,12 +1075,7 @@ pub(crate) fn script(
     stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
     dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
     if !ordered {
-        dom = crate::viewport_list::preserve(
-            plan,
-            dom,
-            &row_hooks.retire,
-            census.list_windows.enabled(),
-        )?;
+        dom = crate::viewport_list::preserve(plan, dom, &row_hooks.retire)?;
     }
     if count_platform {
         dom.after("for(const row of rows){", "$work.patchRows++;")?;
@@ -1116,13 +1111,14 @@ pub(crate) fn script(
         && kinds.iter().all(|k| *k == E::Press);
     let mixed = routed && no_requests && !cold && !split && !sheet && !row_hooks.window_rows;
     if ordered || mixed && plain && !cold_patch && plan.facts.view_each.get() {
-        dom = crate::resource::range_rows::ordered_dom(plan, &mut js, dom, plain)?;
+        dom = crate::resource::range_rows::ordered_dom(plan, &mut js, dom, plain, &row_hooks)?;
     }
     if plan.facts.range_selection.get() {
         js.push_str(&crate::resource::range_rows::selection(plan));
         dom = crate::resource::range_rows::dom(dom)?;
     }
-    if !deferred_local && !sheet && !retire && !census.list_windows.enabled() {
+    let unbound = !cold_patch && !deferred_local && !sheet && !retire;
+    if unbound && !census.list_windows.enabled() {
         dom = crate::resource::range_rows::unbound_dom(plan, dom)?;
     }
     if plan.facts.binding_graph.get() && crate::leaf_updates::text_preview(plan) {

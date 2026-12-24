@@ -1,5 +1,5 @@
 //! Build-time input sets bound the walk before it enters a retained subtree.
-use crate::control_emission::{choose, pick, select_template};
+use crate::control_emission::{choose, pick, select_template, CLAIM};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
@@ -1160,31 +1160,25 @@ pub(crate) fn cache_runtime(
 /// marks the sheet of a fragment whose script contains this.
 pub(crate) const SHEET: &str = "const sheet=[...r.children].findLast(n=>'exactSheet'in n.dataset);";
 
-// A host may leave a loading placeholder or append a replacement fragment.
-// Keep only the newest fragment sheet out of both removal and placement.
+/// A host may leave a loading placeholder or append a replacement fragment.
+/// Keep only the newest fragment sheet out of both removal and placement.
 pub(crate) fn index_rows(source: &mut String, sheet: bool, scans: bool) -> Result<(), String> {
-    let guard = if sheet {
+    if sheet {
         source.insert_str(0, SHEET);
         source.before(
             "for(const row of rows){let node=",
             "if(cursor===sheet)cursor=sheet.nextElementSibling;",
         )?;
-        "if(n!==sheet)"
-    } else {
-        ""
-    };
-    let (open, close) = if scans {
-        ("{$work.domScans++;", "}")
-    } else {
-        ("", "")
-    };
-    let old = format!(
-        "const old=new Map();for(const n of parent.children){open}{guard}old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);{close}"
-    );
-    source.patch(
-        "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
-        &old,
-    )
+        source.before(CLAIM, "if(node!==sheet)")?;
+    }
+    if scans {
+        source.after(
+            "for(const node of [...parent.children])",
+            "{$work.domScans++;",
+        )?;
+        source.before("let cursor=parent.firstElementChild", "}")?;
+    }
+    Ok(())
 }
 
 pub(crate) fn dom(

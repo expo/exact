@@ -1292,7 +1292,7 @@ fn only_a_design_with_an_accent_writes_one() {
     for part in [
         "<style data-exact-sheet>@scope (#host)",
         ":scope{accent-color:var(--exact-accent)}",
-        "if(n!==sheet)",
+        "if(node!==sheet)",
     ] {
         assert!(html.contains(part), "{part}\n{html}");
     }
