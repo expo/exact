@@ -83,8 +83,9 @@ helpers! {
         "const $formats=Object.create(null);",
         "const $styled=(n,s,c)=>Number.isFinite(n)?($formats[s+c]??=Intl.NumberFormat('en-US',",
         "s==='compact'?{notation:s,roundingMode:'trunc',signDisplay:'negative'}:",
-        "s==='decimal'?{minimumFractionDigits:c,maximumFractionDigits:c}:",
-        "{style:s,currency:c||undefined}).format)(n):'';",
+        "s==='currency'?{style:s,currency:c}:",
+        // An omitted percent precision is the empty string, which converts to zero.
+        "{style:s,minimumFractionDigits:+c,maximumFractionDigits:+c}).format)(n):'';",
     ),
     Range => range_source(false, false),
     RangeLimit => range_source(false, true),
@@ -124,7 +125,13 @@ helpers! {
     Data => include_str!("dataset.js"),
     UtcOffsetAt => include_str!("utc-offset-at.js"),
     ZoneNames => r"function $namedOffset(ms,z){return /^[a-z0-9_+\/-]+$/i.test(z)&&$zones.has(z.toLowerCase())?$utcOffsetAt(ms,z):null}",
+    CalendarDiff => include_str!("calendar-diff.js"),
     Date => include_str!("format-date.js"),
+    Weekday => concat!(
+        "function $weekday(v,o,s){const key=$date(v,o,'iso');if(!key)return '';",
+        "const name=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(key).getUTCDay()];",
+        "return s==='weekday'?name:name[0]}",
+    ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
 }
@@ -151,6 +158,9 @@ pub(crate) fn call_form(
 ) -> (Disposition, Option<Helper>) {
     use Helper::*;
     let is_text = |i: usize, text: &str| known(i).is_some_and(|v| v.as_str() == Some(text));
+    if f == Stdlib::FormatDate && (is_text(2, "weekday") || is_text(2, "weekday-narrow")) {
+        return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
+    }
     if f == Stdlib::FormatNumber && !(is_text(1, "decimal") && is_text(2, "")) {
         return (Disposition::Lowered("$styled({0},{1},{2})"), Some(Styled));
     }
@@ -179,6 +189,7 @@ pub(crate) fn call_form(
         Stdlib::ToFixed => Some(Fixed),
         Stdlib::FormatNumber => Some(Decimal),
         Stdlib::Range => Some(Range),
+        Stdlib::CalendarDiff => Some(CalendarDiff),
         Stdlib::FormatTime => Some(Time),
         Stdlib::UtcOffsetAt => Some(UtcOffsetAt),
         Stdlib::FormatDate => Some(Date),
@@ -205,6 +216,7 @@ impl Helpers {
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
             ZoneNames => self.with(UtcOffsetAt),
+            Weekday => self.with(Date),
             _ => self,
         }
     }

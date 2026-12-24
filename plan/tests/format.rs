@@ -1203,13 +1203,13 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
     assert_eq!(same, plan);
 }
 
-/// Format 7 uses a core ABI digest, a conditional header and per-table feature
-/// negotiation (LLP 1248 D4). The standard function table, including
-/// `utcOffsetAt`, sets the core digest for all plan readers and writers.
+/// The day unit, the weekday styles and `utcOffsetAt` change the standard library
+/// signatures.
+/// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x81d124ea6bf2299d,
+        FORMAT_DIGEST, 0x4c5940c0b436a6fa,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

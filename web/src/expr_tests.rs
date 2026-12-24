@@ -765,6 +765,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut instructions = reached(contract::compile_path(&texts).unwrap());
     let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
     add(&source);
+    add(&days::calendar().0);
     add(&days::source());
     add(days::TIMESTAMP_BUTTON);
     add(&days::offsets());
@@ -901,26 +902,11 @@ fn seeded_wrong_lowerings_and_an_unused_helper_are_refused() {
     );
 }
 
-fn helper_rows() -> [(&'static str, &'static str); 15] {
-    use super::expr::Helper::*;
-    [
-        ("equal", Equal),
-        ("$slice", Slice),
-        ("$num", Number),
-        ("$parsed", Parsed),
-        ("$fixed", Fixed),
-        ("$decimal", Decimal),
-        ("$styled", Styled),
-        ("$range", Range),
-        ("$time", Time),
-        ("$date", Date),
-        ("$utcOffsetAt", UtcOffsetAt),
-        ("$namedOffset", ZoneNames),
-        ("$day", Day),
-        ("$sort", Sort),
-        ("$escapeHtml", EscapeHtml),
-    ]
-    .map(|(name, helper)| (name, helper.source()))
+fn helper_rows() -> Vec<(&'static str, &'static str)> {
+    super::expr::Helper::ALL
+        .iter()
+        .filter_map(|h| h.example().map(|(name, _)| (name, h.source())))
+        .collect()
 }
 
 /// The helpers a page defines and never calls outside their definitions.
