@@ -1,6 +1,6 @@
 // Lazy Web `<chart>` renderer (<= 2.5 KiB Br; combined Chunk 1 + 2 + chart <= 9.0 KiB Br).
 // Hardened 11 core + 4 local-defs SVG DOM with SubArenaId-namespaced `<defs>` IDs,
-// native HTML text axes/legends, in-place `update(points)`, and main-thread O(log P) scrubbing
+// native HTML text axes/legends, in-place `update(points)`, and main-thread scrubbing
 // (`LLP 1210.000` D6.2, `LLP 1222.002` D2).
 const SVG_NS = "http://www.w3.org/2000/svg", M = Math, S = String, N = Number, f2 = (v) => v.toFixed(2);
 const err = (m) => { throw Error(m); };
@@ -31,20 +31,6 @@ export function createSafeSvg(doc, tag, attrs = {}) {
     el.setAttribute(k, s);
   }
   return el;
-}
-
-export function scrubNearest(targets, x) {
-  if (!targets.length || !N.isFinite(x)) return null;
-  let lo = 0, hi = targets.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (targets[mid].x < x) lo = mid + 1;
-    else hi = mid;
-  }
-  if (lo === 0) return targets[0];
-  if (lo >= targets.length) return targets[targets.length - 1];
-  const l = targets[lo - 1], r = targets[lo];
-  return M.abs(x - l.x) <= M.abs(r.x - x) ? l : r;
 }
 
 export function mountChart(doc, host, spec) {
@@ -91,6 +77,12 @@ export function mountChart(doc, host, spec) {
 
   const targets = [];
   let lastPts = [];
+  const select = (t) => {
+    if (t) for (const k of ["x1", "x2"]) reticle.setAttribute(k, f2(t.x));
+    reticle.setAttribute("opacity", t ? "1" : "0");
+    callout.textContent = t ? t.label : "";
+    return t || null;
+  };
   const update = (rawPts) => {
     const pts = (rawPts || []).slice(0, 120).filter((p) => N.isFinite(p.x) && N.isFinite(p.y));
     if (lastPts.length === pts.length && !pts.some((p, i) => p.x !== lastPts[i].x || p.y !== lastPts[i].y)) return;
@@ -129,31 +121,29 @@ export function mountChart(doc, host, spec) {
         ac(plot, cs("path", { d: `M${cx} ${cy}L${at(end)}${half}${arc}${at(end += sweep)}Z`, fill: PALETTE[i % PALETTE.length] }));
         x = cx + r * 0.65 * M.sin(m); y = cy - r * 0.65 * M.cos(m);
       } else d += `${i ? "L" : "M"}${f2(x)} ${f2(y)}`;
-      targets.push({ x, y, i, label: `${p.x}: ${fmt(p.y)}` });
+      targets.push({ x, y, i, end, label: `${p.x}: ${fmt(p.y)}` });
     });
     if (d && mark === 2) {
       const base = f2(py(minY));
       ac(plot, cs("path", { d: `M${f2(targets[0].x)} ${base}L${d.slice(1)}L${f2(targets[targets.length - 1].x)} ${base}Z`, fill: svgLocalRef(arenaId, "area"), stroke: "none" }));
     }
     if (d) ac(plot, cs("path", { d, fill: "none", stroke: PALETTE[0], "stroke-width": mark === 5 ? "1.5" : "2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
-    targets.sort((a, b) => a.x - b.x || a.i - b.i);
     const labels = [fmt(minY), fmt(maxY), S(minX), S(maxX)];
     axisSpans.forEach((sp, i) => { sp.textContent = pts.length ? labels[i] : ""; });
   };
 
-  const scrubAt = (localX) => {
-    const t = scrubNearest(targets, localX);
-    if (!t) return null;
-    reticle.setAttribute("x1", f2(t.x));
-    reticle.setAttribute("x2", f2(t.x));
-    reticle.setAttribute("opacity", "1");
-    callout.textContent = t.label;
-    return t;
+  const scrubAt = (x, y) => {
+    if (mark === 4) {
+      const dx = x - cx, dy = y - cy, a = (M.atan2(dx, -dy) + M.PI * 2) % (M.PI * 2);
+      return select(M.hypot(dx, dy) <= r && (targets.find((t) => a < t.end) || targets[targets.length - 1]));
+    }
+    const far = (t) => M.hypot(t.x - x, mark === 3 && t.y - y || 0);
+    return select(targets.reduce((a, t) => far(t) < far(a) ? t : a, targets[0]));
   };
   if (svg.addEventListener) {
     const onPtr = (e) => {
-      const box = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { left: 0, width: w };
-      scrubAt(((e.clientX - box.left) / (box.width || w)) * w);
+      const b = svg.getBoundingClientRect(), k = M.min(b.width / w, b.height / h) || 1;
+      scrubAt((e.clientX - b.left - b.width / 2) / k + cx, (e.clientY - b.top - b.height / 2) / k + cy);
     };
     svg.addEventListener("pointermove", onPtr);
     svg.addEventListener("pointerdown", onPtr);

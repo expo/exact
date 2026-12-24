@@ -308,6 +308,31 @@ for (const { values, scale, bars } of JSON.parse(readFileSync("sdui/server/tests
     }
 
     #[test]
+    fn web_chart_presses_find_the_slice_or_dot_under_the_pointer() {
+        let script = r#"
+const quarters = [1, 2, 3, 4].map((x) => ({ x, y: 1 }));
+const pie = mount(PIE, quarters);
+for (const [x, y, label] of [
+  [145, 55, "1: 1"], [145, 145, "2: 1"], [55, 145, "3: 1"], [55, 55, "4: 1"],
+  [100, 9, "1: 1"], [99, 9, "4: 1"], [3, 3, ""], [100, 7, ""],
+]) assert.equal(pie.press(x, y), label, `${x}, ${y}`);
+// The drawing keeps its shape and sits in the middle of a wider box.
+const wide = mount(PIE, quarters, { left: 10, top: 20, width: 300, height: 100 });
+assert.equal(wide.press(10 + 150 + 22, 20 + 50 - 22), "1: 1");
+assert.equal(wide.press(10 + 150 - 60, 20 + 50 - 22), "");
+
+const dots = mount(SCATTER, [{ x: 1, y: 1 }, { x: 1, y: 3 }, { x: 2, y: 2 }]);
+assert.equal(dots.press(8, 192), "1: 1");
+assert.equal(dots.press(8, 8), "1: 3");
+assert.equal(dots.press(192, 100), "2: 2");
+// Bars stay a matter of x alone.
+const bars = mount(BAR, [{ x: 1, y: 1 }, { x: 2, y: 9 }]);
+assert.equal(bars.press(60, 9), "1: 1");
+"#;
+        run(&[DOCUMENT, CHART, script].concat());
+    }
+
+    #[test]
     fn seeded_web_math_and_diagram_refuse_mathml_xss_and_svg_escapes() {
         let script = r#"
 import assert from "node:assert/strict";
