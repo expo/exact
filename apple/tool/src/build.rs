@@ -1090,12 +1090,8 @@ fn build_at(
         }
         hooks.heading = navigation || selection::heading(&plan);
         let has_buttons = hooks.button || selection::native(&plan, "Pressable");
-        hooks.scroll_touch = scroll
-            && (has_buttons
-                || hooks.hrefs
-                || hooks.inline_controls
-                || hooks.text_controls
-                || hooks.control_label);
+        let has_controls = hooks.inline_controls || hooks.text_controls || hooks.control_label;
+        hooks.scroll_touch = scroll && (has_buttons || hooks.hrefs || has_controls);
         if has_buttons && !hooks.accessibility {
             registry += "@inline(__always) func hasButtonCaptions(_: Snapshot) -> Bool { true }\n";
         }
