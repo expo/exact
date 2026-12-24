@@ -1059,7 +1059,7 @@ The web compiler turns an app into a page with the smallest script that its acti
 
 - Sending and assigning the same mutation in one action.
 - A route screen's `resource` that reads the screen's own state.
-- These standard functions in an expression that the browser runs: `sin`, `cos`, `formatDecimal`, `calendarDiff`, `params`, `frame`, `measure`, `rangeFrame`, `elementFromPoint`, `elementsFromPoint` and `sharedFiles`.
+- These standard functions in an expression that the browser runs: `sin`, `cos`, `formatDecimal`, `calendarDiff`, `params`, `elementFromPoint`, `elementsFromPoint` and `sharedFiles`.
 
 `exact check web` points to the expression or action the compiler cannot translate.
 
