@@ -420,6 +420,7 @@ grow = [
   [165, "A single-stack web app can slide between adjacent visits while releasing the departing page, preserving focus and scroll at repeated URLs and keeping rapid navigation in order."],
   [36, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
   [257, "Web activation keeps drafts, focus and early actions with their controls when live page facts change branches or reorder keyed rows."],
+  [151, "Web controls, fills and the page canvas follow local accents across scheme and mode changes, and a resource reply preserves the accent of a live fragment."],
 ]
 
 [[piece]]
