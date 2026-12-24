@@ -112,27 +112,13 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     }
     fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
         #[cfg(not(exact_core_no_std))]
-        let now = if cap.info.session == self.view.scene.session()
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|s| matches!(s.work_state(cap.record), TicketState::Live))
-        {
-            self.read_live_now()
-        } else {
-            None
-        };
+        let (now, arrival) = (cap.info.session == self.view.scene.session()
+            && (self.session.as_ref())
+                .is_some_and(|s| matches!(s.work_state(cap.record), TicketState::Live)))
+        .then(|| self.settle_arrival())
+        .unwrap_or_default();
         #[cfg(exact_core_no_std)]
-        let now = None;
-        let arrival = now.and_then(|t| Arrival::try_from(t).ok()?.with_observation(t).ok());
-        #[cfg(not(exact_core_no_std))]
-        if let Some(now) = now {
-            self.fire_around_reply(now, arrival);
-            if let Some(session) = self.session.as_mut() {
-                clock_arm::advance_to(session, now);
-                session.set_change_key(Some(now));
-            }
-        }
+        let (now, arrival) = (None, None);
         let verdict = self.record_reply(cap, Some(reply), now, arrival, false);
         #[cfg(not(exact_core_no_std))]
         if let Some(now) = now.filter(|_| verdict == Verdict::Accepted) {
@@ -821,6 +807,22 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .into_iter()
             .map(|(c, r)| self.deliver(&c, r))
             .collect()
+    }
+
+    /// Run the timers due before data that arrives now, then move the session to its time.
+    /// The caller clears the change key once the data has settled.
+    #[cfg(not(exact_core_no_std))]
+    fn settle_arrival(&mut self) -> (Option<f64>, Option<Arrival>) {
+        let now = self.read_live_now();
+        let arrival = now.and_then(|t| Arrival::try_from(t).ok()?.with_observation(t).ok());
+        if let Some(now) = now {
+            self.fire_around_reply(now, arrival);
+            if let Some(session) = self.session.as_mut() {
+                clock_arm::advance_to(session, now);
+                session.set_change_key(Some(now));
+            }
+        }
+        (now, arrival)
     }
 
     #[cfg(not(exact_core_no_std))]
