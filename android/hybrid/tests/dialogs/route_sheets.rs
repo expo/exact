@@ -8,11 +8,11 @@ const APP: &str = r##"
 routes nav:
   home "/":
     filters "/filters" modal detents="large,50%":
-      range "/range"
-      help "/help" modal
+      range "/filters/range"
+      help "/filters/help" modal
     draft "/draft" modal detents="medium"
     note "/note" modal detents="fit-content":
-      size "/size"
+      size "/note/size"
 
 component App:
   state asked = 0
@@ -23,7 +23,7 @@ component App:
   view:
     main navigationBack="back" width="100%" height="100%":
       for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` testId=`page-${e.name}` position="absolute" inset=0:
+        column navigationKey=`${e.id}` testId=`page-${e.name}` position="absolute" top=0 left=0 right=0 bottom=(e.name == "note" ? "auto" : "0px"):
           text `${e.name} ${asked}`
           button "Filters" press=open("/filters") testId=`${e.name}-filters`
           button "Range" press=open("/filters/range") testId=`${e.name}-range`
@@ -40,7 +40,7 @@ routes nav:
   tab home "/":
     list "/list":
       filters "/list/filters" modal detents="medium":
-        range "/range"
+        range "/list/filters/range"
   tab settings "/settings"
 
 component App:
