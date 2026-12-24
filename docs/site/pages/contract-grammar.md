@@ -1325,7 +1325,7 @@ Native hosts always supply `none` for `relatedTarget` and refuse reads of `withi
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
-| `contextmenu` | Any element | | `PointerEvent` | All five |
+| `contextmenu` | Any element | | `PointerEvent` (web, macOS) | All five |
 | `dblclick`, `longpress` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `swipeleft`, `swiperight` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
