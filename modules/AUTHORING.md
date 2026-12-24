@@ -64,8 +64,10 @@ only. For example, import `MeterKit` in `Meter.swift` and return
 when the provider and `modules/Package.resolved` stay the same.
 
 Exact links on every save for packages with dependencies, custom target
-paths, build settings or resources. It also links again for toolchain
-providers, frameworks, resource bundles or inputs it cannot verify.
+paths, exclusions, build settings or resources. It builds a library that
+uses `#filePath` or another source location directive in place so it sees
+the original paths. Toolchain providers, frameworks, resource bundles
+and inputs Exact cannot verify also require a new link.
 Check the [simulator build plan](#build-for-a-phone) if a feature
 prevents linking.
 

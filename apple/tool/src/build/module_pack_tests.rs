@@ -119,7 +119,7 @@ fn toolchain_providers_take_the_full_link_without_copying_into_the_app() {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "asks SwiftPM to evaluate a local package"]
+#[ignore = "builds a local Swift package with the iOS simulator SDK"]
 fn seeded_simulator_reuse_tracks_the_swift_package_beyond_the_provider() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
@@ -147,7 +147,7 @@ let package = Package(name: "MeterKit",
   targets: [.target(name: "MeterKit")])
 "#;
     fs::write(&manifest, library).unwrap();
-    fs::write(&source, "public let reading = 1").unwrap();
+    fs::write(&source, r#"#error("staged reading")"#).unwrap();
     fs::write(&lock, r#"{"pins":[],"version":2}"#).unwrap();
     let inputs = |label: &str| {
         let entry = app.join("app.contract");
@@ -168,27 +168,61 @@ component App:
         let plan = contract::compile_path(&entry).unwrap();
         let mut packages = native_views::local::ios(&plan, app).unwrap();
         let work = tempfile::tempdir().unwrap();
-        let key = packages.simulator_inputs(app, work.path()).unwrap();
-        (key, work)
+        let build = work.path().join("build");
+        fs::create_dir(&build).unwrap();
+        std::os::unix::fs::symlink(&build, work.path().join("link")).unwrap();
+        let out = work.path().join("link/swift");
+        let key = packages.simulator_inputs(app, &out).unwrap();
+        (key, work, packages)
     };
-    let (initial, work) = inputs("Read");
+    let (initial, work, packages) = inputs("Read");
     let first = initial.expect("a self-contained Swift library can reuse the executable");
     let again = || inputs("Read again").0;
     assert_eq!(first, again().unwrap());
     fs::write(&source, "public let reading = 2").unwrap();
-    let copy = |p: &Path| {
-        work.path()
-            .join("inputs")
-            .join(p.strip_prefix(app).unwrap())
+
+    // A save after staging cannot repair the pending build. SwiftPM resolves
+    // symlinks, but the diagnostic must still point to the editable source.
+    let out = work.path().join("link/swift");
+    let sdk_name = "iphonesimulator";
+    let ctx = native_views::local::Build {
+        out: &out,
+        cache: &out,
+        resources: &out,
+        sdk: &run_in(
+            app,
+            "xcrun",
+            &strings(&["--sdk", sdk_name, "--show-sdk-path"]),
+        )
+        .unwrap(),
+        sdk_name,
+        triple: "arm64-apple-ios16.0-simulator",
+        has_exact_modules: false,
     };
-    assert_eq!(
-        fs::read_to_string(copy(&source)).unwrap(),
-        "public let reading = 1"
+    let error = packages.attach_installed(&ctx, work.path()).unwrap_err();
+    let error = source_paths(error, &out, app);
+    assert!(error.contains("staged reading"), "{error}");
+    assert!(
+        error.contains(&format!("{}:1:", source.display())),
+        "{error}"
     );
+
     let changed = again().unwrap();
-    assert_ne!(first, changed);
+    let name = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift";
+    assert_eq!(changed_input(&first, &changed), Some(name));
+    // A manifest can derive settings from the edited source.
+    let mut derived = first.clone();
+    let manifest_key = derived
+        .iter_mut()
+        .find(|(name, _)| name == "Swift package manifest")
+        .unwrap();
+    manifest_key.1.clear();
+    assert_eq!(changed_input(&derived, &changed), Some(name));
     fs::write(&lock, r#"{"pins":[], "version":2}"#).unwrap();
-    assert_ne!(changed, again().unwrap());
+    assert_eq!(
+        changed_input(&changed, &again().unwrap()),
+        Some("modules/Package.resolved")
+    );
     fs::write(
         &manifest,
         library.replace(
@@ -197,12 +231,19 @@ component App:
         ),
     )
     .unwrap();
-    assert!(again().is_none());
+    let (key, work, _) = inputs("Read again");
+    assert!(key.is_none());
+    assert!(!work.path().join("build/swift").exists());
     let relocated = library.replacen(
         r#"Package(name: "MeterKit""#,
         r##"Package(name: #filePath.contains("/inputs/") ? "Other" : "MeterKit""##,
         1,
     );
     fs::write(&manifest, relocated).unwrap();
+    let (key, work, _) = inputs("Read again");
+    assert!(key.is_none());
+    assert!(!work.path().join("build/swift/inputs").exists());
+    fs::write(&manifest, library).unwrap();
+    fs::write(&source, "public let path = #filePath").unwrap();
     assert!(again().is_none());
 }
