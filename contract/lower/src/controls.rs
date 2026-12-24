@@ -823,6 +823,7 @@ const NATIVE_ROWS: &[StyleId] = &[
     StyleId::JustifyContent,
     StyleId::FontSize,
     StyleId::FontWeight,
+    StyleId::FontFamily,
     StyleId::WhiteSpace,
     StyleId::LineClamp,
     StyleId::TextAlign,
