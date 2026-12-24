@@ -585,26 +585,35 @@ where
         }
     }
 
-    // A window can cross the fence before collection, behind an older
-    // publication or while the host applies this one. Keep other commands.
-    pub(super) fn discard_android_urls(
-        session: Option<&mut exact_core_plan::Session<DATA, SELECT>>,
-        window: &mut crate::WindowState,
-    ) {
-        fn kept<Id, Target>(command: &crate::HostCommand<Id, Target>) -> bool {
-            !matches!(command, crate::HostCommand::OpenUrl(_))
+    /// Keep the acknowledged batch here until JNI takes it. A dialog handler
+    /// can sign out after acknowledgement even in a window without an app.
+    #[cfg(exact_android_open_url)]
+    pub fn android_launches(&mut self) -> &mut Vec<String> {
+        &mut self.window.android_launches
+    }
+
+    pub(super) fn discard_launches(&mut self) {
+        use exact_core_plan::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
+        fn keep<I, T>(command: &crate::HostCommand<I, T>) -> bool {
+            use crate::HostCommand::{OpenUrl, Share};
+            !matches!(command, OpenUrl(_)) && !(NATIVE_SHARE && matches!(command, Share(_)))
         }
-        if const { !exact_core_plan::ANDROID_URL_BRIDGE } {
+        if const { SELECT & HOST_COMMANDS == 0 || !(ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
             return;
         }
-        if let Some(session) = session {
-            session.drain_command_overloads(|name, n| name == "openURL" && n == 1);
+        if let Some(session) = &mut self.session {
+            session.drain_command_overloads(|name, n| {
+                name == "openURL" && n == 1 || NATIVE_SHARE && name == "share"
+            });
         }
-        window.pending_host_commands.retain(kept);
-        window.resolved_host_commands.retain(kept);
+        let window = &mut self.window;
+        window.pending_host_commands.retain(keep);
+        window.resolved_host_commands.retain(keep);
         if let Some((_, commands)) = &mut window.in_flight_host_commands {
-            commands.retain(kept);
+            commands.retain(keep);
         }
+        #[cfg(exact_android_open_url)]
+        window.android_launches.clear();
     }
 
     pub(crate) fn broadcast_auth_fence_if_attached(&mut self) {
@@ -636,7 +645,7 @@ where
             return false;
         }
         self.window.seen_auth_epoch = epoch;
-        Self::discard_android_urls(self.session.as_mut(), &mut self.window);
+        self.discard_launches();
         // Drop all pre-fence queued inputs and rotate async reply authority (`P14`).
         // `self.view.generation` stays bound to `self.view.scene`'s immutable consumer generation;
         // `apply_local_fence_reset` mints disjoint VisitIds and fresh mounted node ids.
@@ -684,6 +693,11 @@ where
         self.window.navigation_epoch + self.window.app.as_ref().map_or(0, |app| app.auth_epoch())
     }
 
+    fn snapshot_epoch(&self) -> u64 {
+        let app = self.window.app.as_deref();
+        app.map_or(self.window.seen_auth_epoch, ExactApp::auth_epoch)
+    }
+
     /// Export a fenced per-window [`NavSnapshot`] for OS window state restoration (`LLP 1212.000` D4).
     pub fn export_nav_snapshot(&self) -> Option<Vec<u8>> {
         if !ROUTES {
@@ -692,15 +706,10 @@ where
         let session = self.session.as_ref()?;
         let (routes, value) = session.route()?;
         let router = routes.router(value)?;
-        let auth_epoch = self
-            .window
-            .app
-            .as_ref()
-            .map_or(self.window.seen_auth_epoch, |app| app.auth_epoch());
         let snap = NavSnapshot {
             schema_version: NAV_SNAPSHOT_SCHEMA,
             plan_route_digest: NavSnapshot::route_table_digest(&self.plan),
-            auth_epoch,
+            auth_epoch: self.snapshot_epoch(),
             router,
         };
         snap.encode().ok()
@@ -726,12 +735,7 @@ where
         if snap.plan_route_digest != expected_digest {
             return Err("nav snapshot route table digest mismatch".into());
         }
-        let current_epoch = self
-            .window
-            .app
-            .as_ref()
-            .map_or(self.window.seen_auth_epoch, |app| app.auth_epoch());
-        if snap.auth_epoch != current_epoch {
+        if snap.auth_epoch != self.snapshot_epoch() {
             return Err("nav snapshot auth_epoch mismatch".into());
         }
         let session = self.session.as_ref().ok_or("session is not open")?;

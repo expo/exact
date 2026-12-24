@@ -974,7 +974,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if let (Some(choice), Some(device)) = (locale_override, state.locale.as_mut()) {
             device.overridden = choice;
         }
-        state.last_turn_reset = turn_did_reset;
+        state.pending_reset |= turn_did_reset;
         state.settled_guard_resources = settled_view;
         let commit =
             || install::<DATA, SELECT>(state, &mut self.mounted, &mut self.journal, prepared);

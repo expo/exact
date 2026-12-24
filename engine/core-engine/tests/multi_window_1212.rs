@@ -528,6 +528,61 @@ component NotFound:
 "#;
 
 #[test]
+fn a_queued_mutation_cannot_hide_a_sign_out_in_its_continuation() {
+    use exact_engine_api::Calls;
+    use exact_plan::Value;
+
+    let launches = if exact_core_plan::host_facts::NATIVE_SHARE {
+        "    openURL(\"https://example.com\")\n    share(text=\"Private\")\n"
+    } else if exact_core_plan::ANDROID_URL_BRIDGE {
+        "    openURL(\"https://example.com\")\n"
+    } else {
+        ""
+    };
+    let source = GUARDED_MULTI_WINDOW_APP.replace(
+        "  action signOut:\n",
+        &format!(
+            "  mutation result as shape number queue then finish
+  action signOut:
+    send result = save(1)
+    send result = save(2)
+  action finish:
+{launches}"
+        ),
+    );
+    let unguarded = source.replace("      when signedIn else redirect login\n", "");
+    for (attached, guarded) in [(false, false), (false, true), (true, true)] {
+        let plan = contract::compile(if guarded { &source } else { &unguarded }).unwrap();
+        assert_eq!(plan.route_guards.is_empty(), !guarded);
+        let app = ExactApp::new(plan);
+        let mut engine = CoreEngine::new(app.plan(), 1, host(390.)).unwrap();
+        if attached {
+            engine.attach_app(app.clone(), true, || {});
+        }
+        engine.open("/").unwrap();
+        take_and_ack(&mut engine);
+        let node = find_node(&mut engine, "sign-out");
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let [first] = engine.take_calls().try_into().ok().expect("first send");
+        let reply = Reply::Called(Ok(Value::Number(1.).to_bytes()));
+        assert_eq!(engine.deliver(&first.capability, reply), Verdict::Accepted);
+        assert_eq!(engine.take_calls().len(), 1, "next queue head");
+        assert_eq!(engine.url(), "/login");
+        let h = take_and_ack(&mut engine).header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        let commands = engine.take_acknowledged_host_commands(ack);
+        let expected = if guarded { 0 } else { launches.lines().count() };
+        assert_eq!(
+            commands.len(),
+            expected,
+            "attached={attached}: {commands:?}"
+        );
+        assert_eq!(app.auth_epoch(), u64::from(attached));
+    }
+}
+
+#[test]
 fn cross_window_auth_fence_rotates_replies_resets_siblings_without_deadlock_and_fences_snapshots() {
     let plan = contract::compile(GUARDED_MULTI_WINDOW_APP).expect("compiles");
     let app = ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"));
