@@ -274,18 +274,6 @@ const APPKIT_WHEEL_KEYS: &str =
     "prop.navigationHistory handlers.event.wheel handlers.event.historyswipe";
 
 #[test]
-fn appkit_wheel_events_require_native_rows_in_products() {
-    let lookup = DYNAMIC.target_lookup::<UNREAD_ROWS>(AdmissionHost::AppKit);
-    for key in APPKIT_WHEEL_KEYS.split_whitespace() {
-        assert_eq!(
-            lookup(key).is_some(),
-            cfg!(any(not(exact_core_product), exact_native)),
-            "{key}"
-        );
-    }
-}
-
-#[test]
 fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     use exact_core::style_ir::StylePropId;
     let format: serde_json::Value =
@@ -714,6 +702,9 @@ component App:
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));
+            }
+            if cfg!(any(not(exact_core_product), exact_mac_type_select)) {
+                expected.insert("prop.typeSelect".into());
             }
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
