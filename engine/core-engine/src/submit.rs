@@ -667,7 +667,8 @@ where
             .ok_or(Verdict::StaleGeneration)
     }
 
-    /// Dispatch an input already checked against a companion scene publisher.
+    /// The companion checks its published target. For presses and text edits,
+    /// the engine also checks the live mount and any unpublished route change.
     pub fn dispatch_published_shown(
         &mut self,
         identity: ShownIdentity,
@@ -683,7 +684,9 @@ where
         }
         match &event {
             Event::Shown { .. } => return Verdict::Dropped,
-            Event::Press { node } if *node != target.node => return Verdict::Dropped,
+            Event::Press { node } | Event::Text { node, .. } if *node != target.node => {
+                return Verdict::Dropped
+            }
             #[cfg(exact_native)]
             Event::Submit { .. } if !self.view.sites.submit => return Verdict::AppRefused,
             #[cfg(exact_native)]
@@ -707,7 +710,13 @@ where
             }
             _ => {}
         }
-        if !accepts(self, target) {
+        let eligible = match event {
+            Event::Press { .. } | Event::Text { .. } => self
+                .displayed_by(target, accepts, exact_scene::Snapshot::accepts_target)
+                .is_some(),
+            _ => accepts(self, target),
+        };
+        if !eligible {
             return Verdict::Dropped;
         }
         let posted = self.enqueue(event, false, true);
