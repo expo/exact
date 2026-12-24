@@ -26,8 +26,8 @@ where
 {
     /// An opened dialog takes the focus. A closed one returns it.
     pub(super) fn follow_dialogs(&mut self) {
-        let top = crate::paint::open_dialogs(&self.companion).last();
-        let row = top.and_then(|dialog| self.snapshot.item(dialog));
+        let top = self.companion.open_modals.last();
+        let row = top.and_then(|id| self.snapshot.item(self.find(id)?));
         self.dialogs.actions = row.and_then(|item| {
             let last = self.snapshot.item(*item.children.last()?)?.node;
             let [_, part] = self.engine.dialog_facts(last.node, last.generation);
@@ -43,7 +43,7 @@ where
         }
         for id in opened {
             self.dialogs.open.push((id.clone(), focus));
-            focus = self.dialog(&id).and_then(|dialog| self.first_stop(dialog));
+            focus = self.find(&id).and_then(|dialog| self.first_stop(dialog));
         }
         if focus != self.focus {
             self.set_focus(focus.filter(|&id| self.snapshot.item(id).is_some()));
@@ -71,7 +71,7 @@ where
             return false;
         }
         if let Some(id) = open.last() {
-            let dialog = self.dialog(id);
+            let dialog = self.find(id);
             if dialog.is_none_or(|dialog| node != dialog && !self.inside(node, dialog)) {
                 // A dialog that has just opened returns the focus to `node`.
                 return self.dialogs.open.iter().all(|(kept, _)| kept != id);
@@ -83,7 +83,7 @@ where
 
     pub(super) fn note_closed(&mut self, id: &str) {
         if self.companion.open_modals.iter().any(|open| open == id) {
-            self.dialogs.closed.extend(self.dialog(id));
+            self.dialogs.closed.extend(self.find(id));
         }
     }
 
@@ -118,7 +118,7 @@ where
     /// Whether `closedby` lets a person close the dialog by `way`, which is
     /// `any` for a press outside it and `closerequest` for Escape.
     pub(super) fn dismissible(&self, id: &str, way: &str) -> bool {
-        let row = self.dialog(id).and_then(|node| self.snapshot.item(node));
+        let row = self.find(id).and_then(|node| self.snapshot.item(node));
         let rule = row.and_then(|item| {
             let node = item.node;
             let [rule, _] = self.engine.dialog_facts(node.node, node.generation);
