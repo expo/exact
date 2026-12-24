@@ -207,7 +207,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::TabBarMinimize => Inert("the browser draws the authored tabs without a native tab bar"),
         P::NavigationBar => Inert("the browser presents the author's header, not a platform navigation bar"),
         P::NavigationScroll => Inert("the browser scrolls the author's document; no platform bar follows this scroller"),
-        P::DisabledStyled => Inert("authored CSS owns disabled paint; the web adds no native dimming overlay"),
+        P::DisabledStyled => Elsewhere("a plain button without this mark takes a dimming rule while it is disabled"),
         P::Hatch => Inert("a hatch for other hosts keeps the authored element"),
         P::Scope => Attribute("scope", Printer::String, Target::Html(&["th"])),
         P::ColSpan => Attribute("colspan", Printer::Number, cell),
