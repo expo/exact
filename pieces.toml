@@ -477,6 +477,7 @@ grow = [
   [24, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [92, "A conditional editor can close while accepted saves finish and refresh their resources without changing a reopened editor."],
   [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
+  [13, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -2626,6 +2627,7 @@ grow = [
   [201, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
   [67, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [3, "Let apps with a game world build for release again. A release product leaves out the workspace table's code unless the app has such a table."],
+  [44, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -3746,6 +3748,7 @@ grow = [
   [14, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
   [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
+  [27, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -4319,7 +4322,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1063
+ceiling = 1069
 
 [[piece]]
 path = "host/windows/app"
@@ -4802,6 +4805,7 @@ grow = [
   [8, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [1, "An app with a `live` source is admitted with the decoder that reads it."],
   [198, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
+  [2, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
@@ -4885,6 +4889,7 @@ grow = [
   [13, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [12, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [13, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
+  [6, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
 ]
 
 [[piece]]
