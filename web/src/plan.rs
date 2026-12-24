@@ -240,8 +240,8 @@ impl RouterCache {
 
 /// Checked tables shared by all projection threads.
 pub(crate) struct SharedRouting {
-    routes: Result<Option<Arc<RouteTables>>, String>,
-    index: Arc<IndexTables>,
+    pub(crate) routes: Result<Option<Arc<RouteTables>>, String>,
+    pub(crate) index: Arc<IndexTables>,
 }
 
 impl SharedRouting {
@@ -359,6 +359,8 @@ pub(crate) struct Facts {
     /// The leaf slots that some page leaves out of its rows.
     pub(crate) leaf_row_slots: OnceCell<BTreeSet<u32>>,
     pub(crate) binding_graph: Cell<bool>,
+    /// The page carries the function that keeps the records of an answer.
+    pub(crate) keeps_records: Cell<bool>,
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
