@@ -358,7 +358,7 @@ only when `status` is `"located"`.
 | `"located"` | `coords` holds the position. |
 | `"prompt"` | Android needs a press before it can ask. Call again from a button. |
 | `"denied"` | The person or a device setting refused. |
-| `"unavailable"` | The device cannot find its position. |
+| `"unavailable"` | The device cannot find its position, or the person left an Android app before it could. |
 | `"timeout"` | No position arrived within 15 seconds. |
 
 These outcomes are replies, so the mutation succeeds. iOS and the web can
