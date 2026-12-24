@@ -863,6 +863,7 @@ fn dynamic_recipe(
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
         (ios, "exact_section_reorder"),
+        (!ios, "exact_mac_paragraph_menus"),
         (true, "exact_select_control"),
         (ios, "exact_live_options"),
     ]));
