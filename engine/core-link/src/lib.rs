@@ -16,7 +16,9 @@ mod android_url;
 mod android_url_tests;
 pub use android_url::android_open_url;
 mod appkit;
-pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_workspace_refusal};
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+pub use appkit::appkit_workspace_refusal;
+pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -244,6 +246,16 @@ fn link_product<const EMIT: bool>(
     let mut out = native::body_links(p, session, module_development)?;
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
+    }
+    if module_development
+        || p.bindings.iter().any(|b| {
+            use exact_core_plan::BindingKey;
+            b.style_id()
+                .and_then(style_operand)
+                .is_some_and(|p| p.physical(Direction::Ltr) != p)
+        })
+    {
+        out.push_str(exact_plan::code_links::INLINE_SIDES);
     }
     if !EMIT {
         return Ok((out, false, 0));
@@ -518,6 +530,7 @@ fn link_product<const EMIT: bool>(
         plan_uses_host_commands(p)
             || (android || apple) && (plan_uses_element_scroll(p) || has("command.openURL"))
             || apple && has("command.share")
+            || host == AdmissionHost::UIKit && has("command.fastSeek")
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
@@ -742,6 +755,7 @@ fn style_entries<const EMIT: bool>(
                         (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
                         (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),
                         (F::ForegroundBlur, V::Points(bits)) => format!("foreground_blur({bits})"),
+                        (F::PositionArea, V::Fit(n)) => format!("popover_side({n})"),
                         (F::PressHaptic, V::Fit(n)) => format!("press_haptic({n})"),
                         (F::Scale, V::Points(n)) => format!("scale({n})"),
                         (F::Rotate, V::None) => "clear_rotation()".into(),
@@ -814,6 +828,13 @@ fn style_entries<const EMIT: bool>(
             };
             Some(expr)
         };
+        if id == StyleId::PositionArea
+            && !(host == AdmissionHost::AppKit
+                || host == AdmissionHost::UIKit
+                    && exact_core_plan::native_tables::uikit_popover_side(p))
+        {
+            continue;
+        }
         if exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)

@@ -571,6 +571,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "notifications.deliver".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Schedule a local notification.".into(),
@@ -594,6 +595,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "notifications.push".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Register for APNs, FCM, or Web Push delivery.".into(),
@@ -615,6 +617,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "notifications.push".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Unregister from remote push delivery.".into(),
@@ -625,6 +628,7 @@ pub fn schema() -> ModuleSchema {
             StreamDecl {
                 name: local::PUSH_EVENTS.into(),
                 slice: "events".into(),
+                args: vec![],
                 item: TypeRef::Named { name: "PushEvent".into() },
                 contract: StreamContract::Lossless { capacity: 128 },
                 grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
@@ -633,6 +637,7 @@ pub fn schema() -> ModuleSchema {
             StreamDecl {
                 name: "actions".into(),
                 slice: "local".into(),
+                args: vec![],
                 item: TypeRef::String {
                     max_bytes: Some(4096),
                 },
@@ -645,6 +650,7 @@ pub fn schema() -> ModuleSchema {
             StreamDecl {
                 name: "silentPush".into(),
                 slice: "push".into(),
+                args: vec![],
                 item: TypeRef::String {
                     max_bytes: Some(4096),
                 },

@@ -166,7 +166,7 @@ extension SessionView {
     while let hit = view {
       if let id = (hit as? SceneBoxView)?.nodeId ?? macFieldNodeId(hit) ?? macFormControlNodeId(hit)
       {
-        if triggerContextMenu(for: id, at: convert(point, from: nil)) { return }
+        if triggerContextMenu(for: id, at: convert(point, from: nil), event) { return }
         break
       }
       view = hit.superview
@@ -175,8 +175,10 @@ extension SessionView {
   }
 
   @discardableResult
-  func triggerContextMenu(for nodeId: UInt32, at localPoint: NSPoint) -> Bool {
-    requestAppContextMenu(self, nodeId, localPoint)
+  func triggerContextMenu(
+    for nodeId: UInt32, at localPoint: NSPoint, _ event: NSEvent? = nil
+  ) -> Bool {
+    requestAppContextMenu(self, nodeId, localPoint, event)
   }
 
   override func keyDown(with event: NSEvent) {
@@ -211,7 +213,7 @@ extension SessionView {
   }
 
   @discardableResult
-  func dispatchMacKeyEvent(_ event: NSEvent) -> Bool {
+  func dispatchMacKeyEvent(_ event: NSEvent, toWorld: Bool = true) -> Bool {
     editorIdle.activity()
     // AppKit can forward a key the native editor did not consume.
     if editorData.delivered === event { return true }
@@ -234,7 +236,7 @@ extension SessionView {
         return true
       }
     }
-    return forwardMacWorldKey(self, event: event, down: true)
+    return toWorld && forwardMacWorldKey(self, event: event, down: true)
   }
 
   // Hidden commands have no layout. AppKit sizes native toolbar items separately.
@@ -304,7 +306,7 @@ func macMouseModifiers(_ event: NSEvent) -> Int {
     | (f.contains(.option) ? 4 : 0) | (f.contains(.command) ? 8 : 0)
 }
 
-// Keep the four keyboard fields in the same order as apple/swift/FieldKeys.swift.
+// Keep the four keyboard fields in the same order as apple/keyboard/FieldKeys.swift.
 func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String {
   let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
   let (specialName, code) = macKeyCodeToW3C(event.keyCode)

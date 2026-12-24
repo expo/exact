@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 status-bar = []
 box-shadows = []
+hit-slop = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
 inline-text = []
 select = ["exact-core-engine/form-controls"]
@@ -127,6 +128,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_wall_clock)',
   'cfg(exact_localized)',
   'cfg(exact_page)',
+  'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
   'cfg(exact_viewport_scheme)',
 ] }

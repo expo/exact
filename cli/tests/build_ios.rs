@@ -1287,6 +1287,9 @@ fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
     admission::check(|_| true);
 }
 
+#[path = "build_ios/controls.rs"]
+mod controls;
+
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;
 
@@ -1471,3 +1474,7 @@ component App:
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     refuses("check ios", "action");
 }
+
+#[cfg(target_os = "macos")]
+#[path = "build_ios/icons.rs"]
+mod icons;
