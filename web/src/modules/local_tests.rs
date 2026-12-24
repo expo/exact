@@ -446,7 +446,9 @@ fn a_routed_local_read_is_keyed_only_without_a_route_session() {
     let session = publish("session", &source);
     assert!(session.contains("function routeGates(){for"));
     assert!(!session.contains("familyRows"));
-    let still = source
+    // Without a guard or a link, a second address still opens above the first, so its page has
+    // a session that covers the one below.
+    let two = source
         .replace(" pending=Waiting", "")
         .replace("    when session else redirect home\n", "")
         .replace("      link \"Cards\" href=\"/cards\"\n", "")
@@ -458,7 +460,17 @@ fn a_routed_local_read_is_keyed_only_without_a_route_session() {
             "",
         )
         .replace("text url", "text \"Missing\"");
-    let still = publish("still", &still);
+    let covers = publish("two", &two);
+    assert!(covers.contains("function routeGates(){for"));
+    assert!(!covers.contains("familyRows"));
+    // A single address never changes, so the read compares its own arguments.
+    let one = two
+        .replace("  cards \"/cards\" Cards render=build\n", "")
+        .replace(
+            "component Cards:\n  view:\n    text \"Cards\" testId=\"screen\"\n",
+            "",
+        );
+    let still = publish("one", &one);
     assert!(!still.contains("routeGates"));
     assert!(still.contains("function familyRows("));
 }
