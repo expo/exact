@@ -1084,6 +1084,7 @@ impl Loader<'_, '_> {
                 })
                 .collect(),
         );
+        let sized = Arc::new(uses::sized_components(&self.units, &unique));
         let builtin_types = Arc::new(builtin_types());
         // @ref LLP 1121 D3 — the design's duration and easing tokens are
         // written into each motion row before scoping reads an animation's
@@ -1105,6 +1106,7 @@ impl Loader<'_, '_> {
             scope.shapes = Arc::clone(&shapes);
             scope.modules = Arc::clone(&modules);
             scope.data_bindings = Arc::clone(&data_bindings);
+            scope.sized = Arc::clone(&sized);
             scope.builtin_types = Arc::clone(&builtin_types);
             let mut aliases: Vec<_> = scope
                 .names

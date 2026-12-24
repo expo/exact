@@ -4,7 +4,7 @@
 //! untouched) so apps that use none of these forms pay zero allocation overhead
 //! while multi-file `use` merges carry declarations across files automatically.
 
-use crate::ast::{Attr, Binding, Expr, Node, Param, Stmt, TypeExpr};
+use crate::ast::{Attr, Binding, Component, Expr, Node, Param, Stmt, TypeExpr};
 use crate::Span;
 use std::collections::BTreeMap;
 
@@ -194,6 +194,15 @@ pub struct StmtMatchArm {
     pub span: Span,
 }
 
+/// What a preview compiles from when the file has components that calls size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unsized {
+    /// The components as written.
+    pub components: Vec<Component>,
+    /// The previews as written.
+    pub previews: Vec<PreviewDecl>,
+}
+
 /// Top-level and component-level Contract vNext metadata carried beside a [`crate::File`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VNextSyntax {
@@ -203,6 +212,10 @@ pub struct VNextSyntax {
     pub media_viewport: Option<String>,
     /// Default prop expressions keyed by `(component_name, prop_name)`.
     pub prop_defaults: BTreeMap<(String, String), Expr>,
+    /// Where a component declares `style: sizing?`, by the component's name.
+    pub sized: BTreeMap<String, Span>,
+    /// The components and previews before their calls' sizes became numbers.
+    pub unsized_app: Option<Box<Unsized>>,
     /// Default shape field literals keyed by `(shape_name, field_name)`.
     pub field_defaults: FieldDefaults,
     /// Shorthand string-vocabulary enums (`enum Sort = *"featured" | "price-asc"`).
@@ -641,6 +654,20 @@ impl crate::File {
     /// Spans of dev-only typed holes (`?`) written in this file.
     pub fn typed_holes(&self) -> &[Span] {
         self.vnext().map_or(&[], |v| &v.holes)
+    }
+
+    /// The names of `component`'s props as its author declares them.
+    pub fn prop_names<'a>(
+        &'a self,
+        component: &'a crate::Component,
+    ) -> impl Iterator<Item = &'a str> + Clone {
+        let sized = self
+            .vnext()
+            .is_some_and(|v| v.sized.contains_key(&component.name));
+        let authored = component.props.iter().filter(|p| p.is_authored());
+        authored
+            .map(|p| p.name.as_str())
+            .chain(sized.then_some("style"))
     }
 
     /// Default expression for a component prop, when declared.

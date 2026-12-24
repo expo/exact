@@ -77,7 +77,7 @@ pub const STYLE_SHORTHANDS: &[&str] = &[
 
 /// Whether a class's `row` holds in the arm of a conditional style that omits it: a literal of a
 /// property that no other attribute writes, in a form that every element takes in a condition.
-fn outlives_condition(row: &Attr) -> bool {
+pub(super) fn outlives_condition(row: &Attr) -> bool {
     match row.name.as_str() {
         "background-color" | "box-sizing" | "color" => matches!(row.value, Expr::Str(..)),
         "height" | "max-height" | "max-width" | "min-height" | "min-width" | "opacity"
@@ -89,7 +89,7 @@ fn outlives_condition(row: &Attr) -> bool {
 /// The class rows that can hold where a conditional style omits a property. There are none unless
 /// the class is one style without states or shorthands, and none on a module tag, whose
 /// attributes can be props of its view.
-fn rows_to_keep<'s>(
+pub(super) fn rows_to_keep<'s>(
     tag: &str,
     attrs: &[Attr],
     styles: &'s BTreeMap<String, StyleDecl>,
@@ -286,7 +286,7 @@ fn effective_host_looks(base: &[Attr], extra: &[Attr]) -> BTreeMap<String, Expr>
     out
 }
 
-fn resolve_style_item(
+pub(super) fn resolve_style_item(
     expr: &Expr,
     prior: &[Attr],
     kept: &[Attr],
@@ -475,7 +475,7 @@ fn resolve_style_item(
     }
 }
 
-fn wrap_let_in_expr(expr: &mut Expr, name: &str, val: &Expr, span: Span) {
+pub(super) fn wrap_let_in_expr(expr: &mut Expr, name: &str, val: &Expr, span: Span) {
     if !expr_mentions_free(expr, name) {
         return;
     }
@@ -488,7 +488,7 @@ fn wrap_let_in_expr(expr: &mut Expr, name: &str, val: &Expr, span: Span) {
     };
 }
 
-fn expr_mentions_free(expr: &Expr, target: &str) -> bool {
+pub(super) fn expr_mentions_free(expr: &Expr, target: &str) -> bool {
     match expr {
         Expr::Ident(n, _) => n == target,
         Expr::Member(obj, _, _) => expr_mentions_free(obj, target),

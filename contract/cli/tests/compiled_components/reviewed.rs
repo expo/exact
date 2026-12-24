@@ -34,6 +34,37 @@ test "flip":
 "#,
     ),
     (
+        "uses-size-their-component",
+        r#"style Fill:
+  flex=1  min-width=0
+style Fixed:
+  width=120
+style Wide(w: number):
+  width=w
+component App:
+  state n = 20
+  action grow:
+    n = n + 10
+  view:
+    column:
+      button "grow" press=grow testId="grow"
+      Tile(label="a", style=[Fill])
+      Tile(label="b", style=[Wide(n * 2)])
+      Tile(label="c", style=[n > 20 ? Fixed : none])
+      Tile(label="d")
+component Tile:
+  props:
+    label: string
+    style: sizing?
+  view:
+    row style=[style] testId=label:
+      text label
+test "grow":
+  tap "grow"
+  tap "grow"
+"#,
+    ),
+    (
         "uses-under-section-containers",
         r#"component App:
   state on = false
@@ -1123,6 +1154,29 @@ component Badge
     let (compiled, inline) = super::compile_both_source(source).unwrap();
     let super::Outcome::Refused(id) = inline else {
         panic!("inline must refuse the invalid color");
+    };
+    assert!(matches!(compiled, super::Outcome::Refused(actual) if actual == id));
+}
+
+/// A row under a state is checked by its own name.
+#[test]
+fn shared_admission_checks_a_row_of_a_state() {
+    let source = r#"component App
+  view
+    column
+      Badge(ink=1)
+      Badge(ink=0.5)
+component Badge
+  props
+    ink: number
+  view
+    button "Badge"
+      :active
+        background-color=ink
+"#;
+    let (compiled, inline) = super::compile_both_source(source).unwrap();
+    let super::Outcome::Refused(id) = inline else {
+        panic!("inline must refuse the fractional color");
     };
     assert!(matches!(compiled, super::Outcome::Refused(actual) if actual == id));
 }

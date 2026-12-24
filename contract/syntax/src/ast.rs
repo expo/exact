@@ -584,7 +584,7 @@ impl Component {
         let missing = self
             .props
             .iter()
-            .filter(|prop| !args.iter().any(|arg| arg.name == prop.name))
+            .filter(|prop| prop.is_authored() && !args.iter().any(|arg| arg.name == prop.name))
             .map(|prop| format!("`{}`", prop.name))
             .collect::<Vec<_>>()
             .join(", ");
@@ -748,6 +748,13 @@ pub struct Param {
     pub ty: Option<TypeExpr>,
     /// Where.
     pub span: Span,
+}
+impl Param {
+    /// Whether the author wrote the prop. The numbers that replace `style: sizing?` start
+    /// with `@`, which no name in a file does.
+    pub fn is_authored(&self) -> bool {
+        !self.name.starts_with('@')
+    }
 }
 /// `action name(params)` with optional erased `requires` clauses and a body of statements.
 #[derive(Debug, Clone, PartialEq)]

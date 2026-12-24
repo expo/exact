@@ -137,6 +137,8 @@ pub struct Scope {
     /// The program-unique names that are build-time `data` bindings (`LLP 1234`):
     /// value identifiers that live in `Kind::Call` and are rescoped across `use`.
     pub data_bindings: Arc<HashSet<String>>,
+    /// The program-unique names of components that take `style: sizing?`.
+    pub sized: Arc<HashSet<String>>,
 }
 
 impl Scope {
@@ -1017,9 +1019,14 @@ impl<'a> Rewriter<'a> {
                 } => {
                     self.scope.rename(Kind::Component, name, *span)?;
                     // A component's argument is a value: `class`, `animation`
-                    // and the like are the child's props, not its style rows.
+                    // and the like are the child's props. A size names styles.
+                    let sized = self.scope.sized.contains(name);
                     for arg in args.iter_mut() {
-                        self.expr(&mut arg.value)?;
+                        if sized && arg.name == "style" {
+                            self.style_list(&mut arg.value)?;
+                        } else {
+                            self.expr(&mut arg.value)?;
+                        }
                     }
                     self.nodes(children)?;
                 }
