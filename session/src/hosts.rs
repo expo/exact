@@ -1174,14 +1174,8 @@ impl Running {
     }
 
     pub(crate) fn drive(&mut self, name: &str, record: Record) -> Result<Answer, Refused> {
-        if matches!(record, Record::OpenLive(_)) || self.live(name) {
+        if matches!(record, Record::OpenLive(_)) || record.needs_live_host() || self.live(name) {
             return self.drive_live(name, record);
-        }
-        if record.needs_live_host() {
-            return Err(Refused::new(
-                Code::Busy,
-                "Display recording and touch drags need a live host. Close any held host with `exact close ios`, then run `exact open ios / --live`.",
-            ));
         }
         let held = self.get(name)?;
         let mut read = None;
