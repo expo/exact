@@ -166,8 +166,8 @@ Normal termination releases session views before launch parts.
 A window can close while a scene is being applied. Keep its session until the next main
 queue turn or drain it at termination before releasing the shared application handle.
 
-Any of these inputs selects an app-specific development build. The builder stages
-declared resources under `Contents/Resources` before signing. It compares source identities
+App-owned Swift and ordinary resources select an app-specific development build. The builder stages
+ordinary resources under `Contents/Resources` before signing. It compares source identities
 at admission and copy time, rejects links and special files, and reserves host paths
 and case-equivalent destinations. A failed build leaves the last published bundle intact.
 
@@ -187,6 +187,18 @@ receive the last reply if stdin closes, a read from stdin fails or the
 client writes after the app stops reading.
 Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
 ordinary Mac apps. A team-signed App Sandbox build remains unverified.
+
+A signed direct release can map one executable to `Helpers/<name>` in
+`host.macos.resources`. The name `exact-mcp` belongs to the relay. Apply the
+same source checks and require one thin arm64 macOS executable targeting the app's minimum OS or earlier. Its library
+loads must resolve directly under `/usr/lib/` or `/System/Library/`.
+Require exactly one `LC_LOAD_DYLINKER` naming `/usr/lib/dyld` and one
+`LC_MAIN` entry point. Refuse embedded loader environment settings.
+Inspect only the header and up to 1 MiB of load commands. Check the source
+identity after reading and compare the admitted bytes again during staging.
+The app's Swift provider owns the process and shutdown. Omission adds no
+bundle entry, entitlement, link input or launch work. LLP 1258.002 D3
+governs signing.
 
 Both macOS builders keep an ordinary `plan.bin` in raw `EXPL` form unless
 LZFSE saves at least 32 KiB including the 16-byte header. This reserves two
@@ -564,6 +576,8 @@ or a gesture.
 #### Search in a native header
 
 When a header has a search field, use the field’s own scene identity and generation for the toolbar editor (LLP 1263.002 D1). A field alone warrants a toolbar. A split window can retain the search from the leading column while Back and other actions follow the detail. Keep the item in place across button changes so AppKit keeps its field editor. In a sheet use only the sheet’s own search. Keep results where the app declared them.
+
+Keep the search control with the toolbar’s chosen search, including a search from the leading column. Name a scope selector with its accessible label. A search button shows its pressed state with a symbol or a title. When the editor owns the pressed control, leave composition open. An ordinary button or command still finishes composition, even when it retains focus.
 
 The scene accepts the field through its own header cover. Keep that exception local to the installed item. A disabled field, inert ancestor, blocking modal or detached editor cannot use it. Reuse the single-line field’s composition and draft handling. A covered input has no second editor in the document.
 
