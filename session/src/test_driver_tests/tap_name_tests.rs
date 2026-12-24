@@ -409,3 +409,29 @@ fn back_targets_the_open_alert_even_when_a_label_shares_its_id() {
 "#;
     assert_eq!(pressed(app, "  tap \"Ask\"\n  back\n"), "cancel close");
 }
+
+#[test]
+fn back_dismisses_the_first_dialog_with_the_open_id() {
+    // The first dialog in the document is the last to mount.
+    let app = r#"component App:
+  state both = false
+  state log = ""
+  action add:
+    both = true
+  action open:
+    showModal("ask")
+  action record(event: string):
+    log = log + event
+  view:
+    column:
+      button "Add" press=add
+      button "Open" press=open
+      if both:
+        dialog id="ask" aria-label="First" disabled=true cancel=record("cancel ") close=record("first"):
+          text "First"
+      dialog id="ask" aria-label="Second" close=record("second"):
+        text "Second"
+"#;
+    let steps = "  tap \"Add\"\n  tap \"Open\"\n  back\n";
+    assert_eq!(pressed(app, steps), "cancel first");
+}

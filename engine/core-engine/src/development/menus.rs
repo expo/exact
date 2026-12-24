@@ -185,14 +185,16 @@ where
         }
         let reader = self.session.as_ref()?.reader();
         while let Some(name) = self.top_modal().map(str::to_owned) {
-            let dialog = (0..reader.len())
-                .filter_map(|i| reader.node_at(i))
+            let dialog = self
+                .mounted_slots(&reader)
+                .filter_map(|slot| reader.get(slot))
                 .find(|row| {
                     row.properties
                         .string(StringProperty::Id)
                         .is_some_and(|id| id == name.as_str())
                         && self.dialog_target(&row.properties, true)
-                        && self.focusable_mount(row.id).is_some()
+                        && !self.view.slot_inert(&reader, row.id)
+                        && self.visible_mount(row.id).is_some()
                 });
             let Some(dialog) = dialog else {
                 // An action can remove the open dialog without issuing close.

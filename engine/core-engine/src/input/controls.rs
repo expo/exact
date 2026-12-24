@@ -357,11 +357,14 @@ where
                 || !engine.dialog_target(&props, input.command.is_none())
                 || !props.string(Id).is_some_and(|v| v == input.name.as_str())
                 || engine.view.slot_inert(&reader, invoker)
-                || engine.view.slot_disabled(&reader, invoker)
             {
                 return None;
             }
             if let Some(expected) = &input.command {
+                // `disabled` applies to the button. It has no meaning on a dialog.
+                if engine.view.slot_disabled(&reader, invoker) {
+                    return None;
+                }
                 let (action, name) = crate::carried::dialog_command_of(s, invoker)?;
                 if &action != expected || name != input.name {
                     return None;

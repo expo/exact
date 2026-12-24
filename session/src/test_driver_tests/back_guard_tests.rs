@@ -151,6 +151,9 @@ component App:
           dialog id="temporary" aria-label="Temporary" close=record("temporary"):
             button "Remove" press=remove
         button "Pick" command="show-modal" commandfor="picker"
+        button "Lock" command="show-modal" commandfor="locked"
+        dialog id="locked" aria-label="Locked" closedby="none" cancel=record("locked") close=record("unlocked "):
+          button "Unlock" command="close" commandfor="locked"
         dialog id="picker" aria-label="Pick" close=record("picker"):
           button "Ask" press=ask
         dialog id="confirm" aria-label="Confirm" cancel=cancel close=record("confirm "):
@@ -175,6 +178,17 @@ component App:
   expect state saved == true
   expect tree has "edit"
 
+test "Back keeps the page under a dialog it cannot close":
+  tap "edit"
+  tap "Lock"
+  back
+  expect state events == ""
+  expect state saved == false
+  tap "Unlock"
+  back
+  expect state events == "unlocked "
+  expect state saved == true
+
 test "Back skips stale dialogs and reaches the page guard":
   tap "edit"
   tap "Open"
@@ -188,7 +202,7 @@ test "Back skips stale dialogs and reaches the page guard":
     .unwrap();
     let outcome = exact_test(&dir.0, "app.test.contract");
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
-    assert_eq!(outcome.text, "2 tests, 0 failed");
+    assert_eq!(outcome.text, "3 tests, 0 failed");
 }
 
 #[test]
