@@ -5460,6 +5460,7 @@ grow = [
   [69, "Paints the box of shaped labels and reports their character bounds to accessibility."],
   [20, "Hands keys that a popover declines to the session that owns it."],
   [7, "Sets the requested weight of Mac system text between regular and bold."],
+  [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
 ]
 
 [[piece]]
