@@ -406,6 +406,7 @@ grow = [
   [53, "The publisher decides which pages keep the records that an answer repeats, and emits the function for them."],
   [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
   [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [219, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
 ]
 
 [[piece]]
@@ -547,6 +548,7 @@ grow = [
   [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
   [22, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
+  [7, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
 ]
 
 [[piece]]
@@ -4569,6 +4571,7 @@ grow = [
   [2, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
   [3, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [13, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
 ]
 
 [[piece]]
