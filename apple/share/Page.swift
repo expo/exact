@@ -24,17 +24,18 @@ struct SharePage {
     var link: String?
     if let provider = providers.first(where: { holds($0, .url) }) {
       link = Self.address(await load(provider, .url))
-      if takesURL && link == nil { return nil }
+      if link == nil { return nil }
     }
     if let provider = providers.first(where: { holds($0, .propertyList) }),
       let results = await load(provider, .propertyList) as? NSDictionary,
       let page = results[NSExtensionJavaScriptPreprocessingResultsKey] as? [String: String]
     {
       (link, title) = Self.settle(link, page)
+      if link == nil { return nil }
     }
     if takesURL { url = link ?? "" }
     if parts.contains("text") {
-      let texts = providers.filter { holds($0, .plainText) && !(takesURL && holds($0, .url)) }
+      let texts = providers.filter { holds($0, .plainText) && !holds($0, .url) }
       guard texts.count < 2 else { return nil }
       if let provider = texts.first {
         guard let shared = ShareInbox.text(await load(provider, .plainText)) else { return nil }
@@ -52,18 +53,20 @@ struct SharePage {
 
   /// The address and title of a shared link, with what Page.js read in the page that held it.
   static func settle(_ link: String?, _ page: [String: String]) -> (String?, String) {
+    guard let own = address(page["url"].flatMap(URL.init(string:))) else { return (link, "") }
     let title = page["title"] ?? ""
-    let own = address(page["url"].flatMap(URL.init(string:)))
     var canonical = address(page["canonical"].flatMap(URL.init(string:)))
     let secure = [own, canonical].map { Self.place($0)?.scheme == "https" }
     if secure == [true, false] || (canonical?.utf8.count ?? 0) > 4096 { canonical = nil }
     guard let link else { return (canonical ?? own, title) }
     let place = Self.place(link)
     // The reader held down a link to another page, whose title is unknown.
-    guard place == Self.place(own) || place == Self.place(canonical) else { return (link, "") }
+    guard let place, place == Self.place(own) || place == Self.place(canonical) else {
+      return (link, "")
+    }
     let fragment = URL(string: link)?.fragment
     // A link to a part of the page keeps that part.
-    if let fragment, fragment != own.flatMap(URL.init(string:))?.fragment { return (link, title) }
+    if let fragment, fragment != URL(string: own)?.fragment { return (link, title) }
     return (canonical ?? own, title)
   }
 

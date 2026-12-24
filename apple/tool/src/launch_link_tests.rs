@@ -334,6 +334,28 @@ fn unsigned_share_product_separates_app_and_extension_grants() {
             &info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"];
         assert_eq!(script, "Page");
     }
+    let link = |params| {
+        let manifest = json!({"share_target": {"action": "/inbox", "params": params}});
+        let (mut registry, mut sources) = (String::new(), Vec::new());
+        share_target::link(&manifest, id, &mut registry, &mut sources);
+        let names: Vec<_> = (sources.iter().map(|path| path.file_stem().unwrap()))
+            .map(|name| name.to_str().unwrap().to_owned())
+            .collect();
+        (registry, names)
+    };
+    let group = "let shareGroup = \"group.org.example.receiver.share\"\n";
+    let (registry, names) = link(json!({"text": "body"}));
+    assert_eq!(names, ["Inbox", "Receive"]);
+    assert_eq!(
+        registry,
+        format!("{group}let sharePrefix = \"/inbox?body=\"\n")
+    );
+    let (registry, names) = link(json!({"text": "b", "url": "u"}));
+    assert_eq!(names, ["Inbox", "Receive", "Query"]);
+    assert_eq!(
+        registry,
+        format!("let shareNames = [\"u\", \"\", \"b\"]\n{group}let sharePrefix = \"/inbox\"\n")
+    );
     let info = info(json!({"text": "body"}));
     assert!(info.get("ExactShareParts").is_none());
     assert_eq!(rule(&info), json!({text: true}));

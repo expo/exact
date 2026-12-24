@@ -55,6 +55,7 @@ let shareNames = ["link", "name", "body"]
       "https://:word@example.org/",
     ] {
       await refuses(item(URL(string: address)!, "Read this"))
+      await refuses(item(URL(string: address)!, "Read this", title: "Title"), ["title", "text"])
     }
     await refuses(item(title: "A title alone"))
     await refuses(item("Only text"), ["url", "title"])
@@ -91,7 +92,12 @@ let shareNames = ["link", "name", "body"]
       let record = await SharePage(item, parts: all)?.record
       precondition(record == "\0\(address)\0\(title)\0", "\(shared): \(record ?? "none")")
     }
-    await refuses(item(page("", "https://name:word@example.org/")))
+    for canonical in ["", canonical] {
+      let secret = item(page(canonical, "https://name:word@example.org/"), title: "Title")
+      secret.attributedContentText = NSAttributedString(string: "A page")
+      await refuses(secret)
+      await refuses(secret, ["title", "text"])
+    }
     let long = await SharePage(
       item(page("https://example.org/" + String(repeating: "a", count: 4077))), parts: all)
     precondition(long?.url == own, "a canonical address of 4,097 bytes")
@@ -102,6 +108,12 @@ let shareNames = ["link", "name", "body"]
       let texts = await SharePage(shared, parts: ["title", "text"])
       precondition(texts?.record == "\0\0A page\0\(canonical)")
     }
+
+    // A sender may offer an address as text too.
+    let both = item(link, title: "Title")
+    both.attachments![0].registerObject("Another spelling" as NSString, visibility: .all)
+    let settled = await SharePage(both, parts: ["title", "text"])
+    precondition(settled?.record == "\0\0Title\0\(address)")
 
     // What Safari would do with Page.js, in a document that has only these members.
     let safari = JSContext()!
