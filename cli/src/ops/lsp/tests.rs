@@ -44,6 +44,27 @@ fn an_edit_sent_during_the_work_overtakes_checks_and_replies() {
     assert_eq!(queue.len(), 3);
 }
 
+#[test]
+fn an_unsaved_app_overtakes_a_standalone_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let (app, row) = (cwd.join("app.contract"), cwd.join("row.contract"));
+    let mut server = Server::default();
+    server
+        .edit(&message(
+            "didOpen",
+            &row,
+            1,
+            "members App:\n  state count = 1\n",
+        ))
+        .unwrap();
+    let (tx, rx) = mpsc::sync_channel(1);
+    tx.send(Ok(message("didOpen", &app, 1, ""))).unwrap();
+    assert!(server
+        .check_latest(&request(&cwd), &row, &mut Queue::new(), &rx)
+        .is_none());
+}
+
 #[cfg(unix)]
 #[test]
 fn findings_and_fixes_reach_the_buffer_when_the_directory_has_another_name() {

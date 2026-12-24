@@ -78,6 +78,7 @@ type Files = BTreeMap<PathBuf, Vec<Value>>;
 struct Server {
     compiler: contract::CompileSession,
     docs: BTreeMap<PathBuf, Buffer>,
+    dirty: BTreeSet<PathBuf>,
     published: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     /// The editor's path for each canonical folder it reached through a link.
     aliases: BTreeMap<PathBuf, PathBuf>,
@@ -132,16 +133,15 @@ impl Server {
                 }
             }
         });
-        let mut dirty = BTreeSet::<PathBuf>::new();
         let mut queue = Queue::new();
         loop {
             queue.extend(rx.try_iter());
             let msg = if let Some(msg) = queue.pop_front() {
                 msg?
-            } else if let (false, Some(root)) = (self.shutdown, dirty.pop_first()) {
+            } else if let (false, Some(root)) = (self.shutdown, self.dirty.pop_first()) {
                 match self.check_latest(request, &root, &mut queue, &rx) {
                     Some(files) => self.publish(root, files)?,
-                    None => _ = dirty.insert(root),
+                    None => _ = self.dirty.insert(root),
                 }
                 continue;
             } else if let Ok(msg) = rx.recv() {
@@ -159,7 +159,7 @@ impl Server {
             if msg.get("id").is_some() {
                 send(self.reply(&msg, &request.cwd, &mut queue, &rx))?;
             } else if !self.shutdown {
-                dirty.extend(self.edit(&msg));
+                self.edit(&msg);
             }
         }
     }
@@ -171,7 +171,13 @@ impl Server {
             matches!(
                 msg["method"].as_str(),
                 Some("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")
-            ) && path(&msg["params"]).is_some_and(|file| self.root(&file) == root)
+            ) && path(&msg["params"]).is_some_and(|file| {
+                self.root(&file) == root
+                    || (msg["method"] == "textDocument/didOpen"
+                        && file.ends_with("app.contract")
+                        && !root.ends_with("app.contract")
+                        && file.parent().is_some_and(|dir| root.starts_with(dir)))
+            })
         })
     }
 
@@ -189,7 +195,7 @@ impl Server {
     fn reply(&mut self, msg: &Value, cwd: &Path, queue: &mut Queue, rx: &Inbox) -> Value {
         let params = &msg["params"];
         let mut result = self.request(msg["method"].as_str().unwrap_or_default(), params, cwd);
-        // Do not hand out edits against a revision the client has already replaced.
+        // Navigation and edits both depend on the current bindings across the app.
         if path(params).is_some_and(|file| self.overtaken(&self.root(&file), queue, rx)) {
             result = result.and(Err((-32801, "Document changed")));
         }
@@ -263,13 +269,33 @@ impl Server {
             .unwrap_or_else(|| file.to_owned())
     }
 
-    fn edit(&mut self, msg: &Value) -> Option<PathBuf> {
+    /// Just before an app opens or just after it closes, these are the roots
+    /// of its open files without that app. A nested app keeps its own files.
+    fn other_roots(&mut self, file: &Path) {
+        if !file.ends_with("app.contract") || file.is_file() {
+            return;
+        }
+        if let Some(dir) = file.parent() {
+            for path in self.docs.keys().filter(|p| p.starts_with(dir)) {
+                let root = self.root(path);
+                if !root.ends_with("app.contract") || !root.starts_with(dir) {
+                    self.dirty.insert(root);
+                }
+            }
+        }
+    }
+
+    fn edit(&mut self, msg: &Value) -> Option<()> {
         let method = msg["method"].as_str()?;
         let p = &msg["params"];
         let file = path(p)?;
         let doc = &p["textDocument"];
         let text = match method {
-            "textDocument/didOpen" => doc["text"].as_str()?,
+            "textDocument/didOpen" => {
+                let text = doc["text"].as_str()?;
+                self.other_roots(&file);
+                text
+            }
             "textDocument/didChange" => {
                 let change = p["contentChanges"].as_array()?.last()?;
                 if !change["range"].is_null()
@@ -282,7 +308,9 @@ impl Server {
             "textDocument/didClose" => {
                 let root = self.root(&file);
                 self.docs.remove(&file)?;
-                return Some(root);
+                self.dirty.insert(root);
+                self.other_roots(&file);
+                return Some(());
             }
             _ => return None,
         };
@@ -309,7 +337,8 @@ impl Server {
                 uri: doc["uri"].as_str()?.into(),
             },
         );
-        Some(self.root(&file))
+        self.dirty.insert(self.root(&file));
+        Some(())
     }
 
     fn uri(&self, file: &Path) -> String {
@@ -422,7 +451,12 @@ impl Server {
             self.published.insert(root, files.keys().cloned().collect());
         }
         for file in previous {
-            files.entry(file).or_default();
+            // A new root may already have published this file or be about to check it.
+            if !self.docs.contains_key(&file)
+                && !self.published.values().any(|set| set.contains(&file))
+            {
+                files.entry(file).or_default();
+            }
         }
         for (file, diagnostics) in files {
             let mut params = json!({"uri":self.uri(&file),"diagnostics":diagnostics});

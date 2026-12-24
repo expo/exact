@@ -100,6 +100,35 @@ impl Editor {
     }
 }
 
+#[test]
+fn opening_and_closing_an_unsaved_app_moves_the_open_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let part = uri(&dir.path().join("more.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+    editor.edit(&part, 1, "members App:\n  state count = 1\n");
+    let alone = editor.diagnostics(&part);
+    assert!(alone["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("contract-members-unlisted"));
+    editor.edit(
+        &app,
+        1,
+        "component App:\n  members \"./more.contract\"\n  view:\n    text `${count} ${missing}`\n",
+    );
+    let error = editor.diagnostics(&app);
+    assert!(error["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("missing"));
+    assert_eq!(editor.diagnostics(&part)["diagnostics"], json!([]));
+    editor.edit(&app, 0, "");
+    assert_eq!(editor.diagnostics(&app)["diagnostics"], json!([]));
+    assert_eq!(editor.diagnostics(&part), alone);
+    editor.finish();
+}
+
 fn byte_offset(src: &str, pos: &Value) -> usize {
     src.split_inclusive('\n')
         .take(pos["line"].as_u64().unwrap() as usize)
