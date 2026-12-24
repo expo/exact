@@ -693,13 +693,14 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     fs::write(&harness_path, STYLE_CORNER_CLIP_HARNESS).unwrap();
     let modes = &["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"];
     let visibility = repo_root().join("apple/development/Visibility.swift");
+    let label = repo_root().join("apple/controls/ControlLabel.swift");
     let snap = tmp.path().join("Snap.swift");
     let reveal = tmp.path().join("Reveal.swift");
     fs::write(&snap, include_str!("../../swift/Snap.swift")).unwrap();
     fs::write(&reveal, include_str!("../../swift/Reveal.swift")).unwrap();
     let compile = |style: &Path, out: &Path| {
         compile_swift(
-            &[style, &visibility, &harness_path, &snap, &reveal],
+            &[style, &visibility, &label, &harness_path, &snap, &reveal],
             modes,
             out,
         );
