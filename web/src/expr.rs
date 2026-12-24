@@ -28,7 +28,8 @@ pub(crate) use analysis::{
 };
 use analysis::{hint_values, reused, Navigation};
 pub(crate) use calls::{
-    arithmetic_fn, can_refuse as call_can_refuse, check as call_check, function, opcode, CallCheck,
+    arithmetic_call, arithmetic_fn, can_refuse as call_can_refuse, check as call_check, function,
+    opcode, CallCheck,
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
@@ -408,7 +409,7 @@ fn lower_checked(
 ) -> Checked<Entry> {
     let mut stack = Vec::<Entry>::new();
     let mut locals: Vec<_> = (0..scope.fn_arity)
-        .map(|i| entry(format!("p{i}"), true))
+        .map(|i| entry(format!("{{{i}}}"), true))
         .collect();
     let mut choices: Vec<(Entry, _, _, _, _)> = vec![];
     let mut statements = String::new();
@@ -1112,8 +1113,8 @@ fn lower_checked(
                     let at = (stack.len().checked_sub(usize::from(row.arity)))
                         .ok_or("call_fn arguments")?;
                     let args: Vec<String> = stack.drain(at..).map(|arg| arg.js).collect();
-                    let arrow = arithmetic_fn(plan, row)?;
-                    let mut value = entry(format!("{arrow}({})", args.join(",")), true);
+                    let form = arithmetic_fn(plan, row)?;
+                    let mut value = entry(arithmetic_call(&form, args), true);
                     if ordered {
                         materialize(format!("$v{}", i.pc), &mut value, &mut statements);
                     }

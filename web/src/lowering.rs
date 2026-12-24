@@ -234,11 +234,8 @@ impl Expr {
                 }
                 expr::primitive(*op, &operands, true)
             }
-            Self::ArithmeticFn(arrow, args) => {
-                format!(
-                    "{arrow}({})",
-                    args.iter().map(js).collect::<Vec<_>>().join(",")
-                )
+            Self::ArithmeticFn(form, args) => {
+                expr::arithmetic_call(form, args.iter().map(js).collect())
             }
             Self::Function(f, args) => {
                 let (Disposition::Lowered(form), _) =

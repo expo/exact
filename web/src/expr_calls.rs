@@ -160,8 +160,7 @@ pub(crate) fn can_refuse(function: Stdlib) -> bool {
 #[path = "expr_calls_tests.rs"]
 mod tests;
 
-/// Both page writers use the same arithmetic printer. Arrow parameters bind
-/// computed arguments once, even when the body reads a parameter twice.
+/// Use the same numbered placeholders as the standard arithmetic forms.
 pub(crate) fn arithmetic_fn(
     plan: &super::Plan,
     row: &exact_plan::FunctionsRow,
@@ -170,7 +169,26 @@ pub(crate) fn arithmetic_fn(
         fn_arity: row.arity,
         ..Default::default()
     };
-    let body = super::lower(plan, row.body, &scope)?;
-    let params: Vec<_> = (0..row.arity).map(|i| format!("p{i}")).collect();
-    Ok(format!("(({})=>{body})", params.join(",")))
+    super::lower(plan, row.body, &scope)
+}
+
+/// Substitute names and unsigned integers directly. Bind each computed argument
+/// once in source order. The dollar prefix cannot capture a substituted name.
+pub(crate) fn arithmetic_call(form: &str, mut args: Vec<String>) -> String {
+    let mut params = Vec::new();
+    let mut inputs = Vec::new();
+    for (i, arg) in args.iter_mut().enumerate() {
+        if arg.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            continue;
+        }
+        let name = format!("$f{i}");
+        inputs.push(std::mem::replace(arg, name.clone()));
+        params.push(name);
+    }
+    let body = super::print(form, &args);
+    if params.is_empty() {
+        body
+    } else {
+        format!("(({})=>{body})({})", params.join(","), inputs.join(","))
+    }
 }

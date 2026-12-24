@@ -620,6 +620,7 @@ component App:
     );
     positive.insert("opcode.Call".into());
     positive.insert("table.mutation_failures".into());
+    positive.insert("table.functions".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()

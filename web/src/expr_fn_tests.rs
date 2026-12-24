@@ -35,6 +35,7 @@ component App:
     let labels = engine(source, &ids);
     assert_eq!(labels["score"], "1 115 132 149");
     assert!(html.contains(&labels["score"]), "{html}");
+    assert!(html.contains("(s0*31)"), "a simple read needs no wrapper");
 }
 
 #[test]
