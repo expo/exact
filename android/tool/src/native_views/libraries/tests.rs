@@ -741,6 +741,12 @@ fn seeded_scoped_rules_and_jar_metadata() {
             ("proguard.txt", b"# -dontoptimize\n-keep,allowoptimization class sdk.** { public <init>(); }\n-keepclassmembers class * extends sdk.Model { <fields>; }\n-dontwarn javax.annotation.**", 8)
         ], false, None)).unwrap();
     };
+    library(b"# configuration\n\n  @other.pro");
+    let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+    assert!(
+        error.contains("bridge.pro:3: unsupported consumer rule @other.pro"),
+        "{error}"
+    );
     library(b"-keep class sdk.Bridge { *; }\n-printusage other");
     for error in [
         crate::check_manifests(&plan, &root, 29).unwrap_err(),
@@ -753,7 +759,13 @@ fn seeded_scoped_rules_and_jar_metadata() {
         );
     }
     library(
-        b"-keep, allowoptimization class sdk.Bridge, sdk.Model { *; }\n-keep @interface sdk.Tag",
+        b"-keep, allowoptimization class sdk.Bridge, sdk.Model { *; }
+-keep @interface sdk.Tag
+-if class sdk.*
+-keep class sdk.<1>Factory
+-assumevalues class sdk.Flags { boolean enabled return false; }
+-assumenosideeffects class sdk.Log { void debug(...); }
+-keepattributes Signature,*Annotation*",
     );
     crate::check_manifests(&plan, &root, 29).unwrap();
     stage_android_native_views(&plan, &root, &out).unwrap();
@@ -791,6 +803,10 @@ fn seeded_scoped_rules_and_jar_metadata() {
         "sdk.Model",
         "extends sdk.Model",
         "-dontwarn javax.annotation.**",
+        "-if class sdk.*\n-keep class sdk.<1>Factory",
+        "-assumevalues class sdk.Flags { boolean enabled return false; }",
+        "-assumenosideeffects class sdk.Log { void debug(...); }",
+        "-keepattributes Signature,*Annotation*",
     ] {
         assert!(rules.contains(text), "{rules}");
     }
@@ -843,6 +859,22 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
             ("sdk/First.class", &class("First"), 0),
             ("sdk/Probe.class", &class("Probe"), 0),
             (descriptor, b"sdk.First # first\n", 0),
+            ("META-INF/proguard/legacy.pro", b"-dontshrink", 0),
+            (
+                "META-INF/com.android.tools/r8-upto-1.0.0/old.pro",
+                b"-printusage",
+                0,
+            ),
+            (
+                "META-INF/com.android.tools/r8-from-1.0.0-upto-99.0.0/active.pro",
+                b"-keep public class sdk.Bridge\n-keep !public class sdk.First",
+                0,
+            ),
+            (
+                "META-INF/com.android.tools/r8/common.pro",
+                b"-dontwarn javax.annotation.**\n-dontnote dalvik.system.VMStack",
+                0,
+            ),
         ],
         false,
         None,
@@ -851,7 +883,11 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
         &[
             ("AndroidManifest.xml", b"<manifest/>", 0),
             ("classes.jar", &jar, 0),
-            ("proguard.txt", b"-keep class sdk.** { *; }", 0),
+            (
+                "proguard.txt",
+                b"-keep class sdk.** { *; }\n-keep class sdk.Unrelated",
+                0,
+            ),
             (descriptor, b"sdk.Second\nsdk.First\n", 0),
         ],
         false,
@@ -862,12 +898,26 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
         &[
             ("sdk/Unrelated.class", &class("Unrelated"), 0),
             ("sdk/Second.class", &class("Second"), 0),
+            (
+                "META-INF/com.android.tools/r8-from-99.0.0/future.pro",
+                b"-dontoptimize",
+                0,
+            ),
+            (
+                "META-INF/proguard/legacy.pro",
+                b"-keepattributes Signature",
+                0,
+            ),
         ],
         false,
         None,
     );
     fs::write(module.join("two.jar"), other).unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
     stage_android_native_views(&plan, &root, &out).unwrap();
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("ExactKeep.json")).unwrap()).unwrap();
+    assert_eq!(receipt[1], serde_json::json!(["sdk.Bridge"]));
     assert_eq!(
         fs::read_to_string(out.join(descriptor)).unwrap(),
         "sdk.Second\nsdk.First\n"
@@ -881,7 +931,33 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
         .unwrap()
         .0;
     let android = std::env::var("EXACT_ANDROID_JAR").unwrap();
-    run(&out, "python3", &["-I", "-c", render, ".", &android]);
+    // A shared runtime JAR can be both a host input and a locked dependency.
+    fs::write(root.join("shared.jar"), &jar).unwrap();
+    run(
+        &out,
+        "python3",
+        &[
+            "-I",
+            "-c",
+            render,
+            ".",
+            &android,
+            root.join("shared.jar").to_str().unwrap(),
+        ],
+    );
+    let rules = fs::read_to_string(out.join("consumer.pro")).unwrap();
+    for rule in [
+        "-dontwarn javax.annotation.**",
+        "-dontnote dalvik.system.VMStack",
+        "-keepattributes Signature",
+    ] {
+        assert!(rules.lines().any(|line| line == rule), "{rules}");
+    }
+    let wildcard = rules
+        .lines()
+        .find(|line| line.ends_with("sdk.** { *; }"))
+        .unwrap();
+    assert!(!wildcard.contains("!sdk.Bridge,"), "{wildcard}");
     let r8 = std::env::var("R8_JAR").unwrap();
     let mut args = vec![
         "-cp",
@@ -962,44 +1038,39 @@ fn seeded_service_descriptors_require_selected_classes_and_valid_names() {
 }
 
 #[test]
-fn seeded_dex_binds_consumer_rules_and_services_to_the_selected_classes() {
-    use crate::native_views::{check_release_class, release_class, Services};
-    let services = Services::from([(
-        "sdk.Probe".into(),
-        vec!["sdk.First".into(), "sdk.Second".into()],
-    )]);
+fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
+    use crate::hybrid_verify::check_play_providers;
+    use crate::native_views::{release_class, Services};
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let services = Services::from([("sdk.Probe".into(), vec!["sdk.First".into()])]);
     let keep = br#"["digest",["sdk.Bridge"]]"#;
-    let marker = release_class(b"release", None, None, None, &services, Some(keep));
-    let mut classes = std::collections::HashSet::from([
+    let marker = release_class(b"release", None, None, Some([1; 32]), &services, Some(keep));
+    let mut dex = std::collections::HashSet::from([
         format!("exact.android.app.{marker}"),
-        "sdk.First".into(),
-        "sdk.Second".into(),
         "sdk.Probe".into(),
+        "sdk.First".into(),
         "sdk.Bridge".into(),
     ]);
-    let verify = |classes: &_, services: &_, receipt: Option<&[u8]>| {
-        check_release_class(
-            classes,
-            Some(b"release"),
-            None,
-            None,
-            None,
-            services,
-            receipt,
-        )
-    };
-    verify(&classes, &services, Some(keep)).unwrap();
-    assert!(verify(&classes, &services, None).is_err());
-    assert!(verify(&classes, &services, Some(br#"["other",["sdk.Bridge"]]"#)).is_err());
-    assert!(verify(&classes, &Services::new(), Some(keep)).is_err());
-    let mut reordered = services.clone();
-    reordered.get_mut("sdk.Probe").unwrap().reverse();
-    assert!(verify(&classes, &reordered, Some(keep)).is_err());
+    fs::create_dir(dir.join("assets")).unwrap();
+    fs::create_dir_all(dir.join("META-INF/services")).unwrap();
+    let descriptor = dir.join("META-INF/services/sdk.Probe");
+    fs::write(&descriptor, "sdk.First\n").unwrap();
+    fs::write(dir.join("assets/ExactKeep.json"), keep).unwrap();
+    assert!(check_play_providers(dir, &dex)
+        .unwrap_err()
+        .contains("without Android providers"));
+    fs::write(dir.join("assets/ExactModules.json"), "release").unwrap();
+    fs::write(dir.join("component-digest"), [1; 32]).unwrap();
+    check_play_providers(dir, &dex).unwrap();
     for name in ["sdk.First", "sdk.Probe", "sdk.Bridge"] {
-        classes.remove(name);
-        assert!(verify(&classes, &services, Some(keep))
-            .unwrap_err()
-            .contains(name));
-        classes.insert(name.into());
+        dex.remove(name);
+        assert!(check_play_providers(dir, &dex).unwrap_err().contains(name));
+        dex.insert(name.into());
     }
+    fs::write(descriptor, "sdk.Bridge\n").unwrap();
+    assert!(check_play_providers(dir, &dex)
+        .unwrap_err()
+        .contains("provider DEX disagrees"));
 }

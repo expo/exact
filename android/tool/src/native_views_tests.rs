@@ -654,7 +654,7 @@ fn seeded_hybrid_verify_enforces_native_view_p9_isolation_and_presence() {
 }
 
 #[test]
-fn seeded_module_abi_and_license_text_must_match_the_provider_dex() {
+fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider_dex() {
     use std::fs;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("app");
@@ -716,7 +716,7 @@ fn seeded_module_abi_and_license_text_must_match_the_provider_dex() {
             "0000000000001100 T Java_exact_android_LocalCalls_{method}\n"
         ));
     }
-    let verify = |plan: &[u8], release: &[u8], dex: &[u8], notices: Option<&[u8]>| {
+    let verify = |plan: &[u8], release: &[u8], dex: &[u8], extra: &[(&str, &[u8], u16)]| {
         let so = elf(PAGE);
         let mut entries = vec![
             ("AndroidManifest.xml", &b"manifest"[..], 0),
@@ -726,25 +726,75 @@ fn seeded_module_abi_and_license_text_must_match_the_provider_dex() {
             ("assets/ExactModules.json", release, 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ];
-        if let Some(text) = notices {
-            entries.push(("assets/ExactNotices.txt", text, 8));
-        }
+        entries.extend_from_slice(extra);
         let apk = crate::tests::zip(&entries, true, None);
         verify_hybrid_with(&apk, &HybridVerifyOptions::default(), &expected, &tools)
     };
     let (old_plan, old, before) = stage("string");
     let (new_plan, new, after) = stage("number");
-    let notices = Some(&b"meter.aar\nTerms\n"[..]);
+    let notices = &[("assets/ExactNotices.txt", &b"meter.aar\nTerms\n"[..], 8)];
     verify(&old_plan, &old, &before, notices).unwrap();
     verify(&new_plan, &new, &after, notices).unwrap();
     for result in [
         verify(&new_plan, &new, &before, notices),
         verify(&old_plan, &old, &after, notices),
-        verify(&new_plan, &new, &after, None),
-        verify(&new_plan, &new, &after, Some(b"Other terms")),
+        verify(&new_plan, &new, &after, &[]),
+        verify(
+            &new_plan,
+            &new,
+            &after,
+            &[("assets/ExactNotices.txt", b"Other terms", 8)],
+        ),
     ] {
         let err = result.unwrap_err();
         assert!(err.contains("provider DEX disagrees"), "{err}");
+    }
+
+    use crate::native_views::{release_class, Services};
+    let services = Services::from([(
+        "sdk.Probe".into(),
+        vec!["sdk.First".into(), "sdk.Second".into()],
+    )]);
+    let receipt = br#"["digest",["sdk.Bridge"]]"#;
+    let marker = release_class(&new, None, None, None, &services, Some(receipt));
+    let marker = format!("Lexact/android/app/{marker};");
+    let classes = [
+        marker.as_str(),
+        "Lexact/android/app/GeneratedLocalCalls;",
+        "Lexact/android/LocalCalls;",
+        "Lsdk/Probe;",
+        "Lsdk/First;",
+        "Lsdk/Second;",
+        "Lsdk/Bridge;",
+    ];
+    let dex = multi_class_dex(&classes);
+    let keep = ("assets/ExactKeep.json", &receipt[..], 0);
+    let descriptor = (
+        "META-INF/services/sdk.Probe",
+        &b"sdk.First\nsdk.Second\n"[..],
+        0,
+    );
+    let valid = [keep, descriptor];
+    verify(&new_plan, &new, &dex, &valid).unwrap();
+    for extra in [
+        vec![keep],
+        vec![descriptor],
+        vec![(keep.0, br#"["other",["sdk.Bridge"]]"#, 0), descriptor],
+        vec![keep, (descriptor.0, b"sdk.Second\nsdk.First\n", 0)],
+        vec![keep, (descriptor.0, b"sdk.First\nsdk.Second", 0)],
+        vec![(keep.0, keep.1, 8), descriptor],
+        vec![keep, (descriptor.0, descriptor.1, 8)],
+    ] {
+        assert!(verify(&new_plan, &new, &dex, &extra).is_err(), "{extra:?}");
+    }
+    for (index, name) in classes.iter().enumerate().skip(3) {
+        let mut missing = classes;
+        missing[index] = "Lsdk/Other;";
+        let err = verify(&new_plan, &new, &multi_class_dex(&missing), &valid).unwrap_err();
+        assert!(
+            err.contains(&name[1..name.len() - 1].replace('/', ".")),
+            "{err}"
+        );
     }
 }
 

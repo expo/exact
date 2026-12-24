@@ -1215,18 +1215,16 @@ from pathlib import Path
 src = Path(sys.argv[1])
 graph = json.loads((src / "ExactLibraries.json").read_bytes())
 classes = graph["classes"]
-library = set().union(*classes.values())
-outside = set()
+program = set().union(*classes.values())
 for path in sys.argv[2:] + list(src.glob("resources.jar")):
     with zipfile.ZipFile(path) as jar:
-        outside.update(n[:-6].replace("/", ".") for n in jar.namelist()
+        program.update(n[:-6].replace("/", ".") for n in jar.namelist()
                        if n.endswith(".class") and not n.startswith("META-INF/"))
 
-def exclude(scope):
-    allowed = set().union(*(classes[key] for key in scope))
+def exclude(allowed):
     prefixes = {name[:i] for name in allowed for i, c in enumerate(name) if c == "."}
     filters = set()
-    for name in (library - allowed) | outside:
+    for name in program - allowed:
         for i, c in enumerate(name):
             if c == "." and name[:i] not in prefixes:
                 name = name[:i] + ".**"
@@ -1238,9 +1236,18 @@ def exclude(scope):
 
 with (src / "consumer.pro").open("x") as out:
     for group in graph["rules"]:
-        blocked = exclude(group["scope"])
+        allowed = set().union(*(classes[key] for key in group["scope"]))
+        blocked = exclude(allowed)
         for head, spec in group["directives"]:
-            print(head + (blocked + spec if spec else ""), file=out)
+            if spec:
+                # R8 can resolve a literal before testing a negated literal in the same list.
+                names = re.split(r"\s+extends\s|\s+implements\s|\s*\{", spec, 1)[0]
+                original = [n.strip() for n in names.split(",")]
+                selected = [n for n in original if n not in program or n in allowed]
+                if selected != original and all(n.startswith("!") for n in selected):
+                    continue
+                spec = blocked + ",".join(selected) + spec[len(names):]
+            print(head + spec, file=out)
     print("-keep class exact.android.app." + (src / "consumer-marker").read_text(), file=out)
 PYEOF
             set -- "$@" --pg-conf "$nv_stage/src/consumer.pro"
@@ -1338,6 +1345,9 @@ fi
 
 # A Play worker needs the original module inputs. Stop before APK linking and signing.
 if [ -n "$play_input" ]; then
+    if [ -f "$nv_stage/src/component-digest" ]; then
+        cp "$nv_stage/src/component-digest" "$stage/"
+    fi
     host_tool exact-android-tool check-hybrid-entries --play-input "$stage"
     mkdir "$play_input"
     cp -R "$stage/assets" "$stage/lib" "$stage/dex" "$stage/unstripped" "$play_input/"

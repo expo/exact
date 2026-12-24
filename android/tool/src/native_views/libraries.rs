@@ -53,11 +53,28 @@ impl Runtime {
         // R8 resolves member, inheritance and conditional matches. A direct
         // unconditional keep also gives the verifier a required class name.
         let mut required = BTreeSet::new();
+        let mut flagged = BTreeMap::<_, Vec<_>>::new();
         for group in &self.rules {
             for (head, spec) in &group.directives {
-                let Some((options, kind)) = head.trim_end().rsplit_once(char::is_whitespace) else {
+                let Some((mut options, kind)) = head.trim_end().rsplit_once(char::is_whitespace)
+                else {
                     continue;
                 };
+                let (mut mask, mut want) = (0, 0);
+                while let Some((rest, word)) = options.trim_end().rsplit_once(char::is_whitespace) {
+                    let bit = match word.trim_start_matches('!') {
+                        "public" => 1,
+                        "final" => 0x10,
+                        "abstract" => 0x400,
+                        "synthetic" => 0x1000,
+                        _ => break,
+                    };
+                    mask |= bit;
+                    if !word.starts_with('!') {
+                        want |= bit;
+                    }
+                    options = rest;
+                }
                 let mut options = options.split(',').map(str::trim);
                 let names = spec.split('{').next().unwrap();
                 if !matches!(kind, "class" | "interface" | "@interface" | "enum")
@@ -76,13 +93,29 @@ impl Runtime {
                     continue;
                 }
                 for name in names.split(',').map(str::trim) {
-                    if group.scope.iter().any(|id| {
-                        self.classes[id]
+                    if let Some(id) = group.scope.iter().find(|id| {
+                        self.classes[*id]
                             .binary_search_by(|class| class.as_str().cmp(name))
                             .is_ok()
                     }) {
-                        required.insert(name);
+                        if mask == 0 {
+                            required.insert(name);
+                        } else {
+                            flagged.entry(id).or_default().push((name, mask, want));
+                        }
                     }
+                }
+            }
+        }
+        for (id, requests) in flagged {
+            let jar = self.jar(dir, id)?;
+            let entries = crate::verify::library_entries(&jar)?;
+            for (name, mask, want) in requests {
+                let (flags, _) = class_info(&entries, name).ok_or_else(|| {
+                    format!("Cannot check access flags on {name}. Supply a valid class file.")
+                })?;
+                if flags & mask == want {
+                    required.insert(name);
                 }
             }
         }
@@ -91,6 +124,20 @@ impl Runtime {
         let bytes = serde_json::to_vec(&(digest, required)).map_err(|e| e.to_string())?;
         super::write(dir, "ExactKeep.json", &bytes)?;
         Ok(Some(bytes))
+    }
+
+    fn jar(&self, dir: &Path, digest: &str) -> Result<Vec<u8>> {
+        let mut path = dir.join(format!("{digest}.jar"));
+        if self
+            .artifacts
+            .iter()
+            .any(|a| a.digest == digest && a.module.as_deref() == Some(KOTLIN))
+        {
+            path = std::env::var_os("KOTLIN_STDLIB")
+                .ok_or("Supply the host Kotlin runtime.")?
+                .into();
+        }
+        std::fs::read(path).map_err(|e| e.to_string())
     }
 
     fn check_services(&self, errors: &mut Vec<String>) {
@@ -170,20 +217,14 @@ impl Runtime {
             }
         }
         for ((via, member, digest), names) in constructors {
-            let jar = std::fs::read(dir.join(format!("{digest}.jar")));
+            let jar = self.jar(dir, digest);
             let entries = jar
                 .as_deref()
                 .ok()
                 .and_then(|data| crate::verify::library_entries(data).ok());
             for name in names {
-                let path = name.replace('.', "/");
-                let mut bytes = Vec::new();
-                let valid = entries
-                    .as_ref()
-                    .and_then(|jar| jar.get(format!("{path}.class").as_str()))
-                    .and_then(|entry| entry.extract(&mut bytes).ok())
-                    .and_then(|_| public_constructor(&bytes, &path));
-                if valid != Some(true) {
+                let valid = entries.as_ref().and_then(|jar| class_info(jar, &name));
+                if !matches!(valid, Some((_, true))) {
                     errors.push(format!("{via} ({member}): supply a valid class with a public no-argument constructor for {name}."));
                 }
             }
@@ -194,7 +235,17 @@ impl Runtime {
 
 // JVMS 4.1, 4.4 and 4.6. Only a method declared on this concrete class
 // counts. A constant pool can also name constructors of unrelated classes.
-fn public_constructor(mut data: &[u8], class: &str) -> Option<bool> {
+fn class_info(
+    entries: &std::collections::HashMap<&str, crate::verify::Entry<'_>>,
+    name: &str,
+) -> Option<(usize, bool)> {
+    let class = name.replace('.', "/");
+    let mut bytes = Vec::new();
+    entries
+        .get(format!("{class}.class").as_str())?
+        .extract(&mut bytes)
+        .ok()?;
+    let mut data = bytes.as_slice();
     fn index(data: &mut &[u8]) -> Option<usize> {
         Some(u16::from_be_bytes(data.split_off(..2)?.try_into().ok()?) as usize)
     }
@@ -233,8 +284,11 @@ fn public_constructor(mut data: &[u8], class: &str) -> Option<bool> {
     }
     let flags = index(&mut data)?;
     let name = classes.get(&index(&mut data)?)?;
-    if flags & 0x601 != 1 || *utf8.get(*name)? != class.as_bytes() {
-        return Some(false);
+    if *utf8.get(*name)? != class.as_bytes() {
+        return None;
+    }
+    if flags & 0x601 != 1 {
+        return Some((flags, false));
     }
     index(&mut data)?; // superclass
     let interfaces = index(&mut data)?;
@@ -245,7 +299,7 @@ fn public_constructor(mut data: &[u8], class: &str) -> Option<bool> {
             let name = *utf8.get(index(&mut data)?)?;
             let descriptor = *utf8.get(index(&mut data)?)?;
             if methods && access & 1 != 0 && name == b"<init>" && descriptor == b"()V" {
-                return Some(true);
+                return Some((flags, true));
             }
             for _ in 0..index(&mut data)? {
                 index(&mut data)?;
@@ -254,7 +308,7 @@ fn public_constructor(mut data: &[u8], class: &str) -> Option<bool> {
             }
         }
     }
-    Some(false)
+    Some((flags, false))
 }
 
 #[derive(Default, Deserialize)]
@@ -695,7 +749,7 @@ def consumer(source, data):
         rule = match[0].strip()
         if not rule:
             continue
-        number = text.count('\n', 0, match.start()) + 1
+        number = text.count('\n', 0, match.start() + match[0].index(rule)) + 1
         line = f'{source}:{number}'
         valid = class_rule.fullmatch(rule)
         if valid and (not condition or rule.startswith('-keep')):
@@ -709,8 +763,8 @@ def consumer(source, data):
         warning = r'(?:module-info|[\w$]+(?:\.[\w$*?]+)+)'
         attribute = r'(?:Signature|InnerClasses|EnclosingMethod|Exceptions|MethodParameters|AnnotationDefault|\*Annotation\*|Runtime(?:V|Inv)isible(?:Parameter|Type)?Annotations)'
         if not condition and re.fullmatch(rf'-dont(?:warn|note)\s+{warning}(?:\s*,\s*{warning})*', rule):
-            op, names = rule.split(None, 1)
-            result.append((op + ' ', names))
+            # These filters name missing types, which have no program class owner.
+            result.append((rule, ''))
         elif not condition and re.fullmatch(rf'-keepattributes\s+{attribute}(?:\s*,\s*{attribute})*', rule):
             result.append((rule, ''))
         else:
@@ -738,12 +792,16 @@ def targeted_rule(name):
         if name.startswith('r8'):
             raise ValueError('invalid targeted R8 directory ' + name)
         return False
-    if name == 'r8' or not out:
+    if name == 'r8':
         return True
-    jar = os.environ.get('R8_JAR', '')
-    if not Path(jar).is_file():
-        return False
     if not version:
+        jar = Path(os.environ.get('R8_JAR') or '/Applications/Android Studio.app/Contents/plugins/android/lib/r8.jar')
+        if not jar.is_file():
+            default = 'Library/Android/sdk' if sys.platform == 'darwin' else 'Android/Sdk'
+            sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
+            jar = Path(sdk or Path.home() / default) / 'cmdline-tools/latest/lib/r8.jar'
+        if not jar.is_file():
+            return False
         tool = subprocess.check_output(['java', '-cp', jar, 'com.android.tools.r8.R8', '--version'])
         found = re.search(rb'R8 (\d+\.\d+\.\d+)', tool)
         if not found:

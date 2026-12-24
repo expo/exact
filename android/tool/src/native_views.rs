@@ -538,6 +538,9 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             &libraries.runtime.services,
             receipt.as_deref(),
         );
+        if let Some(digest) = linked.components {
+            write(dir, "component-digest", digest)?;
+        }
         if receipt.is_some() {
             write(dir, "consumer-marker", &marker)?;
         }
@@ -556,7 +559,7 @@ const CONSUMER_CLASS: &str = "ExactConsumerRelease_";
 pub(crate) const SERVICES: &str = "META-INF/services/";
 pub(crate) type Services = BTreeMap<String, Vec<String>>;
 
-fn release_class(
+pub(crate) fn release_class(
     release: &[u8],
     resources: Option<&[u8]>,
     notices: Option<[u8; 32]>,
