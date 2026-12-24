@@ -1,7 +1,6 @@
 /*local{*/import { implementation as reminders } from "./notifications.mjs";
 /*}else{*//*}local*/
-// The worker is outside the versioned directory: its address names the subscription.
-const worker = new URL("../push-worker.js", import.meta.url);
+const worker = new URL("../push-worker.js", import.meta.url); // One address for every release.
 
 function refusal(code, message) {
   throw Object.assign(Error(`${code}: ${message}`), {code});

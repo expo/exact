@@ -1198,7 +1198,7 @@ component App:
     }
     let site = crate::prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-    for sender in ["_modEvents", "gameOpen", "/exact-preview.mjs"] {
+    for sender in ["_modEvents", "gameOpen", "/exact-preview."] {
         assert!(html.contains(sender), "{sender}");
     }
     assert!(!html.contains("r._media"));
@@ -1358,4 +1358,34 @@ component App:
             assert_eq!(helper < html.find(first).unwrap(), early, "{app}");
         }
     }
+}
+
+#[test]
+fn two_apps_on_one_origin_keep_their_own_scripts() {
+    let temp = tempfile::tempdir().unwrap();
+    let [first, second] = ["first", "second"].map(|name| {
+        let app = temp.path().join(name);
+        std::fs::create_dir_all(app.join("modules/web")).unwrap();
+        let write = |file: &str, text: &str| std::fs::write(app.join(file), text).unwrap();
+        let id = format!("dev.exact.{name}");
+        let manifest = serde_json::json!({"app": {"id": id, "name": name}, "modules": ["map-view"]});
+        write("app.json", &manifest.to_string());
+        write("modules/web/index.js", "export * from './helper.js';\n");
+        write("modules/web/helper.js", &format!("export const roster = '{name}';\n"));
+        write("modules/web/map.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+        write(
+            "app.contract",
+            "component App:\n  view:\n    column:\n      map-view testId=\"map\"\n      image \"/exact-app-modules/map.svg\" alt=\"Map\"\n",
+        );
+        let out = temp.path().join(format!("{name}-site"));
+        let html = crate::tests::publish(&app, &out);
+        let entry = crate::tests::addressed(&out, "exact-app-modules/*/index.js").unwrap();
+        let directory = entry.parent().unwrap().strip_prefix(&out).unwrap();
+        assert!(html.contains(&format!("import(\"./{}/index.js\")", directory.display())));
+        assert!(out.join(directory).join("helper.js").is_file());
+        assert!(out.join("exact-app-modules/map.svg").is_file());
+        directory.to_owned()
+    });
+    // The entries are alike. The scripts that they load are not.
+    assert_ne!(first, second);
 }

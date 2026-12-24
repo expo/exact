@@ -796,7 +796,8 @@ fn app_web_entry(app: &Path) -> Option<&'static str> {
         .find(|name| dir.join(name).is_file())
 }
 
-fn digest<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> String {
+/// Names a set of files by their contents.
+pub(crate) fn digest<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> String {
     let mut hash = Sha256::new();
     for (name, bytes) in files {
         hash.update(name);

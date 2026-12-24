@@ -393,11 +393,7 @@ component App:
     let result = build(&shared);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(shared.out.join("index.html")).unwrap();
-    assert_eq!(
-        html.matches("import(\"./exact-pkg/clipboard/")
-            .count(),
-        1
-    );
+    assert_eq!(html.matches("import(\"./exact-pkg/clipboard/").count(), 1);
     assert_eq!(
         html.matches("[moduleCommand,[\"clipboard\",\"writeText\",")
             .count(),
