@@ -16,20 +16,28 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
     ]
     .iter()
     .any(|kind| name.starts_with(kind));
-    let mut page = std::fs::read_to_string(root.join("index.html")).unwrap();
-    for module in std::fs::read_dir(root.join("regions"))
+    let modules = std::fs::read_dir(root.join("regions"))
         .into_iter()
-        .flatten()
-    {
-        page += &std::fs::read_to_string(module.unwrap().path()).unwrap();
-    }
-    let panes = covered_panes(&page);
+        .flatten();
+    let scripts: Vec<_> = modules
+        .map(|module| module.unwrap().path())
+        .chain([root.join("index.html")])
+        .map(|script| std::fs::read_to_string(script).unwrap())
+        .collect();
+    // A module declares its own helpers and shares the others, so its text comes first.
+    let pages: Vec<_> = scripts
+        .iter()
+        .map(|script| script.clone() + &scripts.concat())
+        .collect();
+    let panes: Vec<_> = std::iter::zip(&pages, &scripts)
+        .flat_map(|(page, script)| covered_panes(page, script.len()).map(move |pane| (page, pane)))
+        .collect();
     // A pane keeps its members while its version stays equal, so the version of a route arm holds
     // what the members of that arm read.
-    let holds = |[version, members]: &[&str; 2]| {
-        let versions = version_arms(&page, version);
+    let holds = |(page, [version, members]): &(&String, [&str; 2])| {
+        let versions = version_arms(page, version);
         ["'p|'+", "'l|'+"].iter().any(|key| members.contains(key))
-            && member_arms(&page, members, arm(version))
+            && member_arms(page, members, arm(version))
                 .iter()
                 .all(|(name, read)| {
                     versions
@@ -38,7 +46,7 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
                         .is_superset(read)
                 })
     };
-    if let Some(pane) = panes.iter().find(|pane| !holds(pane)) {
+    if let Some((_, pane)) = panes.iter().find(|pane| !holds(pane)) {
         return Some(format!(
             "{name}: the version and members of a pane are {pane:?}"
         ));
@@ -47,7 +55,7 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
         return Some(format!("{name}: no covered pane"));
     }
     // Only an arm's own version tests the visit before it tests `m`.
-    let per_arm = page.contains("?m?");
+    let per_arm = scripts.iter().any(|script| script.contains("?m?"));
     (per_arm == ordinary).then(|| {
         format!(
             "{name}: selects a membership version per arm: {per_arm}, expected {}",
@@ -132,14 +140,15 @@ fn inputs(page: &str, code: &str) -> BTreeSet<String> {
         while let Some(word) = words.next() {
             // A route module reads what a turn changes through its context.
             let word = word.strip_prefix("$c.").unwrap_or(word);
+            let name = word.split('.').next().unwrap();
             if word == "resources" {
                 found.insert(format!("resources[{}]", words.next().unwrap()));
             } else if matches!(word, "routeLocal" | "bindingVersions") {
                 found.insert(format!("bindingVersions[{}]", words.next().unwrap()));
-            } else if word.strip_prefix('s').is_some_and(digits) {
-                found.insert(word.to_owned());
-            } else if word.strip_prefix('d').is_some_and(digits) && derives.insert(word) {
-                pending.extend(function(page, word));
+            } else if name.strip_prefix('s').is_some_and(digits) {
+                found.insert(name.to_owned());
+            } else if name.strip_prefix('d').is_some_and(digits) && derives.insert(name) {
+                pending.extend(function(page, name));
             }
         }
     }
@@ -152,10 +161,10 @@ fn function<'a>(page: &'a str, name: &str) -> Option<&'a str> {
     rest.split("}function ").next()
 }
 
-/// The version and the members callback of each covered pane, the second and fourth arguments
-/// after its key. A shared callback stands for its body.
-fn covered_panes(page: &str) -> Vec<[&str; 2]> {
-    let pane = |(at, _)| {
+/// The version and the members callback of each covered pane in the first `length` bytes, the
+/// second and fourth arguments after its key. A shared callback stands for its body.
+fn covered_panes(page: &str, length: usize) -> impl Iterator<Item = [&str; 2]> {
+    let pane = move |(at, _): (usize, &str)| {
         let args = &page[at + ",k,".len()..];
         let (mut depth, mut quote, mut start, mut found) = (0, None, 0, Vec::new());
         for (i, c) in args.char_indices() {
@@ -174,7 +183,14 @@ fn covered_panes(page: &str) -> Vec<[&str; 2]> {
         }
         [found[1], found[3]].map(|callback| function(page, callback).unwrap_or(callback))
     };
-    page.match_indices(",k,!(").map(pane).collect()
+    page[..length].match_indices(",k,!(").map(pane)
+}
+
+#[test]
+fn member_inputs_are_read_through_contexts_properties_and_derives() {
+    let page = "function d1(k){return s2.length}function j3(k){return s4}";
+    let read = inputs(page, "$c.s0.filter(v=>v)[d1(k)]+$c.resources[5].value.s6");
+    assert_eq!(Vec::from_iter(read), ["resources[5]", "s0", "s2"]);
 }
 
 #[test]
