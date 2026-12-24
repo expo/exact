@@ -706,8 +706,8 @@
         "stops-scroll-at-view"
       ],
       "infrastructure": false,
-      "find": "        var size = snapshot.scrollExtent(id)\n",
-      "replace": "        if seeded(\"keeps-scroll-extent\") { continue }\n        func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n          ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n            let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n            let inner =\n              n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n              ? .zero : extent(snapshot.children(n.node), f.origin)\n            return CGSize(\n              width: max(size.width, f.maxX, inner.width),\n              height: max(size.height, f.maxY, inner.height))\n          }\n        }\n        var size = seeded(\"stops-scroll-at-view\")\n          ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id)\n"
+      "find": "        var size = snapshot.scrollExtent(id, inset: portBorder(scroll))\n",
+      "replace": "        if seeded(\"keeps-scroll-extent\") { continue }\n        func extent(_ ids: [UInt32], _ at: CGPoint) -> CGSize {\n          ids.compactMap(snapshot.node).reduce(.zero) { size, n in\n            let f = n.frame.offsetBy(dx: at.x, dy: at.y)\n            let inner =\n              n.flags & SceneFlag.scrolls != 0 || views[n.node] != nil\n              ? .zero : extent(snapshot.children(n.node), f.origin)\n            return CGSize(\n              width: max(size.width, f.maxX, inner.width),\n              height: max(size.height, f.maxY, inner.height))\n          }\n        }\n        var size = seeded(\"stops-scroll-at-view\")\n          ? extent(snapshot.children(id), .zero) : snapshot.scrollExtent(id, inset: portBorder(scroll))\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -1252,8 +1252,8 @@
         "alert-loses-action"
       ],
       "infrastructure": false,
-      "find": "    guard let captured = s.nativeTarget(id) else { return false }\n    host.nativeInput(captured, .activate)\n",
-      "replace": "    guard let captured = s.nativeTarget(id) else { return false }\n    if !host.seeded(\"alert-loses-action\") { host.nativeInput(captured, .activate) }\n"
+      "find": "    guard let captured = s.nativeTarget(id) else { return false }\n    host.nativeInput(captured, .activate, value: detail == 0 ? \"\" : \"0,0,0,\\(detail)\")\n",
+      "replace": "    guard let captured = s.nativeTarget(id) else { return false }\n    if !host.seeded(\"alert-loses-action\") { host.nativeInput(captured, .activate, value: detail == 0 ? \"\" : \"0,0,0,\\(detail)\") }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -2265,8 +2265,8 @@
         "moves-scroll-clip"
       ],
       "infrastructure": false,
-      "find": "        scroll.clipsToBounds && r.x == 0 && r.y == 0\n          && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)\n          && CGFloat(r.height) == view.bounds.height\n      {\n",
-      "replace": "        scroll.clipsToBounds && r.x == 0 && r.y == 0\n          && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)\n          && CGFloat(r.height) == view.bounds.height && !seeded(\"moves-scroll-clip\")\n          && !seeded(\"always-masks-paint\")\n      {\n"
+      "find": "        if border > 0 || full,\n",
+      "replace": "        if border > 0 || full, !seeded(\"moves-scroll-clip\"), !seeded(\"always-masks-paint\"),\n"
     },
     {
       "file": "Style.swift",
