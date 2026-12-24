@@ -215,10 +215,10 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
         bin.to_str().unwrap(),
     ]));
     run_swift(&args, out)?;
-    drive_pages(&bin)
+    drive_pages(&bin, None)
 }
 
-fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
+fn drive_pages(bin: &Path, form: Option<String>) -> exact_apple_tool::Result<()> {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     let server = TcpListener::bind("127.0.0.1:0")?;
@@ -255,6 +255,11 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
             let mut page = format!(
                 r#"<!doctype html><title>{path}</title><link rel="icon" href="/icon"><input id="query"><button onclick="document.title='Clicked'">Find this</button><a href="/new" target="_blank">Open</a>"#
             );
+            if path == "/" {
+                if let Some(form) = &form {
+                    page.clone_from(form);
+                }
+            }
             if path == "/stall" {
                 page.push_str(r#"<img src="/pending">"#);
             }
@@ -274,12 +279,27 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
 #[test]
 #[ignore = "links a desktop reading app to the AppKit browser provider"]
 fn reading_desk_composes_the_browser() -> exact_apple_tool::Result<()> {
-    let root = super::repo_root();
-    let app = root.join("apps/reading-room");
+    run_app_probe("reading-room", "ReadingDesk", "ReadingDesk", None)
+}
+
+#[test]
+#[ignore = "runs the granted automation provider against a private loopback form"]
+fn form_check_acts_only_on_its_own_page() -> exact_apple_tool::Result<()> {
+    let form = fs::read_to_string(super::repo_root().join("apps/form-check/pages/index.html"))?;
+    run_app_probe("form-check", "WebviewAutomation", "FormCheck", Some(form))
+}
+
+fn run_app_probe(
+    app: &str,
+    module: &str,
+    probe: &str,
+    form: Option<String>,
+) -> exact_apple_tool::Result<()> {
+    let app = super::repo_root().join("apps").join(app);
     let temp = tempfile::tempdir()?;
     let out = temp.path();
     build_pages(&app, out)?;
-    let bin = out.join("desk");
+    let bin = out.join(probe);
     exact_apple_tool::run_swift(
         &strings(&[
             "swiftc",
@@ -290,17 +310,20 @@ fn reading_desk_composes_the_browser() -> exact_apple_tool::Result<()> {
             out.to_str().unwrap(),
             "-L",
             out.to_str().unwrap(),
-            "-lLocalReadingDesk",
+            &format!("-lLocal{module}"),
             "-lExactWebview",
             "-lExactAppModules",
             "-lExactModules",
-            app.join("tests/ReadingDesk.swift").to_str().unwrap(),
+            app.join("tests")
+                .join(format!("{probe}.swift"))
+                .to_str()
+                .unwrap(),
             "-o",
             bin.to_str().unwrap(),
         ]),
         out,
     )?;
-    drive_pages(&bin)
+    drive_pages(&bin, form)
 }
 
 fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<()> {
@@ -327,23 +350,38 @@ fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<()> {
 
 #[test]
 fn reading_desk_requires_its_declared_access() {
-    let source = super::repo_root().join("apps/reading-room");
+    check_grants("reading-room", "reading-desk", 4);
+}
+
+#[test]
+fn form_check_requires_automation() {
+    check_grants("form-check", "webview-automation", 1);
+}
+
+fn check_grants(folder: &str, slug: &str, count: usize) {
+    let source = super::repo_root().join("apps").join(folder);
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    for name in [
-        "app.contract",
-        "modules/reading-desk/module.contract",
-        "modules/reading-desk/macos/ReadingDesk.swift",
-        "modules/reading-desk/macos/ArticleFiles.swift",
-    ] {
-        let file = app.join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::copy(source.join(name), file).unwrap();
+    let id = format!("local/{slug}");
+    let dir = Path::new("modules").join(slug);
+    fs::create_dir_all(app.join(&dir).join("macos")).unwrap();
+    let contract = dir.join("module.contract");
+    fs::copy(source.join(&contract), app.join(contract)).unwrap();
+    for file in fs::read_dir(source.join(&dir).join("macos")).unwrap() {
+        let file = file.unwrap();
+        fs::copy(
+            file.path(),
+            app.join(&dir).join("macos").join(file.file_name()),
+        )
+        .unwrap();
     }
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(source.join("app.json")).unwrap()).unwrap();
     let approved = manifest["grants"].take();
-    assert_eq!(approved.as_array().unwrap().len(), 4);
+    assert_eq!(approved.as_array().unwrap().len(), count);
+    if slug == "webview-automation" {
+        assert_eq!(approved[0], "browser.automation");
+    }
     for denied in approved.as_array().unwrap() {
         let grants: Vec<_> = approved
             .as_array()
@@ -355,15 +393,11 @@ fn reading_desk_requires_its_declared_access() {
         fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         let error = exact_module_schema::local::apple_access(
             app,
-            "local/reading-desk",
+            &id,
             exact_module_schema::Target::Macos,
-            &exact_module_schema::local::load(
-                app,
-                "local/reading-desk",
-                exact_module_schema::Target::Macos,
-            )
-            .unwrap()
-            .slices[0]
+            &exact_module_schema::local::load(app, &id, exact_module_schema::Target::Macos)
+                .unwrap()
+                .slices[0]
                 .grants,
         )
         .err()
