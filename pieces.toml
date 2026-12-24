@@ -479,6 +479,7 @@ grow = [
   [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
   [92, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [159, "Apps keep first-legend controls and links usable in disabled fieldsets during click replay, route slides, keyboard navigation and gestures, including in shared components and slots."],
+  [1, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -1699,6 +1700,7 @@ grow = [
   [43, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
   [204, "A reader shares a Safari page or a link into an iOS app, which gets the page's canonical address and title, and the address alone for a link that was held down."],
   [26, "Hold a bare macOS field's text still while it is edited. A field with `outline: none` and no bezel moved its text by 3 points while it was edited."],
+  [71, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -2639,6 +2641,7 @@ grow = [
   [139, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [13, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
   [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
+  [13, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -4819,6 +4822,7 @@ grow = [
   [8, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [1, "An app with a `live` source is admitted with the decoder that reads it."],
   [198, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
+  [76, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -5332,6 +5336,7 @@ grow = [
   [183, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [140, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [1, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
+  [43, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
