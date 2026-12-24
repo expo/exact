@@ -125,7 +125,8 @@ than the beta still needs that reason answered.
   roles (LLP 1172.011 E6). Extend the check to each other host once its
   accessibility tree confirms which attributes and alert titles supply a name.
 - **Compile-time selection of `page.platform` branches** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
-  Both arms remain subject to target admission in the beta. Reopen selection
+  Both arms remain subject to target admission in the beta, except that web
+  admission passes over a `share` that only another host reaches. Reopen selection
   after beta once every reader shares one resolved tree, both arms pass the
   language checks now in lowering, and the migration preserves plan bytes,
   web output and diagnostics across the app corpus.
@@ -393,8 +394,9 @@ than the beta still needs that reason answered.
   archives (0 B when unconfigured).
 - **Table-generated beta editor basics**
   ([LLP 1209.009](../llp/1209.009-authoring-ergonomics-and-ide-tooling.rfc.md) D3): compiler-table
-  syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics. Full
-  `exact lsp` remains deferred until after LLP 1207 D6 settles.
+  syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
+  The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
+  symbol navigation, rename, formatting and suggested edits.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner
@@ -483,7 +485,9 @@ than the beta still needs that reason answered.
   `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple
   (`ExactModule` / `ExactNativeInstance` / `NativeViewHost`), plus pay-for-use Web `<video>` /
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
-  preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`).
+  preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
+  `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
+  `currentTime` and `fastSeek` (owner waiver 2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

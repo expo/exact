@@ -7,6 +7,8 @@ pub(crate) mod fields;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;
+#[cfg(all(exact_native, any(not(exact_core_product), exact_audio_reports)))]
+mod media;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
 #[cfg(exact_native)]
@@ -320,6 +322,11 @@ where
         let finish = match kind {
             E::DragEnd => Some(EventKind::Dragend),
             E::LocalLeave => Some(EventKind::Dragleave),
+            // Sound goes on behind a modal.
+            #[cfg(any(not(exact_core_product), exact_audio_reports))]
+            E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
+                native_kind(kind)
+            }
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
@@ -477,6 +484,20 @@ where
     }
 
     pub(super) fn dispatch(&mut self, event: &mut Event, writes: &mut Vec<Write>) -> Verdict {
+        self.dispatch_event(
+            event,
+            writes,
+            #[cfg(exact_engine_development)]
+            None,
+        )
+    }
+
+    pub(super) fn dispatch_event(
+        &mut self,
+        event: &mut Event,
+        writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
+    ) -> Verdict {
         let Some(session) = &mut self.session else {
             return if matches!(event, Event::Observed { .. }) {
                 Verdict::Dropped
@@ -556,6 +577,18 @@ where
                     if let Some((k @ (Kind::Date | Kind::Time), _)) = site {
                         return self.dispatch_date_or_time_text(id, k, text, writes);
                     }
+                    #[cfg(not(exact_core_product))]
+                    if let Some((control, _)) = site.filter(|(kind, _)| *kind != Kind::Field) {
+                        if let Some(verdict) = self.dispatch_hostless_control(
+                            id,
+                            Some((control, text)),
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            detail,
+                        ) {
+                            return verdict;
+                        }
+                    }
                     let control = site.and_then(|(_, site)| self.view.sites.control(site));
                     let value = if carried::control_is(Some(props), control, "range") {
                         match text.trim().parse::<f64>() {
@@ -604,7 +637,13 @@ where
                             }
                         }
                         #[cfg(not(exact_core_product))]
-                        if let Some(verdict) = self.dispatch_toggle_press(id, writes) {
+                        if let Some(verdict) = self.dispatch_hostless_control(
+                            id,
+                            None,
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            detail,
+                        ) {
                             return verdict;
                         }
                         // Hosts report a refused turn as an error and ignore a dropped press.
@@ -852,6 +891,15 @@ where
                 };
                 self.deliver_action(id, event_kind, payload, writes)
             }
+            #[cfg(any(not(exact_core_product), exact_audio_reports))]
+            NativeEvent::Play
+            | NativeEvent::Pause
+            | NativeEvent::Ended
+            | NativeEvent::MediaError
+            | NativeEvent::TimeUpdate
+            | NativeEvent::DurationChange => {
+                self.dispatch_media(target, event_kind, request, value, writes)
+            }
             #[cfg(exact_selection_events)]
             NativeEvent::SelectionChange | NativeEvent::RangeReplacement => {
                 self.dispatch_selection(target, event_kind, request, value, writes)
@@ -910,13 +958,29 @@ where
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
                 };
+                // A picker can send an edit before the host learns that its input is read-only.
+                if publication::helpers::PICKERS && kind != NativeEvent::Contextmenu {
+                    if let Some((control @ (Kind::Date | Kind::Time), _)) =
+                        self.view.sites.site(session.core(), id)
+                    {
+                        let row = session.reader().get(id);
+                        if row.is_some_and(|r| {
+                            publication::helpers::read_only_picker(control, &r.properties)
+                        }) {
+                            return Verdict::Dropped;
+                        }
+                    }
+                }
                 if session.handler(id, event_kind).is_none() {
                     return Verdict::Accepted;
                 }
                 if kind == NativeEvent::Contextmenu {
-                    if cfg!(exact_host_appkit) && exact_core_plan::PARAGRAPH_MENUS {
-                        return self.deliver_action_args(id, event_kind, &[], writes);
-                    }
+                    #[cfg(exact_host_appkit)]
+                    return match gesture_commit::parse_core_gesture_commit(kind, value) {
+                        Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
+                        None => Verdict::AppRefused,
+                    };
+                    #[cfg(not(exact_host_appkit))]
                     return self.deliver_action(id, event_kind, None, writes);
                 }
                 let Some((payload, input_record)) = self.control_value(id, value) else {
@@ -928,7 +992,15 @@ where
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
             #[cfg(exact_mac_paste)]
             NativeEvent::Paste => {
-                let Some(record) = controls::clipboard_event(value).filter(|_| request == 0) else {
+                #[cfg(not(exact_mac_paste_html))]
+                let record = controls::clipboard_event(value).filter(|_| request == 0);
+                #[cfg(exact_mac_paste_html)]
+                let record = controls::clipboard_html_event(
+                    value,
+                    request,
+                    exact_core_plan::paste_html_required(&self.plan),
+                );
+                let Some(record) = record else {
                     return Verdict::AppRefused;
                 };
                 match listener() {
@@ -1404,6 +1476,7 @@ pub(super) fn pointer_record(
     buttons: f64,
     pressure: f64,
     flags: u8,
+    character: Option<Value>,
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
     let mut fields = Vec::with_capacity(13);
@@ -1411,5 +1484,6 @@ pub(super) fn pointer_record(
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
+    fields.extend(character);
     Value::record(fields)
 }
