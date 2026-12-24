@@ -244,6 +244,9 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeepMounted => Elsewhere("windowed rows retain requested keys"),
         P::IntersectMargin => Attribute("data-exact-intersect-margin", Printer::String, Target::Any),
         P::ReachMargin => List("data-exact-margin", Printer::String),
+        P::TextReservation => {
+            Attribute("data-exact-titles", Printer::String, Target::Html("div"))
+        }
         P::ButtonStyle => Inert("native button appearance is supplied by authored CSS on the web"),
         P::Destructive => Attribute("data-destructive", Printer::Boolean, Target::HtmlButton),
         P::GroupedRowSeparator => GroupedRow(crate::grouped::ROW),
@@ -287,7 +290,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::ListRows | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
-        P::Start | P::End | P::TextReservation |
+        P::Start | P::End |
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
@@ -921,6 +924,16 @@ pub(crate) fn merge_noopener(rel: Option<&str>) -> String {
         tokens.push("noopener");
     }
     tokens.join(" ")
+}
+
+/// A button's other titles follow its caption's text in a box with no height, so the longest
+/// sets the width. They wrap only if the text may, and every space counts, so no caption is
+/// wider. Generated content stays out of selection and Find, and hidden content out of the
+/// accessibility tree. Layout containment keeps the button's baseline on its own title.
+pub(crate) fn sizing_titles_css(plan: &Plan, css: &mut String) {
+    if crate::plan::has_prop(plan.bindings.iter(), PropId::TextReservation) {
+        css.push_str("[data-exact-titles]::after{content:attr(data-exact-titles);display:block;height:0;overflow:hidden;visibility:hidden;white-space:pre-wrap;text-wrap-mode:inherit;contain:layout}");
+    }
 }
 
 pub(crate) fn has_prop(plan: &Plan, site: usize, id: PropId) -> bool {

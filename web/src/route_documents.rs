@@ -154,6 +154,7 @@ pub(crate) fn sheets(
         (scheme.is_none() && census.scheme_cookie.is_none()).then_some(census.edit_scheme);
     page.destructive_ink
         .append_css(&mut layout_css, button_scheme);
+    projection::props::sizing_titles_css(plan, &mut layout_css);
     let insets = census.local_insets
         | pointer_local_insets
         | projection::styles::reads_local_inset(&page.grouped_style);
