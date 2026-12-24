@@ -168,6 +168,10 @@ pub(crate) fn list_action_refusal(target: &str, span: Span) -> Option<CompileErr
     }.into())
 }
 
+pub(crate) fn can_select_rows(target: &str) -> bool {
+    matches!(target, "ios" | "macos")
+}
+
 pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
     contract_lower::LowerError {
         id: "lower-attr-tag",
@@ -219,7 +223,7 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
-    if target != "macos" && exact_core_plan::lists::uses_selection(plan) {
+    if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
     }
     let mut seen = BTreeSet::new();

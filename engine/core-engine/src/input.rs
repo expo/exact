@@ -888,6 +888,20 @@ where
                     return Verdict::Dropped;
                 };
                 if session.handler(id, event_kind).is_none() {
+                    #[cfg(all(target_os = "ios", exact_list_selection))]
+                    if let (NativeEvent::ControlChange, Ok(selected)) =
+                        (kind, value.parse::<bool>())
+                    {
+                        let sample = self.prepare_input();
+                        if let Some(result) = self
+                            .session
+                            .as_mut()
+                            .unwrap()
+                            .set_row_selected(id, selected, sample)
+                        {
+                            return self.finish_input(id, event_kind, result, writes);
+                        }
+                    }
                     return Verdict::Accepted;
                 }
                 if kind == NativeEvent::Contextmenu {

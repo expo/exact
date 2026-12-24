@@ -196,7 +196,7 @@ pub(super) fn command(
     (catalogue, piece): (&str, &str),
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
-    let expected = if hooks.press_detail {
+    let expected = if hooks.press_detail || selected.list_selection {
         "rust-native"
     } else {
         "rust"
@@ -212,6 +212,9 @@ pub(super) fn command(
     );
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
+    }
+    if selected.list_selection {
+        directory.as_mut_os_string().push("-list-selection");
     }
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
@@ -232,6 +235,7 @@ pub(super) fn command(
     flags.extend(cfgs([
         (hooks.press_detail, "exact_press_detail"),
         (selected.localized, "exact_localized"),
+        (selected.list_selection, "exact_list_selection"),
     ]));
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());

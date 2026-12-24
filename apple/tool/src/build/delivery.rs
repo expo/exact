@@ -403,6 +403,10 @@ pub(super) fn archive_command(
         (development, "-development"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
+        (
+            account.is_some_and(|a| a.archive.list_selection),
+            "-list-selection",
+        ),
     ])
     .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
@@ -426,6 +430,7 @@ pub(super) fn archive_command(
             (account.press_detail, "exact_press_detail"),
             (account.live_options, "exact_live_options"),
             (account.archive.localized, "exact_localized"),
+            (account.archive.list_selection, "exact_list_selection"),
         ]));
         let clipboard = app.account_clipboard;
         for feature in selected([

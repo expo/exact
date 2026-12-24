@@ -88,6 +88,70 @@ final class Observe: XCTestCase {
     }
   }
 
+  func testListSelection() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func expect(_ value: String) {
+      let status = app.staticTexts[value]
+      XCTAssertTrue(status.exists || status.waitForExistence(timeout: 4), value)
+    }
+    let a = app.buttons["A"]
+    let b = app.buttons["B"]
+    let c = app.buttons["C"]
+    expect("Selected [off]")
+    a.tap()
+    expect("Opened [A]")
+    let original = a.frame
+    app.buttons["Select"].tap()
+    expect("Selected []")
+    XCTAssertGreaterThan(a.frame.minX, original.minX)
+    XCTAssertGreaterThan(b.frame.height, a.frame.height)
+    c.tap()
+    expect("Selected [C]")
+    c.tap()
+    expect("Selected []")
+    c.tap()
+    a.tap()
+    expect("Selected [A,C]")
+    expect("Opened [A]")
+    XCTAssertTrue(a.isSelected && c.isSelected && !b.isSelected)
+    app.buttons["Away"].tap()
+    XCTAssertFalse(a.exists || c.exists)
+    app.buttons["Update"].tap()
+    expect("Selected [A]")
+    app.buttons["Batch"].tap()
+    expect("Batch [A]")
+    app.buttons["Top"].tap()
+    XCTAssertTrue(a.waitForExistence(timeout: 4))
+    XCTAssertTrue(a.isSelected && !app.buttons["new"].isSelected)
+    let circle = a.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+      .withOffset(CGVector(dx: (original.minX - a.frame.minX) / 2, dy: 0))
+    circle.tap()
+    expect("Selected []")
+    app.buttons["Done"].tap()
+    expect("Selected [off]")
+    XCTAssertEqual(a.frame.minX, original.minX, accuracy: 1)
+    b.tap()
+    expect("Opened [B]")
+
+    let first = app.buttons["new"].frame
+    let last = b.frame
+    func sweep(_ from: CGFloat, _ to: CGFloat) throws {
+      try touches(
+        [-24.0, 24.0].map { offset in
+          let x = first.midX + offset
+          return [(CGPoint(x: x, y: from), 0), (CGPoint(x: x, y: to), 0.4)]
+        })
+    }
+    try sweep(first.midY, last.midY)
+    expect("Selected [new,A,B]")
+    XCTAssertTrue(a.isSelected && b.isSelected)
+    try sweep(last.midY, first.midY)
+    expect("Selected []")
+    expect("Opened [B]")
+  }
+
   private func touches(_ paths: [[(CGPoint, Double)]]) throws {
     typealias Point = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
     typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void

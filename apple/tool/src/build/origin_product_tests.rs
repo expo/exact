@@ -37,7 +37,7 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 #[test]
 fn origin_archive_matches_the_swift_press_reader() {
     let out = tempfile::tempdir().unwrap();
-    for press_detail in [false, true] {
+    for (press_detail, list_selection) in [(false, false), (true, false), (false, true)] {
         let hooks = swift_hooks::SwiftHooks {
             press_detail,
             ..Default::default()
@@ -45,13 +45,18 @@ fn origin_archive_matches_the_swift_press_reader() {
         let mut swift = String::new();
         hooks.emit(&mut swift);
         let selected = crate::selection::OriginArchive {
+            list_selection,
             collection: OriginCollection::Flat,
             paged_code: false,
             localized: false,
             field_defaults: false,
             live_reads: false,
         };
-        let catalogue = if press_detail { "rust-native" } else { "rust" };
+        let catalogue = if press_detail || list_selection {
+            "rust-native"
+        } else {
+            "rust"
+        };
         let (_, args) = origin_product::command(
             out.path(),
             catalogue::target(true),
@@ -61,13 +66,19 @@ fn origin_archive_matches_the_swift_press_reader() {
         .unwrap();
         let reads = swift.contains("tapCount");
         assert_eq!(reads, press_detail);
-        for flag in [
-            "exact_press_detail",
-            "exact_native",
-            "exact_typography",
-            "-press-detail",
+        for (flag, expected) in [
+            ("exact_press_detail", reads),
+            ("-press-detail", reads),
+            ("exact_list_selection", list_selection),
+            ("-list-selection", list_selection),
+            ("exact_native", reads || list_selection),
+            ("exact_typography", reads || list_selection),
         ] {
-            assert_eq!(args.iter().any(|arg| arg.contains(flag)), reads, "{args:?}");
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(flag)),
+                expected,
+                "{args:?}"
+            );
         }
     }
 }

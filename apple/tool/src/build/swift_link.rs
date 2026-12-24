@@ -231,6 +231,7 @@ pub(super) fn select_opt_in_hosts(
         reject_if!(canvas && used => crate::admit::canvas_conflict(name).into());
         Ok(!canvas && (resident || used))
     };
+    sources.swift(own.config.list_selection, "list-selection/ListSelection");
     let material = own.is_stamp_device() || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));

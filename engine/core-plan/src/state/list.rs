@@ -52,6 +52,8 @@ struct RowFacts {
 pub(crate) struct List {
     site: Rc<SoleSite>,
     options: Options,
+    #[cfg(all(target_os = "ios", exact_list_selection))]
+    editing: bool,
     #[cfg(not(exact_core_product))]
     keep_initial_page: bool,
     items: Rc<Vec<Keyed>>,
@@ -495,6 +497,8 @@ impl List {
         let mut list = List {
             site,
             options,
+            #[cfg(all(target_os = "ios", exact_list_selection))]
+            editing: false,
             #[cfg(not(exact_core_product))]
             keep_initial_page: false,
             items: Default::default(),
@@ -537,6 +541,8 @@ impl List {
             #[cfg(test)]
             whole_invalidations: 0,
         };
+        #[cfg(all(target_os = "ios", exact_list_selection))]
+        list.read_editing(p, scope)?;
         list.read_follow(p, scope)?;
         list.replace(program, p, scope, false)?;
         list.fold();
@@ -632,6 +638,8 @@ impl List {
         }) {
             next.read_follow(p, scope)?;
         }
+        #[cfg(all(target_os = "ios", exact_list_selection))]
+        next.read_editing(p, scope)?;
         let refresh_all = enclosing_changed
             || !writes.is_empty() && next.enclosing_reads(self.body_cells(), writes);
         let body_changed = refresh_all || self.body_reads_any(changed);

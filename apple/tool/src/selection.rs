@@ -216,6 +216,7 @@ pub(crate) enum OriginCollection {
 /// The envelope reader and the owned code representation compiled into its archive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OriginArchive {
+    pub list_selection: bool,
     pub collection: OriginCollection,
     pub paged_code: bool,
     pub field_defaults: bool,
@@ -229,6 +230,7 @@ impl OriginArchive {
         let paged_code = opened.plan().needs_code_paging();
         Ok(Self {
             localized: opened.plan().locale.is_some(),
+            list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
             field_defaults: !opened.plan().declared_defaults().is_empty(),
             live_reads: opened.plan().has_live_sources(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,

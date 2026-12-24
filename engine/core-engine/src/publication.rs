@@ -1128,6 +1128,23 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         self.publish_refresh(sides, node, kind, site.declaration, &row.properties);
+        #[cfg(all(target_os = "ios", exact_list_selection))]
+        if kind == Kind::Scroll
+            && site.declaration != exact_core_plan::lists::VIEW
+            && exact_core_plan::lists::selection(
+                &self.plan,
+                &self.plan.node(exact_plan::NodesId(site.declaration)),
+            )
+            .is_some()
+        {
+            state.0 |= exact_scene::state::BOUNDLIST;
+        } else if row
+            .properties
+            .flag(PropId::AccessibilitySelected as u16)
+            .is_some()
+        {
+            state.0 |= exact_scene::state::SELECTIONMODE;
+        }
         if row.layout.is_some_and(|l| l.display == Display::None) {
             state.0 |= exact_scene::state::DISPLAYNONE;
         }
