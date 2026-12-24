@@ -237,6 +237,9 @@ final class SessionView: UIView {
   )] { modal.map { [(9, 1, 0, [$0])] } ?? [] }
   func splitColumnNav(_ outlet: UInt32, _ col: UInt32) -> UINavigationController? { nil }
   func allowZeroScrollSeed() -> Bool { false }
+  func attachStack(_ nav: UINavigationController, to target: UIView) {
+    target.addSubview(nav.view)
+  }
   func worked(_ name: String, _ id: UInt32) {}
   func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {
     pressed.append((node, generation))
