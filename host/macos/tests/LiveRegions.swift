@@ -1,0 +1,77 @@
+enum SceneRole { case none, alert, status, log }
+enum SceneKind: UInt8 { case text, field }
+enum SceneTable { case authored }
+struct ExactSceneAuthored { var state: UInt32 }
+struct Revision {
+  struct Header { var whole = 0 }
+  struct Role { var node: UInt32 }
+  var header = Header()
+  var roles: [Role] = []
+}
+final class SessionView: NSView { var snapshot: Snapshot? }
+final class Snapshot {
+  struct Node {
+    var kind = SceneKind.text.rawValue
+    var text = "", role = SceneRole.none, state: UInt32 = 0
+    var parent: Int64 = -1, generation: UInt32 = 1, hidden = false, absent = false
+  }
+  var nodes: [UInt32: Node] = [:]
+  var scans = 0
+  var all: [UInt32] {
+    scans += 1
+    return nodes.keys.sorted()
+  }
+  func node(_ id: UInt32) -> Node? { nodes[id] }
+  func row<T>(_ id: UInt32, _: SceneTable) -> T? {
+    ExactSceneAuthored(state: nodes[id]!.state) as? T
+  }
+  func role(_ id: UInt32) -> SceneRole { nodes[id]!.role }
+  func text(_ id: UInt32) -> String { nodes[id]!.text }
+  func parent(_ id: UInt32) -> Int64 { nodes[id]!.parent }
+  func place(_ id: UInt32) -> Int? { -Int(id) }
+  func children(_ id: UInt32) -> [UInt32] { nodes.keys.filter { parent($0) == id }.sorted() }
+  func displayNone(_ id: UInt32) -> Bool { nodes[id]!.absent }
+  func isAccessibilityHidden(_ id: UInt32) -> Bool { nodes[id]!.hidden }
+}
+
+MainActor.assumeIsolated {
+  let scene = Snapshot()
+  var regions = MacLiveRegions()
+  var revision = Revision()
+  @MainActor func check(_ expected: [String], listening: Bool = true, line: Int = #line) {
+    let changes = regions.announcements(scene, revision, listening: listening)
+    let heard = changes.map { $0.0 + ($0.1 == .high ? "!" : "") }
+    precondition(heard == expected, "line \(line) heard \(heard)")
+    revision = Revision()
+  }
+  scene.nodes = [
+    1: .init(), 2: .init(role: .status, parent: 1), 3: .init(text: "Draft", parent: 2),
+    4: .init(text: "Hidden", parent: 2, hidden: true),
+    6: .init(kind: SceneKind.field.rawValue, text: "Private", parent: 2),
+  ]
+  check([], listening: false)
+  precondition(scene.scans == 0)
+  check([])
+  scene.nodes[3]!.text = "Saved"
+  scene.nodes[5] = .init(text: "Offline", role: .alert, parent: 2)
+  revision.roles = [.init(node: 5)]
+  check(["Offline!", "Saved"])
+  check([])
+  scene.nodes[5]!.state = macLivePoliteMask
+  scene.nodes[5]!.text = "Online"
+  check(["Online"])
+  scene.nodes[5]!.state = macLiveOffMask
+  scene.nodes[5]!.text = "Silent"
+  scene.nodes[1]!.absent = true
+  check([])
+  scene.nodes[1]!.absent = false
+  scene.nodes[2]!.state = macLiveAssertiveMask
+  check(["Saved!"])
+  scene.nodes[2]!.generation += 1
+  scene.nodes[3]!.text = "New row"
+  check([])
+  precondition(scene.scans == 1)
+  check([], listening: false)
+  scene.nodes[3]!.text = "Unobserved"
+  check([])
+}

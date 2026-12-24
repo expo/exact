@@ -166,8 +166,8 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
         ));
         if selected.system_scheme || selected.window_content_insets || selected.screen_insets {
             let prefix = selected.session_prefix();
-            let scheme = optional(selected.system_scheme, "_and_scheme");
-            let flags = optional(selected.system_scheme, ", bool, bool");
+            let scheme = optional(selected.system_scheme, "_and_preferences");
+            let flags = optional(selected.system_scheme, ", bool, bool, bool, bool");
             header.push_str(
                 "typedef struct { float x, y, width, height; } ExactWindowRect;\n\
                  typedef struct { ExactWindowRect session, content, display; ExactSafeAreaInsets content_safe; double page_zoom; ExactWindowRect auxiliary[2]; bool reads_auxiliary; } ExactWindowFrames;\n"
@@ -183,6 +183,14 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
                 ("readsAuxiliary", selected.auxiliary_areas),
             ] {
                 writeln!(swift, "private let {name} = {enabled}").unwrap();
+            }
+            if selected.system_scheme {
+                writeln!(
+                    swift,
+                    "private let readsScreenReader = {}",
+                    selected.screen_reader
+                )
+                .unwrap();
             }
             if selected.native_chain
                 && (selected.route_sheets || selected.dialog_sheets)
@@ -231,6 +239,14 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
         );
     }
     emit_host_init_and_window_links(selected, swift);
+    if selected.live_regions {
+        use exact_scene::state::{LIVEASSERTIVE, LIVEOFF, LIVEPOLITE};
+        writeln!(swift, "let macLivePoliteMask: UInt32 = {LIVEPOLITE}").unwrap();
+        writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
+        writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
+    }
+    swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
+        else "struct MacLiveRegions { func applied(_: SessionView, _: Revision) {} }\n");
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
         let mask = CHECKED | PRESSED | SELECTED;
