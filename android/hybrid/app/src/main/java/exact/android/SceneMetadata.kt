@@ -71,7 +71,7 @@ internal fun SceneNode.readTextStyle(buf: ByteBuffer) {
 }
 
 internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role) {
-    ROLE_BUTTON, ROLE_LINK, ROLE_MENUITEM -> "android.widget.Button"
+    ROLE_BUTTON, ROLE_MENUITEM -> "android.widget.Button"
     ROLE_TEXTBOX, ROLE_SEARCHBOX -> "android.widget.EditText"
     ROLE_CHECKBOX, ROLE_MENUITEM_CHECKBOX -> "android.widget.CheckBox"
     ROLE_SWITCH -> "android.widget.Switch"
@@ -82,7 +82,7 @@ internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role
     ROLE_TAB -> "android.widget.TabWidget"
     ROLE_LIST, ROLE_LISTBOX, ROLE_MENU -> "android.widget.ListView"
     ROLE_IMAGE -> "android.widget.ImageView"
-    ROLE_HEADING, ROLE_TEXT -> "android.widget.TextView"
+    ROLE_HEADING, ROLE_LINK, ROLE_TEXT -> "android.widget.TextView"
     else -> when {
         node.isEditable -> "android.widget.EditText"
         node.isPressable -> "android.widget.Button"
@@ -152,7 +152,7 @@ internal data class FieldHints(
     val left: Float = 0f,
     val scrollMarginTop: Float = 0f,
     val scrollMarginBottom: Float = 0f,
-) : CaretHint()
+) : FieldLengthHints()
 
 internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
     if (tag == 7) {
@@ -245,7 +245,10 @@ internal fun SceneState.readScrollRequest(node: SceneNode, geometry: Int, buf: B
     check(node.isScrollable && left?.isFinite() != false && top?.isFinite() != false)
     val requests = scrollRequests ?: HashMap<Int, ScrollRequest>().also { scrollRequests = it }
     val previous = requests[node.id]?.takeIf { it.generation == node.generation }
-    return ScrollRequest(node.generation, left, top, applyStamp, node.reportsScrollX, previous).also { requests[node.id] = it }
+    return ScrollRequest(node.generation, left, top, applyStamp, node.reportsScrollX, previous).also {
+        if (SCROLL_SNAP) cancelSnapSettle(node, it.writeX, it.writeY)
+        requests[node.id] = it
+    }
 }
 
 internal fun SceneNode.applyScrollBounds(saved: SavedScroll?, request: ScrollRequest?, deferY: Boolean): Boolean {
