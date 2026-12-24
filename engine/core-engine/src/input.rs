@@ -654,6 +654,12 @@ where
                 };
                 #[cfg(exact_selection_events)]
                 self.session.as_mut().unwrap().forget_selection_frame();
+                #[cfg(exact_mac_focus)]
+                if self.view.sites.focus_bubbles {
+                    if let Err(verdict) = self.observe_focus(id, check) {
+                        return verdict;
+                    }
+                }
                 self.dispatch_focus(id, check, writes, Verdict::Accepted)
             }
             NativeEvent::LocalDrop

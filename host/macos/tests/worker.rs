@@ -253,6 +253,12 @@ fn idle_editor_preparation_requires_keyboard_focus_and_a_shared_editor() {
 fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
     for (binding, child, needed, ordered) in [
         ("", "text \"No keys\"", false, false),
+        (
+            "focusin=clear",
+            r#"button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" press=clear"#,
+            true,
+            true,
+        ),
         ("keydown=record", "text \"List\"", true, false),
         ("keydown=record", r#"input bind=query aria-label="Find""#, true, false),
         (

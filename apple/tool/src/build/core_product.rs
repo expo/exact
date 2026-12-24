@@ -903,6 +903,7 @@ pub struct CoreArchivePlan {
     pub selection_events: bool,
     pub composition: bool,
     pub mac_replacements: bool,
+    pub mac_focus: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
     pub markdown_runs: bool,
@@ -1072,6 +1073,7 @@ fn host_cfgs(
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (mac && plan.selection_events, "exact_mac_selection"),
+        (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
@@ -1099,6 +1101,7 @@ pub fn build_target_dynamic_core_archive(
         cfgs.extend([
             "exact_host_appkit",
             "exact_mac_selection",
+            "exact_mac_focus",
             "exact_geometry_observers",
         ]);
     }

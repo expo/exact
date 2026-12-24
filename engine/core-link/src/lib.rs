@@ -264,8 +264,6 @@ const METRIC_COLUMNS: [StyleColumn; 6] = [
     StyleColumn::Terminal,
 ];
 
-/// The style parser of a session in the column `METRIC_COLUMNS[COLUMN]`: what that column
-/// decides is read there, and the rest as the parser with no column reads it.
 fn parse_in<const COLUMN: usize>(
     plan: &Plan,
     binding: &exact_plan::BindingsRow,
@@ -274,9 +272,8 @@ fn parse_in<const COLUMN: usize>(
     style::parse_in_column(plan, binding, value, METRIC_COLUMNS[COLUMN])
 }
 
-/// The dynamic loader's links for a session in `column`: every value a metric column
-/// decides is read in that one, at boot and at each later mount, and nothing reads the
-/// process's switch (`exact_kernel_style::style::metrics::set_column`).
+/// Use the session’s metric column at boot and on every later mount.
+/// Changes to the process default must leave existing sessions alone.
 pub const fn dynamic(column: StyleColumn) -> Links {
     column_links::<BOUND_ROWS, false>(column)
 }

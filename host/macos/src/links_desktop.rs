@@ -889,6 +889,10 @@ extension ExactWindow {
     swift_sources!(swift; selected.ordered_keys => [include_str!("../swift/WorkerShortcut.swift")]
         else r#"struct AppShortcutInput {
   var hasPendingKey: Bool { false }
+  @inline(__always) func waitingForFocus(_ session: UnsafeMutableRawPointer) -> Bool { false }
+  @inline(__always) func postFocus(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ kind: UInt32) -> Bool {
+    postAppNativeEvent(session, target, kind, "", snapshot)
+  }
   @inline(__always) func cancel() {}
   @inline(__always) func hold(_ event: NSEvent, _ session: UnsafeMutableRawPointer) -> Bool { false }
   @inline(__always) func postKey(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot, _ event: NSEvent, composing: Bool = false) -> Bool {

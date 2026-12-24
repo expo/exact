@@ -166,6 +166,7 @@ selection_flags! {
         selection_events: true,
         composition: false,
         mac_replacements: false,
+        mac_focus: true derived(base.focus_events),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
             || exact_core_plan::declares_text_export(plan)),
@@ -340,7 +341,8 @@ selection_flags! {
         history_swipe: true from handles(plan, &[Historyswipe]),
         field_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mouse_press: true [input] => "macMouseValues" from plan.takes_mouse_record(),
-        field_keys: true [input] derived(base.key_capture || handles(plan, &[Key, Focus, Blur, Focusin, Focusout])),
+        focus_events: true => "macFocusEvents" from handles(plan, &[Focus, Blur, Focusin, Focusout]),
+        field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key])),
         editor_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
@@ -563,8 +565,9 @@ pub(crate) fn select_with_modules(
     // A handler can remove its editor or change the first eligible listener
     // without issuing a focus command.
     s.ordered_keys = s.worker_engine
-        && keyboard
+        && (keyboard || s.focus_events && s.menus)
         && (can_focus
+            || s.focus_events
             || s.editor_keys
             || (s.shortcuts && (s.field || keys.any))
             || keys.multiple

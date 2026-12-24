@@ -585,20 +585,42 @@ final class SessionView: SessionViewBase {
       owner.initialFirstResponder = responderView
     }
     if node.kind == SceneKind.field.rawValue { revealMacKeyView(self, expecting: v) }
-    if notifyEngine { deliverMacNodeFocus(nodeId, focused: true) }
+    if notifyEngine && (!macFocusEvents || node.kind == SceneKind.field.rawValue) {
+      deliverMacNodeFocus(nodeId, focused: true)
+    }
     return true
   }
 
+  // AppKit may substitute a field editor, refuse the target or nest a second
+  // responder change. Observe the final owner, including a return to the window.
+  func responderChanged(in owner: NSWindow) {
+    guard macInputWindow(self) === owner else { return }
+    let next = activeFocusedMacNodeId()
+    if let previous = fieldFocus, previous.node != next {
+      fieldFocus?.ending = true
+      flushPendingFocusOut()
+    }
+    guard let next, let node = snapshot?.node(next), node.kind != SceneKind.field.rawValue,
+      node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) != 0, ownsMacFocus(next)
+    else { return }
+    deliverMacNodeFocus(next, focused: true)
+  }
+
   func deliverMacNodeFocus(_ nodeId: UInt32, focused: Bool) {
+    // A field may call back inside makeFirstResponder, before the window returns.
+    if macFocusEvents && focused, let previous = fieldFocus, previous.node != nodeId {
+      fieldFocus?.ending = true
+      flushPendingFocusOut()
+    }
     guard let session, let snapshot, let node = snapshot.node(nodeId) else { return }
     let allowed = acceptsMacEditor(node, snapshot)
-    if node.kind == SceneKind.field.rawValue {
+    if macFocusEvents || node.kind == SceneKind.field.rawValue {
       // A host command, first responder change and first keystroke can all
       // report the same visit to the shared AppKit editor.
       let same = fieldFocus?.node == nodeId && fieldFocus?.generation == node.generation
       if focused {
         guard allowed, !same else { return }
-        if node.flags & SceneFlag.fieldPolicy != 0
+        if (macFocusEvents || node.flags & SceneFlag.fieldPolicy != 0)
           && node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) == 0
         {
           return
@@ -610,14 +632,18 @@ final class SessionView: SessionViewBase {
       }
     }
     guard allowed else { return }
-    if (node.flags & SceneFlag.fieldPolicy) != 0 {
+    if macFocusEvents || (node.flags & SceneFlag.fieldPolicy) != 0 {
       let wanted = focused ? SceneFlag.fieldFocus : SceneFlag.fieldBlur
-      if (node.flags & wanted) == 0 { return }
+      if (node.flags & wanted) == 0 && !(macFocusEvents && focused) { return }
     }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     let wire: UInt32 = focused ? 4 : 5
-    if postAppNativeEvent(session, target, wire, "", snapshot) {
+    let posted =
+      macFocusEvents && macOrderedKeys
+      ? shortcutInput.postFocus(session, target, snapshot, wire)
+      : postAppNativeEvent(session, target, wire, "", snapshot)
+    if posted {
       take()
     }
   }
@@ -636,7 +662,9 @@ final class SessionView: SessionViewBase {
   @discardableResult func blurMacNode(_ nodeId: UInt32?) -> Bool {
     let owner = macInputWindow(self)
     guard owner?.makeFirstResponder(owner === window ? self : nil) == true else { return false }
-    if let nodeId { deliverMacNodeFocus(nodeId, focused: false) }
+    if let nodeId, !macFocusEvents || snapshot?.node(nodeId)?.kind == SceneKind.field.rawValue {
+      deliverMacNodeFocus(nodeId, focused: false)
+    }
     return true
   }
 

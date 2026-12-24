@@ -2,6 +2,7 @@
 struct AppShortcutInput {
   private var next: UInt64 = 0
   private var pending: UInt64?
+  private var focusPending = false
   var hasPendingKey: Bool { pending != nil }
   private enum Input {
     case key(NSEvent)
@@ -16,7 +17,8 @@ struct AppShortcutInput {
     return false
   }
 
-  private mutating func didPost(_ session: UnsafeMutableRawPointer) {
+  private mutating func didPost(_ session: UnsafeMutableRawPointer, focus: Bool = false) {
+    if macFocusEvents { focusPending = focus }
     pending = next
     // During replay there can already be input behind this action.
     if !events.isEmpty { _ = waiting(session) }
@@ -26,6 +28,24 @@ struct AppShortcutInput {
     guard let window = macInputWindow(host) else { return nil }
     if window === host.window { return host.isWindowKey ? window : nil }
     return window === host.routeSheets.front ? window : nil
+  }
+
+  mutating func waitingForFocus(_ session: UnsafeMutableRawPointer) -> Bool {
+    focusPending && waiting(session)
+  }
+
+  mutating func postFocus(
+    _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot,
+    _ kind: UInt32
+  ) -> Bool {
+    // The last responder change fences both halves of a move. A late acknowledgement
+    // for its blur must not release a shortcut ahead of the new focus.
+    next &+= 1
+    guard postAppNativeEventWithRequest(session, target, kind, next, "", snapshot) else {
+      return false
+    }
+    didPost(session, focus: true)
+    return true
   }
 
   @MainActor mutating func postKey(
@@ -78,7 +98,7 @@ struct AppShortcutInput {
       events.append(.key(event))
       return true
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-      cancel()
+      if macFocusEvents && focusPending { events.removeAll() } else { cancel() }
     default:
       break
     }
