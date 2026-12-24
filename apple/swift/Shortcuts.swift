@@ -70,12 +70,14 @@ extension AppDelegate {
 
 extension ScreenController {
   fileprivate var hasActiveShortcutWindow: Bool {
-    guard let host = soleSession, let window = shortcutWindow(host) else { return false }
+    guard let window = shortcutWindow else { return false }
     return window.isKeyWindow && !window.isHidden
       && window.windowScene?.activationState == .foregroundActive
   }
 
-  fileprivate var windowID: String { String(soleSession?.identity ?? 0) }
+  fileprivate var windowID: String {
+    shortcutWindow?.windowScene?.session.persistentIdentifier ?? ""
+  }
   fileprivate typealias WindowButtons = [String: [[UInt32]]]
 
   // The menu belongs to the app. Each window validates its own candidates when it opens.
@@ -101,9 +103,7 @@ extension ScreenController {
 
   override var keyCommands: [UIKeyCommand]? {
     // A responder binding masks the same chord in the iPad menu bar.
-    if usesShortcutMenu, let host = soleSession, shortcutWindow(host) != nil {
-      return super.keyCommands
-    }
+    if usesShortcutMenu && shortcutWindow != nil { return super.keyCommands }
     return (super.keyCommands ?? [])
       + Self.shortcuts([self]).filter { resolve($0, name: true) != nil }
   }
@@ -183,7 +183,7 @@ extension UIKeyCommand {
     _ screen: ScreenController, _ scene: Snapshot, _ id: UInt32, generation: UInt32
   ) -> UICommand {
     let action = #selector(ScreenController.activateShortcut)
-    let target = [screen.windowID: [id, generation]]
+    let target = [String(screen.soleSession?.identity ?? 0): [id, generation]]
     for key in Shortcut.read(scene, id) {
       guard let binding = available[key.id] else { continue }
       let buttons = (binding.propertyList as? [Any])?.last as? ScreenController.WindowButtons

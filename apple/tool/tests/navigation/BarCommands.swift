@@ -35,10 +35,14 @@ final class MenuWindow {
   var isKeyWindow = true
   var isHidden = false
   var windowScene: MenuWindow? { self }
+  var session: MenuWindow { self }
+  let persistentIdentifier = "main"
   var activationState = UIScene.ActivationState.foregroundActive
 }
 
-@MainActor func shortcutWindow(_ host: SessionView) -> MenuWindow? { host.menuWindow }
+extension ScreenController {
+  var shortcutWindow: MenuWindow? { soleSession?.menuWindow }
+}
 
 func exact_snapshot_native_chrome_control_exposed(_ raw: UnsafeMutableRawPointer?, _ id: UInt32)
   -> Bool

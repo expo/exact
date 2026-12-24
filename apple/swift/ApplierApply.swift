@@ -314,7 +314,7 @@ extension SessionView {
         removedEntries, replacing: whole ? oldEntries : [], with: snapshot,
         animated: prevAnim && !whole)
     #endif
-    updateShortcutMenu(revision, whole, generations, rootsChanged || !reordered.isEmpty)
+    updateShortcutMenu(revision, whole, generations, rootsChanged, reordered)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
     var touched = Set(revision.presented)

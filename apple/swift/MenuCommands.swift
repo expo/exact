@@ -51,10 +51,10 @@ private struct MenuPlacement: Equatable {
     let center = NotificationCenter.default
     center.addObserver(
       bindings, selector: #selector(activated), name: UIScene.didActivateNotification,
-      object: shortcutWindow(host)?.windowScene)
+      object: screen.shortcutWindow?.windowScene)
     center.addObserver(
       bindings, selector: #selector(activated), name: UIWindow.didBecomeKeyNotification,
-      object: shortcutWindow(host))
+      object: screen.shortcutWindow)
     screen.registerForTraitChanges([UITraitActiveAppearance.self]) {
       (_: ScreenController, _: UITraitCollection) in
       UIMenuSystem.main.setNeedsRebuild()
@@ -77,7 +77,7 @@ private struct MenuPlacement: Equatable {
   // UIKit checks for duplicate chords across the entire menu before validating its rows.
   var active: ScreenController?
   for screen in screens {
-    guard let host = screen.soleSession, shortcutWindow(host) != nil else { continue }
+    guard let host = screen.soleSession, screen.shortcutWindow != nil else { continue }
     _ = MenuBindings.observe(host, screen)
     guard screen.hasActiveShortcutWindow else { continue }
     if active == nil || screen.traitCollection.activeAppearance == .active { active = screen }
