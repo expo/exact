@@ -23,7 +23,7 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
-pub(crate) use admission_sites::section_reorder_error;
+pub(crate) use admission_sites::check_saved_host_support;
 pub use admission_sites::{binding_declarations, cache_only_image};
 pub use component_locations::ComponentLocations;
 

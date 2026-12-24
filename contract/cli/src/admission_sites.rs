@@ -59,7 +59,48 @@ pub fn cache_only_image(plan: &Plan) -> Option<usize> {
     })
 }
 
-pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
+fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
+    let remedy = if target == "ios" {
+        "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
+    } else {
+        "Keep the checkbox in a plain `dialog` by removing `role=\"alertdialog\"`."
+    };
+    contract_lower::LowerError {
+        id: "lower-alertdialog",
+        span,
+        message: format!("`{target}` cannot show a checkbox in a native alert. {remedy}"),
+    }
+    .into()
+}
+
+pub(crate) fn check_saved_host_support(
+    plan: &Plan,
+    target: &str,
+    input: &Path,
+) -> Result<(), Vec<CompileError>> {
+    let mut errors = SourceMap::check_image_target(plan, target, None)
+        .err()
+        .unwrap_or_default();
+    if exact_core_plan::lists::uses_section_reorder(plan) {
+        errors.extend(section_reorder_error(target, Span::default()));
+    }
+    if target != "web" && crate::has_mounted_reorder(plan) {
+        errors.push(crate::collection::grid_refusal(target, Span::default()).into());
+    }
+    if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
+        errors.push(alert_checkbox_refusal(target, Span::default()));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        for error in &mut errors {
+            error.file = Some(input.into());
+        }
+        Err(errors)
+    }
+}
+
+fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
         id: "lower-reorder-collection",
         message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
@@ -105,6 +146,12 @@ impl SourceMap {
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        if let Some(error) = sites
+            .form_width
+            .and_then(|span| crate::module_targets::form_width_refusal(target, span))
+        {
+            errors.push(error);
+        }
         let split = sites.split_read;
         if let Some(span) = split.filter(|_| !crate::module_targets::can_read_split(target)) {
             errors.push(refusal(
@@ -189,6 +236,11 @@ impl SourceMap {
                     "`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."
                 ),
             ));
+        }
+        if target != "macos" {
+            for &span in &sites.alert_checkboxes {
+                errors.push(alert_checkbox_refusal(target, span));
+            }
         }
         if sites.mouse_detail.is_some() && matches!(target, "ios" | "android") {
             let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
