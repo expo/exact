@@ -120,6 +120,8 @@ pub struct Sites {
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
     pub section_reorder: Option<Span>,
+    /// First keyboard dismissal request on a multiline editor.
+    pub textarea_dismissal: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
     /// Explicit iframe sizing declarations, including the default `auto`.
@@ -442,6 +444,7 @@ impl Sites {
             atoms: None,
             backdrop: None,
             section_reorder: None,
+            textarea_dismissal: None,
             svg_filters: Default::default(),
             frame_sizing: Default::default(),
             interest: None,
