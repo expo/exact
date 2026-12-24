@@ -1288,6 +1288,41 @@ fn app_files_resolve_like_apple_and_refuse_each_seed() {
 }
 
 #[test]
+#[ignore = "runs the browser provider and local presentation host against Android doubles"]
+fn custom_tab_selection_and_cancellation() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let android = tools::android_jar(36, false);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let root = repo_root();
+    let module = root.join("modules/packages/in-app-browser");
+    let host = root.join("android/hybrid/app/src/main/java/exact/android");
+    let out = TempDir(std::env::temp_dir().join(format!("exact-browser-{}", std::process::id())));
+    fs::create_dir(&out.0).unwrap();
+    let mut sources = vec![
+        module.join("android/Browser.kt"),
+        host.join("nativeviews/ExactNativeApi.kt"),
+        host.join("localcalls/ExactLocalCalls.kt"),
+    ];
+    collect_files(&module.join("tests/android"), "kt", None, &mut sources);
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths([&android, &stdlib]).unwrap())
+            .args(sources)
+            .arg("-d")
+            .arg(&out.0),
+        "kotlinc Browser",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths([&out.0, &android, &stdlib]).unwrap())
+            .arg("exact.modules.exact_in_app_browser.BrowserTestKt"),
+        "java Browser",
+    );
+}
+
+#[test]
 #[ignore = "compiles the installed speech provider against a controllable Android voice"]
 fn speech_ranges_belong_to_the_current_utterance() {
     let jdk = tools::Jdk::resolve(&["java"]);
