@@ -374,7 +374,12 @@ fn resolve_packages(
     if result.background_modes.contains("voip") {
         exact_apple_stamp::classify::check_call_audio(plan)?;
     }
-    result.receipt = local::release(app, plan, target)?;
+    if let Some(record) = local::release_record(app, plan, target)? {
+        if record.background_audio {
+            result.background_modes.insert("audio".into());
+        }
+        result.receipt = Some(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?);
+    }
     Ok(result)
 }
 

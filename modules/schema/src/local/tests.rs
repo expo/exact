@@ -1309,8 +1309,12 @@ fn seeded_ios_calls_reject_unowned_modes_and_push_wake() {
         assert!(error.contains("Remove device.calls-push"), "{error}");
     }
     for mode in ["audio", "voip"] {
-        let doc = serde_json::json!({"host":{"ios":{"backgroundModes":[mode]}}});
-        assert!(ios_calls_requested(&doc).unwrap_err().contains(mode));
+        let doc = serde_json::json!({"host":{"ios":{"backgroundModes":[mode]}},"grants":["device.calls"]});
+        let error = check_ios_background(&doc, &BTreeSet::new()).unwrap_err();
+        assert!(
+            error.contains(mode) && error.contains("host.ios.backgroundModes"),
+            "{error}"
+        );
     }
     for grant in [
         "device.calls",

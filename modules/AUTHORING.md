@@ -1568,8 +1568,8 @@ in `apple.permissions`. Use the bare grant names in both files.
 Use the provider in the app and run `exact check ios`. Rebuild the binary.
 Exact adds `audio` and `voip` to
 [`UIBackgroundModes`](https://developer.apple.com/documentation/bundleresources/information-property-list/uibackgroundmodes).
-Leave both out of `host.ios.backgroundModes`. Both `exact check ios` and
-`exact build ios --plan` refuse a manual entry. Microphone access alone adds neither.
+Leave both out of `host.ios.backgroundModes`. The transport already supplies
+both modes. Microphone access alone adds neither.
 
 Keep call handling in one provider. It owns microphone authorization, audio
 and call teardown. UIKit video, the `@exact/media` recorder and a separate
@@ -1580,6 +1580,37 @@ transport. This includes the installed `local/speech` provider.
 This grant adds no launch code. A stopped app still needs
 [PushKit registration at launch](https://developer.apple.com/documentation/pushkit/pkpushregistry)
 and a host that reports the call to CallKit. Exact 3 refuses `device.calls-push`.
+
+### Continue audio playback on iOS
+
+If a Swift module plays an alarm that should keep sounding after the
+screen locks, request background audio in `app.json`.
+
+```json
+{
+  "app": { "name": "AlarmDemo", "id": "com.example.alarmdemo" },
+  "packages": ["local/alarm"],
+  "host": { "ios": { "backgroundModes": ["audio"] } }
+}
+```
+
+Call the module from the app so the builder links the player. Listing
+the package alone leaves it unlinked. Leave out `link` when using the
+installed module SDK.
+
+Build a standalone app. The builder writes `audio` once in
+`UIBackgroundModes`. Check the selection with `exact module inspect ios`.
+Adding the mode requires a new binary. For the App Store, use
+`ios-archive` to import an externally signed archive.
+The built-in [`audio` element](BUILTINS.md) plays only in the foreground
+and cannot be used with this setting.
+
+The module owns the player and audio session. For playback, set the
+[`AVAudioSession` category to `.playback`](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback),
+activate the session when playback starts and handle interruptions.
+The mode doesn't schedule an alarm or launch the app. Verify playback
+through screen lock on a physical iPhone. The simulator can keep playing
+even without the mode.
 
 ### Record a route on iOS
 

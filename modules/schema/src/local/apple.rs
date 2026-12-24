@@ -80,13 +80,47 @@ fn location_keys(manifest: &Value) -> Result<(), String> {
             return Err(refuse(&format!("apple.permissions.{key}")));
         }
     }
-    if manifest["host"]["ios"]["backgroundModes"]
-        .as_array()
-        .is_some_and(|modes| modes.iter().any(|mode| mode == "location"))
+    if background_modes(manifest)
+        .iter()
+        .any(|mode| mode == "location")
     {
         return Err(refuse("location from host.ios.backgroundModes"));
     }
     Ok(())
+}
+
+fn background_modes(manifest: &Value) -> &[Value] {
+    manifest["host"]["ios"]["backgroundModes"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
+pub fn requests_background_audio(manifest: &Value) -> bool {
+    background_modes(manifest)
+        .iter()
+        .any(|mode| mode == "audio")
+}
+
+/// Standard Swift providers also use the local/ prefix. Only an app-owned
+/// package can supply the player for the app's background audio request.
+pub fn ios_background_audio<'a>(
+    manifest: &Value,
+    providers: impl IntoIterator<Item = &'a str>,
+) -> Result<bool, String> {
+    if !requests_background_audio(manifest) {
+        return Ok(false);
+    }
+    if let Some(other) = background_modes(manifest)
+        .iter()
+        .find(|mode| *mode != "audio")
+    {
+        location_keys(manifest)?;
+        return Err(format!("Remove {other} from host.ios.backgroundModes. Only audio can be set here. Declare scheduled work in background_tasks."));
+    }
+    if !providers.into_iter().any(app_owned) {
+        return Err("Remove audio from host.ios.backgroundModes or link a local/ package that plays audio. The UIKit audio element plays only in the foreground.".into());
+    }
+    Ok(true)
 }
 
 fn call_modes() -> &'static [&'static str] {
@@ -98,21 +132,6 @@ fn call_modes() -> &'static [&'static str] {
 }
 
 pub fn ios_calls_requested(manifest: &Value) -> Result<bool, String> {
-    if let Some(mode) = manifest["host"]["ios"]["backgroundModes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .find(|mode| call_modes().contains(mode))
-    {
-        if mode == "audio" {
-            return Err("Remove audio from host.ios.backgroundModes. UIKit audio plays only in the foreground.".into());
-        }
-        return Err(format!(
-            "Remove {mode} from host.ios.backgroundModes. For calls, require media.microphone \
-             and {CALLS} in the iOS provider and approve both in app.json grants."
-        ));
-    }
     let mut requested = false;
     for line in manifest["grants"]
         .as_array()
@@ -134,6 +153,9 @@ pub fn ios_calls_requested(manifest: &Value) -> Result<bool, String> {
         }
         requested |= name == CALLS;
     }
+    if requested && requests_background_audio(manifest) {
+        return Err("Remove audio from host.ios.backgroundModes. The device.calls provider already supplies audio and voip.".into());
+    }
     Ok(requested)
 }
 
@@ -143,6 +165,9 @@ pub fn check_ios_background(
     selected: &BTreeSet<GrantSpec>,
 ) -> Result<(), String> {
     location_keys(manifest)?;
+    if background_modes(manifest).iter().any(|mode| mode == "voip") {
+        return Err("Remove voip from host.ios.backgroundModes. Require media.microphone and device.calls in the iOS provider and approve both in app.json grants.".into());
+    }
     let recording = manifest["grants"]
         .as_array()
         .is_some_and(|grants| grants.iter().any(|grant| grant == RECORDING));

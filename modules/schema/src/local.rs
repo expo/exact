@@ -13,8 +13,8 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_background, ios_calls_requested, AppleAccess,
-    AppleAccessError, AppleProvider,
+    apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
+    requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
 pub mod install;
 mod linux;
@@ -23,7 +23,7 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{inspect, protocol_routes, release, Release};
+pub use release::{inspect, protocol_routes, release, release_record, Release};
 
 fn valid_scheme(scheme: &str) -> bool {
     scheme

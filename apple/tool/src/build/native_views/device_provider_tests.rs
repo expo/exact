@@ -270,10 +270,8 @@ component App:
     assert_eq!(error.code, "stamp.manifest-invalid");
     assert!(error.message.contains("device.calls"), "{error:?}");
 
-    doc["packages"]
-        .as_array_mut()
-        .unwrap()
-        .push("@exact/media".into());
+    let media = local::media::PACKAGE_ID;
+    doc["packages"].as_array_mut().unwrap().push(media.into());
     for grant in ["fs.read app:/tmp", "fs.write app:/tmp"] {
         doc["grants"].as_array_mut().unwrap().push(grant.into());
     }
@@ -282,14 +280,14 @@ component App:
         "  view:",
         "  action record:\n    startAudioRecording()\n  view:",
     );
-    fs::write(&entry, format!("use startAudioRecording from \"@exact/media\"\n{record}      button \"Record\" press=record\n")).unwrap();
+    fs::write(&entry, format!("use startAudioRecording from \"{media}\"\n{record}      button \"Record\" press=record\n")).unwrap();
     let plan = contract::compile_path(&entry).unwrap();
     for error in [
         ios(&plan, app).err().unwrap(),
         classify_app().unwrap_err().message,
     ] {
         assert!(
-            error.contains("@exact/media") && error.contains("device.calls"),
+            error.contains(media) && error.contains("device.calls"),
             "{error}"
         );
     }
