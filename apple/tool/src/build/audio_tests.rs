@@ -212,7 +212,7 @@ fn fast_seek_moves_an_audio_and_no_video() {
   action back:
     last = "clip"
     let next = max(0, playhead - 15)
-    fastSeek({target}, (last == "clip" && next > 1) ? next : 0)
+    fastSeek({target}, (other == "clip" && next > 1) ? next : 0)
     playhead = next
   view:
     column:

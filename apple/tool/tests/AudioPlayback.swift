@@ -171,6 +171,22 @@ extension AudioPlayer {
     set(1)
     set(0)
     expect([.play, .ended], "Play")
+    source = "assets/chapter.wav"
+    set(1)
+    set(0)
+    expect([.play], "Play")
+    player!.pause()
+    statusChanged()
+    set(1)
+    for name in ["short", "chapter"] {
+      source = "assets/\(name).wav"
+      set(0)
+    }
+    expect([.play], "Play with another source while the report is on its way")
+    source = "assets/short.wav"
+    set(1)
+    set(0)
+    expect([.play, .ended], "Play")
     for (other, reports) in [("", [.pause]), ("assets/none.wav", [.pause, .mediaerror])]
       as [(String, [SceneNativeEvent])]
     {

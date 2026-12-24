@@ -78,7 +78,7 @@ import AVFoundation
     paused = flags & 1 != 0
     looping = flags & 2 != 0
     (self.rate, self.position) = (rate, position)
-    if pressedPlay { held = false }
+    if pressedPlay { (held, owesPause) = (false, false) }
     if stops { hold() }
     if changed && !source.isEmpty {
       guard let url = Self.url(source, bundle: bundle) else { return send(.mediaerror) }
