@@ -3,7 +3,7 @@
 `contract vocab` prints this card: the functions, tags, parts, test steps, session commands and short how-tos of Contract. Run `contract vocab <name>` for one entry and `contract vocab --all` for every table. Generated from the compiler's tables; do not edit.
 
 ````text
-Look up: `contract vocab <name> …`; list: `--all`.
+`contract vocab <name> … | --all`
 
 functions: call -> result
   xs.at(i) -> T?  (-1 is last)
@@ -69,7 +69,7 @@ functions: call -> result
   x.toString() -> string
   text.toUpperCase() -> string
   text.trim() -> string
-  pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
+  pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
 tags: attributes; on events. Every tag also takes CSS style attributes and colour roles (`contract vocab <style>`)
   view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex; on press hover keydown keyup focus blur contextmenu dblclick
