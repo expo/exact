@@ -874,6 +874,10 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     if crate::active::takes_focus(plan) {
         crate::active::keep_focused_row(plan, &mut runtime)?;
     }
+    if census.fragment.is_some() {
+        // The stylesheet of a fragment stands before its rows and has no key.
+        runtime.before("node.remove();", "if(node.localName!=='style')")?;
+    }
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     let view = crate::resource::children(plan, None, None, census)?;
     census.emitted_component_defs.clear();

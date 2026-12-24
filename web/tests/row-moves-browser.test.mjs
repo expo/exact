@@ -166,6 +166,17 @@ component App:
         column tabindex=0 testId=\`row-\${name}\`:
           text name
 `;
+// A role gives these rows their tab stop.
+const roles = `component App:
+  state order = ["a", "b", "c", "d"]
+  action last:
+    order = ["b", "c", "d", "a"]
+  view:
+    column testId="order":
+      for name in order key=name:
+        row role="button" press=last testId=\`row-\${name}\`:
+          text name
+`;
 
 let work, server, answers = 0, word;
 const pages = {}, browsers = {};
@@ -196,15 +207,21 @@ beforeAll(async () => {
     return path === '/' ? html(pages[search.slice(1)]) : new Response(null, {status:404});
   }});
   const origin = server.url.origin;
-  const sources = {states:states(origin), plain, address, ...Object.fromEntries(Object.entries(forms).map(([name, form]) => [name, form.source]))};
+  const sources = {states:states(origin), plain, address, roles, ...Object.fromEntries(Object.entries(forms).map(([name, form]) => [name, form.source]))};
   for (const [name, source] of Object.entries(sources)) {
     const app = join(work, name);
     mkdirSync(app);
     writeFileSync(join(app, 'app.json'), JSON.stringify({name:'Rows', app:{id:'rows.'+name, name:'Rows'}}));
     writeFileSync(join(app, 'app.contract'), source.replaceAll('https://rows.example', origin));
-    const built = Bun.spawnSync([exact, '--static-web', 'build', app, '--out', join(work, 'out-'+name)]);
-    if (built.exitCode) throw Error(`${name}: ${built.stdout}${built.stderr}`);
-    pages[name] = readFileSync(join(work, 'out-'+name, 'index.html'), 'utf8');
+    const publish = (out, ...flags) => {
+      const built = Bun.spawnSync([exact, '--static-web', 'build', app, '--out', join(work, out), ...flags]);
+      if (built.exitCode) throw Error(`${name}: ${built.stdout}${built.stderr}`);
+      return readFileSync(join(work, out, 'index.html'), 'utf8');
+    };
+    pages[name] = publish('out-'+name);
+    if (name === 'address') {
+      pages.fragment = `<!doctype html><section id="mount">${publish('fragment', '--fragment', 'mount')}</section>`;
+    }
   }
 }, 600000);
 afterAll(async () => {
@@ -295,14 +312,19 @@ test('one row that changes place is the only one that moves', async () => {
   const held = page => page.evaluate(async () => {
     at('row-a').focus();
     // A press is patched at once, a new address after its event.
-    let patched = Boolean(at('last'));
+    const last = at('last') ?? at('row-a').closest('[role=button]');
+    let patched = Boolean(last);
     addEventListener('hashchange', () => setTimeout(() => patched = true));
-    const moved = await moves(() => at('last') ? at('last').click() : location.hash = 'last', () => patched);
+    const moved = await moves(() => last ? last.click() : location.hash = 'last', () => patched);
     return [moved, at('order').textContent, document.activeElement === at('row-a')];
   });
-  for (const name of ['states', 'address']) {
-    await open('chromium', name, async page => expect(await held(page)).toEqual([3, 'bcda', true]));
+  for (const name of ['states', 'address', 'roles', 'fragment']) {
+    await open('chromium', name, async page => expect(await held(page), name).toEqual([3, 'bcda', true]));
   }
+  const sheets = page => page.evaluate(() => document.querySelectorAll('#mount>style').length);
+  await open('chromium', 'fragment', async page => expect(await sheets(page)).toBe(1));
+  await open('chromium', seed('fragment', ["if(node.localName!=='style')", '']),
+    async page => expect(await sheets(page)).toBe(0));
   await open('chromium', seed('states', ['&&!cursor.contains(focus)', '']),
     async page => expect(await held(page)).toEqual([0, 'abcd', true]));
 }, 60000);

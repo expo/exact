@@ -1321,6 +1321,7 @@ pub(crate) fn takes_focus(plan: &Plan) -> bool {
                         Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor | PropId::Markup)
                     )
             }) || crate::projection::props::dialog(plan, &node)
+                || crate::press_keys::widget(plan, &node)
         })
         || crate::route_scroll::scrolls(plan)
 }
