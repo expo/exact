@@ -108,12 +108,14 @@ pub struct Sites {
     pub modal_detents: Box<[Span]>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
-    /// First tooltip invoker for host admission.
-    pub interest: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
+    /// Explicit iframe sizing declarations, including the default `auto`.
+    pub frame_sizing: std::collections::BTreeSet<Span>,
+    /// First tooltip invoker for host admission.
+    pub interest: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
@@ -414,9 +416,10 @@ impl Sites {
                 Box::default()
             },
             mouse_detail: None,
-            interest: None,
             share_paths: Default::default(),
             backdrop: None,
+            frame_sizing: Default::default(),
+            interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
