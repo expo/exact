@@ -39,6 +39,16 @@ pub(super) fn input(root: &Path, app: &Path) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("app.contract:{e}"))
 }
 
+fn cargo_path() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let name = format!("cargo{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(&path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(&name))
+        .find(|file| file.is_file())
+        .and_then(|file| std::path::absolute(file).ok())
+}
+
 pub(super) fn build(request: &Request, profile: DistributionProfile) -> Outcome {
     let release = request.flag("release");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -57,6 +67,10 @@ pub(super) fn build(request: &Request, profile: DistributionProfile) -> Outcome 
     } else {
         None
     };
+    let cargo = plan.as_ref().and_then(|_| cargo_path());
+    if plan.is_some() && cargo.is_none() {
+        blockers.push("Cargo is missing. Install Rust and add Cargo to PATH.".into());
+    }
     let mode = plan_host(ReleasePlatform::Windows, None, None)
         .map_err(|e| blockers.push(e.reason))
         .ok();
@@ -80,13 +94,13 @@ pub(super) fn build(request: &Request, profile: DistributionProfile) -> Outcome 
         };
         return outcome;
     }
-    let Some(plan) = plan.filter(|_| blockers.is_empty()) else {
+    let Some((plan, cargo)) = plan.zip(cargo).filter(|_| blockers.is_empty()) else {
         return package_refusal("windows", profile, release, finding(blockers.join(" ")));
     };
     let out = request
         .cwd
         .join(request.string("out").unwrap_or(".exact/build/windows"));
-    match package(&root, &request.cwd, &out, &plan) {
+    match package(&cargo, &root, &request.cwd, &out, &plan) {
         Ok(artifact) => {
             outcome.text = format!("Unsigned Windows development app: {}", artifact.path);
             outcome.result["bundle"] = json!(artifact.path);
@@ -103,8 +117,14 @@ pub(super) fn build(request: &Request, profile: DistributionProfile) -> Outcome 
     }
 }
 
-fn package(root: &Path, app: &Path, out: &Path, plan: &[u8]) -> Result<exact_op::Artifact, String> {
-    let build = Command::new("cargo")
+fn package(
+    cargo: &Path,
+    root: &Path,
+    app: &Path,
+    out: &Path,
+    plan: &[u8],
+) -> Result<exact_op::Artifact, String> {
+    let build = Command::new(cargo)
         .current_dir(root)
         .args([
             "rustc",
