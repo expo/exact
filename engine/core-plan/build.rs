@@ -179,6 +179,7 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() {
@@ -304,7 +305,7 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, field_defaults) = product::selected("../../plan");
+    let (_, _, _, _, field_defaults) = product::selected("../../plan");
     if !field_defaults {
         tables.retain(|t| t["default_extension"] != true);
     }

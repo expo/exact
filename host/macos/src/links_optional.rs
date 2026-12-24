@@ -115,8 +115,9 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     ]);
     swift_sources!(swift; selected.template_icons => [include_str!("../swift/TemplateIcons.swift")]
         else "@inline(__always) func macTemplateIcon(_: String, _: CGFloat, tint: NSColor? = nil) -> NSImage? { nil }\n");
-    swift_sources!(swift; selected.focus_ring_override => [r#"@MainActor func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {
-  let suppress = flags & SceneFlag.suppressFocusRing != 0
+    swift_sources!(swift; selected.focus_ring_override => [r#"func macSuppressesFocusRing(_ flags: UInt32) -> Bool { flags & SceneFlag.suppressFocusRing != 0 }
+@MainActor func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {
+  let suppress = macSuppressesFocusRing(flags)
   guard suppress || view.focusRingType == .none else { return }
   // A recycled control can move between declarations with different outlines.
   func apply(_ owner: NSView) {
@@ -128,7 +129,9 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
   let target = macFocusTargetView(view)
   if target !== view { apply(target) }
 }
-"#] else "@inline(__always) func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {}\n");
+"#] else r#"@inline(__always) func macSuppressesFocusRing(_ flags: UInt32) -> Bool { false }
+@inline(__always) func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {}
+"#);
     swift_sources!(swift; selected.field_keys => [r#"typealias MacKeyListeners = MacProjectionIndex<UInt32>
 @MainActor func syncMacKeyListeners(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision,
@@ -674,6 +677,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
         );
     }
     swift_sources!(swift; !selected.router => [r#"struct AppRouteRoots {
+  @inline(__always) func restores(_ node: ExactSceneNode) -> Bool { false }
   @inline(__always) func restoreFocus(_ host: SessionView) {}
   var toolbarRoutes: Set<UInt32> { [] }
   var showBack: Bool { false }
@@ -757,6 +761,28 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
             else "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
     }
     let menus = selected.native_hints && selected.has_menu_host();
+    swift_sources!(swift; menus && selected.ordered_keys && selected.focus_events && selected.shortcuts => [r#"final class AppMenuBar: NSMenu {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let delegate = NSApp.delegate as? ExactMacAppDelegate
+    let controller = delegate?.mainMenuControllerStorage as? MacMainMenuController
+    if let host = MainActor.assumeIsolated({ controller?.activeHost?.host }),
+      host.isWindowKey, event.window == nil || event.window === host.window,
+      holdFocusEquivalent(host, event)
+    {
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+}
+
+func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
+  host.flushPendingFocusOut()
+  guard let session = host.session else { return false }
+  return host.shortcutInput.holdEquivalent(event, session)
+}
+"#] else r#"typealias AppMenuBar = NSMenu
+@inline(__always) func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+"#);
     swift_sources!(swift; menus || (selected.native_hints && selected.nav_chrome) => [r#"private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
   var bytes = ArraySlice(raw.utf8)
   func nextPart() -> String {
@@ -888,11 +914,34 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
 }
 "#
         },
+        optional(selected.focus_events, r#"private final class MacDialogSheet: NSWindow {
+  weak var host: SessionView?
+
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    guard super.makeFirstResponder(responder) else { return false }
+    host?.responderChanged(in: self)
+    return true
+  }
+}
+"#),
+        "func macDialogWindow(_ host: SessionView, _ frame: NSRect, _ background: Bool) -> NSWindow {\n  let sheet = ",
+        if selected.focus_events { "MacDialogSheet" } else { "NSWindow" },
+        "(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: background)\n",
+        optional(selected.focus_events, "  sheet.host = host\n"),
+        "  return sheet\n}\n",
         if selected.material {
             include_str!("../swift/GlassPanel.swift")
         } else {
             "@inline(__always) func macGlassPanel(_ dialogs: MacDialogHost, _ id: UInt32, _ snapshot: Snapshot, _ frame: NSRect) -> NSPanel? { nil }\n"
         },
+        optional(selected.material && selected.focus_events, r#"extension MacGlassPanel {
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    guard super.makeFirstResponder(responder) else { return false }
+    dialogs?.host?.responderChanged(in: self)
+    return true
+  }
+}
+"#),
         optional(!selected.page_zoom || selected.origin, "@inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }\n"),
         r#"func applyAppDialogCommands(_ host: SessionView, _ commands: [MacDialogCommand]) {
   (host.dialogHostStorage as? MacDialogHost)?.applyDialogCommands(commands)
@@ -1088,9 +1137,12 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     {
       win.toolbarStyle = .unifiedCompact
     }
+    let before = win.frame
     win.toolbar = toolbar
     if prevSize.width > 0 && prevSize.height > 0 {
       win.setContentSize(prevSize)
+      // The window was too tall until its content shrank back, and AppKit lifts it off the Dock.
+      win.keepTop(of: before)
     }
 }
 "#,
