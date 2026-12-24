@@ -470,6 +470,7 @@ grow = [
   [25, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
   [144, "A resource over a `live` source shows other people's changes by asking again from the browser, unseen until an answer differs, and a page without one keeps its bytes."],
   [106, "Web popups can stay open when focus moves between their controls, even when those controls have no IDs."],
+  [50, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
 ]
 
 [[piece]]
@@ -2598,6 +2599,7 @@ grow = [
   [35, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
   [5, "Say what app.ts returned when its reply is not the declared type. A function in `app.ts` that returned a wrong type failed with \"Truncated { needed: 1, available: 0 }\", whatever the mistake was."],
   [493, "A resource over a `live` source shows other people's changes on every native host by asking again, unseen until an answer differs, and an app without one links none of it."],
+  [156, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
 ]
 
 [[piece]]
@@ -3715,6 +3717,7 @@ grow = [
   [3, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [14, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
   [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
 ]
 
 [[piece]]
