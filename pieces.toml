@@ -666,6 +666,7 @@ grow = [
   [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
   [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
   [13, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
+  [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],
 ]
 
 [[piece]]
