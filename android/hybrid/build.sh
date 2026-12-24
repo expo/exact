@@ -452,7 +452,6 @@ fi
 for option in \
     "$has_wall_clock:--cfg exact_wall_clock" \
     "$has_page:--cfg exact_page" \
-    "$viewport_scheme:--cfg exact_viewport_scheme" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_video:--cfg exact_video" \
     "$has_field_commands:--cfg exact_field_commands" \
@@ -588,6 +587,7 @@ done
     echo "{"
     echo "  global:"
     echo "    Java_exact_android_Native_*;"
+    echo "    Java_exact_android_WindowScheme_*;"
     if [ "$has_image_sizes" = "1" ]; then
         echo "    Java_exact_android_images_ImageNative_report;"
     fi
@@ -704,8 +704,7 @@ else
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
-# Published module previews admit each plan above, then read its styles and
-# layout through the dynamic engine. Releases keep the emitted product links.
+# Published module previews read layout through the dynamic engine.
 links=""
 stub_gestures=0
 if [ "$use_core" = 1 ] && {
@@ -717,6 +716,9 @@ if [ "$use_core" = 1 ] && {
         host_tool exact-android-tool ibex-links "$stage/assets/app.ibc" >> "$links"
     fi
     rustflags="--cfg exact_core_product $rustflags"
+    if [ "$viewport_scheme" = 1 ]; then
+        rustflags="--cfg exact_viewport_scheme $rustflags"
+    fi
     if [ "$has_pan" = 1 ]; then
         rustflags="--cfg exact_canvas_pans $rustflags"
     fi

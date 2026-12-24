@@ -92,11 +92,7 @@ fn run() -> Result<()> {
             let fixed = exact_core_plan::plain_text_root(&plan)
                 && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok();
             flag("text_root", fixed);
-            let scheme = plan.resources.iter().any(|row| {
-                plan.str(row.source) == "exactViewport"
-                    && plan.field_index(row.ty, "prefersColorScheme").is_some()
-            });
-            flag("viewport_scheme", scheme);
+            flag("viewport_scheme", host::reads_viewport_scheme(&plan));
             flag("offset_wake", host::reads_utc_offset(&plan));
         }
         #[cfg(windows)]

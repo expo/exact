@@ -29,6 +29,10 @@ internal fun testOwnerSettleWaiters() {
 internal fun testWindowScheme() {
     val theme = ExactThemeState()
     theme.startScheme(true)
+    check(!theme.observeScheme(true))
+    check(theme.observeScheme(false))
+    check(!theme.observeScheme(false))
+    check(theme.observeScheme(true))
     check(!theme.requestScheme(true, false))
     check(theme.requestScheme(false, false))
     theme.commitScheme { false }

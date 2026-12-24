@@ -2,13 +2,25 @@ package exact.android
 
 internal const val VIEWPORT_SCHEME = true
 
-// Only the session owner reads these fields. A later drain retries a refused change.
 open class WindowScheme {
+    external fun setDark(handle: Long, dark: Boolean, nowMs: Long): Boolean
+
+    // The UI compares system samples. The displayed scene can still be one frame behind.
+    private var observed = false
+
+    internal fun observeScheme(dark: Boolean): Boolean {
+        if (observed == dark) return false
+        observed = dark
+        return true
+    }
+
+    // After boot only the owner reads or changes these fields.
     private var applied = false
     private var requested = false
     private var queued: Boolean? = null
 
     internal fun startScheme(dark: Boolean) {
+        observed = dark
         applied = dark
         requested = dark
     }
@@ -21,7 +33,11 @@ open class WindowScheme {
         return paletteChanged || pending
     }
 
-    internal fun commitScheme(accept: (Boolean) -> Boolean) {
+    internal fun commitScheme(handle: Long, nowMs: Long) {
+        commitScheme { setDark(handle, it, nowMs) }
+    }
+
+    internal inline fun commitScheme(accept: (Boolean) -> Boolean) {
         if (pending && accept(requested)) {
             applied = requested
             queued = applied

@@ -184,6 +184,7 @@ class ExactActivity : MotionActivity() {
         windowInsets = ExactWindowInsets(this, density, ::resizeWindow)
         val initialWindow = windowInsets.current
         val bootDark = darkMode
+        if (VIEWPORT_SCHEME) themeState.startScheme(bootDark)
         val launchSpec = resolveLaunchIntent(intent, savedInstanceState, appHost)
         isPrimaryWindow = launchSpec.isPrimary
         isRootedWindow = launchSpec.isRooted
@@ -249,7 +250,6 @@ class ExactActivity : MotionActivity() {
                 sized = initialWindow
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
-                if (VIEWPORT_SCHEME) themeState.startScheme(bootDark)
                 themeState.applyToSession(h)
                 val initialWorld = worldHost.latestRecord()
                 if (initialWorld != null) {
@@ -692,7 +692,10 @@ class ExactActivity : MotionActivity() {
         worldHost.onResume()
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
-        requestTheme(if (VIEWPORT_SCHEME) isNightMode(resources.configuration) else darkMode)
+        val paletteChanged = themeState.updateFrom(this)
+        if (VIEWPORT_SCHEME || paletteChanged) {
+            requestTheme(if (VIEWPORT_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
+        }
         syncAuthFenceAsync()
     }
 
@@ -891,19 +894,16 @@ class ExactActivity : MotionActivity() {
     private fun isNightMode(config: Configuration): Boolean =
         (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
-    private fun requestTheme(nextDark: Boolean) {
-        val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
-        val paletteChanged = themeState.updateFrom(this)
-        if (!VIEWPORT_SCHEME) {
-            if (!darkChanged && !paletteChanged) return
-            showTheme(nextDark)
-        }
+    private fun requestTheme(nextDark: Boolean, paletteChanged: Boolean) {
+        val darkChanged = if (VIEWPORT_SCHEME) themeState.observeScheme(nextDark) else nextDark != darkMode
+        if (!darkChanged && !paletteChanged) return
+        if (!VIEWPORT_SCHEME) showTheme(nextDark)
         owner.execute {
             val h = sessionHandle
             if (h == 0L) return@execute
             val palette = paletteChanged && themeState.applyToSession(h)
             val changed = if (VIEWPORT_SCHEME) themeState.requestScheme(nextDark, palette)
-                else (darkChanged && Native.setDark(h, nextDark, 0)) || palette
+                else (darkChanged && Native.setDark(h, nextDark)) || palette
             if (changed) drainOwner()
         }
     }
@@ -928,8 +928,8 @@ class ExactActivity : MotionActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         updateRefreshRate(displayChanged = true)
-        requestTheme(isNightMode(newConfig))
         windowInsets.resample()
+        requestTheme(isNightMode(newConfig), themeState.updateFrom(this))
         if (EXACT_WALL_CLOCK) wallClock?.onConfigurationChanged()
         scene.tier2.onConfigChanged(
             newConfig.fontScale,
@@ -1046,7 +1046,7 @@ class ExactActivity : MotionActivity() {
     private fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
-        if (VIEWPORT_SCHEME && themeState.pending) themeState.commitScheme { Native.setDark(h, it, nowMs()) }
+        if (VIEWPORT_SCHEME && themeState.pending) themeState.commitScheme(h, nowMs())
         val delta = if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
         val flightSeq = if (delta != null) Native.inFlightSeq(h) else 0L
         if (flightSeq > lastIssuedFlightSeq) lastIssuedFlightSeq = flightSeq

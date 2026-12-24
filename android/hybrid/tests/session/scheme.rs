@@ -157,3 +157,38 @@ component App:
     view.apply(&session.take_and_acknowledge_delta().unwrap());
     assert!(view.by_test_id("light").is_none());
 }
+
+#[test]
+fn activity_retries_before_taking_the_frame_and_presents_after_decode() {
+    let mut activity = include_str!("../../app/src/main/java/exact/android/ExactActivity.kt");
+    for call in [
+        "override fun onResume(",
+        "requestTheme(",
+        "private fun requestTheme(",
+        "themeState.observeScheme(",
+        "if (!darkChanged && !paletteChanged) return",
+        "if (!VIEWPORT_SCHEME) showTheme(",
+        "owner.execute",
+        "themeState.requestScheme(",
+        "if (changed) drainOwner()",
+        "override fun onConfigurationChanged(",
+        "windowInsets.resample()",
+        "requestTheme(",
+        "private fun drainOwner(",
+        "themeState.commitScheme",
+        "Native.takeDelta(h)",
+        "themeState.takeScheme(whole)",
+        "scene.applyDelta(delta)",
+        "applied && scheme != null) showTheme(scheme)",
+        "dialogHost.sync(darkMode",
+        "Native.acknowledgeDelta(",
+        "drainOwner(settledFlightSeq",
+        "Native.hasPendingRevision(h)",
+        "themeState.takeScheme(!withheld)",
+    ] {
+        activity = activity
+            .split_once(call)
+            .unwrap_or_else(|| panic!("expected {call}"))
+            .1;
+    }
+}
