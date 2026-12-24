@@ -26,7 +26,8 @@ struct SourceSpec {
 
 // Keep the resolver out of hosts that only run local operations.
 type InstallHttp = Box<dyn Fn(&mut IbexEngine)>;
-type LocalAllowedMap = BTreeMap<String, (Option<Shape>, Shape)>;
+/// By import and operation: the package the plan links, the options and the reply.
+type LocalAllowedMap = BTreeMap<String, (String, Option<Shape>, Shape)>;
 
 /// Session-owned precompiled `.ibc` carrier answering typed [`Plan`] app calls.
 pub struct IbexAppCarrier {
