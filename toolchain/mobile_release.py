@@ -19,6 +19,7 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 
 BUNDLETOOL = "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 LIB = "lib/arm64-v8a/libexact_android.so"
+UPDATES = "lib/arm64-v8a/libexact_delivery.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
@@ -224,8 +225,9 @@ def elf(data, symbols):
     return note[16:].hex(), digest(content[b".text"])
 
 
-def android_libraries(world):
-    return {"native": LIB, "surface": SURFACE} if world else {"native": LIB}
+def android_libraries(world, updates):
+    optional = [("surface", SURFACE, world), ("updates", UPDATES, updates)]
+    return {"native": LIB} | {key: lib for key, lib, used in optional if used}
 
 
 def symbol_path(lib):
@@ -235,7 +237,7 @@ def symbol_path(lib):
 def android_input(root, world):
     base = root / "base.zip"
     names = members(base)
-    libraries = android_libraries(world)
+    libraries = android_libraries(world, "assets/delivery.json" in names)
     required = {"manifest/AndroidManifest.xml", "resources.pb", "assets/app.plan", "dex/classes.dex",
                 *libraries.values()}
     if world:
@@ -268,6 +270,16 @@ def android_input(root, world):
         return result
 
 
+def check_updates(base, own):
+    """The bundle takes updates from the origin and the signed root in the app's own delivery.json."""
+    with ZipFile(base) as z:
+        packaged = json.loads(z.read("assets/delivery.json"))
+    for key, value in own.items():
+        built = packaged.get(key)
+        same = set(value) <= set(built or ()) if key == "linked_capabilities" else value == built
+        check(same or key == "embedded_bundle_id", f"{key} in the bundle's delivery.json is not the app's")
+
+
 def android_manifest(xml, meta):
     manifest = XML.fromstring(xml)
     app = manifest.find("application")
@@ -296,12 +308,15 @@ def android_manifest(xml, meta):
 def android_product(root, meta):
     files = set(meta["files"])
     world = meta.get("world")
-    required = {"base.zip", *(symbol_path(lib) for lib in android_libraries(world).values())}
+    required = {"base.zip", *(symbol_path(lib) for lib in android_libraries(world, "updates" in meta).values())}
     check(required <= files, "expected base.zip and arm64 symbols")
     reject_extra_files(files - required - {"symbols/mapping.txt"})
     check("-" not in meta["id"], "invalid Android application ID")
     measured = android_input(root, world)
-    check(all(meta[key] == value for key, value in measured.items()), "worker plan or native mismatch")
+    claimed = {key: meta[key] for key in ("plan", "native", "surface", "updates") if key in meta}
+    check(claimed == measured, "worker plan or native mismatch")
+    if "updates" in meta:
+        check_updates(root / "base.zip", meta["delivery"])
 
 
 # A certificate listing cannot establish that the effective key password works.
@@ -379,7 +394,7 @@ def sign_android(root, meta, work, out):
             if name.startswith(("assets/", "lib/", "dex/")):
                 check(before.read(name) == after.read("base/" + name), "bundle payload changed")
     with ZipFile(out / "symbols.zip", "x", ZIP_DEFLATED) as archive:
-        for lib in android_libraries(meta.get("world")).values():
+        for lib in android_libraries(meta.get("world"), "updates" in meta).values():
             archive.write(root / symbol_path(lib), lib.removeprefix("lib/"))
     mapping = root / "symbols/mapping.txt"
     if mapping.exists():
@@ -733,11 +748,15 @@ def approve(app, root, approval, platform, version, build):
         check(world == meta.get("world"), "worker world differs from app.json")
         if world:
             fields.update({"world", "surface"})
+        if (app / "delivery.json").is_file():
+            fields.add("updates")
     check(set(meta) == fields and re.fullmatch(r"[0-9a-f]{40}", meta["compiler"])
           and re.fullmatch(r"[0-9a-f]{64}", meta["plan"]), "invalid worker metadata")
     check(meta["rehearsal"] or not meta["id"].startswith("com.example."),
           "example IDs require a rehearsal")
     if platform == "android":
+        if "updates" in meta:
+            meta["delivery"] = json.loads((app / "delivery.json").read_bytes())
         android = config.get("host", {}).get("android", {})
         if "minSdkVersion" in android:
             minimum = android["minSdkVersion"]

@@ -68,7 +68,8 @@ Omit credentials, query strings and fragments from the URL.
   a world, `openURL` or requests that start at launch. An installed
   toolchain has no update library: `exact build android` leaves the file
   out and warns, also with `--plan`. Add `--strict` to stop before
-  packaging. A package for Google Play leaves the file out and warns too.
+  packaging. A bundle for Google Play takes updates like an APK. Google's
+  rules on what an app may download still apply.
 
 ### Create a trust root
 

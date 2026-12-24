@@ -1056,6 +1056,47 @@ class Products(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "world differs"):
                 self.preview(root, {k: v for k, v in meta.items() if k not in ("surface", "world")})
 
+    def test_play_carries_the_update_library_of_an_app_with_updates(self):
+        own = {"origin": "https://updates.example/app", "linked_capabilities": ["scanner"]}
+        packaged = own | {"linked_capabilities": ["host.android.v1", "scanner"], "embedded_bundle_id": "0"}
+        (self.app / "delivery.json").write_text(json.dumps(own))
+        self.source = release.source_id(self.app)
+        root, meta = self.prepared("android")
+        raw = self.root / "raw"
+        for name, data in [(release.LIB, b"host"), (release.UPDATES, b"updates"), ("dex/classes.dex", b"dex"),
+                           ("assets/delivery.json", b"packaged"),
+                           ("unstripped/libexact_android.so", b"host-debug"),
+                           ("unstripped/libexact_delivery.so", b"updates-debug")]:
+            (raw / name).parent.mkdir(parents=True, exist_ok=True)
+            (raw / name).write_bytes(data)
+        proto = self.root / "resources.apk"
+        with ZipFile(proto, "w") as z:
+            for name, data in [("AndroidManifest.xml", b"manifest"), ("resources.pb", b"resources"),
+                               ("assets/app.plan", b"plan"),
+                               ("assets/delivery.json", json.dumps(packaged).encode())]:
+                z.writestr(name, data)
+
+        def elf(data, symbols):
+            code = data.removesuffix(b"-debug")
+            return ("b" * 40 if code == b"host" else "c" * 40, release.digest(code))
+
+        with patch.object(release, "elf", elf):
+            worker.write_module(raw, proto, root, meta)
+            self.assertEqual(self.preview(root, meta)["updates"], "c" * 40)
+            with ZipFile(root / "base.zip") as z:
+                complete = {n: z.read(n) for n in z.namelist()}
+            for missing, reason in ((release.UPDATES, "libexact_delivery"),
+                                    ("assets/delivery.json", "base module entry")):
+                with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, reason):
+                    self.preview_module(root, meta, {k: v for k, v in complete.items() if k != missing})
+            for key, value in (("origin", "https://other.example/app"), ("linked_capabilities", ["host.android.v1"])):
+                changed = json.dumps(packaged | {key: value}).encode()
+                with self.subTest(changed=key), self.assertRaisesRegex(ValueError, f"{key} in the bundle"):
+                    self.preview_module(root, meta, complete | {"assets/delivery.json": changed})
+            self.preview_module(root, meta, complete)
+            with self.assertRaisesRegex(ValueError, "worker metadata"):
+                self.preview(root, {k: v for k, v in meta.items() if k != "updates"})
+
     def declare_apple_purposes(self, meta, purposes):
         manifest = self.app / "app.json"
         config = json.loads(manifest.read_bytes())

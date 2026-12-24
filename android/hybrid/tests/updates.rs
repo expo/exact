@@ -124,7 +124,7 @@ fn staged(set: &str) -> (String, String) {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(app.path().join("delivery.json"), "{}").unwrap();
     let build = r#"set -eu
-app_dir=$1; stage=$1; nv_stage=$1; installed=0; play_input=; use_core=1
+app_dir=$1; stage=$1; nv_stage=$1; installed=0; use_core=1
 allow_cleartext=0; has_open_url=0; world_game=; back_to_first_tab=0; has_fonts=0; has_tier2=0
 plan_queries="--has-images --has-pan --has-fonts --material-sp --tier2-text"
 echo "1 1 0 14,16 0 1" > "$stage/plan-flags"
@@ -168,7 +168,6 @@ fn the_build_hands_over_every_host_feature_it_links() {
 fn a_build_that_cannot_have_updates_says_why() {
     for (set, reason) in [
         ("installed=1", "this toolchain has no update library"),
-        ("play_input=/out", "a package for Google Play"),
         ("use_core=0", "only a build with --core"),
     ] {
         let (facts, warning) = staged(set);

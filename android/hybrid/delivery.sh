@@ -5,8 +5,6 @@ has_delivery=0
 if [ -f "$app_dir/delivery.json" ]; then
     if [ "$installed" = 1 ]; then
         no_delivery="this toolchain has no update library. Build it from a source checkout"
-    elif [ -n "$play_input" ]; then
-        no_delivery="a package for Google Play cannot hold the update library yet"
     elif [ "$use_core" != 1 ]; then
         no_delivery="only a build with --core takes them"
     else
