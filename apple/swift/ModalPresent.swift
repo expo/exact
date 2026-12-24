@@ -10,7 +10,7 @@ import UIKit
 #endif
 
 #if BACK_GUARDS
-  class GuardedNavigationController: UINavigationController {
+  class GuardedNavigationController: RouteStack {
     let outlet: UInt32
 
     init(outlet: UInt32) {
@@ -54,6 +54,11 @@ import UIKit
           interactiveContentPopGestureRecognizer, guarded: guarded || content.stack != nil)
       }
     }
+  }
+
+  // Changing Back does not lay out the navigation view, so the guard needs its own update.
+  @MainActor func refreshPopGuard(_ controller: UIViewController) {
+    (controller.navigationController as? GuardedNavigationController)?.updatePopGuard()
   }
 
   private final class PopGuard: NSObject, UIGestureRecognizerDelegate {
@@ -179,6 +184,15 @@ import UIKit
 
   func group(of controller: UIViewController?) -> UInt32? {
     navigation.first { $0.value === controller }?.key
+  }
+
+  // An undimmed sheet can leave the presenter or a lower sheet interactive.
+  func reorderView(_ layer: CALayer?) -> UIView? {
+    guard let layer else { return nil }
+    return navigation.values.first { nav in
+      guard let view = nav.viewIfLoaded, view.window != nil, !view.isHidden else { return false }
+      return sequence(first: layer, next: \.superlayer).contains(view.layer) && !isRetiring(nav)
+    }?.viewIfLoaded
   }
 
   /// The topmost visible window-attached modal view across active, retiring, and displaced chains.

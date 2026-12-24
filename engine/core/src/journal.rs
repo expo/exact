@@ -2,10 +2,12 @@
 use crate::{
     demand::{CellId, CellState},
     door::CapabilityRecord,
-    layout_seam::LayoutRow,
-    scene_delta::Text,
-    slot::{Heads, Meta, PagedColumn, Pages, SlotId},
-    CoreFault, CoreVerdict, RefusalCause,
+    keyed::Collections,
+    layout_seam::{LayoutEnv, LayoutRow},
+    scene_delta::{Properties, Text},
+    slot::{try_box, Heads, Meta, PagedColumn, Pages, SlotId},
+    style_ir::BodyFont,
+    CoreFault, CoreSession, CoreVerdict, RefusalCause,
 };
 use alloc::{boxed::Box, vec::Vec};
 
@@ -28,17 +30,17 @@ impl<T> Pages<T> {
 }
 pub(crate) enum Undo {
     Ticket(crate::door::TicketPreimage),
-    Keyed(crate::keyed::Collections, TouchStamp),
+    Keyed(Collections, TouchStamp),
     /// A node's entry in the index of text bindings, which a removal took out.
     Binding(u64, Vec<CellId>),
     Demand(CellId, TouchStamp),
     Layout(u32, TouchStamp),
     LayoutText(SlotId, TouchStamp, Text),
     LayoutPage(u32),
-    Body(crate::style_ir::BodyFont),
+    Body(BodyFont),
     Named(u32),
     Insets([i32; 4]),
-    LayoutEnv(Box<crate::layout_seam::LayoutEnv>),
+    LayoutEnv(Box<LayoutEnv>),
     FontViewport([f32; 2]),
     InsetReader(SlotId, u8, u8),
     /// The place among the layout seam's kept styles a new style took, and the style it
@@ -48,11 +50,7 @@ pub(crate) enum Undo {
     MetaPage(u32),
     Meta(u32, Meta, TouchStamp),
     NodePage(u32),
-    Node(
-        u32,
-        Option<(u32, (Text, crate::scene_delta::Properties))>,
-        TouchStamp,
-    ),
+    Node(u32, Option<(u32, (Text, Properties))>, TouchStamp),
 }
 #[derive(Default)]
 pub struct TxnJournal {
@@ -74,17 +72,15 @@ pub struct TxnJournal {
 /// Growing the journal moves only page handles. Keep four preimages for a
 /// recurring small edit and allocate sixteen at a time for a larger turn.
 ///
-/// A boxed slice of one list keeps the session cost at sixteen bytes
-/// and lets the initial allocation fail.
+/// A one-element array lets the journal allocate the directory fallibly
+/// and store only its pointer.
 /// Every page but the last is full, so the length needs no word of its own.
 struct Paged<T> {
-    pages: Box<[Vec<Vec<T>>]>,
+    pages: Option<Box<[Vec<Vec<T>>; 1]>>,
 }
 impl<T> Default for Paged<T> {
     fn default() -> Self {
-        Self {
-            pages: Box::default(),
-        }
+        Self { pages: None }
     }
 }
 impl<T> Paged<T> {
@@ -97,7 +93,9 @@ impl<T> Paged<T> {
         }
     }
     fn pages(&self) -> &[Vec<T>] {
-        self.pages.first().map_or(&[], Vec::as_slice)
+        self.pages
+            .as_deref()
+            .map_or(&[], |[pages]| pages.as_slice())
     }
     fn len(&self) -> usize {
         let pages = self.pages();
@@ -106,13 +104,10 @@ impl<T> Paged<T> {
             .map_or(0, |last| Self::before_last(pages.len()) + last.len())
     }
     fn reserve_one(&mut self) -> Result<(), CoreFault> {
-        if self.pages.is_empty() {
-            let mut holder = Vec::new();
-            holder.try_reserve_exact(1)?;
-            holder.push(Vec::new());
-            self.pages = holder.into_boxed_slice();
+        if self.pages.is_none() {
+            self.pages = Some(try_box(Vec::new())?);
         }
-        let pages = &mut self.pages[0];
+        let [pages] = self.pages.as_deref_mut().unwrap();
         let page_size = |n| if n == 1 { Self::FIRST } else { Self::PAGE };
         if pages
             .last()
@@ -127,11 +122,11 @@ impl<T> Paged<T> {
     }
     /// Write an entry into the room [`Self::reserve_one`] made.
     fn push(&mut self, entry: T) {
-        let page = self.pages[0].last_mut().expect("a reserved page");
-        page.push(entry);
+        let [pages] = self.pages.as_deref_mut().expect("a reserved directory");
+        pages.last_mut().expect("a reserved page").push(entry);
     }
     fn pop(&mut self) -> Option<T> {
-        let pages = self.pages.first_mut()?;
+        let [pages] = self.pages.as_deref_mut()?;
         if pages.len() > 1 && pages.last().is_some_and(Vec::is_empty) {
             pages.pop();
         }
@@ -141,7 +136,7 @@ impl<T> Paged<T> {
     /// it empties, so a recurring turn writes into the page the last one used.
     #[inline(never)]
     fn truncate(&mut self, len: usize) {
-        let Some(pages) = self.pages.first_mut() else {
+        let Some([pages]) = self.pages.as_deref_mut() else {
             return;
         };
         pages.truncate(1 + len.saturating_sub(Self::FIRST).div_ceil(Self::PAGE));
@@ -151,7 +146,7 @@ impl<T> Paged<T> {
         }
     }
     fn shrink_idle(&mut self) {
-        if let Some(pages) = self.pages.first_mut() {
+        if let Some([pages]) = self.pages.as_deref_mut() {
             if pages.capacity() > 8 && pages.len() * 4 <= pages.capacity() {
                 pages.shrink_to_fit();
             }
@@ -193,16 +188,13 @@ impl TxnJournal {
     }
     // A caller can inspect a refused turn before replay. Its partially edited
     // order is no longer readable; the retained collection is.
-    pub(crate) fn original_keyed(&self) -> Option<&crate::keyed::Collections> {
+    pub(crate) fn original_keyed(&self) -> Option<&Collections> {
         self.records.iter().find_map(|undo| match undo {
             Undo::Keyed(original, _) => Some(original),
             _ => None,
         })
     }
-    pub(crate) fn before_keyed(
-        &mut self,
-        old: &crate::keyed::Collections,
-    ) -> Result<(), CoreFault> {
+    pub(crate) fn before_keyed(&mut self, old: &Collections) -> Result<(), CoreFault> {
         if self.keyed_mark != self.stamp {
             self.reserve_one()?;
             self.record(Undo::Keyed(old.clone(), self.keyed_mark));
@@ -255,16 +247,13 @@ impl TxnJournal {
         self.record(undo);
         Ok(())
     }
-    pub(crate) fn before_body(&mut self, old: crate::style_ir::BodyFont) -> Result<(), CoreFault> {
+    pub(crate) fn before_body(&mut self, old: BodyFont) -> Result<(), CoreFault> {
         self.push(Undo::Body(old))
     }
     pub(crate) fn before_insets(&mut self, values: [i32; 4]) -> Result<(), CoreFault> {
         self.push(Undo::Insets(values))
     }
-    pub(crate) fn before_layout_env(
-        &mut self,
-        env: crate::layout_seam::LayoutEnv,
-    ) -> Result<(), CoreFault> {
+    pub(crate) fn before_layout_env(&mut self, env: LayoutEnv) -> Result<(), CoreFault> {
         self.records.try_reserve(1)?;
         self.records.push(Undo::LayoutEnv(Box::new(env)));
         Ok(())
@@ -349,7 +338,7 @@ impl TxnJournal {
     pub(crate) fn before_node(
         &mut self,
         slot: u32,
-        nodes: &mut PagedColumn<(Text, crate::scene_delta::Properties)>,
+        nodes: &mut PagedColumn<(Text, Properties)>,
     ) -> Result<bool, CoreFault> {
         let Some(mark) = Self::first(&mut self.node_marks, slot, self.stamp)? else {
             return Ok(false);
@@ -371,7 +360,7 @@ impl TxnJournal {
     pub(crate) fn replay(
         &mut self,
         start: usize,
-        session: &mut crate::CoreSession,
+        session: &mut CoreSession,
     ) -> Result<u64, CoreFault> {
         let mut total = 0;
         loop {
@@ -385,7 +374,7 @@ impl TxnJournal {
     pub(crate) fn replay_step(
         &mut self,
         start: usize,
-        session: &mut crate::CoreSession,
+        session: &mut CoreSession,
         limit: usize,
     ) -> Result<(bool, u64), CoreFault> {
         let len = self.records.len();
@@ -461,7 +450,7 @@ pub(crate) enum Write {
     Property(SlotId, crate::scene_delta::PropertyWrite),
     Remove(SlotId),
 }
-impl crate::CoreSession {
+impl CoreSession {
     /// Adjacent properties share one preimage. A checkpoint or a write to
     /// another generation ends the run before it can touch the next node.
     pub(crate) fn prepare_writes(
@@ -530,6 +519,8 @@ impl crate::CoreSession {
 
 #[derive(Default)]
 pub(crate) struct TurnScratch {
+    #[cfg(exact_positions)]
+    pub positions: Option<(crate::scene_delta::Positions, crate::scene_delta::Positions)>,
     pub document: Option<SlotId>,
     pub timers: Vec<CapabilityRecord>,
     pub splices: Vec<crate::scene_delta::SpliceBatch>,
@@ -614,6 +605,10 @@ impl TurnScratch {
         true
     }
     pub fn reset(&mut self, w: Watermark) {
+        #[cfg(exact_positions)]
+        {
+            self.positions = None;
+        }
         self.journal.stamp.watermark = w.previous_scope;
         self.document = w.document;
         self.timers.truncate(w.timers);

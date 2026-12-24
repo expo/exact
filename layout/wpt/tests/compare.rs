@@ -9,7 +9,7 @@ use crate::{
 use exact_layout::*;
 use regex::Regex;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
     sync::LazyLock,
 };
@@ -82,6 +82,8 @@ fn offset_parent(
     })
 }
 
+pub type AttributeWrites = BTreeMap<usize, BTreeMap<String, String>>;
+
 pub struct Checks {
     by_element: Vec<(usize, Vec<Assertion>)>,
     progress_body: Option<NodeKey>,
@@ -141,8 +143,12 @@ pub fn only_item_offsets(doc: &Document<'_>, accepts: impl Fn(usize, usize) -> b
 }
 
 pub fn only_item_client_sizes(doc: &Document<'_>, accepts: impl Fn(usize) -> bool) -> bool {
-    only_item_metrics(doc, |parent, metric| {
-        matches!(metric, Metric::Client(_)) && accepts(parent)
+    only_client_sizes(doc, |i| doc.elements[i].parent.is_some_and(&accepts))
+}
+
+pub fn only_client_sizes(doc: &Document<'_>, accepts: impl Fn(usize) -> bool) -> bool {
+    only_metrics(doc, |i, metric| {
+        matches!(metric, Metric::Client(_)) && accepts(i)
     })
 }
 
@@ -473,15 +479,14 @@ fn relative_inline_top(
 }
 
 impl Checks {
-    pub fn new(doc: &Document<'_>, case: &Case) -> Result<Self, String> {
-        let empty = std::collections::BTreeMap::new();
+    pub fn new(doc: &Document<'_>, case: &Case, writes: &AttributeWrites) -> Result<Self, String> {
         let checks = Self::from_visits_with_overrides(
             doc,
             case.tree(),
             &case.nodes,
             &case.hidden,
             &doc.checked,
-            &empty,
+            writes,
             Progress::Static(case.flex_progress),
         )?;
         checks.check_inline_white_space(doc, case)?;
@@ -520,10 +525,7 @@ impl Checks {
         nodes: &[NodeKey],
         hidden: &[bool],
         visit_lists: &[Vec<usize>],
-        attr_overrides: &std::collections::BTreeMap<
-            usize,
-            std::collections::BTreeMap<String, String>,
-        >,
+        attr_overrides: &AttributeWrites,
         progress: Progress<'_>,
     ) -> Result<Self, String> {
         let mut by_element = Vec::new();
@@ -696,10 +698,7 @@ impl Checks {
         nodes: &[NodeKey],
         hidden: &[bool],
         visits: &[usize],
-        attr_overrides: &std::collections::BTreeMap<
-            usize,
-            std::collections::BTreeMap<String, String>,
-        >,
+        attr_overrides: &AttributeWrites,
         by_element: &mut Vec<(usize, Vec<Assertion>)>,
     ) -> Result<(), String> {
         for &index in visits {
@@ -834,6 +833,20 @@ impl Checks {
                     .with_lines(lines, |rows| matches!(rows, [row] if row.baseline >= em))
             {
                 return Err("font".into());
+            }
+        }
+        // The inline edge can wrap independently of its neighbor in
+        // the original DOM. Require both anonymous runs to fit (CSS 2 §9.2.1.1).
+        for &i in &laid.lines.split_runs {
+            let f = &frames.get(&nodes[i]).ok_or("block in inline")?.fragment;
+            let width =
+                f.size.width - f.border.left - f.border.right - f.padding.left - f.padding.right;
+            if f.lines.is_some_and(|lines| {
+                laid.job.arena().with_lines(lines, |rows| {
+                    rows.len() > 2 || rows.iter().any(|row| row.used > width)
+                })
+            }) {
+                return Err("block in inline".into());
             }
         }
         if self.progress_body.is_some() && !laid.lines.plain_progress {
@@ -1078,9 +1091,14 @@ fn unsupported_overflow(
             return false;
         }
         let o = f.overflow_for_parent(style);
+        // The margin extends the border box. Descendant overflow can reach
+        // past that edge without moving it (CSS Overflow §2.2).
+        let margin = style.margin;
         let mut end = [
-            f.size.width.to_f64().max(o.x.to_f64() + o.width.to_f64()),
-            f.size.height.to_f64().max(o.y.to_f64() + o.height.to_f64()),
+            (f.size.width.to_f64() + margin_bound(laid, margin[1], widest))
+                .max(o.x.to_f64() + o.width.to_f64()),
+            (f.size.height.to_f64() + margin_bound(laid, margin[2], widest))
+                .max(o.y.to_f64() + o.height.to_f64()),
         ];
         if progress_body == Some(f.node) {
             // One em bounds each status character in the default serif face.
@@ -1102,11 +1120,9 @@ fn unsupported_overflow(
             }
             end[1] += line + separated;
         }
-        let margin = style.margin;
-        let past_end = [0, 1].into_iter().any(|axis| {
-            let trailing = margin_bound(laid, margin[1 + axis], widest);
-            frame.origin[axis] + end[axis] + trailing > f64::from(crate::VIEWPORT[axis])
-        });
+        let past_end = [0, 1]
+            .into_iter()
+            .any(|axis| frame.origin[axis] + end[axis] > f64::from(crate::VIEWPORT[axis]));
         let start = o.x.to_f64().min(0.) - margin_bound(laid, margin[3], widest);
         past_end || (rtl && frame.origin[0] + start < 0.)
     })

@@ -482,6 +482,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("transform", "view", "transform=\"skewX(10deg)\""),
         ("selectionchange", "view", "selectionchange=done"),
         ("beforeinput", "view", "beforeinput=done"),
+        ("compositionend", "view", "compositionend=got"),
         ("name", "view", "name=\"station\""),
         ("markup", "view", "markup=\"markdown\""),
         (
@@ -1255,7 +1256,8 @@ fn text_width_vocabulary_names_the_accessibility_warning_and_rem_repair() {
 #[test]
 fn a_recipe_name_prints_the_recipe_in_its_place() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../reference/docs");
-    let form = std::fs::read_to_string(format!("{root}/recipes/grouped-form.md")).unwrap();
+    let file = std::fs::read_to_string(format!("{root}/recipes/grouped-form.md")).unwrap();
+    let form = file[file.find("# Recipe: ").unwrap()..].to_owned();
     let out = stdout(&vocab(&[
         "swipe",
         "grouped-form",
@@ -1423,7 +1425,9 @@ fn every_recipe_and_pattern_answers_by_name() {
         };
         let out = stdout(&vocab(&[name]));
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(out.contains(&text), "{name}: add it to vocab/recipes.rs");
+        let recipe = &text[text.find("# Recipe: ").unwrap()..];
+        assert!(out.contains(recipe), "{name}: add it to vocab/recipes.rs");
+        assert!(!out.contains("<!-- Published"), "{name}: {out}");
         recipes += 1;
     }
     assert!(recipes > 20, "{recipes} recipes");

@@ -87,6 +87,53 @@ pub(crate) fn read(doc: &Path, shown: &Path) -> Vec<Block> {
     parse(&std::fs::read_to_string(doc).unwrap(), shown)
 }
 
+pub(crate) struct AuthoredTests {
+    pub opening: String,
+    pub hostless: Vec<String>,
+    pub unsupported: Vec<String>,
+    pub properties: Vec<&'static str>,
+}
+
+pub(crate) fn authored_tests() -> AuthoredTests {
+    let guide = include_str!("../../../../reference/docs/contract-grammar.md");
+    let section = guide.split_once("\n## Authored tests\n").unwrap().1;
+    let section = section.split("\n## ").next().unwrap();
+    let (intro, tables) = section.split_once("\n### Launch lines\n").unwrap();
+    let (steps, properties) = tables.split_once("\n### Properties\n").unwrap();
+    let (hostless, unsupported) = steps.split_once("\n### Steps that need a host\n").unwrap();
+
+    fn rows(text: &str) -> impl Iterator<Item = &str> {
+        text.lines().filter_map(|line| {
+            let row = line.strip_prefix("| `")?;
+            let example = row
+                .rsplit_once("| `")
+                .and_then(|(_, cell)| cell.strip_suffix("` |"));
+            Some(example.unwrap_or_else(|| panic!("missing example in {line}")))
+        })
+    }
+    fn fences(text: &str) -> impl Iterator<Item = String> {
+        parse(text, Path::new("contract-grammar.md"))
+            .into_iter()
+            .filter(|b| b.language() == "contract-test")
+            .map(|b| b.body)
+    }
+    fn tests(text: &str) -> Vec<String> {
+        rows(text)
+            .map(|step| format!("test \"example\"\n  {step}\n"))
+            .chain(fences(text))
+            .collect()
+    }
+    let examples = AuthoredTests {
+        opening: fences(intro).collect(),
+        hostless: tests(hostless),
+        unsupported: tests(unsupported),
+        properties: rows(properties).collect(),
+    };
+    assert!(!examples.opening.is_empty(), "missing introductory tests");
+    assert!(!examples.properties.is_empty(), "missing property examples");
+    examples
+}
+
 /// The fenced blocks of a document, in order. A heading ends the section
 /// that pairs TypeScript and Forma with Contract. A Targets line applies
 /// until the next one. Without a label every app gets all three beta targets.
@@ -209,7 +256,7 @@ pub(crate) fn assemble(parts: &[(&str, &str)]) -> (String, Vec<(usize, String)>)
                 Some(filled) => app = filled,
                 None => wrong.push((
                     i,
-                    format!("no `if e.name == \"{name}\"` placeholder in the app blocks"),
+                    format!("no `if e.name == \"{name}\":` placeholder in the app blocks"),
                 )),
             }
         }
@@ -222,10 +269,10 @@ pub(crate) fn assemble(parts: &[(&str, &str)]) -> (String, Vec<(usize, String)>)
 }
 
 /// The app with the route's block in place of the lines under
-/// `if e.name == "<name>"` (the placeholder screen and its comment).
+/// `if e.name == "<name>":` (the placeholder screen and its comment).
 fn fill_route(app: &str, name: &str, route: &str) -> Option<String> {
     let lines: Vec<&str> = app.lines().collect();
-    let head = format!("if e.name == \"{name}\"");
+    let head = format!("if e.name == \"{name}\":");
     let at = lines.iter().position(|l| l.trim() == head)?;
     let depth = lines[at].len() - lines[at].trim_start().len();
     let mut end = at + 1;

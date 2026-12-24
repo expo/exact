@@ -135,6 +135,7 @@ book! {
     const MEMBERS: bool,
     const PAGINATED: bool,
     const F: usize,
+    const W: usize,
 
     #[cfg(debug_assertions)]
     fn retained_work(&self) -> String {
@@ -527,11 +528,11 @@ book! {
         })
     }
 
-    fn failed_family(&self, index: usize) -> bool {
-        MEMBERS
+    fn member_call_write(&mut self, index: usize, out: &mut String) -> bool {
+        W != 0
             && self.resources[index]
                 .family()
-                .is_some_and(|f| f.live.failed())
+                .is_some_and(|family| self.writes.call_write(index, &family.live, out))
     }
 
     fn member_value(&self, family: usize, id: usize) -> Option<&Value> {
@@ -737,7 +738,7 @@ book! {
             if let Some(b) = b {
                 out.extend_from_slice(&b.to_le_bytes());
             }
-            push_bytes(out, &failure.report().to_bytes());
+            push_bytes(out, &failure.report().unwrap_or(&Value::NONE).to_bytes());
         }
         let due = self.due();
         out.push(u8::from(due.is_some()));

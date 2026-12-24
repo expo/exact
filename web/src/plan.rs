@@ -10,8 +10,9 @@ use exact_location::url::web_path_key;
 use exact_plan::{
     bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, HandlersId,
     HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan, RegionKind, RegionsId, StrId,
-    TimersRow, TypesId, Value,
+    TimersRow, TypeKind, TypesId, Value,
 };
+use sha2::{Digest, Sha256};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -19,6 +20,51 @@ use std::{
     rc::Rc,
     sync::{Arc, OnceLock},
 };
+
+/// Hash a declared type independently of its plan table indices.
+pub(crate) fn type_key<T: serde::Serialize>(
+    plan: &RawPlan,
+    id: TypesId,
+    depth: usize,
+    seen: &mut BTreeMap<u32, [u8; 32]>,
+    kind: fn(TypeKind) -> T,
+) -> Result<[u8; 32], String> {
+    if let Some(key) = seen.get(&id.0) {
+        return Ok(*key);
+    }
+    if depth > 64 {
+        return Err("Type exceeds 64 levels. Simplify the nested type.".into());
+    }
+    let ty = plan.type_(id);
+    let element = ty
+        .elem
+        .map(|id| type_key(plan, id, depth + 1, seen, kind))
+        .transpose()?;
+    let fields = ty
+        .fields
+        .iter()
+        .map(|id| {
+            let field = plan.field(id);
+            Ok((
+                plan.str(field.name),
+                type_key(plan, field.ty, depth + 1, seen, kind)?,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let key = Sha256::digest(
+        serde_json::json!([
+            kind(ty.kind),
+            plan.str(ty.name),
+            plan.list_maximum(id),
+            element,
+            fields
+        ])
+        .to_string(),
+    )
+    .into();
+    seen.insert(id.0, key);
+    Ok(key)
+}
 
 pub(crate) fn descendants(
     plan: &Plan,
@@ -38,20 +84,11 @@ pub(crate) fn descendants(
 }
 
 pub(crate) fn first_prop(plan: &RawPlan, node: &NodesRow, id: PropId) -> Option<BindingsRow> {
-    first_binding(plan, node, BindingKind::Prop, id as u16)
+    bindings(plan, node).find(|b| b.kind == BindingKind::Prop && b.id == id as u16)
 }
 
 pub(crate) fn first_style(plan: &RawPlan, node: &NodesRow, id: StyleId) -> Option<BindingsRow> {
-    first_binding(plan, node, BindingKind::Style, id as u16)
-}
-
-fn first_binding(
-    plan: &RawPlan,
-    node: &NodesRow,
-    kind: BindingKind,
-    id: u16,
-) -> Option<BindingsRow> {
-    bindings(plan, node).find(|b| b.kind == kind && b.id == id)
+    bindings(plan, node).find(|b| b.kind == BindingKind::Style && b.id == id as u16)
 }
 
 pub(crate) fn has_prop(mut rows: impl Iterator<Item = BindingsRow>, id: PropId) -> bool {
@@ -70,6 +107,26 @@ pub(crate) fn decode(
     code: Code,
 ) -> Result<Vec<Instruction>, exact_plan::bytecode::DecodeError> {
     exact_plan::bytecode::instructions(plan.code(code)).collect()
+}
+
+pub(crate) fn guard_ops(plan: &Plan, code: Code) -> Option<Vec<(Opcode, u64)>> {
+    exact_plan::bytecode::instructions(plan.code(code))
+        .map(|op| op.map(|op| (op.op, op.args[0])))
+        .collect::<Result<_, _>>()
+        .ok()
+}
+
+/// Depth, string index and equality sense of a comparison with an item's name.
+/// The caller checks that the item belongs to the intended visit.
+pub(crate) fn visit_comparison(plan: &Plan, code: Code) -> Option<(u64, u64, bool)> {
+    use Opcode::{Eq, Field, LoadItem, Ne, Return, Str};
+    match guard_ops(plan, code)?.as_slice() {
+        [(LoadItem, depth), (Field, 1), (Str, name), (op @ (Eq | Ne), _), (Return, _)]
+        | [(Str, name), (LoadItem, depth), (Field, 1), (op @ (Eq | Ne), _), (Return, _)] => {
+            Some((*depth, *name, *op == Eq))
+        }
+        _ => None,
+    }
 }
 
 /// Only a single instruction followed by Return is a direct expression.
@@ -214,7 +271,6 @@ pub(crate) struct ViewIndex {
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,
-    pub(crate) route_input: OnceLock<bool>,
     pub(crate) route_hash: OnceLock<String>,
     pub(crate) unowned_scope: OnceLock<String>,
     pub(crate) native_route: OnceLock<crate::native_route::Invariants>,
@@ -223,6 +279,7 @@ pub(crate) struct ViewIndex {
     children: OnceLock<ChildrenIndex>,
     slot_callers: OnceLock<HashMap<ArmsId, Option<ArmsId>>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
+    pub(crate) every_page_lists: OnceLock<bool>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
@@ -249,6 +306,7 @@ pub(crate) struct Facts {
     dialog_arguments: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<[crate::projection::props::idref::ComponentCopy]>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
+    pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
     pub(crate) scoped_dialog: Cell<bool>,
@@ -267,6 +325,8 @@ pub(crate) struct Facts {
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
     pub(crate) list_maximum: Cell<bool>,
+    pub(crate) scalar_decoder: Cell<bool>,
+    pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
     pub(crate) outer_item_reads: RefCell<BTreeSet<(exact_plan::RegionsId, exact_plan::RegionsId)>>,
     pub(crate) route_inputs: BTreeSet<usize>,
@@ -289,7 +349,11 @@ pub(crate) struct Facts {
     pub(crate) member_version: Cell<bool>,
     pub(crate) visit_resource_inputs: Cell<bool>,
     pub(crate) binding_instances: OnceCell<bool>,
+    /// Whether a view of a split keeps binding scopes of its own accord.
+    pub(crate) own_instances: OnceCell<bool>,
     pub(crate) leaf_slots: OnceCell<BTreeSet<u32>>,
+    /// The leaf slots that some page leaves out of its rows.
+    pub(crate) leaf_row_slots: OnceCell<BTreeSet<u32>>,
     pub(crate) binding_graph: Cell<bool>,
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
@@ -359,6 +423,7 @@ pub(crate) struct Facts {
     pub(crate) keyed_resources: OnceCell<bool>,
     pub(crate) bound_split: OnceCell<bool>,
     pub(crate) joined: OnceCell<bool>,
+    pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
@@ -545,40 +610,17 @@ impl<'p> Plan<'p> {
             | O::Unit
             | O::LoadSlot
             | O::LoadDerive
-            | O::LoadResource
             | O::LoadParam
             | O::LoadItem
             | O::LoadIndex
             | O::LoadBound
-            | O::LoadLocal
-            | O::PendingResource
-            | O::FailedResource
-            | O::CurrentResource
-            | O::HasMoreResource
-            | O::CappedResource
-            | O::FailedMoreResource
-            | O::FailureMoreResource
-            | O::PendingMoreResource
-            | O::FailureResource
-            | O::PendingMutation
-            | O::FailedMutation
-            | O::FailureMutation => (0, true),
-            O::Field | O::Neg | O::Not | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
-            O::Add
-            | O::Sub
-            | O::Mul
-            | O::Div
-            | O::Rem
-            | O::Eq
-            | O::Ne
-            | O::Lt
-            | O::Le
-            | O::Gt
-            | O::Ge
-            | O::Concat => (2, true),
+            | O::LoadLocal => (0, true),
+            op if crate::active::reads_request_state(op) => (0, true),
+            O::Field | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
             O::List => (id, true),
             O::NativeProps => (id * 2, true),
             O::Record => (self.types[id].fields.len as usize, true),
+            op => (crate::expr::primitive_arity(op)?, true),
         })
     }
 

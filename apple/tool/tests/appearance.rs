@@ -3,6 +3,8 @@
 mod bounds_clip;
 #[path = "hourly/mod.rs"]
 mod hourly;
+#[path = "appearance/progressive_blur.rs"]
+mod progressive_blur;
 #[path = "appearance/solid_direct_corner_radius.rs"]
 mod solid_direct_corner_radius;
 use exact_apple_tool::{
@@ -466,7 +468,7 @@ final class DialogStub {
 }
 
 typealias LaunchAppDelegate = UIResponder
-typealias LaunchScreen = UIViewController
+typealias WindowScreen = UIViewController
 func prepareAppTransport(_ screen: ScreenController) {}
 func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 func observeLaunchForeground(_ screen: ScreenController) {}

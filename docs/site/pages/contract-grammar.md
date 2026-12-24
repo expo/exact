@@ -176,7 +176,7 @@ component App:
       button("Rate it 5", press=rate)
 ```
 
-The web refuses this example, because its state holds a record and an enum with cases. See [Restrictions on the web](#restrictions-on-the-web).
+The web refuses this example because `rate` changes the record `book`. See [Restrictions on the web](#restrictions-on-the-web).
 
 - Build a record with its type's name and every field: `Book(title="Dune", rating=4)`. A missing field is refused (`type-record-missing`). Contract has no `{ … }` record literal.
 - An enum's cases start with a capital letter and can carry fields. A string enum lists quoted strings instead, and `*` marks its default.
@@ -397,8 +397,11 @@ component Edit(id: number):
 ```
 
 - `:id` in a path is a parameter, and the route's component takes it as a prop of the same name. It is a `string` unless you type it as `uint`, `int`, `bool` or an enum: `/item/:id: uint`.
+- A `number` or `Id<Book, number>` prop requires a `uint` or `int` parameter. A `bool` prop requires a `bool` parameter. A `string` or `Id<Book>` prop takes the decoded text of any parameter, including an enum. Use `formatId(id)` to display either kind of ID. A route always passes a value, so the prop cannot be optional. A mismatch gives `route-param-type`.
 - An indented route opens on top of the one above it. Repeat the parent's parameters with their types, as `edit` does.
-- `search "/search" ?q: string = "" Search` declares a query parameter, which is also a prop. Separate two with `&`.
+- `search "/search" ?q: string = "" Search` declares a query parameter that supplies the `q` prop. Separate two with `&`. Give path and query parameters distinct names.
+- The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
+- If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`).
 - The status of a redirect is 301, 302, 307 or 308, and 302 unless you set it.
 
@@ -518,9 +521,12 @@ component Choice(label: string, chosen: action(string)):
     button(label, press=chosen(label))
 ```
 
-- Give a prop a default to make it optional. A use that leaves out a required prop is refused (`syntax-missing-prop`).
+- Give a prop a default of its declared type to make it optional. A default can use file-level `data`, functions and enum cases. Pass values that depend on other props or state at the use site. An `action` prop takes no default. A use that leaves out a required prop is refused (`syntax-missing-prop`).
 - `in label: string` and `event chosen(name: string)` declare one prop each, on their own lines. An `event` is a prop that takes an action.
-- `slot` accepts the nodes indented under a use, and `children` draws them. `@footer: view` declares a named slot, and `@footer` draws it.
+- `slot` accepts the unnamed nodes indented under a use, and `children` draws them.
+- `@footer: view` requires a fill at every use (`type-missing-slot`). Write `@footer?: view` or put `slot footer` on its own line to allow omission. A route cannot fill a named slot.
+- Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
+- Put `@footer:` directly under the use. For a conditional fill, write `@footer when shown:`. Indent content under either form, even for an optional slot. A bare `@footer` under the use goes to `children`. To forward a slot, put its placeholder inside the fill. The compiler refuses unknown names (`type-unknown-slot`) and misplaced fills (`type-misplaced-slot`).
 - `provide:` gives a value to every component below, and `inject:` reads it.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) are refused (`syntax-no-two-way-binding`).
 
@@ -712,7 +718,7 @@ element   = TAG [ "#" NAME ]
             [ block( attr-line | style-state | part | media | node ) ] ;
 attr-line = attr { attr } NL ;
 content   = expr ;
-use-node  = NAME "(" [ args ] ")" [ block( node | "@" NAME block(node) ) ] ;
+use-node  = NAME "(" [ args ] ")" [ block( node | "@" NAME [ "when" expr ] block(node) ) ] ;
 attr      = NAME [ "." NAME ] "=" value | NAME ;
 if-node   = "if" expr block(node) { "elif" expr block(node) } [ "else" block(node) ] ;
 for-node  = "for" NAME [ "," NAME ] "in" expr [ "key" "=" expr ] block(node)
@@ -829,7 +835,7 @@ list       = "[" [ expr { "," expr } [ "," ] ] "]" ;
 args       = arg { "," arg } [ "," ] ;
 arg        = expr | NAME "=" expr | arrow ;
 arrow      = ( NAME | "(" [ NAME { "," NAME } ] ")" ) "=>" expr ;
-match-expr = "match" expr "{" "case" pattern "=>" expr { "," "case" pattern "=>" expr } [ "," ] "}" ;
+match-expr = "match" expr "{" "case" pattern "=>" expr { [ "," ] "case" pattern "=>" expr } [ "," ] "}" ;
 match-block = "match" expr block( [ "case" ] pattern ":" expr NL ) ;
 pattern    = "some" "(" NAME ")" | "none"
            | [ NAME "." ] NAME [ "(" binding { "," binding } ")" ]
@@ -843,7 +849,9 @@ binding    = NAME | "_" ;
 
 ### match
 
-A `match` must cover each case (`type-match-nonexhaustive`), and `_` covers the rest. An option has the cases `some(x)` and `none`. A string enum's cases are strings, which `|` can join. `match` does not take a number: compare it with `==`.
+A `match` must cover every case. Write cases in any order, with `_` last to cover the rest. A string enum's cases are strings, which `|` can join. A plain string needs a final `_` (`type-match-nonexhaustive`). Compare numbers with `==`.
+
+An option has two cases, `some(x)` and `none`. You can replace the second case with `_`. For example, `match note { case none => "Empty", case _ => "Saved" }` tests for a value without naming it. Cover both cases (`contract-match-arms`) unless this is a view, where omitting `none` draws nothing for a missing value.
 
 ```contract
 enum Size = Small | Medium | Large
@@ -870,16 +878,17 @@ component App:
       button("Grow", press=grow)
 ```
 
-The web refuses this example, because `size` holds an enum and an expression reads the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
+The web refuses this example because `grow` changes both inputs to the label, the enum `size` and the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
 
-Use the form in braces anywhere an expression goes. For an option, put `case some(x)` first and `case none` second. An indented `match` expression works for an enum as the result of a `fn` block or one of its `if` branches.
+Use the form in braces anywhere an expression goes. An indented `match` expression works as the result of a `fn` block or one of its `if` branches.
 
 ### Options
 
 `T?` is a value that can be missing. Contract does not convert between `T` and `T?`:
 
 - Write `some(3)` to store a value in an option (`type-assign`).
-- Read it with `match`, with `x ?? fallback`, or with `x?.field`, which is itself an option.
+- Read it with `match`, `x ?? fallback` or `x?.field`. A chain such as `x?.a?.b` gives one option. It gives `none` if `x`, `a` or `b` is `none`.
+- `?.` reads fields only. Use `match` to call a method or read the length of a string or list. For example, `match x { case some(v) => some(v.length), case none => none }` gives the length when `x` is present.
 - `x.isSome()` and `x.isNone()` test it.
 - `xs.at(i)`, `xs.find(…)` and other lookups return an option. `xs[i]` is refused (`syntax-refused-idiom`).
 
@@ -888,6 +897,10 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 ### Records and lists
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
+
+A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
+
+Give the size in bytes, dimensions in pixels and duration in seconds. Use `none` for unknown dimensions or duration. Building or updating a `Picked` record does not read the file or grant access to it.
 
 List methods leave the original list unchanged. Use `xs.concat([x])`, `xs.append(x)` or `xs.prepend(x)` instead of a spread. `xs.prepend(x, 20)` also keeps only the first 20 items.
 
@@ -972,10 +985,10 @@ If a child cannot own a request or task, declare it in the root and pass the val
 
 The web compiler turns an app into a static page with a small script, and refuses state that the script cannot hold (`web.static-required`):
 
-- A state cannot hold a record or an enum with cases. Keep each field in its own state, or use a string enum. A list of records is fine.
-- A state can hold an option. Read it with a `match` in the view, not with `??` or a `match` expression.
+- The compiler can render [text from a record](contract.md#records) or [an enum](contract.md#match) at build time when it reads only root state that never changes. For values the script must update, keep each field in its own state or use a string enum. A list of records is fine.
+- For an option that can change, use a `match` in the view. The script cannot update a `??` or `match` expression over that option.
 
-`exact check web` names the state and the line.
+`exact check web` points to the expression or action the compiler cannot translate.
 
 ### Compile limits
 
@@ -1274,7 +1287,10 @@ These events end a drag that resizes or moves an element:
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `copy`, `cut`, `paste` | The focused element | | `ClipboardEvent` | None yet |
+| `copy`, `cut` | The focused element | | `ClipboardEvent` | None yet |
+| `paste` | A `textarea` or text `input` | | `ClipboardEvent` | macOS |
+
+`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. Each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. A picture arrives as `image.png`. The system clears these copies, so move the ones the app keeps. A `password`, `search` or `multiple` input refuses `paste`.
 
 To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
@@ -1331,7 +1347,7 @@ The fields of each record, in order. A field is a `number` unless the table says
 | `Geometry` | `x`, `y`, `width`, `height`, `provisional`, `unavailable` (bool) |
 | `MarkdownSelection` | `formats` (string), `mixed` (bool), `link`, `unavailable`, `atom` (string) |
 | `AtomEvent` | `kind`, `source`, `href` (string), `start`, `end`, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool) |
-| `Picked` | `path`, `name`, `type` (string), `size`, `width`, `height`, `duration` (`number?`) |
+| [`Picked`](#records-and-lists) | `path`, `name`, `type` (string), `size` (number), `width`, `height`, `duration` (`number?`) |
 | `ScrollEvent` | `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth`, `clientHeight`, `firstVisibleKey` (`string?`), `firstVisibleOffset` |
 | `ScrollDragEvent` | `velocityX`, `velocityY`, `targetLeft`, `targetTop` (`number?`) |
 | `DOMRectReadOnly` | `x`, `y`, `width`, `height`, `top`, `right`, `bottom`, `left` |

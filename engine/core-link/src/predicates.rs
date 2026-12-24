@@ -1,6 +1,6 @@
 //! Plan-level capability predicates shared across build tools and `exact-core-link` (`P9`).
 
-use crate::paint::{field, PaintField::Border};
+use crate::paint::{field, PaintField};
 use crate::style::paint_values::{active_text, has_style_value, literal_none, TRANSLATIONS};
 use exact_core_plan::{binding_literal_value, node_bindings, BindingKey};
 use exact_kernel_style::{
@@ -84,11 +84,8 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     })
 }
 
-fn word_binding_active(p: &Plan, b: &exact_plan::BindingsRow, pred: fn(&str) -> bool) -> bool {
-    if literal_none(p, b) {
-        return false;
-    }
-    any_word(p, b, pred)
+fn word_binding_active(p: &Plan, b: &BindingsRow, pred: fn(&str) -> bool) -> bool {
+    !literal_none(p, b) && any_word(p, b, pred)
 }
 
 fn any_word(p: &Plan, b: &BindingsRow, pred: impl Fn(&str) -> bool) -> bool {
@@ -127,6 +124,23 @@ pub fn plan_uses_material(p: &Plan) -> bool {
     })
 }
 
+/// The bindings that can set `backgroundMaterial="progressive-blur"`. A binding whose words cannot be
+/// listed counts only in a plan that holds this one.
+pub fn progressive_blur_bindings(p: &Plan) -> impl Iterator<Item = exact_plan::BindingsId> + '_ {
+    let named = p.strings.iter().any(|s| s == "progressive-blur");
+    (0..).zip(p.bindings.iter()).filter_map(move |(id, b)| {
+        let blurs = named
+            && b.is_prop(PropId::BackgroundMaterial)
+            && word_binding_active(p, &b, |w| w == "progressive-blur");
+        blurs.then_some(exact_plan::BindingsId(id))
+    })
+}
+
+/// Only an app that names the material links the code that draws it (P9).
+pub fn plan_uses_progressive_blur(p: &Plan) -> bool {
+    progressive_blur_bindings(p).next().is_some()
+}
+
 /// Whether `p` declares any glass `buttonStyle` (`glass`, `prominent-glass`, `clear-glass`,
 /// `prominent-clear-glass`), used by hosts that back glass buttons with a backdrop view.
 pub fn plan_uses_glass_button(p: &Plan) -> bool {
@@ -148,6 +162,42 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
         word_binding_active(p, b, |name| {
             exact_kernel_style::generated::button_style(name).is_some()
         })
+    })
+}
+
+/// A clip and its corners must belong to the same node. A bound overflow can change at runtime.
+pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
+    use crate::paint::PaintValue::{Em, Percent, Points, Rem};
+    use crate::Declaration::{Clear, Paint};
+
+    let zero = |b: &BindingsRow, v: &Value| match crate::style::parse(plan, b, v) {
+        Some(Clear) => true,
+        Some(Paint(op)) => {
+            matches!(op.value, Points(n) | Percent(n) | Em(n) | Rem(n) if f32::from_bits(n) == 0.)
+        }
+        _ => false,
+    };
+    let mut button_face = None;
+    plan.nodes.iter().any(|node| {
+        let clips = (exact_core_plan::CLIPS.axes)(plan, &node) != [false; 2]
+            || node_bindings(plan, &node).any(|b| {
+                (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
+                    && b.direct_text(plan).is_none()
+            });
+        if !clips {
+            return false;
+        }
+        let button = exact_core_plan::button(plan, &node);
+        // A button face and the checked radio state can supply corners at presentation time.
+        button && *button_face.get_or_insert_with(|| plan_uses_button_face(plan))
+            || node_bindings(plan, &node).any(|b| {
+                if button && b.is_prop(PropId::AccessibilityRole) {
+                    return b.direct_text(plan).is_none_or(|role| role == "radio");
+                }
+                let paint = b.style_id().and_then(|id| field(id.name()));
+                matches!(paint, Some(PaintField::Corner(_)))
+                    && !all_closed::<0>(plan, &b, true, &zero)
+            })
     })
 }
 
@@ -222,7 +272,7 @@ pub fn plan_uses_text_decoration(p: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::TextDecorationLine) && word_binding_active(p, &b, active_text))
 }
 
-pub(super) fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
+pub fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
     p.bindings
         .iter()
         .any(|b| styles.iter().any(|&id| b.is_style(id)))
@@ -231,7 +281,7 @@ pub(super) fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
 /// Only baked colours can name a role. The release parser for open values reads sRGB pairs.
 pub fn plan_paints_accent(p: &Plan) -> bool {
     use crate::style::{ios_literal, metric_literal_colours};
-    use exact_core_plan::paint::{field, PaintField, PaintValue::Accent};
+    use exact_core_plan::paint::PaintValue::Accent;
     use exact_core_plan::{guarded_forms, literal_value, Declaration::Paint};
     let accent = |d| matches!(d, Paint(op) if matches!(op.value, Accent(_)));
     p.bindings.iter().any(|b| {
@@ -294,7 +344,7 @@ fn edges(p: &Plan, node: &exact_plan::NodesRow) -> ([Edge; 4], Option<BindingsRo
             sides[i].style = Some(b);
         } else if let Some(i) = prop.and_then(|v| v.border_width_side()) {
             sides[i].width = Some(b);
-        } else if let Some(Border(i)) = field(id.name()) {
+        } else if let Some(PaintField::Border(i)) = field(id.name()) {
             sides[i as usize].ink = Some(b);
         }
     }
@@ -530,8 +580,7 @@ pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
 
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
 pub fn plan_uses_vectors(p: &Plan) -> bool {
-    let svg = NodeType::Svg as u8;
-    p.nodes.iter().any(|n| n.node_type == svg)
+    p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
 /// Whether `p` declares any `href` property binding that can resolve to an external URL
@@ -639,4 +688,11 @@ pub fn refresh_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Admissio
                 .map(move |id| AdmissionSite::NodeBinding(owner, id));
             handlers.chain(bindings)
         })
+}
+
+pub fn plan_uses_reduced_motion(p: &Plan) -> bool {
+    p.resources.iter().any(|row| {
+        p.str(row.source) == "exactViewport"
+            && p.field_index(row.ty, "prefersReducedMotion").is_some()
+    })
 }

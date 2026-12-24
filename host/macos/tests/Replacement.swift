@@ -1,11 +1,11 @@
 import AppKit
 
-func macViewIsDark(_ view: NSView) -> Bool { false }
+typealias SceneTextAreaScroll = NSScrollView
+
 final class SessionView {
   var changes: [String] = []
   var generation: UInt32 = 1
   var settled = true
-  let isDarkAppearance = false
   @discardableResult func deliverFieldText(nodeId: UInt32, value: String) -> Bool {
     changes.append(value)
     return true
@@ -15,6 +15,7 @@ final class SessionView {
   func flushPendingFocusOut() {}
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {}
   func noteFieldBlur(_ node: UInt32) {}
+  func readsField(_ id: UInt32) -> Bool { true }
 }
 _ = NSApplication.shared
 let host = SessionView()

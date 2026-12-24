@@ -405,9 +405,10 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "MacToolbarHost(",
         "MacMaterialView(",
         "MacDragDropHost(",
-        "SceneSecureTextField(",
-        "SceneTextField(",
-        "SceneTextAreaScroll(",
+        "SceneRecipient",
+        "SceneSecureTextField",
+        "SceneTextField",
+        "SceneTextAreaScroll",
         "SceneImageView(",
         "SceneVectorView(",
         "MacGlyphTextView(frame:",
@@ -771,8 +772,7 @@ component Detail:
     assert!(applier.contains("clamp: Int(clampInfo.clamp)"));
     assert!(text.contains("macWhitespaceIsNowrap(whitespace) ? 1 : clamp"));
     assert!(fonts.contains("postScriptName"));
-    let appearance =
-        "let dark = view.superview != nil ? macViewIsDark(view) : host.isDarkAppearance";
+    let appearance = "macAppearanceScope(view).map(macAppearanceIsDark) ?? host.isDarkAppearance";
     let (_, themed) = links_full.split_once(appearance).unwrap();
     assert!(themed.contains("applyMacFieldBox(field, node, snapshot, dark)"));
     assert!(themed.contains("applyMacFieldBox(areaScroll, node, snapshot, dark,"));
@@ -780,7 +780,7 @@ component Detail:
         .contains("let drawing = macViewAppearance(imgView.superview == nil ? host : imgView)"));
     assert!(links_full.contains("macWhitespaceIsPreLine"));
 
-    // 3. Field IME pendingValue, fieldPolicy/fieldChange, placeholder clear, and re-entrant take().
+    // 3. Field IME pendingValue, fieldPolicy/changeOnly, placeholder clear, and re-entrant take().
     let (_, apply) = field
         .split_once("func applyControlledValue(_ value: String)")
         .unwrap();
@@ -793,7 +793,9 @@ component Detail:
     assert!(field.contains("var changeOnly = false"));
     assert!(field
         .contains("if placeholderAttributedString != nil { placeholderAttributedString = nil }"));
-    assert!(links_full.contains("SceneFlag.fieldChange"));
+    assert!(
+        links_full.contains("draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0")
+    );
     assert!(
         !applier.contains("updatePointerTarget("),
         "Applier.apply must not call updatePointerTarget before exact_session_acknowledge"
@@ -835,7 +837,7 @@ component Detail:
     assert!(world.contains("viewDidChangeBackingProperties"));
     assert!(world.contains("Unmanaged<MacWorldWake>.fromOpaque(wakePtr).release()"));
     assert!(video.contains("scheme == \"https\" || scheme == \"http\""));
-    assert!(video.contains("$0 == \"..\""));
+    assert!(video.contains("ExactAppFiles.bundledMedia("));
     assert!(video.contains("queuePlayer.observe(\\.currentItem"));
     assert!(!video.contains("natural.width / scale"));
     assert!(scroll.contains("wheelState.unsentBegan != nil"));
@@ -996,7 +998,6 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     let read = |rel: &str| fs::read_to_string(manifest_dir.join(rel)).unwrap();
     let applier = read("swift/Applier.swift");
     let input = read("swift/Input.swift");
-    let field = read("swift/Field.swift");
     let session = read("swift/SessionView.swift");
     let links = read("src/links.rs");
 
@@ -1037,7 +1038,7 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     assert!(input.contains("sessionView?.isWindowKey = false"));
 
     // 4. Both editors take their writing settings from the field row.
-    assert!(field.contains("MacWritingSettings(field.fieldHints).apply(to: view)"));
+    assert!(links.contains("MacWritingSettings(field.fieldHints).apply(to: view)"));
     assert!(links.contains("areaScroll.writingSettings = MacWritingSettings(hints)"));
     assert!(links.contains("substitutionsOff: row.substitutions_off"));
     assert!(links.contains("correctionOff: row.correction_off, spellingOff: row.spelling_off"));
@@ -1271,7 +1272,7 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(!links_all.contains("else if hasPolicy ||"));
     assert!(links_all.contains("func macFieldNodeId(_ view: NSView) -> UInt32?"));
     assert!(links_all.contains("if disabled && view.alphaValue == 1 { view.alphaValue = 0.45 }"));
-    assert!(field.contains("superview != nil ? macViewIsDark(self) : (host?.isDarkAppearance"));
+    assert!(field.contains("colour ?? (dark ? macAreaDark : macAreaLight)"));
     assert!(input.contains("if modalOpen && (event.keyCode == 53"));
     assert!(input.contains("requestCloseTopmostAppDialog(self)"));
     assert!(input.contains("var current = activeFocusedMacNodeId()"));
@@ -1361,19 +1362,18 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert!(!exact_macos::build::app_has_worlds(&tmp).unwrap());
     fs::write(tmp.join("app.json"), r#"{"worlds":{"stage":"demo"}}"#).unwrap();
     assert!(exact_macos::build::app_has_worlds(&tmp).unwrap());
-
-    // A broken module must fail before the dev host is built or launched.
-    fs::remove_file(tmp.join("app.json")).unwrap();
-    fs::write(
-        tmp.join("app.contract"),
-        "component App:\n  view:\n    text \"Hi\"\n",
-    )
-    .unwrap();
-    fs::write(tmp.join("app.ts"), "export const x = ;\n").unwrap();
-    let err = exact_macos::build::build_or_stamp_dev_host(&tmp, &tmp.join("cache")).unwrap_err();
-    assert!(err.contains("app.ts") || err.contains("macOS"), "{err}");
-
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn a_broken_module_fails_before_the_dev_host_is_built() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let source = "component App:\n  view:\n    text \"Hi\"\n";
+    fs::write(app.join("app.contract"), source).unwrap();
+    fs::write(app.join("app.ts"), "export const x = ;\n").unwrap();
+    let err = exact_macos::build::build_or_stamp_dev_host(app, &app.join("cache")).unwrap_err();
+    assert!(err.contains("app.ts") || err.contains("macOS"), "{err}");
 }
 
 #[test]
