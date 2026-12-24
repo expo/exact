@@ -2532,6 +2532,7 @@ grow = [
   [39, "A host can list every literal that a page may give a style, and ask whether a list holds only the rows near its port."],
   [22, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
   [79, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
+  [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
 ]
 
 [[piece]]
@@ -5188,6 +5189,7 @@ grow = [
   [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [1, "Names the watch state switch among those that a macOS build leaves off."],
   [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
+  [68, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
 ]
 
 [[piece]]
