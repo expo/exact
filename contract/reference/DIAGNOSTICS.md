@@ -3391,7 +3391,7 @@ component Row:
 ```
 
 ```text
-5:22 [type-persist-child] only the root's state may say `persist`: `Row` is a child, whose state lives as long as each of its instances. Keep the setting in `A` as `state open = … persist` and pass it to `Row` as a prop
+5:22 [type-persist-child] only root state can use `persist`. Move `state open = … persist` to `A` and pass it as a prop. To share edits, pair a value prop and its setter in `Row` with `bind shown = setShown` and call `Row(bind=open)`
 ```
 
 ### `type-persist-type`
@@ -9337,10 +9337,12 @@ component A:
 ### `contract-ts-driver`
 
 ```text
+expected a stateless native bytecode profile
 invalid TypeScript driver refusal
 invalid TypeScript driver result: expected bundle and manifest
 invalid TypeScript driver result: unexpected extra payload
 invalid TypeScript driver result: …
+missing TypeScript bytecode
 missing TypeScript source map; rebuild ts-tools or set EXACT_TS_TOOLS_DIR to a directory with a matching bin/exact-ts-build
 ```
 
