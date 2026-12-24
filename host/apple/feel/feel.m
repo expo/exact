@@ -4,7 +4,7 @@
 // blank check, between gestures. It writes JSON lines to $FEEL_OUT (an
 // absolute host path), flushed every 250 ms:
 //   {"k":"hello", wall, media, maxFps, screen:[w,h], scale, bundle, pid, sample}
-//   {"k":"scan", t, views:[…]}   every visible UIScrollView, when the set or a size changes
+//   {"k":"scan", t, screen:[w,h], fixed:[a,b,c,d,tx,ty], views:[…]}   window to fixed screen coordinates
 //   {"k":"touch", t, ph, x, y}   each touch phase the application dispatched (window points)
 //   {"k":"f", …}                 one display-link frame (`tick:`), written while a
 //                                finger is down, a scroll view moves, and 0.5 s after; `ag` is
@@ -504,9 +504,23 @@ static void collect(UIView *v, NSInteger depth, NSMutableArray *out) {
 /// Every visible scroll view, registered; a `scan` line when the set or a geometry changed.
 - (void)rescan:(double)now {
   NSMutableArray *found = [NSMutableArray array];
-  for (UIWindow *w in FeelWindows()) collect(w, 0, found);
+  UIWindow *keyWin = nil;
+  for (UIWindow *w in FeelWindows()) {
+    if (w.isKeyWindow) keyWin = w;
+    collect(w, 0, found);
+  }
   NSMutableArray *rows = [NSMutableArray array];
-  NSMutableString *key = [NSMutableString string];
+  UIScreen *screen = keyWin.windowScene.screen;
+  // The list frames are in window points. XCTest injects touches in fixed portrait points,
+  // even on a Duo whose inner screen opens in landscape.
+  id<UICoordinateSpace> space = screen.fixedCoordinateSpace;
+  CGPoint origin = [keyWin convertPoint:CGPointZero toCoordinateSpace:space];
+  CGPoint right = [keyWin convertPoint:CGPointMake(1, 0) toCoordinateSpace:space];
+  CGPoint down = [keyWin convertPoint:CGPointMake(0, 1) toCoordinateSpace:space];
+  CGAffineTransform fixed = CGAffineTransformMake(right.x - origin.x, right.y - origin.y,
+                                                down.x - origin.x, down.y - origin.y, origin.x, origin.y);
+  NSMutableString *key = [NSMutableString stringWithFormat:@"%@%@;", NSStringFromCGSize(screen.bounds.size),
+                          NSStringFromCGAffineTransform(fixed)];
   for (NSArray *pair in found) {
     UIScrollView *s = pair[0];
     FeelView *fv = [self.views objectForKey:s];
@@ -530,9 +544,9 @@ static void collect(UIView *v, NSInteger depth, NSMutableArray *out) {
   }
   if (![key isEqualToString:self.scanKey ?: @""] && now - self.lastScanT > 0.2) {
     self.scanKey = key; self.lastScanT = now;
-    UIWindow *keyWin = nil;
-    for (UIWindow *w in FeelWindows()) if (w.isKeyWindow) keyWin = w;
-    emit(json(@{@"k": @"scan", @"t": @(now), @"views": rows, @"safeTop": @(keyWin.safeAreaInsets.top)}));
+    emit(json(@{@"k": @"scan", @"t": @(now), @"views": rows, @"safeTop": @(keyWin.safeAreaInsets.top),
+                @"screen": screen ? @[@(screen.bounds.size.width), @(screen.bounds.size.height)] : NSNull.null,
+                @"fixed": screen ? @[@(fixed.a), @(fixed.b), @(fixed.c), @(fixed.d), @(fixed.tx), @(fixed.ty)] : NSNull.null}));
   }
 }
 

@@ -1,5 +1,30 @@
 import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import { analyze, measures, measuresReport } from './analyze.mjs';
+import { play } from './probe.mjs';
+
+test('a Duo drag targets the key window’s screen even when the cover is listed first', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-feel-')), tracePath = resolve(dir, 'trace.jsonl');
+  const cover = [466, 678], inner = [951, 669], gestures = [];
+  const touches = { ask(request) {
+    if (request.op === 'screen') return { displays: [cover, [669, 951]] };
+    gestures.push(request);
+    return { error: 'stop at first drag' };
+  } };
+  const drag = () => play({ touches, tracePath, steps: 'drag 238,569,238,100' });
+  try {
+    const hello = JSON.stringify({ k: 'hello', screen: cover });
+    writeFileSync(tracePath, hello);
+    await expect(drag()).rejects.toThrow('key window');
+    expect(gestures).toHaveLength(0);
+    const scan = { k: 'scan', screen: inner, fixed: [0, -1, 1, 0, 0, 951], views: [] };
+    writeFileSync(tracePath, hello + '\n' + JSON.stringify(scan));
+    await expect(drag()).rejects.toThrow('stop at first drag');
+    expect(gestures[0]).toMatchObject({ op: 'drag', display: inner, screen: [569, 713], screenTo: [100, 713] });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 // A tap that opened a row while the list moved 4 pt a frame toward its start from offset `from`, 0.1 s in (content
 // 1,456 pt in a 700 pt port: its end is at 756).
