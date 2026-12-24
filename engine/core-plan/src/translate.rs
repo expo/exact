@@ -54,12 +54,15 @@ fn may_supply(p: &Plan, b: &BindingsRow, test: impl Fn(&str) -> bool) -> bool {
     !code::closed_string_words(p, b, |word| found |= test(word)) || found
 }
 
-/// An open position already has a computed-style diagnostic. Only report
-/// the fixed-position restriction for an actual fixed alternative.
+/// Whether the position can be `fixed`, also behind a condition that only the page
+/// can compute. Any other open position has a computed-style diagnostic.
 pub fn fixed_position(p: &Plan, b: &BindingsRow) -> bool {
     const CHOICES: u32 = crate::STATEFUL | crate::POSITION_CHOICES | crate::GUARD_CALLS;
     if !b.is_style(crate::vocab::StyleId::PositionType) {
         return false;
+    }
+    if code::result_has(p, b.expr, |word| word == crate::support::WEB_POSITION) {
+        return true;
     }
     let mut fixed = false;
     code::binding_closed_values_with::<CHOICES>(p, b, true, |value| {

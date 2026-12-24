@@ -495,6 +495,19 @@ fn fixed_position_is_web_only_and_outside_virtual_rows() {
         column height=40:
           box position="fixed" top=0
 "#;
+    let guarded = r#"component App:
+  state query = ""
+  state fallback = "absolute"
+  action search(s: string):
+    query = s
+  view:
+    column:
+      input aria-label="Search" value=query input=search
+      list listStyle="none" virtualized=true height=240:
+        for i in range(100) key=i:
+          column height=40:
+            box position=(query.isEmpty() ? "fixed" : fallback) top=0
+"#;
     let shared = r#"component App:
   view:
     list listStyle="none" virtualized=true height=240:
@@ -513,7 +526,7 @@ component Badge:
       text label position="fixed" top=0
 "#;
     assert_eq!(contract::compile(shared).unwrap().component_defs.len(), 1);
-    for source in [list, shared] {
+    for source in [list, guarded, shared] {
         let out = check("web", source);
         assert_ne!(out.exit_code, 0);
         assert!(
@@ -524,6 +537,11 @@ component Badge:
             out.findings
         );
     }
+    let native = check("ios", guarded);
+    assert!(native
+        .findings
+        .iter()
+        .any(|f| f.message.contains("drawn on the web only")));
     let open = r#"component App:
   state place: string = "absolute"
   action set(s: string):

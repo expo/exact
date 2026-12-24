@@ -395,6 +395,7 @@ fn fixed_containers_in_regions_and_top_layer() {
         r#"filter="blur(2px)""#,
         r#"backdrop-filter="blur(2px)""#,
         r#"transition="filter 120ms""#,
+        r#"transition=(visible ? "translate 120ms" : "translate 240ms")"#,
     ] {
         let source = format!(
             r#"component App:

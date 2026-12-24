@@ -6,7 +6,7 @@ use exact_kernel_style::{Color, Dimension, WhiteSpace};
 use exact_plan::Value;
 use std::path::Path;
 #[derive(Default)]
-struct NoData;
+pub(super) struct NoData;
 impl DataSource for NoData {
     fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
         Err(DataError::UnknownSource(source.into()))
@@ -322,7 +322,7 @@ fn auto_enum_literals_in_branches_keep_dimension_refusals_separate() {
     );
 }
 
-fn boot(src: &str) -> Runner<NoData> {
+pub(super) fn boot(src: &str) -> Runner<NoData> {
     let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
     Runner::boot(
         plan,
@@ -334,7 +334,7 @@ fn boot(src: &str) -> Runner<NoData> {
     .unwrap()
 }
 
-fn style_of(r: &Runner<NoData>, id: &str) -> exact_kernel_style::StyleProps {
+pub(super) fn style_of(r: &Runner<NoData>, id: &str) -> exact_kernel_style::StyleProps {
     let k = r.kernel();
     k.node_by_key(k.find_by_test_id(id)[0])
         .unwrap()
@@ -1494,14 +1494,5 @@ fn a_computed_decoration_and_a_class_take_the_css_pair_in_either_order_and_case(
         line(&r, "a"),
         L::None,
         "a value no host draws clears the row"
-    );
-}
-
-#[test]
-fn position_fixed_lowers_and_sets_kernel_style() {
-    let r = boot("component App\n  view\n    box position=\"fixed\" top=0 left=0 right=0 height=48 testId=\"bar\"\n");
-    assert_eq!(
-        style_of(&r, "bar").position_type,
-        exact_kernel_style::PositionType::Fixed
     );
 }

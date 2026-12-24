@@ -220,12 +220,12 @@ pub fn fixed_transition(rows: &exact_motion::Transitions) -> bool {
 pub fn fixed_boundary(p: &Plan, n: &NodesRow) -> bool {
     node_bindings(p, n).any(|b| {
         if b.is_style(StyleId::Transition) {
-            return literal(p, &b)
-                .and_then(|s| exact_motion::Transitions::parse(s).ok())
-                .is_some_and(|t| fixed_transition(&t));
+            return crate::code::result_has(p, b.expr, |s| {
+                exact_motion::Transitions::parse(s).is_ok_and(|t| fixed_transition(&t))
+            });
         }
         if b.is_prop(PropId::NavigationPresentation) {
-            return matches!(literal(p, &b), Some("sheet" | "modal"));
+            return crate::code::result_has(p, b.expr, |s| matches!(s, "sheet" | "modal"));
         }
         b.is_prop(PropId::Popover)
             || b.is_prop(PropId::SemanticTag) && literal(p, &b) == Some("dialog")

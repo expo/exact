@@ -556,6 +556,28 @@ mod tests {
     }
 
     #[test]
+    fn a_grid_child_that_is_always_out_of_flow_takes_no_track() {
+        use crate::style_ir::Display;
+        let limit = crate::layout_seam::GRID_TRACK_LIMIT;
+        let mut boxes = vec![boxed(&[(P::DISPLAY, V::Display(Display::Grid))])];
+        boxes.extend((0..=limit).map(|_| boxed(&[])));
+        let keys = |choices: u8| {
+            let mut keys = Vec::new();
+            solver_gaps(
+                &boxes,
+                |node| (node != 0).then_some(0),
+                |_| None,
+                |node| (node == 1).then_some(choices),
+                |key| keys.push(key),
+            );
+            keys
+        };
+        let [relative, absolute, fixed] = [2, 4, 16];
+        assert!(keys(absolute | fixed).is_empty());
+        assert_eq!(keys(relative | fixed), ["layout.grid-track-limit"]);
+    }
+
+    #[test]
     fn auto_placement_wraps_on_the_explicit_tracks_of_the_minor_axis() {
         let limit = super::super::GRID_TRACK_LIMIT;
         for (tracks, minor) in [([2, 0], 0), ([0, 2], 1)] {

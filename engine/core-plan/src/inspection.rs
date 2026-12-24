@@ -461,6 +461,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         });
         rules.by_index_mut(rule_idx).2 += 1;
         let &(ref key, rule, _, _) = rules.by_index(rule_idx);
+        // A product for one app draws what its build has admitted.
+        #[cfg(not(exact_core_no_std))]
         if styled && !links.native.is_some_and(|t| t.style_snapshot) && crate::fixed_position(p, &b)
         {
             emit("layout.position.fixed");
