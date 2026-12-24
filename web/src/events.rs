@@ -73,7 +73,6 @@ const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.t
 const MOUSE_ARGS: &[&str] =
     &["[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0]"];
 pub(crate) const WITHIN: &str = "FocusEvent.within";
-pub(crate) const CHARACTER: &str = "PointerEvent.characterRange";
 const FOCUS_IDS: &str = "[e.target.id??'',e.relatedTarget?.id||null]";
 
 #[rustfmt::skip]
@@ -206,9 +205,18 @@ pub(crate) fn on_control(mut row: Lowered, kind: &str) -> Lowered {
     }
     row
 }
-/// A `text` names the character under the pointer to an app that reads it.
-pub(crate) fn on_text(plan: &crate::plan::Plan, mut row: Lowered) -> Lowered {
-    if row.carried == Carried::Fixed(POINTER_ARGS) && plan.reads_event_field(CHARACTER) {
+/// The compiler gives the event this field only for an app that reads it.
+pub(crate) fn names_character(plan: &Plan) -> bool {
+    plan.types.iter().any(|ty| {
+        plan.str(ty.name) == "PointerEvent"
+            && ty
+                .fields
+                .iter()
+                .any(|f| plan.str(plan.field(f).name) == "characterRange")
+    })
+}
+pub(crate) fn on_text(plan: &Plan, mut row: Lowered) -> Lowered {
+    if row.carried == Carried::Fixed(POINTER_ARGS) && names_character(plan) {
         row.carried = Carried::Fixed(TEXT_POINTER_ARGS);
     }
     row
@@ -532,7 +540,7 @@ pub(crate) fn direct_form_runtime() -> String {
     )
 }
 pub(crate) fn runtime_for_plan(
-    plan: &crate::plan::Plan,
+    plan: &Plan,
     multi: bool,
     input: bool,
     early: String,
@@ -552,7 +560,7 @@ pub(crate) fn runtime_for_plan(
             fieldset,
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
-            character: plan.reads_event_field(CHARACTER),
+            character: names_character(plan),
             early_media: early,
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
@@ -986,7 +994,7 @@ pub(crate) fn retirement_turn(
 
 /// Keep press/input output byte-identical when a plan reaches no new mechanism.
 pub(crate) fn wire(
-    plan: &crate::plan::Plan,
+    plan: &Plan,
     multi: bool,
     runtime: &str,
     anchor: &str,

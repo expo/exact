@@ -590,13 +590,16 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     let shown = ExactSceneTarget(
       revision: snapshot.header.revision, node: target, generation: node.generation)
     let ticket = macCoreOffMain && context != nil ? request : 0
-    let location = event?.locationInWindow ?? host.convert(point, to: nil)
-    let client = host.pointerRoot.convert(location, from: nil)
-    let offset = host.views[target]?.convert(location, from: nil) ?? client
-    // As in a browser, a Control-click presses the first button. Neither click has a pressure.
-    let buttons = event?.type == .leftMouseDown ? 1 : 2
-    let value =
-      "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(event.map(macMouseModifiers) ?? 0)"
+    var value = ""
+    if macContextEvents {
+      let location = event?.locationInWindow ?? host.convert(point, to: nil)
+      let client = host.pointerRoot.convert(location, from: nil)
+      let offset = host.views[target]?.convert(location, from: nil) ?? client
+      // As in a browser, a Control-click presses the first button. Neither click has a pressure.
+      let buttons = event?.type == .leftMouseDown ? 1 : 2
+      value =
+        "\(offset.x),\(offset.y),\(client.x),\(client.y),0,\(buttons),\(event.map(macMouseModifiers) ?? 0)"
+    }
     guard postAppNativeEventWithRequest(session, shown, 18, ticket, value, snapshot) else {
       context = nil
       return false

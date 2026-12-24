@@ -1438,12 +1438,10 @@ pub(super) fn pointer_record(
     flags: u8,
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
-    let mut fields = Vec::with_capacity(14);
+    let mut fields = Vec::with_capacity(13);
     fields.extend([x, y, button, buttons, pressure].map(Value::Number));
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
-    // `exact check` refuses a read of `characterRange` for hosts that do not measure text.
-    fields.push(Value::Option(None));
     Value::record(fields)
 }

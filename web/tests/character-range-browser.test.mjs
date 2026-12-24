@@ -23,6 +23,11 @@ const source=`component App:
         text " end"
       text "one two" contextmenu=inspect testId="tall" line-height=3
       text "מים חיים" contextmenu=inspect testId="rtl"
+      text "abc מים def" contextmenu=inspect testId="mixed"
+      column height=130:
+        column scale=2 transform-origin="0 0" height=60:
+          text "large" contextmenu=inspect testId="scaled" line-height=3
+      text "生の" pointerdown=inspect pointermove=inspect pointerup=inspect testId="pressed"
       column contextmenu=inspect testId="box":
         text "In a box"
       button "Menu" contextmenu=inspect
@@ -66,6 +71,7 @@ test.each(engines)('%s names the character on either half of a glyph',async engi
     for(const [id,start,length] of [
       ['plain',0,2],['plain',2,1],['plain',6,1],['narrow',2,1],['narrow',6,1],['family',0,8],
       ['family',8,1],['runs',3,1],['runs',4,1],['runs',5,1],['rtl',0,1],['rtl',4,1],
+      ['mixed',2,1],['mixed',4,1],['mixed',6,1],['mixed',8,1],
     ]){
       const {left,top,width,height}=await glyph(id,start,length);
       for(const part of [.25,.75]){
@@ -75,9 +81,18 @@ test.each(engines)('%s names the character on either half of a glyph',async engi
     expect((await glyph('narrow',6,1)).top).toBeGreaterThan((await glyph('narrow',2,1)).top);
     const plain=await page.getByTestId('plain').boundingBox();
     expect(await click(plain.x+plain.width-4,plain.y+plain.height/2)).toBe('-1,-1');
-    const tall=await page.getByTestId('tall').boundingBox(),first=await glyph('tall',0,1);
-    for(const y of [tall.y+3,tall.y+tall.height-3])
-      expect(await click(first.left+first.width/2,y)).toBe('0,1');
+    for(const id of ['tall','scaled']){
+      const line=await page.getByTestId(id).boundingBox(),first=await glyph(id,0,1);
+      for(const y of [line.y+3,line.y+line.height-3])
+        expect([id,await click(first.left+first.width/2,y)]).toEqual([id,'0,1']);
+    }
+    const {left,top,width,height}=await glyph('pressed',1,1);
+    await page.mouse.move(left+width*.75,top+height/2);
+    expect(await found()).toBe('1,2');
+    await page.mouse.down();
+    expect(await found()).toBe('1,2');
+    await page.mouse.up();
+    expect(await found()).toBe('1,2');
     const box=await page.getByTestId('box').boundingBox();
     expect(await click(box.x+5,box.y+box.height/2)).toBe('-1,-1');
     // Playwright opens a menu from the keyboard only in Chromium.
