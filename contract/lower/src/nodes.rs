@@ -78,6 +78,7 @@ impl Lowerer<'_> {
         } else {
             Vec::new()
         };
+        let grouped_row = self.sites.is_some() && attrs.iter().any(|a| a.name == grouped::ROW);
         let omitted = self.without_inherited(attrs);
         let attrs = omitted.as_ref().unwrap_or(attrs);
         // Two layout refusals the compiler can make without measuring
@@ -405,6 +406,7 @@ impl Lowerer<'_> {
                     list,
                     reorder.as_deref().unwrap_or(children),
                     grouped::ClassRows {
+                        inspect: self.sites.is_some(),
                         rows: &|a| self.class_rows(a),
                         without_inherited: &|a| self.without_inherited(a),
                         cx: Some(&self.cx),
@@ -1278,7 +1280,11 @@ impl Lowerer<'_> {
                 look_sites,
             );
             site.presentation = match tag.as_str() {
-                "row" if separated => Some(Presentation::Grouped(grouped::value_row(&self.cx, n))),
+                _ if grouped_row => Some(Presentation::Grouped(if native_button {
+                    Err((*span, "the platform draws this button"))
+                } else {
+                    grouped::value_row(&self.cx, n, expanded)
+                })),
                 "header" => Some(Presentation::Header),
                 _ => None,
             };

@@ -912,18 +912,19 @@ final class HostListener {
     guard let scene = host.snapshot, scene.node(id) != nil else { return "Unmounted" }
     let accessibility = host.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     #if NAVIGATION
-      for entry in scene.entries where host.chrome(entry.node)?.header == id {
-        guard let controller = host.controllers[entry.visit],
-          let bar = controller.navigationController?.navigationBar, bar.window != nil,
-          !bar.isHidden, bar.topItem === controller.navigationItem
+      for entry in scene.entries {
+        guard let chrome = host.chrome(entry.node), chrome.header == id else { continue }
+        guard chrome.bar != 2, let controller = host.controllers[entry.visit],
+          let nav = controller.navigationController, !nav.isNavigationBarHidden,
+          nav.navigationBar.window != nil, !nav.navigationBar.isHidden,
+          nav.navigationBar.topItem === controller.navigationItem
         else { return "Unmounted" }
         return ["NavigationBar": ["accessibility": accessibility]]
       }
     #endif
-    guard let site: ExactSceneSite = scene.row(id, .site), site.grouped_edges & 1 != 0
-    else { return "Content" }
-    let labels = scene.subtree([id]).compactMap { host.views[$0] as? UILabel }
-    let mounted = labels.filter { $0.window != nil }
+    let views = scene.subtree([id]).compactMap { host.views[$0] }.filter { $0.window != nil }
+    guard !views.isEmpty else { return "Unmounted" }
+    let mounted = views.compactMap { $0 as? UILabel }
     guard !mounted.isEmpty else { return "Content" }
     for label in mounted {
       if sequence(first: label as UIView, next: \.superview).contains(where: {

@@ -98,6 +98,8 @@ type Declarations = BTreeMap<(Declaration, String), Place>;
 struct Locations {
     table: DevelopmentTable,
     uses: Option<ComponentLocations>,
+    // A precompiled table has no layout index, so every read needs its revision.
+    presentations: Option<BTreeSet<u32>>,
 }
 
 impl Locations {
@@ -111,7 +113,18 @@ impl Locations {
             (map.verification_table(bytes)?, None)
         };
         let table = SourceMap::read_development_table(&table_bytes, bytes)?;
-        Ok(Self { table, uses })
+        let presentations = table.contract_revision().map(|_| {
+            table
+                .node_locations()
+                .filter(|&(id, _)| map.presentation(id as usize).is_some())
+                .map(|(id, _)| id as u32)
+                .collect()
+        });
+        Ok(Self {
+            table,
+            uses,
+            presentations,
+        })
     }
 }
 
@@ -568,7 +581,14 @@ where
 {
     pub(super) fn install_dev_table(&mut self, bytes: &[u8], plan: &[u8]) -> Result<(), String> {
         let table = SourceMap::read_development_table(bytes, plan)?;
-        let dev = DevState::new(Locations { table, uses: None }, self.current_viewport());
+        let dev = DevState::new(
+            Locations {
+                table,
+                uses: None,
+                presentations: None,
+            },
+            self.current_viewport(),
+        );
         self.inspect.dev = Some(Box::new(dev));
         Ok(())
     }
@@ -647,23 +667,26 @@ where
             reader: &reader,
             facts: &facts,
         };
-        let result = match row.layout.and_then(|l| l.parent) {
-            Some(parent)
-                if reader.get(parent).is_some_and(|r| {
-                    [
-                        StringProperty::NavigationKey,
-                        StringProperty::NavigationBar,
-                        StringProperty::NavigationScroll,
-                    ]
-                    .iter()
-                    .any(|&p| r.properties.string(p).is_some())
-                }) =>
-            {
-                bars::inspect_header(&tree, parent, id)
+        // A navigation root can carry the same key as its child. Only the
+        // projected entry owns the controller, even before the next frame.
+        let pending;
+        let (projection, numbers) = match &self.view.last {
+            Some(last) if !self.view.status.dirty() => (last, &self.view.numbers),
+            _ => {
+                pending = self.view.project::<EDITS>(&session.style_reader()).ok()?;
+                (&pending.0, &pending.1)
             }
+        };
+        let entry = |parent| {
+            projection.tables.sides.entries.values().any(|(entry, _)| {
+                entry.node != 0 && numbers.resolve(&reader, entry.node) == Some(parent)
+            })
+        };
+        let result = match row.layout.and_then(|l| l.parent) {
+            Some(parent) if entry(parent) => bars::inspect_header(&tree, parent, id),
             parent => Err((
                 parent.unwrap_or(id),
-                "put the header directly inside the route",
+                "put the header directly inside a mounted route",
             )),
         };
         if incomplete.get() {
@@ -683,10 +706,6 @@ where
             return None;
         }
         let header = self.inspect_header(id);
-        let plan = self.plan();
-        let grouped =
-            exact_core_plan::node_bindings(plan, &plan.node(exact_plan::NodesId(declaration)))
-                .any(|b| exact_core_plan::presentation::grouped_row(&b));
         let use_id = session.component_use_chain(id).last().copied();
         #[cfg(debug_assertions)]
         if !self.plan().component_uses.is_empty() {
@@ -712,7 +731,14 @@ where
             .locations
             .table
             .contract_revision()
-            .filter(|_| instance.is_some() || header.is_some() || grouped)
+            .filter(|_| {
+                instance.is_some()
+                    || dev
+                        .locations
+                        .presentations
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(&declaration))
+            })
             .map(str::to_owned);
         Some(Site {
             header,

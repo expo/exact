@@ -193,7 +193,14 @@ fn presentation_app(root: &Path, name: &str) -> std::path::PathBuf {
     exact_session::copy_app(&fixture, &app).unwrap();
     let path = app.join("app.contract");
     let source = if name == "apple-list" {
-        r#"component App:
+        r#"use Badge from "exact:content"
+style Vertical:
+  flex-direction="column"
+component App:
+  state flag = false
+  state other: string? = none
+  action toggle:
+    flag = !flag
   view:
     list listStyle="inset-grouped":
       section:
@@ -208,6 +215,45 @@ fn presentation_app(root: &Path, name: &str) -> std::path::PathBuf {
           text "Meaning"
           text "Cat"
           text "Dog"
+        row testId="swipe" delete=toggle:
+          text "Meaning"
+          text "Cat"
+      section background-color="transparent":
+        row testId="cardless":
+          text "Meaning"
+          text "Cat"
+        button testId="button" press=toggle:
+          text "Meaning"
+          text "Cat"
+        link testId="link" href="/":
+          text "Meaning"
+          text "Cat"
+        column testId="column":
+          text "Meaning"
+          text "Cat"
+        label testId="label":
+          text "Meaning"
+          input type="checkbox" checked=flag
+        row testId="vertical" class=Vertical:
+          text "Meaning"
+          text "Cat"
+        row testId="conditional":
+          if flag:
+            text "Word"
+          else:
+            text "Meaning"
+          match other:
+            some(word):
+              text word
+            none:
+              text "Cat"
+        row testId="optional":
+          text "Meaning"
+          if flag:
+            text "Cat"
+        row testId="library":
+          Badge(label="Meaning", tint=none)
+          text "Cat"
 "#
         .into()
     } else {
@@ -235,15 +281,62 @@ fn inspect_grouped_layout_before_the_generated_wrapper() {
     let direct = inspect("meaning");
     let wrapped = inspect("wrapped");
     let extra = inspect("extra");
+    for id in ["button", "link", "cardless", "conditional"] {
+        assert_eq!(inspect(id)["layout"], "value-row", "{id}");
+    }
+    for id in ["column", "label", "vertical"] {
+        assert_eq!(inspect(id)["layout"], "custom", "{id}");
+    }
+    let swipe = inspect("swipe");
+    let library = inspect("library");
+    let optional = inspect("optional");
+    assert_eq!(optional["layout"], "value-row");
+    assert!(optional["reason"].as_str().unwrap().contains("optional"));
+    assert_eq!(swipe["layout"], "custom");
+    assert!(swipe["reason"].as_str().unwrap().contains("swipe"));
+    assert_eq!(library["layout"], "custom");
+    assert_eq!(library["incompatible"]["file"], "exact:content");
     exact(&app, &["close"]);
     assert_eq!(direct["layout"], "value-row", "{direct}");
     assert_eq!(direct["presenter"], "Exact labels");
     assert_eq!(wrapped["layout"], "custom");
     assert_eq!(wrapped["incompatible"]["child"], "column", "{wrapped}");
-    assert_eq!(wrapped["incompatible"]["line"], 9);
+    assert_eq!(wrapped["incompatible"]["line"], 16);
     assert_eq!(wrapped["incompatible"]["col"], 11);
     assert_eq!(extra["layout"], "custom");
-    assert_eq!(extra["incompatible"]["line"], 15, "{extra}");
+    assert_eq!(extra["incompatible"]["line"], 22, "{extra}");
+}
+
+#[test]
+fn inspect_header_requires_a_mounted_entry() {
+    let scratch = support::Scratch::new("bar-entry");
+    let app = presentation_app(&scratch.0, "apple-navigation");
+    for key in [None, Some("77"), Some("other")] {
+        let header = r#"header testId="title":
+        h1 "Home""#;
+        let body = match key {
+            None => header.to_string(),
+            Some(key) => format!(
+                "column navigationKey=\"{key}\":\n        {}",
+                header.replace('\n', "\n  ")
+            ),
+        };
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationKey="0" navigationBack="back":
+      {body}
+"#
+        );
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        let opened = exact(&app, &["open", "/"]);
+        assert_eq!(opened["verdict"], "pass", "{opened}");
+        let read = exact(&app, &["inspect", "title"]);
+        exact(&app, &["close"]);
+        assert_eq!(read["result"]["presentation"]["layout"], "custom", "{read}");
+    }
 }
 
 #[test]
@@ -319,7 +412,12 @@ fn hourly_inspect_presenters_at_both_text_sizes() {
                     }
                 };
                 if name == "apple-list" {
-                    for (id, layout) in [("meaning", "value-row"), ("wrapped", "custom")] {
+                    for (id, layout) in [
+                        ("meaning", "value-row"),
+                        ("wrapped", "custom"),
+                        ("swipe", "custom"),
+                        ("cardless", "value-row"),
+                    ] {
                         let p = inspect(id);
                         assert_eq!(p["layout"], layout, "{p}");
                         assert_eq!(p["presenter"], "Exact labels (UILabel)");
@@ -330,6 +428,25 @@ fn hourly_inspect_presenters_at_both_text_sizes() {
                     assert_eq!(p["layout"], "navigation-bar", "{p}");
                     assert_eq!(p["presenter"], "UINavigationItem in UINavigationBar");
                 }
+            }
+            if name == "apple-navigation" {
+                size("large");
+                let press = |id| {
+                    let r = exact(&app, &["press", "ios", id]);
+                    assert_eq!(r["verdict"], "pass", "{r}");
+                };
+                let title =
+                    || exact(&app, &["inspect", "ios", "title"])["result"]["presentation"].clone();
+                press("chrome");
+                press("chrome");
+                let inline = title();
+                assert_eq!(inline["layout"], "custom", "{inline}");
+                assert_ne!(inline["presenter"], "UINavigationItem in UINavigationBar");
+                press("reset");
+                press("detail");
+                let background = title();
+                assert_eq!(background["layout"], "navigation-bar", "{background}");
+                assert_eq!(background["presenter"], "unmounted");
             }
         });
         size("large");

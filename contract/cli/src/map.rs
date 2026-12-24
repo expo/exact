@@ -744,15 +744,21 @@ impl SourceMap {
         self.sites.nodes.get(node)?.component_def
     }
 
-    /// The source file is the incompatible child's when it came through a slot.
-    pub fn presentation(&self, node: usize) -> Option<(&Path, contract_lower::Presentation)> {
-        let site = self.sites.nodes.get(node)?;
-        let presentation = site.presentation?;
-        let span = match presentation {
-            contract_lower::Presentation::Grouped(Err((span, _))) => span,
-            _ => site.span,
-        };
-        Some((self.sources.path(span), presentation))
+    /// The grouped layout or route header recorded for this development site.
+    pub fn presentation(&self, node: usize) -> Option<contract_lower::Presentation> {
+        self.sites.nodes.get(node)?.presentation
+    }
+
+    /// The compiler holds the public name and text even for a built-in component.
+    pub fn source_token(&self, span: Span) -> Option<(&str, &str)> {
+        let (_, text, _) = self.source_at(span)?;
+        let [a, b] = self
+            .source_range(span, span, &mut Default::default())
+            .ok()?;
+        Some((
+            self.public_name(span).ok()?,
+            text.get(a as usize..b as usize)?,
+        ))
     }
 
     /// The attribute that authored the plan node's base style row.

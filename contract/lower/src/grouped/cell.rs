@@ -66,9 +66,10 @@ pub(super) fn standard(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bo
 pub(crate) fn value_row(
     cx: &crate::cx::LowerCx,
     row: &Node,
-) -> Result<(), (contract_syntax::Span, &'static str)> {
+    expanded: &[contract_syntax::Attr],
+) -> Result<&'static str, (contract_syntax::Span, &'static str)> {
     let Node::Element {
-        attrs,
+        tag,
         children,
         span,
         ..
@@ -76,10 +77,17 @@ pub(crate) fn value_row(
     else {
         unreachable!()
     };
-    if column_row("row", attrs) {
+    if column_row(tag, expanded) {
         return Err((*span, "the row stacks its contents vertically"));
     }
     let parts = texts(Some(cx), children);
+    match text_lines(&parts) {
+        Some((2, 2)) => return Ok("the title and value are direct text children"),
+        Some((1, 2)) => {
+            return Ok("the row lays out one or two direct texts as a title and optional value")
+        }
+        _ => {}
+    }
     let mut count = 0;
     for child in parts.iter().flat_map(|part| match part {
         Node::Element {
@@ -90,7 +98,7 @@ pub(crate) fn value_row(
         } if tag == "row" && at == span => children.as_slice(),
         _ => std::slice::from_ref(part),
     }) {
-        if !matches!(child, Node::Element { tag, .. } if tag == "text") {
+        if text_lines(std::slice::from_ref(child)) != Some((1, 1)) {
             return Err((
                 child.span(),
                 "a value-row needs its title and value as direct text children",
@@ -104,10 +112,7 @@ pub(crate) fn value_row(
     if count != 2 {
         return Err((*span, "a value-row needs both a title and a value"));
     }
-    if parts.len() != 2 {
-        return Err((*span, "the swipe actions put the pair in a wrapping box"));
-    }
-    Ok(())
+    Err((*span, "the swipe actions put the pair in a wrapping box"))
 }
 
 /// How many texts `nodes` show, fewest and most, an `if` or a `match`

@@ -74,7 +74,13 @@ pub(super) fn site(
     let sources = match (selected, revision) {
         (Some(sources), _) => sources,
         (_, Some(revision)) => selection::snapshot(&r.cwd, &file, &revision)?,
-        _ => crate::authored::Sources::read(&r.cwd).map_err(failure)?,
+        _ => crate::authored::Sources::read(&r.cwd).map_err(|error| {
+            if ios(r.host) && site.contract_revision.is_some() {
+                failure(format!("{file} differs from the mounted publication. Repair the source and reopen the app. {error}"))
+            } else {
+                failure(error)
+            }
+        })?,
     };
     if lines && geometry.is_none() {
         geometry = Some(Geometry::Unsupported {
@@ -383,7 +389,7 @@ fn mounted_declaration(
     site: &Site,
     sources: &crate::authored::Sources,
 ) -> Result<MountedDeclaration, Diagnostic> {
-    let verify = ios(r.host) && site.instance.is_some();
+    let verify = ios(r.host) && (site.instance.is_some() || site.contract_revision.is_some());
     let changed = || {
         failure(format!(
             "{file}: the source differs from the mounted publication; reopen the app"
@@ -465,25 +471,16 @@ fn mounted_declaration(
     })
 }
 
-fn presentation(
-    r: &Request,
-    site: &Site,
-    mounted: &MountedDeclaration,
-    sources: &crate::authored::Sources,
-) -> Option<(String, Value)> {
+fn presentation(r: &Request, site: &Site, mounted: &MountedDeclaration) -> Option<(String, Value)> {
     use contract_lower::Presentation::{Grouped, Header};
     use exact_engine_api::Presenter;
     use std::fmt::Write as _;
 
-    let (path, shape) = mounted.map.presentation(mounted.id)?;
+    let shape = mounted.map.presentation(mounted.id)?;
     let web = r.host.and_then(|host| host.split('#').next()) == Some("web");
     let (layout, reason, incompatible) = match shape {
-        Grouped(Ok(())) => (
-            "value-row",
-            "the title and value are direct text children",
-            None,
-        ),
-        Grouped(Err((span, why))) => ("custom", why, Some((path, span))),
+        Grouped(Ok(why)) => ("value-row", why, None),
+        Grouped(Err((span, why))) => ("custom", why, Some(span)),
         Header if web => (
             "custom",
             "the browser presents the header in the page",
@@ -496,8 +493,8 @@ fn presentation(
                 None,
             ),
             Err((decl, why)) => {
-                let (path, (span, _)) = mounted.map.node(*decl as usize)?;
-                ("custom", why.as_str(), Some((path, span)))
+                let span = mounted.map.node(*decl as usize).map(|(_, (span, _))| span);
+                ("custom", why.as_str(), span)
             }
         },
     };
@@ -522,18 +519,16 @@ fn presentation(
         }
     } else if web {
         "DOM"
-    } else if let Grouped(Ok(())) = shape {
+    } else if let Grouped(Ok(_)) = shape {
         "Exact labels"
     } else {
         "Exact scene"
     };
     result["presenter"] = json!(presenter);
     let mut shown = format!("{layout} via {presenter} ({reason})\n");
-    if let Some((path, span)) = incompatible {
-        let file = sources.name_at(path)?;
-        let text = sources.text(file)?;
-        let [a, b] = crate::authored::Shift::range(text, span);
-        let child = text.get(a as usize..b as usize)?;
+    if let Some((span, (file, child))) =
+        incompatible.and_then(|span| Some((span, mounted.map.source_token(span)?)))
+    {
         result["incompatible"] =
             json!({"file": file, "line":span.line,"col":span.col,"child":child});
         let _ = writeln!(shown, "{child} at {file}:{}:{}", span.line, span.col);
@@ -642,7 +637,7 @@ pub(super) fn inspection(
         styles.push(json!({"property":property,"value":value,"origin":origin}));
     }
     Ok(Inspection {
-        presentation: presentation(r, site, &mounted, sources),
+        presentation: presentation(r, site, &mounted),
         place: mounted.place,
         component: node["component"]
             .as_str()
