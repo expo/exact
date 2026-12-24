@@ -98,10 +98,10 @@ theme
             if result.exit_code != 0 {
                 failures.push(format!("{name}/{development}: {:?}", result.findings));
             } else {
-                let html = std::fs::read(directory.join("index.html")).unwrap();
-                if let Some(difference) = publication_difference(&label, &html) {
-                    failures.push(difference);
-                }
+                // Both tests answer yes or no, so the axis default `compact` is unreachable.
+                let html = std::fs::read_to_string(directory.join("index.html")).unwrap();
+                let words = ["density=cozy", "density=roomy"];
+                failures.extend(pin_delivery_failure(&label, &html, &words));
             }
         }
     }
