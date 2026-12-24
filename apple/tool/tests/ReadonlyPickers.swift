@@ -10,6 +10,10 @@ final class Observe: XCTestCase {
     XCTAssertTrue(
       app.staticTexts["Values \(values)"].waitForExistence(timeout: 5), app.debugDescription)
   }
+  func waitUntilClock(enabled: Bool) {
+    let state = NSPredicate(format: "enabled == %@", NSNumber(value: enabled))
+    wait(for: [expectation(for: state, evaluatedWith: clock)], timeout: 15)
+  }
   func refuseTaps() {
     XCTAssertFalse(day.isEnabled || clock.isEnabled)
     day.tap()
@@ -26,6 +30,7 @@ final class Observe: XCTestCase {
     holds("2026-03-04 10:00")
 
     app.buttons["Unlock"].tap()
+    waitUntilClock(enabled: true)
     day.tap()
     XCTAssertTrue(app.navigationBars["Day"].waitForExistence(timeout: 5), app.debugDescription)
     app.descendants(matching: .any).matching(
@@ -33,6 +38,8 @@ final class Observe: XCTestCase {
     ).firstMatch.tap()
     holds("2026-03-12 10:00")
 
+    // The time editor cannot open while the calendar is closing.
+    XCTAssertTrue(app.navigationBars["Day"].waitForNonExistence(timeout: 5), app.debugDescription)
     clock.tap()
     XCTAssertTrue(wheel.waitForExistence(timeout: 5), app.debugDescription)
     wheel.adjust(toPickerWheelValue: "11")
@@ -40,8 +47,7 @@ final class Observe: XCTestCase {
     holds("2026-03-12 11:00")
 
     // The app locks both inputs one second after the time becomes 11:00.
-    let locked = expectation(for: NSPredicate(format: "enabled == false"), evaluatedWith: clock)
-    wait(for: [locked], timeout: 15)
+    waitUntilClock(enabled: false)
     refuseTaps()
     holds("2026-03-12 11:00")
   }
