@@ -61,7 +61,10 @@ fn a_text_app_with_a_translation_uses_the_standard_program() {
     assert_eq!(runner(), Runner::Plain);
 
     // One table leaves nothing to choose, whatever its language.
-    write("app.json", r#"{"strings":{"base":"de"}}"#);
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.hi","name":"Hi"},"strings":{"base":"de"}}"#,
+    );
     std::fs::remove_file(folder.path().join("strings/en.json")).unwrap();
     write(
         "app.contract",
