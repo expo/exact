@@ -104,6 +104,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
   state choice: string? = none
   derive derived = on ? "serif" : "initial"
   derive held = on ? "revert" : "system-ui, Arial, sans-serif"
+  derive layered = on ? "revert-layer" : "serif"
   derive listed = on ? "serif" : "system-ui, monospace"
   derive matched = match choice {{ case some(v) => "serif", case none => "monospace" }}
   derive named = on ? "Georgia" : "serif"
@@ -125,6 +126,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         r#""system-ui, Roboto, sans-serif""#,
         "derived",
         "held",
+        "layered",
         "matched",
     ] {
         assert_eq!(family(value), "", "{value}");
@@ -163,7 +165,7 @@ fn seeded_a_theme_names_only_families_that_are_drawn() {
     ] {
         let found = page(
             &format!("family.title: family = {family}"),
-            "font-family=\"family.title\"",
+            "font-family=\" family.title \"",
         );
         assert_eq!(found.contains("generic font"), !drawn, "{family}: {found}");
         assert_eq!(found.is_empty(), drawn, "{family}: {found}");

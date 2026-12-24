@@ -512,7 +512,7 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
         return drawn(*n as usize);
     }
     // No value and a CSS-wide word both leave the default font.
-    let Some(text) = value.as_str() else {
+    let Some(text) = value.as_str().map(str::trim) else {
         return true;
     };
     // A design's token of kind 6 is a family. One of kind 5 is a `font` that can name one.
@@ -523,7 +523,7 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
         Some(row) => Some(plan.str(row.value)),
         None => Some(text),
     };
-    let word = |word: &&str| text.trim().eq_ignore_ascii_case(word);
+    let word = |word: &&str| text.eq_ignore_ascii_case(word);
     StyleValue::text_unsets(text, StyleId::FontFamily)
         || ["initial", "revert", "revert-layer"].iter().any(word)
         || family
