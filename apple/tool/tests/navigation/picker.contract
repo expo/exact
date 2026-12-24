@@ -3,6 +3,7 @@ routes nav:
   home "/":
     full "/full" fullscreen
     form "/form" modal detents="large":
+      detail "/form/detail"
       options "/form/options" modal detents="50%,large"
 component App:
   state draft = 0
@@ -32,6 +33,8 @@ component App:
   action open:
     send covered = edit()
     nav = push(nav, "/form")
+  action detail:
+    nav = push(nav, "/form/detail")
   action options:
     nav = push(nav, "/form/options")
   action close:
@@ -58,6 +61,10 @@ component App:
             button press=options:
               text "Options"
             button "Dismiss form" press=close
+            button "Detail" press=detail
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none" padding=64:
+            button "Pop" press=close
         if e.name == "options":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
             column height=40

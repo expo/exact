@@ -88,6 +88,17 @@ extension NavigationChecks {
       guard await toggleBanner("Show banner", on: form, open: true) else {
         return check(false, "missing sheet banner")
       }
+      press("Detail")
+      guard await waitUntil({ ready(form) && button("Pop")?.window != nil }) else {
+        return check(false, "detail did not open")
+      }
+      press("Pop")
+      guard await waitUntil({ ready(form) && button("Show banner")?.window != nil }) else {
+        return check(false, "detail did not close")
+      }
+      guard button("Pick")?.window != nil else {
+        return check(false, "push closed the covered banner")
+      }
       press("Pick")
       guard await waitUntil({ ready(form.presentedViewController) || shows("busy") }),
         let picker = form.presentedViewController, let done = control("Done", in: picker.view)
