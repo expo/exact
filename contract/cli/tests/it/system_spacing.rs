@@ -115,9 +115,11 @@ fn only_apple_hosts_have_the_systems_distances() {
     // The word somewhere else in the plan refuses no gap that is computed.
     let counted = r#"component App:
   state size = 4
+  action grow:
+    size = size + 1
   view:
     column gap=size:
-      button "-exact-system" press=set(size, size + 1)
+      button "-exact-system" press=grow
 "#;
     let saved = compile(counted).unwrap_or_else(|e| panic!("{e}"));
     assert!(exact_core_plan::needs_system_spacing(&saved));
