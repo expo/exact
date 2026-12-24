@@ -269,7 +269,7 @@ impl ColdControls {
             let choice = pick(self.choice_reader, "if(e===0){replayChoice(n,p);continue;}");
             let refuse = self.logged("if(refused)for(const [,e] of log)if(e.call)e(refused);");
             let send = self.logged("if(e.call){e();continue;}");
-            format!("function drain(refused){{const log=r._log||[];{clear}{refuse}if(!refused)for(const {item} of log){{{send}{choice}if(e instanceof Event&&e.isTrusted)acts.get(n)?.call(n,e);}}acts=null;}}")
+            format!("function drain(refused){{const log=r._log||[];{clear}{refuse}if(!refused)for(const {item} of log){{{send}{choice}if(e instanceof Event&&e.isTrusted){{const action=acts.get(n);action?.call(n,e);}}}}acts=null;}}")
         };
         // Restoration can change a field without firing input after the last recorded event.
         let handoff = if self.routed && (self.reader || self.choice_reader) {
@@ -1377,12 +1377,7 @@ impl Hooks {
     ) {
         let record = body(adoption);
         if self.activates_early() || self.adopt_discrete || self.continuation && self.text_rows {
-            let reads = if record.contains("adopting") {
-                ",fresh,adopting"
-            } else {
-                pick(record.contains("fresh"), ",fresh")
-            };
-            hooks.binding = format!("function controlRow(node,row{reads}){{{record}}}");
+            hooks.binding = format!("function controlRow(node,row,fresh,adopting){{{record}}}");
             if self.continuation {
                 let (setup, retained) = if self.activates_early() {
                     let staged = format!("if(source&&!node._control&&!fresh){{const pending={{}};controlEarly.push([pending,{value}]);coldModels.set(node,pending);return;}}const pending=coldModels.get(node);if(pending){{if('model'in pending)node.model=pending.model;coldModels.delete(node);}}");
@@ -1403,8 +1398,7 @@ impl Hooks {
                     "{setup}function controlRow(node,row,fresh){{{retained}}}"
                 ));
             }
-            let fresh = pick(!reads.is_empty() || self.continuation, ",fresh");
-            hooks.record = format!("if(row.control)controlRow(node,row{fresh});");
+            hooks.record = "if(row.control)controlRow(node,row,fresh);".into();
         } else {
             hooks.record = format!("if(row.control){{{record}}}");
         }

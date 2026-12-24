@@ -1354,14 +1354,6 @@ impl<'p> Plan<'p> {
         (uses.is_empty() && slots.is_empty()).then_some((nodes, regions))
     }
 
-    /// Whether a region, component or slot outside any arm draws rows before `order` in a parent.
-    pub(crate) fn rows_before(&self, parent: Option<exact_plan::NodesId>, order: u32) -> bool {
-        let (_, regions, uses, slots) = self.children_all(parent, None);
-        regions.iter().any(|i| self.regions[*i].order < order)
-            || uses.iter().any(|i| self.component_uses[*i].order < order)
-            || slots.iter().any(|i| self.component_slots[*i].order < order)
-    }
-
     /// Whether an element of the root view holds this region and nothing else.
     pub(crate) fn only_region(&self, parent: exact_plan::NodesId, id: usize) -> bool {
         self.sole_children(Some(parent), None) == Some((&[], &[id]))
