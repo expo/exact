@@ -1000,6 +1000,11 @@ pub(crate) fn roots<'a>(
         .filter(|(_, r)| !r.notfound && r.parent.is_none())
 }
 
+/// Whether a route other than the first root has neither a parent nor `tab`.
+pub(crate) fn loose_root(plan: &Plan) -> bool {
+    roots(plan).any(|(id, r)| !r.tab && Some(id) != first_root(plan))
+}
+
 pub(crate) fn multiple_roots(plan: &Plan) -> bool {
     roots(plan).nth(1).is_some()
 }

@@ -18,7 +18,7 @@ mod press;
 mod scalar;
 use press::PressRows;
 mod data_arms;
-pub(crate) use data_arms::{mentions, RouteTargets};
+pub(crate) use data_arms::{reads_route, RouteTargets};
 mod data_library;
 pub(crate) mod data_split;
 mod eligibility;

@@ -81,31 +81,114 @@ fn stack_entry(plan: &Plan, arm: exact_plan::ArmsId, depth: u64) -> bool {
             || crate::route_scroll::entry_tabs(plan, each).is_some())
 }
 
-/// Whether a conditional's test compares the current route's name, or a visit's, with `name`.
-pub(crate) fn mentions(plan: &Plan, id: usize, name: &str) -> bool {
+/// Whether what a region shows can depend on which route is open. Every read of the router and
+/// of a visit counts, also through a derive or what the callers of a component pass, except those
+/// that cannot tell routes apart: the plain loops over the stack and the tabs, the length of the
+/// stack, and a visit's number, fragment and search parameters. A form that this does not know
+/// therefore counts. A state counts by its first value. What a resource replies is data, whatever
+/// its request reads.
+pub(crate) fn reads_route(plan: &Plan, id: usize) -> bool {
     let row = &plan.regions[id];
-    let Some(router) = plan.router.map(|id| u64::from(id.0)) else {
+    let each = exact_plan::RegionsId(id as u32);
+    let plain = crate::route_scroll::router_tabs(plan, each)
+        || crate::route_scroll::entry_tabs(plan, each).is_some();
+    !plain
+        && route_read(
+            plan,
+            (row.arm, row.subject),
+            [None; 3],
+            false,
+            &mut BTreeSet::new(),
+        )
+}
+
+type Scoped = (Option<exact_plan::ArmsId>, exact_plan::Code);
+type Step = Option<(O, u64)>;
+
+/// `after` holds the instructions that take the code's result. `argument` says that a call passes
+/// the code to a component, whose view can stand outside the loops around the call.
+fn route_read(
+    plan: &Plan,
+    at: Scoped,
+    after: [Step; 3],
+    argument: bool,
+    seen: &mut BTreeSet<String>,
+) -> bool {
+    // A derive can be read in more than one way.
+    if !seen.insert(format!("{at:?}{after:?}{argument}")) {
         return false;
+    }
+    let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(at.1))
+        .map(Result::unwrap)
+        .collect();
+    let router = plan.router.map(|id| u64::from(id.0));
+    let is = |step: Step, f: Stdlib| step == Some((O::Call, f as u64));
+    let anonymous = |visit: [Step; 2]| {
+        matches!(visit[0], Some((O::Field, 0 | 5)))
+            || is(visit[0], Stdlib::Fragment)
+            || matches!(visit[0], Some((O::Str, _))) && is(visit[1], Stdlib::SearchParam)
     };
-    let ops = crate::active::walk(plan, vec![row.subject]);
-    let equality = |i: usize| (i..ops.len()).find(|&i| matches!(ops[i].op, O::Eq | O::Ne));
-    let names_route = |i: usize| match ops[i].op {
-        O::Field => ops[i].args[0] == 1,
-        O::LoadDerive => {
-            super::only_route_names(plan, plan.derives[ops[i].args[0] as usize].body, router)
+    ops.iter().enumerate().any(|(i, op)| {
+        let rest = ops[i + 1..].iter().take_while(|op| op.op != O::Return);
+        let mut rest = rest.map(|op| Some((op.op, op.args[0]))).chain(after);
+        let next: [Step; 3] = std::array::from_fn(|_| rest.next().flatten());
+        match op.op {
+            O::LoadSlot if Some(op.args[0]) == router => {
+                !(is(next[0], Stdlib::Top) && anonymous([next[1], next[2]])
+                    || is(next[0], Stdlib::Depth)
+                    || is(next[0], Stdlib::Stack) && is(next[1], Stdlib::Length))
+            }
+            // A state starts from the page that opened, so its first value can name the route.
+            O::LoadSlot => {
+                let slot = &plan.slots[op.args[0] as usize];
+                route_read(plan, (slot.owner, slot.init), next, argument, seen)
+            }
+            O::LoadItem | O::LoadBound => {
+                let scope = at.0.map(|arm| crate::expr::Scope::at_arm(plan, arm));
+                let from = scope.and_then(|scope| scope.frame_region(op.args[0]));
+                from.is_some_and(|from| {
+                    crate::route_scroll::router_tabs(plan, from)
+                        || match crate::route_scroll::entry_tabs(plan, from) {
+                            Some(_) => !anonymous([next[0], next[1]]),
+                            None => argument && binds_routes(plan, from),
+                        }
+                })
+            }
+            O::LoadDerive => {
+                let derive = &plan.derives[op.args[0] as usize];
+                let mut codes = passed(plan, op.args[0] as u32);
+                let argument = argument || !codes.is_empty();
+                if codes.is_empty() {
+                    codes.push((derive.owner, derive.body));
+                }
+                let mut codes = codes.into_iter();
+                codes.any(|at| route_read(plan, at, next, argument, seen))
+            }
+            _ => false,
         }
-        _ => false,
-    };
-    ops.iter().any(|i| match i.op {
-        O::LoadSlot => i.args[0] == router,
-        O::LoadItem => row.arm.is_some_and(|arm| stack_entry(plan, arm, i.args[0])),
-        _ => false,
-    }) && ops.iter().enumerate().any(|(i, op)| {
-        op.op == O::Str
-            && plan.str(StrId(op.args[0] as u32)) == name
-            // Either side of the comparison can hold the literal.
-            && equality(i).is_some_and(|at| names_route(at - 1) || at == i + 1 && i > 0 && names_route(i - 1))
     })
+}
+
+/// Whether a loop or a match binds what the router holds, as over `stack(nav).map(e => e.name)`.
+/// A resource's reply is data, also where the route chooses among its rows.
+fn binds_routes(plan: &Plan, from: exact_plan::RegionsId) -> bool {
+    let subject = vec![plan.region(from).subject];
+    reads_route(plan, from.0 as usize)
+        && !plan.any_instruction(subject, |op| op.op == O::LoadResource)
+}
+
+/// What each call of a component passes for the parameter `derive`, and the arm it stands in.
+fn passed(plan: &Plan, derive: u32) -> Vec<Scoped> {
+    let Some((def, index)) = plan.component_prop(derive) else {
+        return Vec::new();
+    };
+    let calls = plan.component_uses.iter().filter(|site| site.def == def);
+    calls
+        .filter_map(|site| {
+            let arg = site.args.iter().nth(index as usize)?;
+            Some((plan.caller_arm(site), plan.arg(arg).expr))
+        })
+        .collect()
 }
 
 #[derive(Default)]

@@ -198,14 +198,46 @@ fn names_are_checked_before_anything_is_built() {
         (json!(["settings"]), "does not declare"),
         (json!(["admin", "admin"]), "duplicate"),
         (json!("admin"), "array"),
+        (json!(["notfound"]), "It is the notfound route"),
     ] {
-        let (result, _temp) = publish(&app(OWN, "", 2), Some(names), Default::default());
+        let source = app(OWN, "", 2).replacen("component App", "  notfound\ncomponent App", 1);
+        let (result, _temp) = publish(&source, Some(names), Default::default());
         assert!(
             result.findings.iter().any(|f| f.message.contains(why)),
             "{:?}",
             result.findings
         );
     }
+    let plan = |source: &str| contract::compile(source).unwrap();
+    let two = plan(&app(OWN, "", 2));
+    let one = plan("routes nav:\n  home \"/\"\ncomponent App:\n  view:\n    text top(nav).name\n");
+    for (plan, client_shell, why) in [
+        (&two, false, None),
+        (&two, true, Some("client shell")),
+        (&one, false, Some("two or more routes")),
+    ] {
+        let manifest = json!({"web_routes": {"separate": ["home"], "client_shell": client_shell}});
+        let refused = contract::separate_routes(&manifest, plan).err();
+        assert_eq!(refused.is_some(), why.is_some(), "{refused:?}");
+        assert!(refused
+            .unwrap_or_default()
+            .contains(why.unwrap_or_default()));
+    }
+}
+
+/// A check publishes nothing, so it reads the names and leaves the rest to the release.
+#[test]
+fn a_check_leaves_separation_to_the_release() {
+    // A literal argument leaves out an arm, and a second build checks the references in it.
+    let notice = "component Notice(shown: bool):\n  view:\n    column:\n      text \"N\"\n      if shown:\n        text \"Shown\"\n";
+    let source = app(OWN, PUSHES, 14) + "      Notice(shown=false)\n" + notice;
+    let (result, temp) = publish(&source, Some(json!(["admin"])), Default::default());
+    assert_eq!(result.findings[0].id, "web.route-not-separate");
+    let findings = {
+        let mut session = contract::CompileSession::new();
+        crate::check_session(&temp.path().join("app.contract"), &mut session)
+    };
+    assert!(findings.is_empty(), "{findings:?}");
 }
 
 fn copy(from: &Path, to: &Path) {
@@ -222,6 +254,11 @@ fn copy(from: &Path, to: &Path) {
 
 /// `read-routes` with the given routes listed, on the data split it already uses.
 fn listed_read_routes(names: Value, work: PublicationWork) -> Envelope {
+    read_routes(names, "", work)
+}
+
+/// The `read-routes` app with `extra` before the end of its view.
+fn read_routes(names: Value, extra: &str, work: PublicationWork) -> Envelope {
     let temp = tempfile::tempdir().unwrap();
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/route-loading/read-routes");
     copy(&from, temp.path());
@@ -230,6 +267,11 @@ fn listed_read_routes(names: Value, work: PublicationWork) -> Envelope {
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     manifest["web_routes"]["separate"] = names;
     std::fs::write(&path, manifest.to_string()).unwrap();
+    let path = temp.path().join("app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let end = "      text \"End\"";
+    assert!(source.contains(end));
+    std::fs::write(&path, source.replace(end, &format!("{extra}{end}"))).unwrap();
     build(temp.path(), &temp.path().join("site"), work)
 }
 
@@ -314,5 +356,270 @@ fn a_first_load_follows_every_form_that_fetches_as_the_page_opens() {
     assert_eq!(
         read,
         ["a.js", "regions/b.js", "regions/c.js", "regions/e.js"]
+    );
+}
+
+/// The build cannot settle a second view for the other route, however its test names the route:
+/// by a part of the name, by ruling out the other route, or through a component.
+#[test]
+fn every_form_of_an_unsettled_test_is_seen() {
+    let late = |test: &str| format!("      if {test}:\n        text \"ADMIN-VIEW late\"\n");
+    let calls = |call: &str, indent: &str| format!("{indent}{call}\n").repeat(3);
+    let panel = "component Late:\n  view:\n    column:\n      text \"ADMIN-VIEW late\"\n      text \"More\"\n";
+    let flag = "component Flag(show: bool):\n  view:\n    column:\n      text \"Shared\"\n      if show:\n        text \"ADMIN-VIEW late\"\n";
+    let fold = "component Fold(show: bool):\n  slot\n  view:\n    column:\n      text \"Fold\"\n      if show:\n        children\n";
+    let outer = "component Outer(shown: bool):\n  view:\n    column:\n      text \"Outer\"\n      Flag(show=shown)\n";
+    for (name, view) in [
+        ("prefix", late("n > 0 && top(nav).name.startsWith(\"adm\")")),
+        ("suffix", late("n > 0 && top(nav).name.endsWith(\"min\")")),
+        (
+            "slice",
+            late("n > 0 && top(nav).name.slice(0, 3) == \"adm\""),
+        ),
+        (
+            "list",
+            late("n > 0 && [\"admin\", \"none\"].includes(top(nav).name)"),
+        ),
+        (
+            "others ruled out",
+            late("n > 0 && top(nav).name != \"home\""),
+        ),
+        (
+            "component",
+            "      if n > 0 && top(nav).name == \"admin\":\n".to_owned()
+                + &calls("Late()", "        ")
+                + panel,
+        ),
+        (
+            "argument",
+            calls("Flag(show=n > 0 && top(nav).name == \"admin\")", "      ") + flag,
+        ),
+        (
+            "forwarded argument",
+            calls("Outer(shown=n > 0 && top(nav).name == \"admin\")", "      ") + outer + flag,
+        ),
+        (
+            "lower case",
+            late("n > 0 && top(nav).name.toLowerCase() == \"admin\""),
+        ),
+        ("address", late("n > 0 && top(nav).url == \"/admin\"")),
+        ("parameter", late("n > 0 && top(nav).params.id == \"7\"")),
+        (
+            "loop",
+            "      for i in range(n > 0 && top(nav).name == \"admin\" ? 1 : 0) key=i:\n        text \"ADMIN-VIEW late\"\n".into(),
+        ),
+        (
+            "list of the stack",
+            late("n > 0 && stack(nav).map(e => e.name).includes(\"admin\")"),
+        ),
+        (
+            "tab",
+            "      for t in nav.tabs key=t.name:\n        if n > 0 && t.name == \"admin\":\n          text \"ADMIN-VIEW late\"\n".into(),
+        ),
+        (
+            "argument inside each view",
+            ["home", "admin"].map(|route| format!(
+                "      if top(nav).name == \"{route}\":\n        Flag(show=n > 0 && top(nav).name == \"admin\")\n"
+            )).concat() + flag,
+        ),
+        ("saved router", late("n > 0 && top(saved).name == \"admin\"")),
+        (
+            "children",
+            "      Fold(show=n > 0 && top(nav).name == \"admin\"):\n        text \"ADMIN-VIEW late\"\n".repeat(2) + fold,
+        ),
+        (
+            "match on a visit",
+            "      Flag(show=false)\n      match stack(nav).at(-1):\n        some(e):\n".to_owned()
+                + "          Flag(show=n > 0 && e.name == \"admin\")\n        none:\n          text \"None\"\n"
+                + flag,
+        ),
+        (
+            "loop over saved names",
+            "      Flag(show=false)\n      for name in stack(saved).map(e => e.name) key=name:\n".to_owned()
+                + "        Flag(show=n > 0 && name == \"admin\")\n"
+                + flag,
+        ),
+        (
+            "loop over names",
+            "      Flag(show=false)\n      for name in stack(nav).map(e => e.name) key=name:\n".to_owned()
+                + "        Flag(show=n > 0 && name == \"admin\")\n"
+                + flag,
+        ),
+        (
+            "visit in a let",
+            "      for e in stack(nav) key=e.id:\n        let late = n > 0 && e.name == \"admin\"\n".to_owned()
+                + "        if n > 0:\n          if late:\n            text \"ADMIN-VIEW late\"\n",
+        ),
+        (
+            "else of another route",
+            "      if n < 1 && top(nav).name == \"home\":\n        text \"Shared\"\n".to_owned()
+                + "      else:\n        text \"ADMIN-VIEW late\"\n",
+        ),
+    ] {
+        let mut source = app(OWN, "", 14) + &view;
+        if name.contains("saved") {
+            source = source.replacen("  state n = 0\n", "  state n = 0\n  state saved = nav\n", 1);
+        }
+        if name == "parameter" {
+            let item = "    item \"/item/:id\" render=request\n";
+            source = source.replacen("    admin", &format!("{item}    admin"), 1);
+        }
+        let (result, temp) = publish(&source, None, Default::default());
+        assert_eq!(result.exit_code, 0, "{name}: {:?}", result.findings);
+        assert!(
+            first_load(&temp, "index.html").contains("ADMIN-VIEW late"),
+            "{name}"
+        );
+        let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
+        assert_eq!(result.exit_code, 1, "{name}: {}", result.result);
+        assert!(
+            refusal(&result).contains("cannot tie"),
+            "{name}: {}",
+            refusal(&result)
+        );
+    }
+    // A shared view may depend on the state, on the depth of the stack, or on a settled name, and
+    // another page may draw the component on its own.
+    let settled =
+        "      if top(nav).name == \"home\":\n        if n > 0:\n          text \"More\"\n";
+    let both = "      if top(nav).name == \"home\":\n".to_owned()
+        + &calls("Late()", "        ")
+        + "      if n > 0 && top(nav).name == \"admin\":\n        Late()\n"
+        + panel;
+    let fragment = late("n > 0 && fragment(top(nav)) == \"heading\"");
+    let depth = late("n > 0 && stack(nav).length > 1");
+    for view in [depth, fragment, settled.into(), both] {
+        let source = app(OWN, "", 14) + &view.replace("ADMIN-VIEW late", "Back");
+        let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
+        assert_eq!(result.exit_code, 0, "{view}: {:?}", result.findings);
+    }
+}
+
+/// A dormant page holds no view of its own. The module that wakes it does.
+#[test]
+fn a_dormant_page_answers_for_the_module_that_wakes_it() {
+    let shell: String = (0..120)
+        .map(|i| format!("      text `SHELL line {i} of the frame every route shares ${{n}}`\n"))
+        .collect();
+    let source =
+        app(OWN, "", 120).replacen("      link href=", &format!("{shell}      link href="), 1);
+    let dormant = |temp: &tempfile::TempDir| {
+        let index = read(temp, "index.html");
+        assert!(index.contains("type=\"importmap\"") && super::keys(&index).is_empty());
+    };
+    let (result, temp) = publish(&source, Some(json!(["admin"])), Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    dormant(&temp);
+
+    let late = "      if n > 0 && top(nav).name == \"admin\":\n        text \"ADMIN-VIEW late\"\n";
+    let source = source + late;
+    let (result, temp) = publish(&source, None, Default::default());
+    dormant(&temp);
+    let loading = &result.result["route_loading"];
+    assert_eq!(
+        loading["not_separate"]["admin"]["kind"], "untraced",
+        "{loading}"
+    );
+    let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
+    assert!(
+        refusal(&result).contains("cannot tie"),
+        "{}",
+        refusal(&result)
+    );
+}
+
+/// Every page draws the root of each tab, so no tab loads separately. A tab panel waits instead.
+#[test]
+fn a_loop_over_the_tabs_opens_each_root() {
+    let report = |panel: &str| {
+        let source = format!(
+            "routes nav:\n  tab home \"/\" render=build\n  tab admin \"/admin\" render=build\n\
+             component App:\n  state n = 0\n  action inc:\n    n = n + 1\n  view:\n    column:\n\
+             \x20     button press=inc:\n        text `count ${{n}}`\n\
+             \x20     for t in nav.tabs key=t.name:\n        column{panel}:\n\
+             \x20           for e in t.stack key=e.id:\n              column:\n\
+             \x20               if e.name == \"home\":\n                  text \"HOME-VIEW\"\n\
+             \x20               if e.name == \"admin\":\n                  text \"ADMIN-VIEW\"\n"
+        );
+        let (result, _temp) = publish(&source, None, Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        result.result["route_loading"]["not_separate"]["admin"]["kind"].clone()
+    };
+    assert_eq!(report(""), "always_open");
+    let inner = report(" id=t.name role=\"tabpanel\":\n          column");
+    assert_eq!(inner, "always_open");
+    assert_ne!(report(" id=t.name role=\"tabpanel\""), "always_open");
+}
+
+/// A loop over the stack draws the first root under every page, whatever its key.
+#[test]
+fn a_loop_over_the_stack_opens_the_first_root() {
+    let kinds = |routes: &str, key: &str, names: [&str; 2]| {
+        let views = names.map(|name| {
+            format!("        if e.name == \"{name}\":\n          text \"VIEW {name}\"\n")
+        });
+        let source = format!(
+            "routes nav:\n{routes}component App:\n  view:\n    column:\n\
+             \x20     for e in stack(nav) key={key}:\n{}",
+            views.concat()
+        );
+        let (result, _temp) = publish(&source, None, Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let loading = result.result["route_loading"]["not_separate"].clone();
+        names.map(|name| loading[name]["kind"].clone())
+    };
+    let flat = "  home \"/\" render=build\n  about \"/about\" render=build\n";
+    for key in ["e.id", "`visit-${e.id}`"] {
+        let [home, about] = kinds(flat, key, ["home", "about"]);
+        assert_eq!(home, "always_open");
+        assert_ne!(about, "always_open");
+    }
+    // The tab under a section is the root of the section's own page.
+    let nested = "  section \"/section\" render=build:\n    tab home \"/\" render=build:\n      detail \"/detail\" render=build\n";
+    let [home, detail] = kinds(nested, "e.id", ["home", "detail"]);
+    assert_eq!(home, "always_open");
+    assert_ne!(detail, "always_open");
+}
+
+/// Routes that only share a view have none to load separately.
+#[test]
+fn a_view_that_two_routes_share_is_neither_routes_own() {
+    let source = "routes nav:\n  home \"/\" render=build\n  docs \"/docs\" render=build\n  help \"/help\" render=build\n\
+        component App:\n  view:\n    column:\n      if top(nav).name == \"home\":\n        text \"HOME-VIEW\"\n\
+        \x20     if [\"docs\", \"help\"].includes(top(nav).name):\n        text \"SUPPORT-VIEW\"\n";
+    let (result, _temp) = publish(source, Some(json!(["docs"])), Default::default());
+    assert!(
+        refusal(&result).contains("cannot tie"),
+        "{}",
+        refusal(&result)
+    );
+}
+
+/// The transactional split opens a route without a parent as a tab, which the router does not.
+#[test]
+fn a_parentless_route_beside_a_tab_gets_no_waiver() {
+    let nested = "  home \"/\" render=build:\n    admin";
+    let beside = "  tab home \"/\" render=build\n  admin";
+    let source = app(OWN, "", 14).replacen(nested, beside, 1);
+    let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
+    let why = refusal(&result);
+    assert!(why.contains("index.html carries its view"), "{why}");
+}
+
+/// Views of one shape share an emitter that computes their keys, so no script spells them.
+#[test]
+fn an_unsettled_view_with_a_computed_key_is_refused() {
+    let views = ["North", "South"].map(|to| {
+        format!(
+            "        column:\n          button press=choose(\"{to}\"):\n            text draft\n"
+        )
+    });
+    let extra = "      if count > 0 && entry.name == \"about\":\n".to_owned() + &views.concat();
+    let result = read_routes(json!(["about"]), &extra, Default::default());
+    assert_eq!(result.exit_code, 1, "{}", result.result);
+    assert!(
+        refusal(&result).contains("cannot tie"),
+        "{}",
+        refusal(&result)
     );
 }

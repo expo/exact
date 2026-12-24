@@ -40,7 +40,13 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
         return Vec::new();
     }
     let mut shared = holding(app.iter().copied());
-    let links = crate::region_tx::blockers(plan);
+    let mut links = crate::region_tx::blockers(plan);
+    if links == [WEIGHT] {
+        links.extend(holding([
+            (crate::height_drag::releases(plan), HEIGHT_DRAG),
+            (crate::routes::loose_root(plan), LOOSE_ROOT),
+        ]));
+    }
     let mut data = regions::data_blockers(plan);
     data.extend(holding([
         (plan.facts.replies.enabled(), READER),
@@ -68,6 +74,8 @@ pub(crate) const READER: &str = "The page has a live Markdown reader";
 pub(crate) const PANES: &str = "The routes draw in split panes";
 pub(crate) const SURFACE: &str = "The app has a drawing, world, motion, media or module surface";
 pub(crate) const WINDOW_MODE: &str = "The app changes the window's mode";
+const LOOSE_ROOT: &str = "A route other than the first root has neither a parent nor tab";
+pub(crate) const HEIGHT_DRAG: &str = "A height drag must answer its first pointer move";
 pub(crate) const ROUTE_TESTS: &str =
     "Fewer than two conditionals test top(nav).name, and an else does not count";
 pub(crate) const WEIGHT: &str = "The routes' views are too small to repay the loader";
@@ -92,11 +100,12 @@ impl Loading {
     }
 }
 
-/// What a route's name selects: the arm of each conditional it settles, and the nodes left.
+/// The nodes a route's page can draw, and those it can draw without passing a test of the open
+/// route that its name does not settle, as in `open && top(nav).name == "admin"`.
 #[derive(Default)]
 struct Drawn {
-    arms: BTreeMap<u32, usize>,
     nodes: BTreeSet<usize>,
+    settled: BTreeSet<usize>,
 }
 
 /// What each published route draws, by route index.
@@ -118,70 +127,72 @@ fn drawn(plan: &Plan, documents: &[(String, String)]) -> Result<BTreeMap<usize, 
         targets.observe(plan, &runner);
         runners.insert(index, runner);
     }
+    let routed: Vec<u32> = (0..plan.regions.len())
+        .filter(|&id| regions::reads_route(plan, id))
+        .map(|id| id as u32)
+        .collect();
+    let draws = |arms| -> BTreeSet<usize> {
+        let mut selected = plan.selection();
+        selected.facts.route_arms = Some(arms);
+        let nodes = selected.nodes.iter().enumerate();
+        nodes
+            .filter(|(_, n)| regions::included(&selected, n.parent, n.arm))
+            .map(|(id, _)| id)
+            .collect()
+    };
     Ok(runners
         .into_iter()
         .map(|(index, runner)| {
+            // No arm has this index, so nothing under a region with it is drawn.
+            const CLOSED: usize = usize::MAX;
+            let name = plan.str(plan.routes[index].name);
             let mut arms = regions::selection(plan, &runner);
-            arms.extend(targets.excluded(plan.str(plan.routes[index].name)));
-            let mut selected = plan.selection();
-            selected.facts.route_arms = Some(arms.clone());
-            let nodes = selected
-                .nodes
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| regions::included(&selected, n.parent, n.arm))
-                .map(|(id, _)| id)
-                .collect();
-            (index, Drawn { arms, nodes })
+            arms.extend(targets.excluded(name));
+            let nodes = draws(arms.clone());
+            // A test written inside the route's own view belongs to it. One in a component that
+            // the view calls does not: its argument can name another route.
+            let own: BTreeMap<u32, usize> = targets.excluded(name).collect();
+            let within = |id: u32| {
+                let mut path = plan.arm_path(plan.regions[id as usize].arm);
+                path.any(|(arm, region)| {
+                    own.get(&region.0) == Some(&0)
+                        && plan.region(region).arms.iter().next() == Some(arm)
+                })
+            };
+            for &id in routed.iter().filter(|&&id| !within(id)) {
+                arms.entry(id).or_insert(CLOSED);
+            }
+            // Children stand in the caller's view, but show only where the component puts them.
+            let mut known = 0;
+            while known != arms.len() {
+                known = arms.len();
+                for slot in &plan.component_slots {
+                    let at = slot.arm.or_else(|| plan.node(slot.parent?).arm);
+                    let mut path = plan.arm_path(at);
+                    if path.any(|(_, region)| arms.get(&region.0) == Some(&CLOSED)) {
+                        let frames = plan.component_use_frames.iter();
+                        let calls =
+                            frames.filter(|frame| plan.component_use(frame.use_id).def == slot.def);
+                        for arm in calls.filter_map(|frame| frame.slot_arm) {
+                            arms.insert(plan.arm(arm).region.0, CLOSED);
+                        }
+                    }
+                }
+            }
+            let settled = draws(arms);
+            (index, Drawn { nodes, settled })
         })
         .collect())
 }
 
-/// A route's own nodes, and those its name guards beside a test the build cannot settle for
-/// another route, as in `open && top(nav).name == "admin"`.
-fn owned(
-    plan: &Plan,
-    drawn: &BTreeMap<usize, Drawn>,
-    route: usize,
-) -> (BTreeSet<usize>, BTreeSet<usize>) {
-    let name = plan.str(plan.routes[route].name);
-    let tests: BTreeSet<u32> = (0..plan.regions.len())
-        .filter(|&id| {
-            plan.regions[id].kind == exact_plan::RegionKind::When
-                && regions::mentions(plan, id, name)
-        })
-        .map(|id| id as u32)
-        .collect();
-    let guards = |node: usize| {
-        let row = plan.node(exact_plan::NodesId(node as u32));
-        let mut at = (row.parent, row.arm);
-        std::iter::from_fn(move || loop {
-            if let Some(arm) = at.1 {
-                let region = plan.arm(arm).region;
-                let row = plan.region(region);
-                at = (row.parent, row.arm);
-                return Some(region.0);
-            }
-            let row = plan.node(at.0?);
-            at = (row.parent, row.arm);
-        })
-    };
-    let (mut own, mut unsettled) = (BTreeSet::new(), BTreeSet::new());
-    for &node in &drawn[&route].nodes {
-        let mut others = drawn
-            .iter()
-            .filter(|(r, other)| **r != route && other.nodes.contains(&node))
-            .peekable();
-        if others.peek().is_none() {
-            own.insert(node);
-        } else if !tests.is_empty()
-            && others.any(|(_, other)| {
-                guards(node).any(|id| tests.contains(&id) && !other.arms.contains_key(&id))
-            })
-        {
-            unsettled.insert(node);
-        }
-    }
+/// A route's own nodes, and those that other routes draw only under a test they do not settle.
+/// A node that another route draws without one is a shared view.
+fn owned(drawn: &BTreeMap<usize, Drawn>, route: usize) -> (BTreeSet<usize>, BTreeSet<usize>) {
+    let others = || drawn.iter().filter(|(&r, _)| r != route).map(|(_, d)| d);
+    let nodes = drawn[&route].nodes.iter().copied();
+    let (drawn_too, own) = nodes.partition(|node| others().any(|page| page.nodes.contains(node)));
+    let mut unsettled: BTreeSet<usize> = drawn_too;
+    unsettled.retain(|node| !others().any(|page| page.settled.contains(node)));
     (own, unsettled)
 }
 
@@ -206,12 +217,16 @@ fn keys(script: &str) -> BTreeSet<usize> {
 }
 
 /// The files a script or document fetches as it runs: `import("…")`, `verifiedRegion("…"`,
-/// the press loader it declares and a script's `src="…"`. A loader that waits for a visit takes its path from a table instead.
+/// the press loader it declares, a script's `src="…"` and the module that wakes a dormant page.
+/// A loader that waits for a visit takes its path from a table instead.
 fn loads<'a>(text: &'a str, html: bool) -> impl Iterator<Item = &'a str> {
     let after = |mark: &'static str| {
         text.match_indices(mark)
             .filter_map(move |(at, _)| text[at + mark.len()..].split('"').next())
     };
+    // A dormant page's script runs from the one module its import map lists, on the first input.
+    let dormant = html && text.contains("verifiedRegion(e[0].slice(1),e[1])");
+    let wakes = after("\"integrity\":{\"").take(usize::from(dormant));
     let sources = html
         .then(|| {
             text.match_indices("<script").filter_map(|(at, _)| {
@@ -224,6 +239,7 @@ fn loads<'a>(text: &'a str, html: bool) -> impl Iterator<Item = &'a str> {
     after("import(\"")
         .chain(after("verifiedRegion(\""))
         .chain(after("const regionPress=\""))
+        .chain(wakes)
         .chain(sources)
         .map(|path| path.trim_start_matches('/'))
 }
@@ -281,9 +297,10 @@ pub(crate) fn read(
             .ok()
             .filter(|&i: &usize| i < plan.routes.len())
     };
+    let listed: BTreeSet<&str> = documents.iter().map(|(_, file)| file.as_str()).collect();
     let shells = files
         .keys()
-        .filter(|file| !documents.iter().any(|(_, at)| at == *file))
+        .filter(|file| !listed.contains(file.as_str()))
         .filter_map(|file| Some((shell(file)?, file.as_str())));
     let first_loads: Vec<_> = documents
         .iter()
@@ -294,7 +311,7 @@ pub(crate) fn read(
     let mut loading = Loading::default();
     for &route in drawn.keys().filter(|&&i| authored(i)) {
         let name = plan.str(plan.routes[route].name);
-        let (own, unsettled) = owned(plan, &drawn, route);
+        let (own, unsettled) = owned(&drawn, route);
         match kept(plan, route, &own, &unsettled, &first_loads, &scripts) {
             Some(why) => drop(loading.not_separate.insert(name.into(), why)),
             None => loading.separate.push(name.into()),
@@ -329,7 +346,7 @@ pub(crate) fn require(
             fix = format!("Draw its view in its own `if top(nav).name == {name:?}`");
         }
         Some(Kept::AlwaysOpen) => {
-            why.push_str("Every other route is its child, so every page opens it.");
+            why.push_str("Every page opens it, as a parent or as the root of a tab.");
         }
         Some(Kept::Untraced) => {
             why.push_str("Another page holds a view the build cannot tie to a route.");
@@ -373,10 +390,34 @@ fn kept(
     scripts: &Scripts,
 ) -> Option<Kept> {
     let name = plan.str(plan.routes[route].name);
-    if own.is_empty() && unsettled.is_empty() {
-        return Some(Kept::NoView);
+    if own.is_empty() {
+        let shared = !unsettled.is_empty();
+        return Some(if shared { Kept::Untraced } else { Kept::NoView });
     }
-    let opens = |at: usize| regions::data_split::chain(plan, at).contains(&name);
+    // A loop over the stack draws the visits below the open one as well, and a loop over the
+    // tabs draws the root of each, unless a tab panel waits for its tab.
+    let regions = (0..plan.regions.len() as u32).map(exact_plan::RegionsId);
+    let loops: Vec<_> = regions
+        .filter_map(|id| Some((id, crate::route_scroll::visits(plan, id)?)))
+        .collect();
+    let tabs = loops
+        .iter()
+        .any(|&(id, tab)| tab && !regions::data_split::in_tab_panel(plan, id));
+    let parent = crate::routes::stack_parent(plan);
+    let below = |&at: &usize| match &plan.routes[at] {
+        row if row.notfound => crate::routes::first_root(plan),
+        row => parent(row).map(|at| at as usize),
+    };
+    // A tab can have a parent, and the first root stands under every route without one.
+    let stands_on = |at| {
+        let mut line = std::iter::successors(Some(at), below).take(plan.routes.len());
+        line.any(|at| at == route)
+    };
+    let opens = |at: usize| {
+        regions::data_split::chain(plan, at).contains(&name)
+            || tabs && plan.routes[route].tab
+            || !loops.is_empty() && stands_on(at)
+    };
     let others: Vec<_> = first_loads.iter().filter(|(at, ..)| !opens(*at)).collect();
     if others.is_empty() {
         return Some(Kept::AlwaysOpen);
@@ -397,7 +438,7 @@ fn kept(
     // A node drawn under a computed key is in no list of keys, so one that is missing could be
     // in any script that draws a view.
     let hidden = own
-        .iter()
+        .union(unsettled)
         .any(|node| !scripts.values().any(|script| script.0.contains(node)));
     others
         .iter()

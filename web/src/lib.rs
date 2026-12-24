@@ -312,9 +312,11 @@ fn prepare_for(
     };
     // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
     if let Some(unpruned) = source.1.unpruned() {
+        let mut census = census::Census::default();
+        census.check_only = true;
         prepare_for(
             options,
-            &mut census::Census::default(),
+            &mut census,
             None,
             cold_entries,
             drawing_transport,
@@ -354,6 +356,7 @@ fn prepare_for(
         } else {
             "The navigation bindings emitted no cold activation".into()
         };
+        census.check_only = previous.check_only;
         census.prepare_requests = previous.prepare_requests;
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
@@ -1233,7 +1236,9 @@ fn prepare_inner(
             route_loading::blocked(&plan, split, &app_rules)
         })
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the route table"))?;
-        route_loading::require(&plan, map, app, loading.as_ref())?;
+        if !census.check_only {
+            route_loading::require(&plan, map, app, loading.as_ref())?;
+        }
         loading
     } else {
         None

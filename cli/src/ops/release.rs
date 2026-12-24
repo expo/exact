@@ -1005,7 +1005,9 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         return Outcome::refused(envelope.findings);
     }
     result["bundle"] = json!(options.out.display().to_string());
-    result["route_loading"] = envelope.result["route_loading"].clone();
+    if let Some(loading) = envelope.result.get("route_loading") {
+        result["route_loading"] = loading.clone();
+    }
     let mut outcome = Outcome::new(
         result,
         format!("build web ({profile}, {flavor}): {}", envelope.text),

@@ -141,7 +141,9 @@ pub(crate) fn check_eligible(
     literal_regions: bool,
     request_regions: bool,
 ) -> bool {
-    !(options.development
+    !(plan.router.is_none()
+        || plan.routes.len() < 2
+        || options.development
         || options.fragment.is_some()
         || census.embed.is_some()
         || snapshot
@@ -160,9 +162,11 @@ fn holds_mark(plan: &Plan) -> bool {
         .any(|s| marks.iter().any(|mark| s.contains(mark)))
 }
 
-/// Whether the split's weight is all that keeps an unsplit app off it.
+/// Whether the split's weight is all that keeps an unsplit app off it. The split opens a route
+/// without a parent as a tab, and the router opens it on the first root, so an app with such a
+/// route gets no waiver.
 pub(crate) fn only_weight(plan: &Plan) -> bool {
-    !holds_mark(plan) && blockers(plan) == [WEIGHT]
+    !(holds_mark(plan) || routes::loose_root(plan)) && blockers(plan) == [WEIGHT]
 }
 
 /// Every rule of the plan's own that keeps it off this splitter. The weight is measured only

@@ -127,6 +127,8 @@ pub(crate) struct Census {
     pub paired_documents: BTreeSet<String>,
     pub edit_scheme: &'static str,
     pub edit_only: bool,
+    /// The build only checks the app, so the release decides which routes load separately.
+    pub check_only: bool,
     pub keep_omitted_style_reader: bool,
     pub edit_environment: String,
     pub shadow_edit: Option<ShadowEdit>,

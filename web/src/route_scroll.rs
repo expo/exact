@@ -22,10 +22,17 @@ pub(super) fn router_projection(plan: &Plan, code: Code, op: Opcode, arg: u64) -
 }
 
 pub(crate) fn router_tabs(plan: &Plan, id: RegionsId) -> bool {
+    item_key(plan, plan.region(id).key) && tab_rows(plan, id)
+}
+
+fn tab_rows(plan: &Plan, id: RegionsId) -> bool {
     let row = plan.region(id);
-    row.kind == RegionKind::Each
-        && item_key(plan, row.key)
-        && router_projection(plan, row.subject, Opcode::Field, 1)
+    row.kind == RegionKind::Each && router_projection(plan, row.subject, Opcode::Field, 1)
+}
+
+/// Whether a loop draws visits, under any key: `Some(true)` for the stacks of the tabs.
+pub(crate) fn visits(plan: &Plan, id: RegionsId) -> Option<bool> {
+    Some(visit_frame(plan, id, tab_rows)?.is_some())
 }
 
 // An entry row comes from the router's stack or the stack of one of its tabs.
@@ -41,8 +48,17 @@ pub(super) fn entry_tabs(plan: &Plan, id: RegionsId) -> Option<Option<RegionsId>
 // A direct stack has no tab. For a tab stack, keep the same lexical depth
 // its subject uses, including any intervening loops or conditionals.
 pub(super) fn entry_frame(plan: &Plan, id: RegionsId) -> Option<Option<(RegionsId, u64)>> {
+    item_key(plan, plan.region(id).key).then_some(())?;
+    visit_frame(plan, id, router_tabs)
+}
+
+fn visit_frame(
+    plan: &Plan,
+    id: RegionsId,
+    tabs: fn(&Plan, RegionsId) -> bool,
+) -> Option<Option<(RegionsId, u64)>> {
     let stack = plan.region(id);
-    (stack.kind == RegionKind::Each && item_key(plan, stack.key)).then_some(())?;
+    (stack.kind == RegionKind::Each).then_some(())?;
     if router_projection(plan, stack.subject, Opcode::Call, Stdlib::Stack as u64) {
         return Some(None);
     }
@@ -50,7 +66,7 @@ pub(super) fn entry_frame(plan: &Plan, id: RegionsId) -> Option<Option<(RegionsI
         projection(plan, stack.subject, Opcode::Field, 1).filter(|i| i.op == Opcode::LoadItem)?;
     let scope = Scope::at_arm(plan, stack.arm?);
     let tabs_id = scope.frame_region(tab.args[0])?;
-    router_tabs(plan, tabs_id).then_some(Some((tabs_id, tab.args[0])))
+    tabs(plan, tabs_id).then_some(Some((tabs_id, tab.args[0])))
 }
 
 pub(crate) fn private_paths(plan: &Plan) -> bool {

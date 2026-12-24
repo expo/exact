@@ -1,6 +1,6 @@
 //! Which routed apps split, and which cold documents keep their whole activation.
 use super::*;
-use crate::route_loading::{holding, ROUTE_TESTS, WINDOW_MODE};
+use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, WINDOW_MODE};
 
 pub(crate) fn can_defer(plan: &Plan) -> bool {
     // A local route move or stack expression can use earlier entries.
@@ -105,7 +105,7 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
         || route_addressed(plan, has_request_render)
         || local_state_share;
     let unshared = if has_request_render {
-        "A route that reads data has render=request"
+        "A route has render=request"
     } else if plan.resources.is_empty() {
         "The app has only local state and fewer than eight routes"
     } else {
@@ -118,10 +118,7 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
             "A press runs a command the browser allows only during the press",
         ),
         (crate::window_mode::enabled(plan), WINDOW_MODE),
-        (
-            crate::height_drag::releases(plan),
-            "A height drag must answer its first pointer move",
-        ),
+        (crate::height_drag::releases(plan), HEIGHT_DRAG),
     ])
 }
 
