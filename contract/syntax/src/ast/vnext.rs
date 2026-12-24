@@ -643,6 +643,13 @@ impl crate::File {
         self.vnext().map_or(&[], |v| &v.holes)
     }
 
+    /// Whether `b` is the stub a verified preview provides for an omitted action.
+    pub fn is_preview_fallback(&self, b: &crate::Binding) -> bool {
+        self.vnext()
+            .and_then(|v| self.components[0].provides.get(v.preview_fallbacks.clone()))
+            .is_some_and(|stubs| stubs.contains(b))
+    }
+
     /// Default expression for a prop or inject, when declared.
     pub fn prop_default(&self, component: &str, prop: &str) -> Option<&Expr> {
         self.vnext()?

@@ -580,7 +580,8 @@ fn expand_once(
         }],
     };
     let defaults = vnext::root_defaults(app_root, &mut root, &mut ctx);
-    let mut subst = Subst::values(&defaults, &records);
+    let default_names = defaults.keys().cloned().collect();
+    let mut subst = Subst::new(&defaults, &records).with_value_only(&default_names);
     use_node::root_providers(&mut ctx, &mut subst, app_root);
     // The implicit not-found screen wraps the expanded outlet (LLP 1116.009 D2).
     let outlet_view = routes::expand_outlets(file, &source.view);

@@ -58,13 +58,8 @@ impl Provided {
 }
 
 pub(super) fn root_providers(ctx: &mut Ctx<'_>, subst: &mut Subst<'_, Expr>, app_root: bool) {
-    let fallbacks = ctx
-        .file
-        .vnext()
-        .filter(|_| app_root)
-        .map(|v| &v.preview_fallbacks);
-    for (i, b) in ctx.file.components[0].provides.iter().enumerate() {
-        let origin = if fallbacks.is_some_and(|r| r.contains(&i)) {
+    for b in &ctx.file.components[0].provides {
+        let origin = if app_root && ctx.file.is_preview_fallback(b) {
             Origin::Fallback
         } else {
             Origin::View
@@ -83,16 +78,25 @@ pub(super) fn bind_injects<'a>(
 ) {
     let mut missing = Vec::new();
     for (index, p) in c.injects.iter().enumerate() {
-        let provided = ctx.provides.iter().rev().find(|b| b.name == p.name);
-        let value = provided
-            .map(|b| b.value.clone())
-            .or_else(|| ctx.file.filled_default(&c.name, &p.name));
-        let Some(value) = value else {
-            missing.push(index);
-            bind(p.name.clone(), absent(span));
-            continue;
+        let action = p.ty.as_ref().is_some_and(is_action);
+        let provided = ctx
+            .provides
+            .iter()
+            .rev()
+            .find(|b| b.name == p.name && (action || b.origin != Origin::Fallback));
+        let value = match provided {
+            // A type around a provided name would make it a computed argument.
+            Some(b) if action || !typed && !untyped_leaf(&b.value) => b.value.clone(),
+            Some(b) => ascribe_input(p, b.value.clone(), typed),
+            None => match ctx.file.filled_default(&c.name, &p.name) {
+                Some(default) => ascribe_input(p, default, typed),
+                None => {
+                    missing.push(index);
+                    absent(span)
+                }
+            },
         };
-        bind(p.name.clone(), ascribe_input(p, value, typed));
+        bind(p.name.clone(), value);
     }
     if !missing.is_empty() {
         refuse_missing_injects(c, span, ctx, missing);
@@ -103,7 +107,7 @@ pub(super) fn bind_injects<'a>(
 /// substitution erases the component boundary.
 fn ascribe_input(p: &Param, value: Expr, typed: bool) -> Expr {
     match &p.ty {
-        Some(ty) if !is_action(ty) && (typed || ty.contains_enum() || untyped_leaf(&value)) => {
+        Some(ty) if untyped_leaf(&value) || ty.contains_enum() || typed && !is_action(ty) => {
             let span = value.span();
             Expr::Typed(Box::new(value), ty.clone(), span)
         }
