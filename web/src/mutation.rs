@@ -65,24 +65,14 @@ pub(crate) fn script(
         return Err(why.into());
     }
     let deferred_local = census.split_regions && !cold && no_requests;
-    let local = deferred_local
-        || crate::tx_opt::no_delivery_routed(plan, development, cold)
-        || crate::list_window::enabled(plan) && no_requests && plan.timers.is_empty() && !cold
-        || ((!development || crate::window_mode::enabled(plan) && plan.axes.len() == 1)
-            && (crate::projection::nodes::controlled(plan)
-                || plan.facts.local_style_turn()
-                || crate::mode::retained(plan))
-            && !crate::commands::enabled(plan)
-            && plan.router.is_none_or(|router| {
-                plan.facts.local_style_turn()
-                    && !crate::routes::enabled(plan)
-                    && unread_router(plan, router)
-            })
-            || crate::commands::selected(plan).scheme && !crate::commands::browser(plan)
-            || plan_hover)
-            && no_requests
-            && (plan.timers.is_empty() || plan_hover)
-            && !cold;
+    let local = selection::local(
+        plan,
+        development,
+        cold,
+        no_requests,
+        deferred_local,
+        plan_hover,
+    );
     if census.split_regions && local {
         local_request_rows(plan)?;
     }
@@ -99,28 +89,9 @@ pub(crate) fn script(
     let cap_plan = app.as_ref().unwrap_or(plan);
     crate::bindings::select_graph(cap_plan);
     crate::bindings::share_graph(cap_plan, plan);
-    let instances = crate::bindings::scoped(cap_plan)
-        || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
-        || authored.map_or_else(
-            || {
-                cap_plan
-                    .slots
-                    .iter()
-                    .any(|s| s.owner.is_some() && crate::resource::sources::delayed(cap_plan, s))
-            },
-            crate::routes::expanded,
-        );
+    let instances = selection::instances(plan, cap_plan, authored);
     let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
-    let flat = !cold
-        && !crate::regions::eligible(plan)
-        && ((plan.facts.tx_split && !plan.regions.is_empty())
-            || plan.regions.iter().enumerate().any(|(id, r)| {
-                crate::regions::included(plan, r.parent, r.arm)
-                    && (r.kind != exact_plan::RegionKind::When
-                        || crate::routes::joined(plan)
-                        || plan.facts.binding_graph.get()
-                        || census.route_targets.contains(id))
-            }));
+    let flat = selection::flat(plan, census, cold);
     plan.facts.flat_view.set(flat);
     let reached = slots(plan);
     if let Some(continuation) = authored.filter(|original| original.facts.cold_region.is_some()) {
@@ -180,14 +151,8 @@ pub(crate) fn script(
     }
     let launch = !page.request_head.sources.is_empty();
     let routed = crate::routes::activated(plan, development);
-    let standalone = routed
-        && census.embed.is_none()
-        && local
-        && !development
-        && census.fragment.is_none()
-        && !census.split_regions
-        && !census.literal_regions
-        && crate::routes::standalone(authored.unwrap_or(plan));
+    let standalone =
+        routed && local && !development && selection::standalone(authored.unwrap_or(plan), census);
     if standalone {
         js.push_str(&crate::routes::codec::opening(plan));
         js.push_str(&crate::routes::opening_address());
@@ -330,6 +295,7 @@ pub(crate) fn script(
             census.settings.as_ref(),
         )?);
     }
+    let initial = js.len();
     for (i, id) in reached.iter().enumerate() {
         census.record(format!("slot {id}"), "script");
         let init = crate::web_persist::wrap_init(
@@ -354,6 +320,7 @@ pub(crate) fn script(
     if let Some(initializers) = initializers {
         js.push_str(&initializers);
     }
+    let mut early_equality = js[initial..].contains("equal(");
     use std::fmt::Write;
     for pre in ["const read=()=>[", "],restore=v=>{["] {
         js.push_str(pre);
@@ -409,7 +376,9 @@ pub(crate) fn script(
     }
     let guards = routed && !plan.route_guards.is_empty();
     if guards {
-        js.push_str(&crate::routes::emit_guards(plan, &reached)?);
+        let checks = crate::routes::emit_guards(plan, &reached)?;
+        early_equality |= !startup && checks.contains("equal(");
+        js.push_str(&checks);
         js.push_if(!startup, "routeGuardEnforce();");
     }
     let f = &plan.facts;
@@ -452,7 +421,13 @@ pub(crate) fn script(
         || plan.facts.fixed_text_range.get()
         || plan.facts.fixed_buttons.get().is_some()
         || plan.facts.filtered_text.get();
+    let ranges_only = if f.tx_split {
+        instances && crate::resource::range_rows::split_ranges_only(cap_plan)
+    } else {
+        direct_ranges
+    };
     let root_only = direct_ranges
+        && ranges_only
         && (no_requests || crate::resource::sources::subscription_only(plan))
         && crate::resource::range_rows::root_cache(plan);
     let instances = instances && !root_only;
@@ -854,11 +829,23 @@ pub(crate) fn script(
     js.push_str(crate::wall_time::elements(plan));
     // A stream callback may be the only reader of a derive.
     crate::live_replies::emit(plan, census, &mut js);
+    // Timers and stream callbacks can be the only callers of a field command.
+    let commands = crate::commands::selected(plan);
+    if commands.fields {
+        runtime.patch(
+            "/*field-command*/",
+            pick(
+                commands.field_command.get(),
+                include_str!("field-command.js"),
+            ),
+        )?;
+    }
     let has_derives = !plan.facts.derive_functions.borrow().is_empty()
         || (plan.facts.tx_split && !plan.derives.is_empty());
     // A derive can run before the transaction body. Define its helpers beside it.
+    // The first values and guards run before that body, so they need it with the first definitions.
     let equality = pick(
-        (!cold || has_derives) && crate::expr::Helper::Equal.needed(plan),
+        (has_derives || !cold && !early_equality) && crate::expr::Helper::Equal.needed(plan),
         crate::derive::equality(),
     );
     if !cold {
@@ -882,7 +869,7 @@ pub(crate) fn script(
             .iter()
             .any(|r| r.kind == exact_plan::RegionKind::Each);
     let needs_each = plan.facts.view_each.get() || plan.facts.filtered_text.get();
-    if needs_each || !cold && !direct_ranges && !omit_dead_each {
+    if needs_each || !cold && !ranges_only && !omit_dead_each {
         let each = crate::resource::RUNTIME
             .lines()
             .find(|s| s.starts_with("function each("))
@@ -1462,6 +1449,8 @@ pub(crate) fn script(
 
 #[path = "mutation_gates.rs"]
 mod gates;
+#[path = "mutation_selection.rs"]
+mod selection;
 pub(crate) use gates::{
     can_cycle_gates, guard_gates, guarded, keyed_gate, order_route_gates, repeat_page_gates,
     resource_gate, unread_router,
