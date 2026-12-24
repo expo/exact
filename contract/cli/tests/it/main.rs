@@ -209,3 +209,4 @@ mod shared_derives;
 
 mod fonts;
 mod modules;
+mod persist_records;
