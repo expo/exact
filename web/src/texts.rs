@@ -1,9 +1,10 @@
 //! Localized texts on the web (LLP 1060). The locale slot changes only once
 //! the selected table is available, and the document's language follows it.
 use crate::control_emission::{choose, pick};
+use crate::regions::Edit;
 use crate::resource::{comma, quote};
 use crate::{census::Census, events::Template, plan::Plan};
-use exact_plan::{LocalesRow, Opcode, Stdlib, StrId};
+use exact_plan::{Code, LocalesRow, Opcode, Stdlib, StrId};
 use std::collections::{BTreeMap, BTreeSet};
 
 const DIR: &str = "exact-texts";
@@ -60,13 +61,25 @@ pub(crate) fn document<'a>(plan: &'a Plan, declared: Option<&'a str>) -> (&'a st
     (tag, base.is_some_and(|row| row.rtl))
 }
 
-/// Whether the page can need the table of a language other than its base.
+/// Whether the page can change to a language other than its base.
 pub(crate) fn loads(plan: &Plan) -> bool {
     plan.locales.len() > 1 && slot(plan).is_some()
 }
 
 fn slots<'a>(plan: &'a Plan) -> impl Iterator<Item = usize> + 'a {
     writes(plan).filter_map(|id| crate::resource::slots(plan).iter().position(|&s| s == id))
+}
+
+/// Whether one of these expressions shows a text or a date in the reader's language, also as an
+/// argument of a component.
+pub(crate) fn translated(plan: &Plan, shown: impl Iterator<Item = Code>) -> bool {
+    let mut found = false;
+    if loads(plan) {
+        crate::active::view_inputs(plan, shown.collect(), false, |op, id| {
+            found |= op == Opcode::LoadSlot && writes(plan).any(|slot| slot == id);
+        });
+    }
+    found
 }
 
 fn slot(plan: &Plan) -> Option<usize> {
@@ -344,23 +357,28 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     }
     js.push_str(&shown(plan, census, picker));
     let lookup = lookup(plan);
-    if let Some(slot) = slot.filter(|_| plan.locales.len() > 1) {
+    if loads(plan) {
         let mut write = comma(slots(plan).map(|i| format!("write({i},l)")));
         if slots(plan).count() > 1 {
             write = format!("({write})");
         }
-        let (current, apply) = if clock {
+        // A continuation can start with only the text slot in the reader's language.
+        let mut stale = slots(plan)
+            .map(|i| format!("s{i}!==l"))
+            .collect::<Vec<_>>()
+            .join("||");
+        if slots(plan).count() > 1 {
+            stale = format!("({stale})");
+        }
+        let (stale, apply) = if clock {
             (
-                "$textsReady".to_owned(),
+                "$textsReady!==l".to_owned(),
                 "$textsReady=l;platformSample(true);".to_owned(),
             )
         } else if picker {
-            (
-                format!("s{slot}"),
-                format!("turn(()=>{{if($wanted===l){write};}});"),
-            )
+            (stale, format!("turn(()=>{{if($wanted===l){write};}});"))
         } else {
-            (format!("s{slot}"), format!("turn(()=>{write});"))
+            (stale, format!("turn(()=>{write});"))
         };
         // A catalog is always an object. A null entry marks its pending
         // fetch until it completes or a failure makes the tag retryable.
@@ -374,7 +392,7 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
             ), dir = DIR));
         }
         js.push_str(&format!(
-            "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}}}"
+            "if($wanted===l&&!hidden&&r.isConnected&&{stale}){{{apply}}}"
         ));
     } else {
         js.push_str(&format!(
@@ -388,12 +406,32 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     }
     js.push('}');
     js.push_if(plan.facts.development, "if(!globalThis.exactSessionCold){");
+    js.push_str(FIRST_SELECT);
     js.push_str(concat!(
-        "queueMicrotask($textsSelect);addEventListener('languagechange',$textsSelect);",
+        "addEventListener('languagechange',$textsSelect);",
         "r.addEventListener('exact-retire',()=>removeEventListener('languagechange',$textsSelect),{once:true});"
     ));
     js.push_if(plan.facts.development, "}");
     Ok(js)
+}
+
+const FIRST_SELECT: &str = "queueMicrotask($textsSelect);";
+
+/// The edits of a continuation to this `runtime`, which starts at `start` in the script. Its first
+/// view reads the language that the document has loaded. It requests a table that the document still
+/// waits for, but only once it runs, since a continuation can be replaced before.
+pub(crate) fn continued(plan: &Plan, runtime: &str, start: usize) -> impl Iterator<Item = Edit> {
+    let select = runtime.find(FIRST_SELECT).map(|at| {
+        let later = format!(
+            "regionSetup.push(()=>{});",
+            FIRST_SELECT.trim_end_matches(';')
+        );
+        Edit::at(start + at, FIRST_SELECT, later)
+    });
+    let loaded = "for(const l in regionState.texts)$texts[l]=regionState.texts[l]||undefined;";
+    let end = start + runtime.len();
+    let texts = (!plan.texts.is_empty()).then(|| Edit::at(end, "", loaded.into()));
+    select.into_iter().chain(texts)
 }
 
 #[cfg(test)]
