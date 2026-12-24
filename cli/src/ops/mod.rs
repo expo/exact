@@ -14,6 +14,7 @@ mod linux;
 pub mod lsp;
 pub mod module;
 pub mod operations;
+mod providers;
 pub mod release;
 pub mod signing;
 mod stage;
