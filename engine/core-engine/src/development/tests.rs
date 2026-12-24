@@ -527,3 +527,33 @@ fn native_toggle_records_the_popover_handler() {
     assert_eq!(detail.handler.as_deref(), Some("changed"));
     assert_eq!(engine.state(&["visible".into()]).unwrap(), ["true"]);
 }
+
+#[test]
+fn row_timer_limit_names_the_task_and_its_instances() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  view:
+    column:
+      for id in range(5000) key=id:
+        Avatar()
+component Avatar:
+  state late = false
+  task fallback mount:
+    after(600, show)
+  action show:
+    late = true
+  view:
+    text "row"
+"#,
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    assert_eq!(engine.session.as_ref().unwrap().armed_timers().len(), 5000);
+    let error = engine.test_clock(TestClock::Advance(600.)).unwrap_err();
+    assert!(
+        error.contains("Avatar") && error.contains("fallback") && error.contains("5000"),
+        "{error}"
+    );
+}

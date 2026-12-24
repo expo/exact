@@ -57,13 +57,18 @@ component Result:
 component Clock:
   state ticks = 0
   task refresh mount:
-    every(1000, tick)
+    every(1000, tick, wait=idle)
   action tick:
     ticks = ticks + 1
   view:
     text(ticks.toString())
 "#;
-    let path = app.write("app.contract", source);
+    let supported = source.replace(", wait=idle", "");
+    let path = app.write("app.contract", &supported);
+    assert!(contract::CompileSession::new()
+        .migration_task_warnings(&path, [])
+        .is_empty());
+    app.write("app.contract", source);
     let warnings = contract::CompileSession::new().migration_task_warnings(&path, []);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("`task refresh`"), "{warnings:?}");

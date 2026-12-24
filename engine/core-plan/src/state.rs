@@ -1046,6 +1046,14 @@ fn instance_lives<'a, const SELECT: u32>(
         }
         other => (other, None),
     };
+    staged_lives::<SELECT>(region, outer, windows)
+}
+
+fn staged_lives<'a, const SELECT: u32>(
+    region: &'a MountedRegion,
+    outer: Option<&'a RegionChange>,
+    windows: Option<&'a list::forest::Changes>,
+) -> Vec<&'a Instances<Value>> {
     let mut live = vec![match outer {
         Some(RegionChange::Whole { live, .. }) => live,
         Some(RegionChange::Rows(patch)) => (region.rows.as_ref())
@@ -1071,12 +1079,7 @@ fn boot_instance_timers<const DATA: bool, const SELECT: u32>(
         return Ok(());
     }
     let lives = instance_lives::<SELECT>(state, None);
-    let changes = BTreeMap::new();
-    let none = LocalWrites::new();
-    let now = state.now_ms;
-    let armed =
-        timers::reconcile::<DATA>(plan, state, &lives, &changes, &none, Some(questions), now)?;
-    state.instance_timers = armed;
+    state.instance_timers = timers::mount::<DATA>(plan, state, &lives, Some(questions))?;
     Ok(())
 }
 

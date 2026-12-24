@@ -156,6 +156,24 @@ pub(super) fn inline_element(
     } else {
         inline_nodes(children, subst, ctx)
     };
+    let mut children = children?;
+    // The list measures one flow element. A retained component call has no element
+    // of its own until its factory runs.
+    if has_virtualized {
+        if let [Node::Each { body, .. }] = children.as_mut_slice() {
+            if matches!(body.as_slice(), [Node::Use { name, .. }] if !ctx.file.components[ctx.component_index[name.as_str()]].tasks.is_empty())
+            {
+                *body = vec![Node::Element {
+                    tag: "column".into(),
+                    positional: Vec::new(),
+                    attrs: Vec::new(),
+                    children: std::mem::take(body),
+                    span,
+                    instance: ctx.instance,
+                }];
+            }
+        }
+    }
     ctx.row_blocked = blocked;
     ctx.popover_child = popover;
     ctx.tabs = tabs;
@@ -171,7 +189,7 @@ pub(super) fn inline_element(
         tag: tag.to_owned(),
         positional,
         attrs: out_attrs,
-        children: children?,
+        children,
         span,
         instance: ctx.instance,
     });

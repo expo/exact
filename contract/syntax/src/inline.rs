@@ -96,6 +96,8 @@ pub struct Expanded {
     pub root: Component,
     /// Keyed tasks with props substituted for clock analysis. Only their definitions emit timers.
     pub framed_tasks: Vec<crate::ast::Task>,
+    /// Inlined calls whose tasks must be retained on a definition before lowering.
+    pub task_frames: BTreeMap<String, crate::Span>,
     /// At-read instance expressions available for sharing during lowering.
     pub thunks: Vec<Thunk>,
     /// For each of `root.states`, what owns it.
@@ -555,6 +557,7 @@ fn expand_once(
         extra_mutations: Vec::new(),
         extra_tasks: Vec::new(),
         framed_tasks: Vec::new(),
+        task_frames: BTreeMap::new(),
         owned: Vec::new(),
         requests: BTreeMap::new(),
         visits: BTreeMap::new(),
@@ -623,6 +626,7 @@ fn expand_once(
     let expanded = Expanded {
         root,
         framed_tasks: ctx.framed_tasks,
+        task_frames: ctx.task_frames,
         thunks: ctx.thunks,
         owners,
         instances: ctx.instances,
@@ -704,6 +708,7 @@ struct Ctx<'a> {
     /// Component-owned `task`s lifted into the root (`owned::lift_tasks`).
     extra_tasks: Vec<crate::ast::Task>,
     framed_tasks: Vec<crate::ast::Task>,
+    task_frames: BTreeMap<String, crate::Span>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
     /// `Expanded::requests`.

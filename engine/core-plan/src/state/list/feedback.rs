@@ -3,6 +3,7 @@
 //! report at another width or another body than the last one's invalidates every
 //! measured height first: a row's height can follow either. After a change of body
 //! alone the mounted wrappers are then measured, since they stand at the new body.
+use super::super::staged_lives;
 use super::*;
 use crate::lists::{
     directional_lead, index::Window, jumps_window, WindowTarget, JUMP_THRESHOLD, QUIET_MARGIN,
@@ -939,6 +940,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let handles_end = report && handles_end;
         let mut diagnostic = None;
         let mut times = None;
+        let mut tasks = None;
+        let mut refused_task = None;
         let result = self.core.turn(|turn| {
             turn.with_baked_styles(baked, |turn| {
                 let staged = || {
@@ -1007,6 +1010,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             live.stage(turn, &mut names, state.now_ms, &live.context)?;
                         times = Some((Box::new(next), names));
                     }
+                    if const { SELECT & crate::TIMERS != 0 }
+                        && !confirmed
+                        && !self.plan.component_def_timers.is_empty()
+                    {
+                        let lives = match &change {
+                            FeedbackChange::Window(patch) => vec![&patch.live],
+                            FeedbackChange::Windows(edits, outer) => {
+                                staged_lives::<SELECT>(region, outer.as_ref(), Some(edits))
+                            }
+                        };
+                        tasks = Some(
+                            timers::mount::<DATA>(&self.plan, state, &lives, None).map_err(
+                                |e| {
+                                    refused_task = Some(e);
+                                    CoreFault::InvalidPlan
+                                },
+                            )?,
+                        );
+                    }
                     let journal = once(journal);
                     self.journal
                         .try_reserve(journal.len())
@@ -1017,6 +1039,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             })
         });
         let (change, feedback, journal) = result.map_err(|verdict| {
+            if let Some(error) = refused_task {
+                return error;
+            }
             if let Some(exact_plan::BindingsId(binding)) = refused_style.get() {
                 return ActionError::MalformedStyle { binding };
             }
@@ -1040,6 +1065,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let (list, live) = self.window_mut(id).expect("committed window");
                 patch.install(list, live);
             }
+        }
+        if let Some(tasks) = tasks {
+            self.state.as_mut().unwrap().instance_timers = tasks;
         }
         if let Some((next, names)) = times {
             self.state.as_mut().unwrap().live_times = Some(next);

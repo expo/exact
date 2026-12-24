@@ -159,6 +159,19 @@ impl<V> Context<V> {
         }
         right.next().is_none()
     }
+    /// Order of newly mounted calls, from the outermost row to the use site.
+    pub fn mount_path(&self) -> Vec<(u32, usize)> {
+        let mut path = Vec::new();
+        for f in core::iter::successors(self.0.as_deref(), |f| f.outer.0.as_deref()) {
+            if let Some((id, ..)) = f.component_use {
+                path.push((id, 0));
+            } else if let Some(index) = f.index {
+                path.push((f.region.unwrap_or_default(), index));
+            }
+        }
+        path.reverse();
+        path
+    }
     /// Look up the nearest captured value prop (LLP 1243.002 D2).
     pub fn component_prop(&self, derive: u32) -> Option<&V> {
         self.component_frames()
@@ -384,7 +397,7 @@ impl<V: Clone> Instances<V> {
     pub fn component_uses<'a>(
         &'a self,
         writes: &'a LocalWrites<V>,
-    ) -> impl Iterator<Item = (&'a str, u32, Context<V>)> + 'a {
+    ) -> impl Iterator<Item = (&'a Rc<str>, u32, Context<V>)> + 'a {
         self.frames.iter().filter_map(move |(address, frame)| {
             let (id, _, _) = frame.component_use.as_ref()?;
             let frame = if writes.get(&**address).is_some_and(|w| !w.is_empty()) {
@@ -402,7 +415,7 @@ impl<V: Clone> Instances<V> {
             } else {
                 frame.clone()
             };
-            Some((&**address, *id, Context(Some(frame))))
+            Some((address, *id, Context(Some(frame))))
         })
     }
     /// Enumerate the mounted frames that own a slot, with their enclosing row.

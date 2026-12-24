@@ -191,6 +191,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.state.as_ref()?.live_times.as_ref()?.reservation(id)
     }
 
+    /// The next due component task and its mounted owners, including earlier fires.
+    pub fn pending_component_timer(&self) -> Option<(&str, &str, usize)> {
+        let (_, crate::Due::Timer(i)) = self.task_due(false)? else {
+            return None;
+        };
+        let rows = &self.plan.component_def_timers;
+        let at = rows.partition_point(|r| r.timers.start as usize <= i);
+        let row = rows.get(at.checked_sub(1)?)?;
+        let instances = self
+            .state
+            .as_ref()?
+            .instance_timers
+            .keys()
+            .filter(|(id, _)| *id == i)
+            .count();
+        Some((
+            self.plan.str(self.plan.component_def(row.def).name),
+            self.plan.str(self.plan.timers[i].name),
+            instances,
+        ))
+    }
+
     /// Armed timers and their next firing timestamp in milliseconds.
     pub fn armed_timers(&self) -> Vec<(usize, f64)> {
         let Some(state) = self.state.as_ref() else {
@@ -1022,6 +1044,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     for ((i, address), t) in &state.instance_timers {
                         out.extend_from_slice(&(*i as u64).to_le_bytes());
                         blob(out, address.as_bytes());
+                        out.extend_from_slice(&t.order.to_le_bytes());
                         timer(out, &t.slot);
                     }
                 }

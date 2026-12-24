@@ -68,9 +68,10 @@ pub(super) fn image(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 fn arm_has_owned(plan: &Plan, root: exact_plan::ArmsId) -> bool {
-    plan.slots
-        .iter()
-        .any(|slot| plan.arm_path(slot.owner).any(|(id, _)| id == root))
+    let inside = |arm| plan.arm_path(arm).any(|(id, _)| id == root);
+    plan.slots.iter().any(|slot| inside(slot.owner))
+        || (!plan.component_def_timers.is_empty()
+            && plan.component_uses.iter().any(|site| inside(site.arm)))
 }
 
 pub(crate) fn lazy_parent(

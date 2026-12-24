@@ -492,6 +492,7 @@ fn attr_is_literal(
 /// caller supplies suitable SVG tints and action bindings.
 fn use_contexts<'a>(
     caller: &'a Component,
+    timed_rows: bool,
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
     untyped_actions: &BTreeMap<&str, BTreeSet<&str>>,
@@ -561,8 +562,9 @@ fn use_contexts<'a>(
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
-                let bad_list =
-                    tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none");
+                let bad_list = tag == "list"
+                    && !(timed_rows && crate::collection::is_virtual_list(tag, attrs))
+                    && !attr_is_literal(attrs, styles, "listStyle", "none");
                 let a11y_merge = attrs
                     .iter()
                     .any(|a| a.name == "a11y-merge" && matches!(a.value, Expr::Bool(true, _)));
@@ -681,8 +683,12 @@ pub(crate) fn prepare_with_expanded_tier(
     } else {
         BTreeSet::new()
     };
-    let single_use =
-        |name: &str| allow_frames && (keyed.contains(name) || expanded.unexpanded.contains(name));
+    let single_use = |name: &str| {
+        allow_frames
+            && (keyed.contains(name)
+                || expanded.task_frames.contains_key(name)
+                || expanded.unexpanded.contains(name))
+    };
     let mut inline_edits = HashSet::new();
     for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
         if instance != 0 && contract_syntax::inline::calls::joins_record_edits(action) {
@@ -769,11 +775,7 @@ pub(crate) fn prepare_with_expanded_tier(
             Err("has-state-action-or-host-decls")
         } else if !shareable {
             Err("has-host-or-ambient-decls")
-        } else if c.tasks.iter().any(|t| {
-            c.states.is_empty()
-                || t.kind == contract_syntax::TaskKind::Change
-                || !t.options.is_empty()
-        }) {
+        } else if !c.tasks.is_empty() && !c.supports_frame_tasks() {
             Err("task-needs-inline-owner")
         } else if stateless && typed && display_only(c, classes.is_some()) {
             Ok((false, BTreeSet::new()))
@@ -917,13 +919,21 @@ pub(crate) fn prepare_with_expanded_tier(
             expanded,
         );
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
-        let mut contexts = use_contexts(&ex.root, &style_map, &svg_tint_props, &untyped_actions);
+        let timed_rows = !expanded.task_frames.is_empty();
+        let mut contexts = use_contexts(
+            &ex.root,
+            timed_rows,
+            &style_map,
+            &svg_tint_props,
+            &untyped_actions,
+        );
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
         if allow_frames {
             for c in called.iter().skip(1) {
                 if keep.contains(&c.name) {
-                    let body_ctxs = use_contexts(c, &style_map, &svg_tint_props, &untyped_actions);
+                    let body_ctxs =
+                        use_contexts(c, timed_rows, &style_map, &svg_tint_props, &untyped_actions);
                     for (name, list) in body_ctxs {
                         body_called.insert(name);
                         for &(sp, ctx, _) in &list {
