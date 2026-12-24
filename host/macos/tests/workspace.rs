@@ -289,6 +289,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let outer = ShadowLayer {
         inset: false,
         drop: false,
+        glyph: false,
         offset_x: 1.,
         offset_y: 2.,
         blur: 8.,

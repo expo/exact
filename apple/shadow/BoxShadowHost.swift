@@ -5,12 +5,13 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
 
 @MainActor protocol AlphaShadows: AnyObject {
   func clear()
-  func place(_ view: UIView?, _ frame: CGRect) -> Bool
+  var input: CALayer? { get }
+  func place(_ view: UIView?, _ frame: CGRect, _ paint: CALayer?) -> Bool
   func paint(_ apply: (CALayer, ShadowLayer) -> Void)
 }
 
-private func shadowMount(_ view: some UIView) -> UIView { view }
-private func alphaShadows<T>(_: T) -> AlphaShadows? { nil }
+private func alphaShadows<T>(_: T, _: AlphaShadows?) -> AlphaShadows? { nil }
+private func filteredLayer<T>(_: T?) -> Bool { false }
 
 /// Session-owned outer and inset shadows (LLP 1258.003 D2).
 @MainActor final class BoxShadowHost {
@@ -71,7 +72,8 @@ private func alphaShadows<T>(_: T) -> AlphaShadows? { nil }
       exact_snapshot_side_text(snapshot.raw, SceneTable.boxshadow.rawValue, UInt64(id), $0)
     }
     var entry = entries[id] ?? Carriers()
-    let (targetView, paintLayer) = (session.views[id], session.independentPaint(id))
+    let targetView = session.views[id]
+    let paintLayer = groupedPaint(session, id) ? nil : session.layers[id]
     let targetHostLayer = paintLayer ?? targetView?.layer
     let wireChanged = entry.wire != wire
     if wireChanged {
@@ -80,8 +82,7 @@ private func alphaShadows<T>(_: T) -> AlphaShadows? { nil }
       entry.dynamic = parsed.contains { $0.lightRgba != $0.darkRgba }
       entry.outerSpecs = parsed.filter { !$0.inset && !$0.drop }
       entry.insetSpecs = parsed.filter(\.inset)
-      entry.alpha?.clear()
-      entry.alpha = alphaShadows(parsed)
+      entry.alpha = alphaShadows(parsed, entry.alpha)
       func resize(_ layers: inout [CALayer], count: Int, inset: Bool) {
         while layers.count > count { layers.removeLast().removeFromSuperlayer() }
         while layers.count < count {
@@ -107,7 +108,7 @@ private func alphaShadows<T>(_: T) -> AlphaShadows? { nil }
     let placement = session.placement(id)
     let frame = placement?.1 ?? node.frame
     let owner = targetView ?? placement?.0 ?? session
-    let dropChanged = entry.alpha?.place(targetView, frame) == true
+    let dropChanged = entry.alpha?.place(targetView, frame, paintLayer) == true
     entry.paint(for: owner, wireChanged: wireChanged || dropChanged)
     // UIKit can deliver an inherited scheme after the scene and scope walks have finished.
     let observed = entry.dynamic ? owner : nil
@@ -124,12 +125,15 @@ private func alphaShadows<T>(_: T) -> AlphaShadows? { nil }
     let sizeChanged = wireChanged || entry.size != frame.size
     let geometryChanged = sizeChanged || entry.baseCorner != baseCorner
     let (z, transform) = (targetHostLayer?.zPosition ?? 0, targetHostLayer?.transform)
-    let anchor =
-      paintLayer?.superlayer == nil ? targetView.map { shadowMount($0).layer } : paintLayer
+    let input = entry.alpha?.input ?? targetView?.layer
+    let anchor = paintLayer?.superlayer == nil ? input : paintLayer
 
     // Render outer layers in reverse authored order so layer 0 paints topmost behind the box.
     for (layer, spec) in zip(entry.outer, entry.outerSpecs.reversed()) {
       session.frameLayer(layer, frame)
+      if layer.superlayer !== anchor?.superlayer, let owner = targetHostLayer {
+        layer.opacity = owner.opacity
+      }
       if let transform, !CATransform3DEqualToTransform(layer.transform, transform) {
         layer.transform = transform
       }
@@ -185,7 +189,10 @@ private func alphaShadows<T>(_: T) -> AlphaShadows? { nil }
     entries[id] = entry
   }
 
-  func outerLayers(for id: UInt32) -> [CALayer] { entries[id]?.outer ?? [] }
+  func outerLayers(for id: UInt32) -> [CALayer] {
+    guard let entry = entries[id], !filteredLayer(entry.alpha?.input) else { return [] }
+    return entry.outer
+  }
   func retire(_ id: UInt32) {
     guard !entries.isEmpty, let entry = entries.removeValue(forKey: id) else { return }
     entry.unregister?()

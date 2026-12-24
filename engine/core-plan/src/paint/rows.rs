@@ -10,10 +10,29 @@ use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
 impl PaintRows {
     #[cfg(not(exact_core_product))]
-    pub(crate) fn inherit_filters(&self, previous: &Self) {
-        if let Some(filters) = previous.filters.get() {
-            self.filters.get_or_init(|| filters.clone());
+    pub(crate) fn inherit_filters(&self, plan: &Plan, previous: &Self) {
+        use crate::BindingKey;
+        let Some(old) = previous.filters.get() else {
+            return;
+        };
+        let Some(binding) = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_style(crate::vocab::StyleId::Filter))
+        else {
+            return;
+        };
+        // Mounted rows retain their choice indices. Resolve the original strings
+        // against this design without replaying a row's caller or item scope.
+        let old = old.choices.borrow();
+        let mut ordered: Vec<_> = old.iter().collect();
+        ordered.sort_unstable_by_key(|(_, index)| **index);
+        let next = self.filters.get_or_init(Default::default);
+        for (text, _) in ordered {
+            let op = (self.parse)(plan, &binding, &Value::str(text)).and_then(Op::from);
+            next.ops.push(op.unwrap_or(Op::Empty));
         }
+        *next.choices.borrow_mut() = old.clone();
     }
 
     pub(super) fn ensure(&self, plan: &Plan, declaration: u32) -> u64 {

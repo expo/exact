@@ -726,7 +726,7 @@ pub struct PaintRows {
     ops: OpSlab,
     dynamic_ops: OpSlab,
     #[cfg(not(exact_core_product))]
-    filters: OnceCell<alloc::rc::Rc<PreviewFilters>>,
+    filters: OnceCell<Box<PreviewFilters>>,
     cache: RefCell<PaintCache>,
     prepare_node: fn(&PaintRows, &Plan, &mut PaintCache, u32) -> u64,
     reads_body_cold: fn(&PaintRows, &Plan, u32, &mut BodyReads) -> bool,

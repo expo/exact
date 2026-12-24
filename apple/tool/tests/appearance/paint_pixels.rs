@@ -531,10 +531,11 @@ fn alpha_shadows_follow_glyphs_and_filtered_children() -> Result<()> {
     let source = super::paint_source(
         r##"component App:
   view:
-    column height="100%" justify-content="center" align-items="center" gap=80 background-color="#ffffff":
+    column height="100%" justify-content="center" align-items="center" gap=48 background-color="#ffffff":
       column width=120 height=60 filter="drop-shadow(36px 0 red) drop-shadow(0 36px blue)":
         view width=20 height=20 background-color="#000000"
-      text "88" font-size=40 color="#ffffff" background-color="#ffffff" text-shadow="0 4px #00ff00"
+      text "88" href="/next" font-size=40 color="#ffffff" background-color="#ffffff" text-shadow="0 4px #00ff00"
+      text "7" width=60 height=32 color="#ffffff" background-color="#ffffff" border-radius=4 filter="drop-shadow(72px 0 #ff00ff)"
 "##,
     )?;
     let product = build::build_app_core_from(
@@ -551,15 +552,18 @@ fn alpha_shadows_follow_glyphs_and_filtered_children() -> Result<()> {
     device.install(&product)?;
     let pid = device.start(&product, &[])?;
     let path = source.with_extension("png");
-    let mut counts = [0usize; 3];
+    let mut counts = [0usize; 4];
     for _ in 0..SCREENSHOT_ATTEMPTS {
         simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
         let image = Pixels::read(&path)?;
         counts.fill(0);
         let mut green = (image.height, 0);
         for y in (image.height / 4..image.height * 3 / 4).step_by(3) {
-            for x in (image.width / 4..image.width * 3 / 4).step_by(3) {
+            for x in (image.width / 8..image.width * 7 / 8).step_by(3) {
                 let rgb = image.rgb(x, y);
+                if rgb[0] > 200 && rgb[1] < 100 && rgb[2] > 200 {
+                    counts[3] += 1;
+                }
                 for i in 0..3 {
                     if rgb[i] > 200 && rgb[(i + 1) % 3] < 100 && rgb[(i + 2) % 3] < 100 {
                         counts[i] += 1;
@@ -572,18 +576,20 @@ fn alpha_shadows_follow_glyphs_and_filtered_children() -> Result<()> {
         }
         // The second filter casts both the child and its red shadow.
         // The green shadow must extend through the digits, beyond a four-point stripe.
-        if (100..600).contains(&counts[0])
+        // The last filter must see the whole rounded background of the label.
+        if counts[3] > 1500
+            && (100..600).contains(&counts[0])
             && counts[1] > 40
             && green.1 > green.0 + 20
             && counts[2] > counts[0] * 3 / 2
         {
-            eprintln!("Red, green and blue pixel samples {counts:?}");
+            eprintln!("Red, green, blue and magenta pixel samples {counts:?}");
             device.stop(pid)?;
             return device.delete();
         }
     }
     Err(
-        format!("expected one red child, green glyphs and two blue children, got {counts:?}")
+        format!("expected one red child, green glyphs, two blue children and a magenta label, got {counts:?}")
             .into(),
     )
 }

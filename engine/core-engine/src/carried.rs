@@ -601,11 +601,12 @@ pub(super) fn box_shadow_row(
     let paint = paint?;
     let mut out = Vec::new();
     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-    for layer in paint
+    for (layer, glyph) in paint
         .shadows
         .iter()
-        .chain(paint.text_shadow)
-        .chain(paint.drop_shadows.iter())
+        .map(|l| (l, false))
+        .chain(paint.text_shadow.map(|l| (l, true)))
+        .chain(paint.drop_shadows.iter().map(|l| (l, false)))
     {
         let [light_rgba, dark_rgba] = match layer.colour {
             exact_core_plan::paint::ShadowColour::Current => row
@@ -622,6 +623,7 @@ pub(super) fn box_shadow_row(
         out.push(exact_scene::shadow::ShadowLayer {
             inset: layer.inset,
             drop: layer.drop,
+            glyph,
             offset_x: finite(x),
             offset_y: finite(y),
             blur: finite(blur).max(0.0),

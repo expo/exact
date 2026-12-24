@@ -5,7 +5,8 @@
   "max_layers": 8,
   "flags": {
     "inset": 1,
-    "drop": 2
+    "drop": 2,
+    "glyph": 4
   },
   "header": {
     "bytes": 6,

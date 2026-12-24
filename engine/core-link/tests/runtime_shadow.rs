@@ -124,7 +124,8 @@ fn alpha_shadows_are_uikit_only_and_keep_each_declaration() {
     ] {
         let plan = compile(body);
         emit(&plan).unwrap();
-        assert!(exact_core_link::plan_uses_box_shadow(&plan));
+        assert!(!exact_core_link::plan_uses_box_shadow(&plan));
+        assert!(exact_core_link::plan_uses_alpha_shadow(&plan));
         assert!(!exact_core_link::plan_uses_foreground_blur(&plan));
         assert!(exact_core_link::emit_appkit(&plan, false, false, true, false).is_err());
         assert!(exact_core_link::emit_android(&plan).is_err());

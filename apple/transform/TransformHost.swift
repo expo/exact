@@ -2,6 +2,7 @@ import ObjectiveC
 import UIKit
 
 @inline(__always)
+private func filteredLayer<T>(_: T?) -> Bool { false }
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
 
 /// Session-owned model transforms.
@@ -39,7 +40,7 @@ final class TransformHost {
   }
 
   private func applyMatrix(_ matrix: CATransform3D, to id: UInt32, on session: SessionView) {
-    session.views[id]?.layer.transform = matrix
+    session.views[id].map({ shadowMount($0) })?.layer.transform = matrix
     #if APPEARANCE
       if !session.layers.isEmpty, let paintLayer = session.independentPaint(id) {
         paintLayer.transform = matrix
@@ -298,15 +299,19 @@ private final class PresentationPolicy {
   // A replacement takes its starting point from the displayed presentation.
   func finish(in host: SessionView, transformsOnly: Bool = false) {
     var next: [CALayer] = []
-    if let view { next.append(view.layer) }
+    if let view { next.append(shadowMount(view).layer) }
+    var face = view?.layer
     #if APPEARANCE
-      if let paint = host.layers[row.node] { next.append(paint) }
+      if let paint = host.layers[row.node] {
+        face = paint
+        if !filteredLayer(paint) { next.append(paint) }
+      }
     #endif
     if layers != next {
       previous.removeAll()
       layers = next
     }
-    if !transformsOnly, let background, let target = layers.last {
+    if !transformsOnly, let background, let target = face {
       background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled)
     }
     if row.transitions == 64 && row.continuous == 0 { return }
@@ -406,3 +411,5 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 @_transparent private func fadeOwner(_ layers: some BidirectionalCollection<CALayer>)
   -> CALayer?
 { layers.last }
+
+private func shadowMount(_ view: some UIView) -> UIView { view }

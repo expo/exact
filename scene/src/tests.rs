@@ -286,6 +286,7 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
         ShadowLayer {
             inset: false,
             drop: false,
+            glyph: false,
             offset_x: 0.0,
             offset_y: 4.0,
             blur: 12.0,
@@ -296,6 +297,7 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
         ShadowLayer {
             inset: true,
             drop: false,
+            glyph: false,
             offset_x: 1.5,
             offset_y: 2.0,
             blur: 6.0,
@@ -320,13 +322,15 @@ fn shadow_wire_codec_round_trips_multi_layer_and_inset_and_refuses_corrupt_wire(
     bad_ver[4] = 99;
     assert!(crate::shadow::decode_bytes(&bad_ver).is_err());
     let mut bad_flags = crate::shadow::encode_bytes(&layers).unwrap();
-    bad_flags[6] = 0x04;
+    bad_flags[6] = 0x08;
     assert!(crate::shadow::decode_bytes(&bad_flags).is_err());
     bad_flags[6] = 0x03;
     assert!(crate::shadow::decode_bytes(&bad_flags).is_err());
     let drop = ShadowLayer { inset: false, drop: true, spread: 0., ..layers[0] };
-    assert!(encode_base64_wire(&[drop; 10]).is_err());
-    let drop_layer = [[layers[0]; 8].as_slice(), &[drop; 9]].concat();
+    let glyph = ShadowLayer { glyph: true, ..drop };
+    assert!(encode_base64_wire(&[glyph; 2]).is_err());
+    assert!(encode_base64_wire(&[drop; 9]).is_err());
+    let drop_layer = [[layers[0]; 8].as_slice(), &[glyph], &[drop; 8]].concat();
     let mut mixed = crate::shadow::encode_bytes(&drop_layer).unwrap();
     mixed[6] = 2;
     assert!(crate::shadow::decode_bytes(&mixed).is_err());

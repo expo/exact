@@ -73,9 +73,9 @@ final class SceneScroll: SceneScrollBase {
     var content = Set<CALayer>()
     while let id = pending.popLast() {
       content.formUnion(outerShadowLayers(host, id))
-      if let backing = host.layers[id], !groupedPaint(host, id) { content.insert(backing) }
+      if let backing = host.independentPaint(id) { content.insert(backing) }
       if let view = host.views[id] {
-        content.insert(view.layer)
+        content.insert(shadowMount(view).layer)
       } else {
         pending += snapshot.children(id)
       }
@@ -191,7 +191,7 @@ private func sceneHitChild(
   if panSurface && scrollSurface == nil { scrollSurface = hit }
   return nil
 }
-@MainActor private func takesSceneHit(_ child: UIView) -> Bool {
+@MainActor func takesSceneHit(_ child: UIView) -> Bool {
   child is SceneControl || child is SessionView || (child.tag != 0 && !(child is UIScrollView))
 }
 private let hitTestSelector = #selector(UIView.hitTest(_:with:))
@@ -584,15 +584,17 @@ extension SessionView {
         navView.layer.zPosition = z
       }
     #endif
-    if let view = views[id], view.layer.zPosition != z { view.layer.zPosition = z }
-    if let layer = layers[id], !groupedPaint(self, id), layer.zPosition != z {
+    if let view = views[id].map({ shadowMount($0) }), view.layer.zPosition != z {
+      view.layer.zPosition = z
+    }
+    if let layer = independentPaint(id), layer.zPosition != z {
       layer.zPosition = z
     }
     return z
   }
 
   @_transparent func independentPaint(_ id: UInt32) -> CALayer? {
-    groupedPaint(self, id) ? nil : layers[id]
+    groupedPaint(self, id) || filteredLayer(layers[id]) ? nil : layers[id]
   }
 
   private func removePaintLayer(_ id: UInt32) {
@@ -704,9 +706,9 @@ extension SessionView {
       layer.transform = view.layer.transform
     }
     if layer.contentsScale != scale { layer.contentsScale = scale }
-    if !grouped {
+    if !grouped && !filteredLayer(layer) {
       if layer.zPosition != z { layer.zPosition = z }
-      if let view = views[id].map(shadowMount), let parent = view.layer.superlayer {
+      if let view = views[id].map({ shadowMount($0) }), let parent = view.layer.superlayer {
         placeLayer(layer, below: view.layer, in: parent)
       }
     }
@@ -1037,6 +1039,7 @@ private func refreshGradientForTraits(_: some UIView) {}
 private func syncGradient(_: some UIView, _: UInt32, _: Snapshot) {}
 private func shadowNeedsView<T>(_: T, _: UInt32) -> Bool { false }
 private func shadowMount(_ view: some UIView) -> UIView { view }
+private func filteredLayer<T>(_: T?) -> Bool { false }
 private func separateTextPaint(_: some UIView, _: UIView) -> Bool { false }
 private func clipsTextInk(_: some UIView, _: UInt32) -> Bool { false }
 

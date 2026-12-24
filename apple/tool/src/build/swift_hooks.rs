@@ -227,7 +227,11 @@ impl SwiftHooks {
     }
 
     pub(super) fn paint_layer(&self) -> &'static str {
-        swift(self.group_opacity, "independentPaint(id)", "layers[id]")
+        swift(
+            self.group_opacity || self.alpha_shadow,
+            "independentPaint(id)",
+            "layers[id]",
+        )
     }
 
     pub(super) fn live_routes(&self) -> bool {
@@ -392,6 +396,7 @@ pub(super) struct SwiftHooks {
     pub material: bool,
     pub progressive_blur: bool,
     pub box_shadow: bool,
+    pub alpha_shadow: bool,
     pub keyframe_shadows: bool,
     pub transform: bool,
     pub uses_transform: bool,

@@ -217,11 +217,7 @@ fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
 }
 
 /// Only a chain of alpha shadows can cover children. A blur needs its own drawing surface.
-pub(super) fn drop_filter<const SELECT: u32>(
-    p: &Plan,
-    b: &BindingsRow,
-    parse: crate::StyleLink,
-) -> bool {
+fn drop_filter<const SELECT: u32>(p: &Plan, b: &BindingsRow, parse: crate::StyleLink) -> bool {
     use crate::Declaration::*;
     let mut drop = false;
     crate::binding_closed_values_with::<SELECT>(p, b, true, |v| {
@@ -342,7 +338,33 @@ fn foreground_surface<'p, const COMPONENTS: bool>(
     owns_ink(plan, index.filter(|_| COMPONENTS), node)
 }
 
-pub(super) fn owns_ink<'p>(
+pub(super) fn shadow_refusal<'p, const SELECT: u32>(
+    plan: &'p Plan,
+    index: Option<&'p crate::ComponentCache<'p>>,
+    node: NodesRow,
+    (field, id): (u16, exact_plan::BindingsId),
+    text: bool,
+    leaf: bool,
+    filters: Option<&FilterChecks>,
+    parse: Option<crate::StyleLink>,
+    linked: &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
+) -> Option<&'static str> {
+    if field == StyleId::TextShadow as u16 {
+        return (!text || !leaf || !owns_ink(plan, index, node))
+            .then_some("value.style.text_shadow");
+    }
+    let check = filters.filter(|_| field == StyleId::Filter as u16)?;
+    let supported =
+        if parse.is_some_and(|read| drop_filter::<SELECT>(plan, &plan.binding(id), read)) {
+            owns_ink(plan, index, node)
+        } else {
+            leaf && (node.node_type == NodeType::Image as u8
+                || (check.label)(plan, index, node, linked))
+        };
+    (!supported).then_some("value.style.filter")
+}
+
+fn owns_ink<'p>(
     plan: &'p Plan,
     index: Option<&'p crate::ComponentCache<'p>>,
     mut node: NodesRow,

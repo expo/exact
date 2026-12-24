@@ -388,12 +388,14 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private func setVisual(_ transform: CATransform3D?, alpha: CGFloat) {
     hostSession.noAnim {
       if let transform {
-        visual?.layer.transform = transform
+        visual.map({ shadowMount($0) })?.layer.transform = transform
         paintLayer?.transform = transform
       }
       guard targetDepth == 0 else { return }
       if let transform { syncGestureShadow(hostSession, nodeId, transform) }
-      if let view, abs(view.alpha - alpha) > 1e-4 { view.alpha = alpha }
+      if let view = view.map({ shadowMount($0) }), abs(view.alpha - alpha) > 1e-4 {
+        view.alpha = alpha
+      }
       paintLayer?.opacity = Float(alpha)
     }
   }
@@ -721,3 +723,5 @@ final class ExactHeightDrag: UIPanGestureRecognizer, UIGestureRecognizerDelegate
     }
   }
 }
+
+private func shadowMount(_ view: some UIView) -> UIView { view }

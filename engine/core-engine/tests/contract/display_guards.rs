@@ -284,13 +284,13 @@ fn a_design_edit_preserves_the_mounted_row_and_component_blur() {
   state query = "Cedar"
   state items = ["Lake"]
   state effect = " blur(4px) "
-  state cast = " drop-shadow(2px 0 red) "
+  state cast = " drop-shadow(2px 0 accent) "
   state effects = [" blur(5px) "]
   action change:
     let clear = query == "Cedar"
     query = clear ? " " : "Cedar"
     effect = clear ? " unset " : " blur(4px) "
-    cast = clear ? " none " : " drop-shadow(2px 0 red) "
+    cast = clear ? " none " : " drop-shadow(2px 0 accent) "
     effects = clear ? [" blur(6px) "] : [" blur(5px) "]
   view:
     column:
@@ -326,7 +326,7 @@ component Tag(q: string, fx: string):
     let [node, row, tag, open, leaf, prop] = ["change", "row", "tag", "open", "leaf", "prop"]
         .map(|id| super::find(&mut engine, id).unwrap());
     let cast = super::find(&mut engine, "cast").unwrap();
-    let check = |scene: &Snapshot, choices, effect| {
+    let check = |scene: &Snapshot, choices, effect, ink| {
         let radius = |id| {
             scene
                 .row::<exact_scene::ForegroundBlur>(id)
@@ -334,24 +334,30 @@ component Tag(q: string, fx: string):
         };
         assert_eq!([row, tag, leaf].map(|id| radius(id).unwrap()), choices);
         assert_eq!([open, prop].map(radius), [effect; 2]);
-        assert_eq!(
-            scene.row::<exact_scene::BoxShadow>(cast).is_some(),
-            effect.is_some()
-        );
+        let shadow = scene
+            .row::<exact_scene::BoxShadow>(cast)
+            .map(|(_, wire)| exact_scene::shadow::decode_base64_wire(wire).unwrap()[0].light_rgba);
+        assert_eq!(shadow, effect.map(|_| ink));
     };
     let mut previous = ([2., 3., 5.], Some(4.));
-    check(&scene, previous.0, previous.1);
-    for (colour, expected, effect) in [
-        ("#abcdef", [0., 0., 6.], None),
-        ("#123456", [2., 3., 5.], Some(4.)),
+    check(&scene, previous.0, previous.1, 0x123456ff);
+    for (colour, ink, expected, effect) in [
+        ("#abcdef", 0xabcdefff, [0., 0., 6.], None),
+        ("#123456", 0x123456ff, [2., 3., 5.], Some(4.)),
     ] {
-        super::replace_layout(&mut engine, &mut scene, &design(colour).encode());
-        check(&scene, previous.0, previous.1);
+        let bytes = design(colour).encode();
+        if previous.1.is_some() {
+            engine.replace_design_plan(&bytes).unwrap();
+            super::present(&mut engine, &mut scene);
+        } else {
+            super::replace_layout(&mut engine, &mut scene, &bytes);
+        }
+        check(&scene, previous.0, previous.1, ink);
         previous = (expected, effect);
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
         super::present(&mut engine, &mut scene);
-        check(&scene, expected, effect);
+        check(&scene, expected, effect, ink);
     }
 }
 

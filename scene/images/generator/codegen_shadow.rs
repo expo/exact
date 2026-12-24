@@ -9,6 +9,7 @@ struct ShadowSpec {
     max_layers: u8,
     flag_inset: u8,
     flag_drop: u8,
+    flag_glyph: u8,
     header_bytes: usize,
     layer_bytes: usize,
 }
@@ -50,6 +51,7 @@ fn parse_spec(table: &Value) -> ShadowSpec {
         max_layers,
         flag_inset,
         flag_drop,
+        flag_glyph: table["flags"]["glyph"].as_u64().unwrap() as u8,
         header_bytes,
         layer_bytes,
     }
@@ -74,6 +76,7 @@ pub const SHADOW_MAX_LAYERS: usize = {max_layers};
 const MAX_DROPS: usize = SHADOW_MAX_LAYERS + 1;
 pub const SHADOW_FLAG_INSET: u8 = {flag_inset};
 pub const SHADOW_FLAG_DROP: u8 = {flag_drop};
+pub const SHADOW_FLAG_GLYPH: u8 = {flag_glyph};
 pub const SHADOW_HEADER_BYTES: usize = {header_bytes};
 pub const SHADOW_LAYER_BYTES: usize = {layer_bytes};
 
@@ -81,6 +84,7 @@ pub const SHADOW_LAYER_BYTES: usize = {layer_bytes};
 pub struct ShadowLayer {{
     pub inset: bool,
     pub drop: bool,
+    pub glyph: bool,
     pub offset_x: f32,
     pub offset_y: f32,
     pub blur: f32,
@@ -161,12 +165,18 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, &'static str> {{
     Ok(out)
 }}
 
+fn valid_layers(layers: &[ShadowLayer]) -> bool {{
+    let drops = layers.iter().filter(|l| l.drop).count();
+    let glyphs = layers.iter().filter(|l| l.glyph).count();
+    glyphs <= 1 && drops <= SHADOW_MAX_LAYERS + glyphs && layers.len() - drops <= SHADOW_MAX_LAYERS
+        && !layers.iter().any(|l| (l.drop && l.inset) || (l.glyph && !l.drop))
+}}
+
 pub fn encode_bytes(layers: &[ShadowLayer]) -> Result<Vec<u8>, &'static str> {{
     if layers.is_empty() || layers.len() > SHADOW_MAX_LAYERS + MAX_DROPS {{
         return Err("invalid shadow layer count");
     }}
-    let drops = layers.iter().filter(|l| l.drop).count();
-    if drops > MAX_DROPS || layers.len() - drops > SHADOW_MAX_LAYERS || layers.iter().any(|l| l.drop && l.inset) {{
+    if !valid_layers(layers) {{
         return Err("invalid shadow layers");
     }}
     let mut out = Vec::with_capacity(SHADOW_HEADER_BYTES + layers.len() * SHADOW_LAYER_BYTES);
@@ -174,7 +184,8 @@ pub fn encode_bytes(layers: &[ShadowLayer]) -> Result<Vec<u8>, &'static str> {{
     out.push(SHADOW_VERSION);
     out.push(layers.len() as u8);
     for layer in layers {{
-        let flags = (if layer.inset {{ SHADOW_FLAG_INSET }} else {{ 0 }}) | (if layer.drop {{ SHADOW_FLAG_DROP }} else {{ 0 }});
+        let flags = if layer.glyph {{ SHADOW_FLAG_GLYPH }} else if layer.drop {{ SHADOW_FLAG_DROP }}
+            else if layer.inset {{ SHADOW_FLAG_INSET }} else {{ 0 }};
         let x = if layer.offset_x.is_finite() {{ layer.offset_x }} else {{ 0.0 }};
         let y = if layer.offset_y.is_finite() {{ layer.offset_y }} else {{ 0.0 }};
         let blur = if layer.blur.is_finite() {{ layer.blur.max(0.0) }} else {{ 0.0 }};
@@ -216,7 +227,7 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Vec<ShadowLayer>, &'static str> {{
     let mut off = SHADOW_HEADER_BYTES;
     for _ in 0..count {{
         let flags = bytes[off];
-        if !matches!(flags, 0 | SHADOW_FLAG_INSET | SHADOW_FLAG_DROP) {{
+        if !matches!(flags, 0 | SHADOW_FLAG_INSET | SHADOW_FLAG_DROP | SHADOW_FLAG_GLYPH) {{
             return Err("unknown shadow layer flags");
         }}
         let offset_x = f32::from_le_bytes(bytes[off + 1..off + 5].try_into().unwrap());
@@ -230,7 +241,8 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Vec<ShadowLayer>, &'static str> {{
         }}
         out.push(ShadowLayer {{
             inset: (flags & SHADOW_FLAG_INSET) != 0,
-            drop: (flags & SHADOW_FLAG_DROP) != 0,
+            drop: matches!(flags, SHADOW_FLAG_DROP | SHADOW_FLAG_GLYPH),
+            glyph: flags == SHADOW_FLAG_GLYPH,
             offset_x,
             offset_y,
             blur,
@@ -240,8 +252,7 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Vec<ShadowLayer>, &'static str> {{
         }});
         off += SHADOW_LAYER_BYTES;
     }}
-    let drops = out.iter().filter(|l| l.drop).count();
-    if drops > MAX_DROPS || count - drops > SHADOW_MAX_LAYERS {{
+    if !valid_layers(&out) {{
         return Err("invalid shadow layers");
     }}
     Ok(out)
@@ -254,6 +265,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<Vec<ShadowLayer>, &'static str> 
         max_layers = spec.max_layers,
         flag_inset = spec.flag_inset,
         flag_drop = spec.flag_drop,
+        flag_glyph = spec.flag_glyph,
         header_bytes = spec.header_bytes,
         layer_bytes = spec.layer_bytes,
     )
@@ -272,6 +284,7 @@ import Foundation
 struct ShadowLayer: Equatable {{
   let inset: Bool
   let drop: Bool
+  let glyph: Bool
   let offsetX: Float
   let offsetY: Float
   let blur: Float
@@ -286,6 +299,7 @@ enum ShadowWire {{
   static let maxLayers: Int = {max_layers}
   static let flagInset: UInt8 = {flag_inset}
   static let flagDrop: UInt8 = {flag_drop}
+  static let flagGlyph: UInt8 = {flag_glyph}
   static let headerBytes: Int = {header_bytes}
   static let layerBytes: Int = {layer_bytes}
 
@@ -312,11 +326,16 @@ enum ShadowWire {{
 
     var out: [ShadowLayer] = []
     out.reserveCapacity(count)
-    var drops = 0
+    var drops = 0, glyphs = 0
     var off = headerBytes
     for _ in 0..<count {{
       let flags = bytes[off]
-      if flags == flagDrop {{ drops += 1 }} else if flags != 0 && flags != flagInset {{ return nil }}
+      switch flags {{
+      case flagDrop: drops += 1
+      case flagGlyph: glyphs += 1
+      case 0, flagInset: break
+      default: return nil
+      }}
       let offsetX = Float(bitPattern: readU32(off + 1))
       let offsetY = Float(bitPattern: readU32(off + 5))
       let blur = Float(bitPattern: readU32(off + 9))
@@ -328,7 +347,8 @@ enum ShadowWire {{
       }}
       out.append(ShadowLayer(
         inset: (flags & flagInset) != 0,
-        drop: (flags & flagDrop) != 0,
+        drop: flags == flagDrop || flags == flagGlyph,
+        glyph: flags == flagGlyph,
         offsetX: offsetX,
         offsetY: offsetY,
         blur: blur,
@@ -338,7 +358,7 @@ enum ShadowWire {{
       ))
       off += layerBytes
     }}
-    guard drops <= maxLayers + 1, count - drops <= maxLayers else {{ return nil }}
+    guard glyphs <= 1, drops <= maxLayers, count - drops - glyphs <= maxLayers else {{ return nil }}
     return out
   }}
 }}"#,
@@ -346,6 +366,7 @@ enum ShadowWire {{
         max_layers = spec.max_layers,
         flag_inset = spec.flag_inset,
         flag_drop = spec.flag_drop,
+        flag_glyph = spec.flag_glyph,
         header_bytes = spec.header_bytes,
         layer_bytes = spec.layer_bytes,
     )
@@ -382,6 +403,7 @@ object ShadowWire {{
     private const val MAX_LAYERS: Int = {max_layers}
     private const val FLAG_INSET: Int = {flag_inset}
     private const val FLAG_DROP: Int = {flag_drop}
+    private const val FLAG_GLYPH: Int = {flag_glyph}
     private const val HEADER_BYTES: Int = {header_bytes}
     private const val LAYER_BYTES: Int = {layer_bytes}
 
@@ -404,10 +426,16 @@ object ShadowWire {{
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val out = ArrayList<ShadowLayer>(count)
         var drops = 0
+        var glyphs = 0
         var off = HEADER_BYTES
         repeat(count) {{
             val flags = bytes[off].toInt() and 0xff
-            if (flags == FLAG_DROP) drops++ else if (flags != 0 && flags != FLAG_INSET) return null
+            when (flags) {{
+                FLAG_DROP -> drops++
+                FLAG_GLYPH -> glyphs++
+                0, FLAG_INSET -> Unit
+                else -> return null
+            }}
             val offsetX = buf.getFloat(off + 1)
             val offsetY = buf.getFloat(off + 5)
             val blur = buf.getFloat(off + 9)
@@ -419,7 +447,7 @@ object ShadowWire {{
             }}
             out.add(ShadowLayer(
                 inset = (flags and FLAG_INSET) != 0,
-                drop = (flags and FLAG_DROP) != 0,
+                drop = flags == FLAG_DROP || flags == FLAG_GLYPH,
                 offsetX = offsetX,
                 offsetY = offsetY,
                 blur = blur,
@@ -429,7 +457,7 @@ object ShadowWire {{
             ))
             off += LAYER_BYTES
         }}
-        if (drops > MAX_LAYERS + 1 || count - drops > MAX_LAYERS) return null
+        if (glyphs > 1 || drops > MAX_LAYERS || count - drops - glyphs > MAX_LAYERS) return null
         return out
     }}
 }}"#,
@@ -437,6 +465,7 @@ object ShadowWire {{
         max_layers = spec.max_layers,
         flag_inset = spec.flag_inset,
         flag_drop = spec.flag_drop,
+        flag_glyph = spec.flag_glyph,
         header_bytes = spec.header_bytes,
         layer_bytes = spec.layer_bytes,
     )

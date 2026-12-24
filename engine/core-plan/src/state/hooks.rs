@@ -556,7 +556,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if let (Some(next), Some(previous)) =
             (next_paint, self.styles.as_ref().and_then(|s| s.paint()))
         {
-            next.inherit_filters(previous);
+            next.inherit_filters(&plan, previous);
         }
         // Stateless boots do not keep a Sites table. Their static slot numbers
         // follow the same order as the declaration lookup used by paint.

@@ -160,9 +160,9 @@ fn active_bindings<'a>(
     })
 }
 
-/// Whether any declaration needs the native shadow wire.
+/// Shared hosts can draw box shadows independently of UIKit filters.
 pub fn plan_uses_box_shadow(p: &Plan) -> bool {
-    active_bindings(p, &[StyleId::BoxShadow]).next().is_some() || plan_uses_alpha_shadow(p)
+    active_bindings(p, &[StyleId::BoxShadow]).next().is_some()
 }
 
 pub fn plan_uses_alpha_shadow(p: &Plan) -> bool {

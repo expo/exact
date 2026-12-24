@@ -1336,9 +1336,9 @@ extension SessionView {
       if object is UIScrollView { locateScrollInset(id, under: target) }
     }
     #if APPEARANCE
-      if let layer = layers[id], !groupedPaint(self, id) {
+      if let layer = independentPaint(id) {
         stackLayer(
-          layer, for: view.map(shadowMount), in: target, ordering: ordering, tail: tail,
+          layer, for: view.map({ shadowMount($0) }), in: target, ordering: ordering, tail: tail,
           previous: &lastLayer[key], moved: &moved)
         frameLayer(layer, frame)
       }

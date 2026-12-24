@@ -182,7 +182,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func node(_ id: Int64) -> ExactSceneNode? { id >= 0 ? nodes[UInt32(id)] : nil }
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
-  func children(_ id: UInt32) -> [UInt32] { [] }
+  func children(_ id: UInt32) -> [UInt32] { subtrees[id] ?? [] }
   func subtree(_ ids: [UInt32]) -> [UInt32] {
     subtreeCalls += 1
     var out: [UInt32] = []
@@ -264,14 +264,14 @@ func require(_ cond: Bool, _ msg: String) {
 func makeShadowWire(
   _ specs: [(
     inset: Bool, ox: Float, oy: Float, blur: Float, spread: Float, light: UInt32, dark: UInt32
-  )], drop: Bool = false
+  )], drop: Bool = false, boxFirst: Bool = false
 ) -> NSData {
   var w = WireWriter()
   w.bytes.append(contentsOf: ShadowWire.magic)
   w.u8(ShadowWire.version)
   w.u8(UInt8(specs.count))
-  for s in specs {
-    w.u8(drop ? ShadowWire.flagDrop : (s.inset ? ShadowWire.flagInset : 0))
+  for (i, s) in specs.enumerated() {
+    w.u8(drop && !(boxFirst && i == 0) ? ShadowWire.flagDrop : (s.inset ? ShadowWire.flagInset : 0))
     w.f(s.ox)
     w.f(s.oy)
     w.f(s.blur)
@@ -632,8 +632,9 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
   snap.sideTexts[7] = dropWire
   host.syncBoxShadow(7)
   require(shadowHost.outerLayers(for: 7).isEmpty, "drop shadow mounted rectangular layers")
-  require(v.layer.shadowPath == nil && v.layer.shadowOffset == CGSize(width: 1, height: 0)
-    && v.layer.shadowRadius == 2, "first filter lost its offset or standard deviation")
+  let first = v.superview!.layer
+  require(first.shadowPath == nil && first.shadowOffset == CGSize(width: 1, height: 0)
+    && first.shadowRadius == 2, "first filter lost its offset or standard deviation")
   let group = shadowMount(v)
   require(group !== v && group.superview === host && group.layer.shadowRadius == 6
     && group.layer.shadowOffset == CGSize(width: 2, height: 4), "second filter missed the first")
@@ -643,8 +644,59 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
     "a clip belongs inside the shadow")
   require(v.superview?.superview === shadowMount(v), "lost a filter after clipping")
 
+  v.tag = 7
+  v.clipsToBounds = false
+  let child = UIControl(frame: CGRect(x: v.bounds.width + 2, y: 0, width: 22, height: 22))
+  v.addSubview(child)
+  let hit = { (x: CGFloat) in sceneHit(host, v.convert(CGPoint(x: x, y: 5), to: host), nil) }
+  let overflow = v.bounds.width + 10
+  host.retireBoxShadow(7)
+  require(hit(overflow) === child, "overflow without filters")
+  v.alpha = 0.5
+  v.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+  host.syncBoxShadow(7)
+  let mounted = shadowMount(v)
+  require(hit(5) === v, "lost a hit inside filtered content")
+  require(hit(overflow) === child, "lost a hit outside filtered content")
+  require(mounted.alpha == 0.5 && v.alpha == 1, "opacity must apply to the result")
+  require(mounted.transform.a == 0.8 && v.transform.isIdentity, "transform must apply to the result")
+  mounted.layer.zPosition = 7
+  host.applyPaintOrder(7, snap)
+  require(mounted.layer.zPosition == 0, "paint order left the wrapper behind")
+  let scroll = SceneScroll()
+  scroll.host = host
+  scroll.tag = 6
+  snap.subtrees[6] = [7]
+  let edge = CALayer()
+  scroll.layer.addSublayer(edge)
+  scroll.addSubview(mounted)
+  scroll.lowerBarContent()
+  require(scroll.layer.sublayers?.first === mounted.layer, "filter covered the scroll edge")
+  host.addSubview(mounted)
+
+  let backing = CALayer()
+  host.layers[7] = backing
+  host.layer.insertSublayer(backing, below: mounted.layer)
+  let withBox = makeShadowWire([
+    (false, 0, 4, 2, 0, 0x1111_11ff, 0x1111_11ff),
+    (false, 1, 0, 2, 0, 0xff00_0080, 0xff00_0080),
+    (false, 2, 4, 6, 0, 0x0000_ff80, 0x0000_ff80),
+  ], drop: true, boxFirst: true)
+  snap.boxShadows[7]?.wire_count = UInt32(withBox.length)
+  snap.sideTexts[7] = withBox
+  host.syncBoxShadow(7)
+  require(shadowMount(v) === mounted, "a box edit replaced the filter mount")
+  require(backing.superlayer === v.superview?.layer, "filter missed the background and border")
+  require(host.independentPaint(7) == nil && shadowHost.outerLayers(for: 7).isEmpty,
+    "nested paint received the pose twice")
+  snap.boxShadows[7]?.wire_count = UInt32(wire2.length)
+  snap.sideTexts[7] = wire2
+  host.syncBoxShadow(7)
+  require(shadowHost.outerLayers(for: 7).first?.opacity == 0.5, "filter removal lost box opacity")
   snap.boxShadows[7] = nil
   host.refreshBoxShadowAppearance()
+  require(backing.superlayer === host.layer && v.alpha == 0.5 && v.transform.a == 0.8,
+    "retirement lost the backing or pose")
   require(outer0.superlayer == nil, "removed shadow row stayed mounted")
   require(v.superview === host && host.subviews.count == 1, "retired shadow kept a wrapper")
   host.detachBoxShadowHost()

@@ -705,6 +705,7 @@ fn wire_samples() -> [String; 5] {
         exact_scene::shadow::ShadowLayer {
             inset: false,
             drop: false,
+            glyph: false,
             offset_x: 2.5,
             offset_y: -4.0,
             blur: 12.0,
@@ -715,6 +716,7 @@ fn wire_samples() -> [String; 5] {
         exact_scene::shadow::ShadowLayer {
             inset: true,
             drop: false,
+            glyph: false,
             offset_x: 0.0,
             offset_y: 1.0,
             blur: 3.0,

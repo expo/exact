@@ -458,3 +458,40 @@ fn only_a_press_that_reads_the_record_links_the_touch_sample() {
         }
     }
 }
+
+#[test]
+fn only_alpha_shadows_link_filter_layers() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    for (style, box_host, alpha) in [
+        (r#"filter="blur(4px)""#, false, false),
+        (r#"box-shadow="0 1px red""#, true, false),
+        (r#"text-shadow="0 1px red""#, true, true),
+        (r#"filter="drop-shadow(0 1px red)""#, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"7\" {style}\n"
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        for (file, expected) in [
+            ("BoxShadowHost.swift", box_host),
+            ("AlphaShadows.swift", alpha),
+        ] {
+            assert_eq!(
+                sources.iter().any(|s| s.ends_with(file)),
+                expected,
+                "{style} {file}"
+            );
+        }
+    }
+}
