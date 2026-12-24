@@ -53,8 +53,10 @@ fn seeded_a_windows_plan_names_its_program_and_what_blocks_it() {
     // The compiler leaves out what a literal argument never shows.
     write(
         "app.contract",
-        "component Note(loud: bool):\n  view:\n    column:\n      if loud:\n        text \"Hi\" text-transform=\"uppercase\"\ncomponent App:\n  view:\n    Note(loud=false)\n",
+        "component App:\n  view:\n    Note(loud=false)\ncomponent Note(loud: bool):\n  view:\n    column:\n      text \"Hi\"\n      if loud:\n        text \"Ho\" text-transform=\"uppercase\"\n",
     );
     let (status, refusal) = run(&plan);
     assert_eq!(status, 1, "{refusal}");
+    let message = refusal["findings"][0]["message"].as_str().unwrap();
+    assert!(message.contains("text-transform"), "{refusal}");
 }
