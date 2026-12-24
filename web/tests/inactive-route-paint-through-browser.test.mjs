@@ -185,29 +185,23 @@ ${rows('              ', 'Tab', 40)}`,
   },
 };
 
-// A page that changes under a modal and is then covered by a page.
+// A page whose size changes under a modal before another page covers it.
 const underModal = `routes nav:
   home "/" render=build:
     sheet "/sheet" render=build
     far "/far" render=build
   notfound render=build
 component App:
-  state more = false
-  action grow:
-    more = true
   action open(path: string):
     nav = push(nav, path)
   view:
     column navigationKey=\`\${top(nav).id}\`:
-      button "Grow" press=grow testId="grow"
       button "Sheet" press=open("/sheet") testId="sheet"
       button "Far" press=open("/far") testId="go"
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=\`\${e.id}\` testId="home":
             text "Home"
-            if more:
-              text "More" height=77
         if e.name == "sheet":
           column navigationKey=\`\${e.id}\` navigationPresentation="modal" position="fixed" left=0 right=0 bottom=0 height=100:
             text "Sheet"
@@ -573,20 +567,17 @@ describe('web inactive-route paint-through refusal', () => {
   test('a page stays in place under a modal and is covered in its latest size', async () => {
     for (const mode of modes) {
       const product = await publish('under-modal', mode, underModal);
-      const heights = mutate => withPage(product, async ({evaluate}) => {
-        const home = () => evaluate("[get('home').offsetHeight, getComputedStyle(get('home')).position === 'fixed']");
-        const seen = [];
-        for (const id of ['sheet', 'grow', 'go']) {
-          await evaluate(`get('${id}').click()`);
-          await evaluate(frames);
-          seen.push(await home());
-        }
-        const [[before, out], [grown]] = seen;
-        expect([out, grown - before]).toEqual([false, 77]);
-        return Bun.deepEquals(seen[2], [grown, true]);
+      const latest = mutate => withPage(product, async ({evaluate}) => {
+        const press = id => evaluate(`get('${id}').click()`).then(() => evaluate(frames));
+        const home = () => evaluate("[get('home').offsetWidth, getComputedStyle(get('home')).position === 'fixed']");
+        await press('sheet');
+        await evaluate("get('home').parentElement.style.width = '300px'");
+        expect(await home()).toEqual([300, false]);
+        await press('go');
+        return Bun.deepEquals(await home(), [300, true]);
       }, {...frame, mutate});
-      expect(await heights(), mode).toBe(true);
-      expect(await heights(html => once(html, 'n._held=`', 'n._held??=`')), `${mode} seed`).toBe(false);
+      expect(await latest(), mode).toBe(true);
+      expect(await latest(html => once(html, 'n._held=`', 'n._held??=`')), `${mode} seed`).toBe(false);
     }
   }, 60000);
 });
