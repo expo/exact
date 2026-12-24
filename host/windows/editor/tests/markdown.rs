@@ -170,6 +170,23 @@ fn seeded_enter_splits_or_continues_only_the_current_item() {
         item.select(at..at).unwrap();
         assert_eq!(item.list_break(), None, "{line}");
     }
+    // Only 1 can interrupt a paragraph. A list goes on with any number.
+    for (text, insert) in [
+        ("Released in\n2024. A year", None),
+        ("Released in\n1. A year", Some("\n2. ")),
+        ("1. a\n   foo\n2024. b", Some("\n2025. ")),
+        ("Released in\n\n2024. A year", Some("\n2025. ")),
+    ] {
+        let doc = at_end(text);
+        let at = doc.units();
+        let expected = insert.map(|insert| (at..at, insert.into()));
+        assert_eq!(doc.list_break(), expected, "{text}");
+    }
+    let long = "5. tea\n".repeat(2000);
+    assert_eq!(
+        at_end(&format!("{long}7. last")).list_break().unwrap().1,
+        "\n8. "
+    );
     let mut task = at_end("- [ ] tea");
     task.set_limit(task.units() + 6);
     assert_eq!(task.list_break(), None);
