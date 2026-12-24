@@ -3931,6 +3931,7 @@ grow = [
   [30, "Android setup checks Kotlin and Python as the build does, and the build uses the JDK that setup accepted."],
   [2, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [533, "Android apps can approve SDK components, keep their entry points through shrinking and verify the signed package and manifest against those approvals."],
 ]
 
 [[piece]]
