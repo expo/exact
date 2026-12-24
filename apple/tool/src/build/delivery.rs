@@ -372,6 +372,7 @@ pub(super) struct AccountArchive<'a> {
     pub archive: crate::selection::OriginArchive,
     pub origin: &'a origin::Origin,
     pub button_hints: bool,
+    pub press_detail: bool,
     pub live_options: bool,
 }
 
@@ -398,13 +399,15 @@ pub(super) fn archive_command(
 ) -> Result<(std::process::Command, Vec<String>)> {
     let root = root();
     let package = format!("exact-apple-{unit}");
-    let suffix = if development { "-development" } else { "" };
+    let suffix: String = selected([
+        (development, "-development"),
+        (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.archive.localized), "-localized"),
+    ])
+    .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
     let catalogue = account.map_or("rust", |a| a.catalogue);
-    let mut name = format!("{catalogue}-{unit}{suffix}");
-    if account.is_some_and(|a| a.archive.localized) {
-        name.push_str("-localized");
-    }
+    let name = format!("{catalogue}-{unit}{suffix}");
     let target_dir = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map(|target| PathBuf::from(target).join(&name))
         .or_else(|| {
@@ -420,6 +423,7 @@ pub(super) fn archive_command(
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
+            (account.press_detail, "exact_press_detail"),
             (account.live_options, "exact_live_options"),
             (account.archive.localized, "exact_localized"),
         ]));
