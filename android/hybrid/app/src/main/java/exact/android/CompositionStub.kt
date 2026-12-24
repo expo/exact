@@ -4,8 +4,8 @@ package exact.android
 import android.view.inputmethod.InputConnection
 
 internal const val FIELD_COMPOSITION = false
-internal typealias CompositionHost = FieldCommandHost
-internal typealias CompositionBinding = CaretBinding
+internal typealias CompositionHost = FieldSchemeHost
+internal typealias CompositionBinding = FieldSchemeBinding
 
 internal fun ExactFieldHost.bindCompletions(
     post: (Runnable) -> Boolean, session: () -> Long, now: () -> Long,

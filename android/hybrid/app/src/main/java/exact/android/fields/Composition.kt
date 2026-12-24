@@ -6,7 +6,7 @@ import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.TextAttribute
 
 internal const val FIELD_COMPOSITION = true
-private const val COMPLETION_BIT = 1 shl 21
+private const val COMPLETION_BIT = 1 shl 22
 
 internal object CompositionNative {
     @JvmStatic external fun finish(
@@ -17,7 +17,7 @@ internal object CompositionNative {
 
 internal class FieldCompletion(val value: String, val data: String, val submit: Boolean, val flush: Boolean)
 
-internal open class CompositionHost : FieldCommandHost() {
+internal open class CompositionHost : FieldSchemeHost() {
     var onCompletion: FieldDispatch<FieldCompletion>? = null
 }
 
@@ -37,7 +37,7 @@ internal fun ExactFieldHost.bindCompletions(
     }
 }
 
-internal open class CompositionBinding : CaretBinding() {
+internal open class CompositionBinding : FieldSchemeBinding() {
     var prefix = -1
     var suffix = 0
     var segment: String? = null
