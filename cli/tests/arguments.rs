@@ -248,7 +248,7 @@ fn windows_hello_runs_alone_with_the_admitted_plan() {
     assert!(verify.status.success());
     assert_eq!(
         verify.stdout,
-        contract::compile(include_str!("../../apps/hello/app.contract"))
+        contract::compile_native(include_str!("../../apps/hello/app.contract"))
             .unwrap()
             .encode()
     );

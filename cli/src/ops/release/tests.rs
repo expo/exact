@@ -232,6 +232,15 @@ fn seeded_windows_inputs_reject_another_app_and_unsupported_resources() {
     std::fs::write(&source, clicks).unwrap();
     contract::compile(clicks).unwrap();
     assert!(input(&app).unwrap_err().contains("mouse-detail-target"));
+    let themed = r#"theme:
+  brand="oklch(0 0 0)"
+component Hello:
+  view:
+    text "Hello world" color="brand"
+"#;
+    std::fs::write(&source, themed).unwrap();
+    let plan = exact_plan::Plan::decode(&input(&app).unwrap()).unwrap();
+    assert_eq!(plan.str(plan.theme[0].value), "#000000ff");
     std::fs::write(source, include_str!("../../../../apps/hello/app.contract")).unwrap();
     assert!(!input(&app).unwrap().is_empty());
     let mut store: serde_json::Value = serde_json::from_str(manifest).unwrap();
