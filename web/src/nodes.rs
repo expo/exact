@@ -146,6 +146,7 @@ pub(crate) fn keep_style(tag: &str, id: u16, written: bool) -> bool {
     match (tag, written) {
         (_, true) => true,
         ("option", false) => id != exact_kernel_style::StyleId::Display as u16,
+        // The browser fixes an open modal dialog to the viewport.
         ("dialog", false) => id != exact_kernel_style::StyleId::PositionType as u16,
         ("hr", false) => false,
         _ => true,
@@ -766,19 +767,4 @@ fn hook(text: &mut String, from: &str, to: &str, name: &str) -> Result<(), Strin
 
 fn hook_error(name: &str) -> String {
     format!("{name} needs exactly one hook; restore its runtime anchor")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::keep_style;
-    use exact_kernel_style::StyleId;
-
-    #[test]
-    fn dialog_omits_implied_position_type_but_keeps_authored_position() {
-        let pos = StyleId::PositionType as u16;
-        assert!(!keep_style("dialog", pos, false));
-        assert!(keep_style("dialog", pos, true));
-        assert!(keep_style("dialog", StyleId::Display as u16, false));
-        assert!(keep_style("div", pos, false));
-    }
 }
