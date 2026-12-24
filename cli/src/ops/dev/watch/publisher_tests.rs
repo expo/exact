@@ -216,9 +216,10 @@ fn provider_entry_and_declaration_recover_and_retire() {
     assert_eq!(run(false), [true, true]);
     let served = || {
         let page = http_get(port, "/").2;
-        let (_, script) = page.split_once("import(\"./exact-pkg/instrument.").unwrap();
+        let (_, script) = page.split_once("import(\"./exact-pkg/").unwrap();
         let script = script.split('"').next().unwrap();
-        http_get(port, &format!("/exact-pkg/instrument.{script}")).2
+        assert!(script.ends_with("/instrument.mjs"), "{script}");
+        http_get(port, &format!("/exact-pkg/{script}")).2
     };
     assert_eq!(served(), "export const version = 1;");
     fs::write(&first, "export const version = 21;").unwrap();

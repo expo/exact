@@ -1389,3 +1389,46 @@ fn two_apps_on_one_origin_keep_their_own_scripts() {
     // The entries are alike. The scripts that they load are not.
     assert_ne!(first, second);
 }
+
+#[test]
+fn scripts_that_import_one_another_move_together() {
+    let mut modules = crate::modules::Modules::default();
+    let local = format!("exact-pkg/local/clock/{}.mjs", "a".repeat(64));
+    for (name, path) in [
+        ("notes", "exact-pkg/notes.mjs"),
+        ("cache", "exact-pkg/cache.mjs"),
+        ("push", "exact-pkg/notifications/push.mjs"),
+        ("clock", &local),
+        ("app", "exact-app-modules/index.mjs"),
+    ] {
+        modules.loaders.insert(name.into(), path.into());
+    }
+    let kept = [
+        crate::modules::PUSH_WORKER,
+        &local,
+        "exact-app-modules/img/Map.SVG",
+        "assets/a.mjs",
+    ];
+    let mut assets: std::collections::BTreeMap<String, Vec<u8>> = modules
+        .loaders
+        .values()
+        .map(String::as_str)
+        .chain(kept)
+        .chain(["exact-app-modules/work.mjs"])
+        .map(|path| (path.to_owned(), path.into()))
+        .collect();
+    modules.address(&mut assets);
+    for (name, path) in &modules.loaders {
+        assert!(assets.contains_key(path), "{name}: {path}");
+    }
+    let beside = |name: &str, file: &str| {
+        let (directory, _) = modules.loaders[name].rsplit_once('/').unwrap();
+        assets.contains_key(&format!("{directory}/{file}"))
+    };
+    assert!(beside("notes", "cache.mjs") && !beside("notes", "push.mjs"));
+    assert!(beside("app", "work.mjs") && beside("app", "img/Map.SVG"));
+    assert_eq!(modules.loaders["clock"], local);
+    for path in kept {
+        assert!(assets.contains_key(path), "{path}");
+    }
+}

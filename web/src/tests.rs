@@ -23,8 +23,9 @@ pub(crate) fn addressed(out: &std::path::Path, pattern: &str) -> Option<std::pat
         let name = entry.unwrap().file_name().into_string().unwrap();
         let digest = name.strip_prefix(stem)?.get(..12)?;
         let path = out.join(format!("{before}{digest}{after}"));
-        let hex = digest.bytes().all(|b| b.is_ascii_hexdigit());
-        (hex && path.is_file()).then_some(path)
+        let bytes = std::fs::read(&path).ok()?;
+        let whole = after.contains('/') || digest == crate::modules::digest([("", &*bytes)]);
+        whole.then_some(path)
     })
 }
 

@@ -26,7 +26,7 @@ macro_rules! package {
     };
 }
 pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
-const PICTURES: [&str; 7] = [".avif", ".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp"];
+const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
 const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
@@ -428,44 +428,32 @@ impl Modules {
                 continue;
             }
             let (directory, file) = path.rsplit_once('/').unwrap();
-            let single = directory == "exact-pkg";
-            let from = if single {
-                path.clone()
-            } else {
-                format!("{directory}/")
-            };
-            let to = moved.entry(from.clone()).or_insert_with(|| {
-                // A browser knows a push subscription by the address of its worker.
-                let names: Vec<_> = assets
-                    .range(from.clone()..)
-                    .map(|(name, _)| name.clone())
-                    .take_while(|name| name.starts_with(&from))
-                    .filter(|name| name != PUSH_WORKER)
-                    .collect();
+            let to = moved.entry(directory.to_owned()).or_insert_with(|| {
+                let from = format!("{directory}/");
+                let member = |name: &&String| {
+                    // A browser knows a push subscription by the address of its worker. The files
+                    // of interface providers stand beside the directories of the packages.
+                    name.strip_prefix(&from).is_some_and(|rest| {
+                        *name != PUSH_WORKER && (from != "exact-pkg/" || !rest.contains('/'))
+                    })
+                };
+                let names: Vec<_> = assets.keys().filter(member).cloned().collect();
                 let files = names
                     .iter()
                     .map(|name| (&name[from.len()..], &*assets[name]));
-                let digest = digest(files);
-                let to = if single {
-                    format!("{}.{digest}.mjs", from.trim_end_matches(".mjs"))
-                } else {
-                    format!("{from}{digest}/")
-                };
+                let to = format!("{from}{}/", digest(files));
                 for name in names {
-                    let mut bytes = assets.remove(&name).unwrap();
+                    let bytes = assets.remove(&name).unwrap();
                     // An `image` can name a picture in `modules/web` by its own address.
-                    if PICTURES.iter().any(|end| name.ends_with(end)) {
-                        bytes = assets.entry(name.clone()).or_insert(bytes).clone();
+                    let extension = Path::new(&name).extension().and_then(|e| e.to_str());
+                    if extension.is_some_and(|e| PICTURES.contains(&&*e.to_ascii_lowercase())) {
+                        assets.insert(name.clone(), bytes.clone());
                     }
                     assets.insert(format!("{to}{}", &name[from.len()..]), bytes);
                 }
                 to
             });
-            *path = if single {
-                to.clone()
-            } else {
-                format!("{to}{file}")
-            };
+            *path = format!("{to}{file}");
         }
     }
 

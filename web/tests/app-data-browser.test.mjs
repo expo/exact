@@ -564,7 +564,7 @@ component App:
     await page.context().close();
     for (const [blocked, independent, initial, dependent, failed] of [
       ['**/exact-modules.*.mjs', 'local', 'local ready', 'package', 'package offline'],
-      ['**/exact-pkg/*.mjs', 'local', 'local ready', 'package', 'package offline'],
+      ['**/exact-pkg/*/*.mjs', 'local', 'local ready', 'package', 'package offline'],
       ['**/assets/app.*.mjs', 'package', 'original', 'local', 'local offline'],
     ]) {
       const view = await browser.newPage();
