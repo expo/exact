@@ -102,11 +102,7 @@ pub(super) fn write_check_code(
         while !r.is_empty() {
             let pc = r.position();
             let b = r.u8().map_err(|_| CodeError::Truncated { pc })?;
-            let op = Opcode::from_wire(b).ok_or(CodeError::UnknownOpcode { pc, byte: b })?;
-            #[cfg(exact_send_keys)]
-            if !KEYS && matches!(op, Opcode::SendKey | Opcode::PendingKey) {
-                return Err(CodeError::UnknownOpcode { pc, byte: b });
-            }
+            let op = Opcode::from_wire_for::<KEYS>(b).ok_or(CodeError::UnknownOpcode { pc, byte: b })?;
             #[cfg(exact_send_keys)]
             if let Some(index) = keyed {
                 if op != Opcode::Send {

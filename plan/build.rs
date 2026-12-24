@@ -845,20 +845,25 @@ fn main() {
             .join(", ")
     );
     let _ = writeln!(w, "    /// From the wire byte.");
-    if offsets.len() == schema.opcodes.len() + 1 {
-        let _ = writeln!(
-            w,
-            "    pub fn from_wire(v: u8) -> Option<Self> {{ Self::ALL.get(v as usize).copied() }}"
-        );
+    w.push_str("    pub fn from_wire(v: u8) -> Option<Self> { Self::from_wire_for::<true>(v) }\n");
+    w.push_str("    fn from_wire_for<const KEYS: bool>(v: u8) -> Option<Self> { ");
+    if !send_keys && offsets.len() == schema.opcodes.len() + 1 {
+        w.push_str("Self::ALL.get(v as usize).copied() }\n");
     } else {
-        let _ = writeln!(
-            w,
-            "    pub fn from_wire(v: u8) -> Option<Self> {{ match v {{"
-        );
+        w.push_str("match v {\n");
         for op in &schema.opcodes {
-            let _ = writeln!(w, "        {} => Some(Self::{}),", op.wire_id, op.name);
+            let guard = if op.format_extension.as_deref() == Some("send_keys") {
+                " if KEYS"
+            } else {
+                ""
+            };
+            let _ = writeln!(
+                w,
+                "        {}{guard} => Some(Self::{}),",
+                op.wire_id, op.name
+            );
         }
-        let _ = writeln!(w, "        _ => None }} }}");
+        w.push_str("        _ => None } }\n");
     }
     let pages = schema
         .opcodes
