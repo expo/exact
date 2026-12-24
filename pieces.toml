@@ -432,6 +432,7 @@ grow = [
   [636, "Deliver early image, frame and player events in order with presses and edits while preserving the user's playback choices."],
   [17, "Publish toFixed, case mapping, replaceAll and encodeURIComponent over changing web state. A small release page refused these five calls when their value could change, although pages with a route or a text field already publish them."],
   [27, "Move three stages of the web mutation script to a file of their own. web/src/mutation.rs is near the 1,500-line limit, and several waiting changes add to it."],
+  [95, "The web did not honour the AccentColor of a design; its controls, links and fills now take it, in each colour scheme and in a live fragment."],
 ]
 
 [[piece]]
