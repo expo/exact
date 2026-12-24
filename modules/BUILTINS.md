@@ -94,7 +94,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `prefersReducedMotion` | `bool` | Web, iOS, Android | `false` |
 | `prefersReducedTransparency` | `bool` | Web, iOS | `false` |
 | `prefersContrast` | `string` | Web, iOS | `"no-preference"` |
-| `screenReader` | `string` | iOS (`"on"` or `"off"`) | `"unknown"` |
+| `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
 | `accessibilityTextSize` | `bool` | iOS | `false` |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS, Android | `"continuous"` |
@@ -614,4 +614,5 @@ game](../web/AUTHORING.md#mount-a-built-game).
 ## Not available
 
 `exact check` refuses `exactMIDI()` and `exactTransport()` on every
-target.
+target. For short timed sequences on standalone iOS, Android and web, install
+[the audio module](AUTHORING.md#schedule-short-sounds).
