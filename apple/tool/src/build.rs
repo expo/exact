@@ -769,13 +769,16 @@ fn build_at(
         }
         if dialog_owner || (owner.reports_owners() && navigation) {
             sources.push(root().join("apple/swift/ControllerSample.swift"));
-            sources.swift(paths::sdk_version(&sdk)? >= (27, 1), "swift/ControllerBar");
             let opening = enabled(|p| {
                 selection::style_reads(p, |_, _, value| {
                     selection::inset_readers::grouped_section_top(value)
                 })
             });
             registry += &format!("\nlet readsFirstSectionTop = {opening}\n");
+            sources.swift(
+                opening && paths::sdk_version(&sdk)? >= (27, 1),
+                "swift/ControllerBar",
+            );
             sources.swift(owner.samples_bands(), "swift/NativeChain");
         }
         if worker_engine {
