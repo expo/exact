@@ -641,6 +641,7 @@ extension SessionView {
         scroll, id, size in
         resizeScroll(scroll, id, listSizeHook(self, scroll, id, size))
       }
+      syncListSelection(self, touched, ancestors)
     #endif
     let movedSubtrees = snapshot.subtree(movedChildren)
     #if ACCESSIBILITY_HIDDEN
@@ -840,7 +841,6 @@ extension SessionView {
     applyTransformDeltaHook(self, revision)
     syncMotionApplyHook(self, touched.union(gates))
     reapplyMotionTransformsHook(self, revision)
-    syncListSelection(self, touched, ancestors)
     stageListPlacementsHook(self)
     finishRowRasterApply(self, snapshot)
     applySystemBars(self, revision)
