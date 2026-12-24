@@ -35,7 +35,7 @@ component App:
           width=400
           height=300
         if card:
-          column position="absolute" bottom=0 width="100%" height=88 background-color="white":
+          column position="absolute" bottom=0 width="100%" height=88 box-sizing="border-box" background-color="-exact-secondary-grouped-background" padding=12 gap=6:
             text selected
             button "Close" press=close
       button "Toggle metro" press=toggle

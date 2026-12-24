@@ -41,7 +41,7 @@ component App:
           cameraPaddingBottom=(card ? 88 : 0)
           onregionchange=moved
         if card:
-          column position="absolute" bottom=0 width="100%" height=88 background-color="white":
+          column position="absolute" bottom=0 width="100%" height=88 box-sizing="border-box" background-color="-exact-secondary-grouped-background" padding=12 gap=6:
             text "Store details"
             button "Close" press=toggle
       button "Show store" press=toggle
