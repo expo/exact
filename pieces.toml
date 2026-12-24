@@ -1788,6 +1788,7 @@ grow = [
   [176, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
   [41, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [14, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
+  [43, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
 ]
 
 [[piece]]
@@ -1874,6 +1875,7 @@ grow = [
   [10, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
   [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
   [374, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
+  [77, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
 ]
 
 [[piece]]
@@ -2763,6 +2765,7 @@ grow = [
   [54, "`exact test` runs an app that uses styles only a host paints, and names the ones that change the layout."],
   [63, "The plan queries stand one a line, so two features that add one do not conflict."],
   [132, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
+  [162, "Inspecting a grouped row or route header shows the selected layout, the presenter mounted in the app and the first authored child that changes the layout."],
 ]
 
 [[piece]]
