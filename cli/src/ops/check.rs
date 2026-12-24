@@ -25,10 +25,9 @@ fn check_standalone(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<Option<Diagnostic>, String> {
-    let Some((manifest, _)) = map
-        .admitted_manifest()
-        .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
-    else {
+    let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
+        m.data_actor().is_some() || m.frame_health_core() || m.json.get("share_target").is_some()
+    }) else {
         return Ok(None);
     };
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
@@ -43,6 +42,14 @@ fn check_standalone(
         DistributionProfile::parse(arg("profile").unwrap_or("direct")),
         Ok(DistributionProfile::Direct)
     );
+    if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
+        if host != "ios" {
+            return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
+        }
+        if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
+            return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
+        }
+    }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
         host == "ios" && standalone && direct && arg("sign-identity").is_none(),

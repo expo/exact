@@ -627,8 +627,8 @@ pub fn build(request: &Request) -> Outcome {
     {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
-    let ios_development = host_str == "ios" && !request.flag("release");
-    if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
+    let release = request.flag("release");
+    if contract::Manifest::needs_standalone_build(&request.cwd, host_str, release) {
         let mut target = request.clone();
         target.host = Some(host_str);
         let (checked, tools) = super::check::check_source(&target, "app.contract", false, None);
@@ -636,7 +636,7 @@ pub fn build(request: &Request) -> Outcome {
             return Outcome::refused(checked.findings);
         }
         if host_str == "ios" {
-            let mut result = if cfg!(windows) && ios_development {
+            let mut result = if cfg!(windows) && !release {
                 match exact_apple_stamp::classify::standalone_plan(request) {
                     Err(why) => {
                         let title = "Correct the standalone build options and retry";
@@ -1355,9 +1355,9 @@ pub fn push(request: &Request) -> Outcome {
     };
     match expressions::Build::load(&request.cwd, selected) {
         Ok(build) => build.receipt(compare(request, Some(&build))),
-        Err(error) => {
-            expressions::unchecked(refuse(format!("iOS expressions not checked. {error}")))
-        }
+        Err(error) => expressions::unchecked(refuse(format!(
+            "iOS expressions and styles not checked. {error}"
+        ))),
     }
 }
 
