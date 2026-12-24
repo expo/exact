@@ -279,7 +279,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       });
     }
     /*}else{*//*}typed*/
-    /*login{*/const login = extension === "app" && options.login?.();
+    /*files{*/const opensMic = extension === "media" && op === "$recordStart";
+    /*}else{*//*}files*//*login{*/const login = extension === "app" && options.login?.();
     /*}else{*//*}login*/const run = callQueue.then(async () => {
       /*login{*/if (login) login.signal.throwIfAborted();
       /*}else{*//*}login*/const entry = await ensure(extension);
@@ -287,10 +288,12 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       /*}else{*//*}login*/if (!entry || destroyed) throw new Error("module-destroyed");
       const fn = entry.impl?.[op];
       if (typeof fn !== "function") throw new Error(`module-operation-missing: ${extension}.${op}`);
-      return args.length <= 1 ? fn(args[0]) : fn(...args);
+      /*files{*/// Let the queue dispatch Stop while the caller waits for mic permission.
+      if (opensMic) return {started: fn()};
+      /*}else{*//*}files*/return args.length <= 1 ? fn(args[0]) : fn(...args);
     });
     callQueue = run.catch(() => {});
-    return run;
+    return /*files{*/opensMic ? run.then(take => take.started) : /*}else{*//*}files*/run;
   };
   /*typed{*/
   async function localCall(extension, op, options = {}, signal, command, sample) {

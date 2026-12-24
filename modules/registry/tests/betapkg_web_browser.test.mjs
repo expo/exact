@@ -311,7 +311,7 @@ component App:
   }
 }, 30000);
 
-test("after the browser stops recording, a local provider can retry the clip and discard it", async () => {
+test("Stop cancels a pending mic request and keeps an already finished clip for retry", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   using dir = mkdtempDisposableSync(join(tmpdir(), "exact-voice-"));
   const app = dir.path;
@@ -385,6 +385,16 @@ export function implementation({storage}) {
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
     await page.addInitScript(() => {
+      const devices = navigator.mediaDevices;
+      const open = devices.getUserMedia.bind(devices);
+      devices.getUserMedia = options => new Promise(resolve => {
+        devices.getUserMedia = open;
+        window.grant = async () => {
+          const stream = await open(options);
+          window.late = stream.getAudioTracks()[0];
+          resolve(stream);
+        };
+      });
       window.chunks = [];
       window.MediaRecorder = class extends MediaRecorder {
         start() {
@@ -397,7 +407,14 @@ export function implementation({storage}) {
     await page.goto(origin);
     const click = name => page.getByRole("button", {name}).click();
     await click("Record");
+    await page.waitForFunction(() => !!window.grant);
+    await click("Stop");
+    await page.getByText("No clip", {exact: true}).waitFor();
+    await click("Record");
     await page.waitForFunction(() => chunks.filter(chunk => chunk.size).length >= 2);
+    await page.evaluate(() => window.grant());
+    await page.waitForFunction(() => window.late.readyState === "ended");
+    expect(await page.evaluate(() => window.capture.state)).toBe("recording");
     const input = await page.evaluate(async () => {
       const rec = window.capture;
       const ended = new Promise(resolve => rec.addEventListener("stop", resolve, {once: true}));

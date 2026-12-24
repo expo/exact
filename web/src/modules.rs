@@ -142,10 +142,6 @@ impl Modules {
         let mut needs_auth_callback = false;
         let mut needs_activation = false;
 
-        for (index, row) in plan.modules.iter().enumerate() {
-            let source = plan.str(plan.sources[row.source.0 as usize].name);
-            ops.insert(source.into(), index);
-        }
         for row in &plan.views {
             let tag = plan.str(row.tag);
             let ext = plan.str(row.extension);
@@ -155,7 +151,9 @@ impl Modules {
         // Standard streams share the typed resource path. Keeping them off the
         // serial command queue lets a stop call run during a subscription.
         let mut streams = serde_json::Map::new();
-        for row in &plan.modules {
+        for (index, row) in plan.modules.iter().enumerate() {
+            let source = plan.str(plan.sources[row.source.0 as usize].name);
+            ops.insert(source.into(), index);
             if row.live && plan.str(row.package) == exact_module_schema::local::media::PACKAGE_ID {
                 let spec: Value =
                     serde_json::from_str(plan.str(row.substitute)).map_err(|e| e.to_string())?;
@@ -176,10 +174,7 @@ impl Modules {
             ext.to_owned()
         });
         for (ext, pkg) in packages {
-            let slug = pkg
-                .split_once('/')
-                .filter(|(scope, _)| *scope == "@exact")
-                .map_or(ext, |(_, name)| name);
+            let slug = pkg.strip_prefix("@exact/").unwrap_or(ext);
             if pkg.starts_with("local/") {
                 let (path, activation) =
                     local::bundle(app, pkg, &mut views, assets, &mut local_grants)?;
@@ -209,9 +204,7 @@ impl Modules {
                     assets.insert(path(name), bytes);
                 }
                 loaders.insert(ext.to_owned(), path(files[0].0));
-                if matches!(slug, "auth-session" | "oauth") {
-                    needs_auth_callback = true;
-                }
+                needs_auth_callback |= matches!(slug, "auth-session" | "oauth");
             } else if let Some(entry_path) = resolve_interface_provider(plan, map, app, ext, pkg)? {
                 let bytes = std::fs::read(&entry_path).map_err(|e| {
                     format!("Package {pkg} web provider {}: {e}", entry_path.display())
@@ -321,16 +314,19 @@ impl Modules {
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
         runtime = select_template(&runtime, "local", local);
         runtime = select_template(&runtime, "typed", local || has_streams);
+        runtime = select_template(&runtime, "files", files);
+        runtime = select_template(&runtime, "browser", loaders.contains_key(BROWSER));
+        if files {
+            runtime = runtime.replace("$recordStart", exact_module_schema::local::media::START);
+        }
+        runtime = select_template(&runtime, "named", account_named);
+        runtime = select_template(&runtime, "login", account_sources);
         if has_streams {
             runtime = runtime.replace(
                 "const standardStreams = {};",
                 &format!("const standardStreams = {};", Value::Object(streams)),
             );
         }
-        runtime = select_template(&runtime, "files", files);
-        runtime = select_template(&runtime, "browser", loaders.contains_key(BROWSER));
-        runtime = select_template(&runtime, "named", account_named);
-        runtime = select_template(&runtime, "login", account_sources);
         if local {
             runtime.insert_str(0, &format!("{}\n", crate::sanitize::href_runtime_js(&[])));
         }
