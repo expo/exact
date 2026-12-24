@@ -280,7 +280,7 @@ component App:
 const sheet = 'navigationPresentation="modal" navigationDetent="medium"';
 const underSheet = Object.fromEntries(Object.entries({
   split: ['column navigationKey=\`\${e.id}\` testId="far"', 'column navigationKey=\`\${e.id}\` testId="far" ' + sheet],
-  declared: ['column testId="far"', 'column testId="far" ' + sheet],
+  declared: ['column testId="far"', 'column navigationKey="far" testId="far" ' + sheet],
 }).map(([name, [page, modal]]) => [name, once(flows[name].source, page, modal)]));
 
 describe('web inactive-route paint-through refusal', () => {
