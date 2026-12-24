@@ -149,7 +149,20 @@ final class SessionView: UIView {
     host.expect([])
     precondition(!host.geometryObservers.hasListeners)
     scene.sites[2] = row
+    host.views[1] = nil
     host.apply(true)
+    host.expect(["2:1,1.0"])
+    moveIntersections(host, nil)
+    precondition(!host.geometryObservers.scheduled)
+    host.bounds.size.height = 50
+    moveIntersections(host, nil)
+    host.expect(["2:0,0.0"])
+    host.bounds.size.height = 200
+    moveIntersections(host, nil)
+    precondition(host.geometryObservers.scheduled)
+    pendingIntersections(host, Revision(header: scene.header, sites: [])).apply(host, false)
+    host.expect([])
+    host.apply()
     weak var pending: GeometryObservers?
     pending = host.geometryObservers
     precondition(pending?.scheduled == true)

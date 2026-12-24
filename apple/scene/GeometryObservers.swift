@@ -23,6 +23,9 @@
   private var byRoot = [Int64: [UInt32]]()
   private var dirty = Set<Int64>()
   private var pending: ArraySlice<UInt32> = []
+  #if !os(macOS)
+    private var viewportBounds = CGRect.null
+  #endif
   private var layout = false
   private var scheduledDelay: Double?
   var hasListeners: Bool { !order.isEmpty }
@@ -37,6 +40,9 @@
     let header = change.header
     guard header.revision == scene.header.revision else { return }
     revision = header.revision
+    #if !os(macOS)
+      viewportBounds = host.bounds
+    #endif
     if session != header.session || generation != header.generation {
       readings.removeAll()
       order.removeAll()
@@ -86,7 +92,13 @@
   }
 
   func moved(_ host: SessionView, _ root: UInt32?) {
-    guard !byRoot.isEmpty else { return }
+    guard revision != 0, !byRoot.isEmpty else { return }
+    #if !os(macOS)
+      if root == nil {
+        guard viewportBounds != host.bounds else { return }
+        viewportBounds = host.bounds
+      }
+    #endif
     let key = rootKey(root)
     guard byRoot[key] != nil else { return }
     dirty.insert(key)
@@ -248,7 +260,16 @@
       #if os(macOS)
         let viewport = source.window === host.window ? host : source.window?.contentView ?? host
       #else
-        let viewport = host
+        // Sheets and full-screen presentations live outside the session view.
+        let viewport: UIView
+        if source.isDescendant(of: host) {
+          viewport = host
+        } else {
+          let ancestors = sequence(first: source, next: { $0.superview })
+          guard let owner = ancestors.first(where: { $0.next is UIViewController }) ?? source.window
+          else { return (nil, false, 0) }
+          viewport = owner
+        }
       #endif
       port = source.convert(viewport.bounds, from: viewport)
     }

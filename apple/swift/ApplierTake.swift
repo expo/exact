@@ -153,6 +153,7 @@ extension SessionView {
       guard hatchSessionAlive(self, session) else { return }
     } catch {
       guard hatchSessionAlive(self, session) else { return }
+      intersections.apply(self, false)
       notifyCanvasRefused(error)
       var ack = ExactSceneAcknowledgement(
         session: revision.header.session, revision: revision.header.revision,

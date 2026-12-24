@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(any(exact_host_appkit, target_os = "ios"))]
 #[test]
 fn geometry_retries_the_second_listener_after_publication_between_posts() {
     use exact_scene::NativeEvent;
@@ -31,9 +30,25 @@ fn geometry_retries_the_second_listener_after_publication_between_posts() {
             (NativeEvent::Intersect, "0,0"),
         )
     };
-    let bytes = contract::compile(&source).unwrap().encode();
     unsafe {
-        let raw = grid_worker(&bytes, 12, 16.);
+        #[cfg(any(exact_host_appkit, target_os = "ios"))]
+        let raw = grid_worker(&contract::compile(&source).unwrap().encode(), 12, 16.);
+        // The portable host needs the verifier's UIKit admission for intersect.
+        #[cfg(not(any(exact_host_appkit, target_os = "ios")))]
+        let raw = {
+            let worker = WorkerSession::start(
+                move |_| {
+                    let (plan, map) =
+                        contract::compile_path_source_mapped("app.contract".as_ref(), &source)
+                            .map_err(|e| e.to_string())?;
+                    let app = exact_core_engine::Compiled::mapped(plan, &map, ".")?;
+                    CoreEngine::compiled_for_verification(&app, 12)
+                },
+                true,
+                700.,
+            );
+            Box::into_raw(Box::new(worker)).cast()
+        };
         let wake = attach_wake(raw);
         let first = wait_revision(raw, &wake);
         let post = |revision: u64, kind: NativeEvent, value: &str| {

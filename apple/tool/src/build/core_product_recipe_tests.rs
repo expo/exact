@@ -195,6 +195,7 @@ fn intersection_hooks_connect_to_the_displayed_revision_and_clip() {
     let broken: Vec<_> = [
         (take, "pendingIntersections(self, revision)"),
         (take, "intersections.apply(self, accepted)"),
+        (take, "intersections.apply(self, false)"),
         (host, "moveIntersections(self, nil)"),
         (host, "closeIntersections(self)"),
         (reports, "moveIntersections(self, id)"),

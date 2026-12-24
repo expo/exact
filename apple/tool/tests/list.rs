@@ -252,3 +252,25 @@ fn intersect_tracks_only_the_current_row_in_the_moving_clip() {
     let result = simctl(&["spawn", &id, binary.to_str().unwrap()]).unwrap();
     assert!(result.contains("INTERSECTIONS_PASSED"), "{result}");
 }
+
+#[path = "support/ui.rs"]
+mod ui;
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn intersect_follows_scroll_and_sheet_viewports() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "intersections",
+        &root().join("apple/tool/tests/list/intersections.contract"),
+    )?;
+    let test =
+        include_str!("list/Intersections.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let device = Simulator::named_for_automation(&format!("intersections-{}", std::process::id()))?;
+    device.install(&product)?;
+    ui::run_xctest(&device, "testIntersections", &test)
+}
