@@ -912,16 +912,25 @@ fn requests_argument_headers_match_engine() {
         "header \"X-Schema\" \"one\"",
         "header \"X-Schema\" \"{zeta} {alpha}\"",
     );
-    let want = journey(&source);
-    let (result, out, _dir) = publication(&source);
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    assert!(compare(
-        &want,
-        &page(
-            &std::fs::read_to_string(out.join("index.html")).unwrap(),
-            &want["steps"]
-        )
-    ));
+    // Without `zeta` in the URL only the header carries it, and the fields after it keep
+    // their own arguments.
+    let header_only = source.replace("/{zeta}\"", "/item\"");
+    for (source, carried) in [(source, true), (header_only, false)] {
+        let want = journey(&source);
+        for sent in want["requests"].as_array().unwrap() {
+            let body: Value = serde_json::from_str(sent["body"].as_str().unwrap()).unwrap();
+            assert_eq!(body.get("zeta").is_some(), carried, "{body}");
+        }
+        let (result, out, _dir) = publication(&source);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert!(compare(
+            &want,
+            &page(
+                &std::fs::read_to_string(out.join("index.html")).unwrap(),
+                &want["steps"]
+            )
+        ));
+    }
 }
 
 #[test]
