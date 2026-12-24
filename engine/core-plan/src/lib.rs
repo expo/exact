@@ -49,8 +49,8 @@ mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
     bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
-    guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls, open_line_height,
-    open_style_supported, parse_scalar_open, parse_scalar_open_with,
+    guarded_forms, inherits_family, literal_value, math_px, may_return_unit, needs_guard_calls,
+    open_line_height, open_style_supported, parse_scalar_open, parse_scalar_open_with,
     parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
     LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
 };
@@ -228,7 +228,7 @@ pub use links::{
     TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
-pub use regions::{paragraph_regions, DescriptionMargins, RegionLinks, RegionTree};
+pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
@@ -333,8 +333,8 @@ pub struct Links {
     /// from its own plan's instructions, and an instruction of another plan is in a body
     /// its links do not hold, which is refused whole.
     pub opcodes: fn(&str) -> bool,
-    /// The session's layout driver over the solvers of LLP 1186: present exactly when the
-    /// plan has a node or a region, and built from the solvers the plan's boxes use.
+    /// The session's layout driver over the solvers of LLP 1186. Only sessions
+    /// that mount nodes or regions need one. A document projects its view separately.
     pub layout: Option<exact_core::layout_seam::LayoutDriverFactory>,
     /// Present exactly when the plan needs a session.
     pub run: Option<RunLink>,
@@ -642,6 +642,7 @@ impl Links {
                 .or_else(|| metadata(selected & ROOT_FONT != 0 && key == support::ROOT_FONT_KEY))
                 .or_else(|| metadata(self.decoder.tables.timer_delays && selected & TIMERS != 0 && key == "table.timer_delays"))
                 .or_else(|| metadata(key == "table.refusals" && self.decoder.tables.refusals))
+                .or_else(|| metadata(key == "table.page_targets" && self.data.is_some_and(|d| d.reads_page())))
                 .or_else(|| metadata(key == "table.mutation_failures" && self.data.is_some_and(|d| d.failures)))
                 .or_else(|| metadata(self.admits_pages::<SELECT>() && catalog::PAGE_TABLES.contains(&key)))
                 .or_else(|| terminal.then(|| terminal::lookup(key)).flatten())
@@ -670,7 +671,7 @@ impl Links {
         p: &Plan,
         site: impl FnMut(AdmissionSite, &str),
     ) -> Result<Admission, String> {
-        inspect_selected::<true, { u32::MAX }>(
+        inspect_selected::<true, { u32::MAX }, false>(
             p.into(),
             self.target_lookup::<{ u32::MAX }>(host),
             host,
@@ -711,14 +712,14 @@ impl Links {
         self,
         p: &Plan,
     ) -> Result<Admission, String> {
-        self.inspect_input::<DATA, SELECT>(p.into())
+        self.inspect_input::<DATA, SELECT, false>(p.into())
     }
 
-    fn inspect_input<const DATA: bool, const SELECT: u32>(
+    fn inspect_input<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>(
         self,
         input: exact_plan::input::PlanView<'_>,
     ) -> Result<Admission, String> {
-        inspect_selected::<DATA, SELECT>(
+        inspect_selected::<DATA, SELECT, DOCUMENT>(
             input,
             self.lookup::<SELECT>(),
             self.admission_host(),
@@ -773,11 +774,13 @@ pub use style_selection::{
     binds_focus_or_link, grid_column_count, grid_guard_in_scope, grid_style_links,
     grid_template_id, grid_templates, measures_typography, needs_offset_bases, needs_paint_order,
     position_choices, selectable_group, selectable_text, selection_binding, style_operand,
-    suppress_focus_ring, unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
-    uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
-    OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
+    suppress_focus_ring, typography_style, unread_rows, unread_style, unsupported_blocks,
+    uses_focus_ring_override, uses_selectable_paragraph, uses_selection_group, uses_text_selection,
+    OffsetLink, StyleOptOuts, OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
 };
-pub use translate::{linked_declaration, linked_literal, names_text_style};
+pub use translate::{
+    linked_declaration, linked_literal, names_text_style, plan_uses_hrefs, plan_uses_link_role,
+};
 mod style_selection;
 use style_selection::{binding_name, ordinal};
 pub(crate) use terminal::style as terminal_style;
