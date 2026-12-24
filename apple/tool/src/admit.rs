@@ -311,7 +311,8 @@ pub(crate) fn playback(
             || players().any(|n| {
                 !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
             }),
-        audio_ticks: players().any(|n| exact_core_plan::handles(plan, &n, EventKind::Timeupdate)),
+        audio_ticks: players()
+            .any(|n| exact_core_plan::handles(plan, &n, exact_plan::EventKind::Timeupdate)),
         video_policy: policy.is_some(),
         background,
         exclusive: mode && session == Some("playback"),
@@ -320,7 +321,7 @@ pub(crate) fn playback(
 
 /// Whether a `fastSeek` starts with the literal `id` of a video. Only an audio takes it here.
 fn seeks_video(plan: &Plan) -> bool {
-    use exact_plan::{bytecode::instructions_of, Opcode::*, StrId};
+    use exact_plan::{bytecode::instructions_of, Opcode as O, StrId};
     let names_video = |id: &str| {
         plan.nodes.iter().any(|n| {
             n.node_type == NodeType::Video as u8
@@ -335,14 +336,20 @@ fn seeks_video(plan: &Plan) -> bool {
             .flatten()
             .any(|ins| {
                 let word = || plan.str(StrId(ins.args[0] as u32));
-                if ins.op == Str && starts {
+                if ins.op == O::Str && starts {
                     first = Some(word());
                 }
                 starts = matches!(
                     ins.op,
-                    Command | StoreSlot | Pop | BindLocal | DropLocal | Jump | JumpIfFalse
+                    O::Command
+                        | O::StoreSlot
+                        | O::Pop
+                        | O::BindLocal
+                        | O::DropLocal
+                        | O::Jump
+                        | O::JumpIfFalse
                 );
-                ins.op == Command && {
+                ins.op == O::Command && {
                     let target = first.take();
                     word() == "fastSeek" && target.is_some_and(names_video)
                 }
