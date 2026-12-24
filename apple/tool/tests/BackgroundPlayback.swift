@@ -129,33 +129,33 @@ extension SceneVideoView {
 extension SceneAudioView {
   fileprivate func startStory() {
     resume()
-    configure(source: "clip.mp4\0Sound\0\0", flags: 128, volume: 1, rate: 1.5)
+    audio.configure(source: "clip.mp4\0Sound\0\0", flags: 128, volume: 1, rate: 1.5)
   }
 
   fileprivate func checkCommands() {
     let commands = MPRemoteCommandCenter.shared()
     suspend(Notification(name: UIScene.didEnterBackgroundNotification))
-    precondition(story.performCommand(commands.pauseCommand) == .success)
+    precondition(audio.story.performCommand(commands.pauseCommand) == .success)
     resume()
-    precondition(player?.rate == 0)
-    precondition(story.performCommand(commands.playCommand) == .success)
-    precondition(player?.rate == 1.5)
+    precondition(audio.player?.rate == 0)
+    precondition(audio.story.performCommand(commands.playCommand) == .success)
+    precondition(audio.player?.rate == 1.5)
     stop()
-    precondition(story.performCommand(commands.playCommand) == .noActionableNowPlayingItem)
+    precondition(audio.story.performCommand(commands.playCommand) == .noActionableNowPlayingItem)
   }
 
   fileprivate func checkAudio() {
     let home = Notification(name: UIScene.didEnterBackgroundNotification)
     let activations = Activations()
     func set(_ flags: UInt32, volume: Float = 1) {
-      configure(source: "clip.mp4", flags: flags, volume: volume, rate: 1)
+      audio.configure(source: "clip.mp4", flags: flags, volume: volume, rate: 1)
     }
     resume()
     set(4)
     precondition(activations.count == 0)
     set(0)
     precondition(activations.count == 1)
-    guard let player else { fatalError("no audio") }
+    guard let player = audio.player else { fatalError("no audio") }
     suspend(home)
     precondition(player.rate == 1)
     player.pause()
@@ -177,16 +177,23 @@ extension SceneAudioView {
       precondition(player.rate == 1)
     }
     suspend(home)
-    configure(source: "./clip.mp4", flags: 0, volume: 1, rate: 1)
-    guard let next = self.player else { fatalError() }
+    audio.configure(source: "./clip.mp4", flags: 0, volume: 1, rate: 1)
+    guard let next = audio.player else { fatalError() }
     precondition(player.currentItem == nil && next.rate == 0)
     resume()
     precondition(next.rate == 1)
+    next.pause()
+    set(0)
+    guard let last = audio.player else { fatalError() }
+    precondition(last !== next && last.rate == 0, "a new source ended a system pause")
+    set(1)
+    set(0)
+    precondition(last.rate == 1)
     suspend(Notification(name: UIScene.didDisconnectNotification))
-    precondition(next.rate == 0)
+    precondition(last.rate == 0)
     stop()
     resume()
-    precondition(next.currentItem == nil && next.rate == 0)
+    precondition(last.currentItem == nil && last.rate == 0)
   }
 }
 
