@@ -37,6 +37,7 @@ impl Selection {
 }
 
 pub fn selected(plan: &str) -> Selection {
+    println!("cargo:rustc-check-cfg=cfg(exact_ibex_raw_only)");
     let selection = readers(plan);
     println!("cargo:rustc-check-cfg=cfg(exact_field_defaults)");
     if selection.field_defaults {
@@ -117,7 +118,11 @@ fn readers(plan: &str) -> Selection {
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
-    Selection::fixed(&std::fs::read_to_string(path).expect("read the generated core links"))
+    let links = std::fs::read_to_string(path).expect("read the generated core links");
+    if links.contains(code_links::NO_STATELESS_PROFILE) {
+        println!("cargo:rustc-cfg=exact_ibex_raw_only");
+    }
+    Selection::fixed(&links)
 }
 
 /// The cascade and the admission table must select the same properties.

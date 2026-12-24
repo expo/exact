@@ -3391,7 +3391,7 @@ component Row:
 ```
 
 ```text
-5:22 [type-persist-child] only the root's state may say `persist`: `Row` is a child, whose state lives as long as each of its instances. Keep the setting in `A` as `state open = … persist` and pass it to `Row` as a prop
+5:22 [type-persist-child] only root state can use `persist`. Move `state open = … persist` to `A` and pass it as a prop. To share edits, pair a value prop and its setter in `Row` with `bind shown = setShown` and call `Row(bind=open)`
 ```
 
 ### `type-persist-type`
@@ -5193,6 +5193,12 @@ component Nested:
 
 ```text
 3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`
+```
+
+### `route-guard-next-type`
+
+```text
+guard on route `…` redirects to `…` and passes the refused address in its query `next`, so `next` must be a `string` and not `…`. Rename the query if it means something else
 ```
 
 ### `route-guard-pending-pure`
@@ -8235,7 +8241,7 @@ component A:
 ```
 
 ```text
-4:7 [lower-scroll-unbounded] `scroll` has no `height`, `max-height`, or `flex`, and its parent stacks it top to bottom, so it will grow with its content and never scroll
+4:7 [lower-scroll-unbounded] `scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column
 ```
 
 ### `lower-search-tab-last`
@@ -9335,10 +9341,12 @@ component A:
 ### `contract-ts-driver`
 
 ```text
+expected a stateless native bytecode profile
 invalid TypeScript driver refusal
 invalid TypeScript driver result: expected bundle and manifest
 invalid TypeScript driver result: unexpected extra payload
 invalid TypeScript driver result: …
+missing TypeScript bytecode
 missing TypeScript source map; rebuild ts-tools or set EXACT_TS_TOOLS_DIR to a directory with a matching bin/exact-ts-build
 ```
 
