@@ -60,6 +60,7 @@ grow = [
   [591, "Add separated offline DevPreflightSession MCP surface, exact-agent-mcp dev-preflight subcommand, and 6 end-to-end containment/budget/normalization integration tests (LLP 1238.001 D1-D4)."],
   [18, "Keep the local web check command in size-limited editor reports"],
   [9, "Own a contract::CompileSession in DevPreflightSession to reuse Layer 1 parsed-file, Forma, and static-data caches across preflight calls (LLP 1243.003 D3)."],
+  [252, "Mac apps can bundle a stdio helper and serve local MCP calls over a private socket with separate consent for connections and approval for writes."],
 ]
 
 [[piece]]
@@ -5041,6 +5042,7 @@ grow = [
   [63, "Mac apps can emphasize a primary action in the system accent and keep native button feedback, selection and keyboard behavior."],
   [170, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [1, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
+  [146, "Mac apps can bundle a stdio helper and serve local MCP calls over a private socket with separate consent for connections and approval for writes."],
 ]
 
 [[piece]]
