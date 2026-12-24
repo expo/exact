@@ -14,6 +14,8 @@ pub(crate) struct Selection {
 pub(crate) enum Keys {
     Tabs,
     Guarded,
+    /// Only panel links require roving focus. Other fixed lists keep native Tab order.
+    Panels,
     Roving,
 }
 
@@ -38,6 +40,16 @@ pub(crate) fn select(plan: &Plan) -> Selection {
     let mut all = select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default());
     all.authored = all.marks(all.script);
     all
+}
+
+fn controls_panel(plan: &Plan, site: usize) -> bool {
+    let Some(names) = props::literal(plan, site, PropId::AccessibilityControls) else {
+        return crate::output::plan_has_tabpanel(plan);
+    };
+    names.split_ascii_whitespace().any(|name| {
+        props::idref::target_site(plan, Some(site), name)
+            .is_ok_and(|target| crate::output::is_tabpanel(plan, target))
+    })
 }
 
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
@@ -91,6 +103,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             members.push((id, roles, handles_keys, button));
         }
     }
+    let mut panels = BTreeSet::new();
     let mut roving = BTreeSet::new();
     let mut held = BTreeSet::new();
     // A single fixed menu item has no arrow destination.
@@ -119,12 +132,14 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
-            if tab && (changing || has(PropId::AccessibilityControls))
+            if tab && changing
                 || radio
                 || groups.contains("toolbar") && indexed
                 || menu && (changing || !seen_menus.insert(parent.0))
             {
                 roving.insert(parent.0);
+            } else if tab && has(PropId::AccessibilityControls) && controls_panel(plan, id) {
+                panels.insert(parent.0);
             }
             owned = groups.len() == 1;
         }
@@ -143,7 +158,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
         if roving.contains(&id) {
             keys = Some(Keys::Roving);
-        } else if groups.contains("tablist") && keys != Some(Keys::Roving) {
+        } else if panels.contains(&id) && keys != Some(Keys::Roving) {
+            keys = Some(Keys::Panels);
+        } else if groups.contains("tablist") && keys.is_none() {
             keys = Some(if authored.is_empty() {
                 Keys::Tabs
             } else {
@@ -212,10 +229,15 @@ fn install(script: Script, fragment: bool) -> String {
     let Some(selected) = script.keys else {
         return out;
     };
-    let roving = selected == Keys::Roving;
+    let roving = matches!(selected, Keys::Panels | Keys::Roving);
     if roving {
         out.push_str(&format!("(()=>{{const root={root},rules={};", rules()));
-        out.extend(include_str!("tab-recovery.js").lines().map(str::trim));
+        let recovery = crate::routes::select_template(
+            include_str!("tab-recovery.js"),
+            "panels",
+            selected == Keys::Panels,
+        );
+        out.extend(recovery.lines().map(str::trim));
     }
     let mut keys = include_str!("tab-keys.js").to_owned();
     for (part, selected) in [

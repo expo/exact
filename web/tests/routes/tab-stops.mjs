@@ -733,6 +733,19 @@ export function tabStopTests({test,tab,afterAll}) {
     }
   },300000);
   for (const mode of ['release','dev']) {
+    test(`tab lists only share a stop for panel references/${mode}`,()=>serve('local-panels',mode,async p=>{
+      await walk(p,'before','two','choose','three','four','five','six');
+      await key(p,'Tab','two');
+      await key(p,'ArrowLeft','one');
+      await key(p,'Tab','choose');
+    }),300000);
+    test(`tab lists outside selection moves the resting stop/${mode}`,()=>serve('local-panels',mode,async p=>{
+      await key(p,'Tab','before');
+      await key(p,'Tab','two');
+      await key(p,'Tab','choose');
+      await key(p,'Enter','choose');
+      await key(p,'Tab','one',8);
+    }),300000);
     for(const [name,run] of Object.entries(recovery)){
       test(`tab lists recovery ${name}/${mode}`,()=>serve('local-recovery',mode,run),300000);
     }

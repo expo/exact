@@ -73,6 +73,10 @@ const regressions = {
   enabledSave: [['disabled=(!canSave) testId="save"', 'testId="save"']],
   reselect: [['if nav.tab == tab && tab == "items"', 'if false']],
   backId: [['button id="back" press=leave', 'button press=leave']],
+  wrongSelection: [
+    ['aria-selected=(nav.tab == "items")', 'aria-selected=true'],
+    ['aria-selected=(nav.tab == "settings")', 'aria-selected=false'],
+  ],
   unlinkedTab: [['role="tab" aria-controls="panel-items"', 'role="tab"']],
   collapsedPane: [['overflow-y="auto" testId=`\${entry.name}-pane`',
     'display=(entry.id == visit ? "flex" : "none") overflow-y="auto" testId=`\${entry.name}-pane`']],
@@ -706,7 +710,13 @@ for (const profile of profiles) describe(profile, () => {
     await page.key('Tab', 'Tab', 9);
     await page.ax('preference', 'button', 'Show item counts', { focused: true });
     await page.address('/settings');
-  }), 20000);
+    await page.key('Tab', 'Tab', 9, 8);
+    await page.ax('settings-tab', 'tab', 'Settings', { focused: true });
+    await page.key('ArrowRight', 'ArrowRight', 39);
+    await page.key('Enter', 'Enter', 13);
+    await page.address('/');
+    await page.ax('items-tab', 'tab', 'Items', { selected: true });
+  }, { seed: 'wrongSelection', witness: /settings-tab accessibility focused/ }), 20000);
 
   test('each tab exposes a linked stack panel', () => run(async page => {
     await page.open('/', 'item-1');

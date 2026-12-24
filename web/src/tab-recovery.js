@@ -19,12 +19,20 @@ function update(p){
     if(!p?.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||
         p.closest('[data-exact-tabs]')!==mount)return;
     const all=members(p),live=new Set(all.filter(eligible)),active=doc.activeElement;
+    /*panels{*/
+    if(p.role!=='tablist'||!all.some(n=>n.getAttribute('aria-controls')?.split(/\s+/)
+        .some(id=>doc.getElementById(id)?.role==='tabpanel')))return;
+    /*}else{*//*}panels*/
     const prev=state.get(p),old=prev?.stop;
     const lost=old&&old===focused&&!live.has(old);
     const take=lost&&(!active||active===doc.body||active===old);
     let stop=live.has(active)?active:null;
+    /*panels{*/
+    if(!stop&&lost){
+    /*}else{*/
     if(!stop&&p.role==='toolbar')stop=all.find(n=>live.has(n)&&n.tabIndex===0);
     if(!stop&&old){
+    /*}panels*/
         const i=prev.all.indexOf(old);
         stop=live.has(old)?old:prev.all.slice(i+1).find(n=>live.has(n))||
             prev.all.slice(0,i).reverse().find(n=>live.has(n));
@@ -43,6 +51,10 @@ root.addEventListener('focusin',e=>{
     update(group(focused));
 });
 root.addEventListener('focusout',e=>{
+    /*panels{*/
+    const p=group(e.target);
+    if(p&&!p.contains(e.relatedTarget))queueMicrotask(()=>update(p));
+    /*}else{*//*}panels*/
     if(e.relatedTarget)focused=null;
     else queueMicrotask(()=>{
         if(focused===e.target&&eligible(focused))focused=null;
@@ -61,7 +73,7 @@ new MutationObserver(records=>{
         if(attributeName&&!p&&target.childElementCount)scan(target,dirty);
     }
     dirty.forEach(update);
-}).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','inert','open','hidden','tabindex','style','class']});
+}).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','inert','open','hidden','tabindex','style','class'/*panels{*/,'aria-selected'/*}else{*//*}panels*/]});
 root.addEventListener('toggle',e=>{
     const dirty=new Set();
     scan(e.target,dirty);

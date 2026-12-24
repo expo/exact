@@ -2,9 +2,11 @@ use super::*;
 
 #[test]
 fn select_detects_unauthored_and_authored_tablists() {
-    for (handler, keys, authored) in [
-        ("keyup=remember", Keys::Guarded, BTreeSet::from([1])),
-        ("", Keys::Roving, BTreeSet::new()),
+    for (target, handler, keys, authored) in [
+        ("pane", "keyup=remember", Keys::Guarded, BTreeSet::from([1])),
+        ("pane", "", Keys::Panels, BTreeSet::new()),
+        ("hint", "", Keys::Tabs, BTreeSet::new()),
+        ("", "", Keys::Tabs, BTreeSet::new()),
     ] {
         let compiled = contract::compile(&format!(
             r#"component App:
@@ -14,12 +16,13 @@ fn select_detects_unauthored_and_authored_tablists() {
   view:
     column:
       row role="tablist":
-        button role="tab" aria-controls="pane" {handler}:
+        button role="tab" aria-controls="{target}" {handler}:
           text key
       row role="tablist":
         button role="tab":
           text "Two"
       column role="tabpanel" id="pane"
+      text "Help" role="tooltip" id="hint"
 "#
         ))
         .unwrap();

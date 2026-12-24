@@ -18,6 +18,7 @@ fn tab_stop_publications() {
         ("routed", ROUTED.into()),
         ("routed-history", include_str!("history.contract").into()),
         ("local-live", LIVE.into()),
+        ("local-panels", PANELS.into()),
         (
             "local-recovery",
             include_str!("focus-recovery.contract").into(),
@@ -84,6 +85,28 @@ component App
       button testId="after"
         text "After"
 "#;
+
+const PANELS: &str = r##"component App:
+  state first = false
+  action choose:
+    first = true
+  view:
+    main:
+      button "Before" testId="before"
+      row role="tablist" aria-label="Views":
+        link "One" href="#one" role="tab" aria-controls="one" aria-selected=first testId="one"
+        button "Two" role="tab" aria-controls="two" aria-selected=(!first) testId="two"
+      column role="tabpanel" id="one" display=(first ? "flex" : "none")
+      column role="tabpanel" id="two" display=(first ? "none" : "flex")
+      button "Choose one" press=choose testId="choose"
+      row role="tablist" aria-label="Other":
+        button "Three" role="tab" testId="three"
+        button "Four" role="tab" testId="four"
+      row role="tablist" aria-label="Hints":
+        button "Five" role="tab" aria-controls="hint" testId="five"
+        button "Six" role="tab" aria-controls="" testId="six"
+      text "Help" role="tooltip" id="hint"
+"##;
 
 const LIVE: &str = r#"component App
   state removed = false
