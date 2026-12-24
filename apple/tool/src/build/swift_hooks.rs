@@ -1168,6 +1168,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("}\n");
         }
         if self.alerts {
+            if self.menu_commands {
+                out.push_str("@MainActor func dialogMenuChanged(_: DialogHost) { if usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() } }\n");
+            }
             out.push_str("extension DialogHost {\n");
             methods! { out, "@inline(__always) ";
                 self.alerts_acceptance, "allowsRetiredAlertHandler() -> Bool" => r#"CommandLine.arguments.contains("--retired-alert-handler")"#, "false";

@@ -1,37 +1,12 @@
 import UIKit
 
-// The length counts UTF-8 bytes. A custom title can contain spaces and placement words.
-private struct MenuPlacement: Equatable {
-  static let go = UIMenu.Identifier("exact.menu.Go")
-  private static let standard: [Substring: UIMenu.Identifier] = [
-    "about": .application, "app": .application, "file": .file, "edit": .edit, "view": .view,
-    "go": go, "window": .window, "help": .help,
-  ]
-  let menu: UIMenu.Identifier
-  let title: String
-  let separator: Bool
-
-  init?(_ scene: Snapshot, _ id: UInt32) {
+extension MenuPlacement {
+  fileprivate init?(_ scene: Snapshot, _ id: UInt32) {
     guard let _: ExactSceneMenuCommand = scene.row(id, .menucommand) else { return nil }
-    let bytes = stringBytes {
-      exact_snapshot_side_text(scene.raw, SceneTable.menucommand.rawValue, UInt64(id), $0)
-    }.utf8
-    guard let colon = bytes.firstIndex(of: 58),
-      let count = Int(String(decoding: bytes[..<colon], as: UTF8.self)), count > 0
-    else { return nil }
-    var placement = String(
-      decoding: bytes[bytes.index(after: colon)...].prefix(count), as: UTF8.self)
-    if let start = placement.range(of: "menu("), let end = placement.firstIndex(of: ")") {
-      title = String(placement[start.upperBound..<end])
-      menu = UIMenu.Identifier("exact.menu.\(title)")
-      placement.removeSubrange(start.lowerBound...end)
-    } else {
-      let words = placement.split(whereSeparator: \.isWhitespace)
-      guard let name = words.first(where: { Self.standard[$0] != nil }) else { return nil }
-      title = name.capitalized
-      menu = Self.standard[name]!
-    }
-    separator = placement.split(whereSeparator: \.isWhitespace).contains("separator")
+    self.init(
+      stringBytes {
+        exact_snapshot_side_text(scene.raw, SceneTable.menucommand.rawValue, UInt64(id), $0)
+      })
   }
 }
 
@@ -40,6 +15,8 @@ private struct MenuPlacement: Equatable {
   static let key = unsafeBitCast(MenuBindings.self, to: UnsafeRawPointer.self)
   weak var screen: ScreenController?
   var placements = [UInt32: MenuPlacement]()
+  var visible = Set<UInt32>()
+  var secondary = [UIKeyCommand]()
   var shared = ShortcutClaims.Shared()
 
   @available(iOS 26, *)
@@ -48,25 +25,17 @@ private struct MenuPlacement: Equatable {
     let bindings = MenuBindings()
     bindings.screen = screen
     objc_setAssociatedObject(host, key, bindings, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    let center = NotificationCenter.default
-    center.addObserver(
-      bindings, selector: #selector(activated), name: UIScene.didActivateNotification,
-      object: screen.shortcutWindow?.windowScene)
-    center.addObserver(
-      bindings, selector: #selector(activated), name: UIWindow.didBecomeKeyNotification,
-      object: screen.shortcutWindow)
-    screen.registerForTraitChanges([UITraitActiveAppearance.self]) {
-      (_: ScreenController, _: UITraitCollection) in
-      UIMenuSystem.main.setNeedsRebuild()
-    }
+    screen.watchShortcutWindow(bindings, action: #selector(activated))
     return bindings
   }
 
   @objc private func activated() { UIMenuSystem.main.setNeedsRebuild() }
 
   func changed(_ scene: Snapshot, _ revision: Revision) -> Bool {
-    revision.menu_commands.contains { placements[$0.node] != MenuPlacement(scene, $0.node) }
-      || shared.values.contains { screen?.resolve($0.command)?.first != $0.owner }
+    guard let screen else { return true }
+    return revision.menu_commands.contains { placements[$0.node] != MenuPlacement(scene, $0.node) }
+      || placements.keys.contains { visible.contains($0) != (menuNode(screen, scene, $0) != nil) }
+      || shared.values.contains { screen.resolve($0.command)?.first != $0.owner }
   }
 }
 
@@ -75,24 +44,19 @@ private struct MenuPlacement: Equatable {
   _ screens: [ScreenController], _ builder: UIMenuBuilder, _ keys: [UIKeyCommand]
 ) -> [UIKeyCommand] {
   // UIKit checks for duplicate chords across the entire menu before validating its rows.
-  var active: ScreenController?
-  for screen in screens {
-    guard let host = screen.soleSession, screen.shortcutWindow != nil else { continue }
-    _ = MenuBindings.observe(host, screen)
-    guard screen.hasActiveShortcutWindow else { continue }
-    if active == nil || screen.traitCollection.activeAppearance == .active { active = screen }
-  }
-  guard let screen = active, let host = screen.soleSession, let scene = host.snapshot else {
-    return []
-  }
-  let bindings = MenuBindings.observe(host, screen)
+  guard let (screen, bindings) = ScreenController.activeMenuScreen(screens, MenuBindings.observe),
+    let scene = screen.soleSession?.snapshot
+  else { return [] }
   bindings.placements.removeAll(keepingCapacity: true)
+  bindings.visible.removeAll(keepingCapacity: true)
   var claims = ShortcutClaims(keys)
   var menus = [MenuPlacement]()
   var rows = [UIMenu.Identifier: [[UICommand]]]()
   for id in scene.all {
-    guard let place = MenuPlacement(scene, id), let node = scene.node(id) else { continue }
+    guard let place = MenuPlacement(scene, id) else { continue }
     bindings.placements[id] = place
+    guard let node = menuNode(screen, scene, id) else { continue }
+    bindings.visible.insert(id)
     let command = claims.command(screen, scene, id, generation: node.generation)
     let menu = place.menu
     if rows[menu] == nil { menus.append(place) }
@@ -115,8 +79,35 @@ private struct MenuPlacement: Equatable {
       }
     }
   }
+  bindings.secondary = claims.secondary
   bindings.shared = claims.shared
   return claims.remaining
+}
+
+@MainActor private func menuNode(_ screen: ScreenController, _ scene: Snapshot, _ id: UInt32)
+  -> ExactSceneNode?
+{
+  guard let node = scene.node(id),
+    screen.inShortcutPresentation(scene, id),
+    ((node.width > 0 || node.height > 0) && !scene.inert(id))
+      || exact_snapshot_native_chrome_control_exposed(scene.raw, id)
+  else { return nil }
+  let path = sequence(first: id, next: { UInt32(exactly: scene.parent($0)) })
+  for owner in path {
+    let role: ExactSceneAuthored? = scene.row(owner, .authored)
+    if (role?.state ?? 0) & menuDisplayNone != 0 { return nil }
+  }
+  return node
+}
+
+@MainActor private func menuKeys(_ screen: ScreenController, _ keys: [UIKeyCommand]?)
+  -> [UIKeyCommand]?
+{
+  guard let host = screen.soleSession,
+    let bindings = objc_getAssociatedObject(host, MenuBindings.key) as? MenuBindings,
+    !bindings.secondary.isEmpty
+  else { return keys }
+  return (keys ?? []) + bindings.secondary.filter { screen.resolve($0) != nil }
 }
 
 @MainActor private func placedTarget(
@@ -126,19 +117,9 @@ private struct MenuPlacement: Equatable {
     screen.hasActiveShortcutWindow,
     let targets = command.propertyList as? [String: [UInt32]],
     let target = targets[String(host.identity)], target.count == 2,
-    let id = target.first, let node = scene.node(id), node.generation == target[1],
-    let row: ExactSceneMenuCommand = scene.row(id, .menucommand),
-    screen.inShortcutPresentation(scene, id),
-    ((node.width > 0 || node.height > 0) && !scene.inert(id))
-      || exact_snapshot_native_chrome_control_exposed(scene.raw, id)
+    let id = target.first, let node = menuNode(screen, scene, id), node.generation == target[1],
+    let row: ExactSceneMenuCommand = scene.row(id, .menucommand)
   else { return nil }
-  for owner in sequence(first: id, next: { UInt32(exactly: scene.parent($0)) }) {
-    if let role: ExactSceneAuthored = scene.row(owner, .authored),
-      role.state & menuDisplayNone != 0
-    {
-      return nil
-    }
-  }
   if let key = command as? UIKeyCommand, !key.isShortcut(for: id, in: scene) { return nil }
   let enabled = row.flags & 1 == 0 && scene.acceptsTarget(id, generation: target[1])
   if validating {
@@ -169,7 +150,7 @@ extension AppDelegate {
     UIMenuSystem.main.setNeedsRebuild()
   } else if !revision.menu_commands.isEmpty || !revision.nodes.isEmpty || !revision.roles.isEmpty
     || !revision.texts.isEmpty || !revision.labels.isEmpty || !revision.entries.isEmpty
-    || !revision.dialogs.isEmpty || !revision.removals.isEmpty
+    || !revision.dialogs.isEmpty || !revision.covered.isEmpty || !revision.removals.isEmpty
   {
     if let bindings = objc_getAssociatedObject(host, MenuBindings.key) as? MenuBindings,
       !bindings.changed(scene, revision)

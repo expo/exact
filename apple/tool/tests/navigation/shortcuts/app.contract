@@ -65,6 +65,7 @@ component App:
             dialog id="help" role="alertdialog" aria-label="Help":
               text "Right advances."
               button "Done" command="close" commandfor="help"
+            button "Tools" -exact-menu="menu(Study Tools)" press=edit
             button "Close" -exact-menu="menu(Study)" aria-keyshortcuts="Meta+Shift+K" press=leave
         else:
           column navigationKey=`${entry.id}` keydown=homeKey navigationBar="auto" position="absolute" inset=0:
@@ -78,10 +79,11 @@ component App:
             button "Body" aria-keyshortcuts="Meta+Shift+S" disabled=(!useBody || bodies > 0) press=body
             button "Study" -exact-menu="about" press=openStudy
             button "Reveal" -exact-menu="menu(Study)" press=reveal
+            button "Hidden" -exact-menu="menu(Study) separator" aria-keyshortcuts="Meta+Shift+K" display="none" press=body
             if useBody:
               button "Grade" -exact-menu="menu(Study) separator" aria-keyshortcuts="Meta+G" disabled=(!revealed) press=grade
             else:
-              button "Grade" -exact-menu="menu(Study)" aria-keyshortcuts="Meta+Shift+K" disabled=(!revealed) press=grade
+              button "Grade" -exact-menu="menu(Study)" aria-keyshortcuts="Meta+Shift+K Meta+Shift+L" disabled=(!revealed) press=grade
             button "Undo" -exact-menu="menu(Study) separator" display=(useBody ? "none" : "flex") press=undoGrade
             button "Finish" -exact-menu="file" aria-keyshortcuts="Meta+Shift+J" disabled=(!revealed) press=grade
             button "Another deck" -exact-menu="file" press=newWindow
@@ -93,4 +95,4 @@ component App:
       dialog id="popup" aria-label="Options" width="100%" height=240:
         column:
           button "Popup" aria-keyshortcuts="Meta+Shift+P Meta+G" press=share height=44
-          button "Dismiss" -exact-menu="file" press=dismiss height=44
+          button "Dismiss" -exact-menu="file" aria-keyshortcuts="Meta+Shift+J" press=dismiss height=44

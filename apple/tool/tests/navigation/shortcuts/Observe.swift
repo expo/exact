@@ -79,7 +79,7 @@ final class Observe: XCTestCase {
         ["Start", "Finish", "Another deck", "Dismiss"].contains(
           $0.label.components(separatedBy: ",")[0])
       }
-      XCTAssertEqual(actions.map(\.label), ["Dismiss"])
+      XCTAssertEqual(actions.map(\.label), ["Dismiss, , j"])
       actions.first?.tap()
       XCTAssertFalse(app.buttons["Popup"].exists)
       XCTAssertEqual(status.label, "Share 1 Body 1 Field 3")
@@ -95,7 +95,8 @@ final class Observe: XCTestCase {
     let titles = system.statusBars.buttons.allElementsBoundByIndex.map(\.label)
     if afterGo {
       XCTAssertEqual(
-        titles.filter { ["View", "Go", "Study"].contains($0) }, ["View", "Go", "Study"])
+        titles.filter { ["View", "Go", "Study Tools", "Study"].contains($0) },
+        ["View", "Go", "Study Tools", "Study"])
     }
     if title == "Study Tools" {
       XCTAssertEqual(titles.filter { $0.hasPrefix("Study") }, ["Study", "Study Tools"])
@@ -224,6 +225,15 @@ final class Observe: XCTestCase {
     grade(true, count: 1)
     grade(false, count: 1)
     guard keyboard else { return }
+    app.buttons["Reveal"].tap()
+    app.typeKey("l", modifierFlags: [.command, .shift])
+    XCTAssertTrue(app.staticTexts["Grades 2"].exists)
+    app.buttons["Open sheet"].tap()
+    XCTAssertTrue(app.buttons["Popup"].exists)
+    app.typeKey("j", modifierFlags: [.command, .shift])
+    XCTAssertFalse(app.buttons["Popup"].exists)
+    app.typeKey("j", modifierFlags: [.command, .shift])
+    XCTAssertTrue(app.staticTexts["Reveals 3"].exists)
     // Replace the owner with a button that requests Find Next's key.
     app.buttons["Use body"].tap()
     app.buttons["Reveal"].tap()
@@ -232,10 +242,10 @@ final class Observe: XCTestCase {
     XCTAssertTrue(system.collectionViews.buttons["Find Next, , g"].exists)
     dismiss()
     app.typeKey("g", modifierFlags: .command)
-    XCTAssertTrue(app.staticTexts["Grades 1"].exists)
+    XCTAssertTrue(app.staticTexts["Grades 2"].exists)
     let reserved = menu("Study")
     XCTAssertEqual(reserved.map(\.label), ["Reveal", "Grade"])
     reserved.last?.tap()
-    XCTAssertTrue(app.staticTexts["Grades 2"].exists)
+    XCTAssertTrue(app.staticTexts["Grades 3"].exists)
   }
 }

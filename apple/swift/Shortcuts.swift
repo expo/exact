@@ -75,6 +75,37 @@ extension ScreenController {
       && window.windowScene?.activationState == .foregroundActive
   }
 
+  @available(iOS 26, *)
+  fileprivate static func activeMenuScreen<Bindings>(
+    _ screens: [ScreenController], _ observe: (SessionView, ScreenController) -> Bindings
+  ) -> (ScreenController, Bindings)? {
+    var active: (ScreenController, Bindings)?
+    for screen in screens {
+      guard let host = screen.soleSession, screen.shortcutWindow != nil else { continue }
+      let bindings = observe(host, screen)
+      guard screen.hasActiveShortcutWindow else { continue }
+      if active == nil || screen.traitCollection.activeAppearance == .active {
+        active = (screen, bindings)
+      }
+    }
+    return active
+  }
+
+  @available(iOS 26, *)
+  fileprivate func watchShortcutWindow(_ observer: Any, action: Selector) {
+    let center = NotificationCenter.default
+    center.addObserver(
+      observer, selector: action, name: UIScene.didActivateNotification,
+      object: shortcutWindow?.windowScene)
+    center.addObserver(
+      observer, selector: action, name: UIWindow.didBecomeKeyNotification,
+      object: shortcutWindow)
+    registerForTraitChanges([UITraitActiveAppearance.self]) {
+      (_: ScreenController, _: UITraitCollection) in
+      UIMenuSystem.main.setNeedsRebuild()
+    }
+  }
+
   fileprivate var windowID: String {
     shortcutWindow?.windowScene?.session.persistentIdentifier ?? ""
   }
@@ -103,7 +134,7 @@ extension ScreenController {
 
   override var keyCommands: [UIKeyCommand]? {
     // A responder binding masks the same chord in the iPad menu bar.
-    if usesShortcutMenu && shortcutWindow != nil { return super.keyCommands }
+    if usesShortcutMenu && shortcutWindow != nil { return menuKeys(self, super.keyCommands) }
     return (super.keyCommands ?? [])
       + Self.shortcuts([self]).filter { resolve($0, name: true) != nil }
   }
@@ -162,12 +193,45 @@ extension UIKeyCommand {
   }
 }
 
+// The length counts UTF-8 bytes. A custom title can contain spaces and placement words.
+private struct MenuPlacement: Equatable {
+  static let go = UIMenu.Identifier("exact.menu.Go")
+  private static let standard: [Substring: UIMenu.Identifier] = [
+    "about": .application, "app": .application, "file": .file, "edit": .edit, "view": .view,
+    "go": go, "window": .window, "help": .help,
+  ]
+  let menu: UIMenu.Identifier
+  let title: String
+  let separator: Bool
+
+  init?(_ text: String) {
+    let bytes = text.utf8
+    guard let colon = bytes.firstIndex(of: 58),
+      let count = Int(String(decoding: bytes[..<colon], as: UTF8.self)), count > 0
+    else { return nil }
+    var placement = String(
+      decoding: bytes[bytes.index(after: colon)...].prefix(count), as: UTF8.self)
+    if let start = placement.range(of: "menu("), let end = placement.firstIndex(of: ")") {
+      title = String(placement[start.upperBound..<end])
+      menu = UIMenu.Identifier("exact.menu.\(title)")
+      placement.removeSubrange(start.lowerBound...end)
+    } else {
+      let words = placement.split(whereSeparator: \.isWhitespace)
+      guard let name = words.first(where: { Self.standard[$0] != nil }) else { return nil }
+      title = name.capitalized
+      menu = Self.standard[name]!
+    }
+    separator = placement.split(whereSeparator: \.isWhitespace).contains("separator")
+  }
+}
+
 // One menu item may claim a chord. Keep the other commands in discovery order.
 @MainActor private struct ShortcutClaims {
   typealias Shared = [String: (command: UIKeyCommand, owner: UInt32?)]
   private let keys: [UIKeyCommand]
   private var available: [String: UIKeyCommand]
   private(set) var shared = Shared()
+  private(set) var secondary = [UIKeyCommand]()
 
   init(_ keys: [UIKeyCommand]) {
     self.keys = keys
@@ -184,6 +248,7 @@ extension UIKeyCommand {
   ) -> UICommand {
     let action = #selector(ScreenController.activateShortcut)
     let target = [String(screen.soleSession?.identity ?? 0): [id, generation]]
+    var primary: UIKeyCommand?
     for key in Shortcut.read(scene, id) {
       guard let binding = available[key.id] else { continue }
       let buttons = (binding.propertyList as? [Any])?.last as? ScreenController.WindowButtons
@@ -192,11 +257,12 @@ extension UIKeyCommand {
         if let owner = shared[key.id]?.owner, owner != id { continue }
       }
       available[key.id] = nil
-      return UIKeyCommand(
-        title: scene.name(id), action: action, input: key.input,
+      let command = UIKeyCommand(
+        title: primary == nil ? scene.name(id) : "", action: action, input: key.input,
         modifierFlags: key.flags, propertyList: target)
+      if primary == nil { primary = command } else { secondary.append(command) }
     }
-    return UICommand(title: scene.name(id), action: action, propertyList: target)
+    return primary ?? UICommand(title: scene.name(id), action: action, propertyList: target)
   }
 }
 
@@ -207,3 +273,7 @@ extension UIKeyCommand {
 @MainActor private func placedTarget(_: some UIViewController, _: UICommand, validating: Bool)
   -> [UInt32]?
 { nil }
+
+@MainActor private func menuKeys(_: some UIViewController, _ keys: [UIKeyCommand]?)
+  -> [UIKeyCommand]?
+{ keys }

@@ -1200,7 +1200,8 @@ cannot run.
 A true `aria-selected`, `aria-pressed` or `aria-checked` checks the item.
 On iPad, `button "Grade" -exact-menu="menu(Study)" disabled=(!revealed) press=grade`
 keeps Grade dimmed in Study until Reveal enables it. Add
-`aria-keyshortcuts="Meta+Shift+K"` for ⇧⌘K. The system keeps its shortcuts.
+`aria-keyshortcuts="Meta+Shift+K"` for ⇧⌘K. Additional available chords work from the
+keyboard without adding menu items. The system keeps its shortcuts.
 When Find Next owns ⌘G, Grade with `aria-keyshortcuts="Meta+G"` has no key
 equivalent. Earlier UIKit, iPhone and web keep the ordinary button and any
 supported shortcut.

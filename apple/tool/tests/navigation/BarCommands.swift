@@ -7,6 +7,7 @@ let menuDisplayNone: UInt32 = 1024
 
 struct Revision {
   var nodes = [UInt32]()
+  var covered = [UInt32]()
   var menu_commands = [ExactSceneMenuCommand]()
   var shortcuts = [UInt32]()
   var removals = [ExactSceneRemoval]()
@@ -110,10 +111,12 @@ extension ChromeBarItemsMain {
     let key = UInt64(SceneTable.menucommand.rawValue) << 32 | 23
     scene.store.texts[key] = "4:file0:7:Restore"
     let bindings = MenuBindings()
+    bindings.screen = screen
     objc_setAssociatedObject(host, MenuBindings.key, bindings, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     let update = Revision(menu_commands: [row])
     updatePlacedCommands(host, update, false)
     check(system.rebuilds == 2, "first placement missed a rebuild")
+    bindings.visible.insert(23)
     bindings.placements[23] = MenuPlacement(scene, 23)
     let previous = system.validations
     updatePlacedCommands(host, Revision(nodes: [21]), false)
