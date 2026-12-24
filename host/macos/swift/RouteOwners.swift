@@ -41,6 +41,17 @@ struct AppRouteOwners {
     return mount.pane
   }
 
+  // A new split can already have a scene waiting at the measured width.
+  func needsFirstFit(since previous: Self, views: [UInt32: NSView]) -> Bool {
+    mounts.contains { node, mount in
+      guard let pane = mount.pane, pane.splitOwner != nil,
+        previous.pane(node, mount.generation) !== pane,
+        let page = views[node], page.superview === pane
+      else { return false }
+      return abs(page.frame.width - pane.bounds.width) > 0.5
+    }
+  }
+
   // A document change can leave every sheet's own bounds and insets unchanged.
   func fitChanged() {
     for mount in mounts.values { mount.pane?.onLayout?() }
@@ -123,13 +134,9 @@ struct AppRouteOwners {
   mutating func retry(_ host: SessionView) {
     for (node, request) in pending {
       pending[node] = nil
-      let content: AppRoutePane?
+      let content = request.source?.pane
       if let source = request.source {
-        guard let current = source.pane, pane(node, source.generation) === current
-        else { continue }
-        content = current
-      } else {
-        content = nil
+        guard let content, pane(node, source.generation) === content else { continue }
       }
       if update(host, request.id, content: content) == -2 { break }
     }
