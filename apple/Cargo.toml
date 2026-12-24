@@ -76,6 +76,9 @@ libc = { version = "0.2", default-features = false }
 socket2 = "0.6"
 
 [dev-dependencies]
+exact-js-api = { path = "../js/api" }
+exact-js-ibex = { path = "../js/ibex" }
+exact-js-value = { path = "../js/value" }
 socket2 = "0.6"
 libc = "0.2"
 # Tests read both screen reducers through the development engine (LLP 1172.008.001).

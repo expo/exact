@@ -58,8 +58,9 @@ fn check_standalone(
         }
         exact_apple_tool::build::check_share_handler(
             &manifest.json,
-            map.compiled_app_root(),
+            map,
             request.verb == "check",
+            !release,
         )?;
     }
     manifest.admit_data_actor(standalone, !release && direct)?;

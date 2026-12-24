@@ -102,8 +102,8 @@ pub(super) fn admit(
         }
         if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
             publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
-            share_bytecode =
-                share_target::handler(&manifest.json, app_dir, true).map_err(Failure::check)?;
+            share_bytecode = share_target::handler(&manifest.json, &compiled.1, true, development)
+                .map_err(Failure::check)?;
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>

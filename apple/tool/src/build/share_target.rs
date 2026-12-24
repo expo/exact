@@ -123,19 +123,21 @@ pub(super) fn info(target: &Value, opts: &PlistOptions, app: &Entitlements) -> V
 
 pub fn check_handler(
     manifest: &Value,
-    dir: &Path,
+    map: &contract::SourceMap,
     compile: bool,
+    development: bool,
 ) -> std::result::Result<(), String> {
-    handler(manifest, dir, compile).map(drop)
+    handler(manifest, map, compile, development).map(drop)
 }
 
 /// Keep the extension's entry independent of the window's imports and grants (LLP 1172.016 E2).
 pub(crate) fn handler(
     manifest: &Value,
-    dir: &Path,
+    map: &contract::SourceMap,
     compile: bool,
+    development: bool,
 ) -> std::result::Result<Option<Vec<u8>>, String> {
-    use exact_js_ts_build::{build_with_hoisted_packages, compile_to_ibc, BuildMode, BuildRequest};
+    use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest, PublicEnv};
     let target = &manifest["share_target"];
     let Some(name) = target.get("handle") else {
         return Ok(None);
@@ -159,6 +161,7 @@ pub(crate) fn handler(
             "Map only params.text to a nonempty field name without a null character.",
         ));
     }
+    let dir = map.compiled_app_root();
     if !dir.join("share.ts").is_file() {
         return Err(refuse("Place share.ts beside app.contract."));
     }
@@ -175,15 +178,28 @@ export type TypeScriptSources = {{
 }};
 "#
     );
-    let bundle = build_with_hoisted_packages(&BuildRequest {
-        app_dir: dir,
-        entry_file: "share.ts",
-        contract_dts: &types,
-        expected_sources: &[export.into()],
-        dep_root: None,
-        grants: Default::default(),
-        mode: BuildMode::Release,
-    })
+    let mut env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+    env.include_reads(dir, "app.ts")
+        .map_err(|e| refuse(&e.to_string()))?;
+    let mode = if development {
+        BuildMode::Development {
+            skip_typecheck: false,
+        }
+    } else {
+        BuildMode::Release
+    };
+    let bundle = build_app(
+        &BuildRequest {
+            app_dir: dir,
+            entry_file: "share.ts",
+            contract_dts: &types,
+            expected_sources: &[export.into()],
+            dep_root: None,
+            grants: Default::default(),
+            mode,
+        },
+        &env,
+    )
     .map_err(|e| refuse(&e.to_string()))?;
     if bundle.needs_host_capabilities() {
         return Err(refuse(

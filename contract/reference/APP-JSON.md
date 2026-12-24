@@ -151,6 +151,8 @@ export function submitShared({ score }: { score: string }): ShareReply {
 
 Use one nonempty line up to 1,024 UTF-8 bytes for `done` or `refused`. A throw, an invalid reply or a 10-second timeout takes the same path as `open`. If saving fails, the sheet reports the error.
 
+The handler can import a parser shared with `app.ts` and read public settings as `import.meta.env.NAME`. List the names in `app.json` under `env`. Only use values that can ship in the binary.
+
 Run `exact check ios` with the [TypeScript tools](../../docs/site/pages/start.md#typescript-tools) installed. Only the extension loads this module. It runs the code shipped with the binary and can compute a local result. For sign-in or a network request, return `open` and finish in the app. Omit `handle` on other hosts.
 
 ### Background tasks on iOS

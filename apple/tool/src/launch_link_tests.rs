@@ -268,8 +268,26 @@ component Share:
             "share_target.handle",
             "share.ts exports undeclared",
         );
-        fs::write(module, valid).unwrap();
+        fs::write(
+            dir.path().join("parser.ts"),
+            "export const label = import.meta.env.SCORE_LABEL;",
+        )
+        .unwrap();
+        fs::write(
+            module,
+            format!(
+                "import {{label}} from './parser'; {}",
+                valid.replace("message: draft", "message: label ?? draft")
+            ),
+        )
+        .unwrap();
+        assert_missing_extension(&source, "share_target.handle", "Declare SCORE_LABEL");
+        handled["env"] = json!(["SCORE_LABEL"]);
+        fs::write(&path, handled.to_string()).unwrap();
         assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+        handled["env"] = json!(["SCORE_LABEL", "UNUSED"]);
+        fs::write(&path, handled.to_string()).unwrap();
+        assert_missing_extension(&source, "share_target.handle", "Remove unused UNUSED");
         handled["share_target"]["params"]["url"] = json!("link");
         fs::write(&path, handled.to_string()).unwrap();
         assert_missing_extension(&source, "share_target.handle", "only params.text");

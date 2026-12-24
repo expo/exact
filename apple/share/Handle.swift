@@ -6,23 +6,23 @@ extension Controller {
       refuse()
       return true
     }
-    let deadline = ShareDeadline()
-    func deliver(_ reply: ShareDeadline.Reply?) {
+    let deadline = ShareDeadline(self)
+    func deliver(_ controller: Controller, _ reply: ShareDeadline.Reply?) {
       guard let reply else {
-        return saveDraft(text, group: group)
+        return controller.saveDraft(text, group: group)
       }
-      spinner.stopAnimating()
+      controller.spinner.stopAnimating()
       let alert = UIAlertController(
         title: reply.done ? "✓" : "Can't accept share", message: reply.line, preferredStyle: .alert)
       alert.addAction(
-        UIAlertAction(title: "OK", style: .default) { [weak self] _ in
+        UIAlertAction(title: "OK", style: .default) { [weak controller] _ in
           if reply.done {
-            self?.extensionContext?.completeRequest(returningItems: nil)
+            controller?.extensionContext?.completeRequest(returningItems: nil)
           } else {
-            self?.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
+            controller?.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
           }
         })
-      present(alert, animated: false)
+      controller.present(alert, animated: false)
     }
     let timeout = Task {
       do {

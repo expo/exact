@@ -1206,7 +1206,7 @@ pub mod gestures;
 pub mod ibex_carrier;
 #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
 pub mod mac_calls;
-#[cfg(feature = "share-handler")]
+#[cfg(any(test, feature = "share-handler"))]
 mod share_handler;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
