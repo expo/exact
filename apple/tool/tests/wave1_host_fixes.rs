@@ -1318,8 +1318,9 @@ fn outgoing_video_pauses_without_losing_its_frame() {
     let files = include_str!("../../image-pipeline/ExactAppFiles.swift");
     let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
     let probe = include_str!("VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
+    let policy = exact_apple_tool::admit::Playback::default().swift();
     check_simulator_probe(
-        &format!("{view}}}\n{files}\n{probe}"),
+        &format!("{policy}{view}}}\n{files}\n{probe}"),
         "video retirement passed",
     );
 }
@@ -1333,10 +1334,17 @@ fn check_gesture_probe(source: &str, probe: &str, success: &str) {
 }
 
 fn check_simulator_probe(source: &str, success: &str) {
+    check_simulator_sources(&[source], success);
+}
+
+fn check_simulator_sources(sources: &[&str], success: &str) {
     let tmp = tempfile::tempdir().unwrap();
-    let harness = tmp.path().join("Probe.swift");
     let bin = tmp.path().join("probe");
-    fs::write(&harness, source).unwrap();
+    let files = sources.iter().enumerate().map(|(index, source)| {
+        let file = tmp.path().join(format!("Probe{index}.swift"));
+        fs::write(&file, source).unwrap();
+        file
+    });
     let out = Command::new("xcrun")
         .args([
             "swiftc",
@@ -1346,7 +1354,7 @@ fn check_simulator_probe(source: &str, success: &str) {
             "-target",
             &sim_target(),
         ])
-        .arg(&harness)
+        .args(files)
         .arg("-o")
         .arg(&bin)
         .output()
