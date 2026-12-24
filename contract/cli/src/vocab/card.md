@@ -42,7 +42,7 @@ performanceNow: (ms since launch)
 rangeFrame: (action)
 reset: reset(r, url) -> Router
 slice: s.slice(start, end?) -> text|list
-sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+sortBy: sortBy(xs, x => key, "desc"?) -> T[]
 t: t("key", name=value) -> string  (localized)
 toFixed: (literal digits)
 toString: x.toString() -> string

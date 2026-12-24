@@ -57,7 +57,7 @@ functions: call -> result
   sharedFiles(entry, name) -> SharedFiles
   sin(rad) -> number
   s.slice(start, end?) -> text|list
-  sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+  sortBy(xs, x => key, "desc"?) -> T[]
   text.split(separator) -> string[]
   stack(router) -> Entry[]
   text.startsWith(prefix) -> bool
