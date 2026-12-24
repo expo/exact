@@ -397,6 +397,7 @@ grow = [
   [4, "The script of a web page defines the comparison of lists and records before the first values and route guards that use it."],
   [21, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [3, "Web pages pass the marker of a sandboxed preview through the style escaper before it enters the page."],
+  [98, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
 ]
 
 [[piece]]
@@ -537,6 +538,7 @@ grow = [
   [2, "A web player can show its own element full screen and reset its controls when that ends."],
   [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
+  [22, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
 ]
 
 [[piece]]
