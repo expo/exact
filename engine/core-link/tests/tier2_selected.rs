@@ -1254,3 +1254,30 @@ fn android_selects_status_icons_and_shadows_independently() {
         );
     }
 }
+
+/// A product measures a line only if a length asks for one. A line of a terminal is one row of
+/// 16 px, so its products link no calculation for it.
+#[test]
+fn only_a_length_in_lines_links_the_line_height() {
+    let plan = |style: &str| {
+        let source = format!("component App\n  view\n    text \"Hi\" {style}\n");
+        contract::compile(&source).unwrap()
+    };
+    for (style, lines) in [
+        ("min-height=\"2lh\"", true),
+        ("min-height=\"calc(50% + 1lh)\"", true),
+        ("min-height=\"calc(50% + 1rem)\"", false),
+        ("border-radius=\"1lh\"", false),
+    ] {
+        let links = exact_core_link::emit(&plan(style)).unwrap();
+        assert_eq!(links.contains("with_lines"), lines, "{style}");
+    }
+    for (style, value) in [
+        ("min-height=\"2lh\"", "Set(Length(2048))"),
+        ("padding-top=\"calc(1lh + 2ch)\"", "Set(Length(2048))"),
+    ] {
+        let links = exact_core_link::emit_terminal(&plan(style)).unwrap();
+        assert!(links.contains(value), "{style}: {links}");
+        assert!(!links.contains("MATH_TABLE"), "{style}: {links}");
+    }
+}

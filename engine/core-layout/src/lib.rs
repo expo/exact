@@ -47,7 +47,7 @@ use leaf::auto_ratio;
 pub use leaf::with_typography;
 #[cfg(test)]
 use leaf::CoreLeaf;
-pub use math::{with_math, MathResolver};
+pub use math::{with_lines, with_math, MathResolver};
 use modal::{refused, viewport_style};
 use state::{FlushMarks, PublishedDelta, Receipts, RootMeta};
 pub use terminal::driver_terminal;
@@ -731,6 +731,9 @@ impl CoreLayoutDriver {
         self.math_slot = Some((id, style.direction == exact_core::style_ir::Direction::Rtl));
         let is_math = self.math.is_some() && math::has_math(style);
         self.set_math_tracked(id, is_math);
+        if is_math {
+            self.set_math_font(kind, style);
+        }
         if !self.covered.is_empty() && self.covered.contains(&id) {
             return Ok(Some(BoxStyle {
                 display: Display::None,
@@ -1372,6 +1375,7 @@ impl LayoutDriver for CoreLayoutDriver {
     #[cfg(any(exact_host_appkit, exact_button_metrics))]
     fn remeasure_text(&mut self) {
         self.refresh_text_leaves();
+        self.restyle_lines();
     }
 
     fn set_native_button_sizing(&mut self, enabled: bool) {

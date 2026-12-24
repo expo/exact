@@ -722,9 +722,18 @@ pub(super) fn parse_in_column(
         return safe_area(value, column);
     }
     let allow_roles = supports_colour_roles(Some(column));
-    match in_column(plan, b, value, column) {
+    let declared = match in_column(plan, b, value, column) {
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
         None => parse_with_roles(plan, b, value, allow_roles),
+    };
+    match (column, declared) {
+        // Every line of a terminal is one row, whatever the element's font.
+        (Column::Terminal, Some(Declaration::Set(StyleValue::Math(id)))) => {
+            let length = math::dimension(id)?.in_rows();
+            let row = super::style_operand(StyleId::from_bit(u32::from(b.id))?)?;
+            box_values::dimension(row, length, value).map(Declaration::Set)
+        }
+        (_, declared) => declared,
     }
 }
 

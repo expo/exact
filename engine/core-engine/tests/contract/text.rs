@@ -4,6 +4,9 @@ use exact_plan::Plan;
 #[path = "date_time.rs"]
 mod date_time;
 
+#[path = "line_height.rs"]
+mod line_height;
+
 #[test]
 fn a_passive_outline_keeps_the_scene_and_descendant_presses_across_remounts() {
     use exact_engine_api::Event;
