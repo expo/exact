@@ -17,7 +17,7 @@ pub use policy::{
     build_document_csp, build_document_csp_v2, build_document_csp_with_connect, digest,
     inline_digest, ChunkCapabilities, CspError, DocumentCspPolicy,
 };
-pub(crate) use policy::{policies, reader_policies, ImportMap};
+pub(crate) use policy::{policies, reader_policies, sdui_policy, ImportMap};
 
 /// The one context argument of a closed chunk.
 pub const CONTEXT: &str = "$c";
@@ -29,9 +29,6 @@ pub const HOIST_THRESHOLD_BYTES: usize = 4_096;
 /// Maximum ratio of `sum(nested_function_body_spans) / chunk_utf8_bytes`
 /// expressed in integer hundredths (`225 / 100 = 2.25`).
 pub const MAX_BODY_SPAN_RATIO_PERCENT: usize = 225;
-
-/// Small literal specialization ceiling per deduplicated `(component_id, prop_tuple)`.
-pub const MAX_SPECIALIZED_BODY_BYTES: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FunctionSpan {

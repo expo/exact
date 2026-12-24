@@ -112,6 +112,36 @@ impl StyleSite {
                 }
                 style.inset_hidden = hidden_here || parent.is_some_and(|p| p.inset_hidden);
             }
+            // Resolve before recording written edges or deferring em lengths. An
+            // authored logical side overrides the box's implied physical default.
+            if cfg!(exact_inline_sides) {
+                use StylePropId as P;
+                let mut logical = declared & P::INLINE_MASK;
+                if logical != 0 {
+                    let direction = match winners[usize::from(P::DIRECTION.0 - 1)]
+                        .and_then(|op| resolve(&style, op))
+                    {
+                        Some(StyleValue::Direction(d)) => d,
+                        _ => style.direction,
+                    };
+                    declared &= !logical;
+                    while logical != 0 {
+                        let i = logical.trailing_zeros() as usize;
+                        logical &= logical - 1;
+                        let edge = P(i as u16 + 1).physical(direction);
+                        let target = usize::from(edge.0 - 1);
+                        // Lowering refuses both kinds of side on one element, so an explicit
+                        // left or right is the place the engine gives a native pane.
+                        if matches!(edge, P::LEFT | P::RIGHT)
+                            && matches!(winners[target], Some(StyleOperand::Value(_)))
+                        {
+                            continue;
+                        }
+                        winners[target] = winners[i];
+                        declared |= 1 << target;
+                    }
+                }
+            }
             let mut named = None;
             let mut shorthand = false;
             let mut relative = 0u128;
@@ -279,7 +309,36 @@ impl StyleSite {
             style.color = p.color;
             style.dark = p.dark;
         }
+        if super::ANDROID_IMAGE_SIZES && !kind.is_top_layer() {
+            let definite = style
+                .height
+                .definite_image_height(!matches!(style.position, 2 | 4))
+                .unwrap_or_else(|| {
+                    style.inherits |= super::INHERITS_IMAGE_HEIGHT;
+                    parent.is_none_or(ComputedStyle::has_image_height)
+                });
+            if definite {
+                style.inherits |= super::DEFINITE_IMAGE_HEIGHT;
+            }
+        }
         Ok(style)
+    }
+}
+
+impl StyleValue {
+    /// `None` means an in-flow percentage depends on its parent's height.
+    pub fn definite_image_height(self, in_flow: bool) -> Option<bool> {
+        match self {
+            Self::Length(_) | Self::Points(_) => Some(true),
+            Self::Percent(_) if in_flow => None,
+            _ => Some(false),
+        }
+    }
+}
+
+impl ComputedStyle {
+    pub(super) fn has_image_height(&self) -> bool {
+        self.inherits & super::DEFINITE_IMAGE_HEIGHT != 0
     }
 }
 

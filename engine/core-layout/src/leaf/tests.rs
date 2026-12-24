@@ -274,6 +274,10 @@ fn fixed_text_skips_measurement_and_invalidates_on_change() {
                 StylePropId::SHRINK,
                 Some(StyleOperand::Value(StyleValue::Factor(0.0f32.to_bits()))),
             )?;
+            for axis in [StylePropId::OVERFLOW_X, StylePropId::OVERFLOW_Y] {
+                let hidden = StyleOperand::Value(StyleValue::Keyword(1));
+                turn.set_style_value(text_id, axis, Some(hidden))?;
+            }
             turn.set_text(text_id, "100")?;
             Ok(())
         })
@@ -480,6 +484,7 @@ fn native_button_caption_sizing_fits_label_when_policy_enabled_and_preserves_def
     let (long, short) = widths(true, 0, None);
     assert!(long > 160 * 64 && short < long, "{long} -> {short}");
     assert_eq!(widths(true, 63, None), (long, short));
+    assert_eq!(widths(true, 256, None), (long, short));
 
     // A 41.4 pt title draws at 41⅔ pt on a 3× screen. Both button edges
     // can round independently, so keep enough room even when centered.
@@ -554,6 +559,34 @@ fn webview_leaf_accepts_intrinsic_size_and_updates_auto_height() {
     let resized = session.layout_output(wv).unwrap();
     assert_eq!(resized.rect.width, 600 * 64);
     assert_eq!(resized.rect.height, 420 * 64);
+}
+
+#[test]
+fn buttons_look_for_titles_only_after_a_caption_names_some() {
+    let mut driver = crate::inspectable_driver();
+    driver.set_native_button_sizing(true);
+    let [root, label, button, caption] = [0, 1, 2, 3].map(SlotId::initial);
+    let style = ComputedStyle::default();
+    let source = TextSource::default();
+    driver.begin();
+    for (id, parent, kind, space) in [
+        (
+            root,
+            None,
+            LayoutKind::Container,
+            Some(Constraints::new(6400, 6400)),
+        ),
+        (label, Some(root), LayoutKind::Text, None),
+        (button, Some(root), LayoutKind::Button, None),
+        (caption, Some(button), LayoutKind::Text, None),
+    ] {
+        driver.mount(id, parent, kind, &style, "A", space).unwrap();
+    }
+    driver.set_text_reservation(label, Some("ABC")).unwrap();
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    assert!(!driver.looks_for_titles());
+    driver.set_text_reservation(caption, Some("ABC")).unwrap();
+    assert!(driver.looks_for_titles());
 }
 
 #[test]

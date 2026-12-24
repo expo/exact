@@ -1,11 +1,10 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
 use super::support::{
-    simple_childless_box, simple_max_content_width, SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
+    scroll_axes, simple_childless_box, simple_content_width, SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
 };
 use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
-use crate::intrinsic::simple_min_content_width;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -37,7 +36,8 @@ pub(super) fn abs_child_is_simple(
         };
         if !solver_ok
             || cinfo.has_leaf
-            || !non_scrolling_overflow(cs)
+            || !cs.has_no_gutter()
+            || is_grid && !non_scrolling_overflow(cs)
             || (cs.size[0] == LengthValue::Auto
                 && (cs.inset[3] == LengthValue::Auto || cs.inset[1] == LengthValue::Auto)
                 && !shrinks_to_max_content(cs))
@@ -65,7 +65,6 @@ pub(super) fn place_simple_abs_children(
     parent_size: LayoutSize,
     [parent_padding, _]: [LayoutSides; 2],
     kids: &[NodeKey],
-    provisional: Option<EstimateRevision>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -94,55 +93,52 @@ pub(super) fn place_simple_abs_children(
         if cs.display == Display::None || cs.position != Position::Absolute {
             continue;
         }
-        let automatic = |side: usize| cs.inset[side] == LengthValue::Auto;
-        let entry = (automatic(3) && automatic(1) || automatic(0) && automatic(2))
-            .then(|| static_entry(parent, ch, cs, content));
-        let mut abs = containing.resolve(cs, entry, tree.calc_table())?;
+        let entry = static_entry(parent, ch, cs, content);
+        let mut abs = containing.resolve(cs, entry, tree.calc_table());
+        let abs = abs.as_mut()?;
         let solver = cs.display.child_solver();
         let (id, child_run, child) = if cinfo.children.is_empty() {
-            cold.solve_childless_absolute(ctx, (ch, &cinfo), &mut abs)?
+            cold.solve_childless_absolute(ctx, (ch, &cinfo), abs)?
         } else {
             if abs.shrinks {
                 // The shrink-to-fit width is the max-content width when that fits
                 // (CSS Positioned Layout 3 §5.1); otherwise it reads min-content too.
-                if !shrinks_to_max_content(cs) || crate::intrinsic::holds_wrapping_column(tree, ch)
-                {
+                if !shrinks_to_max_content(cs) || holds_wrapping_column(tree, ctx.arena, ch) {
                     return None;
                 }
-                let mut w = simple_max_content_width(ch, env, ctx, cold, budget, depth)?;
+                let mut w = simple_content_width(ch, env, true, ctx, cold, budget, depth)?;
                 if w > abs.room[0] {
-                    w = simple_min_content_width(ch, env, ctx, cold, budget, depth)?
+                    w = simple_content_width(ch, env, false, ctx, cold, budget, depth)?
                         .max(abs.room[0]);
                 }
                 abs.space.available[0] = Available::Definite(w);
             }
             let slot = prev.map(|pf| (pf, placed.len()));
-            let reused = cold.reuse_child(ctx.arena, slot, (ch, &cinfo), &abs.space);
-            let (id, child_run) = if let Some((id, _)) = reused {
-                (id, 0)
-            } else {
-                let child_prev = slot.and_then(|(pf, i)| ctx.arena.prev_child_at(pf, i, ch));
-                let id = solve_child_container(
-                    ch,
-                    cs.display,
-                    &abs.space,
-                    provisional,
-                    ctx,
-                    cold,
-                    child_prev.map(|(id, _)| id),
-                    budget,
-                    depth,
-                    false,
-                )?;
-                (id, cold.last_serial())
+            let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &abs.space);
+            let (id, child_run) = match reused {
+                Ok((id, _)) => (id, 0),
+                Err(earlier) => {
+                    let id = solve_child_container(
+                        (ch, &cinfo),
+                        cs.display,
+                        &abs.space,
+                        ctx,
+                        cold,
+                        earlier,
+                        budget,
+                        depth,
+                        false,
+                    )?;
+                    (id, cold.last_serial())
+                }
             };
             (id, child_run, ctx.arena.read_child(id, cs)?)
         };
         let answer = (id, child_run, false);
-        let item = cold.place_absolute(ctx, &containing, (ch, solver), &abs, answer, child.size);
+        let item = cold.place_absolute(&containing, (ch, solver), abs, answer, child.size);
         placed.push_retained(item);
         if let Some(port) = port {
-            bounds.include_reachable(child.overflow, item.offset, port, [false; 2]);
+            bounds.include_reachable(child.overflow, item.offset, port, scroll_axes(parent));
         } else {
             bounds.include(child.overflow, item.offset);
         }
@@ -155,20 +151,17 @@ pub(super) fn place_simple_abs_children(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_abs_only_flex(
-    node: NodeKey,
-    s: &BoxStyle,
+    (node, info): (NodeKey, &NodeInfo<'_>),
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
-    provisional: Option<EstimateRevision>,
-    kids: &[NodeKey],
     abs_count: usize,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
 ) -> Option<FragmentId> {
-    let tree = ctx.tree;
-    let c = Container::new(s, space, tree.calc_table()).ok()?;
+    let (s, kids) = (info.style, info.children);
+    let c = Container::new(s, space, ctx.tree.calc_table()).ok()?;
     let w_inner = c.used_inner(0, ZERO);
     let h_inner = c.used_inner(1, ZERO);
     let size = LayoutSize {
@@ -187,7 +180,6 @@ pub(super) fn solve_abs_only_flex(
         size,
         [c.metrics.padding, c.metrics.border],
         kids,
-        provisional,
         ctx,
         cold,
         budget,
@@ -200,11 +192,7 @@ pub(super) fn solve_abs_only_flex(
     {
         budget.layout_work.child_questions += abs_count as u32;
     }
-    let scroll = bounds.finish(s, size, [false, false]);
-    let overflow = scroll.as_deref().map_or_else(
-        || bounds.border_overflow(size),
-        |sc| sc.border_overflow(size),
-    );
+    let (scroll, overflow) = bounds.finish_box(s, size, scroll_axes(s));
     let definite = c.definite[1] && (c.ratio_axis != Some(1) || c.definite[0]);
     let proof = if definite && c.inner[1] == Some(h_inner) {
         HeightProof::Definite
@@ -220,12 +208,9 @@ pub(super) fn solve_abs_only_flex(
         padding: c.metrics.padding,
         border: s.border,
         children: placed.finish(),
-        provisional,
         ..Default::default()
     };
-    let id = ctx
-        .arena
-        .insert_box(key, space, &tree.node_info(node), frag);
+    let id = ctx.arena.insert_box(key, space, info, frag);
     if rec_obs {
         cold.set_last_serial(my_serial);
     }
@@ -247,20 +232,15 @@ fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
 /// reads that alignment's size: it changes one only between opposing insets.
 fn aligned_without_stretch(cs: &BoxStyle) -> bool {
     (cs.inset[0] == LengthValue::Auto || cs.inset[2] == LengthValue::Auto)
-        && cs.position == Position::Absolute
-        && cs.writing == Writing::default()
-        && cs.aspect_ratio.is_none()
-        && cs.block.is_none()
-        && !cs.margin.contains(&LengthValue::Auto)
         && cs.grid_item == GridItemStyle::default()
-        && (0..2).all(|axis| !cs.uses_stretch(axis) && !cs.uses_intrinsic_keyword(axis))
+        && cs.is_simple_absolute_but_for_alignment()
 }
 
 /// The static position of a box with both insets of an axis automatic: the sole item of
 /// its flex container, aligned in the content box (CSS Flexbox 1 §4.1).
 fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: LayoutRect) -> OutOfFlow {
-    let a = usize::from(parent.flex_direction == FlexDirection::Column);
-    let reversed = parent.flex_direction == FlexDirection::RowReverse;
+    let a = usize::from(parent.flex_direction.is_column());
+    let reversed = parent.flex_direction.is_reverse();
     let mut align = [StaticAlignment::Near; 2];
     align[a] =
         Packing::justify(parent.justify_content, reversed).static_alignment(reversed, reversed);
@@ -276,7 +256,6 @@ fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: Layout
             x: content.x,
             y: content.y,
         },
-        static_writing: Writing::default(),
         static_rect: Some(StaticPositionRect {
             size: LayoutSize {
                 width: content.width,
@@ -284,6 +263,6 @@ fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: Layout
             },
             align,
         }),
-        containing_block: None,
+        ..Default::default()
     }
 }

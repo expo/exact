@@ -1,6 +1,8 @@
 use super::*;
 use crate::expr::Scope;
 use crate::plan::Plan;
+use exact_core_eval::{Step, Trap};
+use exact_plan::Value;
 
 #[test]
 fn runner_refusals_are_ordered_standard_calls() {
@@ -48,7 +50,10 @@ fn runner_refusals_are_ordered_standard_calls() {
             if function.localized() {
                 args.push(Value::str(""));
             }
-            let mut scope = CallScope { params: &args };
+            let mut scope = crate::bindings::ConstantScope {
+                params: &args,
+                ..Default::default()
+            };
             if matches!(run(&steps, &plan, &mut scope), Err(error) if !matches!(error, Trap::TypeMismatch { .. } | Trap::MissingCapability { .. }))
             {
                 refuses.push(function);
@@ -277,7 +282,10 @@ component App
     let nested_steps = eval_lower(eval_plan.code(nested_code)).unwrap();
     let run_eval = |steps: &[Step], arg: Value| -> String {
         let params = [arg];
-        let mut s = CallScope { params: &params };
+        let mut s = crate::bindings::ConstantScope {
+            params: &params,
+            ..Default::default()
+        };
         eval_run(steps, &eval_plan, &mut s)
             .unwrap()
             .as_str()
@@ -583,4 +591,39 @@ component Panel
         scoped_page.contains("regionCache"),
         "scoped release page must keep `regionCache`"
     );
+}
+
+#[test]
+fn params_lists_a_path_parameter_over_the_whole_stack() {
+    let source = r#"routes nav:
+  home "/":
+    play "/g/:code":
+      clue "/g/:code/c/:clue"
+component App:
+  derive codes = params(nav, "code").join("+")
+  derive clues = params(nav, "clue").join("+")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      text `${codes} ${clues}`
+"#;
+    crate::expr_tests::build(source).unwrap();
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |derive: usize| {
+        let body = plan.derives[derive].body;
+        crate::expr::lower(&plan, body, &crate::expr::Scope::default()).unwrap()
+    };
+    let entry = |url: &str, values: &str| format!("[1,'',{url:?},'home',{values},'']");
+    let output = crate::tests::bun::run(&format!(
+        "const nav={{stack:[{},{},{}]}};\n\
+         const read=[{},{}].join();\n\
+         if(read!=='abc+abc,9')throw Error(read);",
+        entry("/", "['','']"),
+        entry("/g/abc", "['abc','']"),
+        entry("/g/abc/c/9", "['abc','9']"),
+        read(0),
+        read(1),
+    ));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{error}");
 }

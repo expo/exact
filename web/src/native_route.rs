@@ -144,6 +144,7 @@ impl RouteRecord {
             activation_script: !page.activation.is_empty(),
             shape_script: !page.shape_data.is_empty(),
             fixed_script: page.has_inline_script
+                || page.measures_bar
                 || !page.request_head.html.is_empty()
                 || page.host_head.contains("<script")
                 || has_viewport_script,
@@ -227,21 +228,18 @@ fn expr_may_change_post_boot(
         .publication_work
         .native_route_timer_checks
         .update(|n| n + 1);
-    crate::active::walk(plan, vec![code])
-        .iter()
-        .any(|i| crate::active::reads_request_state(i.op))
-        || crate::url_inputs::reads(plan, code, false).is_some()
-        || crate::active::access(plan, code, Opcode::LoadSlot)
-            .into_iter()
-            .filter(|&id| plan.router != Some(exact_plan::SlotsId(id)))
-            .any(|slot| {
-                let row = &plan.slots[slot as usize];
-                row.owner.is_some()
-                    || row.persist
-                    || persisted.contains(&slot)
-                    || written.contains(&slot)
-                    || plan.mutations.iter().any(|m| m.slot.0 == slot)
-            })
+    plan.any_instruction(vec![code], |i| {
+        let id = i.args[0] as u32;
+        if i.op != Opcode::LoadSlot || plan.router == Some(exact_plan::SlotsId(id)) {
+            return crate::active::reads_request_state(i.op);
+        }
+        let slot = &plan.slots[id as usize];
+        slot.owner.is_some()
+            || slot.persist
+            || persisted.contains(&id)
+            || written.contains(&id)
+            || plan.mutations.iter().any(|m| m.slot.0 == id)
+    }) || crate::url_inputs::reads(plan, code, false).is_some()
 }
 
 #[derive(Clone, Default)]
@@ -291,8 +289,10 @@ fn extend_written(
                 }
                 let mutation = &plan.mutations[mid as usize];
                 written.slots.insert(mutation.slot.0);
-                if let Some(then) = mutation.then.filter(|a| written.actions.insert(a.0)) {
-                    pending.push(then.0);
+                for id in plan.mutation_arms(mid as usize) {
+                    if written.actions.insert(id.0) {
+                        pending.push(id.0);
+                    }
                 }
             }
         }
@@ -321,21 +321,13 @@ fn invariants<'a>(plan: &'a Plan) -> &'a Invariants {
             .native_route_invariants
             .update(|n| n + 1);
         let persisted = persist_tainted_slots(plan);
-        let boot_actions = plan
-            .module_events
-            .iter()
-            .map(|e| e.action.0)
-            .chain(plan.tools.iter().map(|t| t.action.0))
-            .chain(plan.sequences.iter().filter_map(|s| s.ended).map(|a| a.0));
+        let boot_actions = plan.external_actions().map(|a| a.0);
         let mut written = Written::default();
         if let Some(locale) = plan.locale.filter(|_| crate::texts::enabled(plan)) {
             written.slots.insert(locale.0);
         }
         let boot = extend_written(plan, &persisted, written, boot_actions);
-        let resources = plan
-            .resources
-            .iter()
-            .flat_map(|row| crate::active::resource_inputs(plan, row));
+        let resources = plan.all_resource_inputs();
         let timers = plan.timers.indices().flat_map(|i| plan.timer_inputs(i));
         let persist_refusal = (!persisted.is_empty())
             .then(|| {
@@ -556,17 +548,6 @@ pub(crate) fn prove(
         boot,
         persist_refusal,
     } = invariants(plan);
-    for guard in plan
-        .route_guards
-        .iter()
-        .filter(|g| g.route.0 as usize == selected_route)
-    {
-        if let Some(reason) =
-            check_expr_reason(plan, guard.predicate, None, persisted, &boot.slots, None)
-        {
-            return Proof::Refused(reason);
-        }
-    }
     if let Some(reason) = persist_refusal {
         return Proof::Refused(reason.clone());
     }
@@ -581,6 +562,23 @@ pub(crate) fn prove(
             Err(_) => return Proof::Refused(Reason::BootFailed),
         },
     };
+    // A page without a script can only show its own route. A page whose Markdown no live view can
+    // draw asks its own guards alone.
+    let own = |guard: &&exact_plan::RouteGuardsRow| guard.route.0 as usize == selected_route;
+    let asked: Vec<_> = crate::regions::opening_guards(plan, selected_route).collect();
+    let live = asked.iter().all(own) || crate::regions::has_live_view(plan, runner);
+    for guard in asked.into_iter().filter(|guard| live || own(guard)) {
+        if let Some(reason) =
+            check_expr_reason(plan, guard.predicate, None, persisted, &boot.slots, None)
+        {
+            return Proof::Refused(reason);
+        }
+        if !matches!(runner.eval_root(guard.predicate), Ok(Value::Bool(true))) {
+            return Proof::Refused(Reason::Unproved {
+                why: "route redirect",
+            });
+        }
+    }
     if let Some(task) = active_timer_task(plan, &runner) {
         return Proof::Refused(Reason::Timer { task });
     }
@@ -633,6 +631,12 @@ pub(crate) fn prove(
         let site = runner.view_site(id).unwrap();
         let row = plan.node(site);
         let node = runner.view_node(id).unwrap();
+        if crate::list_window::pitch(plan, site).is_some_and(|w| !w.complete(runner.collection(id)))
+        {
+            return Proof::Refused(Reason::Unproved {
+                why: "virtualized list",
+            });
+        }
         let arm = row.arm;
         for binding in crate::plan::bindings(plan, &row) {
             if let Some(reason) = check_expr_reason(

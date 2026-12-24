@@ -2,10 +2,10 @@
 
 An app can keep two kinds of data on the device: a small value, such as a setting or a draft, and a collection of records that the app adds, changes and removes. Each kind runs on a different set of hosts today.
 
-| Data | Declare it with | Web | iOS | Android | macOS | Linux |
-| --- | --- | --- | --- | --- | --- | --- |
-| A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Not saved |
-| Records | `collection` and `write` | Refused | Only per signed-in account | Refused | Saved | Saved |
+| Data | Declare it with | Web | iOS | Android | macOS | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Not saved | Saved |
+| Records | `collection` and `write` | Refused | Only per signed-in account | Refused | Saved | Saved | Refused |
 
 "Not saved" means that the host runs the app, but the value starts from its declared value at each launch. "Refused" means that `exact check <host>` stops at the declaration.
 
@@ -34,7 +34,7 @@ component Settings:
 
 - A persisted state holds a number, a string, a bool, or an option or list of those. A string can have a fixed set of values, as in `state level: enum<"low", "high"> = "low" persist`. A declared type such as `enum Level = Low | High` or a record gets `type-persist-type`. Save the selected case as a string or each field as a separate state.
 - Only the root component's state can be persisted. A child component's state is refused with `type-persist-child`.
-- The web keeps each value in the browser's `localStorage`. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to keep a value across publications.
+- The web keeps each value in the browser's `localStorage` under `app.id`, and a new publication still reads it. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to import or share a value.
 - iOS and macOS keep each value in the app's preferences, named after `app.id` in `app.json`; without an `app.id`, values are not saved or loaded. Android keeps each value in the app's private `SharedPreferences` (`exact.state`). On iOS, macOS and Android, a value longer than 256 KiB once encoded is not saved.
 
 ### Isolate a packaged macOS probe

@@ -4,7 +4,7 @@
 //! element's request.
 
 use super::{LowerError, Lowerer};
-use contract_syntax::{Component, Expr, OwnedRow};
+use contract_syntax::{data_name, Component, Expr, OwnedRow};
 use contract_types::{Ref, Scope, Ty};
 
 impl Lowerer<'_> {
@@ -226,7 +226,7 @@ impl Lowerer<'_> {
 /// The functions a kept request's inputs may call: each a pure function of its arguments, so
 /// what it gives at boot is what the settlement gives. The clock, geometry and structure reads,
 /// locale formats, shared files and the router's moves are not on it.
-const PURE: [&str; 43] = [
+const PURE: [&str; 45] = [
     "length",
     "isEmpty",
     "toString",
@@ -260,6 +260,8 @@ const PURE: [&str; 43] = [
     "ceil",
     "round",
     "calendarDiff",
+    "calendarAdd",
+    "utcOffsetAt",
     "toFixed",
     "formatDecimal",
     "sin",
@@ -389,7 +391,7 @@ impl LaunchWalk<'_> {
                     Ok(())
                 }
                 Some(Ref::Resource(_) | Ref::Mutation(_)) => Err(format!("its request reads `{name}`, another answer")),
-                _ => Err(format!("its request reads `{name}`, which is not a literal, the router or a derive of them")),
+                _ => Err(format!("its request reads `{}`, which is not a literal, the router or a derive of them", data_name(name))),
             },
         }
     }

@@ -261,12 +261,16 @@ where
         journal_lines: Vec<String>,
         fallback_facts: impl FnOnce() -> Vec<(exact_plan::SlotsId, Value)>,
     ) -> Verdict {
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };
         let index = self.log.next_index();
         match session.write_slots(writes, journal_lines) {
             Ok(changed) => {
+                #[cfg(any(exact_native, exact_engine_development))]
+                self.sample_passwords();
                 let windows = self.project_changes(&changed, false);
                 let session = self.session.as_ref().expect("committed session");
                 let recorded: Vec<Write> = changed
@@ -614,10 +618,7 @@ where
         self.queue.iter().any(|item| match &item.event {
             Event::Shown {
                 generation, input, ..
-            } => matches!(
-                input.as_ref(),
-                Event::Text { node, .. } if *node == target.node && *generation == target.generation
-            ),
+            } => input.text_edit_node() == Some(target.node) && *generation == target.generation,
             Event::Text { node, .. } => *node == target.node && live_matches(),
             Event::Observed { record, .. } => {
                 record.node == target.node

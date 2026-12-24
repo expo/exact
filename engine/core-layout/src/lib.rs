@@ -147,6 +147,8 @@ pub struct CoreLayoutDriver {
     /// Recheck these boxes even without a solver receipt. A new leaf can move
     /// its first line and a change of controller can move the local origin.
     releafed: Vec<SlotId>,
+    /// The list of roots a flush lays out, empty between flushes.
+    root_specs: Vec<(NodeKey, ConstraintSpace, Solver)>,
     undo: UndoLog,
     text_edit: Option<TextEdit>,
     meta_saved: NodeMarks,
@@ -163,6 +165,8 @@ pub struct CoreLayoutDriver {
     intrinsic: BTreeMap<SlotId, (f32, f32)>,
     /// Measurement candidates for live times and fallback titles for native pop-ups.
     reservations: BTreeMap<SlotId, Rc<str>>,
+    /// Whether a caption has had a reservation. Until then no button looks for one.
+    names_titles: bool,
     /// Optional multi-run styled spans attached to Tier-1 text leaves (LLP 1186.005 D1).
     text_runs: BTreeMap<SlotId, Rc<[OwnedTextRun]>>,
     /// The document root viewport, mirrored into out-of-flow modal dialog blocks.
@@ -175,6 +179,9 @@ pub struct CoreLayoutDriver {
     covered: BTreeSet<SlotId>,
     math: Option<Box<math::BoxMath>>,
     math_slot: Option<(SlotId, bool)>,
+    // `()`, and so unread, unless the core selects layout diagnostics.
+    #[allow(dead_code)]
+    inset_changes: exact_core::layout_seam::driver::InsetChanges,
     observations: Option<Rc<observations::Observations>>,
     observations_before: Option<Rc<observations::Observations>>,
     /// HTML table grids, allocated lazily only when a session mounts table parts.
@@ -276,6 +283,7 @@ impl CoreLayoutDriver {
         }
         if self.roots.capacity() > 64 && self.roots.len() * 4 <= self.roots.capacity() {
             self.roots.shrink_to(self.roots.len().max(16));
+            self.root_specs = Vec::new();
         }
         self.observations_before = None;
         self.styled_before = None;
@@ -448,6 +456,7 @@ impl CoreLayoutDriver {
             txn_active: false,
             rollback_count: None,
             releafed: Vec::new(),
+            root_specs: Vec::new(),
             undo: UndoLog::default(),
             text_edit: None,
             meta_saved: NodeMarks::default(),
@@ -458,6 +467,7 @@ impl CoreLayoutDriver {
             default_viewport: None,
             intrinsic: BTreeMap::new(),
             reservations: BTreeMap::new(),
+            names_titles: false,
             text_runs: BTreeMap::new(),
             viewport_space: Constraints::default(),
             viewport_space_before: None,
@@ -468,6 +478,7 @@ impl CoreLayoutDriver {
             covered: BTreeSet::new(),
             math: None,
             math_slot: None,
+            inset_changes: Default::default(),
             observations: None,
             observations_before: None,
             tables: None,
@@ -485,14 +496,13 @@ impl CoreLayoutDriver {
 
     /// Find the native button or pop-up whose size depends on this caption.
     fn owning_button_slot(&self, mut slot: SlotId) -> Option<SlotId> {
-        for _ in 0..=exact_core::layout_seam::MAX_LAYOUT_DEPTH {
+        loop {
             let meta = self.nodes.find(&slot_key(slot))?;
-            if meta.owns_caption() && !meta.is_caption {
-                return Some(slot);
+            if !meta.is_caption {
+                return meta.owns_caption().then_some(slot);
             }
             slot = meta.parent?;
         }
-        None
     }
 
     /// Record a native button owner whose caption text or style changed (`LLP 1258.003` D1).
@@ -532,10 +542,11 @@ impl CoreLayoutDriver {
             }
             if matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText) {
                 let text = meta.text.trim();
+                let listed = self.looks_for_titles() && self.reservations.contains_key(&child);
+                if first_caption_font.is_none() && (listed || !text.is_empty()) {
+                    *first_caption_font = Some(font_size(meta.kind, &meta.style));
+                }
                 if !text.is_empty() {
-                    if first_caption_font.is_none() {
-                        *first_caption_font = Some(font_size(meta.kind, &meta.style));
-                    }
                     if !label.is_empty() {
                         label.push(' ');
                     }
@@ -740,7 +751,8 @@ impl CoreLayoutDriver {
         if let Some(edges) = padding {
             for (side, edge) in solved.padding.iter_mut().zip(edges) {
                 if edge != 0 {
-                    *side = self.job.add_px(*side, f32::from(edge) / 64.);
+                    let edge = LayoutUnit::from_raw(edge.into());
+                    *side = self.job.add_length(*side, edge, LayoutUnit::ZERO);
                 }
             }
         }
@@ -761,7 +773,17 @@ impl CoreLayoutDriver {
             return Ok(false);
         };
         let space = meta.root_space().unwrap_or_default();
-        let next = match self.solve_uncached(id, kind, &style, space)? {
+        let mut solved = self.solve_uncached(id, kind, &style, space)?;
+        if self.tables.is_some() && kind.is_table_part() {
+            let mut out = match solved {
+                Some(out) => out,
+                None => self.box_style(kind, &style)?,
+            };
+            self.apply_table_style(id, kind, &style, &mut out);
+            out.overflow = Overflow::computed_pair(out.overflow);
+            solved = Some(out);
+        }
+        let next = match solved {
             Some(solved) if self.job.tree().style(key) == &solved => return Ok(false),
             Some(solved) => Rc::new(solved),
             None => {
@@ -857,6 +879,11 @@ impl CoreLayoutDriver {
 }
 
 impl LayoutDriver for CoreLayoutDriver {
+    exact_core::layout_diagnostics! {
+        fn inset_changes(&self) -> &[exact_core::layout_seam::driver::InsetChange] {
+            &self.inset_changes.changes
+        }
+    }
     fn retire(self: Box<Self>) -> exact_core::layout_seam::LayoutRetirement {
         let owner = (*self).retire();
         Box::new(move || owner.step(&mut Budget::new(1)))
@@ -872,6 +899,7 @@ impl LayoutDriver for CoreLayoutDriver {
         unmounted!(self, "begin");
         // The job's own turn can have ended while the driver still holds its records.
         debug_assert!(!self.txn_active, "`begin` before the turn is finished");
+        exact_core::layout_diagnostics! { self.inset_changes.changes.clear(); }
         self.observations_before = self.observations.clone();
         self.job.begin_txn();
         self.txn_active = true;
@@ -1115,8 +1143,10 @@ impl LayoutDriver for CoreLayoutDriver {
         let (shared, box_style) = self.restyle_reader(id, kind, style)?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared.clone();
         self.update_button_registration(key, kind, &box_style);
-        let display = self.job.tree().style(key).display;
-        let redisplayed = display != box_style.display;
+        let old = self.job.tree().style(key);
+        let redisplayed = old.display != box_style.display;
+        let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
+        let renested = redisplayed || contained(&old) != contained(&box_style);
         self.job.txn_set_shared_style(key, box_style);
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);
@@ -1146,6 +1176,9 @@ impl LayoutDriver for CoreLayoutDriver {
             self.mark_button_dirty(id);
         }
         self.table_on_style(id, kind);
+        if renested {
+            self.mark_nested_tables();
+        }
         Ok(Some(shared))
     }
 
