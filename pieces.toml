@@ -527,6 +527,7 @@ grow = [
   [4, "The reserved data- words have a file of their own, with its header and imports."],
   [47, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [55, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
+  [2, "A page passes a cancelled TypeScript call to the package it waits for, and drops one that is still queued."],
 ]
 
 [[piece]]
@@ -1877,6 +1878,7 @@ grow = [
   [10, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
   [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
   [374, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
+  [7, "A hostless test answers a standard package that app.ts imports."],
 ]
 
 [[piece]]
@@ -3992,6 +3994,7 @@ grow = [
   [389, "An app can read one foreground position on iOS, Android and the web without its own native modules, and a request ends with its caller, its deadline or its screen."],
   [74, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [349, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
+  [5, "A declaration marks the operations that need a press, and a cancelled reminder is not posted after its permission prompt."],
 ]
 
 [[piece]]
