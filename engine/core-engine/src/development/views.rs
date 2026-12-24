@@ -21,16 +21,20 @@ pub(super) struct Binding {
     args: Vec<Json>,
 }
 
+pub(super) fn packages(plan: &Plan) -> impl Iterator<Item = (&str, &str)> {
+    plan.views.iter().filter_map(|view| {
+        let package = plan.str(view.package);
+        let slug = package.strip_prefix("local/")?;
+        contract::app_owned_module(package).then_some((package, slug))
+    })
+}
+
 pub(super) fn load(map: &SourceMap, plan: &Plan) -> Result<BTreeMap<String, View>, String> {
-    let packages: BTreeSet<_> = plan.views.iter().map(|v| plan.str(v.package)).collect();
     let mut fixtures = BTreeMap::new();
     const LIMIT: usize = 64 * 1024;
     let workspace = contract::WorkspacePolicy::new(map.compiled_app_root(), LIMIT, LIMIT)
         .map_err(|e| format!("cannot open the app for view fixtures: {e}"))?;
-    for package in packages {
-        let Some(slug) = package.strip_prefix("local/") else {
-            continue;
-        };
+    for (package, slug) in packages(plan).collect::<BTreeSet<_>>() {
         let path = format!("modules/{slug}/views.test.json");
         let at = |why: String| format!("{path}: {why}");
         let text = match workspace.read_relative_file(&path, LIMIT) {
@@ -111,16 +115,15 @@ where
         scene: &exact_scene::Snapshot,
         node: u32,
     ) -> Option<String> {
-        let fixture = self.view_fixture(id)?;
+        let prop = self.view_fixture(id)?.name.as_ref()?;
         if let Some((_, label)) = scene.row::<exact_scene::Label>(node) {
             return Some(label.clone());
         }
-        let label = fixture.name.as_ref()?;
         let props = self.session.as_ref()?.reader().get(id)?.properties;
         let set = props.carried()?;
         let json = carried::column_text(set.as_ref(), PropId::NativeViewProps)?;
         let values = json.with_str(|s| serde_json::from_str::<Json>(s).ok())?;
-        Some(values[label].as_str().unwrap_or_default().to_owned())
+        values[prop].as_str().map(str::to_owned)
     }
 
     pub(super) fn view_binding(&self, id: SlotId, kind: EventKind) -> Option<&Binding> {

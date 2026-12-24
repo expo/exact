@@ -181,6 +181,11 @@ point, use `"args": [{"x":"$x","y":"$y"}]`. A step such as
 `down` at (5, 10), `move` at (5, −70) after 1,525 ms and `up` there
 100 ms later. Coordinates are relative to the view.
 
+A handwriting pad can send two events. Map `down` and `move` to
+`strokeCount(0)`, `up` to `strokeCount(1)` and `tap` to `finished("Hello")`.
+After `tap "pad" drag 30 10`, check `expect enabled "undo"`. Then
+`tap "pad"` and check `expect text "result" == "Hello"`.
+
 Hostless `exact test` and the authored tests in `exact verify` check the
 event arguments against the handler. Use a regular file of at most 64 KiB
 without symlinks in the module path. Omit it to leave the view without

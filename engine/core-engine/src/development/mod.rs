@@ -212,13 +212,10 @@ impl Compiled {
         dev.directory = directory.into();
         dev.declarations = declarations.into();
         let manifest = map.compiled_app_root().join("app.json");
+        let view_map = views::packages(&plan).next().map(|_| Box::new(map.clone()));
         Ok(Self {
             clipboard_writer: exact_core_link::app_clipboard_writer(&plan, &manifest),
-            view_map: plan
-                .views
-                .iter()
-                .any(|v| plan.str(v.package).starts_with("local/"))
-                .then(|| Box::new(map.clone())),
+            view_map,
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),

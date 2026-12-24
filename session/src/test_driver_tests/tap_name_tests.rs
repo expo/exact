@@ -494,6 +494,8 @@ component App:
     visible = false
   view:
     column:
+      test-sensor(testId="absent")
+      test-sensor(aria-label="Info", testId="caption")
       test-sensor(label="Unbound", message=raw, testId="open")
       test-sensor(label="Fallback", role="button", aria-label="Close", press=retire, testId="direct")
       if visible:
@@ -502,10 +504,16 @@ component App:
     )
     .unwrap();
     refusal("Bind the declared view event");
+    std::fs::write(
+        &test,
+        "test \"absent\"\n  expect name \"absent\" == \"Info\"\n",
+    )
+    .unwrap();
+    refusal(r#"no accessible control has test ID "absent""#);
     std::fs::write(&test, "test \"unmount\"\n  tap \"drag\" drag 0 -80\n").unwrap();
     refusal("touch Move refused");
     std::fs::write(
-        test,
+        &test,
         r#"test "direct press"
   expect name "direct" == "Close"
   tap "direct"
@@ -515,6 +523,13 @@ component App:
     .unwrap();
     let direct = run(root);
     assert_eq!(direct.text, "1 tests, 0 failed", "{:?}", direct.findings);
+    std::fs::write(fixture, r#"{"test-sensor":{}}"#).unwrap();
+    std::fs::write(
+        test,
+        "test \"roleless\"\n  expect name \"caption\" == \"Info\"\n",
+    )
+    .unwrap();
+    refusal(r#"no accessible control has test ID "caption""#);
 }
 
 fn voice_copy(app: &Path) -> Dir {
@@ -524,6 +539,30 @@ fn voice_copy(app: &Path) -> Dir {
         std::fs::copy(app.join(file), dir.0.join(file)).unwrap();
     }
     dir
+}
+
+#[test]
+fn seeded_local_view_fixtures_skip_first_party_providers() {
+    use std::fs;
+    let dir = Dir::fresh().unwrap();
+    let module = dir.0.join("modules/@exact/maps");
+    fs::create_dir_all(&module).unwrap();
+    fs::write(module.join("views.test.json"), "invalid").unwrap();
+    fs::write(
+        dir.0.join("app.json"),
+        r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.0.join("app.contract"),
+        r#"use Map, MapCenter from "@exact/maps"
+component App:
+  view:
+    map center=MapCenter(latitude=0, longitude=0) zoom=12 width=180 height=180
+"#,
+    )
+    .unwrap();
+    CompileMode::Authored.engine(&dir.0).unwrap();
 }
 
 #[test]
