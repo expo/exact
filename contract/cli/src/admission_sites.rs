@@ -198,7 +198,7 @@ pub(crate) fn check_saved_host_support(
 
 fn send_key_refusal(plan: &Plan, target: &str, span: Option<Span>) -> Option<CompileError> {
     let row = plan.send_keys.first()?;
-    let name = plan.str(plan.mutation(row.mutation).name);
+    let name = contract_syntax::inline::calls::shown(plan.str(plan.mutation(row.mutation).name));
     Some(contract_lower::LowerError {
         id: "send-key-target",
         message: format!("`{target}` cannot track parallel sends to `{name}` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list."),

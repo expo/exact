@@ -17,15 +17,16 @@ pub(super) fn write_check_code(
         self.check_code_admitted_in::<{ table_id::ALL_MASK }>(code, c, &mut Default::default())
     }
     fn check_code_admitted_in<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
-        // Only page support affects operands. Specializing on the full table
-        // mask would duplicate this loop in the loader and the engine.
-        if ADMITTED & table_id::PAGINATED_MASK == 0 {
-            self.check_instructions_in::<false>(code, c, scratch)
-        } else {
-            self.check_instructions_in::<true>(code, c, scratch)
+        // Only pages and send keys change the instruction checks. Specializing
+        // on the full mask would duplicate the loop for every table selection.
+        match (ADMITTED & table_id::PAGINATED_MASK != 0, ADMITTED & table_id::SEND_KEY_MASK != 0) {
+            (false, false) => self.check_instructions_in::<false, false>(code, c, scratch),
+            (true, false) => self.check_instructions_in::<true, false>(code, c, scratch),
+            (false, true) => self.check_instructions_in::<false, true>(code, c, scratch),
+            (true, true) => self.check_instructions_in::<true, true>(code, c, scratch),
         }
     }
-    fn check_instructions_in<const PAGES: bool>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
+    fn check_instructions_in<const PAGES: bool, const KEYS: bool>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
         let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
         let bytes = bytes.as_slice();
         if bytes.is_empty() { return Err(CodeError::Empty); }
@@ -103,6 +104,10 @@ pub(super) fn write_check_code(
             let b = r.u8().map_err(|_| CodeError::Truncated { pc })?;
             let op = Opcode::from_wire(b).ok_or(CodeError::UnknownOpcode { pc, byte: b })?;
             #[cfg(exact_send_keys)]
+            if !KEYS && matches!(op, Opcode::SendKey | Opcode::PendingKey) {
+                return Err(CodeError::UnknownOpcode { pc, byte: b });
+            }
+            #[cfg(exact_send_keys)]
             if let Some(index) = keyed {
                 if op != Opcode::Send {
                     return Err(CodeError::BadIndex { pc, table: "send_keys", index });
@@ -138,7 +143,7 @@ pub(super) fn write_check_code(
                         return Err(CodeError::BadIndex { pc, table: "component_use_actions", index: v });
                     }
                     #[cfg(exact_send_keys)]
-                    if matches!(op, Opcode::SendKey | Opcode::PendingKey | Opcode::Send) {
+                    if KEYS && matches!(op, Opcode::SendKey | Opcode::PendingKey | Opcode::Send) {
                         let needed = self.send_key_type(MutationsId(v)).map(|_| v);
                         if op == Opcode::Send {
                             if keyed.take() != needed {

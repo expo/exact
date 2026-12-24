@@ -25,6 +25,29 @@ pub(super) struct Names<'c> {
 }
 
 impl<'c> Names<'c> {
+    /// A match arm may be unreachable to the type probe until a handler types its subject.
+    pub(super) fn discover_keys(&self, ct: &mut ComponentTypes) {
+        if !self
+            .c
+            .mutations
+            .iter()
+            .any(|m| m.mode == contract_syntax::MutationMode::Parallel)
+        {
+            return;
+        }
+        for effect in self
+            .c
+            .actions
+            .iter()
+            .flat_map(|a| a.effects())
+            .filter(|e| e.keyed)
+        {
+            if let Some(&i) = self.mutations.get(effect.target) {
+                std::sync::Arc::make_mut(&mut ct.send_keys).insert(i, Ty::Unknown);
+            }
+        }
+    }
+
     pub(super) fn new(c: &'c Component) -> Self {
         let first = |it: &mut dyn Iterator<Item = &'c str>| {
             let mut m = std::collections::HashMap::new();

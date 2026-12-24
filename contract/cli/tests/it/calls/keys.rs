@@ -1,5 +1,5 @@
 use super::refused;
-use exact_plan::{bytecode::instructions, table_id, Opcode, Plan, TypeKind};
+use exact_plan::{bytecode::instructions, Opcode, Plan, TypeKind};
 
 const ARCHIVE: &str = r#"type Reply = { ok: bool }
 
@@ -114,14 +114,23 @@ fn every_send_and_pending_read_uses_the_same_scalar_type() {
         "type-parallel-then"
     );
     let plain = source.replace("pending(archived, id)", "pending(archived)");
-    assert!(contract::compile(&plain).unwrap().send_keys.is_empty());
+    let plain = contract::compile(&plain).unwrap();
+    assert!(Plan::decode_runtime(&plain.encode())
+        .unwrap()
+        .send_keys
+        .is_empty());
 }
 
 #[test]
-fn decoding_rejects_mismatched_send_keys_and_failure_parameters() {
+fn decoding_checks_key_rows_send_pairing_and_failure_parameters() {
     let plan = contract::compile(ARCHIVE).unwrap();
-    const WITHOUT_KEYS: u128 = table_id::ALL_MASK & !table_id::SEND_KEY_MASK;
-    assert!(Plan::decode_admitted::<WITHOUT_KEYS>(&plan.encode()).is_err());
+    assert!(matches!(
+        Plan::decode_runtime(&plan.encode()),
+        Err(exact_plan::PlanError::UnadmittedTable {
+            table: "send_keys",
+            ..
+        })
+    ));
     let mut bad = plan.clone();
     bad.send_keys.push(bad.send_keys[0].clone());
     assert!(Plan::decode(&bad.encode()).is_err());
@@ -142,6 +151,7 @@ fn decoding_rejects_mismatched_send_keys_and_failure_parameters() {
     assert!(Plan::decode(&bad.encode()).is_err());
     let mut bad = plan.clone();
     bad.send_keys.clear();
+    assert!(Plan::decode_runtime(&bad.encode()).is_err());
     assert!(Plan::decode(&bad.encode()).is_err());
     let mut bad = plan;
     let key = instructions(&bad.code_bytes())
@@ -244,9 +254,88 @@ component Row(title: string):
 "#;
     let plan = Plan::decode(&contract::compile(src).unwrap().encode()).unwrap();
     assert_eq!(plan.send_keys.len(), 2);
+    let mut unsorted = plan.clone();
+    unsorted.send_keys.reverse();
+    assert!(Plan::decode(&unsorted.encode()).is_err());
+    let errors =
+        contract::check_plan_target(&plan, "web", None, "app.contract".as_ref()).unwrap_err();
+    let refusal = errors.iter().find(|e| e.id == "send-key-target").unwrap();
+    assert!(refusal.message.contains("`archived`"), "{refusal}");
     for row in &plan.send_keys {
         let action = plan.action(plan.failure_action(row.mutation.0 as usize).unwrap());
         assert_eq!(action.params.len, 2);
         assert_eq!(plan.param(action.params.iter().last().unwrap()).ty, row.ty);
     }
+}
+
+#[test]
+fn branches_disclose_their_keys_before_the_handler_types_the_subject() {
+    let send = "send archived = archive(id) key=id";
+    let matched = INFERRED
+        .replace("remove(id):", "remove(choice):")
+        .replace("press=remove(id)", "press=remove(some(id))")
+        .replace(send, &format!("match choice:\n      case some(id):\n        {send}\n      case none:\n        refresh badge"));
+    for source in [
+        INFERRED.replace(send, &format!("if id == \"a\":\n      {send}")),
+        matched.replace(send, &format!("if id == \"a\":\n          {send}")),
+        matched,
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(plan.type_(plan.send_keys[0].ty).kind, TypeKind::String);
+        let wrong = source.replace(
+            "load(pending(archived, \"a\"))",
+            "load(pending(archived, 1))",
+        );
+        assert_eq!(refused(&wrong).id, "type-send-key");
+    }
+}
+
+#[test]
+fn pending_exempts_only_the_mutation_from_snapshot_reads() {
+    let src = r#"component App:
+  mutation archived as shape number parallel
+  state selected = ""
+  state busy = false
+  action remove(id: string):
+    send archived = archive(id) key=id
+    selected = id
+    busy = pending(archived, selected)
+  view:
+    button "Archive" press=remove("a")
+"#;
+    let e = refused(src);
+    assert_eq!(e.id, "analyze-read-after-assign");
+    assert!(e.message.contains("selected"), "{e}");
+    contract::compile(&src.replace("archived, selected", "archived, id")).unwrap();
+}
+
+#[test]
+fn lean_refuses_a_keyed_send_without_a_status_read() {
+    let src = r#"component App:
+  mutation archived as shape number parallel
+  action remove(id: string):
+    send archived = archive(id) key=id
+  view:
+    button "Archive" press=remove("a")
+"#;
+    for emit in [contract::lean::lean, contract::lean::lean_plain] {
+        let e = emit(src, "archive").unwrap_err();
+        assert_eq!(e.id, "lean-unexpanded");
+        assert!(e.message.contains("keyed sends"), "{e}");
+    }
+}
+
+#[test]
+fn an_untyped_key_parameter_needs_a_type_or_a_caller() {
+    let e = refused(
+        r#"component App:
+  mutation archived as shape number parallel
+  action remove(id):
+    send archived = archive() key=id
+  view:
+    text "ok"
+"#,
+    );
+    assert_eq!(e.id, "type-cannot-infer", "{e}");
+    assert!(e.message.contains("id"), "{e}");
 }

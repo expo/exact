@@ -39,7 +39,14 @@ pub(super) fn check_key(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<Ty, TypeError> {
-    let ty = match infer(key, scope, shapes)? {
+    let ty = infer(key, scope, shapes)?;
+    // Leave an untyped parameter to the diagnostic at its declaration.
+    if let (Ty::Unknown, Expr::Ident(n, _)) = (&ty, key) {
+        if matches!(scope.lookup(n), Some((crate::Ref::Param(_), _))) {
+            return Ok(ty);
+        }
+    }
+    let ty = match ty {
         Ty::Enum(_) => Ty::String,
         ty @ (Ty::String | Ty::Number | Ty::Bool | Ty::Id(..)) => ty,
         other => return crate::err_for_type(&other, "type-send-key", format!("Use a string, number or bool as the key for `{name}`. This expression has type `{other}`."), key.span()),
@@ -68,15 +75,9 @@ pub(super) fn send_key(
                 key.span(),
             );
         }
-        if let Some(ty) = expected.filter(|ty| ty.is_complete()) {
-            check_key(name, key, ty, scope, shapes)?;
-        } else {
-            // Record the keyed send before inference. Another handler can read
-            // `pending(m, key)` before a view call supplies the parameter type.
-            let ty = std::sync::Arc::make_mut(&mut ct.send_keys)
-                .entry(index)
-                .or_insert(Ty::Unknown);
-            *ty = check_key(name, key, ty, scope, shapes)?;
+        let ty = check_key(name, key, expected.unwrap_or(&Ty::Unknown), scope, shapes)?;
+        if ty.is_complete() && expected != Some(&ty) {
+            std::sync::Arc::make_mut(&mut ct.send_keys).insert(index, ty);
         }
     } else if let Some(ty) = expected {
         return err(

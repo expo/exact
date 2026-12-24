@@ -94,7 +94,7 @@ impl Plan {
             .map(|i| self.mutation_failures[i].action)
     }
 
-    pub(crate) fn validate_mutation_failures(&self) -> Result<(), PlanError> {
+    pub(crate) fn validate_mutation_failures<const ADMITTED: u128>(&self) -> Result<(), PlanError> {
         let mut previous = None;
         for (i, row) in self.mutation_failures.iter().enumerate() {
             let bad = |field| PlanError::BadReference {
@@ -108,7 +108,8 @@ impl Plan {
             previous = Some(row.mutation.0);
             let params = self.action(row.action).params;
             if params.len != 1
-                && !(params.len == 2
+                && !(ADMITTED & table_id::SEND_KEY_MASK != 0
+                    && params.len == 2
                     && self.send_key_type(row.mutation)
                         == Some(self.param(ParamsId(params.start + 1)).ty))
             {

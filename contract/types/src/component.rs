@@ -353,22 +353,20 @@ pub(crate) fn check_component_expanded(
     }
     // Sends and assignments can type keys and empty state after a derive first reads them.
     ct.derives = vec![Ty::Unknown; c.derives.len()];
+    let names = crate::actions::Names::new(c);
+    names.discover_keys(&mut ct);
     // Seed row state before typing its readers. Check the initializers once their own
     // dependencies have settled (LLP 1088 D6).
     let _ = infer_owned_state_initializers(c, &mut ct, types, owners);
     let derives = derives::Dependencies::new(c);
     let handlers = Handlers::new(c, expansion.expanded);
-    let parallel = c
-        .mutations
-        .iter()
-        .any(|m| m.mode == contract_syntax::MutationMode::Parallel);
     let settle = |ct: &mut ComponentTypes, sink: &mut Sink| {
         for _ in 0..(c.states.len() + c.mutations.len() + 2) {
             derives.settle(c, ct, types);
-            if !parallel && ct.slots.iter().all(Ty::is_complete) {
+            if ct.send_keys.is_empty() && ct.slots.iter().all(Ty::is_complete) {
                 break;
             }
-            let (slots_changed, keys_changed) = probe_writes(c, ct, types);
+            let (slots_changed, keys_changed) = probe_writes(&names, ct, types);
             if !slots_changed && !keys_changed {
                 break;
             }
@@ -468,7 +466,6 @@ pub(crate) fn check_component_expanded(
                 .collect(),
             component_params: &expansion.component_params,
         };
-        let names = crate::actions::Names::new(c);
         for (ai, a) in c.actions.iter().enumerate() {
             scope.enter_body(a, &ct.actions[ai]);
             crate::properties::check_requires_list(&a.requires, &scope, shapes, sink);
@@ -749,17 +746,21 @@ pub(crate) fn handler_attr(name: &str) -> bool {
 }
 
 /// Keep only inferred slot and key types. Report errors once both have settled.
-fn probe_writes(c: &Component, ct: &mut ComponentTypes, types: &Types) -> (bool, bool) {
+fn probe_writes(
+    names: &crate::actions::Names<'_>,
+    ct: &mut ComponentTypes,
+    types: &Types,
+) -> (bool, bool) {
     let mut probe = ct.clone();
     let mut scratch = Sink::default();
+    let c = names.c;
     let mut scope = types.component_scope(c, &probe);
-    let names = crate::actions::Names::new(c);
     for (ai, a) in c.actions.iter().enumerate() {
         scope.enter_body(a, &probe.actions[ai]);
         let written = crate::actions::check_body(
             a,
             &scope,
-            &names,
+            names,
             &mut probe,
             &types.shapes,
             &Default::default(),

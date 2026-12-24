@@ -327,8 +327,12 @@ impl<'a> Walk<'a> {
             Expr::Member(inner, name, _) => {
                 self.reads(inner, guard, written, bound, site, &path, Some(name))
             }
-            // pending is a separate settled fact, unchanged within the action.
-            Expr::Call(name, _, _) if name == "pending" => {}
+            // The status is settled, but its key can read a slot written by this action.
+            Expr::Call(name, args, _) if name == "pending" => {
+                if let Some(key) = args.get(1) {
+                    self.reads(key, guard, written, bound, site, &path, None);
+                }
+            }
             Expr::Binary(BinOp::And, a, b, _) => {
                 self.reads(a, guard, written, bound, site, &path, None);
                 let mut held = guard.clone();
