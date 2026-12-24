@@ -4,5 +4,5 @@ component App:
     review = false
   view:
     column:
-      image "https://cards.example/cover.png" loading=(review ? "only-if-cached" : "eager") width=80 height=80 alt="Deck cover" testId="card" background-color="#eee"
+      image "https://cards.example/cover.png" loading=(review ? "only-if-cached" : "eager") width=80 height=80 alt="Deck cover" testId="card" background-color="-exact-fill"
       button "Open library" press=library testId="open"
