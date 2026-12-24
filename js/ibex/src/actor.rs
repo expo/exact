@@ -188,7 +188,6 @@ impl IbexActorRuntime {
     ) -> Result<(), RuntimeFault> {
         let engine = self.engine.as_mut().unwrap();
         engine.check_engine_and_format(module.module())?;
-        crate::check_profile(&module.module().bytes, None)?;
         let config = carrier.map_or(&self.config, |app| app.engine().config());
         if let Some(realm) = &self.realm {
             if !module.matches(&realm.module) || *config != engine.config {
@@ -199,6 +198,7 @@ impl IbexActorRuntime {
             Self::resume(engine);
             return Ok(());
         }
+        crate::check_profile(&module.module().bytes, None)?;
         if *config != engine.config {
             let fixed = engine.fixed_now_ms;
             *engine = IbexEngine::new(config.clone())?;

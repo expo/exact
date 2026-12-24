@@ -7,7 +7,8 @@ pub(super) fn check_profile(
     bytes: &[u8],
     stateless: Option<&EngineConfig>,
 ) -> Result<(), RuntimeFault> {
-    if bytes.starts_with(CompiledModule::STATELESS_PROFILE)
+    if !cfg!(exact_ibex_raw_only)
+        && bytes.starts_with(CompiledModule::STATELESS_PROFILE)
         && !stateless.is_some_and(|c| c.disable_eval && c.freeze_intrinsics)
     {
         return Err(RuntimeFault::InvalidBytecode {
@@ -27,7 +28,11 @@ pub(super) fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, Runtim
     let invalid = |detail: String| RuntimeFault::InvalidBytecode {
         detail: format!("invalid ibex3 bytecode: {detail}"),
     };
-    let bytes = CompiledModule::payload(bytes)?;
+    let bytes = if cfg!(exact_ibex_raw_only) {
+        bytes
+    } else {
+        CompiledModule::payload(bytes)?
+    };
     let view = verify_module_header(bytes).map_err(|e| invalid(e.to_string()))?;
     let end = ibc_end(&view).ok_or_else(|| invalid("unbounded last section".into()))?;
     let Some((grants, fetch)) = bytes.get(end..).and_then(StatelessGrants::decode) else {

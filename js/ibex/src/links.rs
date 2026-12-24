@@ -1,7 +1,7 @@
 //! Native prelude selection for a fixed app module. A host that accepts
 //! replacement bytecode keeps the full prelude.
 
-use exact_plan::code_links::{NO_DIGEST, NO_URL};
+use exact_plan::code_links::{NO_DIGEST, NO_STATELESS_PROFILE, NO_URL};
 use ibex_bc::decode::{decode_inst, DecodedOp};
 use ibex_bc::verify_module_header;
 
@@ -15,6 +15,9 @@ pub fn for_module(ibc: &[u8]) -> String {
         }
         if !digest {
             links.push_str(NO_DIGEST);
+        }
+        if !ibc.starts_with(exact_js_api::CompiledModule::STATELESS_PROFILE) {
+            links.push_str(NO_STATELESS_PROFILE);
         }
     }
     links

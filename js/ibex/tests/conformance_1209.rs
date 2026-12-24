@@ -739,14 +739,23 @@ fn seeded_url_keeps_the_authority_when_components_change() {
     });
 }
 
+fn fixed_links(body: &str, grants: StatelessGrants) -> String {
+    use exact_plan::code_links::NO_STATELESS_PROFILE;
+
+    let source = format!("export function check(key) {{ {body} }}");
+    let module = compile_module("use.js", &source)
+        .unwrap()
+        .with_grants(grants);
+    let ordinary = exact_js_ibex::links::for_module(&module.bytes);
+    let profiled = exact_js_ibex::links::for_module(&module.confined_stateless().bytes);
+    assert_eq!(ordinary, format!("{profiled}{NO_STATELESS_PROFILE}"));
+    profiled
+}
+
 #[test]
 fn seeded_url_links_cover_indirect_global_access() {
     use exact_plan::code_links;
-    let selected = |body: &str| {
-        let source = format!("export function check(key) {{ {body} }}");
-        let module = compile_module("use.js", &source).unwrap();
-        !exact_js_ibex::links::for_module(&module.bytes).contains(code_links::NO_URL)
-    };
+    let selected = |body| !fixed_links(body, StatelessGrants::CLOCK).contains(code_links::NO_URL);
     assert!(!selected("return String(key)"));
     assert_eq!(exact_js_ibex::links::for_module(b""), "");
     assert!(selected("return new URL(key).href"));
@@ -760,21 +769,14 @@ fn seeded_url_links_cover_indirect_global_access() {
 #[test]
 fn seeded_digest_links_require_a_granted_call() {
     use exact_plan::code_links::{NO_DIGEST, NO_URL};
-    let links = |body: &str, grants| {
-        let source = format!("export function check(key) {{ {body} }}");
-        let module = compile_module("digest.js", &source)
-            .unwrap()
-            .with_grants(grants);
-        exact_js_ibex::links::for_module(&module.bytes)
-    };
     let crypto = StatelessGrants::CRYPTO_RANDOM;
     let digest = "return crypto.subtle.digest(key, new Uint8Array(1))";
-    assert!(links(digest, StatelessGrants::CLOCK).contains(NO_DIGEST));
-    assert_eq!(links(digest, crypto), NO_URL);
-    assert_eq!(links("return new URL(key).href", crypto), NO_DIGEST);
-    let random = links("return crypto.randomUUID()", crypto);
+    assert!(fixed_links(digest, StatelessGrants::CLOCK).contains(NO_DIGEST));
+    assert_eq!(fixed_links(digest, crypto), NO_URL);
+    assert_eq!(fixed_links("return new URL(key).href", crypto), NO_DIGEST);
+    let random = fixed_links("return crypto.randomUUID()", crypto);
     assert!(random.contains(NO_DIGEST) && random.contains(NO_URL));
-    assert_eq!(links("return globalThis[key]", crypto), "");
+    assert_eq!(fixed_links("return globalThis[key]", crypto), "");
 }
 
 /// Exercise the carrier below admission. A compiler diagnostic cannot prove

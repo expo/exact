@@ -19,6 +19,7 @@ pub fn selected(plan: &str) -> (bool, bool, bool, bool, bool, bool) {
 }
 
 fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool) {
+    println!("cargo:rustc-check-cfg=cfg(exact_ibex_raw_only)");
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
@@ -49,6 +50,9 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool) {
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
     let links = std::fs::read_to_string(path).expect("read the generated core links");
+    if links.contains(code_links::NO_STATELESS_PROFILE) {
+        println!("cargo:rustc-cfg=exact_ibex_raw_only");
+    }
     (
         links.starts_with(code_links::header(false)),
         !links.contains(code_links::NO_URL),
