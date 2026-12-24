@@ -63,7 +63,9 @@ internal open class StoryHost {
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
             .setOnAudioFocusChangeListener { change ->
-                if (change < 0 && session === media) {
+                // Android lowers the volume by itself for a short sound of another app.
+                val lost = change < 0 && change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+                if (lost && session === media) {
                     focusLost?.invoke()
                     transport(false)
                     releaseStory(player)

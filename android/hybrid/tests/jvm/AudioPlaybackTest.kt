@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.Intent
 import android.media.AudioManager
 import android.media.MediaPlayer
 import exact.android.VideoPlaybackTest.Clip
@@ -18,6 +19,12 @@ internal object AudioPlaybackTest {
     private class Room(clip: Clip? = null) : AudioActivity() {
         val manager = clip?.manager ?: AudioManager()
         val service = PlaybackService()
+        var refuses = false
+
+        override fun startForegroundService(intent: Intent) {
+            check(!refuses) { "the app is in the background" }
+            super.startForegroundService(intent)
+        }
 
         init {
             services[AudioManager::class.java] = manager
@@ -65,6 +72,7 @@ internal object AudioPlaybackTest {
         twoSounds()
         besideAVideo()
         withoutFocus()
+        withoutService()
         println("AudioPlaybackTest passed")
     }
 
@@ -181,6 +189,9 @@ internal object AudioPlaybackTest {
         room.onStart()
         clip.host.onResume()
         for (sound in listOf(song, ping)) sound.told("start", "return")
+        clip.manager.focus!!.change(-3)
+        clip.told("", "a notification of another app")
+        for (sound in listOf(song, ping)) sound.told("", "a notification of another app")
         clip.manager.focus!!.change(-1)
         clip.told("pause", "focus loss")
         for (sound in listOf(song, ping)) sound.told("pause", "focus loss of the video")
@@ -212,6 +223,19 @@ internal object AudioPlaybackTest {
         room.send(Row(1, PAUSED))
         room.send(Row(1))
         song.told("start", "Play after a refused focus")
+        room.onDestroy()
+    }
+
+    private fun withoutService() {
+        val room = Room()
+        room.refuses = true
+        val song = room.open(Row(1))
+        song.told("start pause", "a refused service")
+        check(!song.released && room.manager.focus == null)
+        room.onStop()
+        room.refuses = false
+        room.onStart()
+        song.told("start", "return after a refused service")
         room.onDestroy()
     }
 }

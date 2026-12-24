@@ -198,9 +198,21 @@ internal class ExactAudioHost(
                     sound.appliedRate = sound.rate
                 }
             }
-            stories.publish(context, player, sound.payload, sound.rate, sound.started)
+            publish(sound, player)
         } catch (e: RuntimeException) {
             fail(sound, "refused ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** Android may refuse the service while the app leaves the screen. The sound then waits for the return. */
+    private fun publish(sound: Sound, player: MediaPlayer) {
+        try {
+            stories.publish(context, player, sound.payload, sound.rate, sound.started)
+        } catch (e: IllegalStateException) {
+            Log.w("Exact", "audio node=${sound.node} has no service ${e.javaClass.simpleName}")
+            stories.releaseStory(player)
+            player.pause()
+            sound.started = false
         }
     }
 

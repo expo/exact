@@ -4,6 +4,7 @@ class AudioManager {
     companion object {
         const val AUDIOFOCUS_GAIN = 1
         const val AUDIOFOCUS_REQUEST_GRANTED = 1
+        const val AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK = -3
     }
 
     var granted = true

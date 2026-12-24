@@ -643,9 +643,9 @@ continue. There, only the player with the system buttons goes on after Home.
 A video takes them when it starts. An `audio` takes them when no other
 player uses them, so a short sound leaves them to the music. The other
 sounds pause and come back with the app. Playback starts in the foreground.
-Pause keeps the notification controls for five minutes. When another app
-takes the audio focus, playback stops until you play it again. For an
-iOS-only app, choose `playback-mix` to mix with other apps
+Pause keeps the notification controls for five minutes. When a call or
+another app takes the audio focus, playback stops until you play it again.
+For an iOS-only app, choose `playback-mix` to mix with other apps
 and leave them the system buttons. Omit the policy on desktop hosts.
 For static web, omit both the policy and `metadata`.
 
