@@ -139,10 +139,7 @@ impl Server {
             let msg = if let Some(msg) = queue.pop_front() {
                 msg?
             } else if let (false, Some(root)) = (self.shutdown, self.dirty.pop_first()) {
-                match self.check_latest(request, &root, &mut queue, &rx) {
-                    Some(files) => self.publish(root, files)?,
-                    None => _ = self.dirty.insert(root),
-                }
+                self.recheck(request, root, &mut queue, &rx)?;
                 continue;
             } else if let Ok(msg) = rx.recv() {
                 msg?
@@ -157,6 +154,14 @@ impl Server {
                 };
             }
             if msg.get("id").is_some() {
+                if !self.shutdown && msg["method"] == "textDocument/codeAction" {
+                    if let Some(file) = path(&msg["params"]) {
+                        let root = self.root(&file);
+                        if self.dirty.remove(&root) {
+                            self.recheck(request, root, &mut queue, &rx)?;
+                        }
+                    }
+                }
                 send(self.reply(&msg, &request.cwd, &mut queue, &rx))?;
             } else if !self.shutdown {
                 self.edit(&msg);
@@ -179,6 +184,21 @@ impl Server {
                         && file.parent().is_some_and(|dir| root.starts_with(dir)))
             })
         })
+    }
+
+    fn recheck(
+        &mut self,
+        request: &Request,
+        root: PathBuf,
+        queue: &mut Queue,
+        rx: &Inbox,
+    ) -> io::Result<()> {
+        if let Some(files) = self.check_latest(request, &root, queue, rx) {
+            self.publish(root, files)
+        } else {
+            self.dirty.insert(root);
+            Ok(())
+        }
     }
 
     fn check_latest(

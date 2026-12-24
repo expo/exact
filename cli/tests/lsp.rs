@@ -46,19 +46,27 @@ impl Editor {
         editor
     }
 
-    fn send(&mut self, mut msg: Value) {
+    fn frame(mut msg: Value) -> String {
         msg["jsonrpc"] = json!("2.0");
         let body = msg.to_string();
-        write!(
-            self.0.stdin.as_mut().unwrap(),
-            "Content-Length: {}\r\n\r\n{body}",
-            body.len()
-        )
-        .unwrap();
+        format!("Content-Length: {}\r\n\r\n{body}", body.len())
+    }
+
+    fn send(&mut self, msg: Value) {
+        self.0
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(Self::frame(msg).as_bytes())
+            .unwrap();
     }
 
     fn request(&mut self, method: &str, params: Value) -> Value {
         self.send(json!({"method":method,"params":params,"id":"query"}));
+        self.response()
+    }
+
+    fn response(&self) -> Value {
         let mut reply = self.1.recv_timeout(TIMEOUT).unwrap();
         while reply.get("method").is_some() {
             reply = self.1.recv_timeout(TIMEOUT).unwrap();
@@ -164,6 +172,38 @@ fn relative_module_diagnostics_use_the_app_directory() {
         .unwrap()
         .iter()
         .any(|s| s["name"] == "App"));
+    editor.finish();
+}
+
+#[test]
+fn a_quick_fix_can_be_requested_in_the_same_write_as_the_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+    editor.edit(&app, 1, "component App:\n  view:\n    text \"hi\"\n");
+    editor.diagnostics(&app);
+    let change = Editor::frame(json!({"method":"textDocument/didChange","params":{
+        "textDocument":{"uri":app,"version":2},
+        "contentChanges":[{"text":"component App:\n  view:\n    vstack:\n      text \"hi\"\n"}]
+    }}));
+    let at = json!({"line":2,"character":5});
+    let action = Editor::frame(
+        json!({"method":"textDocument/codeAction","id":"query","params":{
+            "textDocument":{"uri":app},"range":{"start":at,"end":at},"context":{"diagnostics":[]}
+        }}),
+    );
+    editor
+        .0
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all((change + &action).as_bytes())
+        .unwrap();
+    let actions = editor.response();
+    assert_eq!(
+        actions[0]["edit"]["changes"][&app][0]["newText"], "column",
+        "{actions}"
+    );
     editor.finish();
 }
 
