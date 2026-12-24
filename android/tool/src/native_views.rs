@@ -480,9 +480,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             xml: include_str!("native_views/window-extensions.xml").into(),
         });
     }
-    let base = crate::hybrid_verify::hybrid_manifest(min_sdk);
-    let mut manifest =
-        exact_module_schema::android::assemble_android_manifest(&base, &contributions)?;
+    let (mut manifest, components) = crate::activity::assemble_hybrid(min_sdk, &contributions)?;
     if custom_tabs {
         let query = format!("{}\n    <application", browser::SERVICE_QUERY);
         manifest = manifest.replacen("<application", &query, 1);
@@ -511,14 +509,19 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let manifest = protocol::stage(dir, manifest, &routes, document)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = local::release(&root, plan, Target::Android)? {
-        let inventory = libraries.resources.link(dir, &release)?;
+        let linked = libraries.resources.link(dir, &release, components)?;
         let notices = if libraries.notices.is_empty() {
             None
         } else {
             write(dir, "ExactNotices.txt", &libraries.notices)?;
             Some(Sha256::digest(&libraries.notices).into())
         };
-        let marker = release_class(&release, inventory.as_deref(), notices);
+        let marker = release_class(
+            &release,
+            linked.inventory.as_deref(),
+            notices,
+            linked.components,
+        );
         let class = format!("package exact.android.app\n\ninternal class {marker}\n");
         write(dir, "release.kt", &class)?;
         write(dir, "ExactModules.json", release)?;
@@ -531,13 +534,22 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
 // previous build used the same provider package and the same Kotlin entry names.
 const RELEASE_CLASS: &str = "ExactModuleRelease_";
 
-fn release_class(release: &[u8], resources: Option<&[u8]>, notices: Option<[u8; 32]>) -> String {
+fn release_class(
+    release: &[u8],
+    resources: Option<&[u8]>,
+    notices: Option<[u8; 32]>,
+    components: Option<[u8; 32]>,
+) -> String {
     let mut hash = Sha256::new();
     hash.update(release);
     hash.update([0]);
     hash.update(resources.unwrap_or_default());
     if let Some(digest) = notices {
         hash.update([0]);
+        hash.update(digest);
+    }
+    if let Some(digest) = components {
+        hash.update(b"\0components\0");
         hash.update(digest);
     }
     format!("{RELEASE_CLASS}{:x}", hash.finalize())
@@ -548,15 +560,19 @@ pub(crate) fn check_release_class(
     release: Option<&[u8]>,
     resources: Option<&[u8]>,
     notices: Option<[u8; 32]>,
+    components: Option<[u8; 32]>,
 ) -> Result<()> {
-    let expected = release.map(|bytes| release_class(bytes, resources, notices));
+    if components.is_some() && release.is_none() {
+        bail!("Unexpected Android component, protocol filter or exported activity. Rebuild with approved libraries.");
+    }
+    let expected = release.map(|bytes| release_class(bytes, resources, notices, components));
     let mut markers = classes
         .iter()
         .filter_map(|name| name.strip_prefix("exact.android.app."))
         .filter(|name| name.starts_with(RELEASE_CLASS));
     if markers.next() != expected.as_deref() || markers.next().is_some() {
         return Err(
-            "Android provider DEX disagrees with the module release, resources or ExactNotices.txt. Rebuild the app.".into(),
+            "Android provider DEX disagrees with the module release, manifest components, resources or ExactNotices.txt. Rebuild the app.".into(),
         );
     }
     Ok(())

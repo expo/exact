@@ -477,6 +477,64 @@ pub(crate) fn check_cleartext(tree: &str, allow_cleartext: bool) -> Result<()> {
     Ok(())
 }
 
+/// Separate the library subtrees from the launcher protocol audit. Hash the same
+/// AAPT2 output at preview and verification, including nested filters and metadata.
+pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
+    let mut host = String::new();
+    let mut components = Sha256::new();
+    let mut required = false;
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let tag = line.split_whitespace().nth(1);
+        let app_child = line.starts_with("          E: ");
+        let rtl =
+            line.starts_with("        A: http://schemas.android.com/apk/res/android:supportsRtl(");
+        let permission = line.starts_with("      E: uses-permission ");
+        if !(app_child || rtl || permission) {
+            host.push_str(line);
+            continue;
+        }
+        let mut block = line.to_owned();
+        let indent = if permission { "       " } else { "           " };
+        while let Some(row) = lines.next_if(|r| r.starts_with(indent)) {
+            block.push_str(row);
+        }
+        if tag == Some("activity") {
+            let attr = |key| verify::attribute(&block, "          E: activity ", key);
+            let name = attr("name(0x01010003)");
+            if matches!(name.as_deref(), Some([v]) if matches!(verify::quoted(v), Some(HYBRID_ACTIVITY | protocol::DOCUMENT)))
+            {
+                host.push_str(&block);
+                continue;
+            }
+            required |= attr("exported(0x01010010)") != Some(vec!["false"])
+                || block.contains("E: intent-filter ");
+        } else {
+            required |= rtl
+                || matches!(
+                    tag,
+                    Some("provider" | "receiver" | "activity-alias" | "service")
+                );
+        }
+        // Packaging can insert a feature before the application, shifting source lines.
+        for row in block.lines() {
+            let value = if row.trim_start().starts_with("E: ") {
+                row.split_once(" (line=")
+                    .map_or(row, |(element, _)| element)
+            } else {
+                row
+            };
+            components.update(value);
+            components.update(b"\n");
+        }
+    }
+    if required {
+        (Some(components.finalize().into()), host)
+    } else {
+        (None, tree.into())
+    }
+}
+
 pub(crate) fn dex_entry_index(name: &str) -> Option<usize> {
     if name == "classes.dex" {
         return Some(1);
@@ -851,7 +909,6 @@ pub(crate) fn verify_hybrid_with(
     } else {
         None
     };
-    native_views::check_release_class(&dex_classes, modules, resource_inventory, notice_digest)?;
 
     // Fail-closed app.plan / app.ibc / IbexNative DEX & ELF P9 parity.
     let android_exports_raw = tools.exported(HYBRID_LIB, android_lib)?;
@@ -1132,7 +1189,15 @@ pub(crate) fn verify_hybrid_with(
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
-    protocol::verify(&tree, HYBRID_ACTIVITY, routes, document)?;
+    let (components, host) = component_tree(&tree);
+    native_views::check_release_class(
+        &dex_classes,
+        modules,
+        resource_inventory,
+        notice_digest,
+        components,
+    )?;
+    protocol::verify(&host, HYBRID_ACTIVITY, routes, document)?;
 
     let accounted = sizes.android_library
         + sizes.surface_library

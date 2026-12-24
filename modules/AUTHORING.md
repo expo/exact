@@ -635,6 +635,33 @@ private `<activity>` with a fully qualified class name, explicit
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library or add components.
 
+For a provider, copy its authority, export and enablement settings,
+permissions, metadata and intent filters. Keep `${applicationId}` in
+authorities and callback hosts so a package override also changes them.
+Copy `android:supportsRtl="true"` on the application if the library requests it.
+
+```xml
+<application>
+  <provider android:name="example.SyncProvider"
+            android:authorities="${applicationId}.sync"
+            android:exported="false">
+    <meta-data android:name="example.mode" android:value="local"/>
+  </provider>
+</application>
+```
+
+An enabled, exported provider needs an explicit permission. Receivers and
+activity aliases also need a permission. Approve the alias target as an
+activity. An exported activity must have an intent filter. Copy its actions,
+categories and any scheme and host pairs. Exact keeps the launcher and its
+protocol routes separate from these library entry points.
+
+For AndroidX Startup, approve only the initializers you use under
+`androidx.startup.InitializationProvider`. To omit Profile Installer, remove
+its provider contribution and receiver using
+`tools:selector="androidx.profileinstaller"`. Remove the provider from
+`androidx.startup` only if no other initializer needs it.
+
 A removal must match one declaration. Copies of the same AAR count once.
 Use the library manifest’s package as `tools:selector` to distinguish
 libraries. Omit the selector for a unique match in an AAR without a
@@ -651,8 +678,8 @@ operation.
 Run `exact check android` or `exact build android --plan` to check selected
 module manifests and adjacent AARs. Neither runs Gradle. A full build also
 checks the libraries Gradle produces and resolves any remaining removals.
-Choose libraries without exported components, providers, native shared
-objects, embedded assets, consumer shrinker rules or Prefab files.
+Choose libraries without native shared objects, embedded assets, consumer
+shrinker rules or Prefab files.
 
 ### Lock a Gradle library
 

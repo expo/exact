@@ -224,3 +224,34 @@ pub(crate) fn verify_orientation(tree: &str, launcher: &str, app: Option<&Path>)
     }
     Ok(())
 }
+
+/// Use the final package, including a build override, for authorities and callback hosts.
+pub(crate) fn assemble_hybrid(
+    min_sdk: u32,
+    modules: &[BundleContribution],
+) -> Result<(String, bool)> {
+    let base = crate::hybrid_verify::hybrid_manifest(min_sdk);
+    let manifest = assemble_android_manifest(&base, modules)?;
+    if !modules.iter().any(|c| {
+        matches!(
+            c,
+            BundleContribution::AndroidComponent(_) | BundleContribution::AndroidSupportsRtl
+        )
+    }) {
+        return Ok((manifest, false));
+    }
+    let package = std::env::var("EXACT_ANDROID_PACKAGE").map_err(|_| "missing Android package")?;
+    let package = crate::hybrid_verify::normalize_package(&package)?;
+    let mut authorities = std::collections::BTreeSet::new();
+    for item in modules {
+        if let BundleContribution::AndroidComponent(c) = item {
+            if let Some(value) = c.attributes.get("authorities") {
+                let authority = value.replace("${applicationId}", &package);
+                if !authorities.insert(authority.clone()) {
+                    bail!("Duplicate provider authority {authority}. Use distinct authorities.");
+                }
+            }
+        }
+    }
+    Ok((manifest.replace("${applicationId}", &package), true))
+}

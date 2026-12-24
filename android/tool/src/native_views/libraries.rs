@@ -55,12 +55,24 @@ impl Runtime {
             }
         }
         let mut keep = String::new();
+        let mut retain = |kind: &str, name: &String| {
+            if !owners.contains_key(name) {
+                errors.push(format!("Missing Android {kind} {name}. Supply its class in a selected library or remove its declaration."));
+            }
+            keep.push_str(&format!("-keep class {name} {{ public <init>(); }}\n"));
+        };
         for item in selected {
-            if let BundleContribution::AndroidActivity { name, .. } = item {
-                if !owners.contains_key(name) {
-                    errors.push(format!("Missing Android activity {name}. Supply its class in a selected library or remove its declaration."));
+            match item {
+                BundleContribution::AndroidActivity { name, .. } => retain("activity", name),
+                BundleContribution::AndroidComponent(c) if c.element != "activity-alias" => {
+                    retain(&c.element, &c.name);
+                    if c.name == approvals::STARTUP {
+                        for initializer in c.metadata.keys() {
+                            retain("initializer", initializer);
+                        }
+                    }
                 }
-                keep.push_str(&format!("-keep class {name} {{ public <init>(); }}\n"));
+                _ => {}
             }
         }
         keep
@@ -112,6 +124,10 @@ impl Libraries {
 
     pub(super) fn check(&mut self) -> Result<()> {
         self.approvals.check(&mut self.refusals);
+        self.report()
+    }
+
+    fn report(&self) -> Result<()> {
         self.refusals
             .is_empty()
             .then_some(())
@@ -142,10 +158,11 @@ impl Libraries {
     }
 
     pub(super) fn publish(&mut self, dir: &Path) -> Result<Vec<BundleContribution>> {
+        self.approvals.check(&mut self.refusals);
         let keep = self
             .runtime
             .validate(&self.approvals.selected, &mut self.refusals);
-        self.check()?;
+        self.report()?;
         if !keep.is_empty() {
             super::write(dir, "activities.pro", &keep)?;
         }
@@ -323,7 +340,7 @@ fn manifest(
             "unsupported Android manifest attribute {key}. Remove the attribute."
         ));
     }
-    let mut check = |parent: &str, node: roxmltree::Node| {
+    let mut check = |approvals: &mut Approvals, parent: &str, node: roxmltree::Node| {
         if source == "AndroidManifest.xml" && !node.has_tag_name("uses-permission") {
             let name = node.attribute((ANDROID, "name")).unwrap_or("");
             return Err(format!("unsupported Android contribution {parent}{:?} {name}. Remove this element from the module manifest (LLP 1172.008.003 D2–D3).", node.tag_name()));
@@ -367,19 +384,30 @@ fn manifest(
                     "queries/"
                 };
                 for attr in node.attributes() {
-                    refuse(&format!("unsupported Android contribution {tag:?}/{}. Remove this container attribute.", attr.name()));
+                    if parent == "application/"
+                        && source != "AndroidManifest.xml"
+                        && attr.namespace() == Some(ANDROID)
+                        && attr.name() == "supportsRtl"
+                        && attr.value() == "true"
+                    {
+                        if let Err(error) = approvals.rtl(&source) {
+                            refuse(&error);
+                        }
+                    } else {
+                        refuse(&format!("unsupported Android contribution {tag:?}/{}. Remove this container attribute.", attr.name()));
+                    }
                 }
                 if parent == "queries/" && empty {
                     refuse("Remove the empty queries element.");
                 }
                 for child in node.children().filter(roxmltree::Node::is_element) {
-                    if let Err(error) = check(parent, child) {
+                    if let Err(error) = check(approvals, parent, child) {
                         refuse(&error);
                     }
                 }
             }
             _ => {
-                if let Err(error) = check("", node) {
+                if let Err(error) = check(approvals, "", node) {
                     refuse(&error);
                 }
             }

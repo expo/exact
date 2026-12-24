@@ -548,8 +548,11 @@ component App:
 
     let expected = exact_module_schema::local::protocol_routes(&app).unwrap();
     let check = |xml: &str| verify(xml, "exact.android.ExactActivity", expected.clone(), true);
-    check(&tree).unwrap();
-    assert!(check(&tree.replace("orders+payment", "undeclared")).is_err());
+    let with_provider = format!("{tree}          E: provider (line=40)\n");
+    let (digest, host) = crate::hybrid_verify::component_tree(&with_provider);
+    assert!(digest.is_some());
+    check(&host).unwrap();
+    assert!(check(&host.replace("orders+payment", "undeclared")).is_err());
     assert!(check(&tree.replace("ExactDocumentActivity", "ExactActivity")).is_err());
     assert!(
         check(&tree.replace("exported(0x01010010)=false", "exported(0x01010010)=true")).is_err()
@@ -667,5 +670,32 @@ with zipfile.ZipFile("runtime.jar") as src, zipfile.ZipFile("vendor.jar", "w") a
         "vendor.jar",
     ] {
         assert!(err.contains(expected), "{err}");
+    }
+}
+
+#[test]
+fn seeded_component_preview_must_match_the_packaged_tree() {
+    use super::{check_release_class, release_class};
+    use crate::hybrid_verify::component_tree;
+    let tree = r#"          E: provider (line=10)
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+            A: http://schemas.android.com/apk/res/android:authorities(0x01010018)="example.sync"
+              E: meta-data (line=11)
+                A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.Initializer"
+          E: receiver (line=12)
+            A: http://schemas.android.com/apk/res/android:permission(0x01010006)="android.permission.DUMP"
+              E: intent-filter (line=13)
+                  E: action (line=14)
+                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.INSTALL"
+"#;
+    let marker = release_class(b"app", None, None, component_tree(tree).0);
+    let classes = [format!("exact.android.app.{marker}")].into();
+    let verify =
+        |xml: &str| check_release_class(&classes, Some(b"app"), None, None, component_tree(xml).0);
+    verify(tree).unwrap();
+    verify(&tree.replace("line=10", "line=11")).unwrap();
+    assert!(verify("").is_err());
+    for field in ["false", "example.sync", "Initializer", "DUMP", "INSTALL"] {
+        assert!(verify(&tree.replace(field, "changed")).is_err(), "{field}");
     }
 }
