@@ -346,8 +346,8 @@ fn authentication_accepts_background_completions() {
 }
 
 #[test]
-#[ignore = "needs Xcode and macOS 26"]
-fn inline_translation_runs_without_a_presenter_or_a_download_task() {
+#[ignore = "needs the macOS 26 SDK"]
+fn translation_checks_the_sdk_and_requires_a_press_for_setup() {
     let out = scratch().join("translation");
     std::fs::create_dir_all(&out).unwrap();
     let runtime = runtime_module(&out);
@@ -371,7 +371,7 @@ fn inline_translation_runs_without_a_presenter_or_a_download_task() {
     let schema = exact_module_schema::local::translation::schema();
     let package = modules_root().join("packages/translation");
     let mut sources = std::collections::BTreeSet::new();
-    for slice in schema.slices.iter().filter(|s| s.name != "prepare") {
+    for slice in &schema.slices {
         let file = out.join(format!("{}Bindings.swift", slice.name));
         let stub = generate_swift6(&schema, &slice.name, "ExactModules").unwrap();
         std::fs::write(&file, stub.content).unwrap();
@@ -383,6 +383,19 @@ fn inline_translation_runs_without_a_presenter_or_a_download_task() {
             sources.insert(package.join(source));
         }
     }
+    // Check the Apple signatures before the offline probe supplies its own language assets.
+    run(Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-swift-version",
+            "6",
+            "-typecheck",
+            "-target",
+            MAC_TARGET,
+            "-I",
+        ])
+        .arg(&out)
+        .args(&sources));
     let probe = out.join("offline");
     run(Command::new("xcrun")
         .args(["swiftc", "-swift-version", "6", "-target", MAC_TARGET, "-I"])

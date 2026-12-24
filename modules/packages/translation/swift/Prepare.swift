@@ -1,8 +1,7 @@
 import ExactAppModules
+import ExactModules
 import SwiftUI
 import Translation
-
-import struct ExactModules.CallContext
 
 extension ExactTranslationModule {
   func prepareTranslation(context call: CallContext, args: ExactTranslation_PrepareTranslationArgs)
@@ -32,6 +31,9 @@ extension ExactTranslationModule {
           presenter.dismiss(animated: false, completion: done)
         }
         presenter.present(sheet, animated: false)
+        guard sheet.presentingViewController != nil else {
+          throw ModuleCallError.busy(resource: "presentation")
+        }
       #endif
       return { owner.finish(.failure(CancellationError())) }
     }

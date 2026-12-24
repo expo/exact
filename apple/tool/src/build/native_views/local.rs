@@ -221,6 +221,28 @@ pub(crate) fn check_with_requests(
     resolve_packages(plan, app, target, result).map_err(|error| vec![error])
 }
 
+pub(crate) fn standalone_calls(plan: &Plan) -> impl Iterator<Item = (&str, &str)> {
+    plan.modules.iter().filter_map(|m| {
+        let id = plan.str(m.package);
+        match local::provider_interface(id) {
+            local::browser::PACKAGE_ID | local::translation::PACKAGE_ID => {
+                Some((plan.str(m.declared), id))
+            }
+            _ => None,
+        }
+    })
+}
+
+// Collection plans keep the public package ID because they have no Swift call provider.
+pub(in crate::build) fn check_unbound_calls(plan: &Plan) -> Result<(), String> {
+    if let Some((call, id)) = standalone_calls(plan).find(|(_, id)| !id.starts_with("local/")) {
+        return Err(format!(
+            "Use {call} from {id} in a standalone app without collections."
+        ));
+    }
+    Ok(())
+}
+
 fn resolve_packages(
     plan: &Plan,
     app: &Path,
@@ -228,15 +250,7 @@ fn resolve_packages(
     mut result: Packages,
 ) -> Result<Packages, ViewRefusal> {
     let mut seen = BTreeMap::new();
-    if let Some(id) = plan
-        .package_extensions()
-        .into_values()
-        .find(|id| *id == local::browser::PACKAGE_ID)
-    {
-        return Err(
-            format!("Use openBrowser from {id} in a standalone app without collections.").into(),
-        );
-    }
+    check_unbound_calls(plan)?;
     for id in local::provider_ids(plan) {
         let schemas = (
             exact_pkg_media::schema,

@@ -631,3 +631,49 @@ fn inline_translation_preserves_the_sentence_and_refuses_other_hosts() {
         result.findings, result.result
     );
 }
+
+#[test]
+fn translation_needs_a_standalone_apple_provider() {
+    let reader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/translation/tests/reader");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let manifest = app.join("app.json");
+    let entry = app.join("app.contract");
+    let source = fs::read_to_string(reader.join("app.contract")).unwrap();
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&fs::read(reader.join("app.json")).unwrap()).unwrap();
+    let refused = |host: &str| {
+        let result = exact_cli::run(&["check".into(), host.into()], app);
+        assert_ne!(result.exit_code, 0, "{host} accepted a missing provider");
+        assert!(
+            result.findings.iter().any(|f| {
+                f.message.contains("@exact/translation") && f.message.contains("standalone")
+            }),
+            "{host}: {:?}",
+            result.findings
+        );
+    };
+    fs::write(&manifest, config.to_string()).unwrap();
+    let collection = "type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:";
+    let list = "      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.id
+";
+    fs::write(&entry, source.replace("component App:", collection) + list).unwrap();
+    refused("macos");
+    refused("ios");
+
+    config["worlds"] = serde_json::json!({"world":"exact-game-plant-life"});
+    fs::write(manifest, config.to_string()).unwrap();
+    fs::write(
+        entry,
+        format!("{source}      canvas surface=world() width=40 height=32\n"),
+    )
+    .unwrap();
+    refused("ios");
+}

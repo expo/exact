@@ -17,7 +17,7 @@ test "decline, then retry":
   expect text "original" == "お茶を飲む"
   expect text "translation" == "Drink tea"
 
-test "a late translation belongs to its own card":
+test "a reply for the previous card leaves the new card untranslated":
   answer call "translationStatus" with "installed"
   answer call "translate" with {"id":"tea","text":"Drink tea"}
   tap "tea"
