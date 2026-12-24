@@ -60,6 +60,23 @@ fn values(plan: &Plan, site: usize, prop: PropId) -> BTreeSet<String> {
     names
 }
 
+#[derive(Clone, Default, Eq, Ord, PartialEq, PartialOrd)]
+struct MemberPath {
+    returns: Vec<(Option<NodesId>, Option<ArmsId>)>,
+    owners: Vec<usize>,
+    owned: bool,
+    varying: bool,
+    in_fieldset: bool,
+    inherits: bool,
+}
+
+struct Owner {
+    site: NodesId,
+    shared: bool,
+    changing: bool,
+    in_fieldset: bool,
+}
+
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
     if !crate::plan::has_prop(plan.bindings.iter(), PropId::AccessibilityRole) {
         return Selection::default();
@@ -132,8 +149,18 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
     }
     let mut callers = BTreeMap::<ArmsId, Vec<_>>::new();
+    let mut outlets = BTreeMap::<_, Vec<_>>::new();
     if !fieldsets.is_empty() {
-        for (site, root) in plan.component_trees() {
+        for slot in &plan.component_slots {
+            if crate::regions::included(&guarded, slot.parent, slot.arm) {
+                outlets
+                    .entry(slot.def)
+                    .or_default()
+                    .push((slot.parent, slot.arm));
+            }
+        }
+        for site in &plan.component_uses {
+            let root = plan.component_def(site.def).arm;
             let arm = plan.caller_arm(site);
             if crate::regions::included(&guarded, site.parent, arm) {
                 callers.entry(root).or_default().push((site.parent, arm));
@@ -152,30 +179,43 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let has = |prop| props::binding(plan, id, prop).is_some();
         let indexed = has(PropId::TabIndex);
         let node = plan.node(NodesId(id as u32));
-        let mut in_fieldset = false;
-        let mut inherits = false;
-        // A component or slot starts a tree. Only a conditional or repeated
-        // region between the member and its group can change membership.
-        let mut seen = BTreeSet::new();
-        paths.push((node.parent, node.arm, !button, false));
-        while let Some((at, arm, mut owned, varying)) = paths.pop() {
+        let mut seen = BTreeMap::new();
+        paths.push((
+            node.parent,
+            node.arm,
+            MemberPath {
+                owned: !button,
+                ..Default::default()
+            },
+        ));
+        while let Some((at, arm, mut path)) = paths.pop() {
             let parent = crate::mode::dom_parent(plan, at, arm);
             let mut child = None;
             for parent in crate::mode::ancestry(plan, parent) {
                 if fieldsets.contains(&parent.0) {
-                    in_fieldset = true;
-                    inherits |= child.is_none_or(|id| !legends.contains(&id));
+                    path.in_fieldset = true;
+                    path.inherits |=
+                        !has(PropId::Href) && child.is_none_or(|id| !legends.contains(&id));
                 }
                 child = Some(parent);
                 // Only the nearest group owns the keys. Every surrounding menu holds focus.
                 if let Some(groups) = lists.get(&parent.0) {
                     held.insert(parent.0);
-                    if !owned {
-                        let changes = varying || arm != plan.node(parent).arm;
-                        owners.push((parent, groups, changes, arm != node.arm));
-                        owned = groups.len() == 1;
+                    if !path.owned {
+                        path.owners.push(owners.len());
+                        owners.push(Owner {
+                            site: parent,
+                            shared: arm != node.arm,
+                            changing: path.varying || arm != plan.node(parent).arm,
+                            in_fieldset: false,
+                        });
+                        path.owned = groups.len() == 1;
                     }
                 }
+            }
+            for &index in &path.owners {
+                owners[index].in_fieldset |= path.in_fieldset;
+                owners[index].changing |= path.inherits;
             }
             if callers.is_empty() {
                 continue;
@@ -183,24 +223,40 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let Some((root, _)) = plan.arm_path(arm).last() else {
                 continue;
             };
-            let varying = varying || arm != Some(root);
-            if seen.insert((root, owned, varying)) {
-                for &(at, arm) in callers.get(&root).into_iter().flatten() {
-                    paths.push((at, arm, owned, varying));
-                }
-            }
-        }
-        let changing =
-            inherits || indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
-        for (parent, groups, varying, shared) in owners.drain(..) {
-            if shared && !in_fieldset {
+            path.varying |= arm != Some(root);
+            // Two paths to the same menu suffice for arrows. Bound repeated calls
+            // and outlets without expanding all instances of a shared tree.
+            let count = seen.entry((root, path.clone())).or_insert(0);
+            if *count == 2 {
                 continue;
             }
-            let changing = changing || varying;
+            *count += 1;
+            let next = if let Some(call) = plan.fill_call(root) {
+                // Cross the actual outlet, then leave the body through this use only.
+                path.returns.push((call.parent, plan.caller_arm(call)));
+                outlets.get(&call.def)
+            } else if let Some((at, arm)) = path.returns.pop() {
+                paths.push((at, arm, path));
+                continue;
+            } else {
+                callers.get(&root)
+            };
+            for &(at, arm) in next.into_iter().flatten() {
+                paths.push((at, arm, path.clone()));
+            }
+        }
+        let changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
+        for owner in owners.drain(..) {
+            if owner.shared && !owner.in_fieldset {
+                continue;
+            }
+            let parent = owner.site;
+            let groups = &lists[&parent.0];
+            let changing = changing || owner.changing;
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
-            fieldset |= in_fieldset;
+            fieldset |= owner.in_fieldset;
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }

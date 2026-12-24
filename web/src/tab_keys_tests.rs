@@ -184,14 +184,19 @@ component Item:
 fn only_changing_slot_members_need_focus_recovery() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.contract");
-    for (place, first, expected) in [
-        ("legend", "button \"One\" role=\"tab\"", Keys::Tabs),
-        ("column", "button \"One\" role=\"tab\"", Keys::Roving),
+    let button = r#"button "One" role="tab""#;
+    let link = r#"link "One" role="tab" href="https://example.com/""#;
+    for (place, first, outlet, expected) in [
+        ("legend", button, "children", Keys::Tabs),
+        ("column", button, "children", Keys::Roving),
+        ("column", link, "children", Keys::Tabs),
         (
             "legend",
             "if show:\n              button \"One\" role=\"tab\"",
+            "children",
             Keys::Roving,
         ),
+        ("legend", button, "if open:\n        children", Keys::Roving),
     ] {
         let source = format!(
             r#"component App:
@@ -200,21 +205,57 @@ fn only_changing_slot_members_need_focus_recovery() {
     fieldset disabled=true:
       {place}:
         row role="tablist":
-          Panel():
+          Panel(open=show):
             {first}
-          Panel():
-            button "Two" role="tab"
+          Panel(open=true):
+            link "Two" role="tab" href="https://example.com/"
 component Panel:
+  props:
+    open: bool
   slot
   view:
     column:
-      children
+      {outlet}
 "#
         );
         std::fs::write(&path, source).unwrap();
         let (raw, _) = contract::compile_path_mapped_with_omissions(&path, false).unwrap();
         assert_eq!(raw.component_uses.len(), 2);
         let script = select(&Plan::new(&raw)).script.unwrap();
-        assert_eq!(script.keys, Some(expected), "{place} {first}");
+        assert_eq!(script.keys, Some(expected), "{place} {first} {outlet}");
     }
+}
+
+#[test]
+fn nested_menu_calls_count_both_items_in_the_first_legend() {
+    let source = r#"component App:
+  view:
+    column:
+      fieldset disabled=true:
+        legend:
+          column role="menu":
+            Pair(a="First", b="Second")
+      Pair(a="Other", b="Last")
+component Pair:
+  props:
+    a: string
+    b: string
+  view:
+    column:
+      Item(label=a)
+      Item(label=b)
+component Item:
+  props:
+    label: string
+  view:
+    button label
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let (raw, _) = contract::compile_path_mapped_with_omissions(&path, false).unwrap();
+    assert_eq!(raw.component_defs.len(), 2);
+    let script = select(&Plan::new(&raw)).script.expect("menu arrow keys");
+    assert_eq!(script.keys, Some(Keys::Roving));
+    assert!(script.fieldset);
 }

@@ -286,7 +286,7 @@ fn disabled_group_diagnostics_agree_before_projection() {
 #[test]
 fn an_unrelated_fieldset_does_not_change_shared_menu_keys() {
     let dir = tempfile::tempdir().unwrap();
-    let keys = |name, sibling| {
+    let keys = |name, sibling, second| {
         let source = format!(
             r#"component App:
   view:
@@ -294,7 +294,7 @@ fn an_unrelated_fieldset_does_not_change_shared_menu_keys() {
       {sibling}
       column role="menu":
         Item(label="First")
-        Item(label="Second")
+        {second}
 component Item:
   props:
     label: string
@@ -305,10 +305,11 @@ component Item:
         let app = derived_fixture(dir.path(), name, &source);
         inline_script(&published(&app, &app.join("out"), false))
     };
-    assert_eq!(
-        keys("group", "fieldset disabled=true:\n        button \"Other\""),
-        keys("plain", "")
-    );
+    let second = r#"Item(label="Second")"#;
+    let other = "fieldset disabled=true:\n        button \"Other\"";
+    let locked = "fieldset disabled=true:\n        Item(label=\"Locked\")";
+    assert_eq!(keys("group", other, second), keys("plain", "", second));
+    assert!(keys("shared", locked, "").is_empty());
 }
 
 #[test]

@@ -284,6 +284,7 @@ pub(crate) struct ViewIndex {
     keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
     pub(crate) every_page_lists: OnceLock<bool>,
+    session_fieldset: OnceLock<bool>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
@@ -792,6 +793,19 @@ impl<'p> Plan<'p> {
         plan
     }
 
+    /// A split session keeps the opening document's listeners when it mounts another route.
+    pub(crate) fn session_fieldset(&self, census: &crate::census::Census) -> bool {
+        if self.facts.tx_split || census.split_regions {
+            *self
+                .facts
+                .view
+                .session_fieldset
+                .get_or_init(|| !self.selection().disabled_fieldsets().is_empty())
+        } else {
+            !self.disabled_fieldsets().is_empty()
+        }
+    }
+
     pub(crate) fn disabled_fieldsets(&self) -> &BTreeSet<u32> {
         self.facts.disabled_fieldsets.get_or_init(|| {
             use crate::projection::props;
@@ -1066,21 +1080,6 @@ impl<'p> Plan<'p> {
         self.baked_arms()
             .get(&region)
             .is_none_or(|&index| self.region(region).arms.iter().nth(index) == Some(arm))
-    }
-
-    /// Each use mounts a body and may also supply a separate tree of children.
-    pub(crate) fn component_trees(
-        &self,
-    ) -> impl Iterator<Item = (&exact_plan::ComponentUsesRow, ArmsId)> {
-        let bodies = self
-            .component_uses
-            .iter()
-            .map(|site| (site, self.component_def(site.def).arm));
-        let fills = self
-            .component_use_frames
-            .iter()
-            .filter_map(|f| Some((self.component_use(f.use_id), f.slot_arm?)));
-        bodies.chain(fills)
     }
 
     pub(crate) fn caller_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
