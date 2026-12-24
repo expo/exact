@@ -583,20 +583,17 @@ pub fn plan_uses_vectors(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
-/// Whether `p` declares any `href` property binding that can resolve to an external URL
-/// (matching `core-engine` `publication.rs`: non-empty and not a single-leading-slash app path).
+/// Select the launcher for any possible external destination, regardless of role.
+/// A persisted string can restore a URL even when every local write is an app path.
 pub fn plan_uses_hrefs(p: &Plan) -> bool {
     p.bindings.iter().any(|b| {
         if !b.is_prop(PropId::Href) {
             return false;
         }
-        let mut may_be_external = false;
-        let closed = exact_core_plan::closed_words(p, &b, |val| {
-            if !val.is_empty() && (!val.starts_with('/') || val.starts_with("//")) {
-                may_be_external = true;
-            }
-        });
-        !closed || may_be_external
+        let mut external = false;
+        !exact_core_plan::closed_string_words(p, &b, |url| {
+            external |= !url.is_empty() && (!url.starts_with('/') || url.starts_with("//"));
+        }) || external
     })
 }
 

@@ -527,6 +527,42 @@ fn a_timer_after_a_sign_out_in_the_same_wake_opens_its_url() {
 }
 
 #[test]
+fn a_restored_destination_selects_the_external_launcher() {
+    for href in ["destination", "saved"] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state destination = "/home" persist
+  derive saved = destination
+  view
+    link href={href}
+      text "Details"
+"#
+        ))
+        .unwrap();
+        assert!(exact_core_link::plan_uses_hrefs(&plan), "{href}");
+        #[cfg(all(exact_native, exact_hrefs))]
+        {
+            let store = Store::default();
+            store
+                .lock()
+                .unwrap()
+                .insert("destination".into(), r#""https://example.com/help""#.into());
+            let mut host = open_with_kept(&store, &plan, None);
+            host.take_and_acknowledge_delta().unwrap();
+            let scene = host.snapshot();
+            let id = host.roots()[0];
+            assert_eq!(scene.role(id), Some(exact_scene::Role::Link));
+            let generation = scene.item(id).unwrap().node.generation;
+            assert_eq!(
+                host.press_or_external_href(scene.header.revision, id, generation, 10)
+                    .as_deref(),
+                Some("https://example.com/help")
+            );
+        }
+    }
+}
+
+#[test]
 fn root_settings_survive_a_cold_start_before_dependent_initializers() {
     let store = Store::default();
     let mut first = open(&store);
