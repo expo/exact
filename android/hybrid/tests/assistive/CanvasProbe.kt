@@ -187,6 +187,7 @@ class CanvasProbe : Instrumentation() {
                 flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE
             }
             checkHardwareFrames()
+            checkSelectMenu()
             targetContext.startActivity(
                 Intent(targetContext, ProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
@@ -501,7 +502,7 @@ class CanvasProbe : Instrumentation() {
     private fun quantity() = uiAutomation.rootInActiveWindow
         ?.findAccessibilityNodeInfosByText("Quantity")?.singleOrNull { it.className == "android.widget.EditText" }
 
-    private fun label(text: String, focusedParent: Boolean = false): AccessibilityNodeInfo {
+    internal fun label(text: String, focusedParent: Boolean = false): AccessibilityNodeInfo {
         val deadline = SystemClock.uptimeMillis() + 5000
         do {
             uiAutomation.rootInActiveWindow?.let { root ->
