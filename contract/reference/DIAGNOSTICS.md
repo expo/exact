@@ -5696,6 +5696,9 @@ component App:
 ### `lower-alertdialog`
 
 ```text
+An alert takes one direct checkbox before its buttons, outside `if`, `match` and `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.
+Use a labelled, bound checkbox without `switch`, as in `input type="checkbox" bind=suppress aria-label="Do not ask again"`.
+`…` cannot show a checkbox in a native alert. …
 alertdialog `dialog` `…` cannot take `closedby="…"`: …
 alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (docs/recipes/navigation-stack.md). Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
 alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
@@ -6642,8 +6645,8 @@ component App:
 ### `lower-fn-size`
 
 ```text
-`fn` expansion exceeded … steps: each `fn` call expands inline; move shared work into a `derive`
-`…` expands past … calls: each `fn` call expands inline; move shared work into a `derive`
+`fn` expansion exceeded … steps: move shared work into a `derive`
+`…` expands past … calls: move shared work into a `derive`
 ```
 
 ### `lower-font-duplicate`
@@ -10016,7 +10019,8 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `mouse-detail-target`
 
 ```text
-`…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS.
+On `…` a native … supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page.
+`…` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android.
 ```
 
 ### `ndjson-post-target`
