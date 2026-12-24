@@ -32,24 +32,21 @@ pub fn observations() -> Vec<Value> {
 /// Leaves out the plan digest in the key of saved replies, and calls the module that holds it
 /// `kept`. Both change with every plan format, and move the Brotli size of an equal page.
 fn without_digest(site: &std::path::Path, files: &Value) -> Vec<Value> {
-    let key = "KEPT_ALL+'";
     let rows = files.as_array().unwrap().iter();
-    let mut texts: Vec<_> = rows
-        .map(|row| {
-            let name = row["file"].as_str().unwrap();
-            let text = std::fs::read_to_string(site.join(name)).unwrap();
-            (name.to_owned(), text)
-        })
-        .collect();
-    let (name, text) = texts.iter_mut().find(|(_, t)| t.contains(key)).unwrap();
-    let digest = text.find(key).unwrap() + key.len();
-    text.replace_range(digest..digest + 12, "");
-    let module = name["regions/".len()..name.len() - ".js".len()].to_owned();
-    let row = |(name, text): (String, String)| {
-        let text = text.replace(&module, "kept");
-        json!({"file":name.replace(&module, "kept"),"raw":text.len(),"brotli":super::script_brotli(&text)})
-    };
-    texts.into_iter().map(row).collect()
+    let name = |row: &Value| row["file"].as_str().unwrap().to_owned();
+    let read = |row| std::fs::read_to_string(site.join(name(row))).unwrap();
+    let key = "KEPT_ALL+'";
+    let module = name(rows.clone().find(|row| read(row).contains(key)).unwrap());
+    let module = &module["regions/".len()..module.len() - ".js".len()];
+    rows.map(|row| {
+        let mut text = read(row).replace(module, "kept");
+        if let Some(at) = text.find(key) {
+            text.replace_range(at + key.len()..at + key.len() + 12, "");
+        }
+        let brotli = super::script_brotli(&text);
+        json!({"file":name(row).replace(module, "kept"),"raw":text.len(),"brotli":brotli})
+    })
+    .collect()
 }
 pub fn validate(rows: &[Value], results: &[Value]) -> Vec<String> {
     let mut failures = vec![];
@@ -128,11 +125,8 @@ fn seeded_routes_awaited_stale_missing_and_wrong_reason() {
 }
 #[test]
 fn seeded_routes_document_byte_growth_is_refused() {
-    for text in [
-        recorded::json("routes-bytes"),
-        recorded::json("notes-bytes"),
-    ] {
-        let limits: Vec<Value> = serde_json::from_value(text).unwrap();
+    for name in ["routes-bytes", "notes-bytes"] {
+        let limits: Vec<Value> = serde_json::from_value(recorded::json(name)).unwrap();
         assert!(byte_failures(&limits, &limits).is_empty());
         let mut shrink = limits.clone();
         shrink[0]["raw"] = json!(0);
