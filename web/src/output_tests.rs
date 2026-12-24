@@ -1502,7 +1502,7 @@ fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
         (table, false),
         (
             stack("column navigationSplit=(e.name == \"home\" ? \"280\" : \"none\")"),
-            false,
+            true,
         ),
         (literal(""), true),
         (literal(" position=\"absolute\""), false),

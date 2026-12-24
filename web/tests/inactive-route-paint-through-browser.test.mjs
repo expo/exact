@@ -185,6 +185,33 @@ ${rows('              ', 'Tab', 40)}`,
   },
 };
 
+// Narrower than the split's 560 px the list is covered as well.
+flows.split = {
+  ...flows.stack,
+  source: `routes nav:
+  home "/" render=build:
+    far "/far" render=build
+  notfound render=build
+component App:
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=\`\${top(nav).id}\` position="relative":
+      text "Above"
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\` navigationSplit=280 testId="home":
+            button "Go" press=go testId="go"
+            column testId="scroller" height=120 overflow-y="auto" flex-shrink=0:
+${rows('              ', 'Inner', 40)}${rows('            ', 'Home', 60)}        if e.name == "far":
+          column navigationKey=\`\${e.id}\` testId="far":
+            button "Leave" press=leave testId="leave"
+            text "Far"
+`,
+};
+
 // A page whose size changes under a modal before another page covers it.
 const underModal = `routes nav:
   home "/" render=build:
@@ -516,7 +543,7 @@ describe('web inactive-route paint-through refusal', () => {
   // whether the covered page keeps its size and its scroll position.
   const frame = {viewport: {width: 390, height: 500}, readySignal: "!!get('home')"};
   const place = "[get('far').getBoundingClientRect().top + scrollY, get('far').offsetHeight, document.documentElement.scrollHeight]";
-  const removeCovered = `for (const page of document.querySelectorAll('[data-route-pane][inert]')) {
+  const removeCovered = `for (const page of document.querySelectorAll('[data-route-pane][inert],[data-route-top=false]')) {
     const panel = page.closest('[role=tabpanel]');
     (panel ?? page).remove();
   }`;
