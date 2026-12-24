@@ -581,7 +581,6 @@ class SceneTextAreaView: NSTextView {
     writingValue = false
     syncPlaceholderVisibility()
     publishEdit()
-    selectionWatch.selectionChanged()
     return true
   }
 
@@ -913,6 +912,7 @@ extension MacTextDraft {
     if complete == nil { pendingValue = nil }
     if !changeOnly, let host { _ = commitDraft(to: host, id: nodeId) }
     complete?()
+    selectionWatch.edited()
   }
 }
 
