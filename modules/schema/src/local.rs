@@ -368,7 +368,7 @@ fn add_sources(
         // diagnostic there until the corresponding target is selected.
         let files = if let Some(st) = schema.streams.iter().find(|st| !st.args.is_empty()) {
             refusal = Some(format!(
-                "`{}` cannot take stream arguments on {}. Use a parameterless revision stream and a keyed `read`.",
+                "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
                 st.name, target.as_str()
             ));
             vec![]

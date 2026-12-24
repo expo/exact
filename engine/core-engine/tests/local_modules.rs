@@ -938,6 +938,19 @@ component App:
         exact_core_link::dynamic(StyleColumn::Web),
     )
     .unwrap();
+    let canonical = |session: &exact_core_plan::Session| {
+        let mut bytes = Vec::new();
+        let (opaque, violations) = (&mut Vec::new(), &mut Vec::new());
+        session.canonical_encode(
+            &[],
+            Default::default(),
+            &mut bytes,
+            opaque,
+            violations,
+            &mut 0,
+        );
+        bytes
+    };
     let cap = session.take_calls().remove(0).capability;
     assert!(session
         .publish_module_value(cap, Value::Bool(false), None)
@@ -947,9 +960,85 @@ component App:
         .publish_module_value(cap, sample("finch"), None)
         .unwrap();
     assert!(session.is_resource_current(0));
+    // The next expected position is state even when the value repeats.
+    let first = canonical(&session);
+    session
+        .publish_module_value(cap, sample("finch"), None)
+        .unwrap();
+    assert_ne!(canonical(&session), first);
     session.settle_answer(cap, None).unwrap();
     assert!(!session.is_resource_current(0));
     assert_eq!(session.resource_value(0), Some(&sample("finch")));
+}
+
+#[test]
+fn a_refused_turn_leaves_the_sample_unconfirmed_and_its_position_open() {
+    let (_, mut engine, _) = boot_with_source(
+        r#"use tally from "local/meter"
+component App:
+  resource votes = tally(poll="birds") as shape number
+  derive share = 6 / (votes - 5)
+  view:
+    text `${votes} ${share} ${current(votes)}` testId="state"
+"#,
+    );
+    let cap = engine.take_calls().remove(0).capability;
+    assert_eq!(
+        engine.publish_module_value(&cap, 1, Value::Number(5.)),
+        Verdict::CommitRefused
+    );
+    expect_text(&mut engine, "state", "0 -1.2 false");
+    assert_eq!(
+        engine.publish_module_value(&cap, 1, Value::Number(8.)),
+        Verdict::Accepted
+    );
+    expect_text(&mut engine, "state", "8 2 true");
+}
+
+#[test]
+fn a_sample_that_ends_its_own_lease_does_not_confirm_the_next_one() {
+    use std::{cell::Cell, rc::Rc};
+
+    for (query, next_lease) in [
+        (
+            r#"tally(poll=(performanceNow() < 1000 ? "day" : "night"))"#,
+            true,
+        ),
+        (r#"tally(poll="day") when performanceNow() < 1000"#, false),
+    ] {
+        let (_, mut engine, _) = boot_with_source(
+            &r#"use tally from "local/meter"
+component App:
+  resource votes = QUERY as shape number
+  view:
+    text `${votes} ${pending(votes)} ${current(votes)}` testId="state"
+"#
+            .replace("QUERY", query),
+        );
+        let host = Rc::new(Cell::new(0.));
+        let read = host.clone();
+        assert_eq!(
+            engine.live_clock(Box::new(move || read.get())),
+            Verdict::Accepted
+        );
+        let first = engine.take_calls().remove(0).capability;
+        host.set(2000.);
+        assert_eq!(
+            engine.publish_module_value(&first, 1, Value::Number(3.)),
+            Verdict::Accepted
+        );
+        assert!(!engine.accepts_reply(&first));
+        expect_text(&mut engine, "state", &format!("3 {next_lease} false"));
+        let calls = engine.take_calls();
+        assert_eq!(calls.len(), usize::from(next_lease));
+        for call in calls {
+            assert_eq!(
+                engine.publish_module_value(&call.capability, 1, Value::Number(1.)),
+                Verdict::Accepted
+            );
+            expect_text(&mut engine, "state", "1 false true");
+        }
+    }
 }
 
 #[test]

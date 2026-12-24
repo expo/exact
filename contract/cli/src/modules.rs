@@ -106,7 +106,8 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
                 ));
                 continue;
             }
-            if m.live && m.package.starts_with("local/") && (r.pages.is_some() || r.each.is_some())
+            // Every schema stream: a native target renames its package to `local/…` after this pass.
+            if m.live && m.request.starts_with("schema:") && (r.pages.is_some() || r.each.is_some())
             {
                 errors.push(error(
                     "contract-module-kind",

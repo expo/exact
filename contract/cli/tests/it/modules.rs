@@ -511,3 +511,44 @@ component App:
         assert!(error.message.contains("observeDeck") && error.message.contains("read"));
     }
 }
+
+#[test]
+fn a_package_stream_answers_no_page_or_list_member() {
+    let app = crate::diagnostics::App::new("package-stream-clauses");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.level","name":"Level"},"packages":["@exact/media"],"grants":["media.microphone"],"apple":{"permissions":{"NSMicrophoneUsageDescription":"Show the input level."}},"permissions":{"android.permission.RECORD_AUDIO":"Show the input level."}}"#,
+    );
+    let source = r#"use audioLevel from "@exact/media"
+component App:
+  resource level = audioLevel() CLAUSE as shape number
+  view:
+    text `${level}`
+"#;
+    for host in ["ios", "macos", "android"] {
+        for (clause, refused) in [
+            ("", false),
+            ("for id in [1, 2] key=id", true),
+            ("pages cursor: number next row => none limit 3", true),
+        ] {
+            let mut app_source = source.replace("CLAUSE", clause);
+            if refused {
+                app_source = app_source.replace("${level}", "${level.length}");
+            }
+            let path = app.write("app.contract", &app_source);
+            let checked = contract::CompileSession::default().check_target(
+                &path,
+                Some(host),
+                &mut Default::default(),
+            );
+            let errors = checked.err().unwrap_or_default();
+            assert_eq!(!errors.is_empty(), refused, "{host} {clause}: {errors:?}");
+            assert!(
+                errors
+                    .iter()
+                    .all(|e| e.id == "contract-module-kind" && e.message.contains("audioLevel")),
+                "{host} {clause}: {errors:?}"
+            );
+        }
+    }
+}
