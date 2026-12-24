@@ -1,4 +1,4 @@
-use super::{examples, run, Scratch};
+use super::{examples, run, Envelope, Scratch};
 
 #[test]
 fn fullscreen_commands_and_changes_name_their_supported_hosts() {
@@ -46,6 +46,21 @@ fn fullscreen_commands_and_changes_name_their_supported_hosts() {
     }
 }
 
+fn preflight_reason<'a>(out: &'a Envelope, i: usize, file: &str, line: usize) -> &'a str {
+    let finding = &out.findings[i];
+    assert_eq!(finding.id, "verify.incomplete");
+    let range = finding.range.as_ref().unwrap();
+    assert_eq!(range.file, file);
+    assert_eq!(range.line, line);
+    let row = &out.result["tests"][i];
+    assert_eq!(row["inputs"], serde_json::json!([]));
+    assert!(row["checkpoint"].is_null());
+    let why = row["unknown"].as_str().unwrap();
+    assert!(why.contains(&format!(":{line}:")), "{why}");
+    assert!(finding.message.contains(why));
+    why
+}
+
 #[test]
 fn web_tests_preflight_the_whole_case_before_launch() {
     let suite = br#"test "point" on web
@@ -62,25 +77,11 @@ test "device" on ios
         &[("app.contract", b"broken"), ("screen.test.contract", suite)],
     );
     assert_eq!(out.exit_code, 1, "{out:?}");
-    assert_eq!(out.findings.len(), 3);
-    for (i, (line, reason)) in [(3, "tap"), (6, "fail"), (7, "ios")]
-        .into_iter()
-        .enumerate()
-    {
-        let row = &out.result["tests"][i];
-        let finding = &out.findings[i];
-        assert_eq!(finding.id, "verify.incomplete");
-        let range = finding.range.as_ref().unwrap();
-        assert_eq!(range.file, "screen.test.contract");
-        assert_eq!(range.line, line);
-        let why = row["unknown"].as_str().unwrap();
-        assert!(
-            why.contains(reason) && why.contains(&format!(":{line}:")),
-            "{why}"
-        );
-        assert!(finding.message.contains(why));
-        assert_eq!(row["inputs"], serde_json::json!([]));
-        assert!(row["checkpoint"].is_null());
+    let steps = [(3, "tap"), (6, "fail"), (7, "ios")];
+    assert_eq!(out.findings.len(), steps.len());
+    for (i, (line, reason)) in steps.into_iter().enumerate() {
+        let why = preflight_reason(&out, i, "screen.test.contract", line);
+        assert!(why.contains(reason), "{why}");
     }
 }
 
@@ -307,24 +308,14 @@ tap "id" mediasession "play"
         ],
     );
     assert_eq!(out.findings.len(), tests.len());
-    for (case, finding) in tests.iter().zip(out.findings) {
-        assert_eq!(finding.id, "verify.incomplete");
-        if matches!(
-            case.steps[0],
-            Step::DeferSend { .. } | Step::ReleaseSend { .. }
-        ) {
-            assert!(finding.message.contains("send saved"));
-            assert!(finding.message.contains("`exact test` without a host"));
+    for (i, case) in tests.iter().enumerate() {
+        let step = &case.steps[0];
+        let why = preflight_reason(&out, i, "app.test.contract", step.span().line as usize);
+        assert!(why.contains("web tests do not support"), "{why}");
+        if matches!(step, Step::DeferSend { .. } | Step::ReleaseSend { .. }) {
+            assert!(why.contains("send saved"), "{why}");
+            assert!(why.contains("`exact test` without a host"), "{why}");
         }
-        assert_eq!(
-            finding.range.unwrap().line,
-            case.steps[0].span().line as usize
-        );
-        assert!(
-            finding.message.contains("web tests do not support"),
-            "{}",
-            finding.message
-        );
     }
 }
 
