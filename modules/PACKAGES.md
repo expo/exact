@@ -28,8 +28,8 @@ On **iOS, Android, macOS and Linux**, Contract can call
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, embed a [browser tab](#exactwebview) and [translate text](#exacttranslation) on the device. On iOS,
-the app must also omit Canvas drawers and `worlds`.
+with MapKit, embed a [browser tab](#exactwebview) and [translate text](#exacttranslation)
+on the device. On iOS, the app must also omit Canvas drawers and `worlds`.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target.
@@ -61,11 +61,12 @@ Check each package's entry for browser requirements.
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
-| [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |
+| [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps`, the macOS `Browser` view from `@exact/webview`, the `audioLevel` stream from `@exact/media` and, on the web,
-the `pushEvents` stream from `@exact/notifications`.
+`@exact/maps`, the macOS `Browser` view from `@exact/webview`, the
+`audioLevel` stream from `@exact/media` and, on the web, the `pushEvents`
+stream from `@exact/notifications`.
 For other standard streams and views, such as `networkChanges` or
 `Viewfinder`, `exact check` reports
 `contract-module-stream-unsupported` or

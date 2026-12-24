@@ -37,7 +37,9 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         };
         let digest = plan
             .str(view.extension)
-            .strip_prefix(&format!("schema:{slice}:"))
+            .strip_prefix("schema:")
+            .and_then(|s| s.strip_prefix(slice))
+            .and_then(|s| s.strip_prefix(':'))
             .unwrap_or_default();
         Some((
             local::provider_interface(provider),
@@ -210,6 +212,10 @@ pub(crate) fn package_usage<'a>(package: &str, names: impl Iterator<Item = &'a s
     }
 }
 
+pub(crate) fn browser_refusal(target: &str) -> String {
+    format!("`Browser` from `@exact/webview` is unavailable on `{target}`. Remove the view and its commands or build a standalone macOS app.")
+}
+
 pub(crate) fn check_target(
     plan: &Plan,
     target: &str,
@@ -259,20 +265,26 @@ fn check_target_with(
             .filter(|d| d["kind"] == "module-schema" && d["name"] == pkg)
         {
             Some(decl) => {
-                if let Some(why) = decl["targetRefusals"][target].as_str() {
-                    if !reported.insert((pkg, digest)) {
-                        continue;
-                    }
+                let package_reason = decl["targetRefusals"][target].as_str();
+                let slice_reason = decl["slices"][slice]["targetRefusals"][target].as_str();
+                let Some(why) = package_reason.or(slice_reason) else {
+                    continue;
+                };
+                if package_reason.is_some() && !reported.insert((pkg, digest)) {
+                    continue;
+                }
+                let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
+                    browser_refusal(target)
+                } else if package_reason.is_some() {
                     let names = reached(plan)
                         .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
                         .map(|(_, name, _, _)| name);
                     let usage = package_usage(pkg, names);
-                    ("contract-module-target-unsupported", format!("{usage} is not supported on `{target}`: {why}"))
-                } else if let Some(why) = decl["slices"][slice]["targetRefusals"][target].as_str() {
-                    ("contract-module-target-unsupported", format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}"))
+                    format!("{usage} is not supported on `{target}`: {why}")
                 } else {
-                    continue;
-                }
+                    format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}")
+                };
+                ("contract-module-target-unsupported", message)
             }
             None if !reported.insert((pkg, digest)) => continue,
             None => ("contract-use-standard-unavailable", format!("cannot verify `{pkg}`'s compiled declaration; restore it or rebuild from source")),

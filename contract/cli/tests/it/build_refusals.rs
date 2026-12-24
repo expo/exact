@@ -645,7 +645,11 @@ component App:
         [("@exact/webview".into(), "browser".into())]
     );
     contract::check_plan_target(&plan, "macos", None, &file).unwrap();
-    for target in ["ios", "web", "android", "linux", "windows", "tvos"] {
+    for target in ["android", "ios", "web", "linux", "windows", "tvos"] {
+        let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{target}: {errors:?}");
+        assert_eq!(errors[0].code, "contract-module-target-unsupported");
+        assert!(errors[0].remedy.contains("Browser") && errors[0].remedy.contains("macOS"));
         assert_eq!(
             contract::check_plan_target(&plan, target, None, &file).unwrap_err()[0].id,
             "contract-module-target-unsupported"

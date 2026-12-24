@@ -111,7 +111,10 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
   weak var owner: BrowserTab?
   var origins: Set<String> = []
   private(set) var document = 0
-  private(set) var icon = ""
+  // WebKit can publish the destination URL before the next document commits.
+  private var iconSource: URL?
+  private var iconAddress = ""
+  var icon: String { url == iconSource ? iconAddress : "" }
 
   private func allows(_ url: URL?) -> Bool {
     guard owner != nil, let url, url.absoluteString.utf8.count <= 8192,
@@ -141,19 +144,21 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     document &+= 1
-    icon = ""
+    iconAddress = ""
     owner?.report()
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     let token = document
+    let source = url
     evaluateJavaScript(
       "document.querySelector('link[rel~=icon i]')?.href ?? ''", in: nil, in: .defaultClient
     ) { [weak self] result in
       guard let self, document == token, case .success(let value) = result,
         let address = value as? String, allows(URL(string: address))
       else { return }
-      icon = address
+      iconSource = source
+      iconAddress = address
       owner?.report()
     }
   }

@@ -185,7 +185,7 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     use std::net::TcpListener;
     let package = super::repo_root().join("modules/packages/webview");
     let app = package.join("tests/panel");
-    let contract::PortCompiled::Ordinary(plan, _) =
+    let contract::PortCompiled::Ordinary(mut plan, _) =
         contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
     else {
         panic!("expected an ordinary app")
@@ -204,6 +204,12 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     };
     let packages = local::macos(&plan, &app)?;
     assert!(packages.views && packages.selected());
+    let receipt = local::inspect(&app, &plan, exact_module_schema::Target::Macos)?;
+    assert!(receipt
+        .implementations
+        .contains_key("@exact/webview/swift/BrowserProvider.swift"));
+    plan.modules[0].request = plan.views[0].tag;
+    assert!(local::macos(&plan, &app).is_err());
     packages.attach(&ctx, &mut vec![])?;
     let bin = out.join("panel");
     let mut args = strings(&[
@@ -257,12 +263,20 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
                 }
             }
             let path = request.split_whitespace().nth(1).unwrap();
+            if path == "/disconnect" {
+                continue;
+            }
             if path == "/pending" {
                 held.push(stream);
                 continue;
             }
+            let icon = if path == "/next" {
+                "https://example.org/foreign"
+            } else {
+                "/icon"
+            };
             let mut page = format!(
-                r#"<!doctype html><title>{path}</title><link rel="icon" href="/icon"><input id="query"><button onclick="document.title='Clicked'">Find this</button><a href="/new" target="_blank">Open</a>"#
+                r#"<!doctype html><title>{path}</title><link rel="icon" href="{icon}"><p>Find this</p><a href="/new" target="_blank">Open</a>"#
             );
             if path == "/stall" {
                 page.push_str(r#"<img src="/pending">"#);

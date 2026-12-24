@@ -690,7 +690,9 @@ impl Loader<'_, '_> {
                 crate::package_views::local(provider, &declaration, names).map_err(error)?
             {
                 // A view-only package has no operation row to carry its pinned schema.
-                if provider == BROWSER_PROVIDER && declared != webview::VIEW {
+                if provider != MAPS_PROVIDER
+                    && !crate::preflight::admits_source(id, "views", &declared)
+                {
                     continue;
                 }
                 if matches!(provider, MAPS_PROVIDER | BROWSER_PROVIDER) {
