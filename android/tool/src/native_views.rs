@@ -260,6 +260,7 @@ fn recording(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     let root = app.canonicalize().map_err(|e| e.to_string())?;
+    contract::native::check_protocol_routes(plan, &local::protocol_routes(&root)?)?;
     let packages = plan.package_extensions();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
         libraries::Libraries::for_app(&root)?
