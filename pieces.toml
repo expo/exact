@@ -47,6 +47,7 @@ grow = [
   [126, "Validate finite route domains and match their slugs, literal neighbors and retired redirects."],
   [9, "Keep literal path reservations opt-in for dynamic routes."],
   [32, "Check literal reservations in the compiler and route table and omit a shadowed ancestor on cold entry (LLP 1212 D1)."],
+  [4, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
@@ -1565,6 +1566,7 @@ grow = [
   [20, "The iOS builder and installed SDK include background audio for linked app-owned players, explain incompatible requests and show the selected mode in module inspection."],
   [48, "An iOS or macOS app can accept input while a live query snapshot encodes and retire the subscription without waiting for the provider to produce another value."],
   [264, "Apple providers and the Mac release host can import Swift packages that depend on C libraries by using the selected destination’s module maps, header paths and system links."],
+  [62, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
@@ -2455,6 +2457,7 @@ grow = [
   [17, "Mac apps follow the outer corners of buttons and materials, keep motion continuous when a scale keyframe changes and include focus, navigation and paste handling only where needed."],
   [47, "A card can tilt and move from one drag sample while the Windows checker tells authors to omit rotation where it cannot be drawn."],
   [90, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
+  [41, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
@@ -5073,6 +5076,7 @@ grow = [
   [124, "Mac apps follow the outer corners of buttons and materials, keep motion continuous when a scale keyframe changes and include focus, navigation and paste handling only where needed."],
   [146, "Mac apps can bundle a stdio helper and serve local MCP calls over a private socket with separate consent for connections and approval for writes."],
   [16, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
+  [161, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
 ]
 
 [[piece]]
