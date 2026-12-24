@@ -1,4 +1,4 @@
-use crate::control_emission::{choose, pick};
+use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::routes::back_or_select;
 use crate::{expr::Scope, mode::dom_parent, plan::Plan};
@@ -158,7 +158,7 @@ function routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/){
   /*svg-scroll{*/return Array.from(nodes).filter(node=>{for(;node!==r;node=node.parentElement)if(node instanceof SVGElement&&node.inert/*split-top{*/&&node.dataset.routeTop!=='false'/*}else{*//*}split-top*/)return false;return true;});/*}else{*//*}svg-scroll*/
   /*}single-scroller*/
 }
-function routeScrollRestore(restore/*scroll-task{*/,task/*}else{*//*}scroll-task*//*split-placement{*/,skip=routeScrollKeep/*}else{*//*}split-placement*/){/*startup{*/if(startupScroll!==undefined&&(!current().scroll||startupScroll))return;/*}else{*//*}startup*//*split-placement{*/routeScrollKeep=0;/*}else{*//*}split-placement*//*retained-scroll{*/const selection=routeScrollSelection;/*scroll-task{*//*}else{*/routeScrollSelection=undefined;/*}scroll-task*//*}else{*//*}retained-scroll*//*scroll-task{*/if(!task){/*}else{*//*}scroll-task*//*retained-scroll{*/routeScrollSelection=undefined;/*}else{*//*}retained-scroll*//*reveals{*/r._reveals=[];/*}else{*//*}reveals*/routeScrollObserver.disconnect();if(!restore)routeScrollWaiting=null;/*native-pop{*/entry=historyEntry();/*}else{*//*}native-pop*//*scroll-task{*/}/*}else{*//*}scroll-task*/const epoch=/*scroll-task{*/task||/*}else{*//*}scroll-task*/++routeScrollEpoch,/*native-pop{*//*}else{*/key=/*scroll-task{*/task||/*}else{*//*}scroll-task*/historyEntry().key,/*}native-pop*/saved=restore&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll,live=published;/*continuation{*/if(restore==='same'&&!saved){routeScrollWaiting=null;/*reveals{*/r._reveals=null;/*}else{*//*}reveals*/return;}/*}else{*//*}continuation*//*split-top{*//*split-placement{*/skip||=/*}else{*/const skip=/*}split-placement*/restore?(routeScrollWaiting===historyEntry().key?routeScrollPreserved:routeSplitRetained):routeSplitPane?.dataset.routeTop==='false'?routeSplitPane:undefined;/*}else{*//*}split-top*/
+function routeScrollRestore(restore/*scroll-task{*/,task/*}else{*//*}scroll-task*//*split-placement{*/,skip=routeScrollKeep/*}else{*//*}split-placement*/){/*startup{*/if(startupScroll!==undefined&&(!current().scroll||startupScroll))return;/*}else{*//*}startup*//*split-placement{*/routeScrollKeep=0;/*}else{*//*}split-placement*//*retained-scroll{*/const selection=routeScrollSelection;/*scroll-task{*//*}else{*/routeScrollSelection=undefined;/*}scroll-task*//*}else{*//*}retained-scroll*//*scroll-task{*/if(!task){/*}else{*//*}scroll-task*//*retained-scroll{*/routeScrollSelection=undefined;/*}else{*//*}retained-scroll*/routeScrollObserver.disconnect();if(!restore)routeScrollWaiting=null;/*native-pop{*/entry=historyEntry();/*}else{*//*}native-pop*//*scroll-task{*/}/*}else{*//*}scroll-task*/const epoch=/*scroll-task{*/task||/*}else{*//*}scroll-task*/++routeScrollEpoch,/*native-pop{*//*}else{*/key=/*scroll-task{*/task||/*}else{*//*}scroll-task*/historyEntry().key,/*}native-pop*/saved=restore&&/*private-rows{*/entryPaths/*}else{*/current/*}private-rows*/().scroll,live=published;/*continuation{*/if(restore==='same'&&!saved){routeScrollWaiting=null;return;}/*}else{*//*}continuation*//*split-top{*//*split-placement{*/skip||=/*}else{*/const skip=/*}split-placement*/restore?(routeScrollWaiting===historyEntry().key?routeScrollPreserved:routeSplitRetained):routeSplitPane?.dataset.routeTop==='false'?routeSplitPane:undefined;/*}else{*//*}split-top*/
 /*scroll-peers{*/if(!restore||!scrollWait())movedPanes=undefined;
 /*}else{*//*}scroll-peers*//*scroll-task{*/let undo;
 function placeNow(apply){
@@ -168,7 +168,9 @@ function placeNow(apply){
  }
 }
 /*}else{*//*}scroll-task*//*private-offsets{*/const filtered=saved&&!captures.get(historyEntry().key)?.scroll;
-/*}else{*//*}private-offsets*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*/
+/*}else{*//*}private-offsets*//*kept{*/const kept=new Map();
+/*scroll-task{*/if(!task)/*}else{*//*}scroll-task*/r._kept=saved?null:Object.assign(kept,{visit:routeTop()[0],nodes:()=>[document.scrollingElement,...routeScrollers()]});
+/*}else{*//*}kept*/function place(node,/*public-offsets{*/left=saved?0:node._offsets?.scrollLeft??0,top=saved?0:node._offsets?.scrollTop??0/*}else{*/left,top/*}public-offsets*/){/*scroll-peers{*/if(movedPanes?.has(node))return;/*}else{*//*}scroll-peers*/
  /*private-offsets{*/if(left===undefined){
    let offsets=node._offsets;
    if(saved&&offsets&&(!filtered||publicPath(routePath(node))))offsets=null;
@@ -176,20 +178,17 @@ function placeNow(apply){
    top=offsets?.scrollTop??0;
  }
  /*}else{*//*}private-offsets*/const p=node!==window?node:document.scrollingElement,move=(a,b,n)=>a!==b&&(Math.abs(b)<=n||live&&Math.sign(b)*n!==a);
- /*scroll-task{*/if(task){const x=p.scrollLeft,y=p.scrollTop;if(x!==left||y!==top)(undo??=[]).push([p,x,y]);}/*}else{*//*}scroll-task*/
- /*reveals{*/if(/*scroll-task{*/!task&&/*}else{*//*}scroll-task*/(p.scrollLeft!==left||p.scrollTop!==top))r._reveals.moved=true;
- /*}else{*//*}reveals*/if(/*scroll-task{*/task||/*}else{*/!restore&&node!==window||/*}scroll-task*/move(p.scrollLeft,left,p.scrollWidth-p.clientWidth)||move(p.scrollTop,top,p.scrollHeight-p.clientHeight))node.scrollTo({left,top,behavior:'instant'});
+ /*kept{*/if(kept.has(p)&&kept.visit===routeTop()[0]){if(node!==window)return;[left,top]=kept.get(p);}
+ /*}else{*//*}kept*//*scroll-task{*/if(task){const x=p.scrollLeft,y=p.scrollTop;if(x!==left||y!==top)(undo??=[]).push([p,x,y]);}/*}else{*//*}scroll-task*/
+ if(/*scroll-task{*/task||/*}else{*/!restore&&node!==window||/*}scroll-task*/move(p.scrollLeft,left,p.scrollWidth-p.clientWidth)||move(p.scrollTop,top,p.scrollHeight-p.clientHeight))node.scrollTo({left,top,behavior:'instant'});
 }
-/*scroll-task{*/(task?placeNow:requestAnimationFrame)/*}else{*/requestAnimationFrame/*}scroll-task*/(()=>{if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
+/*scroll-task{*/(task?placeNow:requestAnimationFrame)/*}else{*/requestAnimationFrame/*}scroll-task*/(()=>{/*kept{*/if(r._kept===kept)r._kept=null;/*}else{*//*}kept*/if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
 const listPath=saved?.nodes?.length&&routeSplitShown?routePath(routeSplitPane):null;
 const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((key,i)=>key===path[i]);};
-/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*/if(saved||!restore)place(window,left,top);/*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(scrollX!==/*control.window-reached*/))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}
-/*reveals{*/if(r._reveals.moved)for(const reveal of r._reveals)reveal();
-r._reveals=null;
-/*}else{*//*}reveals*/});}
+/*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*/if(saved||!restore)place(window,left,top);/*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(scrollX!==/*control.window-reached*/))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
 function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(/*scroll-peers{*/event/*}else{*//*}scroll-peers*/){/*scroll-peers{*/
  if(event&&scrollWait()){
-   const pane=event.target.closest?.(/*split-top{*/scrollers/*}else{*//*retained-scroll{*/scrollers/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*/);
+   const pane=event.target.closest?.(/*split-top{*/scrollers/*}else{*//*retained-scroll{*/scrollers/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*//*own-boxes*/);
    if(pane){
      movedPanes??=new WeakSet();
      if(movedPanes.has(pane))return;
@@ -197,17 +196,46 @@ function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/
      return routeScrollRestore(true);
    }
  }
-/*}else{*//*}scroll-peers*/routeScrollWaiting=null;/*split-top{*/routeScrollPreserved=undefined;scrollOutside=false;/*}else{*//*}split-top*//*reveals{*/r._reveals=null;/*}else{*//*}reveals*/routeScrollEpoch++;routeScrollObserver.disconnect();}
+/*}else{*//*}scroll-peers*/routeScrollWaiting=null;/*split-top{*/routeScrollPreserved=undefined;scrollOutside=false;/*}else{*//*}split-top*/routeScrollEpoch++;routeScrollObserver.disconnect();}
 for(const type of ['wheel','touchmove','pointerdown','keydown'])
   addEventListener(type,/*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/,{capture:true,passive:true});
 r.addEventListener('load',retryScroll,true);
 "#;
 
+pub(crate) fn admit(plan: &Plan, census: &mut crate::census::Census) {
+    use crate::projection::props::{direct, has_prop};
+    use exact_kernel_style::PropId::ScrollRestoration;
+    for site in (0..plan.nodes.len()).filter(|&site| has_prop(plan, site, ScrollRestoration)) {
+        if !matches!(
+            direct(plan, site, ScrollRestoration),
+            Some("auto" | "manual")
+        ) {
+            census.refuse(format!("node:{site}"), "scroll-restoration is \"auto\" (Back and Forward put the box where it was) or \"manual\" (the app places it)");
+        }
+    }
+}
+
+/// Whether the view has a box that scrolls.
+pub(crate) fn scrolls(plan: &Plan) -> bool {
+    let mut nodes = plan.nodes.iter().enumerate();
+    nodes.any(|(site, node)| is_scroller(plan, site, &node))
+}
+
+/// The scroll boxes that a session saves and places.
 pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
-    plan.nodes
-        .iter()
-        .enumerate()
-        .filter_map(|(i, node)| is_scroller(plan, i, &node).then_some(i))
+    boxes(plan, false)
+}
+
+/// The scroll boxes that the app places itself, or the others.
+fn boxes(plan: &Plan, manual: bool) -> Vec<usize> {
+    let id = exact_kernel_style::PropId::ScrollRestoration;
+    let word = |site| crate::projection::props::direct(plan, site, id);
+    let nodes = plan.nodes.iter().enumerate();
+    nodes
+        .filter(|(site, node)| {
+            (word(*site) == Some("manual")) == manual && is_scroller(plan, *site, node)
+        })
+        .map(|(site, _)| site)
         .collect()
 }
 
@@ -467,8 +495,15 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let source = select_template(&source, "split-top", split);
     let shared = shared_paths(plan, kinds);
     let indexed = retained && (split || kinds.len() > 1) || shared;
-    let source = select_template(&source, "scroll-peers", kinds.len() > 1 || shared);
-    let source = select_template(&source, "reveals", crate::commands::reveals_placed(plan));
+    // A gesture on a box that the app places leaves the others to their restore.
+    let own = boxes(plan, true);
+    let more = optional(!own.is_empty(), || {
+        format!("+',{}'", scroll_selector(plan, &own, !split && !retained))
+    });
+    let source = source.replace("/*own-boxes*/", &more);
+    let peers = kinds.len() > 1 || shared || !own.is_empty();
+    let source = select_template(&source, "scroll-peers", peers);
+    let source = select_template(&source, "kept", crate::commands::scrolls_placed(plan));
     Ok(select_template(&source, "scroll-index", indexed))
 }
 
@@ -491,3 +526,7 @@ pub(crate) fn scalar_session(plan: &Plan) -> bool {
         && ((!plan.handlers.is_empty() && !crate::resource::slots(plan).is_empty())
             || (!plan.resources.is_empty() && !plan.facts.replies.sites.is_empty()))
 }
+
+#[cfg(test)]
+#[path = "route_scroll_tests.rs"]
+mod tests;
