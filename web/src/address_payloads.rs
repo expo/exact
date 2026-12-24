@@ -195,6 +195,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 }
                 Carried::Scroll => scroll_key(graph, plan, site, &node, &handler)?,
                 Carried::Fixed(_)
+                | Carried::Focus
                 | Carried::None
                 | Carried::Text
                 | Carried::Control

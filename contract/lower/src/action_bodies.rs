@@ -3,7 +3,7 @@
 
 use crate::Sites;
 use exact_plan::{bytecode::instructions, ActionsId, Opcode, Plan};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 fn targets(plan: &mut Plan) -> impl Iterator<Item = &mut ActionsId> {
     plan.handlers
@@ -16,6 +16,44 @@ fn targets(plan: &mut Plan) -> impl Iterator<Item = &mut ActionsId> {
         .chain(plan.sequences.iter_mut().filter_map(|s| s.ended.as_mut()))
         .chain(plan.mutation_failures.iter_mut().map(|m| &mut m.action))
         .chain(plan.mutations.iter_mut().filter_map(|m| m.then.as_mut()))
+}
+
+// A framed action can pass the event to a prop whose caller supplies the reader.
+pub(super) fn event_readers(plan: &mut Plan, sites: &mut Sites) {
+    if sites.event_fields.is_empty() || plan.component_use_actions.is_empty() {
+        return;
+    }
+    let mut callers = BTreeMap::<ActionsId, Vec<ActionsId>>::new();
+    for frame in &plan.component_use_frames {
+        let Some(def) = plan.def_frame(plan.component_use(frame.use_id).def) else {
+            continue;
+        };
+        for (arg, prop) in frame.action_args.iter().zip(def.action_props.iter()) {
+            callers
+                .entry(plan.component_use_action(arg).target)
+                .or_default()
+                .push(prop);
+        }
+    }
+    for action in targets(plan).map(|id| *id).collect::<BTreeSet<_>>() {
+        for op in instructions(plan.code(plan.action(action).body)) {
+            let op = op.expect("lowered action");
+            if op.op == Opcode::CallActionProp && op.args[1] != 0 {
+                callers
+                    .entry(ActionsId(op.args[0] as u32))
+                    .or_default()
+                    .push(action);
+            }
+        }
+    }
+    for read in sites.event_fields.values_mut() {
+        let mut pending: Vec<_> = read.actions.iter().copied().collect();
+        while let Some(id) = pending.pop() {
+            if let Some(actions) = callers.get(&id) {
+                pending.extend(actions.iter().copied().filter(|a| read.actions.insert(*a)));
+            }
+        }
+    }
 }
 
 /// Keep all named root actions and all frame declarations. Only the lifted
@@ -55,11 +93,13 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
     if let Some(sites) = sites {
         let mut retained = keep.iter();
         sites.actions.retain(|_| *retained.next().unwrap());
-        sites.mouse_detail_actions = sites
-            .mouse_detail_actions
-            .iter()
-            .filter_map(|id| ids[id.0 as usize])
-            .collect();
+        for read in sites.event_fields.values_mut() {
+            read.actions = read
+                .actions
+                .iter()
+                .filter_map(|id| ids[id.0 as usize])
+                .collect();
+        }
         sites.writes.retain_mut(|(pc, _)| {
             let Some(id) = ids[(*pc >> 32) as usize] else {
                 return false;

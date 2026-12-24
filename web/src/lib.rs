@@ -622,6 +622,7 @@ fn prepare_inner(
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
     let standalone = options.fragment.is_none() && census.embed.is_none();
+    plan.event_fields = Some(map.event_fields());
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);

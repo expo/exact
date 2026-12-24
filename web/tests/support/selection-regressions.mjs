@@ -1,5 +1,6 @@
 import {fixtureReady} from './browser.mjs';
 import {expect, test} from 'bun:test';
+import {createHash} from 'node:crypto';
 
 async function fullscreenChange(p, action) {
   await p.evaluate(`window.changed = new Promise(done => document.addEventListener(
@@ -9,6 +10,124 @@ async function fullscreenChange(p, action) {
 }
 
 export function registerSelectionRegressions({mode, app, column, editorSource, page, publish, key, activeTestId, read, readLog, press, patch}) {
+  test(`${mode} focus within follows each listener across unnamed buttons`, async () => {
+    const source = `component App
+  state events = ""
+  action note(tag: string, e: FocusEvent)
+    events = events + tag + (e.within ? "+" : "-")
+  view
+    column
+      column focusout=note("outer") focusin=note("in")
+        column focusout=note("inner")
+          button "First" focus=note("focus") blur=note("blur")
+        button "Second"
+      button "Outside"
+      text events testId="events"
+`;
+    const move = async p => {
+      expect(await p.evaluate("Array.from(document.querySelectorAll('button'), b => b.id)")).toEqual(['', '', '']);
+      await press(p, 'button');
+      const tab = () => key(p, 'Tab', 'Tab', 9);
+      await tab();
+      const inside = (await read(p)).events;
+      await tab();
+      const outside = (await read(p)).events.slice(inside.length);
+      await key(p, 'Tab', 'Tab', 9, 8);
+      const before = (await read(p)).events;
+      await press(p, '[data-testid=events]');
+      return [inside, outside, (await read(p)).events.slice(before.length)];
+    };
+    const expected = ['focus-in-blur-inner-outer+in+', 'outer-', 'outer-'];
+    expect(await page(mode, source, move)).toEqual(expected);
+    const contains = 'e.currentTarget.contains(e.relatedTarget)';
+    for (const wrong of ['e.target.id===e.relatedTarget?.id', 'e.target.contains(e.relatedTarget)']) {
+      const seed = html => html.replaceAll(contains, wrong);
+      expect((await page(mode, source, move, {seed}))[0]).not.toBe(expected[0]);
+    }
+  });
+
+  test(`${mode} direct focus within follows a child into the top layer`, async () => {
+    const source = `component App
+  state events = ""
+  action note(tag: string, e: FocusEvent)
+    events = events + tag + (e.within ? "+" : "-")
+  view
+    column
+      column tabindex=0 focus=note("focus") blur=note("blur") testId="group"
+        column popover="manual"
+          button "Child"
+      text events testId="events"
+`;
+    await page(mode, source, async p => {
+      await p.evaluate("document.querySelector('[popover]').showPopover()");
+      for (const selector of ['[data-testid=group]', 'button', '[data-testid=group]']) {
+        await p.evaluate(`document.querySelector('${selector}').focus()`);
+      }
+      expect((await read(p)).events).toBe('focus-blur+focus+');
+    });
+  });
+
+  test(`${mode} routed popup checks focus within only at the listener that needs it`, async () => {
+    const source = `routes nav
+  home "/" render=build
+  about "/about" render=build
+  notfound render=build
+component App
+  state open = true
+  state label = ""
+  action left(e: FocusEvent)
+    if !e.within
+      open = false
+  action named(e: FocusEvent)
+    label = e.target
+  view
+    column
+      if top(nav).name == "home"
+        if open
+          Popup(left=left, named=named)
+        button "Outside"
+      text label testId="events"
+
+component Popup(left: action(FocusEvent), named: action(FocusEvent))
+  action forward(e: FocusEvent)
+    left(e)
+  view
+    column focusout=forward
+      button "Edit"
+      button "Delete" id="delete" focusout=named
+`;
+    const product = await publish(mode, source);
+    await page(mode, product, async p => {
+      await press(p, 'button');
+      await key(p, 'Tab', 'Tab', 9);
+      expect(await p.evaluate("document.activeElement.textContent")).toBe('Delete');
+      await key(p, 'Tab', 'Tab', 9);
+      expect((await read(p)).events).toBe('delete');
+      expect(await p.evaluate("Array.from(document.querySelectorAll('button'), b => b.textContent)")).toEqual(['Outside']);
+    });
+    expect(product.html.match(/currentTarget\.contains\(e\.relatedTarget\)/g)).toHaveLength(1);
+  });
+
+  if (mode === 'release') test('focusout keeps the same bytes without a within read', async () => {
+    for (const [value, digest] of [
+      ['"left"', '6cd06ddfa22a91d2fdd9b2d9ee02e450b07d8b138cafcbd4148e1466b207021a'],
+      ['e.target', '0f316421231897484d2af921fdac587005826efa9d2f38f6b576ae51ad6d2ab5'],
+    ]) {
+      const {html} = await publish(mode, `component App
+  state label = ""
+  action left(e: FocusEvent)
+    label = ${value}
+  view
+    column
+      column focusout=left
+        button "Inside"
+      button "Outside"
+      text label
+`);
+      expect(createHash('sha256').update(html).digest('hex')).toBe(digest);
+    }
+  });
+
   async function enterFromPage(p, selector) {
     await p.evaluate(`document.querySelector('${selector}').addEventListener('click',
       e => e.currentTarget.requestFullscreen(), {once:true})`);

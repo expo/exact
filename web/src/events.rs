@@ -5,6 +5,7 @@ use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesRow, Plan};
 pub(crate) enum Carried {
     /// Fixed arguments need no specialization for controls, windows or data flow.
     Fixed(&'static [&'static str]),
+    Focus,
     None,
     Text,
     Control,
@@ -69,7 +70,7 @@ const MEDIA_DURATION_ARGS: &[&str] = &["Number.isFinite(e.target?.duration)?e.ta
 const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.target)"];
 const MOUSE_ARGS: &[&str] =
     &["[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0]"];
-const FOCUS_ARGS: &[&str] = &["[e.target.id??'',e.relatedTarget?.id||null]"];
+pub(crate) const WITHIN: &str = "FocusEvent.within";
 
 #[rustfmt::skip]
 #[deny(unreachable_patterns)]
@@ -79,8 +80,8 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Press => Disposition::Lowered(Lowered { dom: "click", inline: true, carried: Carried::Fixed(MOUSE_ARGS), attachment: Attachment::Listener }),
         E::Change => Disposition::Lowered(Lowered { dom: "change", inline: false, carried: Carried::Control, attachment: Attachment::Listener }),
         E::Hover => Disposition::Lowered(Lowered { dom: "pointerenter", inline: false, carried: Carried::Fixed(&["e.type==='pointerenter'"]), attachment: Attachment::Hover }),
-        E::Focus => Disposition::Lowered(Lowered { dom: "focus", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Blur => Disposition::Lowered(Lowered { dom: "blur", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Focus => Disposition::Lowered(Lowered { dom: "focus", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
+        E::Blur => Disposition::Lowered(Lowered { dom: "blur", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
         E::Key => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Submit => Disposition::Lowered(Lowered { dom: "submit", inline: false, carried: Carried::None, attachment: Attachment::Form }),
         E::Load => Disposition::Lowered(Lowered { dom: "load", inline: false, carried: Carried::None, attachment: Attachment::Media }),
@@ -138,8 +139,8 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Keyup => Disposition::Lowered(Lowered { dom: "keyup", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Keycapture => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Capture }),
         E::Intersect => Disposition::Lowered(Lowered { dom: "intersect", inline: false, carried: Carried::Fixed(INTERSECTION_ARGS), attachment: Attachment::Intersection }),
-        E::Focusin => Disposition::Lowered(Lowered { dom: "focusin", inline: false, carried: Carried::Fixed(FOCUS_ARGS), attachment: Attachment::Listener }),
-        E::Focusout => Disposition::Lowered(Lowered { dom: "focusout", inline: false, carried: Carried::Fixed(FOCUS_ARGS), attachment: Attachment::Listener }),
+        E::Focusin => Disposition::Lowered(Lowered { dom: "focusin", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
+        E::Focusout => Disposition::Lowered(Lowered { dom: "focusout", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
         E::Close => Disposition::Lowered(Lowered { dom: "close", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Toggle => Disposition::Lowered(Lowered { dom: "toggle", inline: false, carried: Carried::Fixed(&["[e.oldState,e.newState]"]), attachment: Attachment::Listener }),
         E::Keyboardgeometrychange => Disposition::Refused("keyboardgeometrychange requires a host keyboard geometry source"),
@@ -279,6 +280,31 @@ impl Template for String {
     }
 }
 
+/// Return the declarations for the turn and those needed during DOM dispatch.
+pub(crate) fn parameters(
+    plan: &Plan,
+    h: &HandlersRow,
+    row: Lowered,
+    window: bool,
+    reads: impl Fn(&str) -> bool,
+) -> Result<(String, String), String> {
+    let authored = h.args.len as usize;
+    let count = (plan.action(h.action).params.len as usize)
+        .checked_sub(authored)
+        .ok_or("event arguments exceed action parameters")?;
+    // The browser clears currentTarget after dispatch. A patch can defer the turn.
+    if row.carried == Carried::Focus && count == 1 && reads(WITHIN) {
+        let value = "[e.target.id??'',e.relatedTarget?.id||null,e.relatedTarget!=null&&e.currentTarget.contains(e.relatedTarget)]";
+        return Ok((String::new(), format!("const p{authored}={value};")));
+    }
+    let prefix = arguments(row, count, window)?
+        .iter()
+        .enumerate()
+        .map(|(i, v)| format!("const p{}={v};", authored + i))
+        .collect();
+    Ok((prefix, String::new()))
+}
+
 /// The runner appends carried values after authored arguments. Scroll always
 /// carries two offsets, followed by its record only when the action declares it.
 pub(crate) fn arguments(
@@ -289,6 +315,7 @@ pub(crate) fn arguments(
     const INPUT_DETAIL: &str = "e.selection??((v,t)=>[e.target.value??t.value,!!(e.target.checked??t.checked),t.selectionStart??0,t.selectionEnd??0,t.selectionDirection??'none',v.inputType??'',v.data??null,!!v.cancelable,!!(v.isComposing||t.composing||t._eventComposing)])(e.raw??e,e.field??e.target)";
     let values: &[&str] = match row.carried {
         Carried::Fixed(values) => values,
+        Carried::Focus => &["[e.target.id??'',e.relatedTarget?.id||null]"],
         Carried::Selection => &[INPUT_DETAIL],
         Carried::None => &[],
         Carried::Location => &["e.location"],

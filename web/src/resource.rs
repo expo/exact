@@ -1,6 +1,6 @@
 //! The asynchronous slice is held to Engine::deliver until LLP 1172.011 step 3a.
 use crate::control_emission::{choose, optional, pick};
-use crate::events::Template;
+use crate::events::{self, Template};
 pub(crate) use crate::expr::expr;
 use crate::expr::{lower, Scope};
 use crate::grouped;
@@ -974,24 +974,16 @@ impl<'a> NodeContext<'a> {
                     body.insert_str(0, &crate::routes::dev_link_press(plan));
                 }
             }
-            let extra = crate::active::events::extended(h.event);
+            let extra = events::extended(h.event);
+            let mut capture = String::new();
             if plan.view_event_name(&h).is_none()
                 && (extra || matches!(h.event, EventKind::Press | EventKind::Input))
             {
-                let authored = h.args.len as usize;
-                let count = (plan.action(h.action).params.len as usize)
-                    .checked_sub(authored)
-                    .ok_or("event arguments exceed action parameters")?;
-                let values = crate::active::events::arguments(
-                    event,
-                    count,
-                    event.carried == crate::active::events::Carried::Scroll && window.is_some(),
-                )?;
-                let prefix = values
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| format!("const p{}={v};", authored + i))
-                    .collect::<String>();
+                let (prefix, early) =
+                    events::parameters(plan, &h, event, window.is_some(), |field| {
+                        plan.reads_event_field(Some(h.action), field)
+                    })?;
+                capture = early;
                 body = prefix + &body;
             }
             let mode_arg = crate::window_mode::argument(plan);
@@ -1007,7 +999,14 @@ impl<'a> NodeContext<'a> {
                 if census.data_regions && link {
                     turn = format!("/*split-blur{{*/if(/*}}split-blur*/{turn}/*split-blur{{*/==='Deferred'&&{})e.preventDefault();/*}}split-blur*/", plain_link(plan));
                 }
-                if !(census.development || transactional(plan)) {
+                let transactional = census.development || transactional(plan);
+                let bubble = matches!(h.event, EventKind::Focusin | EventKind::Focusout)
+                    && plan.reads_event_field(None, events::WITHIN);
+                let stop = pick(
+                    !(bubble || transactional && crate::commands::handles_key(plan, &h)),
+                    "e.stopPropagation();",
+                );
+                if !transactional {
                     if scope.guarded_resource
                         || guarded(plan, None)
                         || crate::mutation::can_cycle_gates(plan)
@@ -1015,9 +1014,9 @@ impl<'a> NodeContext<'a> {
                             && crate::routes::wrap_direct_handlers(plan, census.development)
                     {
                         // The control writer settles a field whose edit this turn refuses.
-                        format!("e=>{{e.stopPropagation();{turn}}}")
+                        format!("e=>{{{stop}{capture}{turn}}}")
                     } else {
-                        format!("e=>{{e.stopPropagation();{body}gates();render()}}")
+                        format!("e=>{{{stop}{capture}{body}gates();render()}}")
                     }
                 } else {
                     let control_result = matches!(h.event, EventKind::Input | EventKind::Change)
@@ -1026,17 +1025,12 @@ impl<'a> NodeContext<'a> {
                         crate::control::admission::writer();
                     }
                     let turn = crate::commands::menu_turn(plan, h.event, turn);
-                    let stop = if crate::commands::handles_key(plan, &h) {
-                        ""
-                    } else {
-                        "e.stopPropagation();"
-                    };
                     let answers = matches!(
                         h.event,
                         EventKind::Reachstart | EventKind::Reachend | EventKind::Hover
                     );
                     let result = pick(control_result || answers, "return ");
-                    format!("e=>{{{stop}{result}{turn}}}")
+                    format!("e=>{{{stop}{capture}{result}{turn}}}")
                 }
             };
             if captures_row {

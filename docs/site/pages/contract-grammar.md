@@ -1249,8 +1249,29 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `focus`, `blur` | The control itself | | | All five |
-| `focusin`, `focusout` | An element that holds the control | | `FocusEvent` | All five |
+| `focus`, `blur` | The control itself | | `FocusEvent` | All five |
+| `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On iOS, Android and Linux, listen for focus on text fields. |
+
+On the web, use `within` to close a popup only when focus leaves it. Tabbing from Edit to Delete keeps this popup open. Tabbing to Outside closes it.
+
+```contract
+component App
+  state open = true
+  action left(e: FocusEvent)
+    if !e.within
+      open = false
+  view
+    column
+      if open
+        column focusout=left
+          button "Edit"
+          button "Delete"
+      button "Outside"
+```
+
+On `focusout` and `blur`, the other element is where focus goes. On `focusin` and `focus`, it is where focus came from. Each listener gets `within = true` if that element is the listener itself or one of its descendants. This follows the document tree even for popovers and dialogs. No IDs are needed. If there is no other element, `within` is false.
+
+`target` is the focused control's ID, or `""` if it has none. On the web, `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. Native hosts always supply `none` for `relatedTarget` and refuse reads of `within` at check time.
 
 ### Keys
 
@@ -1383,7 +1404,7 @@ The fields of each record, in order. A field is a `number` unless the table says
 | `WheelEvent` | `offsetX`, `offsetY`, `deltaX`, `deltaY`, `deltaMode` (0 pixels, 1 lines, 2 pages), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `phase` (string), `momentum` (bool) |
 | `KeyboardEvent` | `key` (string), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `code` (string), `repeat`, `isComposing` (bool) |
 | `InputEvent` | `value` (string), `checked` (bool), `selectionStart`, `selectionEnd`, `selectionDirection` (`"forward"`, `"backward"` or `"none"`), `inputType` (string), `data` (`string?`), `cancelable`, `isComposing` (bool) |
-| `FocusEvent` | `target` (string), `relatedTarget` (`string?`) |
+| `FocusEvent` | `target` (string), `relatedTarget` (`string?`), `within` (bool, [web only](#focus)) |
 | `Selection` | `text` (string), `start`, `end`, `rects` (`Geometry[]`) |
 | `Geometry` | `x`, `y`, `width`, `height`, `provisional`, `unavailable` (bool) |
 | `MarkdownSelection` | `formats` (string), `mixed` (bool), `link`, `unavailable`, `atom` (string) |

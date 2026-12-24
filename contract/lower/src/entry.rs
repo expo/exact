@@ -557,6 +557,9 @@ fn lower_expanded<'a>(
             .map_or(&checked.expanded, |p| &p.expanded);
         crate::action_bodies::prune(&mut plan, sites.as_mut(), &ex.action_instances);
     }
+    if let Some(sites) = &mut sites {
+        crate::action_bodies::event_readers(&mut plan, sites);
+    }
     let pruned = retry.and_then(|options| {
         let checked = pruned(checked, capture)?;
         let tier = if used_fallback {

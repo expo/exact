@@ -184,6 +184,7 @@ pub(crate) fn style_literal(plan: &RawPlan, code: Code) -> Option<Value> {
 pub(crate) struct Plan<'p> {
     plan: &'p exact_plan::Plan,
     pub(crate) idref_sources: Option<&'p contract::SourceMap>,
+    pub(crate) event_fields: Option<&'p contract_lower::EventFields>,
     pub(crate) router_cache: Option<&'p RouterCache>,
     pub(crate) timers: Timers<'p>,
     pub(crate) locations: Option<&'p dyn crate::routes::LocationLookup>,
@@ -645,6 +646,7 @@ impl<'p> Plan<'p> {
         Plan {
             plan,
             idref_sources: None,
+            event_fields: None,
             router_cache: None,
             timers: Timers {
                 rows: &plan.timers,
@@ -687,6 +689,7 @@ impl<'p> Plan<'p> {
         let mut plan = self.unselected();
         self.facts.share_view_with(&mut plan.facts);
         plan.router_cache = self.router_cache;
+        plan.event_fields = self.event_fields;
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
@@ -1177,6 +1180,14 @@ impl<'p> Plan<'p> {
     pub(crate) fn view_bindings(&self) -> impl Iterator<Item = exact_plan::BindingsRow> + '_ {
         self.view_nodes()
             .flat_map(move |(_, node)| bindings(self, &node))
+    }
+
+    /// With no action, check whether any listener can need this field.
+    pub(crate) fn reads_event_field(&self, action: Option<ActionsId>, field: &str) -> bool {
+        let Some(read) = self.event_fields.and_then(|fields| fields.get(field)) else {
+            return false;
+        };
+        action.map_or(!read.actions.is_empty(), |id| read.actions.contains(&id))
     }
 
     // An action prop has an empty body. Its callers supply the actions that run,

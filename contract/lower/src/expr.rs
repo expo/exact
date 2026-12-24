@@ -385,10 +385,8 @@ fn compile_member(
         return Ok(Ty::String);
     }
     let t = compile(l, asm, obj, scope, locals)?;
-    if field == "detail" && matches!(&t, Ty::Record(shape) if shape == "MouseEvent") {
-        if let Some(sites) = &mut l.sites {
-            sites.mouse_detail.get_or_insert(span);
-        }
+    if let (Ty::Record(shape), Some(sites)) = (&t, &mut l.sites) {
+        sites.read_event_field(shape, field, span);
     }
     let Some((index, ty)) = l.types.shapes.member(&t, field) else {
         let Ty::Record(shape) = t else {

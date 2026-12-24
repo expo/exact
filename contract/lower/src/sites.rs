@@ -54,6 +54,18 @@ pub struct BindingSpans {
     pub events: std::collections::BTreeMap<(u32, u32), Span>,
 }
 
+/// Host-dependent fields by qualified name, shared by admission and web publication.
+pub type EventFields = std::collections::BTreeMap<&'static str, EventField>;
+
+/// Reads of one event field.
+#[derive(Debug, Clone)]
+pub struct EventField {
+    /// First source location for the host diagnostic.
+    pub first: Span,
+    /// Handlers that read the field, including through a component action.
+    pub actions: std::collections::BTreeSet<exact_plan::ActionsId>,
+}
+
 /// Where every row the map describes came from, in plan order.
 #[derive(Debug, Clone)]
 pub struct Sites {
@@ -108,8 +120,9 @@ pub struct Sites {
     pub modal_detents: Box<[Span]>,
     /// Drop handlers on fully mounted tile grids.
     pub grid_reorder: std::collections::BTreeSet<Span>,
-    /// First read of the click count, for hosts that cannot supply it.
-    pub mouse_detail: Option<Span>,
+    /// Reads of host-dependent fields, keyed by qualified name.
+    pub event_fields: EventFields,
+    pub(crate) current_action: Option<exact_plan::ActionsId>,
     /// First button receiving an ordered snapshot of row keys.
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
@@ -138,8 +151,6 @@ pub struct Sites {
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
-    /// Actions that read the click count, including inlined callees.
-    pub mouse_detail_actions: Vec<exact_plan::ActionsId>,
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
 }
@@ -274,6 +285,21 @@ impl Origin {
 }
 
 impl Sites {
+    pub(crate) fn read_event_field(&mut self, shape: &str, field: &str, span: Span) {
+        let name = match (shape, field) {
+            ("MouseEvent", "detail") => "MouseEvent.detail",
+            ("FocusEvent", "within") => "FocusEvent.within",
+            _ => return,
+        };
+        let read = self.event_fields.entry(name).or_insert_with(|| EventField {
+            first: span,
+            actions: Default::default(),
+        });
+        if let Some(action) = self.current_action {
+            read.actions.insert(action);
+        }
+    }
+
     pub(crate) fn record_filter(&mut self, tag: &crate::tags::Tag, span: Span) {
         use exact_kernel_style::{NodeType, PropId};
         let name = match (tag.node_type, tag.fixed_props) {
@@ -446,7 +472,8 @@ impl Sites {
                 Box::default()
             },
             grid_reorder: Default::default(),
-            mouse_detail: None,
+            event_fields: Default::default(),
+            current_action: None,
             list_action: None,
             list_selection: None,
             split_read: None,
@@ -460,7 +487,6 @@ impl Sites {
             frame_sizing: Default::default(),
             interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
-            mouse_detail_actions: Vec::new(),
             commands: matches!(
                 capture,
                 CaptureSites::Admission | CaptureSites::Publication { .. }
