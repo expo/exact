@@ -15,6 +15,13 @@ impl crate::admit::Playback {
 }
 
 impl swift_hooks::SwiftHooks {
+    pub(super) fn link_popover_side(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+        if self.popover_side {
+            *bridge += "#define EXACT_POPOVER_SIDE 1\n";
+            sources.swift(self.alerts, "swift/PopoverSide");
+        }
+    }
+
     pub(super) fn emit_media_hooks(&self, out: &mut String) {
         use std::fmt::Write;
         if self.video || self.playback.audio {
@@ -245,6 +252,7 @@ pub(super) fn select_opt_in_hosts(
         tier2_text: own.is_tier2(),
         video,
         playback: own.config.playback,
+        popover_side: own.config.popover_side,
         button,
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
@@ -489,6 +497,7 @@ pub(super) fn compile_and_link(
     if ctx.own.links.is_some() && !ctx.own.config.field_length {
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
+    hooks.link_popover_side(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -1244,8 +1253,15 @@ fn link_and_finalize(
     // The store archive compiles its own --icon before copying the linked files.
     let archive_icon =
         !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");
-    if !ctx.shared_host && !archive_icon {
-        module_pack::compile_icon(ctx.manifest, ctx.app_dir, package_build, &mut opts)?;
+    if !ctx.shared_host {
+        module_pack::compile_icon(
+            ctx.manifest,
+            ctx.app_dir,
+            package_build.sdk_name,
+            package_build.resources,
+            &mut opts,
+            archive_icon,
+        )?;
     }
     let plist = ctx
         .own

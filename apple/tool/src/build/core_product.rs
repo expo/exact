@@ -287,6 +287,8 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.popover_side =
+            resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
         self.select_app_providers(plan, manifest, standalone)
@@ -893,6 +895,7 @@ fn dynamic_recipe(
         (true, "exact_arrangement"),
         (true, "exact_date_input"),
         (true, "exact_field_length"),
+        (true, "exact_popover_side"),
         (true, "exact_wall_clock"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
@@ -1001,6 +1004,7 @@ pub struct CoreArchivePlan {
     pub mac_paste: bool,
     pub composition: bool,
     pub field_length: bool,
+    pub popover_side: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
     pub mac_text_export: bool,
@@ -1178,6 +1182,7 @@ fn host_cfgs(
         (mac && dynamic, DYNAMIC),
         (mac && plan.shared_settings, SHARED_SETTINGS),
         (mac && plan.interest, "exact_interest"),
+        (plan.popover_side, "exact_popover_side"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.selection_events, "exact_selection_events"),
