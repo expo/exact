@@ -1155,7 +1155,7 @@ impl Emitter<'_> {
         let Some(merged) = &self.merged else {
             return list(body, |s| self.stmt(s, bound));
         };
-        let body = contract_lower::expr::merge_updates(body, &self.checked.types.shapes, |name| {
+        let body = contract_lower::merge_updates(body, &self.checked.types.shapes, |name| {
             !bound.contains(&name) && self.root.states.iter().any(|s| s.name == name)
         });
         if matches!(body, std::borrow::Cow::Owned(_)) {

@@ -4,12 +4,10 @@
 //! (a re-inference at every node made deep expressions quadratic).
 
 use crate::{err, LowerError, Lowerer};
-use contract_syntax::{inline::calls, BinOp, Expr, Span, Stmt, TemplatePart, UnOp};
+use contract_syntax::{BinOp, Expr, Span, TemplatePart, UnOp};
 use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
 use exact_plan::{Opcode, Stdlib};
-use std::borrow::Cow;
-use std::collections::BTreeMap;
 
 pub(crate) struct LocalScope<'a> {
     pub(crate) scope: &'a Scope,
@@ -1010,124 +1008,6 @@ fn compile_let(
     *locals -= 1;
     asm.drop_local();
     Ok(ty)
-}
-
-/// Combine self-updates after analysis has proved their fields disjoint (LLP 1249 D3).
-/// Both the Plan and Lean consume this block.
-pub fn merge_updates<'a>(
-    body: &'a [Stmt],
-    shapes: &contract_types::Shapes,
-    is_slot: impl Fn(&str) -> bool,
-) -> Cow<'a, [Stmt]> {
-    let steps = || calls::straight_line(body);
-    let choices: BTreeMap<_, _> = steps()
-        .enumerate()
-        .filter_map(|(i, s)| calls::field_choice(s, &is_slot).map(|update| (i, update)))
-        .collect();
-    let mut groups = BTreeMap::new();
-    for (i, original) in steps().enumerate() {
-        let stmt = choices.get(&i).unwrap_or(original);
-        let Stmt::Assign { target, expr, .. } = stmt else {
-            continue;
-        };
-        if let Some((base, fields)) = calls::self_update(target, expr, &is_slot) {
-            groups.entry(target).or_insert_with(Vec::new).push((
-                i,
-                base,
-                fields,
-                expr.span(),
-                stmt.span(),
-            ));
-        }
-    }
-    groups.retain(|_, updates| updates.len() > 1);
-    if groups.is_empty() {
-        return Cow::Borrowed(body);
-    }
-
-    let mut edits = BTreeMap::new();
-    for (target, updates) in groups {
-        let &(last, base, _, span, store) = updates.last().unwrap();
-        let shape = shapes.record_update_shape(span);
-        // Record construction evaluates in declaration order. Only adjacent
-        // updates already in that order can use their expressions directly.
-        let inline = last + 1 == updates[0].0 + updates.len()
-            && shape.as_ref().is_some_and(|shape| {
-                updates
-                    .iter()
-                    .flat_map(|u| u.2)
-                    .map(|field| {
-                        let Expr::NamedArg(name, ..) = field else {
-                            unreachable!()
-                        };
-                        shapes.field(shape, name).unwrap().0
-                    })
-                    .is_sorted()
-            });
-        let mut fields = Vec::new();
-        for (i, _, args, _, _) in updates {
-            let at = edits.entry(i).or_insert_with(Vec::new);
-            for arg in args {
-                if inline {
-                    fields.push(arg.clone());
-                    continue;
-                }
-                let Expr::NamedArg(key, value, site) = arg else {
-                    unreachable!()
-                };
-                let name = format!("@field{i}_{}", at.len());
-                at.push(Stmt::Let {
-                    name: name.clone(),
-                    expr: *value.clone(),
-                    span: *site,
-                });
-                fields.push(Expr::NamedArg(
-                    key.clone(),
-                    Box::new(Expr::Ident(name, *site)),
-                    *site,
-                ));
-            }
-        }
-        let expr = match shape {
-            Some(name) if shapes.map[&name].len() == fields.len() => Expr::Call(name, fields, span),
-            _ => Expr::RecordUpdate {
-                base: Box::new(base.clone()),
-                fields,
-                span,
-            },
-        };
-        edits.get_mut(&last).unwrap().push(Stmt::Assign {
-            target: target.clone(),
-            expr,
-            span: store,
-        });
-    }
-    // Number leaves as straight_line does. Only open a call if a replacement
-    // needs its bindings. Other calls keep their own scope and Lean callee.
-    fn apply(
-        body: &[Stmt],
-        edits: &mut BTreeMap<usize, Vec<Stmt>>,
-        step: &mut usize,
-    ) -> Option<Vec<Stmt>> {
-        let mut out = None;
-        for (i, stmt) in body.iter().enumerate() {
-            let change = if let Stmt::Call { body, .. } = stmt {
-                apply(body, edits, step)
-            } else {
-                let change = edits.remove(step);
-                *step += 1;
-                change
-            };
-            if let Some(replacement) = change {
-                out.get_or_insert_with(|| body[..i].to_vec())
-                    .extend(replacement);
-            } else if let Some(out) = &mut out {
-                out.push(stmt.clone());
-            }
-        }
-        out
-    }
-    Cow::Owned(apply(body, &mut edits, &mut 0).expect("a group replaces at least one statement"))
 }
 
 /// `Shape(field=expr, …)` (LLP 1035.005.000 D3) and `base with { field: expr, … }`
