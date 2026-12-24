@@ -2,6 +2,14 @@
 
 use std::borrow::Cow;
 
+// The shared frame prelude declares shading even in f32-only hooks. Only
+// the first line of the assembled shader can opt into specialization.
+pub(crate) fn optional_features(source: &str) -> bool {
+    source
+        .strip_prefix("// exact:optional-features")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(line_break))
+}
+
 /// Only the frame prelude's sentinel has a half-precision counterpart. Other
 /// constants named SHADING_LIMIT belong to the shader.
 const FRAME_LIMIT: &str = "const SHADING_LIMIT = 3.0e38;";

@@ -624,6 +624,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_material_can_pass_f32_varyings_to_the_frame_prelude() {
+        let source = [
+            super::hooks::MATERIAL_WGSL,
+            super::hooks::MATERIAL_SHADOWS_WGSL,
+            "@fragment fn fs(input: Varying) -> @location(0) vec4f {
+                let n = normalize(input.normal);
+                let v = view_direction(input.world);
+                let l = -frame.sun_direction_illuminance.xyz;
+                return vec4f(brdf(n, v, l, input.color.rgb, 0.1, 0.4), 1.0);
+            }",
+        ]
+        .join("\n");
+        exact_gpu::shaders::interface_digest(&source).unwrap();
+    }
+
     /// Hook shaders over `FRAME_WGSL` and `MATERIAL_WGSL` + `MATERIAL_SHADOWS_WGSL`
     /// specialize cleanly across all four `(SHADER_F16, SHADER_EARLY_DEPTH_TEST)`
     /// combinations, validate with only the exact capabilities for each mode, keep
@@ -634,7 +650,7 @@ mod tests {
         use exact_gpu::wgpu::{self, naga};
 
         let frame_hook = format!(
-            "{}\n{}",
+            "// exact:optional-features\n{}\n{}",
             super::hooks::FRAME_WGSL,
             r#"
             struct HookUniform { tint: vec4<f32>, weight: f32 }
@@ -658,7 +674,7 @@ mod tests {
         );
 
         let material_hook = format!(
-            "{}\n{}\n{}",
+            "// exact:optional-features\n{}\n{}\n{}",
             super::hooks::MATERIAL_WGSL,
             super::hooks::MATERIAL_SHADOWS_WGSL,
             r#"

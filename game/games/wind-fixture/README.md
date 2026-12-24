@@ -11,7 +11,8 @@ game_render::Wind, shaders = game_render::shaders::SHADERS)`.
   (`exact-game-render:material`, `exact-game-render:material_shadows`) and
   `render/wgsl/wind.wgsl` in front of each, so they are ordinary shader assets.
 - `render/shaders/sky.wgsl`: a dusk sky in the background stage, after
-  `exact-game-render:frame`. The hook passes `gpu.device.features()` to
+  `exact-game-render:frame`. The first prelude, `render/wgsl/optional.wgsl`,
+  opts only the sky into specialization. The hook passes `gpu.device.features()` to
   `shaders::sky::module_for`. Where granted, early depth skips the sky behind
   reeds and the ground, and half precision blends the gradient. Directions and
   exposure stay in f32.

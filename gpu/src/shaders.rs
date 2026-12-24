@@ -11,8 +11,9 @@
 //!
 //! **A candidate is admitted only if it validates and its interface is the
 //! one the binary binds.** On native hosts [`set_shader`] checks the portable
-//! f32 shader and any half-precision variant, with and without early depth.
-//! Write `alias shading = f32;` for optional half arithmetic. An explicit
+//! f32 shader. A first line of `// exact:optional-features` also checks
+//! `alias shading = f32;` in half precision and permits early depth tests
+//! with a validated fallback. An explicit
 //! `enable f16;` has no portable baseline and is refused.
 //! The interface digest covers entry points, bindings, layouts, vertex inputs,
 //! outputs and overrides. A mismatch names the shader and both digests.
@@ -40,10 +41,12 @@
 //! [`Frame::shader_generation`]: crate::Frame::shader_generation
 
 mod specialize;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use specialize::check_variants;
 pub use specialize::specialize;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use exact_gpu_reflect::interface_digest;
+pub use exact_gpu_reflect::{inspect, interface_digest};
 
 use crate::wgpu;
 use std::borrow::Cow;
@@ -83,7 +86,7 @@ pub fn validate_shader(name: &str, text: &str, expected: Option<u64>) -> Result<
     #[cfg(target_arch = "wasm32")]
     let digest = {
         if specialize::enables_f16(text) {
-            return Err(format!("shader `{name}` requires f16. Use `alias shading = f32;` for optional half precision."));
+            return Err(format!("shader `{name}` requires f16. Start the shader with `// exact:optional-features` and use `alias shading = f32;` for optional half precision."));
         }
         expected.unwrap_or(0)
     };
@@ -145,7 +148,11 @@ pub fn shader_module_for(
 ) -> wgpu::ShaderModuleDescriptor<'static> {
     let map = SHADERS.read().unwrap_or_else(|e| e.into_inner());
     let source = if let Some(entry) = map.get(name) {
-        specialize(&entry.text, features).into_owned()
+        if specialize::optional_features(&entry.text) {
+            specialize(&entry.text, features).into_owned()
+        } else {
+            entry.text.clone()
+        }
     } else {
         let mut named = UNREGISTERED.lock().unwrap_or_else(|e| e.into_inner());
         if !named.contains(&name) {

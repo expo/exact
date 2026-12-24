@@ -80,8 +80,22 @@ fn a_shader_is_registered_at_its_interface_and_refused_off_it() {
     set_shader("t_ok", FS.replace("1.0", "0.5"), Some(digest)).unwrap();
     assert!(shader_source("t_ok").unwrap().contains("0.5"));
 
+    // A prelude can define shading in a shader that only ever uses f32.
+    let plain = "alias shading = f32;
+        @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+            let x: shading = p.x;
+            return vec4f(x);
+        }";
+    set_shader("t_plain", plain.into(), None).unwrap();
+    let desc = exact_gpu::shaders::shader_module_for("t_plain", wgpu::Features::SHADER_F16);
+    let wgpu::ShaderSource::Wgsl(text) = desc.source else {
+        panic!("WGSL")
+    };
+    assert_eq!(text, plain);
+
     // Compiling any of the four variants leaves the registered interface intact.
     let hook = concat!(
+        "// exact:optional-features\n",
         "alias shading = f32; const SHADING_LIMIT = 3.0e38;\n",
         "struct Params { tint: vec4<f32> }\n",
         "@group(0) @binding(0) var<uniform> params: Params;\n",
@@ -129,13 +143,13 @@ fn a_shader_is_registered_at_its_interface_and_refused_off_it() {
     }
 
     // `alias shading = f32;` leaking into a uniform or failing under f16 is refused at admission.
-    let bad_shading_uniform = "alias shading = f32;\nstruct U { c: vec4<shading> }\n@group(0) @binding(0) var<uniform> u: U;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u.c); }";
+    let bad_shading_uniform = "// exact:optional-features\nalias shading = f32;\nstruct U { c: vec4<shading> }\n@group(0) @binding(0) var<uniform> u: U;\n@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(u.c); }";
     let err = set_shader("t_bad_shading_uniform", bad_shading_uniform.into(), None).unwrap_err();
     assert!(
         err.contains("SHADER_F16") && err.contains("uniform"),
         "{err}"
     );
-    let bad_shading_type = "alias shading = f32;\n@fragment fn fs() -> @location(0) vec4<f32> { let x: vec3<shading> = vec3<f32>(1.0); return vec4<f32>(vec3<f32>(x), 1.0); }";
+    let bad_shading_type = "// exact:optional-features\nalias shading = f32;\n@fragment fn fs() -> @location(0) vec4<f32> { let x: vec3<shading> = vec3<f32>(1.0); return vec4<f32>(vec3<f32>(x), 1.0); }";
     let err = set_shader("t_bad_shading_type", bad_shading_type.into(), None).unwrap_err();
     assert!(err.contains("SHADER_F16"), "{err}");
 }

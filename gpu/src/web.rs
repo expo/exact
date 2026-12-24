@@ -309,14 +309,10 @@ pub async fn shader_check(name: &str, text: &str) -> bool {
         ERROR.with(|s| *s.borrow_mut() = error);
         return false;
     }
-    // A hook can use either generated descriptor. Compile each distinct
-    // variant before replacing the live registry.
-    let baseline = crate::shaders::specialize(text, wgpu::Features::empty());
-    if !check_variant(&device, name, &baseline).await {
-        return false;
-    }
-    let granted = crate::shaders::specialize(text, device.features());
-    granted == baseline || check_variant(&device, name, &granted).await
+    crate::shaders::check_variants(text, device.features(), async |source| {
+        check_variant(&device, name, source).await
+    })
+    .await
 }
 
 async fn check_variant(device: &wgpu::Device, name: &str, text: &str) -> bool {

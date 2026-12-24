@@ -14,8 +14,8 @@
 //! that name at run time (LLP 1030 D8: the WGSL travels as an asset, never as
 //! a string in the binary; `exact_gpu::shaders`, stripping `@early_depth_test`
 //! and keeping `alias shading = f32;`) — and `module_for(features)`, which
-//! specializes that text for optional `SHADER_F16` and
-//! `SHADER_EARLY_DEPTH_TEST` support; `entry::VS`, `entry::FS`; one
+//! specializes shaders whose first line is `// exact:optional-features`
+//! for `SHADER_F16` and `SHADER_EARLY_DEPTH_TEST`; `entry::VS`, `entry::FS`; one
 //! `BindGroupLayoutEntry` const per binding (`U`, `CHILDREN`, …) — its
 //! visibility the stages that use it, a float texture filterable exactly
 //! when some entry point samples it with a sampler — and a `GROUP_n`
@@ -124,17 +124,24 @@ fn validated_with(
 fn validated_variant(
     source: &str,
     caps: Capabilities,
+    optional: bool,
 ) -> Result<(Module, ModuleInfo, String), String> {
-    let (module, info) =
-        validated_with(source, caps | Capabilities::EARLY_DEPTH_TEST).map_err(|e| e.message)?;
-    optional::check_invariants(&module, &info)?;
-    if module
-        .entry_points
-        .iter()
-        .any(|ep| ep.early_depth_test.is_some())
-    {
-        let baseline = specialize::specialize_wgsl(source, false, false);
-        validated_with(&baseline, caps).map_err(|e| e.message)?;
+    let allowed = if optional {
+        caps | Capabilities::EARLY_DEPTH_TEST
+    } else {
+        caps
+    };
+    let (module, info) = validated_with(source, allowed).map_err(|e| e.message)?;
+    if optional {
+        optional::check_invariants(&module, &info)?;
+        if module
+            .entry_points
+            .iter()
+            .any(|ep| ep.early_depth_test.is_some())
+        {
+            let baseline = specialize::specialize_wgsl(source, false, false);
+            validated_with(&baseline, caps).map_err(|e| e.message)?;
+        }
     }
     let canon = Shader {
         name: "",
@@ -148,11 +155,18 @@ fn validated_variant(
 fn validated_canon(source: &str) -> Result<(Module, ModuleInfo, String), String> {
     // A body-only edit can require f16 without changing the interface.
     // Grant it only to the specialization, never to the registered source.
-    let base = validated_variant(source, WEBGPU_CAPABILITIES)?;
+    let optional = specialize::optional_features(source);
+    let base = validated_variant(source, WEBGPU_CAPABILITIES, optional)?;
+    if !optional {
+        return Ok(base);
+    }
     if let std::borrow::Cow::Owned(half) = specialize::specialize_wgsl(source, true, true) {
-        let (_, _, canon) =
-            validated_variant(&half, WEBGPU_CAPABILITIES | Capabilities::SHADER_FLOAT16)
-                .map_err(|e| format!("SHADER_F16 specialized variant: {e}"))?;
+        let (_, _, canon) = validated_variant(
+            &half,
+            WEBGPU_CAPABILITIES | Capabilities::SHADER_FLOAT16,
+            true,
+        )
+        .map_err(|e| format!("SHADER_F16 specialized variant: {e}"))?;
         if canon != base.2 {
             return Err("SHADER_F16 changes the reflected interface. Keep shading out of buffers, stage inputs and outputs, and overrides.".into());
         }

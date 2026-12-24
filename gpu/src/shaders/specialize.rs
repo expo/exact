@@ -8,6 +8,7 @@
 mod lexer;
 
 use crate::wgpu;
+pub(super) use lexer::optional_features;
 use std::borrow::Cow;
 
 /// Specialize a portable shader for the features granted by the device.
@@ -31,21 +32,36 @@ pub fn specialize(source: &str, features: wgpu::Features) -> Cow<'_, str> {
     )
 }
 
+// A live edit must compile through either generated descriptor.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) async fn check_variants(
+    text: &str,
+    features: wgpu::Features,
+    mut check: impl AsyncFnMut(&str) -> bool,
+) -> bool {
+    if !optional_features(text) {
+        return check(text).await;
+    }
+    let baseline = specialize(text, wgpu::Features::empty());
+    if !check(&baseline).await {
+        return false;
+    }
+    let granted = specialize(text, features);
+    granted == baseline || check(&granted).await
+}
+
 // Web registration is synchronous. Reject mandatory f16 even when the
 // current browser grants it, since the next device may need the fallback.
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(super) fn enables_f16(source: &str) -> bool {
-    if !source.contains("f16") || !source.contains("enable") {
-        return false;
-    }
     let mut tokens = lexer::Tokens(source);
     while let Some(word) = tokens.next() {
-        if word == "enable"
-            && tokens
-                .by_ref()
-                .take_while(|t| *t != ";")
-                .any(|t| t == "f16")
-        {
+        // WGSL directives precede every declaration.
+        if !matches!(word, "enable" | "requires" | "diagnostic") {
+            break;
+        }
+        let mut directive = tokens.by_ref().take_while(|t| *t != ";");
+        if directive.any(|t| word == "enable" && t == "f16") {
             return true;
         }
     }
@@ -59,7 +75,7 @@ mod tests {
     const ALL: wgpu::Features =
         wgpu::Features::SHADER_F16.union(wgpu::Features::SHADER_EARLY_DEPTH_TEST);
 
-    const HOOK_SHADER: &str = r#"
+    const HOOK_SHADER: &str = r#"// exact:optional-features
 // Comment mentioning alias shading = f32; const SHADING_LIMIT = 3.0e38; and @early_depth_test(force)
 /* Nested /* block */ comment with @early_depth_test(force) and enable f16; */
 override MATTE: bool = false;
@@ -88,6 +104,26 @@ fn fs_cutout(v: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(vec3<f32>(c), u.tint.a);
 }
 "#;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn web_replacement_must_compile_in_the_granted_precision() {
+        let body = "alias shading = f32;
+            @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+                let x: shading = p.x;
+                return vec4f(f32(x));
+            }";
+        let opted_in = format!("// exact:optional-features\r\n{body}");
+        let accepts = |text: &str, features| {
+            crate::block_on(check_variants(text, features, async |wgsl| {
+                exact_gpu_reflect::naga::front::wgsl::parse_str(wgsl).is_ok()
+            }))
+        };
+        assert!(accepts(body, ALL));
+        assert!(accepts(&opted_in, wgpu::Features::empty()));
+        assert!(!accepts(&opted_in, wgpu::Features::SHADER_F16));
+        assert!(accepts(&opted_in.replace("= p.x", "= shading(p.x)"), ALL));
+    }
 
     #[test]
     fn web_registration_refuses_only_explicit_f16_directives() {

@@ -399,7 +399,7 @@ fn the_interface_digest_ignores_the_text_and_follows_the_interface() {
 fn optional_f16_arithmetic_and_early_depth_preserve_layout_and_digest() {
     use exact_gpu_reflect::{interface_digest, reflect_with_digest};
 
-    let base = r#"
+    let base = r#"// exact:optional-features
 alias shading = f32;
 struct Params { view_proj: mat4x4<f32>, tint: vec3<f32>, exposure: f32 }
 @group(0) @binding(0) var<uniform> params: Params;
@@ -474,6 +474,7 @@ fn f16_in_uniform_buffers_is_refused_for_adreno_portability() {
         ),
     ];
     for (label, source) in cases {
+        let source = &format!("// exact:optional-features\n{source}");
         let e1 = reflect("u16", source).unwrap_err();
         let e2 = interface_digest(source).unwrap_err();
         assert!(
@@ -541,6 +542,7 @@ fn f16_specialized_variant_is_validated_and_interface_drift_is_refused() {
         ),
     ];
     for (label, source, expected) in cases {
+        let source = &format!("// exact:optional-features\n{source}");
         let e1 = reflect("bad_f16", source).unwrap_err();
         let e2 = interface_digest(source).unwrap_err();
         assert!(
@@ -564,15 +566,17 @@ fn early_depth_test_invariants_and_strict_inspect_are_enforced() {
             &format!("@fragment @early_depth_test({mode}) fn fs"),
         );
         let (_, d1) = reflect_with_digest("cd", plain).unwrap();
+        let with_mode = format!("// exact:optional-features\n{with_mode}");
         let (_, d2) = reflect_with_digest("cd", &with_mode).unwrap();
         assert_eq!(d1, d2, "{mode}");
-        let no_depth = format!("@fragment @early_depth_test({mode}) fn fs() -> @location(0) vec4f {{ return vec4f(1.0); }}");
+        let no_depth = format!("// exact:optional-features\n@fragment @early_depth_test({mode}) fn fs() -> @location(0) vec4f {{ return vec4f(1.0); }}");
         reflect("color", &no_depth).unwrap();
     }
 
     // Force allows reading a `read_write` storage buffer (written only by another entry point)
     // and writing `var<private>` / local state.
     let force_read_only = concat!(
+        "// exact:optional-features\n",
         "@group(0) @binding(0) var<storage, read_write> data: array<u32>;\n",
         "@group(0) @binding(1) var<storage, read_write> counter: array<atomic<u32>>;\n",
         "var<private> scratch: f32 = 0.0;\n",
@@ -660,6 +664,7 @@ fn early_depth_test_invariants_and_strict_inspect_are_enforced() {
         ),
     ];
     for (label, source, expected) in bad_cases {
+        let source = &format!("// exact:optional-features\n{source}");
         let e1 = reflect("bad_early", source).unwrap_err();
         let e2 = interface_digest(source).unwrap_err();
         assert!(
