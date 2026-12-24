@@ -756,10 +756,13 @@ pub(crate) fn wire(
                 || selection.fields,
             plan.facts.mounted_refs,
         )?);
-        script.push_if(
-            plan.facts.mounted_refs,
-            include_str!("mounted-references.js"),
-        );
+        if plan.facts.mounted_refs {
+            script.push_str(&crate::routes::select_template(
+                include_str!("mounted-references.js"),
+                "interest",
+                crate::tooltip::has_interest(plan),
+            ));
+        }
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
