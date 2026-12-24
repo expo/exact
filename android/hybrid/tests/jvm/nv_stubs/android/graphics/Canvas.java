@@ -103,6 +103,10 @@ public class Canvas {
         ops.add(new DrawOp("translate", dx, dy, 0, 0, 0, 255, false, false));
     }
 
+    public void rotate(float degrees) {
+        rotate(degrees, 0, 0);
+    }
+
     public void rotate(float degrees, float px, float py) {
         ops.add(new DrawOp("rotate", degrees, px, py, 0, 0, 255, false, false));
     }

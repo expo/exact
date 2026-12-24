@@ -1060,8 +1060,10 @@ class ExactCanvasView(
         punch: NativeViewPreLayerPunch?, canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float,
     ) {
         if (!EXACT_HOLES_ENABLED || punch == null || edges.recording) return
-        val apart = if (edges.stretches(activeScrollId)) activeScrollId else gestures.hiddenReorderRowId
-        punch(canvas, node, wPx, hPx, density, height.toFloat(), apart, gestures::transformFor, ::punchVideoShape)
+        punch(
+            canvas, node, wPx, hPx, density, height.toFloat(), gestures.hiddenReorderRowId, gestures::transformFor,
+            edges.holes(scene, activeScrollId, ::punchVideoShape),
+        )
     }
 
     private fun isPointOverContractOverlay(event: MotionEvent): Boolean {

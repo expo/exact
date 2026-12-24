@@ -109,7 +109,7 @@ internal class ExactNativeViewHost private constructor(
         canvasView.nativeViewPreLayerPunch = ::punchNativeViewDescendants
         canvasView.nativeViewPunchClipOut = ::applyCanvasPunchClipOut
         canvasView.hasVisibleNativeViewAt = ::hasVisibleNativeViewAt
-        canvasView.edges.surfaces += ::showsSurface
+        canvasView.edges.behind += ::staysBehind
         canvasView.setOnGenericMotionListener { _, ev -> canvasView.handleNativeGenericMotion(ev) }
         try {
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
@@ -232,9 +232,20 @@ internal class ExactNativeViewHost private constructor(
         return punchClipScratch.clipOutAll(canvas, b.canvasPunchExclusions, density, wPx, hPx)
     }
 
-    private fun showsSurface(scroller: Int): Boolean = bindings.any { (id, binding) ->
-        !binding.isHidden && resolveFactory(binding.tag).requiresSeparateSurface() &&
-            generateSequence(scene.nodes[id]) { scene.nodes[it.parentId] }.any { it.id == scroller }
+    /**
+     * Whether [scroller] shows a view with a surface of its own, which no recording holds, or one
+     * that lies under a view outside the scroller. That view shows only what is behind the canvas.
+     */
+    private fun staysBehind(scroller: Int): Boolean {
+        val (inside, outside) = bindings.values.filter { !it.isHidden && it.instance != null }
+            .partition { scene.isWithin(it.nodeId, scroller) }
+        return inside.any { row ->
+            resolveFactory(row.tag).requiresSeparateSurface() || outside.any { over ->
+                over.leftPx < row.leftPx + row.widthPx && row.leftPx < over.leftPx + over.widthPx &&
+                    over.topPx < row.topPx + row.heightPx && row.topPx < over.topPx + over.heightPx &&
+                    rootLayout.indexOfChild(over.viewport) > rootLayout.indexOfChild(row.viewport)
+            }
+        }
     }
 
     private fun isVisibleNativeView(nodeId: Int): Boolean {
@@ -657,6 +668,7 @@ internal class ExactNativeViewHost private constructor(
             canvasView.nativeViewPreLayerPunch = null
             canvasView.nativeViewPunchClipOut = null
             canvasView.hasVisibleNativeViewAt = null
+            canvasView.edges.behind = emptyList()
             canvasView.setOnGenericMotionListener(null)
             accessibilityManager?.removeAccessibilityStateChangeListener(accessibilityStateListener)
         } catch (t: Throwable) {

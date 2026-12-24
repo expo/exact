@@ -195,8 +195,8 @@ internal class NativeBinding(
     fun drawInRow(canvas: Canvas, opacity: Float) {
         val w = widthPx.toFloat()
         val h = heightPx.toFloat()
-        @Suppress("DEPRECATION")
-        val save = if (opacity < 0.999f) canvas.saveLayerAlpha(0f, 0f, w, h, (opacity * 255f).roundToInt()) else canvas.save()
+        val alpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
+        val save = if (alpha < 255) canvas.saveLayerAlpha(0f, 0f, w, h, alpha) else canvas.save()
         if (maxOf(rTLPx, rTRPx, rBRPx, rBLPx) > 0.5f) {
             val radii = floatArrayOf(rTLPx, rTLPx, rTRPx, rTRPx, rBRPx, rBRPx, rBLPx, rBLPx)
             canvas.clipPath(Path().apply { addRoundRect(0f, 0f, w, h, radii, Path.Direction.CW) })

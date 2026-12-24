@@ -95,7 +95,7 @@ internal object VideoPlaybackTest {
         val clip = Clip()
         clip.scene.nodes.getValue(1).parentId = 2
         clip.scene.nodes[2] = SceneNode(2).apply { children = intArrayOf(1) }
-        val still = clip.canvas.edges.surfaces.single()
+        val still = clip.canvas.edges.behind.single()
         check(still(2) && !still(3)) { "the list that shows the video, and no other, stays still" }
         clip.leaveAndReturn { check(!still(2)) { "a list whose video is off screen stretches" } }
     }
