@@ -298,7 +298,8 @@ pub(crate) fn script(
             census.settings.as_ref(),
         )?);
     }
-    let adoption_inputs = crate::viewport_list::adoption(plan);
+    let adoption_inputs =
+        crate::viewport_list::select(plan, !persisted_slots.is_empty(), page.window_baked);
     let mut published = String::new();
     let initial = js.len();
     for (i, id) in reached.iter().enumerate() {
@@ -521,10 +522,9 @@ pub(crate) fn script(
         .view_nodes()
         .any(|(site, _)| shapes.site(site).is_some());
     let mut adopt_site = page.cold.bind_action(plan, shaped);
-    let adopt_window = page.window_baked && adoption_inputs.structural;
     adopt_site.push_if(
-        adopt_window,
-        "if(row.windowPitch!==undefined)windowRows(node,row);",
+        adoption_inputs.window,
+        "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);",
     );
     if !controls.ordinary && controls.activates_early() {
         crate::control::admission::writer();
@@ -1124,7 +1124,7 @@ pub(crate) fn script(
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()
                 }),
             census.list_windows,
-            page.window_baked,
+            page.window_baked.then_some(adoption_inputs),
             viewport_lists,
             kinds.contains(&E::Intersect),
             (
@@ -1234,15 +1234,8 @@ pub(crate) fn script(
     let mut adoption = crate::routes::requests::adopt(plan).to_owned();
     if isolated {
         let capture = locals.then_some(&instance_slots);
-        adoption_inputs.wire(
-            plan,
-            (&mut head, &mut js),
-            &projection,
-            defer,
-            adopt_window,
-            capture,
-        )?;
-        if adopt_window {
+        adoption_inputs.wire(plan, (&mut head, &mut js), &projection, defer, capture)?;
+        if adoption_inputs.window {
             adoption.patch("adopt(r,view());", "publishedView(adopt);")?;
         } else {
             adoption.patch("view()", "publishedView()")?;
@@ -1315,6 +1308,11 @@ pub(crate) fn script(
             } else if defer {
                 // With no queued press, the first live view can stamp the
                 // published rows without running the initializers twice.
+                js.push_if(
+                    development,
+                    "if(globalThis.exactSessionCold)publishedView();",
+                );
+                js.push_if(development && page.cold.actions(), "else ");
                 js.push_if(page.cold.actions(), "if(r._log?.length)publishedView();");
             } else {
                 js.push_str(&adoption);

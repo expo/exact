@@ -1033,10 +1033,10 @@ for (const mode of ['release','development']) {
     const html = readFileSync(join(dir, 'index.html'), 'utf8');
     expect(html).not.toMatch(/publishedView|adoptOnce|awaitingSample|first\.previousElementSibling/);
   });
-  for (const [kind, source] of Object.entries(lists)) {
-    test(`${kind} puts surviving rows before the tail in ${mode}`, async () => {
+  for (const engine of ['chromium','firefox']) for (const [kind, source] of Object.entries(lists)) {
+    test(`${engine} ${kind} puts surviving rows before the tail in ${mode}`, async () => {
       const dir = publication(kind, 'lists', mode, source);
-      const browser = await observedBrowser();
+      const browser = await observedBrowser(engine);
       const windowed = kind === 'window';
       try {
         for (const focus of [windowed ? 1 : 2, 3]) {
@@ -1073,3 +1073,20 @@ for (const mode of ['release','development']) {
     }, 15000);
   }
 }
+
+test('a cold session stamps window rows without starting a live band', async () => {
+  const dir = publication('window', 'lists', 'development', lists.window);
+  const browser = await observedBrowser();
+  const origin = site(dir);
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript(() => { globalThis.exactSessionCold = true; });
+    await page.goto(origin.url);
+    const list = page.locator('[data-exact-list]');
+    expect(await list.evaluate(n => [
+      n.querySelectorAll('[role=listitem][data-k^="w:"]').length,
+      n.windowRowWork?.discovered ?? 0,
+      n.windowRowWork?.frames ?? 0,
+    ])).toEqual([3, 0, 0]);
+  } finally { await browser.close().finally(origin.close); }
+});

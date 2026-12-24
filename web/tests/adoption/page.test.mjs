@@ -150,10 +150,23 @@ pages.keptChoice = pages.choice.replace(`      if page.navigationType == "":
         Choice`);
 pages.viewportChoice = pages.keptChoice.replace('navigationType: string', 'width: number')
   .replace('exactPage()', 'exactViewport()').replace('page.navigationType == ""', 'page.width < 1000');
+pages.clockChoice = pages.keptChoice.replace('navigationType: string', 'epochAtZero: number')
+  .replace('exactPage()', 'exactTime()').replace('page.navigationType == ""', 'page.epochAtZero == 0');
 pages.savedChoice = pages.keptChoice.replace('resource page = exactPage() as shape Page', 'state ready = false persist')
   .replace('page.navigationType == ""', '!ready');
-pages.savedProp = pages.savedChoice.replace('for name in (!ready ? ["blue"] : ["green"]) key=1:', 'for i in [1] key=i:')
+const savedProp = pages.savedChoice.replace('for name in (!ready ? ["blue"] : ["green"]) key=1:', 'for i in [1] key=i:')
   .replace('name=name', 'name=ready ? "green" : "blue"');
+pages.coldProp = savedProp.replace('  state picked', '  resource page = exactPage() as shape Page\n  state picked')
+  .replace('      text picked', '      text picked\n      text page.navigationType');
+pages.savedProp = savedProp.replace('      text picked', '      text picked\n      if picked == "":\n        text "Waiting"\n      input aria-label="Tail"');
+pages.windowRetry = pages.retry.replace('  state allowed', '  state ready = false persist\n  state allowed')
+  .replace('      Badge(ready=page.navigationType != "")', `      Badge(ready=ready)
+      list listStyle="none" virtualized=true height=200 estimated-item-height=100:
+        for i in range(40) key=i:
+          column height=100:
+            if ready:
+              text "Ready"
+            input aria-label=\`Note \${i + 1}\``);
 pages.counted = pages.badge.replace('  view:', `  state count = 0
   action add:
     count = count + 1
@@ -232,8 +245,11 @@ afterAll(async () => {
 });
 
 for (const mode of ['release', 'development']) {
-  for (const kind of Object.keys(pages)) test(`${kind} at first activation in ${mode}`, async () => {
+  for (const kind of Object.keys(pages).filter(k => k !== 'coldProp' || mode === 'development')) test(`${kind} at first activation in ${mode}`, async () => {
     const dir = published.dirs.get(kind + '/' + mode);
+    const html = readFileSync(join(dir, 'index.html'), 'utf8');
+    if (kind === 'counted') expect(html.match(/init\?init\(\):/g)).toHaveLength(1);
+    if (kind === 'savedProp') expect(html).not.toContain('wanted=new Set(rows.map');
     const server = site(dir, 'script', html => kind === 'counted' ?
       html.replace('init?init():', 'init?(window.starts=(window.starts||0)+1,init()):') : html);
     const page = await browser.newPage();
@@ -242,17 +258,18 @@ for (const mode of ['release', 'development']) {
       const writeCase = ['localWrite', 'visitWrite'].includes(kind);
       const saved = ['savedChoice', 'savedProp'].includes(kind);
       const presses = ['keptChoice', 'routed'].includes(kind) ? 2 :
-        saved || kind === 'choice' || kind === 'viewportChoice' ? 1 : 0;
+        saved || ['choice', 'viewportChoice', 'clockChoice'].includes(kind) ? 1 : 0;
       const refused = ['retry', 'rangeRetry'].includes(kind);
       if (kind === 'viewport' || retry || kind === 'viewportChoice') await page.setViewportSize({width:1280, height:800});
       const loaded = page.goto(server.url);
       await page.waitForSelector('input, button');
-      if (kind === 'persist' || kind === 'restored' || saved) {
-        const html = readFileSync(join(dir, 'index.html'), 'utf8');
+      if (['persist', 'restored', 'windowRetry', 'coldProp'].includes(kind) || saved) {
         const [prefix] = html.match(/exact:persist:v1:\w+:/);
         await page.evaluate(key => localStorage.setItem(key, 'true'), prefix + 'ready');
       }
-      if (writeCase) {
+      if (kind === 'coldProp') {
+        await page.evaluate(() => { globalThis.exactSessionCold = true; });
+      } else if (writeCase) {
         for (const name of ['Send', 'Change', 'Send']) await page.getByRole('button', {name}).click();
       } else if (kind === 'early') {
         for (const edit of ['A', 'B']) {
@@ -281,9 +298,14 @@ for (const mode of ['release', 'development']) {
       await loaded;
       const text = () => page.innerText('body');
       if (kind === 'persist') {
-        const html = readFileSync(join(dir, 'index.html'), 'utf8');
         const {bodyStart, end} = activationScript(html);
         expect(html.slice(bodyStart, end).match(/unrelated draft/g)).toHaveLength(1);
+      }
+      if (kind === 'coldProp') {
+        expect(await text()).toBe('blue');
+        expect(await page.evaluate(() => document.body.sessionHost.open('/'))).toEqual({Ok:'/'});
+        await page.getByRole('button').click();
+        return expect(await text()).toBe('green\ngreen');
       }
       if (writeCase) {
         const picked = () => page.getByText(/^blue/).innerText();
@@ -314,6 +336,14 @@ for (const mode of ['release', 'development']) {
         expect(await text()).toBe('Add\n1\nYes\nYes');
         expect(await page.evaluate(() => window.starts)).toBe(2);
       }
+      if (kind === 'windowRetry') {
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        expect(await page.locator('input').count()).toBe(3);
+        expect(await text()).toBe('Accept\n10\nNo');
+        await page.getByRole('button').evaluate(node => node.click());
+        await page.getByText('Ready', {exact:true}).nth(3).waitFor();
+        expect(await text()).toBe('Accept\n10\nYes' + '\nReady'.repeat(4));
+      }
       if (kind === 'retryRows') {
         expect(await text()).toBe('Accept\n10');
         await page.getByRole('button').evaluate(node => node.click());
@@ -324,7 +354,7 @@ for (const mode of ['release', 'development']) {
       }
       if (kind === 'unrelated') expect(await text()).toBe('Loaded\nYes\nYes');
       if (kind === 'unrelated' || kind === 'blurRetry') {
-        expect(readFileSync(join(dir, 'index.html'), 'utf8').includes('awaitingSample')).toBe(false);
+        expect(html).not.toContain('awaitingSample');
       }
       if (retry) {
         const locals = kind === 'retryLocals';
@@ -343,6 +373,8 @@ for (const mode of ['release', 'development']) {
       if (kind === 'badge') expect(await text()).toBe('Yes\nYes');
       if (kind === 'window') expect(await text()).toBe('Online\nOnline');
       const reverse = ['reverse', 'viewport', 'persist', 'nested', 'retryRows'].includes(kind);
+      const order = kind === 'windowRetry' ? [0, 1, 2, -1] : kind === 'triple' ? [2, 1, 0, 3] :
+        reverse ? [1, 0, 2] : [0, 1];
       expect(await page.evaluate(() => {
         const note = selected;
         return [
@@ -350,7 +382,7 @@ for (const mode of ['release', 'development']) {
           ...notes.slice(0, 2).map(node => [node.ariaLabel, node.value]),
           note === document.activeElement, note.selectionStart, note.selectionEnd, note.selectionDirection,
         ];
-      })).toEqual([kind === 'triple' ? [2, 1, 0, 3] : reverse ? [1, 0, 2] : [0, 1], ['Note 1', 'first draft'], ['Note 2', 'second draft'],
+      })).toEqual([order, ['Note 1', 'first draft'], ['Note 2', 'second draft'],
         true, 1, 4, 'backward']);
     } finally {
       server.close();

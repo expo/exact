@@ -214,8 +214,12 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
     }
     let mut initial = format!("[{}]", defaults.join(","));
     if let Some((baked, _)) = plan.facts.viewport_bake.get(&row.name.0) {
-        let inputs = crate::viewport_list::adoption(plan);
-        if inputs.structural || inputs.initialize {
+        if plan
+            .facts
+            .adoption
+            .get()
+            .is_some_and(|a| a.structural || a.initialize)
+        {
             initial = value(baked)?;
         }
     }
@@ -404,9 +408,12 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.after("do{changed=false;", "for(const i of platformRows){const row=resources[i],before=row.enabled;platformGate(row,forced.has(i));if(row.enabled!==before)changed=true;}",
         )?;
     }
-    let initialize =
-        !plan.facts.route_blur.get() && crate::viewport_list::adoption(plan).initialize;
-    if initialize {
+    let first_paint = plan
+        .facts
+        .adoption
+        .get()
+        .filter(|a| a.initialize && !plan.facts.route_blur.get());
+    if first_paint.is_some() {
         runtime.push_str("let awaitingSample=true;");
         runtime.after("commitView();", "awaitingSample=false;")?;
     }
@@ -563,9 +570,14 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     // Install handlers on a refused first paint without committing its
     // component scopes or initializing locals in the restored snapshot.
     let mut rollback = format!("prepared=view();{repaint}");
-    if initialize {
-        rollback =
-            format!("if(awaitingSample){{patch(r,prepared=publishedView());}}else{{{rollback}}}");
+    if let Some(inputs) = first_paint {
+        let first = if inputs.restore_window {
+            runtime.push_str("let restoringWindow=false;");
+            "restoringWindow=true;try{prepared=publishedView(patch);}finally{restoringWindow=false;}"
+        } else {
+            "patch(r,prepared=publishedView());"
+        };
+        rollback = format!("if(awaitingSample){{{first}}}else{{{rollback}}}");
     }
     runtime.patch(
         "putBack(saved);forced.clear();",

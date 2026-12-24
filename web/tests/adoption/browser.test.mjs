@@ -799,10 +799,10 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
 }
 
 const form = readFileSync(join(import.meta.dir, '../../../apps/web-fixture/form/app.contract'), 'utf8');
-for (const [kind, field, condition] of [
+for (const engine of ['chromium','firefox']) for (const [kind, field, condition] of [
   ['viewport', 'resource vp = exactViewport() as shape VP', 'current(vp) && vp.width < 1000'],
   ['preference', 'state ready = false persist', '!ready'],
-]) test(`opening the form keeps both editors across a ${kind} branch`, async () => {
+]) test(`${engine} opening the form keeps both editors across a ${kind} branch`, async () => {
   const source = 'type VP = { width: number }\n' + form
     .replace('component App:', `component App:
   ${field}
@@ -820,7 +820,7 @@ for (const [kind, field, condition] of [
       for i in [1, 2] key=i:
         input aria-label=\`Note \${i}\``);
   const fixture = publications({form:source});
-  const browser = await browserFor('chromium');
+  const browser = await browserFor(engine);
   try {
     for (const [mode, dir] of fixture.dirs) {
       const server = site(dir, 'script');

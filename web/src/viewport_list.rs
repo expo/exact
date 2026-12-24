@@ -11,6 +11,8 @@ type Checked<T> = Result<T, String>;
 #[derive(Clone, Default)]
 pub(crate) struct Adoption {
     pub structural: bool,
+    pub window: bool,
+    pub restore_window: bool,
     pub defaults: BTreeSet<u32>,
     pub current: BTreeSet<u32>,
     pub pending: BTreeSet<u32>,
@@ -31,12 +33,11 @@ pub(crate) fn undo_early(runtime: &mut String) -> Result<(), String> {
 }
 
 /// Only inputs to site selection, key order or local state need a cold projection.
-pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
+pub(crate) fn select<'a>(plan: &'a Plan, persisted: bool, baked: bool) -> &'a Adoption {
     plan.facts.adoption.get_or_init(|| {
         let mut a = Adoption::default();
-        if !crate::resource::sources::platforms(plan)
-            && !crate::web_persist::has_persisted_slots(plan)
-        {
+        let platforms = crate::resource::sources::platforms(plan);
+        if !platforms && !persisted {
             return a;
         }
         let mut init = Vec::new();
@@ -53,7 +54,7 @@ pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
         for (local, inputs) in [(false, placement(plan).collect()), (true, init)] {
             view_inputs(plan, inputs, true, |op, id| {
                 match op {
-                    Opcode::LoadSlot if plan.slots[id as usize].persist => {
+                    Opcode::LoadSlot if persisted && plan.slots[id as usize].persist => {
                         a.defaults.insert(id);
                     }
                     Opcode::LoadItem | Opcode::LoadBound | Opcode::LoadIndex
@@ -87,6 +88,8 @@ pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
                 }
             }
         }
+        a.window = baked && a.structural;
+        a.restore_window = a.window && a.initialize && platforms && !plan.facts.route_blur.get();
         a
     })
 }
@@ -116,16 +119,11 @@ impl Adoption {
         (head, js): (&mut String, &mut String),
         init: &str,
         defer: bool,
-        window: bool,
         capture: Option<&crate::routes::InstanceSlots>,
     ) -> Checked<()> {
         if defer {
             js.push_str("let adopted=false;function adoptOnce(rows){if(!adopted){adopt(r,rows);adopted=true;}}");
             js.after("function commitView(){", "adoptOnce(prepared);")?;
-            js.push_if(
-                plan.facts.development,
-                "if(globalThis.exactSessionCold)adoptOnce(view());",
-            );
         }
         // Only a committed early write supersedes its published argument.
         js.push_if(
@@ -144,13 +142,13 @@ impl Adoption {
             )?;
         }
         js.push_str("function publishedView(");
-        js.push_if(window, "bind");
+        js.push_if(self.window, "bind");
         js.push_str("){const saved=snapshot();");
         js.push_str(init);
         js.push_str("const rows=view();");
         // A window evaluates its visible children during adoption. Resolve
         // them before restoring live slots, just as for eager children.
-        js.push_if(window, "bind?.(r,rows);");
+        js.push_if(self.window, "bind?.(r,rows);");
         js.push_if(
             capture.is_some(),
             "if(publishedLocals===undefined){publishedLocals=routeLocals;",
@@ -308,7 +306,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     } else {
         RUNTIME.to_owned()
     };
-    if adoption(plan).structural {
+    if plan.facts.adoption.get().is_some_and(|a| a.structural) {
         // A newly marked range can already have siblings on both sides.
         // Find its physical ends before placing the rows in live key order.
         runtime.patch("const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);",concat!(
@@ -420,7 +418,7 @@ pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) 
     // Retire the old branch before placing its siblings. Otherwise the cursor
     // still points at it and every editor before the focused one moves.
     let prune = platforms
-        || !adoption(plan).defaults.is_empty()
+        || plan.facts.adoption.get().is_some_and(|a| a.structural)
             && source.contains(crate::control_emission::FOCUSED_CURSOR);
     if !prune && !window {
         return Ok(source);
@@ -556,7 +554,12 @@ function adopt(parent,rows){
 "#;
 
 pub(crate) fn adopt_rows(plan: &Plan, development: bool, startup: bool) -> &'static str {
-    if startup || !enabled(plan) && !adoption(plan).defaults.is_empty() {
+    let restored = plan
+        .facts
+        .adoption
+        .get()
+        .is_some_and(|a| !a.defaults.is_empty());
+    if startup || !enabled(plan) && restored {
         if development {
             "const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;if(children.length!==rows.length){hostAdoptionAgrees=false;return;}rows.forEach((row,i)=>{const node=children[i];"
         } else {
