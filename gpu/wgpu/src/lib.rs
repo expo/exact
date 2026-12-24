@@ -614,3 +614,5 @@ impl Device for WgpuDevice {
 mod checks;
 #[cfg(test)]
 mod limits_tests;
+#[cfg(test)]
+mod timestamp_tests;

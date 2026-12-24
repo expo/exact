@@ -1284,7 +1284,7 @@ cargo run --manifest-path game/Cargo.toml -p exact-game-greybox --example baths 
 
 Each `frames[]` entry pairs its tick, phase and digest with `gpu_timings`. Identify the work by `generation` and `submission`. Each pass has a number (`pass`), a `name` and a duration in `nanos`. Names can repeat. Full-screen effects use the fragment entry point and include the scratch target for multi-resolution steps.
 
-On Apple GPUs, wgpu measures from vertex start to fragment end. These intervals can overlap. Compare the same pass across runs, since adding durations can double-count shared time.
+On Apple GPUs, wgpu times each render pass from the start of vertex processing to the end of fragment processing. These intervals can overlap. Compare the same pass across runs, since adding durations can double-count shared time.
 
 A null duration has a `status`. `unsupported` means the device ran without timestamp queries, `unavailable` means it returned no usable duration, and `missing` means the reply had not arrived by capture. When all eight wgpu timing slots are busy, the next draw continues with `unavailable` durations.
 

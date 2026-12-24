@@ -93,7 +93,16 @@ impl FrameTimestamps {
 
 /// Converts a pair of hardware timestamp counter ticks `(start, end)` and the queue's
 /// `period_ns` (nanoseconds per tick) into an elapsed pass duration in nanoseconds.
-pub(crate) fn ticks_to_nanos(start: u64, end: u64, period_ns: f32) -> Option<u64> {
+pub(crate) fn ticks_to_nanos(
+    backend: wgpu::Backend,
+    start: u64,
+    end: u64,
+    period_ns: f32,
+) -> Option<u64> {
+    // Metal writes MTLCounterErrorValue into each sample it cannot resolve.
+    if backend == wgpu::Backend::Metal && (start == u64::MAX || end == u64::MAX) {
+        return None;
+    }
     if !period_ns.is_finite() || period_ns <= 0.0 {
         return None;
     }
@@ -262,7 +271,7 @@ impl WgpuDevice {
                         let pair = data.get(slot * 16..slot * 16 + 16)?;
                         let start = u64::from_le_bytes(pair[..8].try_into().ok()?);
                         let end = u64::from_le_bytes(pair[8..].try_into().ok()?);
-                        ticks_to_nanos(start, end, period)
+                        ticks_to_nanos(self.adapter.backend, start, end, period)
                     });
                     self.replies.push(Reply {
                         generation,
