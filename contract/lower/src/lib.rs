@@ -72,6 +72,7 @@ mod font_axes;
 mod fonts;
 pub mod formats;
 mod frames;
+mod gesture_handlers;
 mod grouped;
 mod handlers;
 mod headings;
@@ -378,6 +379,7 @@ pub(crate) struct Lowerer<'a> {
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
+    hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
     pub(crate) components: components::Compiled<'a>,
@@ -499,6 +501,7 @@ fn lower_with_sites(
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
         route_entry_var: None,
         route_arm_name: None,
+        hint_ids: Default::default(),
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
         arm_scopes: BTreeMap::new(),
@@ -632,6 +635,10 @@ fn lower_body<'a>(
             l.b.set_resource_transient(id);
         }
         l.resources.push(id);
+    }
+    let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    if let Some(sites) = &mut l.sites {
+        sites.interest = interest;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
@@ -807,6 +814,13 @@ fn lower_body<'a>(
                 names.join(", ")
             ),
             root_view.get(1).map_or(root.span, Node::span),
+        ));
+    }
+    if root_view[0].is_keyed_use() {
+        return Err(err_one(
+            "lower-root-region",
+            "A call with `key=` needs a stable parent. Put the call inside a `column` or `main`.",
+            root_view[0].span(),
         ));
     }
     if !matches!(root_view[0], Node::Element { .. }) {
@@ -1021,6 +1035,16 @@ impl<'a> Lowerer<'a> {
                 name, args, children, *span, parent, arm, order, scope, locals, parent_tag,
             ),
             Node::Children { span } => self.lower_component_slot(*span, parent, arm, order),
+            Node::Each { body, span, .. }
+                if n.is_keyed_use()
+                    && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span) =>
+            {
+                err(
+                    "lower-component-key",
+                    "This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.",
+                    *span,
+                )
+            }
             Node::When {
                 tag,
                 cond,

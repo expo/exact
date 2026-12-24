@@ -337,15 +337,17 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
   view:
     column:
       button "Flip" press=flip
-      view translate=(on ? "240px 0px" : "0px 0px") transition="translate 3000ms linear"
-      view opacity=(on ? 0.1 : 1) transition="opacity 3000ms linear"
+      view gesture="pan" translate=(on ? "240px 0px" : "0px 0px") transition="translate 3000ms linear"
+      view gesture="pan" opacity=(on ? 0.1 : 1) transition="opacity 3000ms linear"
       view border-width=3 border-style="dashed" border-color="#ffffff"
       view scale=1.25 transition="scale 150ms ease"
-      view transition="scale 150ms ease, opacity 1s linear"
+      view gesture="pan" transition="scale 150ms ease, opacity 1s linear"
       view border-top-style=(on ? "dotted" : "solid") border-top-color="#ffffff"
       view border="1px solid #ffffff"
       view border-left="1px dashed #ffffff"
       text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
+      view transform-origin="top left" scale=(on ? 1.2 : 1) transition="translate 300ms"
+      view transform-origin="left top" scale=1.25 transition="scale 200ms, translate 300ms"
 "##;
     let files = [("app.contract", source.as_bytes())];
     for command in [
@@ -368,7 +370,7 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
         };
         check(
             "host.android.transition.translate",
-            &[8],
+            &[8, 17, 18],
             "transition",
             "translate",
         );
@@ -396,12 +398,13 @@ fn check_and_build_locate_unplayed_transitions_and_patterned_borders() {
 }
 
 #[test]
-fn immediate_changes_and_scale_timing_pass() {
+fn immediate_changes_and_played_timings_pass() {
     let source = br##"component App:
   state on = false
   view:
     column:
       view translate=(on ? "240px 0px" : "0px 0px") opacity=(on ? 0.1 : 1)
+      view translate=(on ? "50% 0px" : "0px 0px") opacity=(on ? 0.1 : 1) transition="opacity 1s, translate -exact-spring()"
       view scale=1.25 transition="scale 150ms ease" -exact-layout-transition="200ms linear"
       view transition="opacity 1s, opacity 0s, translate 0s"
       text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 1s, rotate 0s"
@@ -677,6 +680,87 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
         let out = run_app("exact check android", &source);
         assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
     }
+}
+
+#[test]
+fn native_checks_explain_how_to_omit_picture_in_picture() {
+    let source = r#"component App:
+  state status = "Inline"
+  action start:
+    requestPictureInPicture("clip")
+  action stop:
+    exitPictureInPicture()
+  action entered:
+    status = "Floating"
+  action left:
+    status = "Inline"
+  action refused(reason: string):
+    status = reason
+  view:
+    column:
+      video "/clip.mp4" id="clip" playsinline=true enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused
+      button "Start" press=start
+      button "Stop" press=stop
+      text status
+"#;
+    for host in ["ios", "android", "macos", "linux"] {
+        let check = |src: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", src.as_bytes())],
+            )
+            .0
+        };
+        let out = check(source);
+        if host == "linux" {
+            assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+            let error = finding(&out, "node.video").unwrap();
+            assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
+            assert!(error.message.contains("requestPictureInPicture"));
+            assert!(!error.message.contains('{'));
+            let fixed = check("component App:\n  view:\n    text \"Film\"\n");
+            assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+            continue;
+        }
+        for key in [
+            "command.requestPictureInPicture",
+            "command.exitPictureInPicture",
+            "handlers.event.enterpictureinpicture",
+            "handlers.event.leavepictureinpicture",
+            "handlers.event.pictureinpictureerror",
+        ] {
+            let error = finding(&out, key).unwrap();
+            assert!(
+                error.range.is_some() && error.message.contains("inline"),
+                "{host}: {error:?}"
+            );
+        }
+        let fixed = check("component App:\n  view:\n    video \"/clip.mp4\" playsinline=true\n");
+        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+    }
+}
+
+#[test]
+fn linux_reports_only_the_failed_admission_step_for_video() {
+    let source = b"component App:\n  view:\n    video \"/clip.mp4\"\n";
+    let manifest = br#"{"app":{"id":"org.Test.Movie","name":"Movie"}}"#;
+    let (out, _) = run(
+        "exact check linux",
+        &[("app.contract", source), ("app.json", manifest)],
+    );
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    assert!(out.findings[0].message.contains("lowercase"));
+    let (plain, _) = run("exact check linux", &[("app.contract", source)]);
+    assert_eq!(plain.findings.len(), 1, "{:?}", plain.findings);
+    assert!(finding(&plain, "node.video").unwrap().range.is_some());
+    let mixed = br#"component App:
+  view:
+    column:
+      audio "/song.mp3"
+      video "/clip.mp4"
+"#;
+    let (out, _) = run("exact check linux", &[("app.contract", mixed)]);
+    assert_eq!(finding_sites(&out, "node.video"), [("app.contract", 5)]);
 }
 
 #[test]
