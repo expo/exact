@@ -902,7 +902,8 @@ fn route_heights_select_the_first_detent_and_a_dedicated_host() {
             assert_eq!(swift.contains("case 2: return 640.0"), width);
             if sized {
                 assert!(swift.contains("case 2: return MacSheetHeight(\"fit-content\","));
-                assert!(swift.contains("case 3: return MacSheetHeight(\"50%\","));
+                assert!(!swift.contains("case 3: return MacSheetHeight("));
+                assert!(swift.contains("case 4: return MacSheetHeight(\"50%\","));
             }
         }
         let (_, report) = super::compatibility::requirements(&app, &config, dir, false);
