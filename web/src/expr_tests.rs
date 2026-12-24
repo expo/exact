@@ -766,6 +766,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
     add(&source);
     add(&days::calendar().0);
+    add(days::CALENDAR_ADD);
     add(&days::source());
     add(days::TIMESTAMP_BUTTON);
     add(&days::offsets());
