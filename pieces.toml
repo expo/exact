@@ -606,6 +606,7 @@ grow = [
   [29, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [1, "Android setup checks Kotlin and Python as the build does, and the build uses the JDK that setup accepted."],
   [22, "A failed Android build quotes the first compiler error instead of trailing warnings."],
+  [9, "An iOS Simulator build in a source clone without a host pack names the command that works."],
 ]
 
 [[piece]]
