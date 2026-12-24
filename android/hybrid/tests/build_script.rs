@@ -168,10 +168,14 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
 
     let script = include_str!("../build.sh");
-    let stage = script[script.find("out_dir=$(dirname").unwrap()..]
-        .split_once("\n\n")
-        .unwrap()
-        .0;
+    let block = |start| {
+        script[script.find(start).unwrap()..]
+            .split_once("\n\n")
+            .unwrap()
+            .0
+    };
+    let prepare = block("out_dir=$storage");
+    let stage = block("out_dir=$(CDPATH");
     let (_, publish) = script
         .rsplit_once("host_tool exact-android-tool \"$@\"\n")
         .unwrap();
@@ -187,6 +191,7 @@ storage="$root/target/android"
 export_kit=""
 ln -s . alias
 out_apk=alias/rel/sub/app.apk
+{prepare}
 {stage}
 printf x > "$stage/classes/A.class"
 (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
