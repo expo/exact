@@ -196,6 +196,7 @@ selection_flags! {
         delivery_check: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         orientationlock: false,
+        field_decorations: false,
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
