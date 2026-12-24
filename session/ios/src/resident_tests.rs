@@ -1,3 +1,4 @@
+use super::typed_tests::{check_missing_design_on_edit, check_missing_input};
 use super::*;
 use exact_apple_tool::build;
 
@@ -535,55 +536,6 @@ fn assert_test_device_reaped(id: &str, app: &Path, dead: &str) {
         Ok(Answered::Closed)
     ));
     assert!(!has(&devices(), &live), "close deletes the test device");
-}
-
-fn check_missing_input(message: &str, root: &Path, input: &str) {
-    assert!(
-        message.contains(&format!("captured compiler input {input}:")),
-        "{message}"
-    );
-    assert!(
-        message.contains("restore it or close and reopen the iOS host"),
-        "{message}"
-    );
-    assert!(!message.contains(root.to_str().unwrap()), "{message}");
-}
-
-// Reuse the refused app. An edit with one unreadable input must name that input.
-fn check_missing_design_on_edit(app: &Path) {
-    let source = app.join("app.contract");
-    let design = app.join("design/ink.forma");
-    fs::create_dir_all(design.parent().unwrap()).unwrap();
-    let before = "component App\n  view\n    column testId=\"sample\" row-gap=8\n      text \"First\" color=\"fixture.ink\"\n      text \"Second\"\n";
-    fs::write(&source, before).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"com.example.typed-prepare","name":"Typed prepare"},"forma":"design/ink.forma"}"#,
-    )
-    .unwrap();
-    fs::write(
-        &design,
-        "forma fixture\n\ntheme\n  fixture.ink = #1d4ed8  scheme=fixed\n",
-    )
-    .unwrap();
-
-    let record = Record::SetStyle {
-        test_id: "sample".into(),
-        property: "row-gap".into(),
-        value: "16".into(),
-    };
-    let prepare = || edit::prepare_style(&source, &record, None, None, None);
-    assert!(prepare().unwrap().after.contains("row-gap=16"));
-    fs::remove_file(&design).unwrap();
-    for directory in [false, true] {
-        if directory {
-            fs::create_dir(&design).unwrap();
-        }
-        let error = prepare().expect_err("captured input must refuse the edit");
-        assert_eq!(error.id, "session.refused");
-        check_missing_input(&error.message, app, "design/ink.forma");
-        assert_eq!(fs::read_to_string(&source).unwrap(), before);
-    }
 }
 
 #[test]
