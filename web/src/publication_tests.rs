@@ -86,7 +86,9 @@ fn computed_image_paths_must_reach_published_files() {
     let routed = format!(
         r#"routes nav:
   home "/" render=build
+  page "/:area/assets/red.png" render=build pages=["proxy"]
   photo "/:dir/{}" render=request
+  redirect "/proxy/:dir/%72ed.png" -> photo
   redirect "/:dir/%72ed.png" -> photo
   redirect "/old/../assets/red.png" -> home
   notfound render=build
@@ -117,7 +119,11 @@ if ((await serve('/assets/red.png?v=1')).redirect !== '/?v=1')
     throw Error('Literal redirect lost priority');
 const {{redirect}} = await serve('/assets/r%65d.png?v=1');
 if (redirect !== '/assets/{}?v=1' || (await serve(redirect)).found.body.toString() !== 'green')
-    throw Error('Image did not reach the published asset');"#,
+    throw Error('Image did not reach the published asset');
+const path = '/proxy/assets/r%65d.png';
+if ((await serve(path)).found.route !== '/proxy/assets/red.png/index.html' ||
+    (await serve(path + '?v=1')).redirect !== redirect)
+    throw Error('Only the concrete page URL should shadow the redirect');"#,
         serde_json::json!(request.out),
         file("green.")
     ));
@@ -129,7 +135,14 @@ if (redirect !== '/assets/{}?v=1' || (await serve(redirect)).found.body.toString
     // A computed path may name the published file directly.
     let direct = routed.replace("r%65d", file("green.").strip_suffix(".png").unwrap());
     assert!(crate::check_source(&entry, &direct).is_empty());
+    let proxy = routed.replace("r%65d", "../proxy/assets/r%65d");
+    assert!(crate::check_source(&entry, &proxy).is_empty());
+    fs::write(assets.join("green.html"), "green").unwrap();
     for broken in [
+        proxy.replace("?v=1", ""),
+        direct
+            .replace(".png?v", ".html?v")
+            .replace("green.png", "green.html"),
         routed.replace("%72ed", "blue"),
         routed.replace(file("green."), "missing.png"),
         routed.replace("r%65d", "red"),
@@ -139,8 +152,35 @@ if (redirect !== '/assets/{}?v=1' || (await serve(redirect)).found.body.toString
         assert!(
             errors.iter().any(|d| d.id == "web.input-invalid"
                 && d.message.contains("/assets/")
-                && d.range.as_ref().is_some_and(|at| at.line == 13)),
+                && d.range.as_ref().is_some_and(|at| at.line == 15)),
             "{errors:?}"
+        );
+    }
+
+    let aliases = r#"routes nav:
+  home "/" render=build
+  photo "/:dir/:file" render=request
+  redirect "/:prefix/alias/:dir/:file" -> photo
+  notfound render=build
+component App:
+  state name = "red"
+  state document = "1.html"
+  state table = "routes"
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      image(`assets/../${name}.png`, alt="Outside")
+      image(`assets/alias/routes/${document}`, alt="Document")
+      image(`assets/../${table}.json`, alt="Table")
+"#;
+    let findings = crate::check_source(&entry, aliases);
+    for path in ["/red.png", "/assets/alias/routes/1.html", "/routes.json"] {
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.id == "web.input-invalid" && d.message.contains(path)),
+            "{path}: {findings:?}"
         );
     }
 }

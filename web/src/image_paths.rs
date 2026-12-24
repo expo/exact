@@ -10,60 +10,94 @@ pub(crate) fn unmapped(plan: &Plan, source: Option<&str>) -> Option<String> {
     if plan.facts.asset_urls.contains_key(name) {
         return None;
     }
-    let mut path = canonical(source);
-    if let Some(i) = path.find('?') {
-        path.truncate(i);
-    }
-    path.starts_with("/assets/").then_some(path)
+    Some(canonical(source))
 }
 
-// The static host tries literal redirects by spelling before it decodes
-// segments. Files then take precedence over capture patterns. Only redirects
-// can supply a file through a route. A document shell returns HTML.
+// Use the emitted rows, including concrete pages, head entries and generated
+// aliases. Their priority is the static host's (web/serve/static-publication.mjs).
 #[derive(Default)]
-struct Redirects<'a> {
+struct Routes<'a> {
     literal: BTreeMap<String, String>,
-    captures: Vec<Capture<'a>>,
+    documents: BTreeSet<String>,
+    entries: BTreeMap<String, BTreeSet<String>>,
+    patterns: Vec<Pattern<'a>>,
 }
 
-struct Capture<'a> {
+struct Pattern<'a> {
     shape: Vec<Option<String>>,
     source: &'a str,
-    target: &'a str,
+    target: Option<&'a str>,
     mapping: &'a str,
 }
 
-impl<'a> Redirects<'a> {
-    fn read(plan: &'a Plan) -> Self {
+// A concrete URL matches a query by decoded pairs in any order. Keep an
+// invalid query distinct from an empty one, even if the entry codec drops it.
+fn location(url: &str) -> (&str, String) {
+    let Some((path, _)) = url.split_once('?') else {
+        return (url, String::new());
+    };
+    let search = &url[path.len()..];
+    let key = exact_location::web_entry_query(search, |_| true)
+        .ok()
+        .filter(|s| !s.is_empty() && s.matches('&').count() == search.matches('&').count())
+        .unwrap_or_else(|| search.to_owned());
+    (path, key)
+}
+
+impl<'a> Routes<'a> {
+    fn read(rows: &'a [serde_json::Value]) -> Self {
         let mut rules = Self::default();
-        for row in &plan.redirects {
-            let source = plan.str(row.from_pattern);
-            let target = plan.str(plan.routes[row.to_route.0 as usize].pattern);
+        for row in rows {
+            if let Some(url) = row["url"].as_str() {
+                let (path, query) = location(url);
+                let path = exact_location::decode_url(path, false);
+                if row["head_path"] == true {
+                    rules.documents.insert(path);
+                } else {
+                    rules.entries.entry(path).or_default().insert(query);
+                }
+                continue;
+            }
+            let Some(source) = row["pattern"].as_str() else {
+                continue;
+            };
+            let target = row["redirect"].as_str();
             let path = canonical(source);
             if path.contains("/:") {
-                rules.captures.push(Capture {
+                rules.patterns.push(Pattern {
                     shape: pattern_literals(&path),
                     source,
                     target,
-                    mapping: plan.str(row.param_map),
+                    mapping: row["param_map"].as_str().unwrap_or_default(),
                 });
-            } else {
+            } else if let Some(target) = target {
                 let target = canonical(target);
                 if path != target {
                     rules.literal.insert(path, target);
                 }
+            } else {
+                rules
+                    .documents
+                    .insert(exact_location::decode_url(&path, false));
             }
         }
         rules
     }
 
-    fn reaches_file(&self, plan: &Plan, path: &str, published: impl Fn(&str) -> bool) -> bool {
+    fn reaches_asset(&self, plan: &Plan, url: &str, file: impl Fn(&str) -> Option<bool>) -> bool {
+        let (path, query) = location(url);
         let mut path = path.to_owned();
         // Fetch follows at most 20 redirects, including aliases made by URL normalization.
         for _ in 0..=20 {
+            if path.starts_with("//") {
+                return false;
+            }
             if let Some(target) = self.literal.get(&path) {
                 path.clone_from(target);
                 continue;
+            }
+            if crate::routes::external(plan, &path) {
+                return true;
             }
             // Empty literal segments are significant in redirect sources.
             for part in path.split('/').filter(|part| part.contains('%')) {
@@ -72,17 +106,22 @@ impl<'a> Redirects<'a> {
                 }
             }
             let decoded = exact_location::decode_url(&path, false);
-            if published(&decoded[1..]) {
-                return true;
-            }
-            if self.captures.is_empty()
-                || path.ends_with('/')
-                || plan.route_pattern(&path).is_some()
+            if self.documents.contains(&decoded)
+                || self
+                    .entries
+                    .get(&decoded)
+                    .is_some_and(|entries| entries.contains(&query))
             {
                 return false;
             }
+            if let Some(asset) = file(&decoded[1..]) {
+                return asset;
+            }
+            if self.patterns.is_empty() || path.ends_with('/') {
+                return false;
+            }
             let parts: Vec<_> = decoded.split('/').collect();
-            let Some(rule) = self.captures.iter().find(|r| r.matches(&parts)) else {
+            let Some(rule) = self.patterns.iter().find(|r| r.matches(&parts)) else {
                 return false;
             };
             let Some(target) = rule.destination(&parts) else {
@@ -94,7 +133,7 @@ impl<'a> Redirects<'a> {
     }
 }
 
-impl Capture<'_> {
+impl Pattern<'_> {
     fn matches(&self, parts: &[&str]) -> bool {
         self.shape.len() == parts.len()
             && self
@@ -109,7 +148,7 @@ impl Capture<'_> {
     fn destination(&self, parts: &[&str]) -> Option<String> {
         use std::fmt::Write;
         let mut path = String::new();
-        for part in exact_location::parts(self.target) {
+        for part in exact_location::parts(self.target?) {
             path.push('/');
             let Some(name) = part.strip_prefix(':') else {
                 path.push_str(part);
@@ -142,19 +181,39 @@ pub(crate) fn check(
     files: &BTreeMap<String, Vec<u8>>,
     census: &mut Census,
 ) {
-    // Snapshots and literal publications omit the plan's redirect rows.
-    let redirects = if routed {
-        Redirects::read(plan)
+    // Snapshots contain a document map and no redirect rows.
+    let rows: Vec<serde_json::Value> = if routed {
+        serde_json::from_slice(&files["routes.json"]).expect("publisher wrote the route rows")
     } else {
-        Redirects::default()
+        Vec::new()
     };
+    let routes = Routes::read(&rows);
     let assets: BTreeSet<_> = plan.facts.asset_urls.values().map(String::as_str).collect();
-    let published = |name: &str| files.contains_key(name) || assets.contains(name);
-    for (path, site) in std::mem::take(&mut census.unmapped_images) {
-        if !redirects.reaches_file(plan, &path, published) {
+    let file = |name: &str| {
+        // Routed HTML is only served through a document row. A capture
+        // redirect can still answer the same spelling.
+        if files.contains_key("routes.json")
+            && name.rsplit_once('.').is_some_and(|(_, ext)| {
+                ext.eq_ignore_ascii_case("htm") || ext.eq_ignore_ascii_case("html")
+            })
+        {
+            return None;
+        }
+        if assets.contains(name) {
+            return Some(true);
+        }
+        // Modules and game bundles can publish their own image files.
+        // Generated documents and sidecars shadow captures but supply no image.
+        files
+            .contains_key(name)
+            .then(|| name.starts_with("exact-app-modules/") || name.starts_with("worlds/"))
+    };
+    for (url, site) in std::mem::take(&mut census.unmapped_images) {
+        if !routes.reaches_asset(plan, &url, file) {
+            let path = url.split('?').next().unwrap();
             let finding = diagnostic::refusal(
                 diagnostic::INPUT,
-                format!("This image requests {path}, which does not resolve to a published file"),
+                format!("This image requests {path}, which does not resolve to a published asset"),
                 "Use a complete literal path for each local image. Choose among those paths with a conditional or a list.",
             );
             census.record_refusal(format!("node:{site}"), finding);
