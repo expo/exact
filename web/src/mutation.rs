@@ -445,7 +445,13 @@ pub(crate) fn script(
         || plan.facts.fixed_text_range.get()
         || plan.facts.fixed_buttons.get().is_some()
         || plan.facts.filtered_text.get();
+    let ranges_only = if f.tx_split {
+        instances && crate::resource::range_rows::split_ranges_only(cap_plan)
+    } else {
+        direct_ranges
+    };
     let root_only = direct_ranges
+        && ranges_only
         && (no_requests || crate::resource::sources::subscription_only(plan))
         && crate::resource::range_rows::root_cache(plan);
     let instances = instances && !root_only;
@@ -880,7 +886,7 @@ pub(crate) fn script(
             .iter()
             .any(|r| r.kind == exact_plan::RegionKind::Each);
     let needs_each = plan.facts.view_each.get() || plan.facts.filtered_text.get();
-    if needs_each || !cold && !direct_ranges && !omit_dead_each {
+    if needs_each || !cold && !ranges_only && !omit_dead_each {
         let each = crate::resource::RUNTIME
             .lines()
             .find(|s| s.starts_with("function each("))
