@@ -29,7 +29,7 @@ type FocusListener = (exact_core::SlotId, EventKind, Option<Value>);
 
 pub(super) struct Receiver {
     #[cfg(exact_mac_focus)]
-    pub(super) focus_out: Option<(exact_core::SlotId, Vec<FocusListener>)>,
+    focus_out: Option<(exact_core::SlotId, Vec<FocusListener>)>,
     #[cfg(exact_geometry_observers)]
     pub readings: input::observations::Readings,
     pub(super) epoch: reply_authority::ReplyEpoch,
@@ -380,6 +380,17 @@ where
             }
         }
         verdict
+    }
+
+    // A disabled or inert mount may finish only its own responder visit.
+    #[cfg(exact_mac_focus)]
+    pub(super) fn recorded_blur(&self, target: Target, kind: NativeEvent) -> Option<SlotId> {
+        if kind != NativeEvent::Blur {
+            return None;
+        }
+        let (owner, _) = self.receiver.focus_out.as_ref()?;
+        let (_, id) = self.shown_node(target.node, target.generation)?;
+        (id == *owner).then_some(id)
     }
 
     // AppKit resigns a removed view after the scene has lost its target.
