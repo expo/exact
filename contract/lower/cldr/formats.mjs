@@ -6,7 +6,7 @@
 //
 //   bun contract/lower/cldr/formats.mjs           formats.json
 //   bun contract/lower/cldr/formats.mjs --oracle  the oracle rows of
-//                                                 runner/tests/it/format_locales.json
+//                                                 engine/core-eval/tests/format_locales.json
 //
 // The record's fields, in `record`'s order, are `contract/lower/src/formats.rs`'s `FIELDS`. Dates
 // are the Gregorian calendar's (`-u-ca-gregory`) in every locale; digits are
@@ -416,6 +416,11 @@ function oracle() {
     }
     for (const code of Object.keys(CODES)) rows.push([l, "formatNumber", [-1234.5, "currency", code], nf({ style: "currency", currency: code }).format(-1234.5)]);
     for (const n of COMPACT) rows.push([l, "formatNumber", [z(n), "compact", ""], nf({ notation: "compact", roundingMode: "trunc", signDisplay: "negative" }).format(n)]);
+  }
+  // Check a regional override and a label inherited unchanged from the parent.
+  for (const l of ["en-AU", "ht", "ht-HT"]) {
+    const f = new Intl.DateTimeFormat(l, { weekday: "narrow", timeZone: "UTC" });
+    rows.push([l, "formatDate", ["2026-09-03", 0, "weekday-narrow"], f.format(UTC(2026, 9, 3))]);
   }
   // Each locale's record as the compiler bakes it (contract/lower/src/formats.rs `record`), which the JS target's
   // test reads and the runner's test holds to the compiler's.

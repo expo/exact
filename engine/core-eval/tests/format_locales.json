@@ -13448,5 +13448,8 @@
 ["dz","formatNumber",[35000000000000000000,"compact",""],"༣,༥༠,༠༠,༠༠༠T"],
 ["dz","formatNumber",[100000000000000000000,"compact",""],"༡༠,༠༠,༠༠,༠༠༠T"],
 ["dz","formatNumber",[4.56e+22,"compact",""],"༤༥,༦༠,༠༠,༠༠,༠༠༠T"],
-["dz","formatNumber",[0.0012,"compact",""],"༠.༠༠༡༢"]
+["dz","formatNumber",[0.0012,"compact",""],"༠.༠༠༡༢"],
+["en-AU","formatDate",["2026-09-03",0,"weekday-narrow"],"Th"],
+["ht","formatDate",["2026-09-03",0,"weekday-narrow"],"T"],
+["ht-HT","formatDate",["2026-09-03",0,"weekday-narrow"],"T"]
 ]}
