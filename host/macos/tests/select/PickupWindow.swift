@@ -1,9 +1,7 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
-      fatalError("wrong Pickup session")
-    }
+    guard let window, let host = sessionView else { fatalError("missing Pickup window") }
     func until(_ ready: () -> Bool) {
       let limit = Date(timeIntervalSinceNow: 10)
       while !ready() {
@@ -16,6 +14,7 @@ extension ExactMacAppDelegate {
       let fruit = scene.order.first(where: { scene.name($0) == "Fruit" }),
       let select = host.views[fruit] as? SceneSelectView
     else { fatalError("missing fruit control") }
+    precondition(macCoreOffMain == scene.order.contains { scene.text($0) == "Row 0" })
     window.layoutIfNeeded()
     let fruitButton = select.popup
     let menu = fruitButton.menu!
@@ -44,22 +43,23 @@ extension ExactMacAppDelegate {
     }
     func checkFruit(_ title: String, _ picks: Int) {
       let expected = "value: \(title.lowercased()), picks: \(picks)"
-      if macCoreOffMain { until { macEditsSettled(host) && fruitButton.title == title } }
-      let checked = menu.items.filter { $0.state == .on }.map(\.title)
-      guard scene.order.contains(where: { scene.text($0) == expected }) else {
-        fatalError(expected)
-      }
-      guard fruitButton.title == title && checked == [title] else {
-        fatalError("expected \(title), got \(fruitButton.title), checked \(checked)")
-      }
+      until { macEditsSettled(host) && host.selectPicks.isEmpty }
+      precondition(scene.order.contains { scene.text($0) == expected }, expected)
+      precondition(fruitButton.title == title)
+      precondition(menu.items.filter { $0.state == .on }.map(\.title) == [title])
     }
     pick("o", 31)
     checkFruit("Apple", 1)
+    host.routeSheets.applying = true
     pick("p", 35)
-    guard fruitButton.title == "Pear" else {
-      fatalError(
-        "accepted Pear reverted to \(fruitButton.title) at revision \(scene.header.revision)")
+    var history = [fruitButton.title]
+    host.routeSheets.applying = false
+    host.take()
+    until {
+      history.append(fruitButton.title)
+      return macEditsSettled(host)
     }
+    precondition(history.allSatisfy { $0 == "Pear" }, "accepted title history: \(history)")
     checkFruit("Pear", 2)
     precondition(fruitButton.itemTitles == ["Granny Smith", "Pear", "Other"])
     let revision = scene.header.revision
@@ -67,7 +67,13 @@ extension ExactMacAppDelegate {
     checkFruit("Pear", 2)
     precondition(scene.header.revision == revision)
 
-    guard !macCoreOffMain else { return }
+    if macCoreOffMain {
+      host.routeSheets.applying = true
+      precondition(select.selectValueFromScript("other") && host.selectPicks.contains(fruit))
+      host.presentRefusal("failed selection")
+      guard host.selectPicks.isEmpty else { fatalError("session error left a pending pick") }
+      return
+    }
     guard let pickup = scene.order.first(where: { scene.name($0) == "Pickup" }),
       let control = host.views[pickup] as? SceneSelectView,
       let lock = scene.order.first(where: { scene.name($0) == "Lock" }),

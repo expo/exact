@@ -87,31 +87,6 @@ fn markdown_menu_links_only_for_source_editors() {
 }
 
 #[test]
-fn a_select_reports_whether_its_pick_posted_a_turn() {
-    for captured_shown in [false, true] {
-        let mut hooks = String::new();
-        SwiftHooks {
-            select_control: true,
-            captured_shown,
-            ..SwiftHooks::default()
-        }
-        .emit_control_hooks(&mut hooks);
-        let (_, body) = hooks.split_once("func deliverSelectValue(").unwrap();
-        let (body, _) = body.split_once("\n  }").unwrap();
-        if captured_shown {
-            assert!(body.contains("guard let shown = snapshot.shown(target) else { return false }"));
-            assert!(body.contains("shown.authority.raw, $0.baseAddress, $0.count, &queued"));
-            assert!(body.ends_with(
-                "if queued { runPosted(shown: true, completion: completion) }\n    return queued"
-            ));
-        } else {
-            assert!(body.contains("exact_session_text(session, &t, $0.baseAddress, $0.count)"));
-            assert!(body.ends_with("runPosted(completion: completion)\n    return true"));
-        }
-    }
-}
-
-#[test]
 fn a_control_description_links_just_the_hint_reader() {
     let reader = |element: &str, reloadable| {
         let plan = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();

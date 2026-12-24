@@ -39,7 +39,11 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   var snapshot: Snapshot?
   var choices: [String] = []
-  var acknowledgement: CFRunLoopObserver?
+  var selectPicks = initialSelectPicks(SessionView.self)
+  var held = false
+  func take() {
+    if !held { finishSelectPicks(self) }
+  }
   var queued = true
   var posted: ((Bool) -> Void)?
   func deliverSelectValue(
@@ -65,6 +69,8 @@ struct Probe {
     host.addSubview(button)
     button.frame = CGRect(x: 0, y: 0, width: 200, height: 50)
     func sync() {
+      host.posted?(true)
+      host.posted = nil
       host.syncSelectFace(1)
       button.layoutIfNeeded()
     }
@@ -313,46 +319,48 @@ struct Probe {
     precondition(!button.isEnabled, "reconciliation enabled an inert select")
     scene.covered = false
     button.isEnabled = true
-    func waitFor(_ ready: () -> Bool) {
-      let limit = Date(timeIntervalSinceNow: 5)
-      while !ready() && Date() < limit {
-        _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
-      }
-      precondition(ready())
-    }
-    func pickWhileHeld(_ title: String, take: @escaping () -> Void) {
-      var drained = false
-      let held = CFRunLoopObserverCreateWithHandler(
-        nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 0
-      ) { _, _ in
-        host.acknowledgement = nil
-        DispatchQueue.main.async {
-          take()
-          DispatchQueue.main.async { drained = true }
-        }
-      }
-      host.acknowledgement = held
-      CFRunLoopAddObserver(CFRunLoopGetMain(), held, .commonModes)
-      pick(title)
-      host.posted?(false)
-      precondition(button.currentTitle == title, "reverted \(title) before acknowledgement")
-      waitFor { drained }
-    }
-    var replacement: UIMenu?
-    pickWhileHeld("Pear") {
-      precondition(button.currentTitle == "Pear", "reverted before taking the new value")
-      scene.value = "pear"
+    // A push or sheet resize can take a second layout before the pick's frame.
+    // During a field revision even the first take is blocked.
+    var titles = [String]()
+    let watch = button.observe(\.menu) { b, _ in titles.append(b.currentTitle ?? "-") }
+    pick("Pear")
+    for held in [false, true] {
+      host.held = held
+      if held { host.posted!(false) }
+      titles.append(button.currentTitle!)
+      host.take()
       host.syncSelectFace(1)
-      replacement = button.menu
+      titles.append(button.currentTitle!)
     }
-    precondition(button.menu === replacement)
+    scene.value = "pear"
+    host.syncSelectFace(1)
+    host.held = false
+    host.take()
+    titles.append(button.currentTitle!)
+    watch.invalidate()
+    precondition(titles.allSatisfy { $0 == "Pear" }, "accepted title history: \(titles)")
     check("Pear", ["other", "other", "pear"])
-    pickWhileHeld("Other") {}
+    host.held = true
+    pick("Other")
+    host.posted!(false)
+    precondition(button.currentTitle == "Other")
+    host.held = false
+    host.take()
     check("Pear", ["other", "other", "pear", "other"])
+    pick("Other")
+    host.resetRecycledSelect(button)
+    scene.titles[2] = "Granny Smith"
+    host.syncSelectFace(1)
+    let replacement = button.menu
+    host.posted!(true)
+    precondition(button.menu === replacement)
     host.queued = false
     pick("Other")
     precondition(host.posted == nil)
-    waitFor { button.currentTitle == "Pear" }
-    check("Pear", ["other", "other", "pear", "other"])
+    let limit = Date(timeIntervalSinceNow: 5)
+    while button.currentTitle != "Pear" && Date() < limit {
+      _ = RunLoop.main.run(mode: .default, before: limit)
+    }
+    check("Pear", ["other", "other", "pear", "other", "other"])
   }
 }

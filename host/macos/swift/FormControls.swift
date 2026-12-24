@@ -91,7 +91,10 @@ class MacFormView: NSView, MacFormControl {
   }
 
   private func applyValue(_ snapshot: Snapshot, _ id: UInt32) {
-    if let select = self as? SceneSelectView { return select.updateChoices(snapshot) }
+    if let select = self as? SceneSelectView {
+      if host?.selectPicks.contains(id) == false { select.updateChoices(snapshot) }
+      return
+    }
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     let flags = row?.flags ?? 0
     if let range = self as? SceneRangeView {
@@ -161,10 +164,7 @@ final class SceneSelectView: MacFormView {
         popup.menu?.addItem(item)
       }
     }
-    updateSelection(snapshot.text(nodeId))
-  }
-
-  private func updateSelection(_ value: String) {
+    let value = snapshot.text(nodeId)
     if let index = choices.firstIndex(where: { $0.hasValue(value) })
       ?? choices.firstIndex(where: { $0.enabled }) ?? choices.indices.first,
       popup.indexOfSelectedItem != index
@@ -184,25 +184,22 @@ final class SceneSelectView: MacFormView {
 
   @objc private func selectionChanged() {
     let index = popup.indexOfSelectedItem
-    guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled,
-      let item = popup.selectedItem
-    else { return }
+    guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled else { return }
+    host?.selectPicks.insert(nodeId)
     send(choices[index].value)
-    reconcile(item)
   }
+}
 
-  private func reconcile(_ item: NSMenuItem) {
-    guard let host, !host.retired, host.views[nodeId] === self, let scene = host.snapshot,
-      popup.selectedItem === item
-    else { return }
-    // A worker can finish a refused pick without publishing a frame or waking the window.
-    guard macEditsSettled(host, includingModules: false) else {
-      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) { [weak self] in
-        self?.reconcile(item)
-      }
-      return
+typealias MacSelectPicks = Set<UInt32>
+
+extension SessionView {
+  func finishSelectPicks() {
+    guard !selectPicks.isEmpty, let snapshot else { return }
+    for id in selectPicks {
+      if let node = snapshot.node(id), !macFieldSettled(self, node) { continue }
+      selectPicks.remove(id)
+      (views[id] as? SceneSelectView)?.updateChoices(snapshot)
     }
-    updateSelection(scene.text(nodeId))
   }
 }
 

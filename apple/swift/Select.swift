@@ -26,38 +26,28 @@ extension Snapshot {
   }
 }
 
+func initialSelectPicks(_: SessionView.Type) -> [UInt32: (menu: UIMenu, ready: Bool)] { [:] }
+
+// An empty take after the input turn covers both a quiet refusal and any deferred frames.
+@MainActor func finishSelectPicks(_ host: SessionView) {
+  for (id, pick) in host.selectPicks where pick.ready {
+    host.selectPicks[id] = nil
+    if (host.views[id] as? SceneSelect)?.menu === pick.menu { host.syncSelectFace(id) }
+  }
+}
+
 extension SessionView {
   func resetRecycledSelect(_ view: UIView) {
     (view as? SceneSelect)?.removeOptions()
-  }
-
-  private func pick(_ id: UInt32, _ value: String, from menu: UIMenu) {
-    let reconcile = { [weak self] in
-      guard let self, (self.views[id] as? SceneSelect)?.menu === menu else { return }
-      self.syncSelectFace(id)
-    }
-    let queued = deliverSelectValue(id, value) { [weak self] delivered in
-      guard !delivered, let held = self?.acknowledgement else { return reconcile() }
-      // The previous frame's acknowledgement posts the take that can commit this pick.
-      let observer = CFRunLoopObserverCreateWithHandler(
-        nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFRunLoopObserverGetOrder(held) + 1
-      ) { observer, _ in
-        guard !CFRunLoopObserverIsValid(held) else { return }
-        CFRunLoopObserverInvalidate(observer)
-        DispatchQueue.main.async(execute: reconcile)
-      }
-      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-    }
-    // Even without a post, UIKit finishes selecting the action before we can restore the face.
-    if !queued { DispatchQueue.main.async(execute: reconcile) }
   }
 
   func syncSelectFace(_ id: UInt32) {
     guard let snapshot, let select = views[id] as? SceneSelect, let node = snapshot.node(id) else {
       return
     }
-    let options = snapshot.children(id).map(snapshot.selectOption)
     select.isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
+    if let pick = selectPicks[id], select.menu === pick.menu { return }
+    let options = snapshot.children(id).map(snapshot.selectOption)
     let chosen: Int?
     let bound: ExactSceneText? = snapshot.row(id, .text)
     if bound != nil {
@@ -85,7 +75,15 @@ extension SessionView {
             })
           else { return }
         }
-        self.pick(id, option.value, from: menu)
+        self.selectPicks[id] = (menu, false)
+        let finish = { [weak self] (_: Bool) in
+          guard let self, self.selectPicks[id]?.menu === menu else { return }
+          self.selectPicks[id]?.ready = true
+          self.take()
+        }
+        if !self.deliverSelectValue(id, option.value, completion: finish) {
+          DispatchQueue.main.async { finish(false) }
+        }
       }
     }
     select.semanticContentAttribute =

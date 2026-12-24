@@ -456,7 +456,9 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
         swift.push_str("  default: return nil\n  }\n}\n");
     } else {
         swift.push_str(
-            r#"@inline(__always) func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
+            r#"struct MacSelectPicks {}
+extension SessionView { @inline(__always) func finishSelectPicks() {} }
+@inline(__always) func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 @inline(__always) func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32, _ scene: Snapshot) -> NSView? { nil }
 @inline(__always) func macFormControlNodeId(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macFocusTargetView(_ view: NSView) -> NSView { (view as? NSScrollView)?.documentView ?? view }

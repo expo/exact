@@ -8,10 +8,7 @@ fn choosing_a_pickup_location() {
         &ws.join("host/macos/tests/select"),
         &ws.join("target/macos-pickup-window"),
         "Pickup",
-        concat!(
-            "let expectsWorker = false\n",
-            include_str!("PickupWindow.swift")
-        ),
+        include_str!("PickupWindow.swift"),
         false,
     );
 }
@@ -37,10 +34,7 @@ fn controlled_selection_on_a_worker() {
         app.path(),
         &workspace_root().join("target/macos-worker-pickup"),
         "Pickup",
-        concat!(
-            "let expectsWorker = true\n",
-            include_str!("PickupWindow.swift")
-        ),
+        include_str!("PickupWindow.swift"),
         false,
     );
 }
