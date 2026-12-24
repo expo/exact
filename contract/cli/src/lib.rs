@@ -45,7 +45,6 @@ pub use formatting::format_source_at;
 pub mod testing;
 pub use excerpt::{cap_diagnostics, excerpt};
 mod declaration;
-pub mod diagnostics;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
 pub mod faces;
 pub mod functions;

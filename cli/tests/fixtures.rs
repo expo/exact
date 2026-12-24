@@ -325,13 +325,19 @@ fn explain(id: &str) -> Envelope {
     exact_cli::run(&args, std::path::Path::new("."))
 }
 
+fn compiler_ids() -> impl Iterator<Item = &'static str> {
+    include_str!("../../contract/reference/DIAGNOSTICS.md")
+        .lines()
+        .filter_map(|line| line.strip_prefix("### `")?.strip_suffix('`'))
+}
+
 #[test]
 fn explain_lists_each_id_once_in_text_and_json() {
     let list = run("exact explain", &[]);
     let expected: BTreeSet<_> = ENTRIES
         .iter()
         .map(|entry| entry.id.name)
-        .chain(contract::diagnostics::entries().map(|entry| entry.id))
+        .chain(compiler_ids())
         .collect();
     let entries = list.result["entries"].as_array().unwrap();
     assert_eq!(entries.len(), expected.len());
@@ -344,7 +350,7 @@ fn explain_lists_each_id_once_in_text_and_json() {
 }
 
 #[test]
-fn explain_distinguishes_warnings_from_failed_compilations() {
+fn explain_reports_severity_only_for_examples() {
     let warning = explain("lower-header-no-bar");
     let entry = &warning.result["entries"][0];
     assert_eq!(entry["severity"], "warning");
@@ -354,6 +360,10 @@ fn explain_distinguishes_warnings_from_failed_compilations() {
         .as_str()
         .unwrap()
         .contains("header"));
+    let message = explain("warn-open-window-activation");
+    let entry = &message.result["entries"][0];
+    assert!(entry.get("severity").is_none());
+    assert!(entry["messages"][0].is_string());
 }
 
 #[test]
@@ -367,24 +377,28 @@ fn explain_shows_the_provider_version_remedy_from_preflight() {
 fn explain_answers_every_compiler_id_within_its_schema() {
     let schema = exact_cli::schema::output(exact_cli::operation("explain").unwrap());
     let mut answered = 0;
-    for entry in contract::diagnostics::entries() {
-        let envelope = explain(entry.id);
-        assert_eq!(envelope.verdict, Verdict::Pass, "{}", entry.id);
+    for id in compiler_ids() {
+        let envelope = explain(id);
+        assert_eq!(envelope.verdict, Verdict::Pass, "{id}");
         let json = serde_json::to_value(&envelope).unwrap();
         let errors = validate(&schema, &json);
-        assert!(errors.is_empty(), "{}: {errors:?}", entry.id);
+        assert!(errors.is_empty(), "{id}: {errors:?}");
         let shown = &json["result"]["entries"][0];
-        assert_eq!(shown["id"], entry.id);
+        assert_eq!(shown["id"], id);
+        assert!(
+            shown["messages"][0].is_string() || shown["note"].is_string(),
+            "{id}"
+        );
         let input = if shown["severity"] == "warning" {
             "example"
         } else {
             "failing"
         };
         if let Some(source) = shown[input][0]["text"].as_str() {
-            assert!(!source.contains("```"), "{}: {source}", entry.id);
+            assert!(!source.contains("```"), "{id}: {source}");
             let report = shown["messages"][0].as_str().unwrap();
-            assert!(report.contains(&format!("[{}]", entry.id)), "{report}");
-            assert!(shown["severity"].is_string(), "{}", entry.id);
+            assert!(report.contains(&format!("[{id}]")), "{report}");
+            assert!(shown["severity"].is_string(), "{id}");
         }
         answered += 1;
     }
