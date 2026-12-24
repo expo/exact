@@ -1,4 +1,4 @@
-//! @ref LLP 1116.020 D1, LLP 1263.004 D10–D11. A swipe scroll holds
+//! @ref LLP 1116.020 D1, LLP 1263.004 D10–D12. A swipe scroll holds
 //! one content box and its action buttons. Generated Delete takes its
 //! disabled state and test identifier from the row. In a grouped list
 //! the scroll owns the separator and the content owns the row insets.
@@ -48,6 +48,17 @@ fn group(value: &Expr) -> Option<(Vec<String>, bool)> {
     Some((ids.filter(|v| !v.is_empty())?, full.unwrap_or(false)))
 }
 
+fn edge(a: &Attr) -> bool {
+    matches!(a.name.as_str(), "swipeLeading" | "swipeTrailing")
+}
+
+/// Whether [`actions`] put a group on this scroll. Its row closes on each press.
+pub(super) fn closes_on_press(attrs: &[Attr]) -> bool {
+    attrs
+        .iter()
+        .any(|a| edge(a) && !a.written && !matches!(&a.value, Expr::Str(id, _) if id == ACTION))
+}
+
 /// Put the first action at the outside of each group. Both hosts can then
 /// use the same child indices even when the layout direction changes.
 pub(super) fn actions(
@@ -55,7 +66,6 @@ pub(super) fn actions(
     attrs: &mut Cow<'_, [Attr]>,
     children: &[Node],
 ) -> Result<Option<Vec<Node>>, LowerError> {
-    let edge = |a: &Attr| matches!(a.name.as_str(), "swipeLeading" | "swipeTrailing");
     let Some(at) = attrs
         .iter()
         .find(|a| edge(a) && matches!(&a.value, Expr::Call(n, ..) if n == "SwipeActions"))
@@ -330,6 +340,16 @@ pub(crate) fn grouped(node: &Node, row: &dyn Fn(&Node, bool) -> Node) -> Node {
     scroll(Parts { content, ..parts }, outer, span, instance)
 }
 
+pub(super) fn content_matcher(name: &Expr) -> impl Fn(&[Attr]) -> bool {
+    let bare = |e: &Expr| {
+        let mut e = untyped(e, false);
+        e.visit_spans(&mut |s| *s = Span::default());
+        e
+    };
+    let name = bare(name);
+    move |attrs| last(attrs, "id").is_some_and(|a| bare(&a.value) == name)
+}
+
 /// A hand-written swipe in a grouped list: the `scroll` whose
 /// `swipeContent` names one of its children. That child is styled as the
 /// row and the scroll takes the row's box in the card, the sheet's rows
@@ -348,13 +368,8 @@ fn written(node: &Node, row: &dyn Fn(&Node, bool) -> Node) -> Option<Node> {
     };
     // The child whose `id` is written as `swipeContent` is (a template
     // such as `row-${n.id}` included): the same expression, where it is.
-    let bare = |e: &Expr| {
-        let mut e = untyped(e, false);
-        e.visit_spans(&mut |s| *s = Span::default());
-        e
-    };
-    let name = bare(&last(attrs, "swipeContent")?.value);
-    let named = |c: &Node| matches!(c, Node::Element { attrs, .. } if last(attrs, "id").is_some_and(|a| bare(&a.value) == name));
+    let content = content_matcher(&last(attrs, "swipeContent")?.value);
+    let named = |c: &Node| matches!(c, Node::Element { attrs, .. } if content(attrs));
     // One content, and no leading inset of the author's on the scroll (the
     // form that puts the row's insets there keeps them there); a class's
     // rows are not read here, so a scroll with one keeps them too.

@@ -21,7 +21,6 @@ pub(crate) struct Shared<'a> {
     pub(crate) app_head: &'a str,
     pub(crate) fonts: &'a str,
     pub(crate) title: &'a str,
-    pub(crate) lang: &'a str,
     pub(crate) pointer_local_insets: u32,
     pub(crate) edit_measure: bool,
     pub(crate) client_shell: bool,
@@ -30,7 +29,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) drag: bool,
     pub(crate) literal_mode: bool,
     pub(crate) base_live: bool,
-    pub(crate) style_candidate: bool,
+    pub(crate) turn_candidate: bool,
     pub(crate) development_view: bool,
     pub(crate) snapshot_data: bool,
     pub(crate) tx_split: bool,
@@ -408,7 +407,7 @@ pub(crate) fn project(
                     census,
                     (
                         live_page,
-                        shared.style_candidate
+                        shared.turn_candidate
                             && (shared.development_view || activates && snapshot.is_none()),
                     ),
                 )?;
@@ -526,11 +525,8 @@ pub(crate) fn project(
         }
         // A live picker paints the base table while the saved choice loads.
         // A scriptless sibling keeps the language declared for its static text.
-        let lang = if !page.activation.is_empty() && commands::selected(plan).locale {
-            plan.str(plan.locales[0].name)
-        } else {
-            shared.lang
-        };
+        let picker = !page.activation.is_empty() && commands::selected(plan).locale;
+        let lang = texts::document(plan, census.lang.as_deref().filter(|_| !picker));
         // Group the finished scripts. Control hooks and launch code can differ by route.
         if census.defer_activation() {
             development_scripts
