@@ -2353,6 +2353,7 @@ grow = [
   [32, "Apps can update a label beside a snap pager without rebuilding unrelated snap targets."],
   [59, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
   [70, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
+  [6, "Move the terminal links out of core-link's crate root. The crate root passed 1,500 lines when two landings met."],
 ]
 
 [[piece]]
