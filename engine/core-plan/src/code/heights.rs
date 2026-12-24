@@ -67,8 +67,8 @@ impl crate::LineHeights {
             if i.op == Op::BindLocal || i.op == Op::Concat && !pixels {
                 return Some(WriterUse::Required);
             }
-            // The load at the end of either arm supplies the height. A guard does not.
-            if load && matches!(i.op, Op::Jump | Op::Return) {
+            // A jump can join a nested guard before the height is chosen.
+            if load && exact_plan::bytecode::returns_value(&bytes, i.pc) == Some(true) {
                 choice = Some(WriterUse::Conditional);
             }
             load = matches!(i.op, Op::LoadSlot | Op::LoadDerive);

@@ -1224,3 +1224,13 @@ fn action_statements_keep_the_height_written_on_each_path() {
 fn a_component_action_can_write_a_height_after_calling_its_action_prop() {
     columns!("prop-leading", base, &["direct"], &[26., base]);
 }
+
+#[test]
+fn a_statement_branch_preserves_a_later_height_template() {
+    columns!(
+        "after-if-leading",
+        base,
+        &["direct", "mounted"],
+        &[26., base, 8.]
+    );
+}

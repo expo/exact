@@ -503,7 +503,7 @@ component Control:
   state height = "26px"
   action forward:
     go(1)
-    height = "space.md"
+    height = "space." + (height == "26px" ? "md" : "sm")
   view:
     column:
       text label testId=target line-height=height
@@ -511,5 +511,21 @@ component Control:
 "#,
         "md",
         "sm",
+    ),
+    metric_pair!(
+        "after-if-leading",
+        r#"component App:
+  state height = "26px" persist
+  state flag = true
+  state n = 0
+  action change:
+    if flag:
+      n = 1
+    else:
+      n = 2
+    height = "space." + (flag ? "md" : "sm")
+    flag = !flag
+"#,
+        "height",
     ),
 ];
