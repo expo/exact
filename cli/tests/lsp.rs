@@ -1,0 +1,324 @@
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::Duration;
+
+const EXACT: &str = env!("CARGO_BIN_EXE_exact");
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+struct Editor(Child, Receiver<Value>, std::thread::JoinHandle<()>);
+
+impl Editor {
+    fn start(options: Value, encodings: Value) -> Self {
+        let mut child = Command::new(EXACT)
+            .arg("lsp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = BufReader::new(child.stdout.take().unwrap());
+        let (send, receive) = channel();
+        let reader = std::thread::spawn(move || {
+            let mut line = String::new();
+            while input.read_line(&mut line).unwrap() != 0 {
+                let size = line
+                    .strip_prefix("Content-Length: ")
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .unwrap();
+                let mut bytes = vec![0; size];
+                line.clear();
+                input.read_line(&mut line).unwrap();
+                assert_eq!(line, "\r\n");
+                line.clear();
+                input.read_exact(&mut bytes).unwrap();
+                send.send(serde_json::from_slice(&bytes).unwrap()).unwrap();
+            }
+        });
+        let mut editor = Self(child, receive, reader);
+        let caps = editor.request("initialize", json!({
+            "initializationOptions":options, "capabilities":{"general":{"positionEncodings":encodings}}
+        }));
+        assert_eq!(caps["capabilities"]["textDocumentSync"], 1);
+        editor
+    }
+
+    fn send(&mut self, mut msg: Value) {
+        msg["jsonrpc"] = json!("2.0");
+        let body = msg.to_string();
+        write!(
+            self.0.stdin.as_mut().unwrap(),
+            "Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.send(json!({"method":method,"params":params,"id":"query"}));
+        let mut reply = self.1.recv_timeout(TIMEOUT).unwrap();
+        assert_eq!(reply["id"], "query", "{reply}");
+        assert!(reply.get("result").is_some(), "{reply}");
+        reply["result"].take()
+    }
+
+    fn edit(&mut self, uri: &str, version: i32, text: &str) {
+        let mut doc = json!({"uri":uri,"version":version});
+        let method = match version {
+            0 => "didClose",
+            1 => {
+                doc["text"] = json!(text);
+                "didOpen"
+            }
+            _ => "didChange",
+        };
+        self.send(json!({"method":format!("textDocument/{method}"),
+            "params":{"textDocument":doc,"contentChanges":[{"text":text}]}}));
+    }
+
+    fn diagnostics(&self, uri: &str) -> Value {
+        let msg = self.1.recv_timeout(TIMEOUT).unwrap();
+        assert_eq!(msg["method"], "textDocument/publishDiagnostics");
+        assert_eq!(msg["params"]["uri"], uri, "{msg}");
+        msg["params"].clone()
+    }
+
+    fn finish(mut self) {
+        drop(self.0.stdin.take());
+        assert_eq!(
+            self.1.recv_timeout(TIMEOUT),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+        self.2.join().unwrap();
+        assert!(self.0.wait().unwrap().success());
+    }
+}
+
+fn byte_offset(src: &str, pos: &Value) -> usize {
+    src.split_inclusive('\n')
+        .take(pos["line"].as_u64().unwrap() as usize)
+        .map(str::len)
+        .sum::<usize>()
+        + pos["character"].as_u64().unwrap() as usize
+}
+
+fn uri(path: &Path) -> String {
+    url::Url::from_file_path(path).unwrap().into()
+}
+
+#[test]
+fn edits_and_close_recheck_the_importer_without_saving() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    let row = dir.path().join("a row.contract");
+    let root = "use Row from \"./a row.contract\"\ncomponent App:\n  view:\n    Row()\n";
+    let good = "component Row:\n  view:\n    text \"ok\"\n";
+    let bad = "component App:\n  view:\n    text `é😀 ${missing}`\n";
+    std::fs::write(&app, bad).unwrap();
+    std::fs::write(&row, good).unwrap();
+    let mut editor = Editor::start(json!({}), json!(["utf-16"]));
+    editor.edit(&uri(&app), 1, bad);
+    let error = editor.diagnostics(&uri(&app));
+    assert_eq!(
+        error["diagnostics"][0]["range"]["start"],
+        json!({"line":2,"character":16}),
+        "{error}"
+    );
+    editor.edit(&uri(&app), 2, root);
+    let cleared = editor.diagnostics(&uri(&app));
+    assert_eq!(cleared["version"], 2);
+    assert_eq!(cleared["diagnostics"], json!([]));
+    editor.edit(&uri(&row), 1, &good.replace("Row", "Other"));
+    assert_eq!(editor.diagnostics(&uri(&row))["diagnostics"], json!([]));
+    let refused = editor.diagnostics(&uri(&app));
+    assert!(refused["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Row"));
+    editor.edit(&uri(&row), 0, "");
+    assert_eq!(editor.diagnostics(&uri(&row))["diagnostics"], json!([]));
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    editor.finish();
+    assert_eq!(std::fs::read_to_string(app).unwrap(), bad);
+    assert_eq!(std::fs::read_to_string(row).unwrap(), good);
+}
+
+#[test]
+fn ten_corpus_files_match_check_json() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../contract/corpus")
+        .canonicalize()
+        .unwrap();
+    let mut editor = Editor::start(json!({}), json!(["utf-8"]));
+    for name in [
+        "accessibility",
+        "canvas",
+        "empty-list",
+        "grouped-touch",
+        "inline-image",
+        "list-construction",
+        "lists",
+        "motion",
+        "now-screen",
+        "search",
+    ] {
+        let file = fixtures.join(format!("{name}.contract"));
+        let src = std::fs::read_to_string(&file).unwrap();
+        let check = Command::new(EXACT)
+            .args(["check", "--json"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+        editor.edit(&uri(&file), 1, &src);
+        let result = editor.diagnostics(&uri(&file));
+        let got = result["diagnostics"].as_array().unwrap();
+        let want = report["findings"].as_array().unwrap();
+        assert!(!want.is_empty(), "{name}");
+        assert_eq!(got.len(), want.len(), "{name}");
+        for (d, finding) in got.iter().zip(want) {
+            assert_eq!(d["code"], finding["id"]);
+            assert_eq!(d["message"], finding["message"]);
+            assert_eq!(d["data"], finding["range"]);
+            for key in ["start", "end"] {
+                let pos = &d["range"][key];
+                assert_eq!(
+                    byte_offset(&src, pos),
+                    finding["range"][key].as_u64().unwrap() as usize
+                );
+            }
+        }
+    }
+    editor.finish();
+}
+
+#[test]
+fn symbols_survive_a_broken_member_and_rename_edits_compile() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    let member = dir.path().join("more.contract");
+    let root = "component App:\n  state count = 1\n  members \"./more.contract\"\n  view:\n    text `${count} ${doubled}`\n";
+    let part = "members App:\n  derive doubled = count * 2\n";
+    std::fs::write(&app, root).unwrap();
+    let mut editor = Editor::start(json!({}), json!([]));
+    let doc = json!({"uri":uri(&member)});
+    let query = json!({"textDocument":doc,"position":{"line":1,"character":21},"context":{"includeDeclaration":false}});
+    editor.edit(&uri(&member), 1, part);
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    assert_eq!(editor.diagnostics(&uri(&member))["diagnostics"], json!([]));
+    let defs = editor.request("textDocument/documentSymbol", json!({"textDocument":doc}));
+    assert!(defs
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["name"] == "doubled"));
+    let def = editor.request("textDocument/definition", query.clone());
+    assert_eq!(def["uri"], uri(&app));
+    assert_eq!(def["range"]["start"], json!({"line":1,"character":8}));
+    let refs = editor.request("textDocument/references", query.clone());
+    assert_eq!(refs.as_array().unwrap().len(), 2);
+    let mut rename = query.clone();
+    rename["newName"] = json!("amount");
+    let edits = editor.request("textDocument/rename", rename.clone());
+    rename["newName"] = json!("doubled");
+    assert_eq!(editor.request("textDocument/rename", rename), Value::Null);
+    for (file, src) in [(&app, root), (&member, part)] {
+        let changes = edits["changes"][uri(file)].as_array().unwrap();
+        let mut text = src.to_owned();
+        let mut spans = Vec::new();
+        for change in changes {
+            spans.push((
+                byte_offset(src, &change["range"]["start"]),
+                byte_offset(src, &change["range"]["end"]),
+                change["newText"].as_str().unwrap(),
+            ));
+        }
+        spans.sort();
+        for (start, end, new) in spans.into_iter().rev() {
+            text.replace_range(start..end, new);
+        }
+        assert_eq!(text, src.replace("count", "amount"));
+        std::fs::write(file, text).unwrap();
+    }
+    contract::compile_path(&app).unwrap();
+    std::fs::write(&app, root).unwrap();
+    editor.edit(
+        &uri(&member),
+        2,
+        "members App:\n  derive doubled = count *\n",
+    );
+    let first = editor.diagnostics(&uri(&app));
+    let second = editor.diagnostics(&uri(&member));
+    assert!(first["diagnostics"][0].is_object() || second["diagnostics"][0].is_object());
+    assert_eq!(editor.request("textDocument/definition", query), def);
+    editor.finish();
+}
+
+#[test]
+fn fixes_formatting_and_host_settings_use_the_open_buffer() {
+    let dir = tempfile::tempdir().unwrap();
+    let uri = uri(&dir.path().join("app.contract"));
+    let mut editor = Editor::start(json!({"hosts":["ios"]}), json!(["utf-8"]));
+    let doc = json!({"uri":uri});
+    editor.edit(
+        &uri,
+        1,
+        "component App:\n  view:\n    vstack:\n      text \"hi\"\n",
+    );
+    let d = editor.diagnostics(&uri)["diagnostics"][0].clone();
+    let actions = editor.request(
+        "textDocument/codeAction",
+        json!({"textDocument":doc,"range":d["range"],"context":{"diagnostics":[d]}}),
+    );
+    let edit = &actions[0]["edit"]["changes"][&uri][0];
+    assert_eq!(edit["range"], d["range"]);
+    assert_eq!(edit["newText"], "column");
+    let video = "component App:\n  view:\n    video src=\"https://example.com/movie.mp4\" controls=true width=320 height=180 poster=\"https://example.com/cover.jpg\"\n";
+    editor.edit(&uri, 2, video);
+    let refusal = editor.diagnostics(&uri);
+    assert!(refusal["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["message"].as_str().unwrap().contains("[ios]")
+            && d["message"].as_str().unwrap().contains("poster")));
+    let unformatted = "component App:\n  view:\n    text     \"Hello\"   \n";
+    editor.edit(&uri, 3, unformatted);
+    editor.diagnostics(&uri);
+    let formatting = editor.request("textDocument/formatting", json!({"textDocument":doc}));
+    assert_eq!(
+        formatting[0]["newText"],
+        "component App:\n  view:\n    text \"Hello\"\n"
+    );
+    assert_eq!(editor.request("shutdown", Value::Null), Value::Null);
+    editor.send(json!({"method":"exit"}));
+    editor.finish();
+}
+
+#[test]
+fn utf8_and_out_of_order_changes_use_the_latest_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let uri = uri(&dir.path().join("draft.contract"));
+    let mut editor = Editor::start(json!({}), json!(["utf-16", "utf-8"]));
+    let good = "component App:\n  view:\n    text \"ok\"\n";
+    editor.edit(&uri, 1, good);
+    assert_eq!(editor.diagnostics(&uri)["diagnostics"], json!([]));
+    let bad = "component App:\n  view:\n    text `é😀 ${missing}`\n";
+    editor.edit(&uri, 3, bad);
+    editor.edit(&uri, 2, good);
+    let error = editor.diagnostics(&uri);
+    assert_eq!(error["version"], 3);
+    assert_eq!(
+        error["diagnostics"][0]["range"]["start"],
+        json!({"line":2,"character":19})
+    );
+    let doc = json!({"uri":uri});
+    assert_eq!(
+        editor.request("textDocument/documentSymbol", json!({"textDocument":doc}))[0]["name"],
+        "App"
+    );
+    editor.finish();
+}

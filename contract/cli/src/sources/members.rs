@@ -77,7 +77,7 @@ impl Loader<'_, '_> {
         let resolved = resolve_reading_in(
             ResolveInputs {
                 policy: self.cx.policy.as_mut(),
-                contract_overlays: None,
+                contract_overlays: Some(&self.cx.contract_overlays),
             },
             &written,
             dir,
