@@ -303,14 +303,13 @@ Exact 3 runtimes do not yet execute all of them:
 
 ### Formatting by locale
 
-`exactTime().resolvedLocale` names the strings table that `t` reads. By
-default, iOS, macOS, Android, Linux, Windows and live web pages try the
-device's or browser's preferred languages in order. Android tries its display
-locale first. For each language, Exact tries the full tag and then shorter
-prefixes, stopping at the first matching table (including the base table), so
-`de-AT` can match a `de` table before Exact considers the next language. If
-none match, it uses the base table. The terminal and apps using the plain
-Windows program (`exact-windows-plain`) always use the base table.
+`exactTime().resolvedLocale` names the strings table that `t` reads. iOS, macOS,
+Android, Linux, Windows and live web pages choose the table from the person's
+preferred languages, in order. Android tries its display language first. For
+each language, Exact tries the full tag and then shorter prefixes, so someone who
+prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
+match ends the search, even when it is the base table. If no language matches,
+Exact uses the base table. Terminal apps do not read the person's languages.
 
 On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
 available table among `de-AT`, `de` and the base table. On macOS the switch
