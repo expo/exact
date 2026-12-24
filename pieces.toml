@@ -389,6 +389,7 @@ grow = [
   [41, "A menu shown as an automatic popover takes the keyboard focus from its button and closes when Tab leaves it, so that Enter never presses a control the menu covers."],
   [24, "Keep a web context menu open through the release of its press. WebKit and Firefox hide an automatic popover on the release of the right button that opened it, just before they send `pointerup`."],
   [79, "Size sandboxed web previews to the guest document. A message reader can set frame-sizing=\"content-height\" without letting the guest run scripts."],
+  [23, "Keep drafts with nested list rows on web routes. When an inner list shares its parent element with other outer rows, its keys can repeat in that parent."],
 ]
 
 [[piece]]
