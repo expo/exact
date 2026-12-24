@@ -59,8 +59,8 @@ pub(crate) fn page_in_flow(plan: &Plan) -> bool {
             return false;
         }
         // A shared component that a declared split shows gets its key from the publisher.
-        let shared = |site| crate::routes::split::visit_depth(plan, &site).is_some();
-        if plan.component_uses.iter().any(shared) {
+        let mut uses = plan.component_uses.iter();
+        if uses.any(|site| crate::routes::split::visit_depth(plan, site).is_some()) {
             return true;
         }
         plan.nodes.iter().enumerate().any(|(site, node)| {
