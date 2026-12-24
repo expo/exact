@@ -3,7 +3,7 @@
 //! semantics (LLP 1174 D1).
 //!
 //! @ref LLP 1174 D1 (the executables find exact3's files at run time)
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -39,38 +39,24 @@ pub fn built_in(package: &'static str, depth: usize) {
 }
 
 /// The checkout this code was built in. A program names it with [`built_in`], so
-/// this still returns its path once it is gone. Other code gets the checkout
-/// holding this source file.
-/// Cargo compiles this file by its absolute path when it is outside the
-/// workspace being built, as for most apps' build scripts. Inside, as for a test
-/// here, it uses the path from the workspace's root, which is above the package
-/// Cargo runs, or above a program run directly from `target/`.
-///
-/// Flags that rewrite source paths can hide the checkout. This then returns the
-/// rewritten path, which usually has no checkout at it. If a flag removes the
-/// checkout's path entirely, the rest looks like a path from the workspace's
-/// root, and an app inside another checkout gets that other checkout.
+/// this still returns its path once it is gone. A library built outside the
+/// checkout, as for most apps' build scripts, holds the path (`build.rs`).
+/// Otherwise the program is in this workspace: a test here, or a program without
+/// `built_in`. The checkout is then above the package Cargo runs, or above the
+/// program.
 pub fn checkout() -> PathBuf {
     if let Some(named) = BUILT_IN.get() {
         return named.to_path_buf();
     }
-    let source = Path::new(file!());
-    let found = match source.components().next() {
-        Some(Component::Normal(_)) => std::env::var_os("CARGO_MANIFEST_DIR")
-            .map(PathBuf::from)
-            .or_else(|| std::env::current_exe().ok())
-            .and_then(|from| {
-                let mut sources = from.ancestors().map(|dir| dir.join(source));
-                sources.find(|source| source.is_file())
-            }),
-        // Cargo writes no `.` or `..` here; a flag does.
-        _ => source.is_absolute().then(|| source.into()),
-    };
-    // The checkout is four levels above `contract/cli/src/root.rs`.
-    let root = found
-        .as_deref()
-        .and_then(|source| source.ancestors().nth(4));
-    root.unwrap_or(source).to_path_buf()
+    #[cfg(outside_checkout)]
+    if let Some(checkout) = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2) {
+        return checkout.into();
+    }
+    std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .and_then(|from| Some(from.ancestors().find(|dir| is_checkout(dir))?.into()))
+        .unwrap_or_default()
 }
 
 /// An installed executable uses the core chosen by the bootstrap.

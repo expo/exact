@@ -161,7 +161,7 @@ fn a_program_whose_checkout_is_gone_refuses_and_reads_no_other() {
     }
 }
 
-/// Cargo decides how a build script's dependency names its own source, so this
+/// Cargo decides how a package outside the workspace names its own source, so this
 /// runs real builds for an app inside another checkout. They compile only the lookup.
 #[test]
 fn a_build_script_reads_the_checkout_its_dependency_is_in() {
@@ -177,6 +177,10 @@ fn a_build_script_reads_the_checkout_its_dependency_is_in() {
         dir.write(
             &format!("{checkout}/contract/cli/src/root.rs"),
             include_str!("../../src/root.rs"),
+        );
+        dir.write(
+            &format!("{checkout}/contract/cli/build.rs"),
+            include_str!("../../build.rs"),
         );
     }
     dir.write("around/app/src/lib.rs", "");
@@ -198,11 +202,38 @@ fn a_build_script_reads_the_checkout_its_dependency_is_in() {
         let theirs = around.join("app").join(checkout).canonicalize().unwrap();
         assert_eq!(found(checkout, "").canonicalize().unwrap(), theirs);
     }
-    // Flags that rewrite the source's path hide the checkout. The one around the app must not replace it.
+    // Flags can rewrite the path the compiler records for a source.
     for rewritten in ["/hidden", "."] {
         let theirs = dir.0.join("theirs");
         let flags = format!("--remap-path-prefix={}={rewritten}", theirs.display());
-        let hidden = found("../../theirs", &flags);
-        assert!(!hidden.is_dir(), "{hidden:?}");
+        assert_eq!(
+            found("../../theirs", &flags).canonicalize().unwrap(),
+            theirs.canonicalize().unwrap()
+        );
+    }
+    // A build cache reads the inputs of a library here. Without the path among
+    // them, it could answer with the library of another checkout.
+    let mut declared = Vec::new();
+    let mut unread = vec![around.join("target")];
+    while let Some(dir) = unread.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                unread.push(path);
+            } else if path.extension().is_some_and(|kind| kind == "d") {
+                let inputs = std::fs::read_to_string(path).unwrap();
+                let named = inputs
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("# env-dep:CARGO_MANIFEST_DIR="));
+                declared.extend(named.map(|path| Path::new(path).canonicalize().unwrap()));
+            }
+        }
+    }
+    for checkout in ["../../theirs", "exact"] {
+        let package = around.join("app").join(checkout).join("contract/cli");
+        assert!(
+            declared.contains(&package.canonicalize().unwrap()),
+            "{declared:?}"
+        );
     }
 }
