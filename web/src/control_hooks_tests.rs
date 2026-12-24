@@ -1314,8 +1314,14 @@ fn only_a_changing_list_pays_to_keep_focus_in_place() {
         let pressed = format!("box role={role} press=press(\"c\"):\n          text \"Add\"");
         assert_eq!(row(&pressed), [stops; 2], "{role}");
     }
-    let link = "text \"[Help](https://example.org)\" markup=\"markdown\"";
-    assert_eq!(row(link), [true; 2]);
+    // The button before the rows changes them and keeps its own place.
+    for (text, holds) in [("[Help](https://example.org)", true), ("Help", false)] {
+        let markup = if holds { " markup=\"markdown\"" } else { "" };
+        let page = format!(
+            "      button \"Add\" press=press(\"c\")\n      for row in rows key=row:\n        text \"{text}\"{markup}\n"
+        );
+        assert_eq!(publish(&page), [holds; 2], "{text}");
+    }
     // The first update puts a place holder for the head before the field.
     let head = format!("      head title=`${{n}}`\n      {input}\n{rows}");
     assert_eq!(publish(&head), [true; 2]);
