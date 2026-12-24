@@ -133,7 +133,12 @@ fn tint(
         .map(|t| crate::border::resolved_tint(row, t))
     {
         Some(Tint::Pair(pair)) => (Some(pair), None),
-        Some(Tint::Role(id)) => (None, Some(id)),
+        // A symbol takes its ink from its artwork row, which a colour change repaints alone.
+        Some(Tint::Role(id)) => {
+            let picture = string(row, StringProperty::ImageSource)
+                .is_some_and(|source| !source.starts_with("symbol:"));
+            (None, picture.then_some(id))
+        }
         Some(Tint::Current) | None => (None, None),
     }
 }

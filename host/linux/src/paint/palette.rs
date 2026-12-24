@@ -155,9 +155,11 @@ impl Palette {
     /// that it gives to text, and leaves a transparent one transparent.
     pub(super) fn tint(self, pair: Option<[u32; 2]>, role: Option<u8>) -> Option<u32> {
         let role = role.and_then(|id| exact_scene::ColourRole::of(id.into()));
+        let light_or_dark = |pair| self.pick(pair);
+        let accent = self.accent.map(light_or_dark);
         let own = pair
-            .map(|pair| self.pick(pair))
-            .or_else(|| self.role(role?))?;
+            .map(light_or_dark)
+            .or_else(|| TerminalCompanion::neutral_role(role?, self.dark, accent))?;
         Some(match self.contrast() {
             Some(c) if own & 255 != 0 => role.and_then(|r| c.text_role(r)).unwrap_or(c.text),
             _ => own,

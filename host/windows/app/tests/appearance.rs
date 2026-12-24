@@ -91,13 +91,25 @@ fn seeded_high_contrast_replaces_the_tint_of_a_picture() {
       image "assets/sample.png" width=30 height=30 -exact-tint-color="#ff0000" testId="literal"
       image "assets/sample.png" width=30 height=30 color="AccentColor" -exact-tint-color="currentColor" testId="accent"
       image "assets/sample.png" width=30 height=30 color="LinkText" -exact-tint-color="currentColor" testId="link"
+      image "assets/sample.png" width=30 height=30 -exact-tint-color="transparent" testId="clear"
+      column accent-color="#00000000":
+        image "assets/sample.png" width=30 height=30 color="AccentColor" -exact-tint-color="currentColor" testId="scoped"
 "##,
     );
     let plain = colours(&display, bounds(&display, "plain"));
     let filled = count(&display, "literal", 0xff0000);
     assert!(filled > 100);
+    let empty = [("clear", 1), ("scoped", 1)];
+    for (name, colours_shown) in empty {
+        let shown = colours(&display, bounds(&display, name));
+        assert_eq!(shown.len(), colours_shown, "{name}");
+    }
     display.host.set_contrast(Some(SYSTEM));
     show(&mut display);
+    for (name, colours_shown) in empty {
+        let shown = colours(&display, bounds(&display, name));
+        assert_eq!(shown.len(), colours_shown, "{name} in high contrast");
+    }
     for (name, ink) in [
         ("literal", SYSTEM.text),
         ("accent", SYSTEM.text),

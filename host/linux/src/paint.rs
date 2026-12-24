@@ -698,8 +698,9 @@ fn node<'scene, const HARDWARE: bool>(
         let dest = grid.rect(Rect::snap(rect.x as f32 + x, rect.y as f32 + y, w, h));
         let clip = grid.clip(from.clip);
         let tint = meta.and_then(|m| palette.tint(m.tint, m.tint_role));
+        let shown = (mask.iter()).fold(clip.within(dest).rect, |r, (edge, _)| r.intersect(*edge));
         let tinted = tint
-            .filter(|_| !clip.within(dest).rect.is_empty())
+            .filter(|_| !shown.is_empty())
             .map(|ink| picture.tinted(ink));
         let picture = tinted.as_ref().unwrap_or(picture);
         out.frame
@@ -1224,10 +1225,12 @@ fn face<const HARDWARE: bool>(
                 }
                 (false, false) => (value, ink),
             };
+            let quiet = colour;
             if let Some((palette, text)) = native_field {
                 let hint = meta.and_then(|m| m.preferences.as_ref()?.placeholder_colour);
-                colour = match (value.is_empty(), hint) {
-                    (true, Some(pair)) => faded(palette.pick(pair), alpha),
+                let chosen = hint.is_some() || palette.contrast().is_some();
+                colour = match (value.is_empty(), chosen) {
+                    (true, true) => faded(palette.hint(hint), alpha),
                     (false, _) if !disabled => faded(text, alpha),
                     _ => colour,
                 };
@@ -1239,6 +1242,7 @@ fn face<const HARDWARE: bool>(
             if own && disabled {
                 // The ink of a disabled field is made for its own ground.
                 draw_face(frame, SQUARE);
+                colour = quiet;
             }
             let inside = clip.within(within);
             let left = within.x - (end + 1 - within.w).max(0);

@@ -372,6 +372,8 @@ fn current_color_follows_each_image_through_a_change_of_ink() {
       image "dot" width=8 height=4 color=(next ? "blue" : "red") -exact-tint-color="currentColor" testId="first"
       image "dot" width=8 height=4 color="light-dark(#222222, #eeeeee)" -exact-tint-color="currentColor" testId="second"
       image "photo" width=8 height=4 color="red" testId="photo"
+      image "dot" width=8 height=4 color="AccentColor" -exact-tint-color="currentColor" testId="role"
+      image "symbol:add" width=8 height=4 color="AccentColor" testId="symbol"
       button press=change aria-keyshortcuts="x" appearance="none"
         text "Change"
 "##,
@@ -383,6 +385,9 @@ fn current_color_follows_each_image_through_a_change_of_ink() {
     let pair = Some([0x2222_22ff, 0xeeee_eeff]);
     assert_eq!(at(&mut host, 0, 0), 0xff_0000);
     assert_eq!(ink(&host), [Some([0xff00_00ff; 2]), pair, None]);
+    let role = |id| host.companion().nodes[&host.find(id).unwrap()].tint_role;
+    assert!(role("role").is_some());
+    assert_eq!(role("symbol"), None, "the artwork row holds a symbol's ink");
     host.key(Key::Named("x")).unwrap();
     assert_eq!(at(&mut host, 0, 0), 0x00_00ff);
     assert_eq!(ink(&host), [Some([0x0000_ffff; 2]), pair, None]);

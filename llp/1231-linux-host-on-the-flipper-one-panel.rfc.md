@@ -140,8 +140,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
     A CPU presenter can draw an inactive field through its label painter.
     Match its default fill and ink to the canvas. In a window a bare
     field keeps the author's box even if the presenter declines the
-    inactive label. If the field is disabled, draw its default ground
-    under that label, because the disabled ink is made for it. The basic
+    inactive label. If the field is disabled, this painter draws the
+    default ground and ink under a declined label. The painter of
+    `native-fields` keeps the author's ground. The basic
     panel keeps its one-pixel frame. Preserve
     the inset, clip, placeholder colour, typed spaces and password mask.
     A focused field keeps its editor face so the focus edge and caret
