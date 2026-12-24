@@ -344,12 +344,17 @@ fn notes_app() -> Dir {
 collection notes: Note key id origin:
   order (id)
 component Notes:
+  action add:
+    write notes.add(Note(title="Saved"))
   view:
     column:
       text "Notes" user-select="text" testId="heading"
+      button "Add" press=add testId="add"
+      if current(notes):
+        text "Ready" testId="ready"
       list virtualized=true height=200 estimated-item-height=40:
         for n in notes:
-          text n.title
+          text n.title testId=n.title
 "#,
     )
     .unwrap();
@@ -374,15 +379,19 @@ fn collection_tests_mount_selectable_text() {
 fn collection_cases_and_reloads_share_the_compilation() {
     let dir = notes_app();
     let tests = contract::tests(
-        r#"test "open":
-  expect text "heading" == "Notes"
-test "reopen":
+        r#"test "a reload keeps the note":
+  tap "add"
+  expect text "Saved" == "Saved"
   reload
-  expect text "heading" == "Notes"
+  expect text "Saved" == "Saved"
+test "a new case starts empty":
+  expect tree has "ready"
+  expect tree missing "Saved"
 "#,
     )
     .unwrap();
     let plan = crate::startup::suite_source(&dir.0, CompileMode::Authored).unwrap();
+    std::fs::write(dir.0.join("app.contract"), "invalid").unwrap();
     let suite = SuitePlan::new(plan, true, None);
     let carrier = crate::built_carrier();
     let app = TestApp {
@@ -395,6 +404,5 @@ test "reopen":
             run.failures.is_empty() && run.assertions.is_empty() && run.unknown.is_none(),
             "{run:?}"
         );
-        std::fs::write(dir.0.join("app.contract"), "invalid").unwrap();
     }
 }
