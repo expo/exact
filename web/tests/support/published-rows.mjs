@@ -19,15 +19,21 @@ export function registerPublishedRows({mode, page}) {
   test(`${mode} rows known at build appear once beside a pending resource`, async () => {
     const field = 'input aria-label=name testId=name';
     const names = '["a", "b", "c"]';
+    const untilReply = `(reply.length == 0 ? ${names} : reply)`;
     const nested = {
-      rows: `(reply.length == 0 ? ${names} : reply)`,
+      rows: untilReply,
       row: 'for part in ["1", "2"] key=part:\n          input aria-label=part testId=`${name}${part}`',
       order: 'a1,a2,b1,b2,c1,c2',
     };
     const cases = {
       constants: {rows: names, order: 'a,b,c'},
-      'rows until the reply': {rows: `(reply.length == 0 ? ${names} : reply)`, order: 'a,b,c', replied: 'c,x'},
+      'rows until the reply': {rows: untilReply, order: 'a,b,c', replied: 'c,x'},
       'initial state': {rows: 'items', order: 'a,b,c'},
+      'rows editable before the reply': {
+        rows: '(reply.length == 0 ? items : reply)', order: 'a,b,c', replied: 'c,x',
+        action: '  action clear:\n    items = []\n',
+        row: `${field}\n        button "Clear" press=clear`,
+      },
       'repeated and quoted keys': {rows: '["a", "a", "\\"<&", ""]', order: 'a,a,"<&,'},
       numbers: {rows: '[0, -1.5, 1e21]', row: 'input aria-label="n" testId=`${name}`', order: '0,-1.5,1e+21'},
       'nested rows': {
@@ -59,16 +65,20 @@ export function registerPublishedRows({mode, page}) {
         row: `Pair():\n          ${field}\n        Pair():\n          text "-"`,
       },
       'inlined component': {rows: names, row: 'Item(label=name)', order: 'a,b,c'},
+      'shared component': {
+        rows: untilReply, row: 'Item(label=name)\n        Item(label=`${name}2`)',
+        order: 'a,a2,b,b2,c,c2', replied: 'c,c2,x,x2',
+      },
       Markdown: {rows: names, row: `column:\n          ${field}\n          text "*one* two" markup="markdown"`, order: 'a,b,c'},
     };
-    for (const [name, {rows, row = field, order, reply = ['c', 'x'], replied = order}] of Object.entries(cases)) {
+    for (const [name, {rows, row = field, order, action = '', reply = ['c', 'x'], replied = order}] of Object.entries(cases)) {
       const source = `source names() -> string[]:
   url "https://feed.example/names"
 
 component App:
   state items = ${names}
   resource reply = names() as shape string[] else empty()
-  view:
+${action}  view:
     column:
       for name in ${rows} key=name:
         ${row}
@@ -85,14 +95,12 @@ ${item}`;
       await page(mode, source, async p => {
         const typed = order.split(',').map((_, index) => `typed${index}`).join();
         const kept = [`${order},status`, typed, 0, 0];
-        // A development page builds its rows again, so only their number and order are fixed there.
-        const seen = mode === 'release' ? kept : [kept[0], expect.any(String), expect.any(Number), 0];
-        expect(await read(p), name).toEqual(seen);
+        expect(await read(p), name).toEqual(kept);
         await p.evaluate(`answer(${JSON.stringify(reply)})`);
         await fixtureReady(p, name, "document.querySelector('[data-testid=status]').textContent === 'replied'");
-        if (replied === order) expect(await read(p), name).toEqual(seen);
+        if (replied === order) expect(await read(p), name).toEqual(kept);
         else {
-          const before = mode === 'release' ? order.split(',') : [];
+          const before = order.split(',');
           const values = replied.split(',').map(id => before.includes(id) ? `typed${before.indexOf(id)}` : '').join();
           expect((await read(p)).slice(0, 2), name).toEqual([`${replied},status`, values]);
         }
@@ -188,6 +196,24 @@ component Pair(label: string):
       expect(await fields()).toBe('c1=c1,c2=c2,a1=a1,a2=a2,b1=b1,b2=b2,z1=z1,z2=z2');
     });
   }, 60000);
+
+  if (mode === 'release') test('a request route adopts inputs edited before its script runs', async () => {
+    const source = `routes nav:
+  home "/" render=build
+  products "/products/:id" render=request
+
+component App:
+  view:
+    column:
+      link "Home" href="/"
+      if top(nav).name == "products":
+        for name in ["a", "b", "c"] key=name:
+          input aria-label=name testId=name
+`;
+    await page(mode, source, async p => {
+      expect(await read(p)).toEqual(['a,b,c', 'typed0,typed1,typed2', 0, 0]);
+    }, {path: '/products/a', file: 'routes/1.html', seed: html => html.replace('<script>', type + '<script>')});
+  });
 
   if (mode === 'release') test('a flat list keeps the fields of shared components', async () => {
     const source = `component App:

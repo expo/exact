@@ -66,6 +66,8 @@ pub(crate) struct Page {
     pub(crate) has_inline_script: bool,
     pub(crate) press_haptic: bool,
     pub(crate) window_baked: bool,
+    /// At least one published component or list row still needs its instance key.
+    pub(crate) stamp_keys: bool,
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
     pub root_height: bool,
@@ -732,6 +734,9 @@ fn open(
             occurrences(),
         ))
     } else {
+        if *live && !page.stamp_keys && authored.arm.is_some() {
+            page.stamp_keys = occurrences().next().is_some();
+        }
         String::new()
     };
     let live_key = |prefix: char| {
