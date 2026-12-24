@@ -1450,6 +1450,251 @@ the left reply. Repeat with **Clear**. Neither reply should emit.
 Queue a matching event, type an answer before dispatch and check that
 the typed answer survives.
 
+### Host a SwiftUI chart and present Translate
+
+Use one local module for a Swift Charts view and a Translate button.
+The [panel fixture](https://github.com/expo/exact/blob/main/host/macos/tests/package/Panel.contract) shows
+how to place multiple instances on one screen. For this example, set
+`host.ios.minimumOS` to `"17.4"` and `host.macos.minimumOS` to `"14.4"`
+or later. Add `"local/stats"` to `packages` and save this as
+`modules/stats/module.contract`.
+
+```text
+type Day = { id: string, count: int }
+module:
+  view daily-counts:
+    prop counts: Day[]
+    event selected(day: string)
+  view translation-anchor:
+    prop sentence: string
+    command show(sentence: string) once
+```
+
+In `app.contract`, give each paragraph a positioned box. The paragraph
+sets the height and its anchor fills the same box. Put the button
+outside the box. The paragraph and the anchor read the same sentence
+in the same revision.
+
+```contract
+use Day, daily-counts, translation-anchor from "local/stats"
+
+component App:
+  state selectedDay = ""
+  state count = 3
+  state firstSentence = "猫がいます。"
+  state sentence = "犬が走ります。"
+  action select(day: string):
+    selectedDay = day
+  action add:
+    count = count + 1
+  action showFirst:
+    translation-anchor.show(target="first", sentence=firstSentence)
+  action showSecond:
+    translation-anchor.show(target="second", sentence=sentence)
+  view:
+    column:
+      daily-counts counts=[Day(id="Mon", count=count), Day(id="Tue", count=5)] selected=select width="100%" height=160
+      text selectedDay
+      button "Add one" press=add
+      column position="relative":
+        text firstSentence
+        translation-anchor id="first" position="absolute" inset=0 pointer-events="none" sentence=firstSentence
+      button "Translate first" press=showFirst
+      column position="relative":
+        text sentence
+        translation-anchor id="second" position="absolute" inset=0 pointer-events="none" sentence=sentence
+      button "Translate second" press=showSecond
+```
+
+Put both widgets in `modules/stats/apple/Stats.swift`. Create the model
+and hosting view once per mount. On iOS,
+[UIHostingConfiguration](https://developer.apple.com/documentation/swiftui/uihostingconfiguration)
+supplies a content view. On Mac use
+[NSHostingView](https://developer.apple.com/documentation/swiftui/nshostingview).
+Give each day a stable, unique ID. Update the counts in place.
+Only a selection sends an event.
+
+```swift
+import Charts
+import ExactAppModules
+import SwiftUI
+import Translation
+
+final class StatsModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [
+      Bars.tag: Bars.factory { _, events in Bars(events: events) },
+      Anchor.tag: Anchor.factory { _, events in Anchor(events: events) }
+    ]
+  }
+}
+
+@MainActor private final class ChartModel: ObservableObject {
+  @Published var days: [Day] = []
+  @Published var selected: String?
+  var send: ((String) -> Void)?
+
+  func choose(_ id: String) {
+    guard days.contains(where: { $0.id == id }), id != selected else { return }
+    selected = id
+    send?(id)
+  }
+}
+
+private struct Counts: View {
+  @ObservedObject var model: ChartModel
+
+  var body: some View {
+    Chart(model.days, id: \.id) { day in
+      BarMark(x: .value("Day", day.id), y: .value("Count", day.count))
+        .foregroundStyle(day.id == model.selected ? Color.orange : Color.accentColor)
+    }
+    .accessibilityRepresentation {
+      ForEach(model.days, id: \.id) { day in
+        Button("\(day.id), \(day.count)") { model.choose(day.id) }
+      }
+    }
+    .chartOverlay { chart in
+      GeometryReader { layout in
+        Color.clear.contentShape(Rectangle()).onTapGesture { point in
+          guard let frame = chart.plotFrame, layout[frame].contains(point),
+            let id: String = chart.value(atX: point.x - layout[frame].minX)
+          else { return }
+          model.choose(id)
+        }
+      }
+    }
+  }
+}
+
+private final class Bars: LocalStats_DailyCounts {
+  private let model = ChartModel()
+  private lazy var hosted: ExactNativeView = { [model] in
+    #if os(iOS)
+      UIHostingConfiguration { Counts(model: model) }.makeContentView()
+    #else
+      NSHostingView(rootView: Counts(model: model))
+    #endif
+  }()
+  override var view: ExactNativeView { hosted }
+
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    model.send = { [weak self] id in
+      do { try self?.emitSelected(id) }
+      catch { NSLog("Could not send the selected day") }
+    }
+  }
+
+  override func update(_ props: Props) { model.days = props.counts }
+  override func destroy() { model.send = nil }
+}
+```
+
+On iOS, Translate needs a presenter. Give the anchor its own
+[child hosting controller](https://developer.apple.com/documentation/uikit/creating-a-custom-container-view-controller).
+Attach it to the nearest controller when the anchor enters the window
+and remove it when the anchor leaves. On Mac, the hosting view can
+present directly.
+
+Match the command's text to the current prop
+before presenting. Dismiss when that prop changes or the mount closes.
+Leave out the replacement action so the system handles language
+selection and dismissal without editing the paragraph.
+
+```swift
+@MainActor private final class TranslationModel: ObservableObject {
+  @Published var showing = false
+  @Published var sentence = ""
+}
+
+private struct TranslationTarget: View {
+  @ObservedObject var model: TranslationModel
+
+  var body: some View {
+    Color.clear
+      .accessibilityHidden(true)
+      .translationPresentation(isPresented: $model.showing, text: model.sentence)
+  }
+}
+
+private final class Anchor: LocalStats_TranslationAnchor {
+  private let model = TranslationModel()
+  private lazy var hosted: ExactNativeView = { [model] in
+    #if os(iOS)
+      return PassiveTarget(model: model)
+    #else
+      return PassiveTarget(rootView: TranslationTarget(model: model))
+    #endif
+  }()
+  override var view: ExactNativeView { hosted }
+
+  override func update(_ props: Props) {
+    if model.sentence != props.sentence {
+      model.showing = false
+      model.sentence = props.sentence
+    }
+  }
+
+  override func perform(_ command: Command) throws {
+    switch command {
+    case .show(let sentence):
+      guard sentence == model.sentence, !sentence.isEmpty,
+        hosted.window != nil, !hosted.bounds.isEmpty
+      else { throw CancellationError() }
+      model.showing = true
+    }
+  }
+
+  override func destroy() { model.showing = false }
+}
+
+#if os(iOS)
+  private final class PassiveTarget: UIView {
+    private let controller: UIHostingController<TranslationTarget>
+
+    init(model: TranslationModel) {
+      controller = UIHostingController(rootView: TranslationTarget(model: model))
+      super.init(frame: .zero)
+      isUserInteractionEnabled = false
+      controller.view.backgroundColor = .clear
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      var ancestor: UIResponder? = window == nil ? nil : next
+      while let node = ancestor, !(node is UIViewController) { ancestor = node.next }
+      let parent = ancestor as? UIViewController
+      guard parent !== controller.parent else { return }
+      if controller.parent != nil {
+        controller.willMove(toParent: nil)
+        controller.view.removeFromSuperview()
+        controller.removeFromParent()
+      }
+      if let parent {
+        parent.addChild(controller)
+        controller.view.frame = bounds
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(controller.view)
+        controller.didMove(toParent: parent)
+      }
+    }
+  }
+#else
+  private final class PassiveTarget: NSHostingView<TranslationTarget> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+#endif
+```
+
+Select **Mon** and press **Add one**. Change appearance and resize the
+window. The selected bar should stay orange, with one event in total.
+Press **Translate second**, dismiss the [system translation view](https://developer.apple.com/documentation/swiftui/view/translationpresentation%28ispresented%3Atext%3Aattachmentanchor%3Aarrowedge%3Areplacementaction%3A%29)
+and press **Translate first**. On iPad or Mac, check the popover's
+sentence and attachment each time. Both paragraphs should stay unchanged.
+
 ### Show a hosted page on iOS
 
 For a hosted checkout, use an app-owned widget in place of `iframe`.
