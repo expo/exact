@@ -102,7 +102,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
         .unwrap();
         let mut swift = String::new();
         swift_hooks::SwiftHooks {
-            audio: own.config.audio,
+            playback: own.config.playback,
             video: hosts.video,
             ..Default::default()
         }
@@ -111,6 +111,8 @@ fn only_audio_products_link_the_audio_row_and_player() {
         assert_eq!(core_archive_recipe("out", &archive, None).is_err(), sound);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("exact_audio")), sound);
+        assert!(!args.iter().any(|a| a.contains("exact_video_policy")));
+        assert_eq!(swift.contains("enum MediaPlayback"), sound || picture);
         assert_eq!(
             sources.iter().any(|s| s.ends_with("video/Audio.swift")),
             sound
@@ -119,5 +121,106 @@ fn only_audio_products_link_the_audio_row_and_player() {
         assert_eq!(swift.contains("SceneVideoView"), picture);
         let (header, _) = own.scene_headers(false, false, true, true, false);
         assert_eq!(header.contains("ExactSceneAudioPlayback"), sound);
+    }
+}
+
+#[test]
+fn background_playback_requires_a_standalone_player_and_a_playback_session() {
+    use exact_core_plan::{AdmissionHost, StyleColumn};
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "app":{"id":"org.exact.clip","name":"Clip"}, "audio_session":"playback",
+        "host":{"ios":{"backgroundModes":["audio"]}}
+    });
+    let policy = "audiovisualBackgroundPlaybackPolicy";
+    let compile = |leaf: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    column:
+      {leaf}
+      button "Toggle" press=toggle
+"#
+        ))
+    };
+    let video = |value| compile(&format!("video \"clip.mp4\" {policy}={value}"));
+    for invalid in [
+        video("\"always\""),
+        video(r#"(on ? "always" : "pauses")"#),
+        compile(&format!("audio \"clip.mp3\" {policy}=\"pauses\"")),
+    ] {
+        assert!(invalid.is_err());
+    }
+    let check = |plan: &exact_plan::Plan, json: &serde_json::Value, pass: bool| {
+        std::fs::write(dir.path().join("app.json"), json.to_string()).unwrap();
+        let mut selected = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        let build = selected.select_app_providers(plan, json, true);
+        let admission = crate::admit_ios_plan(plan, dir.path(), false);
+        assert_eq!(build.is_ok(), pass, "{build:?}");
+        assert_eq!(admission.is_ok(), pass, "{admission:?}");
+        if !pass {
+            let message = build.unwrap_err();
+            assert!(message.contains("audio_session") && message.contains("backgroundModes"));
+        }
+        selected
+    };
+    let mut ambient = manifest.clone();
+    ambient["audio_session"] = "ambient".into();
+    let mut foreground = manifest.clone();
+    foreground["host"] = serde_json::json!({});
+    let mut mix = manifest.clone();
+    mix["audio_session"] = "playback-mix".into();
+    let audio = compile("audio \"clip.mp3\"").unwrap();
+    assert_eq!(
+        check(&audio, &manifest, true)
+            .config
+            .playback
+            .background_mix,
+        Some(false)
+    );
+    assert_eq!(
+        check(&audio, &mix, true).config.playback.background_mix,
+        Some(true)
+    );
+    check(&audio, &ambient, false);
+    check(&audio, &foreground, true);
+    for value in [
+        "\"continuesIfPossible\"",
+        "(on ? \"continuesIfPossible\" : \"pauses\")",
+        "\"pauses\"",
+        "\"automatic\"",
+    ] {
+        let plan = video(value).unwrap();
+        let continues = value.contains("continuesIfPossible");
+        check(&plan, &foreground, !continues);
+        check(&plan, &ambient, !continues);
+        check(&plan, &mix, true);
+        let selected = check(&plan, &manifest, true);
+        assert_eq!(
+            selected.config.playback.background_mix,
+            continues.then_some(false)
+        );
+        let archive =
+            selected.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert!(args.iter().any(|a| a.contains("exact_video_policy")));
+        assert!(crate::admit_ios_plan(&plan, dir.path(), true).is_err());
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        let links = exact_core_link::dynamic(StyleColumn::Web);
+        for host in [
+            AdmissionHost::AndroidCanvas,
+            AdmissionHost::AppKit,
+            AdmissionHost::Portable,
+        ] {
+            let result = links.admit_on(host, &plan, |_, _| {}).unwrap();
+            assert!(
+                result.missing.contains_key(&format!("prop.{policy}")),
+                "{:?}",
+                result.missing
+            );
+        }
     }
 }

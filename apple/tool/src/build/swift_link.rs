@@ -5,16 +5,25 @@ use exact_core_plan::{handles, BindingKey};
 use exact_plan::Plan;
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
+impl crate::admit::Playback {
+    pub fn swift(self) -> String {
+        let mix = self.background_mix;
+        format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n}}\n",
+            mix.is_some(), mix.unwrap_or(true), self.video_policy)
+    }
+}
+
 impl swift_hooks::SwiftHooks {
     pub(super) fn emit_media_hooks(&self, out: &mut String) {
         use std::fmt::Write;
-        if self.video || self.audio {
-            let kind = match (self.audio, self.video) {
+        if self.video || self.playback.audio {
+            out.push_str(&self.playback.swift());
+            let kind = match (self.playback.audio, self.video) {
                 (true, true) => "view.audioType(id) ?? SceneVideoView.self",
                 (true, false) => "SceneAudioView.self",
                 _ => "SceneVideoView.self",
             };
-            let on_audio = |body: &'static str| if self.audio { body } else { "" };
+            let on_audio = |body: &'static str| if self.playback.audio { body } else { "" };
             let on_video = |body: &'static str| if self.video { body } else { "" };
             let sync = on_audio("view.syncAudio(id)\n");
             let stop = on_audio("(child as? SceneAudioView)?.stop()\n");
@@ -223,7 +232,7 @@ pub(super) fn select_opt_in_hosts(
     };
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
-    sources.swift(own.config.audio, "video/Audio");
+    sources.swift(own.config.playback.audio, "video/Audio");
     sources.swift(video, "video/VideoView");
     sources.swift(controls, "video/PlaybackControls");
     let app_accent = link::app_accent(plan);
@@ -231,6 +240,7 @@ pub(super) fn select_opt_in_hosts(
     let mut hooks = swift_hooks::SwiftHooks {
         tier2_text: own.is_tier2(),
         video,
+        playback: own.config.playback,
         button,
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
@@ -1034,7 +1044,7 @@ fn link_and_finalize(
         ));
     }
     args.extend(frameworks(
-        ctx.hooks.video || ctx.own.config.audio,
+        ctx.hooks.video || ctx.own.config.playback.audio,
         ctx.hooks.custom_fonts && !ctx.own.is_tier2(),
     ));
     ctx.own
@@ -1148,7 +1158,7 @@ fn link_and_finalize(
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
         hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
-        hooks.images || hooks.video || ctx.own.config.audio, "images, video or audio", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.images || hooks.video || ctx.own.config.playback.audio, "images, video or audio", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
@@ -1162,7 +1172,7 @@ fn link_and_finalize(
         ctx.keyboard_host, "keyboard resize", "KeyboardHost.swift" => ["KeyboardHost"];
         ctx.hooks.image_events.any(), "<image load=...>", "ImageLoad.swift" => ["ImageLoadHost"];
     }
-    reject_if!(symbols.contains("SceneAudioView") != ctx.own.config.audio =>
+    reject_if!(symbols.contains("SceneAudioView") != ctx.own.config.playback.audio =>
         "SceneAudioView must link exactly when the plan declares audio");
     let sites_symbol = sites_symbol(ctx.origin, ctx.selected_inputs, ctx.hooks.worker_engine);
     publication::verify_executable_markers(
@@ -1199,6 +1209,9 @@ fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.packages.apply_plist(&mut opts);
+    if ctx.own.config.playback.background_mix.is_some() {
+        opts.add_background_modes(["audio".into()]);
+    }
     // The store archive compiles its own --icon before copying the linked files.
     let archive_icon =
         !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");

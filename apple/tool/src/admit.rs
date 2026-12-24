@@ -243,29 +243,50 @@ pub(crate) fn fresh_entry(
         .map_err(|error| format!("/start_url {error}"))
 }
 
-pub(crate) fn audio(
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Playback {
+    pub audio: bool,
+    pub video_policy: bool,
+    /// None leaves background audio disabled. Only playback-mix shares the session.
+    pub background_mix: Option<bool>,
+}
+
+pub(crate) fn playback(
     plan: &Plan,
     manifest: &serde_json::Value,
     standalone: bool,
-) -> Result<bool, &'static str> {
-    let_or_return!(Some((_, unlinked)) = exact_apple_stamp::classify::unlinked_audio(plan) =>
-        Ok(false));
-    reject_if!(!standalone => unlinked);
-    if manifest["host"]["ios"]["backgroundModes"]
-        .as_array()
-        .is_some_and(|modes| modes.iter().any(|mode| mode == "audio"))
+) -> Result<Playback, (&'static str, &'static str)> {
+    use exact_apple_stamp::classify::{unlinked_audio, unlinked_video_policy};
+    let audio = unlinked_audio(plan);
+    let policy = unlinked_video_policy(plan);
+    let_or_return!(Some(reason) = policy.or(audio) => Ok(Playback::default()));
+    reject_if!(!standalone => reason);
+    if audio.is_some()
+        && plan.nodes.iter().any(|n| {
+            exact_core_plan::native_tables::is_audio(plan, &n)
+                && !exact_core_plan::native_tables::foreground_audio(plan, &n)
+        })
     {
-        return Err(
-            "Remove audio from host.ios.backgroundModes. UIKit audio plays only in the foreground.",
-        );
+        return Err(("node.Audio", "Use audio without controls or handlers. Bind src, paused, autoplay, loop, muted, volume or playbackRate."));
     }
-    if plan.nodes.iter().any(|n| {
-        exact_core_plan::native_tables::is_audio(plan, &n)
-            && !exact_core_plan::native_tables::foreground_audio(plan, &n)
-    }) {
-        return Err("Use foreground audio without controls or handlers. Bind src, paused, autoplay, loop, muted, volume or playbackRate.");
+    let mode = manifest["host"]["ios"]["backgroundModes"]
+        .as_array()
+        .is_some_and(|modes| modes.iter().any(|mode| mode == "audio"));
+    let continues = policy.is_some()
+        && plan.bindings.iter().any(|b| {
+            b.is_prop(PropId::AudiovisualBackgroundPlaybackPolicy)
+                && !all_closed_words(plan, &b, |word| matches!(word, "automatic" | "pauses"))
+        });
+    let session = manifest["audio_session"].as_str();
+    let background = continues || (audio.is_some() && mode);
+    if background && !(mode && matches!(session, Some("playback" | "playback-mix"))) {
+        return Err((reason.0, "For background audio or audiovisualBackgroundPlaybackPolicy set to continuesIfPossible, set audio_session to playback or playback-mix and include audio in host.ios.backgroundModes."));
     }
-    Ok(true)
+    Ok(Playback {
+        audio: audio.is_some(),
+        video_policy: policy.is_some(),
+        background_mix: background.then_some(session == Some("playback-mix")),
+    })
 }
 
 /// Checks whether `plan` is admitted for native iOS without spawning Cargo or Swift.
@@ -368,9 +389,9 @@ pub fn check_ios_plan(
             ));
         }
     }
-    if let Err(message) = audio(plan, &manifest.json, standalone) {
+    if let Err((key, message)) = playback(plan, &manifest.json, standalone) {
         refusals.push(app_error(
-            Some("node.Audio".into()),
+            Some(key.into()),
             message.into(),
             Some(message.into()),
         ));

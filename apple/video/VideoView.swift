@@ -87,7 +87,7 @@ final class SceneVideoView: UIView {
   }
 
   var isAudiblyPlaying: Bool {
-    !isPaused && !isMuted && player != nil
+    !isPaused && !isMuted && volume > 0 && player != nil
   }
 
   /// A new `position` seeks to that second. -1 leaves the playhead alone.
@@ -166,6 +166,15 @@ final class SceneVideoView: UIView {
           }
           player.play()
         }
+      }
+    }
+    if MediaPlayback.videoPolicy, let player {
+      let continues = MediaPlayback.background && flags & 64 != 0 && !muted && volume > 0
+      let policy: AVPlayerAudiovisualBackgroundPlaybackPolicy =
+        continues ? .continuesIfPossible : .pauses
+      if player.audiovisualBackgroundPlaybackPolicy != policy {
+        player.audiovisualBackgroundPlaybackPolicy = policy
+        if interactive { updateVideoLayout() }
       }
     }
   }
@@ -358,7 +367,9 @@ final class SceneVideoView: UIView {
       // AVKit owns transport state while its controls are active. The authored default
       // does not track a pause made with the system controls.
       guard let self, self.controls == nil, !self.isPaused, !self.waitsForPlay,
-        let player = self.player
+        let player = self.player, !self.isAtEnd(),
+        !MediaPlayback.videoPolicy
+          || player.audiovisualBackgroundPlaybackPolicy != .continuesIfPossible
       else { return }
       player.play()
     }
@@ -428,11 +439,18 @@ final class SceneVideoView: UIView {
   }
 
   func ensurePlaybackAudioSessionIfAudible() {
-    guard isAudiblyPlaying, !audioSessionActivated else { return }
-    audioSessionActivated = true
+    // AVKit can start a paused player without another scene update.
+    guard !audioSessionActivated,
+      isAudiblyPlaying || (MediaPlayback.background && wantsControls && player != nil)
+    else { return }
     let session = AVAudioSession.sharedInstance()
-    try? session.setCategory(.playback, options: [.mixWithOthers])
-    try? session.setActive(true)
+    do {
+      try session.setCategory(.playback, options: MediaPlayback.mix ? [.mixWithOthers] : [])
+      if isAudiblyPlaying { try session.setActive(true) }
+      audioSessionActivated = true
+    } catch {
+      NSLog("Could not configure video playback: %@", error.localizedDescription)
+    }
   }
 }
 

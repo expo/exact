@@ -185,6 +185,29 @@ const METADATA: [(&str, PropId); 4] = [
 /// element: `metadata=` only on `audio` and `video`, and an action or an
 /// offset only on one that claims the session with it.
 pub(crate) fn check_session(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
+    if let Some(a) = attrs
+        .iter()
+        .find(|a| a.name == "audiovisualBackgroundPlaybackPolicy")
+    {
+        if tag != "video" {
+            return err(
+                "lower-attr-tag",
+                "Use audiovisualBackgroundPlaybackPolicy only on video",
+                a.span,
+            );
+        }
+        let mut choices = Vec::new();
+        crate::values::string_leaves(&a.value, &mut choices);
+        for (word, at) in choices {
+            if !matches!(word, "automatic" | "pauses" | "continuesIfPossible") {
+                return err(
+                    "lower-attr-value",
+                    r#"Set audiovisualBackgroundPlaybackPolicy to "automatic", "pauses" or "continuesIfPossible"."#,
+                    at,
+                );
+            }
+        }
+    }
     let media = matches!(tag, "audio" | "video");
     let claims = attrs.iter().any(|a| a.name == "metadata");
     if let Some(a) = attrs
