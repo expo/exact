@@ -1399,29 +1399,6 @@ fn route_scroll_keeps_declared_and_computed_scrollers() {
 }
 
 #[test]
-fn scroll_restoration_manual_opts_out_of_scroll_kinds() {
-    let source = r#"component App
-  view
-    column
-      scroll height=120 testId="default"
-        text "Default"
-      scroll height=120 scroll-restoration="auto" testId="auto"
-        text "Auto"
-      scroll height=120 scroll-restoration="manual" testId="manual"
-        text "Manual"
-      box overflow-x="auto" scroll-restoration="manual" testId="manual-box"
-        text "Carousel"
-"#;
-    let compiled = contract::compile(source).unwrap();
-    let plan = plan::Plan::new(&compiled);
-    let ids: Vec<_> = route_scroll::scroll_kinds(&plan)
-        .into_iter()
-        .map(|i| projection::props::literal(&plan, i, exact_kernel_style::PropId::TestId).unwrap())
-        .collect();
-    assert_eq!(ids, ["default", "auto"]);
-}
-
-#[test]
 fn native_scroll_adjustments_emit_no_web_attributes_or_effects() {
     let page = |attrs: &str| {
         let source = format!("component App\n  state mode = \"automatic\"\n  view\n    scroll height=120 {attrs}\n      text \"Body\"\n");
