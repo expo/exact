@@ -258,3 +258,28 @@ fn only_stateless_allows_constructor_reads() {
         );
     }
 }
+
+#[test]
+fn stateless_runtime_keys_do_not_grant_a_cached_crypto_call() {
+    use super::{Bundle, GrantedCapabilities, ModuleOrigin::AppAuthored};
+    let src = r#"
+        var c = typeof globalThis == "object" && "crypto" in globalThis ? globalThis.crypto : void 0;
+        function fill(table, key) { return c.getRandomValues(table[key]); }
+    "#;
+    let bundle = Bundle::confined_stateless(src).unwrap();
+    let check = |crypto_random| {
+        bundle.admit_segment(
+            0..src.len(),
+            AppAuthored,
+            GrantedCapabilities {
+                crypto_random,
+                ..Default::default()
+            },
+        )
+    };
+    let denied = check(false).unwrap_err();
+    assert_eq!(denied.findings[0].symbol, "crypto.getRandomValues");
+    let (_, granted) = check(true).unwrap();
+    assert_eq!(granted.bridged_e14.len(), 1);
+    assert_eq!(granted.runtime_keys.len(), 1);
+}
