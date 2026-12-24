@@ -1,0 +1,32 @@
+component App:
+  state on = false
+  state time = "12:30"
+  state presses = 0
+  action pressed:
+    presses = presses + 1
+  view:
+    column padding=50:
+      text `Count ${presses}`
+      list listStyle="inset-grouped" height=250:
+        section:
+          label:
+            text "Reminders"
+            input type="checkbox" switch bind=on press=pressed
+          row:
+            text "Time"
+            input type="time" bind=time aria-label="Time"
+          label:
+            text "Frequency"
+            select:
+              option "Daily"
+              option "Weekly"
+          row:
+            text "Another row"
+          row:
+            text "More"
+          row:
+            text "Further"
+          row:
+            text "Again"
+          row:
+            text "Last row"

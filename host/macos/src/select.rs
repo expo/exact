@@ -198,6 +198,7 @@ selection_flags! {
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         date_picker: true from selection::date_picker(plan, false, false),
+        control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
         switch_control: false,
         grouped_rows: false,
@@ -259,8 +260,7 @@ selection_flags! {
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
-        control_label: true [shown] from selection::control_label(plan),
-        form_controls: true [shown] from plan_uses_form_controls(plan) || selection::control_label(plan),
+        form_controls: true [shown] derived(base.archive_plan.control_label || plan_uses_form_controls(plan)),
         tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
         radio_strips: true from plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
         choice_states: true from selection::native_property(plan, &[

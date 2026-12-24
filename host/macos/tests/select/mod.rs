@@ -74,6 +74,9 @@ fn popup_titles_fit_the_available_row() {
         r#"component Frequency:
   state period = "Daily"
   state reminders = false
+  state notes = ""
+  state day = "2026-01-02"
+  state time = "12:30"
   view:
     column width="100%" height="100%":
       list listStyle="inset-grouped" height=260:
@@ -99,6 +102,15 @@ fn popup_titles_fit_the_available_row() {
           option "Daily"
           option "Weekly"
           option "Monthly"
+      label height=42:
+        text "Day"
+        input type="date" bind=day testId="day"
+      label height=42:
+        text "Time"
+        input type="time" bind=time testId="time"
+      label height=50:
+        textarea bind=notes testId="notes"
+        text "Notes" user-select="text"
       row width=194:
         select value="Monthly" font-size=24 flex-grow=1 min-width=0 aria-label="largeFont" testId="largeFont":
           option "Monthly"

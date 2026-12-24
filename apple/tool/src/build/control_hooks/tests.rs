@@ -126,3 +126,39 @@ fn hint_hooks_require_both_descriptions_and_the_corresponding_host() {
         }
     }
 }
+
+#[test]
+fn a_label_alone_selects_the_native_form_table() {
+    for field in ["input", "textarea"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    label:\n      text \"Name\"\n      {field}\n"
+        ))
+        .unwrap();
+        assert!(crate::selection::control_label(&plan));
+        assert!(crate::selection::native_hints(&plan), "{field}");
+    }
+}
+
+#[test]
+fn grouped_labels_choose_switches_and_diagnose_compact_time_pickers() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    let compile = |setting: &str| {
+        let source = format!("component App:\n  view:\n    list listStyle=\"grouped\":\n      section:\n        {setting}\n");
+        std::fs::write(&entry, source).unwrap();
+        contract::compile_path_ported_for_target(&entry, "ios")
+    };
+    for setting in [
+        "label:\n          text \"Reminder\"\n          input type=\"checkbox\" role=\"checkbox\"",
+        "row:\n          label:\n            text \"Reminder\"\n            input type=\"checkbox\"",
+    ] {
+        let contract::PortCompiled::Ordinary(plan, _) = compile(setting).unwrap() else {unreachable!()};
+        assert!(crate::selection::switch_control(&plan,false,false),"{setting}");
+    }
+    let error = compile("label:\n          text \"Time\"\n          input type=\"time\"")
+        .err()
+        .unwrap();
+    assert!(error[0].message.contains("time") && error[0].message.contains("aria-label"));
+    compile("row:\n          text \"Time\"\n          input type=\"time\" aria-label=\"Time\"")
+        .unwrap();
+}

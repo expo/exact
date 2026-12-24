@@ -1095,6 +1095,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         {
+            #[cfg(any(not(exact_core_product), exact_control_label))]
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0
                 && kind == Kind::Box
                 && row

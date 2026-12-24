@@ -152,7 +152,12 @@ pub(super) fn setting_row(cx: Option<&crate::cx::LowerCx>, node: &Node) -> Optio
     let span = *span;
     let disclosure =
         tag == "link" && attrs.iter().any(|a| a.name == "href") && action_cell(cx, children);
-    if !disclosure && !(tag == "label" && cx?.ios_target) {
+    let setting = tag == "label"
+        || (tag == "row"
+            && children
+                .iter()
+                .any(|n| matches!(n, Node::Element { tag, .. } if tag == "label")));
+    if !disclosure && !(setting && cx?.ios_target) {
         return None;
     }
     let mut row = node.clone();
@@ -174,7 +179,7 @@ pub(super) fn setting_row(cx: Option<&crate::cx::LowerCx>, node: &Node) -> Optio
             instance: *instance,
         });
     } else {
-        super::inputs::automatic_switch(children);
+        super::inputs::automatic_switch(children, tag == "label");
     }
     Some(row)
 }

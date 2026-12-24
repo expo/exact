@@ -89,6 +89,18 @@ fn setting_labels_activate_native_controls() -> Result<()> {
 }
 
 #[test]
+#[ignore = "scrolls from the title of a grouped control through XCTest"]
+fn scrolling_a_label_cancels_its_press() -> Result<()> {
+    observe_controls(
+        "label-scroll",
+        "apple/tool/tests/accessibility/label-scroll.contract",
+        false,
+        include_str!("accessibility/LabelScroll.swift"),
+        "LabelScroll",
+    )
+}
+
+#[test]
 #[ignore = "drags a UIKit radio group and reads its buttons through XCTest"]
 fn radio_segments_follow_their_buttons_across_rotation_and_remount() -> Result<()> {
     observe_controls(

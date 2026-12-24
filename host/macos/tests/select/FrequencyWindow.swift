@@ -13,14 +13,35 @@ extension ExactMacAppDelegate {
     precondition(check.button.accessibilityLabel() == "Reminders")
     precondition(grouped.popup.accessibilityLabel() == "Frequency")
     let label = check.superview as! MacControlLabel
-    for x in [40.0, label.bounds.midX] {
+    func click(_ label: MacControlLabel, _ x: CGFloat, down: Bool = true) {
       let point = NSPoint(x: x, y: label.bounds.midY)
       precondition(label.hitTest(label.convert(point, to: label.superview)) === label)
-      let event = NSEvent.mouseEvent(
-        with: .leftMouseUp, location: label.convert(point, to: nil), modifierFlags: [],
-        timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
-        clickCount: 1, pressure: 0)!
-      label.mouseUp(with: event)
+      func event(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(
+          with: type, location: label.convert(point, to: nil), modifierFlags: [],
+          timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+          clickCount: 1, pressure: 0)!
+      }
+      if down { label.mouseDown(with: event(.leftMouseDown)) }
+      label.mouseUp(with: event(.leftMouseUp))
+    }
+    var failures: [String] = []
+    click(label, 40, down: false)
+    if mirror.toggle.state != .off { failures.append("release without press") }
+    for id in ["day", "time", "notes"] {
+      let field = host.views[host.nodeByTestId(id)!]!
+      let row = field.superview as! MacControlLabel
+      window.makeFirstResponder(nil)
+      click(row, row.bounds.midX)
+      let editor = (field as? SceneTextAreaScroll)?.textArea ?? field
+      if window.firstResponder !== editor { failures.append(id) }
+    }
+    if !failures.isEmpty {
+      FileHandle.standardError.write(Data("Label failures \(failures)".utf8))
+      exit(1)
+    }
+    for x in [40.0, label.bounds.midX] {
+      click(label, x)
       precondition(mirror.toggle.state == (x == 40 ? .on : .off))
     }
     let center = NSPoint(x: check.bounds.midX, y: check.bounds.midY)

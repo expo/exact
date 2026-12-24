@@ -36,7 +36,8 @@ fn bind(nodes: &mut [Node]) {
     fn collect<'a>(
         nodes: &'a mut [Node],
         titles: &mut BTreeMap<String, Option<Expr>>,
-        controls: &mut Vec<&'a mut Vec<Attr>>,
+        controls: &mut Vec<(&'a mut Vec<Attr>, bool)>,
+        in_label: bool,
     ) {
         for node in nodes {
             let Node::Element {
@@ -75,15 +76,15 @@ fn bind(nodes: &mut [Node]) {
                     .or_insert(text);
             }
             if kind.is_some() && matches!(attr(attrs, "aria-labelledby"), Some(Expr::Str(..))) {
-                controls.push(attrs);
+                controls.push((attrs, in_label));
             }
-            collect(children, titles, controls);
+            collect(children, titles, controls, in_label || tag == "label");
         }
     }
     let mut titles = BTreeMap::new();
     let mut controls = Vec::new();
-    collect(nodes, &mut titles, &mut controls);
-    for attrs in controls {
+    collect(nodes, &mut titles, &mut controls, false);
+    for (attrs, in_label) in controls {
         let Some(Expr::Str(ids, span)) = attr(attrs, "aria-labelledby") else {
             continue;
         };
@@ -101,14 +102,18 @@ fn bind(nodes: &mut [Node]) {
         if matches!(&value, Expr::Str(s, _) if s.is_empty()) {
             continue;
         }
-        // An absent string clears the scene label. The scene can then read
-        // the current caption, including nested runs and conditional children.
+        // Keep an empty reference until the wrapping label can supply its title.
+        // Elsewhere an absent string lets the scene read the current caption.
         if let Some(label) = attrs.iter_mut().rev().find(|a| a.name == "aria-label") {
             label.value = fallback(value, label.value.clone());
         } else {
             attrs.push(Attr {
                 name: "aria-label".into(),
-                value: fallback(value, Expr::None(span)),
+                value: if in_label {
+                    value
+                } else {
+                    fallback(value, Expr::None(span))
+                },
                 span,
                 written: false,
             });
@@ -212,9 +217,15 @@ fn collect_label<'a>(
                     span,
                 );
             }
-            if let Some(name) =
-                contract_syntax::input_control(tag, attrs).filter(|_| cx.android_target)
-            {
+            let input = contract_syntax::input_control(tag, attrs);
+            if cx.ios_target && input == Some("time") {
+                return crate::err(
+                    "lower-attr-tag",
+                    "UIKit opens a compact `time` picker only from the control. Use a `row` with the title beside the input and give the input an `aria-label`.",
+                    span,
+                );
+            }
+            if let Some(name) = input.filter(|_| cx.android_target) {
                 return crate::err("lower-attr-tag", format!("Android cannot present a labeled `{name}` control. Use named buttons for the choices."), span);
             }
             *control = Some(attrs);
@@ -277,7 +288,7 @@ impl crate::Lowerer<'_> {
         }
         if self.cx.scene_names {
             if let Some(label) = attrs.iter_mut().rev().find(|a| a.name == "aria-label") {
-                label.value = fallback(label.value.clone(), title);
+                label.value = fallback(flat(&label.value), title);
             } else {
                 attrs.push(Attr {
                     name: "aria-label".into(),

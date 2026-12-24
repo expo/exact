@@ -1,7 +1,7 @@
 import UIKit
 
 /// A direct hit goes to the nested control. Only the rest of the label forwards a tap.
-final class SceneControlLabel: UIControl {
+final class SceneControlLabel: SceneControlBase {
   override init(frame: CGRect) {
     super.init(frame: frame)
     addTarget(self, action: #selector(activate), for: .touchUpInside)

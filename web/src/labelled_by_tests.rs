@@ -1055,3 +1055,49 @@ fn edits_collapse_words_and_restore_the_control_label() {
         Labels(&[], &["label"]),
     );
 }
+
+#[test]
+fn empty_explicit_names_restore_the_implicit_title() {
+    let source = form(
+        r#"text (on ? "" : "External") id="title"
+      label:
+        text "Frequency"
+        input aria-labelledby="title" testId="reference"
+      label:
+        text "Direct"
+        input aria-labelledby="title" aria-label="  Fallback  " testId="both"
+      label:
+        text "Reminders"
+        input aria-label=(on ? "  " : "Daily") testId="blank"
+      button "Clear" press=flip testId="clear""#,
+    );
+    let (_temp, build) = fixture(&source);
+    apple(
+        &build.app.join("app.contract"),
+        &[
+            ("reference", "External"),
+            ("both", "External"),
+            ("blank", "Daily"),
+        ],
+        "clear",
+        &[
+            ("reference", "Frequency"),
+            ("both", "Fallback"),
+            ("blank", "Reminders"),
+        ],
+    );
+}
+
+#[test]
+fn label_runs_name_the_enclosed_field() {
+    for title in ["text:\n          text \"Reminders\"", "Title()"] {
+        let source = form(&format!("label:\n        {title}\n        input testId=\"field\"\n\ncomponent Title:\n  view:\n    text \"Reminders\""));
+        check(
+            &source,
+            &[("field", "Reminders")],
+            "",
+            &[],
+            Labels(&[], &[]),
+        );
+    }
+}

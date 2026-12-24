@@ -1099,6 +1099,10 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
     );
     let markdown = app(r#"text "**bold**" markup="markdown""#);
     let cases = [
+        (
+            app("label:\n      text \"Name\"\n      input"),
+            "exact_control_label",
+        ),
         (select, "exact_select_control"),
         (toggle, "exact_switch_control"),
         (list, "exact_grouped_rows"),

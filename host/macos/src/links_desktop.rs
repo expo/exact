@@ -374,7 +374,7 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 
 fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     if selected.form_controls && selected.native_hints {
-        swift_sources!(swift; selected.control_label => [include_str!("../swift/ControlLabel.swift")]);
+        swift_sources!(swift; selected.archive_plan.control_label => [include_str!("../swift/ControlLabel.swift")]);
         let picker = selected.archive_plan.date_picker;
         swift_sources!(swift; picker => [
             PICKER_VALUE,
@@ -401,7 +401,7 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
   let id = node.node
   switch node.kind {
 "#];
-            selected.control_label => [r#"  case SceneKind.box.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?) != nil:
+            selected.archive_plan.control_label => [r#"  case SceneKind.box.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?) != nil:
     return old as? MacControlLabel ?? MacControlLabel(nodeId: id, frame: .zero)
 "#];
         }

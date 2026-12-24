@@ -403,6 +403,7 @@ mod tests;
 /// UIKit also reads the accent mask and reports marked text.
 pub fn native_hints(plan: &Plan) -> bool {
     shared_native_hints(plan)
+        || control_label(plan)
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)

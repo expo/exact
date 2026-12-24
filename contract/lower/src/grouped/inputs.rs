@@ -88,7 +88,7 @@ pub(super) fn hidden(node: &Node) -> bool {
         if attrs.iter().rev().find(|a| a.name == "display").is_some_and(|a| matches!(&a.value, Expr::Str(v, _) if v == "none")))
 }
 
-pub(super) fn automatic_switch(parts: &mut [Node]) {
+pub(super) fn automatic_switch(parts: &mut [Node], labelled: bool) {
     for part in parts {
         let Node::Element {
             tag,
@@ -102,14 +102,20 @@ pub(super) fn automatic_switch(parts: &mut [Node]) {
             continue;
         };
         if tag == "input" {
-            if contract_syntax::input_control(tag, attrs) == Some("checkbox")
+            if labelled
+                && contract_syntax::input_control(tag, attrs) == Some("checkbox")
                 && positional.is_empty()
-                && !attrs.iter().any(|a| a.name == "role")
             {
-                positional.push(Expr::Ident("switch".into(), *span));
+                if let Some(role) = attrs.iter_mut().find(|a| a.name == "role") {
+                    if matches!(&role.value, Expr::Str(v, _) if v == "checkbox") {
+                        role.value = Expr::Str("switch".into(), role.span);
+                    }
+                } else {
+                    positional.push(Expr::Ident("switch".into(), *span));
+                }
             }
         } else {
-            automatic_switch(children);
+            automatic_switch(children, labelled || tag == "label");
         }
     }
 }
