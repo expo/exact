@@ -227,8 +227,7 @@ pub(crate) fn row_controls_or_local_state(plan: &Plan) -> bool {
     let facts = &plan.facts;
     plan.slots
         .iter()
-        .filter_map(|slot| slot.owner)
-        .any(|arm| !bodies[arm.0 as usize])
+        .any(|slot| slot.owner.is_some_and(|arm| !bodies[arm.0 as usize]))
         && (plan.router.is_some()
             || tx_opt::fast_scopes(plan)
             || nodes::controlled(plan)
