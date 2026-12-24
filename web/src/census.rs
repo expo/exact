@@ -31,6 +31,8 @@ pub(crate) struct Census {
     pub(crate) authored_tab_keys: BTreeSet<u32>,
     pub(crate) frame_sizing: crate::preview::FrameSizing,
     pub control_paint: BTreeMap<usize, String>,
+    /// The rules that the current page's script added to `control_paint`, in order.
+    pub(crate) press_rules: Vec<(usize, String)>,
     pub layout_defaults: crate::projection::styles::LayoutDefaults,
     pub editable_button_layout: bool,
     pub input: bool,
@@ -603,6 +605,14 @@ impl Census {
             classes.insert(class);
         }
         self.emitted.entry(key).or_default().insert(class);
+    }
+    /// Keeps the rule of a pressed style that a script can select.
+    pub(crate) fn press_rule(&mut self, site: usize, rule: &str) {
+        let rules = self.control_paint.entry(site).or_default();
+        if !rules.contains(rule) {
+            rules.push_str(rule);
+        }
+        self.press_rules.push((site, rule.to_owned()));
     }
     pub fn drops(&self, _key: &str) -> bool {
         #[cfg(test)]

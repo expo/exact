@@ -28,7 +28,8 @@ pub(crate) struct ActivationInput {
     unreachable_destructive: BTreeSet<u32>,
     viewport_bake_keys: Vec<(u32, bool)>,
     tx_constant_derives_hash: [u8; 32],
-    flags: [bool; 21],
+    mounted_shadows: BTreeSet<usize>,
+    flags: [bool; 22],
 }
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
@@ -42,9 +43,11 @@ struct ActivationOutput {
     view_helpers: crate::expr::Helpers,
     boot: crate::tx_lazy::Boot,
     row_helpers: String,
+    drag_style: String,
     css_uses_delta: Vec<(Arc<str>, usize)>,
     // Census deltas
     layout_defaults: LayoutDefaults,
+    press_rules: Vec<(usize, String)>,
     ink_order: &'static str,
     route_selectors: BTreeMap<(String, String), usize>,
     mode_css: BTreeMap<(String, usize), String>,
@@ -115,6 +118,8 @@ pub(crate) struct ActivationCache {
     pub(crate) hits: usize,
     #[cfg(test)]
     pub(crate) misses: usize,
+    #[cfg(test)]
+    waiting: usize,
 }
 
 #[derive(Default)]
@@ -166,6 +171,10 @@ impl SharedActivationCache {
                 }
                 return Ok(output);
             }
+            #[cfg(test)]
+            {
+                cache.waiting += 1;
+            }
             let woken = self.ready.wait(cache);
             cache = woken.unwrap_or_else(PoisonError::into_inner);
         }
@@ -204,6 +213,7 @@ impl ActivationCache {
                 .map(|(&k, (_, b))| (k, *b))
                 .collect(),
             tx_constant_derives_hash: plan.facts.tx_constant_derives.hash(),
+            mounted_shadows: census.mounted_shadows.clone(),
             flags: [
                 census.pattern_cover,
                 plan.facts.variable_address,
@@ -219,6 +229,7 @@ impl ActivationCache {
                 page.cold_control.is_some(),
                 page.initial_read,
                 page.window_baked,
+                page.covered,
                 // A control writer already removes the script on every document.
                 page.stamp_keys && !crate::projection::nodes::controlled(plan),
                 plan.facts.mounted_turn,
@@ -232,6 +243,7 @@ impl ActivationCache {
     }
 
     pub(crate) fn run(plan: &Plan, page: &mut Page, census: &mut Census) -> Result<(), String> {
+        census.press_rules.clear();
         let cache = census.activation_cache.clone();
         let Some(cache) = cache.filter(|_| Self::eligible(plan, census)) else {
             return crate::resource::script(plan, page, census);
@@ -261,8 +273,10 @@ impl ActivationCache {
                 view_helpers: page.view_helpers,
                 boot: page.boot,
                 row_helpers: page.row_helpers.clone(),
+                drag_style: page.drag_style.clone(),
                 css_uses_delta: census.css_sheet.diff_uses(&prev_css_uses),
                 layout_defaults: census.layout_defaults,
+                press_rules: std::mem::take(&mut census.press_rules),
                 ink_order: census.ink_order,
                 route_selectors: census.route_selectors.clone(),
                 mode_css: census.mode_css.clone(),
@@ -299,8 +313,12 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
     page.view_helpers = out.view_helpers;
     page.boot = out.boot;
     page.row_helpers.clone_from(&out.row_helpers);
+    page.drag_style.clone_from(&out.drag_style);
 
     census.layout_defaults.include(&out.layout_defaults);
+    for (site, rule) in &out.press_rules {
+        census.press_rule(*site, rule);
+    }
     if !out.ink_order.is_empty() {
         census.ink_order = out.ink_order;
     }

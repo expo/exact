@@ -50,6 +50,8 @@ component App
                 button role="tab" press=pick("a") padding=8
                   text "A"
                 button role="tab" press=pick("b") padding=8
+                  :active
+                    background-color=(tab == "a" ? "#112233" : "#445566")
                   text "B"
               text (tab == "a" ? d.title : d.body)
               if tab == "b"
@@ -123,8 +125,15 @@ fn publish(source: &str, development: bool, threads: usize, cached: bool) -> (Pr
 #[test]
 fn route_workers_compute_each_script_once() {
     let source = guide(30);
-    let (uncached, _) = publish(&source, false, 1, false);
     let counts = [1, 4].map(|threads| {
+        let (uncached, _) = publish(&source, false, threads, false);
+        for n in 1..=30 {
+            let page = &uncached.files[&format!("docs/doc-{n}/index.html")];
+            let page = String::from_utf8_lossy(page);
+            for rule in ["[data-exact-layout=h]){margin-block:0}", ":active{"] {
+                assert!(page.contains(rule), "page {n} has no {rule}");
+            }
+        }
         let (prepared, census) = publish(&source, false, threads, true);
         assert_eq!(prepared.files, uncached.files, "{threads} threads");
         let cache = census.activation_cache.as_ref().unwrap().lock();
@@ -132,10 +141,101 @@ fn route_workers_compute_each_script_once() {
     });
     assert_eq!(counts[0], counts[1]);
     assert!(counts[0].0 >= 29, "{counts:?}");
-    let rule = "[data-exact-layout=h]){margin-block:0}";
-    for n in 1..=30 {
-        let page = &uncached.files[&format!("docs/doc-{n}/index.html")];
-        assert!(String::from_utf8_lossy(page).contains(rule), "page {n}");
+}
+
+/// Two pages of one component. Each has a part of its own after the shared ones.
+fn two_pages(shared: &str, home: &str, other: &str) -> String {
+    let lines = |text: &str, indent: &str| {
+        let lines = text.lines().map(|line| format!("{indent}{line}\n"));
+        lines.collect::<String>()
+    };
+    let (shared, home, other) = (
+        lines(shared, "      "),
+        lines(home, "          "),
+        lines(other, "          "),
+    );
+    format!(
+        r##"routes nav
+  home "/" render=build
+    other "/other" render=build
+  notfound render=build
+component App
+  state on = false
+  state height = 320
+  action flip
+    on = !on
+  action open
+    nav = push(nav, "/other")
+  action snap(next: number, velocity: number)
+    height = next + velocity * 0
+  view
+    main navigationKey=`${{top(nav).id}}`
+{shared}      for visit in stack(nav) key=visit.id
+        if visit.name == "home"
+          column navigationKey=`${{visit.id}}` position="absolute" inset=0
+            button "Open" press=open
+{home}        if visit.name == "other"
+          column navigationKey=`${{visit.id}}` position="absolute" inset=0
+            text "Other"
+{other}"##
+    )
+}
+
+#[test]
+fn a_page_with_a_shared_script_keeps_its_own_rules() {
+    let shadow = |pressed: &str| {
+        format!(
+            r##"  button "Lift" press=flip box-shadow=(on ? "0px 2px 4px {pressed}" : "0px 2px 4px #aaaaaa")"##
+        )
+    };
+    let samples = [
+        (
+            "covering",
+            include_str!("../tests/route-loading/stack-routes/app.contract").to_owned(),
+            "about",
+            "visibility:hidden",
+        ),
+        (
+            "height drag",
+            two_pages(
+                r#"column id="sheet" height=height width=260 box-sizing="border-box"
+  column heightDragFor="sheet" heightrelease=snap height=40"#,
+                "",
+                "",
+            ),
+            "other",
+            "[data-exact-height-handle]",
+        ),
+        (
+            "shadow",
+            two_pages(
+                "",
+                &shadow("#555555"),
+                &shadow("light-dark(#555555, #dddddd)"),
+            ),
+            "other",
+            "color-scheme:light dark",
+        ),
+        (
+            "scheme",
+            two_pages(
+                r##"button "Tint" press=flip color=(on ? "light-dark(#111111, #eeeeee)" : "#222222")"##,
+                "",
+                "",
+            ),
+            "other",
+            "color-scheme:light dark",
+        ),
+    ];
+    for (name, source, page, rule) in samples {
+        for development in [true, false] {
+            let (uncached, _) = publish(&source, development, 1, false);
+            let (prepared, _) = publish(&source, development, 1, true);
+            let html = &uncached.files[&format!("{page}/index.html")];
+            let html = String::from_utf8_lossy(html);
+            assert!(html.contains(rule), "{name}: {rule}");
+            assert_eq!(prepared.files, uncached.files, "{name}, {development}");
+        }
     }
 }
 
@@ -164,8 +264,9 @@ fn a_failed_script_wakes_the_waiting_workers() {
             let claimed = shared.output(wanted).is_err();
             done.send(claimed).unwrap();
         });
-        let wait = std::time::Duration::from_millis(50);
-        assert!(waited.recv_timeout(wait).is_err(), "the worker waits");
+        while cache.lock().waiting == 0 {
+            std::thread::yield_now();
+        }
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _claim = claim;
             assert!(!panics, "the script fails");
