@@ -772,6 +772,7 @@ grow = [
   [22, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
   [7, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
   [7, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
+  [25, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
 ]
 
 [[piece]]
@@ -1664,6 +1665,7 @@ grow = [
   [414, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
   [203, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
   [92, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [17, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
 ]
 
 [[piece]]
