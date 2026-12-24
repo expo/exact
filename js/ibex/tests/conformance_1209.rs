@@ -719,6 +719,7 @@ fn seeded_url_links_cover_indirect_global_access() {
         !exact_js_ibex::links::for_module(&module.bytes).contains(code_links::NO_URL)
     };
     assert!(!selected("return String(key)"));
+    assert!(!selected("return Math.max(key, new Date(0).getTime())"));
     assert_eq!(exact_js_ibex::links::for_module(b""), "");
     assert!(selected("return new URL(key).href"));
     assert!(selected("return new URLSearchParams(key).size"));
@@ -768,6 +769,63 @@ fn normalize_reaches_every_native_realm() {
             assert_eq!(call("check").unwrap(), Value::str("\u{e9}|2|1"));
         }
     });
+    // A new VM takes the method from the template.
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    for _ in 0..2 {
+        let outcome = engine.call_stateless(&module, "check", &[], None).unwrap();
+        let answer = Value::from_bytes(&outcome.value_bytes).unwrap();
+        assert_eq!(answer, Value::str("\u{e9}|2|1"));
+        assert!(engine.release_idle_vm());
+    }
+}
+
+/// The next test runs this one in a build with the links of a fixed product.
+#[test]
+#[ignore = "a_fixed_build_holds_normalize_only_for_a_program_that_names_it runs it"]
+fn the_realms_have_the_expected_normalize() {
+    let expected = std::env::var("EXACT_EXPECTED_NORMALIZE").unwrap_or("function".into());
+    let module = compile_module(
+        "type.js",
+        "export function check() { return typeof ''.normalize; }",
+    )
+    .unwrap();
+    each_native_realm(&module, |call| {
+        assert_eq!(call("check").unwrap(), Value::str(&expected));
+    });
+}
+
+#[test]
+fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
+    use exact_plan::code_links::{header, NO_NORMALIZE};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = root.join("target/ibex-links");
+    std::fs::create_dir_all(&target).unwrap();
+    let path = target.join("links.rs");
+    for (call, expected) in [("trim", "undefined"), ("normalize", "function")] {
+        let source = format!("export function check(text) {{ return text.{call}(); }}");
+        let module = compile_module("use.js", &source).unwrap();
+        let selected = exact_js_ibex::links::for_module(&module.bytes);
+        // This suite needs the other bindings.
+        let omitted = selected.contains(NO_NORMALIZE).then_some(NO_NORMALIZE);
+        std::fs::write(&path, [header(false), omitted.unwrap_or_default()].concat()).unwrap();
+        let output = std::process::Command::new(env!("CARGO"))
+            .args(["test", "--locked", "--offline", "-p", "exact-js-ibex"])
+            .args(["--test", "conformance_1209", "--target-dir"])
+            .arg(&target)
+            .args(["--", "--ignored", "--exact"])
+            .arg("the_realms_have_the_expected_normalize")
+            .current_dir(&root)
+            .env("EXACT_CORE_LINKS", &path)
+            .env("EXACT_EXPECTED_NORMALIZE", expected)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && text.contains("1 passed"),
+            "{call}: {text}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[test]

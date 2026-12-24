@@ -15,6 +15,22 @@ pub struct Selection {
     pub live: bool,
 }
 
+impl Selection {
+    /// What a fixed product links, read from its generated core links.
+    pub fn fixed(links: &str) -> Self {
+        Self {
+            flat: links.starts_with(code_links::header(false)),
+            url: !links.contains(code_links::NO_URL),
+            digest: !links.contains(code_links::NO_DIGEST),
+            normalize: !links.contains(code_links::NO_NORMALIZE),
+            page: links.contains(".with_page()"),
+            field_defaults: links.contains(code_links::FIELD_DEFAULTS),
+            functions: links.contains(code_links::FUNCTIONS),
+            live: links.contains(code_links::LIVE_READS),
+        }
+    }
+}
+
 pub fn selected(plan: &str) -> Selection {
     let selection = readers(plan);
     println!("cargo:rustc-check-cfg=cfg(exact_field_defaults)");
@@ -75,15 +91,5 @@ fn readers(plan: &str) -> Selection {
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
-    let links = std::fs::read_to_string(path).expect("read the generated core links");
-    Selection {
-        flat: links.starts_with(code_links::header(false)),
-        url: !links.contains(code_links::NO_URL),
-        digest: !links.contains(code_links::NO_DIGEST),
-        normalize: !links.contains(code_links::NO_NORMALIZE),
-        page: links.contains(".with_page()"),
-        field_defaults: links.contains(code_links::FIELD_DEFAULTS),
-        functions: links.contains(code_links::FUNCTIONS),
-        live: links.contains(code_links::LIVE_READS),
-    }
+    Selection::fixed(&std::fs::read_to_string(path).expect("read the generated core links"))
 }
