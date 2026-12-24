@@ -97,7 +97,7 @@ target/debug/contract build apps/web-fixture/counter/counter.contract --json
 
 Here `-p contract` builds the Contract compiler. The second command compiles `counter.contract` on its own. With `--json`, the compiler prints a list of errors and warnings. For this file you should see an empty list (`[]`).
 
-If you see an error or warning, look up its `id` in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). The [diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` cover command-line errors and some compiler errors. To look up a tag, try `target/debug/contract vocab button`.
+If you see an error or warning, run `exact explain` with its ID, as in `exact explain type-unknown-name`, or look it up in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). `exact explain` also answers the command-line errors in the [diagnostics reference](../../@main/diag/REFERENCE.md). To look up a tag, try `target/debug/contract vocab button`.
 
 ### Check which hosts run a file
 
@@ -360,6 +360,8 @@ component App:
 ```
 
 The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max`, `min` and `toFixed` also work when the number changes.
+
+For a distance, write `sqrt(x * x + y * y)`. To place a point on a circle, use `cx + r * cos(angle)` and `cy + r * sin(angle)` with the angle in radians. All three functions work in a package’s `fn` and in a live `derive`. The web prints the same digits as the native hosts, including after a state change.
 
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
