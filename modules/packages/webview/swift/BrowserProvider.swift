@@ -27,8 +27,12 @@ final class BrowserTab: ExactWebview_Browser {
       let host = url.host, !host.isEmpty,
       let origin = ExactWebViewPolicy.origin(url, httpsOnly: host != "127.0.0.1")
     else {
-      throw ModuleCallError.invalidArgument(
-        field: "src", detail: "Use HTTPS or HTTP on 127.0.0.1 without credentials.")
+      let detail = "Use HTTPS or HTTP on 127.0.0.1 without credentials."
+      guard requested != nil else {
+        throw ModuleCallError.invalidArgument(field: "src", detail: detail)
+      }
+      // Throwing here would refuse the scene and close every tab in the window.
+      return try emitOnfailure(detail)
     }
     if requested == nil {
       page.owner = self

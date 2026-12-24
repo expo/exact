@@ -209,9 +209,28 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     let receipt = local::inspect(&app, &plan, Target::Macos)?;
     plan.modules[0].request = plan.views[0].tag;
     assert!(local::macos(&plan, &app).is_err());
-    packages.attach(&ctx, &mut vec![])?;
+    let mut host = vec![];
+    let links = packages.attach(&ctx, &mut host)?;
+    let mounts = out.join("mounts");
+    let mut args = strings(&[
+        "--sdk",
+        "macosx",
+        "swiftc",
+        "-parse-as-library",
+        "-o",
+        mounts.to_str().unwrap(),
+    ]);
+    // The engine's request pump needs a session. The mounts and the command table do not.
+    host.retain(|source| !source.ends_with("NativeCalls.swift"));
+    host.push(package.join("tests/Mounts.swift"));
+    args.extend(host.iter().map(|source| source.display().to_string()));
+    args.extend(["-I".into(), out.display().to_string()]);
+    args.extend(links);
+    run_swift(&args, out)?;
     let bin = out.join("panel");
     let mut args = strings(&[
+        "--sdk",
+        "macosx",
         "swiftc",
         "-parse-as-library",
         "-swift-version",
@@ -245,6 +264,7 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     let address = server.local_addr()?;
     let serve = std::thread::spawn(move || {
         let mut held = vec![];
+        let mut left = false;
         for connection in server.incoming() {
             let mut stream = connection.unwrap();
             stream
@@ -265,6 +285,12 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
             }
             let path = request.split_whitespace().nth(1).unwrap();
             if path == "/disconnect" {
+                continue;
+            }
+            left |= path == "/foreign";
+            if path == "/leave" {
+                let port = address.port();
+                let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/foreign\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 continue;
             }
             if path == "/pending" {
@@ -288,9 +314,12 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}"
             );
         }
+        assert!(!left, "a page left its origins");
     });
-    let result = run(bin.to_str().unwrap(), &[format!("http://{address}")]);
+    let result = [&bin, &mounts]
+        .into_iter()
+        .try_for_each(|bin| run(bin.to_str().unwrap(), &[format!("http://{address}")]).map(drop));
     std::net::TcpStream::connect(address)?.write_all(b"quit\n")?;
     serve.join().unwrap();
-    result.map(|_| ())
+    result
 }

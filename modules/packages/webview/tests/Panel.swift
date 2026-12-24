@@ -105,10 +105,26 @@ import enum ExactModules.ModuleCallError
     precondition(web.url?.path == "/next")
     for src in ["file:///refused", "http://example.org/", "https://user@example.org/"] {
       do {
-        try a.setProps(["src": src])
+        _ = try factory.create(module: module, props: ["src": src], events: events)
         fatalError("accepted \(src)")
       } catch ModuleCallError.invalidArgument {}
+      failures.removeAll()
+      try a.setProps(["src": src])
+      precondition(failures.count == 1 && web.url?.path == "/next", "\(src): \(failures)")
     }
+    // `localhost` names the same server and another origin. The server fails if either request
+    // reaches it.
+    _ = try await web.callAsyncJavaScript(
+      "location.href = foreign; await fetch('/first'); await fetch('/first')",
+      arguments: ["foreign": base.replacing("127.0.0.1", with: "localhost") + "/foreign"],
+      in: nil, contentWorld: .page)
+    let earlier = reports.count
+    try a.setProps(["src": base + "/leave"])
+    try await wait("refused redirect") {
+      reports.dropFirst(earlier).contains { $0.loading } && !web.isLoading
+    }
+    precondition(web.url?.path == "/next" && web.title == "/next")
+    failures.removeAll()
     try a.setProps(["src": base + "/stall"])
     try await wait("unfinished response") { web.title == "/stall" && web.isLoading }
     try a.command("stop", args: [:])
