@@ -19,7 +19,7 @@ const ALERT: &str = r##"component App:
     column align-items="start":
       button commandfor="confirm" command="show-modal" testId="open":
         text "Open"
-      button commandfor="guarded" command="show-modal" testId="open-guarded":
+      button commandfor="guarded" command="show-modal" testId="guarded":
         text "Guarded"
       text chosen testId="told"
       text `${cancels}` testId="cancels"
@@ -89,7 +89,7 @@ fn seeded_a_dialog_takes_the_focus_and_gives_it_back() {
 fn seeded_cancel_can_keep_a_dialog_open_and_closedby_rules_the_rest() {
     let mut display = open(ALERT);
     let card = |display: &Display<Standard>| display.host.presented().unwrap().card;
-    click(&mut display, "open-guarded");
+    click(&mut display, "guarded");
     key(&mut display, "Escape");
     assert!(card(&display).is_some());
     assert_eq!(display.host.text("cancels").as_deref(), Some("1"));
@@ -101,7 +101,7 @@ fn seeded_cancel_can_keep_a_dialog_open_and_closedby_rules_the_rest() {
 
     let source = |rule: &str| ALERT.replace("aria-label=\"Guard\" cancel=block", rule);
     let mut display = open(&source("aria-label=\"Guard\" closedby=\"any\""));
-    click(&mut display, "open-guarded");
+    click(&mut display, "guarded");
     let (x, y) = middle(&display, "done");
     // A press that starts inside does not close it.
     send(&mut display, Input::Down(x, y + 30));
@@ -112,7 +112,7 @@ fn seeded_cancel_can_keep_a_dialog_open_and_closedby_rules_the_rest() {
     assert!(card(&display).is_none());
 
     let mut display = open(&source("aria-label=\"Guard\" closedby=\"none\""));
-    click(&mut display, "open-guarded");
+    click(&mut display, "guarded");
     key(&mut display, "Escape");
     assert!(card(&display).is_some());
     click(&mut display, "done");
