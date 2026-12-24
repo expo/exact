@@ -109,8 +109,13 @@ pub(crate) fn shows_visits(plan: &Plan) -> bool {
         exact_plan::bytecode::instructions(plan.code(key.expr))
             .flatten()
             .filter(|op| op.op == exact_plan::Opcode::LoadItem)
-            .filter_map(|op| arms.get(op.args[0] as usize))
-            .any(|&(_, region)| crate::route_scroll::entries(plan, region, false).is_some())
+            .any(|op| {
+                // The loop's own key can have another form than the plain `id`.
+                op.args[0] == 0 && crate::active::reached(plan).stack
+                    || arms.get(op.args[0] as usize).is_some_and(|&(_, region)| {
+                        crate::route_scroll::entries(plan, region, false).is_some()
+                    })
+            })
     })
 }
 

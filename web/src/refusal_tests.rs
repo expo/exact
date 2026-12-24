@@ -518,3 +518,50 @@ component Far:
         }
     }
 }
+
+/// The same holds for a page of a tab, a page that a timer opens, a loop with a text key and
+/// an action that writes a state after it opens a page.
+#[test]
+fn a_stack_that_only_grows_covers_the_page_below() {
+    let app = |tab: &str, body: &str, view: &str| {
+        format!(
+            "routes nav:\n  {tab}home \"/\" Home render=build\n  far \"/far\" Far render=build\n  \
+             notfound Far render=build\n\
+             component App:\n  state on = false\n{body}  view:\n    column:\n{view}\
+             component Home:\n  view:\n    column:\n      text \"Home\"\n\
+             component Far:\n  view:\n    column:\n      text \"Far\"\n"
+        )
+    };
+    let push = "  action open:\n    nav = push(nav, path(\"far\"))\n";
+    let button = "      button \"Open\" press=open\n      outlet\n";
+    let timer = format!("{push}  task go when top(nav).name == \"home\":\n    after(500, open)\n");
+    let twice = format!("{push}    on = true\n");
+    let shown =
+        "      button \"Open\" press=open\n      text (on ? \"On\" : \"Off\")\n      outlet\n";
+    let keyed = r#"routes nav:
+  home "/" render=build
+  far "/far" render=build
+  notfound render=build
+component App:
+  action open:
+    nav = push(nav, "/far")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button "Open" press=open
+      for e in stack(nav) key=`${e.id}`:
+        column navigationKey=`${e.id}`:
+          text e.name
+"#;
+    for source in [
+        app("tab ", push, button),
+        app("", &timer, "      outlet\n"),
+        app("", &twice, shown),
+        keyed.to_string(),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        let home = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(home.contains("[data-route-pane]{"), "{source}\n{home}");
+    }
+}
