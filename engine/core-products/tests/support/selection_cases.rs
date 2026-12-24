@@ -723,7 +723,8 @@ component Editor:
   action save:
     send saved = store()
   view:
-    button "Save" press=save testId="apply" disabled=pending(saved)
+    button press=save testId="apply":
+      text `Save ${pending(saved)}`
 "#,
         "if editing:\n        Editor()",
         "Editor()",
