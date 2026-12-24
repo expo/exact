@@ -114,6 +114,75 @@ function detailOnlyReferenceSource({width, height}) {
 `;
 }
 
+const rows = (indent, name, count) => `${indent}for row in range(${count}) key=row:
+${indent}  text \`${name} \${row}\`
+`;
+
+// The forms an author writes first: each page and each tab panel stands in the flow.
+const flows = {
+  stack: {
+    source: `routes nav:
+  home "/" Home render=build
+  far "/far" Far render=build
+  notfound Far render=build
+component App:
+  provide:
+    go = go
+    leave = leave
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    column gap=12:
+      text "Above"
+      outlet
+      text "Below"
+component Home:
+  inject:
+    go: action
+  view:
+    column testId="home":
+      button "Go" press=go testId="go"
+      column testId="scroller" height=120 overflow-y="auto" flex-shrink=0:
+${rows('        ', 'Inner', 40)}${rows('      ', 'Home', 60)}component Far:
+  inject:
+    leave: action
+  view:
+    column testId="far":
+      button "Leave" press=leave testId="leave"
+      text "Far"
+`,
+    open: 'go',
+    close: 'leave',
+    scroller: 'scroller',
+    y: 200,
+  },
+  tabs: {
+    source: `routes nav:
+  tab home "/" render=build
+  tab other "/other" render=build
+  notfound render=build
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=\`\${top(nav).id}\` display="flex" flex-direction="column" gap=12 height="100vh":
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") testId="tab-home"
+        button "Other" role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other") testId="tab-other"
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=\`panel-\${t.name}\` flex=1 min-height=0:
+          for e in t.stack key=e.id:
+            column navigationKey=\`\${e.id}\` flex=1 min-height=0 overflow-y="auto" testId=(e.name == "home" ? "home" : "far"):
+${rows('              ', 'Tab', 40)}`,
+    open: 'tab-other',
+    close: 'tab-home',
+    scroller: 'home',
+    y: 0,
+  },
+};
+
 describe('web inactive-route paint-through refusal', () => {
   let temp, publisher, browser;
 
@@ -415,4 +484,39 @@ describe('web inactive-route paint-through refusal', () => {
       diagnosticPrefix: 'inactive split route painted through active /detail route',
     });
   }, 60000);
+
+  // Where the page on top stands, before and after the covered pages leave the document, and
+  // whether the covered page keeps its size and its scroll position.
+  async function covered(product, {open, close, scroller, y}, mutate) {
+    return withPage(product, async ({evaluate}) => {
+      const press = id => evaluate(`get('${id}').click()`).then(() => evaluate(frames));
+      const place = () => evaluate("[get('far').getBoundingClientRect().top + scrollY, get('far').offsetHeight, document.documentElement.scrollHeight]");
+      const home = () => evaluate(`[get('home').offsetWidth, get('home').offsetHeight, get('${scroller}').scrollTop]`);
+      await evaluate(`get('${scroller}').scrollTop = 250; scrollTo(0, ${y})`);
+      await evaluate(frames);
+      const before = await home();
+      expect(before[2]).toBe(250);
+      await press(open);
+      const top = await place(), under = await home();
+      await press(close);
+      const kept = [under, await home()].every(now => Bun.deepEquals(now, before)) && await evaluate('scrollY') === y;
+      await press(open);
+      await evaluate(`for (const page of document.querySelectorAll('[data-route-pane][inert]')) {
+        const panel = page.closest('[role=tabpanel]');
+        (panel ?? page).remove();
+      }`);
+      return {alone: Bun.deepEquals(top, await place()), kept};
+    }, {mutate, viewport: {width: 390, height: 500}, readySignal: "!!get('home')"});
+  }
+
+  for (const [name, flow] of Object.entries(flows))
+    test(`a covered page takes no room and keeps its size and scroll position (${name})`, async () => {
+      for (const mode of modes)
+        expect(await covered(await publish(name, mode, flow.source), flow), mode).toEqual({alone: true, kept: true});
+      const product = await publish(name, 'release', flow.source);
+      const inFlow = html => html.replaceAll('position:fixed!important', '');
+      const unmeasured = html => once(html, 'n._held??=[s.width,s.height]', '0');
+      expect((await covered(product, flow, inFlow)).alone).toBe(false);
+      expect((await covered(product, flow, unmeasured)).kept).toBe(false);
+    }, 60000);
 });
