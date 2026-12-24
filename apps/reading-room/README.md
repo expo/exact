@@ -36,6 +36,8 @@ system picker for the main frame. Downloads need macOS 15.2 or later,
 where WebKit can confirm user initiation. The app refuses redirects and
 requires a new file selected in a save sheet.
 
-The loopback test uses a temporary folder and an inactive window. It tests
-declining an unsolicited download and receiving a small attachment without
-opening a picker or changing any system permission.
+The loopback test uses a temporary folder and an inactive window. It
+checks that the app declines an unsolicited download and can receive a
+small attachment. It also closes a floating tab halfway through a download
+and checks that the server sees the connection close. The test supplies
+a temporary destination without opening a picker or changing permissions.

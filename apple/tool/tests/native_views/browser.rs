@@ -220,7 +220,7 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
 }
 
 fn drive_pages(bin: &Path, form: Option<String>) -> exact_apple_tool::Result<()> {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
     use std::net::TcpListener;
     let server = TcpListener::bind("127.0.0.1:0")?;
     let address = server.local_addr()?;
@@ -255,6 +255,22 @@ fn drive_pages(bin: &Path, form: Option<String>) -> exact_apple_tool::Result<()>
             };
             if path == "/pending" {
                 held.push(stream);
+                continue;
+            }
+            if path == "/partial" {
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                     Content-Length: 131072\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                stream.write_all(&[0; 65_536]).unwrap();
+                let end = stream.read(&mut [0]);
+                assert!(
+                    matches!(end, Ok(0))
+                        || matches!(&end, Err(e) if e.kind() == ErrorKind::ConnectionReset),
+                    "closing the tab left the download open: {end:?}"
+                );
                 continue;
             }
             if path == "/receipt" {
@@ -307,7 +323,20 @@ fn run_app_probe(
     let app = super::repo_root().join("apps").join(app);
     let temp = tempfile::tempdir()?;
     let out = temp.path();
-    build_pages(&app, out)?;
+    if app.ends_with("reading-room") {
+        let copy = out.join("app");
+        copy_provider(&app, &copy, "reading-desk")?;
+        for file in ["app.contract", "app.json"] {
+            fs::copy(app.join(file), copy.join(file))?;
+        }
+        // Give the test access to accepted transfers without presenting a save sheet.
+        let files = copy.join("modules/reading-desk/macos/ArticleFiles.swift");
+        let extension = fs::read_to_string(app.join("tests/PendingTransfer.swift"))?;
+        fs::write(&files, fs::read_to_string(&files)? + "\n" + &extension)?;
+        build_pages(&copy, out)?;
+    } else {
+        build_pages(&app, out)?;
+    }
     let bin = out.join(probe);
     exact_apple_tool::run_swift(
         &strings(&[
@@ -367,23 +396,27 @@ fn form_check_requires_automation() {
     check_grants("form-check", "webview-automation", 1);
 }
 
+fn copy_provider(source: &Path, app: &Path, slug: &str) -> std::io::Result<()> {
+    let dir = Path::new("modules").join(slug);
+    fs::create_dir_all(app.join(&dir).join("macos"))?;
+    let contract = dir.join("module.contract");
+    fs::copy(source.join(&contract), app.join(contract))?;
+    for file in fs::read_dir(source.join(&dir).join("macos"))? {
+        let file = file?;
+        fs::copy(
+            file.path(),
+            app.join(&dir).join("macos").join(file.file_name()),
+        )?;
+    }
+    Ok(())
+}
+
 fn check_grants(folder: &str, slug: &str, count: usize) {
     let source = super::repo_root().join("apps").join(folder);
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
     let id = format!("local/{slug}");
-    let dir = Path::new("modules").join(slug);
-    fs::create_dir_all(app.join(&dir).join("macos")).unwrap();
-    let contract = dir.join("module.contract");
-    fs::copy(source.join(&contract), app.join(contract)).unwrap();
-    for file in fs::read_dir(source.join(&dir).join("macos")).unwrap() {
-        let file = file.unwrap();
-        fs::copy(
-            file.path(),
-            app.join(&dir).join("macos").join(file.file_name()),
-        )
-        .unwrap();
-    }
+    copy_provider(&source, app, slug).unwrap();
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(source.join("app.json")).unwrap()).unwrap();
     let approved = manifest["grants"].take();

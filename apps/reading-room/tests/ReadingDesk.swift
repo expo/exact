@@ -109,7 +109,30 @@ import WebKit
     try pane.command("capture", args: [:])
     precondition(press("t"))
     try await wait("new article") { pages().count == 2 && pages().last?.title == "/second" }
-    precondition(pages().last?.isHidden == false)
+    let floating = pages().last!
+    precondition(!floating.isHidden)
+    try pane.command("float", args: [:])
+    precondition(floating.window is NSPanel && !press("w"))
+    let partial = Receipt()
+    let request = URLRequest(url: URL(string: base + "/partial")!)
+    let transfer = await floating.startDownload(using: request)
+    transfer.delegate = partial
+    try await wait("first download bytes") { transfer.progress.completedUnitCount > 0 }
+    precondition(!partial.finished)
+    acceptTransfer(transfer)
+    let files = transfer.delegate!
+    let witness = WindowWitness()
+    floating.addSubview(witness)
+    click("Close tab")
+    let count = reports.count
+    files.downloadDidFinish?(transfer)
+    files.download?(transfer, didFailWithError: URLError(.cancelled), resumeData: nil)
+    precondition(reports.count == count)
+    precondition(!witness.docked, "A closing tab returned to the main window")
+    precondition(floating.window == nil && page.window === window && !page.isHidden)
+    // The server waits for the download connection to close before serving this tab.
+    precondition(press("t"))
+    try await wait("download cancelled") { pages().last?.title == "/second" }
     precondition(press("t") && press("t") && press("t"))
     precondition(pages().count == 4 && reports.last == "Close a tab before opening another article")
     precondition(press("w") && press("w") && press("w") && !page.isHidden)
@@ -193,7 +216,9 @@ import WebKit
     _ download: WKDownload, decideDestinationUsing response: URLResponse,
     suggestedFilename: String
   ) async -> URL? {
-    precondition(response.url?.host == "127.0.0.1" && response.url?.path == "/receipt")
+    precondition(
+      response.url?.host == "127.0.0.1"
+        && ["/receipt", "/partial"].contains(response.url?.path ?? ""))
     return destination
   }
 
@@ -206,5 +231,14 @@ import WebKit
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
     if message.frameInfo.isMainFrame { value = message.frameInfo }
+  }
+}
+
+private final class WindowWitness: NSView {
+  var docked = false
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let window, !(window is NSPanel) { docked = true }
   }
 }

@@ -16,12 +16,12 @@ final class ReadingPane: NSView, NSWindowDelegate {
   func select(_ next: WKWebView) {
     dock()
     showPage()
-    let focus = page != nil
+    let first = bar.superview == nil
     page?.isHidden = true
-    if bar.superview == nil { addSubview(bar) }
+    if first { addSubview(bar) }
     attach(next)
     next.isHidden = false
-    if focus { window?.makeFirstResponder(next) }
+    if !first { window?.makeFirstResponder(next) }
   }
 
   private func attach(_ page: WKWebView) {
@@ -76,11 +76,11 @@ final class ReadingPane: NSView, NSWindowDelegate {
   }
 
   private func dock() {
-    guard let panel, let page else { return }
+    guard let panel else { return }
     panel.delegate = nil
     panel.orderOut(nil)
     self.panel = nil
-    attach(page)
+    if let page { attach(page) }
   }
 
   func windowWillClose(_ notification: Notification) { dock() }
@@ -101,10 +101,9 @@ final class ReadingPane: NSView, NSWindowDelegate {
     return super.performKeyEquivalent(with: event)
   }
 
-  func close() {
+  func discardPage() {
+    page = nil
     dock()
     showPage()
-    page = nil
-    bar.send = nil
   }
 }

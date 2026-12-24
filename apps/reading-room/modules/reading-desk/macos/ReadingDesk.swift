@@ -92,6 +92,7 @@ private final class Article: LocalReadingDesk_ArticlePane {
       case .close:
         guard tabs.count > 1 else { return }
         let removed = tabs.remove(at: selected)
+        pane.discardPage()
         select(min(selected, tabs.count - 1))
         removed.close()
       case .select(let index): select(index)
@@ -178,7 +179,8 @@ private final class Article: LocalReadingDesk_ArticlePane {
   override func destroy() {
     closed = true
     capture?.cancel()
-    pane.close()
+    pane.bar.send = nil
+    pane.discardPage()
     for tab in tabs { tab.close() }
     tabs.removeAll()
   }
