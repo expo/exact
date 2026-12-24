@@ -13,6 +13,7 @@ use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, NodesId, RegionKind::Each};
 use exact_plan_analysis::viewport_reads::Reads;
 use std::{collections::BTreeMap, path::Path};
+mod cold_outlet;
 #[cfg(test)]
 #[path = "length_writer_tests.rs"]
 mod length_writer_tests;
@@ -31,6 +32,7 @@ pub(crate) mod styles;
 #[path = "styles_tests.rs"]
 mod styles_tests;
 pub(crate) use crate::sanitize::escape;
+use cold_outlet::{pattern_key_is_stable, ColdOutlet};
 use painted_reads::{mounted_live_style_choice, painted_viewport_reads};
 
 // The input keeps its place in the parent layout unless its form is itself a split pane.
@@ -61,6 +63,7 @@ pub(crate) struct Page {
     pub(crate) cold_control: Option<()>,
     pub(crate) cold: crate::control::ColdControls,
     cold_unread: Vec<u32>,
+    disabled_fieldset: bool,
     selected_options: std::collections::BTreeSet<u32>,
     pub(crate) inline_press: bool,
     pub(crate) rebind_controls: bool,
@@ -141,39 +144,6 @@ struct Context<'a> {
     ids: props::MountedIds,
 }
 
-#[derive(Clone, Copy)]
-enum ColdOutlet<'a> {
-    Absent,
-    Known(&'a str),
-    Request(Option<exact_plan::NodesId>),
-}
-
-impl ColdOutlet<'_> {
-    fn covers(
-        self,
-        plan: &crate::plan::Plan,
-        site: NodesId,
-        value: Option<&str>,
-        shared: bool,
-    ) -> bool {
-        match self {
-            Self::Absent => false,
-            Self::Known(key) => value != Some(key) || shared && !pattern_key_is_stable(plan, site),
-            Self::Request(outlet) => {
-                let same_key = |root| {
-                    let key = |node: NodesId| {
-                        props::binding(plan, node.0 as usize, PropId::NavigationKey)
-                    };
-                    let (a, b) = (key(root)?, key(site)?);
-                    let same_scope = plan.node(root).arm == plan.node(site).arm;
-                    Some(same_scope && plan.code(a.expr) == plan.code(b.expr))
-                };
-                !outlet.and_then(same_key).unwrap_or(false)
-            }
-        }
-    }
-}
-
 pub(crate) fn frame_region<'a>(
     plan: &'a crate::plan::Plan,
     arm: Option<ArmsId>,
@@ -181,76 +151,6 @@ pub(crate) fn frame_region<'a>(
 ) -> Option<&'a exact_plan::RegionsRow> {
     let (_, id) = plan.arm_path(arm).nth(depth as usize)?;
     Some(plan.region(id))
-}
-
-#[derive(Clone, Copy)]
-enum RouteRow {
-    Tab,
-    Visit,
-}
-
-// Only the router's own tab and visit rows have a stable identity on a shared document.
-fn cold_route_row(plan: &crate::plan::Plan, arm: Option<ArmsId>, depth: u64) -> Option<RouteRow> {
-    use exact_plan::{Opcode, RegionKind, Stdlib};
-    let region = frame_region(plan, arm, depth)?;
-    if region.kind != RegionKind::Each {
-        return None;
-    }
-    let [load, read] = crate::plan::pair(plan, region.subject)?;
-    let router = load.op == Opcode::LoadSlot
-        && plan
-            .router
-            .is_some_and(|slot| u64::from(slot.0) == load.args[0]);
-    match (router, load.op, read.op, read.args[0]) {
-        (true, _, Opcode::Call, call) if call == Stdlib::Stack as u64 => Some(RouteRow::Visit),
-        (true, _, Opcode::Field, 1) => Some(RouteRow::Tab),
-        (_, Opcode::LoadItem, Opcode::Field, 1)
-            if matches!(
-                cold_route_row(plan, region.arm, load.args[0]),
-                Some(RouteRow::Tab)
-            ) =>
-        {
-            Some(RouteRow::Visit)
-        }
-        _ => None,
-    }
-}
-
-fn pattern_key_is_stable(plan: &crate::plan::Plan, site: NodesId) -> bool {
-    use exact_plan::{Opcode as O, Stdlib as F};
-    let Some(key) = props::binding(plan, site.0 as usize, PropId::NavigationKey) else {
-        return true;
-    };
-    let code = crate::active::walk(plan, vec![key.expr]);
-    let arm = plan.node(site).arm;
-    code.iter().enumerate().all(|(i, op)| {
-        let next = code.get(i + 1);
-        let field = next.filter(|op| op.op == O::Field).map(|op| op.args[0]);
-        match op.op {
-            O::Call
-                if matches!(
-                    F::from_wire(op.args[0] as u8),
-                    Some(F::SearchParam | F::Fragment)
-                ) =>
-            {
-                false
-            }
-            O::Call if op.args[0] == F::Top as u64 => matches!(field, Some(0 | 1 | 3)),
-            O::LoadSlot => {
-                plan.router
-                    .is_some_and(|slot| u64::from(slot.0) == op.args[0])
-                    && (field == Some(0)
-                        || next.is_some_and(|op| op.op == O::Call && op.args[0] == F::Top as u64))
-            }
-            O::LoadItem => match cold_route_row(plan, arm, op.args[0]) {
-                Some(RouteRow::Tab) => field == Some(0),
-                Some(RouteRow::Visit) => matches!(field, Some(0 | 1 | 3)),
-                None => false,
-            },
-            O::LoadBound | O::LoadIndex | O::LoadLocal | O::LoadParam | O::LoadResource => false,
-            _ => true,
-        }
-    })
 }
 
 #[cfg(test)]
@@ -329,6 +229,18 @@ pub(crate) fn project_plan<'p>(
                 Some(script) => active = script,
                 None => plan.facts.mounted_turn = true,
             }
+        }
+    }
+    if plan.facts.local_actions {
+        if plan.facts.local_turn() {
+            // A live length or document head already needs the full view.
+            plan.facts.route_arms = None;
+        } else if crate::active::needs_turns(&plan) {
+            plan.facts.mounted_turn = true;
+        } else {
+            let (map, app) = sources.expect("built routes have source ranges");
+            crate::admission::admit_static(&plan, map, app, census)?;
+            census.mixed = true;
         }
     }
     census.local_turn |= plan.facts.local_turn();
@@ -658,12 +570,7 @@ fn open(
         page.note_popover(plan, site.0 as usize);
     }
     if census.native {
-        for key in authored
-            .bindings
-            .iter()
-            .map(|b| format!("binding {}", b.0))
-            .chain(authored.handlers.iter().map(|h| format!("handler {}", h.0)))
-        {
+        for key in crate::census::sites(&authored) {
             if !census.drops(&key) {
                 census.record(key, "markup");
             }
@@ -787,7 +694,9 @@ fn open(
     }
     let pressable = node.node_type == NodeType::Pressable && tag == "button";
     interactive &= node.props.bool(PropId::Inert) != Some(true);
-    let enabled = interactive && node.props.bool(PropId::Disabled) != Some(true);
+    let enabled = interactive
+        && node.props.bool(PropId::Disabled) != Some(true)
+        && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
     page.media.hear(plan, &authored, node.props, census);
@@ -828,7 +737,8 @@ fn open(
     page.cold.press |= records_press;
     page.cold.control_press |= records_press && control_press;
     let reset = optional(pressable, || props::pressable_reset(plan, site.0 as usize));
-    let default_css = nodes::default_css(node.node_type, node.style.mask.has(StyleId::OverflowY));
+    let default_css =
+        nodes::default_css(node.node_type, tag, node.style.mask.has(StyleId::OverflowY));
     let img_auto = crate::img_dims::auto_css(plan, site.0 as usize, tag);
     let prefix = format!("{reset}{default_css}{img_auto}");
     let (excluded, hoist) = if census.development {
@@ -1363,14 +1273,24 @@ fn emit_checked(
         page.html.push_str(&close);
         return Ok(());
     }
+    let outer = page.disabled_fieldset;
+    let disabled = node.props.str(PropId::SemanticTag) == Some("fieldset")
+        && node.props.bool(PropId::Disabled) == Some(true);
+    let mut saw_legend = false;
     for (index, child) in node.child_nodes().enumerate() {
         if label {
             page.html
                 .push_str(&escape(child.props.str(PropId::Text).unwrap_or("")));
             continue;
         }
+        if disabled {
+            let exempt = !saw_legend && child.props.str(PropId::SemanticTag) == Some("legend");
+            saw_legend |= exempt;
+            page.disabled_fieldset = outer || !exempt;
+        }
         emit(child, index, page, context, collect_links, interactive);
     }
+    page.disabled_fieldset = outer;
     if let Some(len) = saved_preloads {
         page.hero_preloads.truncate(len);
     }
