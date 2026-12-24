@@ -52,7 +52,10 @@ fn check_standalone(
         exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         if manifest.data_actor().is_some() {
             if let Err(why) = exact_apple_tool::build::actor::check(plan, map) {
-                if cfg!(windows) && flag("plan") && exact_js_ts_build::Tools::resolve().is_err() {
+                if cfg!(windows)
+                    && flag("plan")
+                    && why.starts_with("app.ts [contract-ts-tools-missing]:")
+                {
                     findings.extend(super::release::windows_ios_refusal().findings);
                 }
                 return Err(why);

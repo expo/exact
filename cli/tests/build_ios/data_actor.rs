@@ -30,16 +30,24 @@ fn refused(dir: &Path, host: &str, reason: &str) {
 }
 
 #[cfg(windows)]
-#[test]
-fn windows_data_actor_refuses_before_compiling_typescript() {
+fn windows_actor() -> TempDir {
     let root = TempDir::new().unwrap();
     let dir = root.path();
     let manifest = json!({
         "app":{"id":"com.example.counter","name":"Counter"},
+        "env":["EXACT_TEST_ACTOR_START"],
         "dataActor":{"scope":"session-reset","sources":["count"]}
     });
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     fs::write(dir.join("app.contract"), APP).unwrap();
+    root
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_data_actor_refuses_before_compiling_typescript() {
+    let root = windows_actor();
+    let dir = root.path();
     fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
 
     for command in ["build ios", "build ios --profile Direct"] {
@@ -68,6 +76,7 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
     let host = findings[0]["message"].as_str().unwrap();
     let tools = findings[1]["message"].as_str().unwrap();
     assert!(host.contains("macOS with Xcode"), "{plan}");
+    assert!(tools.contains("[contract-ts-tools-missing]"), "{plan}");
     assert!(tools.contains("EXACT_TS_TOOLS_DIR"), "{plan}");
     assert_eq!(plan["exit_code"], 3, "{plan}");
 
@@ -91,6 +100,28 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
     let invalid = mobile(dir, "build ios --plan", false);
     assert_eq!(invalid["exit_code"], 1, "{invalid}");
     assert_eq!(invalid["findings"][0]["id"], "check.finding", "{invalid}");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_data_actor_plan_keeps_source_errors_without_tools() {
+    let root = windows_actor();
+    let dir = root.path();
+    let check = |reason: &str| {
+        let plan = mobile(dir, "build ios --plan", false);
+        assert_eq!(plan["exit_code"], 1, "{plan}");
+        let finding = &plan["findings"][0];
+        assert_eq!(finding["id"], "check.finding", "{plan}");
+        assert!(
+            finding["message"].as_str().unwrap().contains(reason),
+            "{plan}"
+        );
+    };
+    check("app.ts");
+
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    fs::write(dir.join(".env"), [0xff]).unwrap();
+    check(".env");
 }
 
 #[test]
