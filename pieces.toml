@@ -514,6 +514,7 @@ grow = [
   [121, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
   [74, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
   [80, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
+  [7, "Opening an overlay over a page leaves the page behind it where the reader was."],
 ]
 
 [[piece]]
