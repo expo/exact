@@ -960,7 +960,7 @@ where
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
             // Enter sends a form as a press on its button does.
-            let press = cfg!(any(feature = "native-fields", feature = "loopback-post"));
+            let press = cfg!(any(feature = "native-fields", feature = "loopback"));
             self.settle_from(press)?;
         }
         Ok(())
