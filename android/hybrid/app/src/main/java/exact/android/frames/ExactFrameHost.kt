@@ -4,19 +4,16 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.Rect
-import android.net.Uri
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.*
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
-import java.util.Base64
 import java.util.UUID
 import kotlin.math.roundToInt
 
 internal const val WEB_FRAMES = true
-internal const val KIND_FRAME = 11
 
 internal val SceneState.frames get() = videoTailHook as? ExactFrameHost
 
@@ -64,7 +61,7 @@ internal inline fun SceneState.projectFrame(
     return p?.takeUnless {
         coveredByLaterSibling(
             node.id, it.visLeft, it.visTop, it.visRight, it.visBottom, transform, height,
-            strictOpaqueUnrounded = EXACT_NATIVE_VIEWS_ENABLED, hiddenReorderRowId = hidden,
+            strictOpaqueUnrounded = true, requirePointerOpaque = true, hiddenReorderRowId = hidden,
         )
     }
 }
@@ -80,12 +77,24 @@ internal class ExactFrameHost(
     private val mounts = mutableMapOf<Int, Mount>()
     private val reloads = mutableListOf<Int>()
 
+    init {
+        val videos = canvas.videoAncestorCheck
+        canvas.videoAncestorCheck = { id -> videos?.invoke(id) == true || hasFrameIn(id) }
+        canvas.edges.behind += ::hasFrameIn
+        canvas.videoPreLayerPunch = { target, box, w, h, d, height, hidden, transform, punch ->
+            punchMediaDescendants(target, scene, box, w, h, d, height, hidden, transform,
+                { canvas.videoAncestorCheck?.invoke(it) == true }, punch)
+        }
+    }
+
     override fun invoke(buf: ByteBuffer) {
         applyVideo?.invoke(buf)
         scene.readFrameTail(buf, pages, reloads)
     }
 
-    fun hasFrameIn(id: Int) = pages.keys.any { ExactPredictiveBack.isDescendantOrSelf(scene, it, id) }
+    fun hasFrameIn(id: Int) = pages.keys.any { it == id || scene.isWithin(it, id) }
+
+    fun visible(id: Int) = mounts[id]?.visibility == View.VISIBLE
 
     fun clear(hard: Boolean) {
         pages.clear()
@@ -127,12 +136,15 @@ internal class ExactFrameHost(
         private val idAtMount = node.id
         private val token = node.inputIdentity()
         private val corners = Path()
-        private var radii = FloatArray(0)
+        private val clip = Rect()
+        private val radii = FloatArray(8) { Float.NaN }
+        private val next = FloatArray(8)
         val web = WebView(context)
 
         init {
             addView(web)
-            root.addView(this, LayoutParams(1, 1))
+            root.addView(this, root.indexOfChild(canvas), LayoutParams(1, 1))
+            canvas.acquireHardwareLayer()
             web.settings.apply {
                 allowFileAccess = false
                 allowContentAccess = false
@@ -159,7 +171,10 @@ internal class ExactFrameHost(
         fun current() = scene.nodes[idAtMount]?.inputToken === token
 
         fun dispose() {
+            visibility = View.INVISIBLE
             root.removeView(this)
+            canvas.releaseHardwareLayer()
+            canvas.invalidate()
             removeView(web)
             web.destroy()
         }
@@ -170,7 +185,7 @@ internal class ExactFrameHost(
             val h = ((height - n.borderTop - n.borderBottom) * d).roundToInt().coerceAtLeast(1)
             if (layoutParams.width == w && layoutParams.height == h) return
             layoutParams = LayoutParams(w, h)
-            radii = FloatArray(0)
+            radii[0] = Float.NaN
         }
 
         fun place(n: SceneNode, p: VideoProjection) {
@@ -178,26 +193,30 @@ internal class ExactFrameHost(
             val w = layoutParams.width
             val h = layoutParams.height
             alpha = p.alpha
+            pivotX = (p.widthDp * 0.5f - n.borderLeft) * d
+            pivotY = (p.heightDp * 0.5f - n.borderTop) * d
             translationX = (p.leftDp + n.borderLeft) * d
             translationY = (p.topDp + n.borderTop) * d
             scaleX = p.scale
             scaleY = p.scale
             rotation = p.rotationDeg
-            clipBounds = Rect(
+            clip.set(
                 ((p.localClipLeftDp - n.borderLeft) * d).roundToInt().coerceIn(0, w),
                 ((p.localClipTopDp - n.borderTop) * d).roundToInt().coerceIn(0, h),
                 ((p.localClipRightDp - n.borderLeft) * d).roundToInt().coerceIn(0, w),
                 ((p.localClipBottomDp - n.borderTop) * d).roundToInt().coerceIn(0, h),
             )
-            fun radius(r: Float, edge: Float) = (r - edge).coerceAtLeast(0f) * d
-            val next = floatArrayOf(
-                radius(n.radiusTL, n.borderLeft), radius(n.radiusTL, n.borderTop),
-                radius(n.radiusTR, n.borderRight), radius(n.radiusTR, n.borderTop),
-                radius(n.radiusBR, n.borderRight), radius(n.radiusBR, n.borderBottom),
-                radius(n.radiusBL, n.borderLeft), radius(n.radiusBL, n.borderBottom),
-            )
+            clipBounds = clip
+            fun corner(i: Int, r: Float, x: Float, y: Float) {
+                next[i] = (r - x).coerceAtLeast(0f) * d
+                next[i + 1] = (r - y).coerceAtLeast(0f) * d
+            }
+            corner(0, n.radiusTL, n.borderLeft, n.borderTop)
+            corner(2, n.radiusTR, n.borderRight, n.borderTop)
+            corner(4, n.radiusBR, n.borderRight, n.borderBottom)
+            corner(6, n.radiusBL, n.borderLeft, n.borderBottom)
             if (radii.contentEquals(next)) return
-            radii = next
+            next.copyInto(radii)
             corners.rewind()
             corners.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radii, Path.Direction.CW)
             invalidate()
@@ -212,7 +231,7 @@ internal class ExactFrameHost(
 
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN &&
-                clipBounds?.contains(event.x.toInt(), event.y.toInt()) == false) return false
+                !clip.contains(event.x.toInt(), event.y.toInt())) return false
             return super.dispatchTouchEvent(event)
         }
     }
@@ -225,19 +244,15 @@ private class FrameClient(
     private val dispose: () -> Unit,
     private val loaded: () -> Unit,
 ) : WebViewClient() {
-    val url = if (page.inline) "https://${UUID.randomUUID()}.exact.invalid/" else page.source
+    val url = if (page.inline) "https://${UUID.randomUUID()}.exact.invalid/" else page.address
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         if (!page.inline || !request.isForMainFrame || request.url.toString() != url) return null
-        val source = Uri.decode(page.source.substringAfter(','))
-        val bytes = if (page.source.substringBefore(',').endsWith(";base64", true)) {
-            try {
-                Base64.getDecoder().decode(source)
-            } catch (_: IllegalArgumentException) {
-                return WebResourceResponse("text/html", "UTF-8", 400, "Bad data", emptyMap(), null)
-            }
-        } else source.toByteArray()
-        return WebResourceResponse("text/html", "UTF-8", page.inlineHtml(bytes).inputStream())
+        return try {
+            WebResourceResponse("text/html", "UTF-8", page.inlineHtml().inputStream())
+        } catch (_: IllegalArgumentException) {
+            WebResourceResponse("text/html", "UTF-8", 400, "Bad data", emptyMap(), null)
+        }
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

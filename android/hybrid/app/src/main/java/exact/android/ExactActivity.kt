@@ -386,9 +386,6 @@ open class ExactActivity : HapticActivity() {
         )
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
         scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
-        if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, src ->
-            dispatchGestureCommitOnOwner(canvasView, rev, id, gen, 21, src)
-        }
         scene.videoClearHook = { hardReset ->
             if (hardReset) videoHost.resetAll() else videoHost.clear()
             if (WEB_FRAMES) scene.frames?.clear(hardReset)
@@ -465,6 +462,9 @@ open class ExactActivity : HapticActivity() {
                 canvasView.videoLiveSpecCheck = videoHost::hasLiveVideoSpec
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
+        }
+        if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, src ->
+            dispatchGestureCommitOnOwner(canvasView, rev, id, gen, 21, src)
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {

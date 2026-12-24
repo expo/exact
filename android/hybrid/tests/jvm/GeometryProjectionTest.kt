@@ -550,9 +550,17 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
         sizes++
     }
     check(project() == null && sizes == 1)
-    cover.opacity = 0f
-    check(project() != null && sizes == 2)
+    fun target(x: Float) = hitTestScene(occScene, 0, { null }, x, 50f).nativeViewId
+    cover.width = 50f
+    check(project() != null && target(25f) == 0 && target(75f) == frame.id)
+    cover.width = 100f
+    cover.opacity = 0.5f
+    check(project() != null && target(25f) == 0)
     cover.opacity = 1f
+    cover.radiusTL = 12f
+    check(project() != null && sizes == 4 && target(25f) == 0)
+    check(hitTestScene(occScene, 0, { null }, 1f, 1f, nativeViewsEnabled = false).nativeViewId == frame.id)
+    cover.radiusTL = 0f
     frame.kind = KIND_NATIVE_VIEW
     cover.width = 99f
     requireHybridEquals(
