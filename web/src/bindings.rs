@@ -24,6 +24,7 @@ pub(crate) fn direct_prop(
     let kind = NodeType::from_wire(node.node_type);
     match id {
         Text | ImageSource | AccessibilityInvalid | Refreshing | AccessibilityPressed => true,
+        HeadTitle | HeadDescription | HeadRobots => true,
         Src => kind == Some(NodeType::WebView),
         Value if kind == Some(NodeType::TextInput) => true,
         AccessibilityLabel if kind == Some(NodeType::Image) => true,
@@ -38,22 +39,6 @@ pub(crate) fn direct_prop(
         }
         _ => false,
     }
-}
-
-pub(crate) fn needs_turns(plan: &Plan) -> bool {
-    use crate::{active, projection::props};
-    use exact_kernel_style::PropId;
-    use exact_plan::BindingKind;
-
-    plan.view_nodes().any(|(_, node)| {
-        crate::plan::bindings(plan, &node).any(|b| {
-            b.kind == BindingKind::Prop
-                && PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))
-                && !props::fixed_markup(plan, &node, &b)
-                && active::depends(plan, b.expr)
-                && crate::regions::emitted_node(plan, &node)
-        })
-    })
 }
 
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
@@ -609,31 +594,29 @@ impl Reads<'_> {
         inputs: &mut Subtree,
     ) {
         use exact_kernel_style::PropId;
-        let included = crate::regions::included(plan, parent, arm);
         let view = matches!(self, Self::View(_));
-        // A view tracks calls even in an excluded arm. Only shown calls
-        // need their argument slots restored for leaf updates.
-        if !view && (!included || arm.is_some_and(|id| dead_length_arms(plan).contains(&id))) {
+        // A cold document has no slots for arguments used only on another route.
+        if !crate::regions::included(plan, parent, arm)
+            || !view && arm.is_some_and(|id| dead_length_arms(plan).contains(&id))
+        {
             return;
         }
-        if included {
-            for (id, node) in plan.nodes_at(parent, arm) {
-                let site = NodesId(id as u32);
-                if view {
-                    inputs.codes.extend(node_inputs(plan, site));
-                    inputs.navigation |=
-                        crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some();
-                }
-                self.visit(plan, Some(site), arm, inputs);
+        for (id, node) in plan.nodes_at(parent, arm) {
+            let site = NodesId(id as u32);
+            if view {
+                inputs.codes.extend(node_inputs(plan, site));
+                inputs.navigation |=
+                    crate::plan::first_prop(plan, &node, PropId::NavigationKey).is_some();
             }
-            for (_, region) in plan.regions_at(parent, arm) {
-                if view {
-                    inputs.codes.extend([region.subject, region.key]);
-                }
-                for arm in region.arms.iter() {
-                    if !matches!(self, Self::View(selected) if !selected(arm)) {
-                        self.visit(plan, None, Some(arm), inputs);
-                    }
+            self.visit(plan, Some(site), arm, inputs);
+        }
+        for (_, region) in plan.regions_at(parent, arm) {
+            if view {
+                inputs.codes.extend([region.subject, region.key]);
+            }
+            for arm in region.arms.iter() {
+                if !matches!(self, Self::View(selected) if !selected(arm)) {
+                    self.visit(plan, None, Some(arm), inputs);
                 }
             }
         }

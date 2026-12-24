@@ -228,7 +228,7 @@ pub(crate) fn classify_and_compile(
     };
     let invalid = |why| StampError::new("stamp.manifest-invalid", why);
     if local::ios_calls_requested(&manifest.json).map_err(invalid)? {
-        local::inspect(req.app_dir, &plan, exact_module_schema::Target::Ios).map_err(invalid)?;
+        local::check_ios_calls(req.app_dir, &plan).map_err(invalid)?;
         check_call_audio(&plan).map_err(invalid)?;
     }
     if let Err(errors) = contract::check_plan_target(&plan, "ios", Some(&map), &contract_path) {

@@ -287,6 +287,26 @@ component App:
     assert_eq!(error.code, "stamp.manifest-invalid");
     assert!(error.message.contains("device.calls"), "{error:?}");
 
+    // A platform package that leaves the audio session alone stays beside the transport.
+    let translation = local::translation::PACKAGE_ID;
+    doc["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push(translation.into());
+    fs::write(app.join("app.json"), doc.to_string()).unwrap();
+    let status = contract.replace(
+        "  view:",
+        "  mutation pair as shape string\n  action check:\n    send pair = translationStatus(source=\"ja\", target=\"en\")\n  view:",
+    );
+    fs::write(&entry, format!("use translationStatus from \"{translation}\"\n{status}      button \"Check\" press=check\n")).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!("expected an ordinary app")
+    };
+    classify_app().unwrap();
+    ios(&plan, app).unwrap();
+
     let media = local::media::PACKAGE_ID;
     doc["packages"].as_array_mut().unwrap().push(media.into());
     for grant in ["fs.read app:/tmp", "fs.write app:/tmp"] {

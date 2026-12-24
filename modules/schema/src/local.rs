@@ -23,7 +23,7 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{inspect, protocol_routes, release, release_record, Release};
+pub use release::{check_ios_calls, inspect, protocol_routes, release, release_record, Release};
 
 fn valid_scheme(scheme: &str) -> bool {
     scheme
@@ -52,6 +52,8 @@ struct Interface {
 
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
+#[path = "../../packages/translation/src/schema.rs"]
+pub mod translation;
 pub use maps::PACKAGE_ID as MAPS;
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
 
@@ -645,7 +647,23 @@ pub fn load(app: &Path, package_id: &str, target: Target) -> Result<ModuleSchema
     Ok(unit.schema)
 }
 
-const NOTIFICATIONS: &str = "@exact/notifications";
+pub const WEB_VAPID: &str = "web.vapidPublicKey";
+pub const VAPID_FORMAT: &str =
+    "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
+pub const PUSH_EVENTS: &str = "pushEvents";
+
+/// The uncompressed P-256 point is 65 bytes starting with 04. Check the
+/// base64url prefix and unused final bits. The browser checks the point.
+pub fn vapid_encoding(key: &str) -> bool {
+    key.len() == 87
+        && matches!(key.as_bytes(), [b'B', b'A'..=b'P', ..])
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && b"AEIMQUYcgkosw048".contains(&key.as_bytes()[86])
+}
+
+pub const NOTIFICATIONS: &str = "@exact/notifications";
 const SCHEDULE: &str = "scheduleLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
@@ -655,13 +673,31 @@ const UNSUBSCRIBE: &str = "unsubscribePush";
 /// for target checks and exclude the provider from app source discovery.
 pub fn provider_interface(id: &str) -> &str {
     match id.strip_prefix("local/") {
-        Some(name @ (media::PACKAGE_ID | NOTIFICATIONS | MAPS | browser::PACKAGE_ID)) => name,
+        Some(
+            name @ (media::PACKAGE_ID
+            | NOTIFICATIONS
+            | MAPS
+            | browser::PACKAGE_ID
+            | translation::PACKAGE_ID),
+        ) => name,
         _ => id,
     }
 }
 
 pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
+}
+
+/// Declared operation and package ID for calls that require a standalone Apple provider.
+/// Collection plans retain the public ID. Bound calls use the local provider namespace.
+pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (&str, &str)> {
+    plan.modules.iter().filter_map(|m| {
+        let id = plan.str(m.package);
+        match provider_interface(id) {
+            browser::PACKAGE_ID | translation::PACKAGE_ID => Some((plan.str(m.declared), id)),
+            _ => None,
+        }
+    })
 }
 
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
@@ -679,6 +715,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN) => {
                 matches!(target, "ios" | "macos" | "android")
             }
+            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
