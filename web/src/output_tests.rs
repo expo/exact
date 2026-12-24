@@ -1481,7 +1481,7 @@ component App:
 fn only_a_routed_app_with_pages_in_the_flow_takes_covered_pages_out_of_it() {
     let shell = "routes nav:\n  tab home \"/\" render=build:\n    far \"/far\" render=build\n  tab other \"/other\" render=build\n  notfound render=build\ncomponent App:\n  action go:\n    nav = push(nav, \"/far\")\n  action leave:\n    nav = back(nav)\n  action pick(name: string):\n    nav = select(nav, name)\n  view:\n    column navigationKey=`${top(nav).id}`:\n      button \"Go\" press=go\n      button \"Leave\" press=leave\n";
     let stack = |tag: &str, page: &str| {
-        format!("{shell}      {tag}:\n        for e in nav.stack key=e.id:\n          {page} navigationKey=`${{e.id}}`{}\n", if page.starts_with("tbody") {
+        format!("{shell}      {tag}:\n        for e in stack(nav) key=e.id:\n          {page} navigationKey=`${{e.id}}`{}\n", if page.starts_with("tbody") {
             ":\n            tr:\n              td:\n                text e.name"
         } else {
             ":\n            text e.name"
