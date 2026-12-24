@@ -40,10 +40,14 @@ pub(super) fn check_key(
     shapes: &Shapes,
 ) -> Result<Ty, TypeError> {
     let ty = infer(key, scope, shapes)?;
-    // Leave an untyped parameter to the diagnostic at its declaration.
     if let (Ty::Unknown, Expr::Ident(n, _)) = (&ty, key) {
         if matches!(scope.lookup(n), Some((crate::Ref::Param(_), _))) {
-            return Ok(ty);
+            return crate::err_for_type(
+                &ty,
+                "type-cannot-infer",
+                format!("Cannot infer the type of key `{n}` for `{name}`. Give the action parameter a type or call the action from a handler."),
+                key.span(),
+            );
         }
     }
     let ty = match ty {
@@ -76,13 +80,13 @@ pub(super) fn send_key(
             );
         }
         let ty = check_key(name, key, expected.unwrap_or(&Ty::Unknown), scope, shapes)?;
-        if ty.is_complete() && expected != Some(&ty) {
+        if expected != Some(&ty) {
             std::sync::Arc::make_mut(&mut ct.send_keys).insert(index, ty);
         }
-    } else if let Some(ty) = expected {
+    } else if expected.is_some() {
         return err(
             "type-send-key",
-            format!("Supply `key=` with a `{ty}` value on every send to `{name}`."),
+            format!("Supply `key=` on every send to `{name}`."),
             stmt.span(),
         );
     }

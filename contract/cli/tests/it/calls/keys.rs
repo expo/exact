@@ -327,15 +327,18 @@ fn lean_refuses_a_keyed_send_without_a_status_read() {
 
 #[test]
 fn an_untyped_key_parameter_needs_a_type_or_a_caller() {
-    let e = refused(
-        r#"component App:
-  mutation archived as shape number parallel
+    let src = r#"component App:
+  mutation archived as shape number parallel on failed(e, id):
+    busy = true
+  state busy = false
   action remove(id):
     send archived = archive() key=id
   view:
-    text "ok"
-"#,
-    );
+    text `${busy}`
+"#;
+    let e = refused(src);
     assert_eq!(e.id, "type-cannot-infer", "{e}");
+    assert_eq!(e.span.line, 6, "{e}");
     assert!(e.message.contains("id"), "{e}");
+    contract::compile(&src.replace("remove(id)", "remove(id: string)")).unwrap();
 }
