@@ -160,6 +160,7 @@ Compiler intrinsics and special forms additionally include:
 | `failed(subject)` | Boolean for a resource, mutation, collection or named write. A one-shot resource reports whether its latest request failed, even when it still shows a previous answer. Starting another request clears the flag. | `failed(cards)` covers both a failed first load and a failed refresh |
 | `failure(subject)` | `option<Failure>` for a resource, mutation, collection or named write. It is `none` until a failure, then `some({ code, message, reason })`. A one-shot resource reports a failed refresh alongside the previous answer. A new request clears the failure, even with identical arguments. `code` is the nonempty source `reason` when supplied, otherwise one of the infrastructure codes below, the same on every host. `message` is the detail shown in `state.failed` and can differ by host. `reason` is the source's refusal string (such as `SLOT_FULL` or `E_RULE`), else `""`. | `match failure(cards) { case some(e) => e.code, case none => "" }` |
 | `path("route", args…)` | Checked encoded route location | `path("item", "7")` is `"/item/7"` |
+| `localId("field")` | Private focus target for one component instance. Use a nonempty string literal once per component. Write the binding on exactly one element, even across `if` branches. In a loop or repeated slot, put the declaration and binding in the component that repeats. | `derive fieldID = localId("field")`, `input id=fieldID aria-label=title`, `focus(fieldID)` |
 | `empty(field=value, …)` | Resource placeholder's zero record with overrides | `resource days = loadDays() as shape Days else empty()` shows `Days`' zero until the answer |
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
 | `DeclaredShape(field=value, …)` | Construct a record. Omitted fields take their declared defaults, such as `ml: number = 0`. | `Day(key="mon", ml=0)` is a `Day` |
@@ -234,6 +235,20 @@ The handler runs on a later turn, even if Exact detects the failure while
 preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
+
+A child component can own a mutation at a fixed use, under an `if` and under
+an arm of a view `match` on an enum or a resource. It cannot in a `for` row,
+an arm of a `match` on an option, a tab panel, a route screen or a component
+`key=`. If the child unmounts during a send, the session still finishes the
+write, as long as its window stays open. The result, status and handlers of
+that send end with the child: when the child is shown again, it starts
+without them. The mutation's `refreshes` can name only the child's own
+resources, which request nothing while the child is hidden.
+
+The static web build refuses a mutation in a child under an `if` or view
+`match` arm. For static web, or to refresh a root resource after the child
+closes, declare the mutation in the root component and pass the action that
+sends it as a prop.
 
 Finite string parameters are written `enum<"draft", "published">`. Members must be
 quoted, distinct strings, with at least one member. A literal call argument must be a
