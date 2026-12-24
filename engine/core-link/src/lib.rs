@@ -18,7 +18,7 @@ mod android_url;
 mod android_url_tests;
 pub use android_url::android_open_url;
 mod appkit;
-pub use appkit::appkit_presenter_refusals;
+pub use appkit::{appkit_presenter_refusals, appkit_workspace_refusal};
 mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
@@ -416,7 +416,7 @@ fn link_product<const EMIT: bool>(
     let (style_links, column) = match (terminal_surface, literal_colours, host) {
         (true, _, _) => (terminal(), StyleColumn::Terminal),
         // Computed choices use the parser directly. Give it the same column as the Android session.
-        (_, false, AdmissionHost::AndroidCanvas) => (dynamic(StyleColumn::Web), StyleColumn::Web),
+        (_, false, AdmissionHost::AndroidCanvas) => (ANDROID_STYLES, StyleColumn::Web),
         (_, false, _) => {
             let column = exact_kernel_style::style::metrics::column();
             (column_links::<BOUND_ROWS, true>(column), column)
@@ -593,6 +593,9 @@ fn link_product<const EMIT: bool>(
         } else if has("resources.each") {
             selectors.push_str(".with_http_members()");
         }
+        if !p.visit_inputs.is_empty() {
+            selectors.push_str(".with_visit_inputs()");
+        }
         if !p.resource_pages.is_empty() {
             selectors.push_str(".with_pages()");
         }
@@ -765,6 +768,8 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
     .map(|(styles, _)| styles)
 }
 
+const ANDROID_STYLES: Links = dynamic(StyleColumn::Web);
+
 fn style_entries(
     p: &Plan,
     used_overflows: &[bool],
@@ -826,6 +831,7 @@ fn style_entries(
     let mut open_edge = false;
     let mut paints = false;
     let mut bound_paint = false;
+    let mut selection = unread;
     let mut open_paint = false;
     let mut rotation = None;
     let mut photo = false;
@@ -1093,8 +1099,10 @@ fn style_entries(
             open_edge = true;
         }
         let edge = border_style || operand.is_some_and(|p| p.border_width_side().is_some());
-        let forms = exact_core_plan::guarded_forms::<STYLE_CHOICES>;
-        let Some(forms) = forms(p, &b, parse_fn) else {
+        let forms = native::product_forms(p, &b, base_links).or_else(|| {
+            paint::optional_scheme(p, &b, parse_fn).inspect(|_| selection |= paint::OPTIONAL_SCHEME)
+        });
+        let Some(forms) = forms else {
             if literal.is_none() {
                 open_numbers |= exact_core_plan::theme_takes_number(b.id);
                 if id == StyleId::TextColor
@@ -1340,7 +1348,6 @@ fn style_entries(
     } else {
         out.push_str(", baked: Some(exact_core_plan::baked::prepare)");
     }
-    let mut selection = unread;
     if root_paint {
         selection |= exact_core_plan::ROOT_FONT;
     }
