@@ -8,6 +8,7 @@ component App:
     clicks = clicks + 1
   action block(id: string):
     preventDefault()
+    clicks = clicks + 1
     target = id
   action save:
     saved = target
@@ -20,6 +21,10 @@ component App:
       Reader(name="system", onMenu=aim("system"))
       Reader(name="blocked", onMenu=block("blocked"))
       text "Missing menu" user-select="text" contextmenu=block("missing") contextPopover="missing" testId="missing"
+      column contextmenu=aim("ancestor") contextPopover="actions":
+        text "Book example" user-select="text" contextmenu=aim("child") testId="nested"
+      column contextPopover="actions":
+        text "Book example" user-select="text" contextmenu=aim("local") testId="local"
       text target testId="target"
       text saved testId="saved"
       text clicks testId="clicks"

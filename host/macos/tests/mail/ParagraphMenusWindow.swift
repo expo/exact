@@ -57,19 +57,46 @@ extension ExactMacAppDelegate {
       precondition(sentence.writeSelection(to: board, types: sentence.writablePasteboardTypes))
       precondition(board.string(forType: .string) == "本")
     }
-    for name in ["plain", "system", "blocked", "missing"] {
-      let view = reader(name)
-      view.setSelectedRange(NSRange(location: 0, length: 4))
-      let menu = view.menu(for: click(view, 1))
-      if name == "blocked" || name == "missing" {
-        precondition(menu == nil)
-      } else {
-        precondition(menu!.items.contains { $0.title.hasPrefix("Look Up") })
+    var lookups: [Bool] = []
+    let center = NotificationCenter.default
+    let token = center.addObserver(
+      forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil
+    ) { note in
+      MainActor.assumeIsolated {
+        let menu = note.object as! NSMenu
+        lookups.append(menu.items.contains { $0.title.hasPrefix("Look Up") })
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), RunLoop.Mode.eventTracking.rawValue as CFString) {
+          menu.cancelTracking()
+        }
       }
-      if name != "plain" { until(name) { text("target") == name } }
-      precondition(menus.activeContextMenu == nil)
     }
-    print(
-      "Kept 本 through sentence actions, dismissal and Copy. Checked native and cancelled menus.")
+    defer { center.removeObserver(token) }
+    var clicks = 3
+    for control in [false, true] {
+      for name in ["plain", "system", "blocked", "missing", "nested", "local"] {
+        let view = reader(name)
+        let selected = NSRange(location: 0, length: 4)
+        view.setSelectedRange(selected)
+        lookups.removeAll()
+        window.sendEvent(click(view, 6, control: control))
+        if name != "plain" {
+          clicks += 1
+          until(name) { text("target") == (name == "nested" ? "ancestor" : name) }
+        }
+        if name == "nested" || name == "local" {
+          until("ancestor menu") { menus.activeContextMenu != nil }
+          let menu = menus.activeContextMenu!
+          precondition(menu.items.map(\.title) == ["Save sentence"])
+          menus.menuDidClose(menu)
+        }
+        if name == "plain" || name == "system" {
+          precondition(lookups == [true], name)
+        } else {
+          precondition(lookups.isEmpty && view.selectedRange() == selected, name)
+        }
+        precondition(menus.activeContextMenu == nil && text("clicks") == String(clicks), name)
+      }
+    }
+    print("Kept 本 through Save, dismissal and Copy. Checked native, cancelled and enclosing menus.")
   }
 }

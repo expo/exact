@@ -11,24 +11,27 @@ import AppKit
   }
 
   // NSTextView selects the clicked word inside super.menu(for:).
-  private func request(_ event: NSEvent, replacingOnly: Bool) -> Bool {
+  private func request(_ event: NSEvent) -> Bool {
     guard let host, host.views[node] === superview, let scene = host.snapshot,
       let owner = scene.node(node), appContextTarget(scene, owner)
     else { return false }
     let text: ExactSceneText? = scene.row(node, .text)
-    let replace = text?.selectable == 2 || snapshotContextMenuTarget(scene, node) != nil
-    if replacingOnly && !replace { return false }
     host.flushPendingFocusOut()
-    host.triggerContextMenu(for: node, at: host.convert(event.locationInWindow, from: nil))
-    return replace
+    let sent = host.triggerContextMenu(
+      for: node, at: host.convert(event.locationInWindow, from: nil))
+    let menus = host.menuHostStorage as? MacMenuHost
+    return text?.selectable == 2 || (sent && menus?.hasMenuRequest == true)
   }
 
   override func rightMouseDown(with event: NSEvent) {
-    if !request(event, replacingOnly: true) { super.rightMouseDown(with: event) }
+    if request(event) { return }
+    // AppKit asks for the system menu by calling menu(for:) with this event.
+    handledClick = event
+    super.rightMouseDown(with: event)
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {
-    guard request(event, replacingOnly: false) else { return super.menu(for: event) }
+    guard event !== handledClick, request(event) else { return super.menu(for: event) }
     handledClick = event
     return nil
   }
