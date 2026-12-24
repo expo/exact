@@ -5,7 +5,7 @@ use crate::events::Template;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
 use crate::sanitize::UrlSink;
-use exact_kernel_style::{PropId, PropValue};
+use exact_kernel_style::{NodeType, PropId, PropValue};
 use std::fmt::{Display, Write};
 
 #[path = "destructive.rs"]
@@ -553,7 +553,6 @@ pub(crate) fn offsets(plan: &Plan) -> bool {
 }
 
 fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {
-    use exact_kernel_style::NodeType;
     paint_parts::is_material(binding)
         || binding.kind == exact_plan::BindingKind::Prop
             && (PropId::from_wire(binding.id)
@@ -580,7 +579,7 @@ pub(crate) fn fixed_markup(
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
         || plan.view_nodes().any(|(id, node)| {
-            node.node_type == exact_kernel_style::NodeType::Image as u8
+            node.node_type == NodeType::Image as u8
                 && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
                     .any(|code| crate::active::depends(plan, code))
                 || crate::plan::bindings(plan, &node).any(|b| {
@@ -1008,8 +1007,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::Type
         && plan.router.is_some()
-        && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel_style::NodeType::TextInput as u8
+        && plan.node(exact_plan::NodesId(site as u32)).node_type == NodeType::TextInput as u8
         && literal(plan, site, id).is_none()
     {
         let typ = binding(plan, site, id).ok_or("a changing input type needs a binding")?;
@@ -1093,8 +1091,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::AccessibilityLabel
         && tag == "svg"
-        && plan.node(exact_plan::NodesId(site as u32)).node_type
-            == exact_kernel_style::NodeType::Image as u8
+        && plan.node(exact_plan::NodesId(site as u32)).node_type == NodeType::Image as u8
         && artwork::hide_when_empty(plan, site)
     {
         match serde_json::from_str::<String>(value) {
