@@ -149,3 +149,68 @@ fn only_changing_offsets_need_a_script() {
         assert_eq!(html.matches(Helper::UtcOffsetAt.source()).count(), 1);
     }
 }
+
+#[test]
+fn offset_limits_apply_after_truncation_and_exclude_nonfinite_instants() {
+    // Row a supplies zero at runtime. Both fractions truncate to the nearest legal endpoint.
+    let cases = [
+        ("-62135596800001 + r.n", 1),
+        ("-62135596800000 + r.n", 0),
+        ("-62135596800000.75 + r.n", 0),
+        ("253402300799999 + r.n", 0),
+        ("253402300799999.75 + r.n", 0),
+        ("253402300800000 + r.n", 1),
+        ("r.n / r.n", 1),
+        ("1 / r.n", 1),
+        ("-1 / r.n", 1),
+    ];
+    let mut source = row_fixture();
+    let mut ids = Vec::new();
+    for (index, (ms, _)) in cases.iter().enumerate() {
+        source.push_str(&format!(
+            "        text `${{utcOffsetAt({ms}, \"utc\") ?? 1}}` testId=`{index}-${{r.id}}`\n"
+        ));
+        for row in rows().as_array().unwrap() {
+            ids.push(format!("{index}-{}", row["id"].as_str().unwrap()));
+        }
+    }
+    let expected = engine(&source, &ids);
+    for (index, (ms, value)) in cases.iter().enumerate() {
+        assert_eq!(expected[&format!("{index}-a")], value.to_string(), "{ms}");
+    }
+    assert_eq!(pages(&[build(&source).unwrap()], &ids)[0], expected);
+}
+
+#[test]
+fn fixed_and_inert_offsets_keep_the_direct_counter_script() {
+    let counter = r#"component App:
+  state n = 0
+  state at = 1772944200000
+  action inc:
+    n = n + 1
+  view:
+    column:
+      text `${n} ${OFFSET}` testId="label"
+      button "Advance" press=inc
+"#;
+    for (lookup, value) in [
+        (r#"utcOffsetAt(0, "america/new_york") ?? 0"#, "-300"),
+        (r#"utcOffsetAt(at, "America/New_York") ?? 0"#, "-300"),
+        (
+            r#"utcOffsetAt(-2208988800000, "America/New_York") ?? 0"#,
+            "-300",
+        ),
+        (r#"utcOffsetAt(at + 100, "America/New_York") ?? 0"#, "-300"),
+        (r#"utcOffsetAt(0, "Z") ?? 22"#, "22"),
+    ] {
+        let html = build(&counter.replace("OFFSET", lookup)).unwrap();
+        assert!(html.contains(&format!(">0 {value}<")), "{lookup}");
+        assert!(!html.contains("function turn("), "{lookup}");
+        assert!(!html.contains("longOffset"), "{lookup}");
+    }
+    let inert = counter.replace("OFFSET", "0").replace(
+        "column:",
+        r#"column glassGroup=(utcOffsetAt(n, "UTC") ?? 12):"#,
+    );
+    assert!(!build(&inert).unwrap().contains("function turn("));
+}

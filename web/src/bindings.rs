@@ -47,13 +47,14 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
 
     plan.view_nodes().any(|(_, node)| {
         crate::plan::bindings(plan, &node).any(|b| {
-            // The direct writer cannot branch on an optional offset.
-            (crate::derive::effects(plan, b.expr).zone_offset
-                || b.kind == BindingKind::Prop
-                    && PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))
-                    && !props::fixed_markup(plan, &node, &b))
+            let indirect = b.kind == BindingKind::Prop
+                && PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id));
+            let offset = crate::derive::effects(plan, b.expr).zone_offset;
+            (indirect || offset)
+                && !props::fixed_markup(plan, &node, &b)
                 && active::depends(plan, b.expr)
                 && crate::regions::emitted_node(plan, &node)
+                && (indirect || crate::lowering::live(plan, b.expr, None).is_err())
         })
     })
 }
