@@ -526,13 +526,14 @@ component App:
         assert_eq!(engine.deadline().unwrap().at_ms, 5000., "{reading}");
     }
 
-    for at in [4010., 4500.] {
+    for lag in [0., 500.] {
         let (mut engine, host, cap) = boot();
         host.set(10.);
         assert_eq!(
             engine.publish_module_value(&cap, 1, Value::Number(0.)),
             Verdict::Accepted
         );
+        let at = engine.deadline().unwrap().at_ms + lag;
         host.set(at);
         // A duplicate cannot run a timer. The next sample must let it run first.
         assert_eq!(
