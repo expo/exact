@@ -274,3 +274,37 @@ fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
         .missing
         .contains_key("handlers.contextmenu-conditional"));
 }
+
+#[test]
+fn paragraph_menu_veto_uses_the_callers_action() {
+    let source = r#"component App:
+  state marked = false
+  action block:
+    preventDefault()
+  action allow:
+    marked = true
+  view:
+    column:
+      Reader(onMenu=block)
+      Reader(onMenu=allow)
+component Reader(onMenu: action()):
+  view:
+    text "Book" user-select="text" contextmenu=onMenu
+"#;
+    let plan = contract::compile(source).unwrap();
+    let vetoes: Vec<_> = plan
+        .nodes
+        .iter()
+        .filter(|n| exact_core_plan::paragraph_context_menu(&plan, n))
+        .map(|n| exact_core_plan::paragraph_menu_veto(&plan, &n))
+        .collect();
+    assert_eq!(vetoes, [Some(true), Some(false)]);
+    let plain = contract::compile(&source.replace(" user-select=\"text\"", "")).unwrap();
+    assert_eq!(plain.component_uses.len(), 2);
+    let conditional = source.replace("preventDefault()", "if marked:\n      preventDefault()");
+    let plan = contract::compile(&conditional).unwrap();
+    let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
+    assert!(report
+        .missing
+        .contains_key("handlers.contextmenu-conditional"));
+}

@@ -17,8 +17,8 @@ component App:
       column id="actions" popover="auto" role="menu":
         button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide"
       text "Plain example" user-select="text" testId="plain"
-      text "System example" user-select="text" contextmenu=aim("system") testId="system"
-      text "Blocked example" user-select="text" contextmenu=block testId="blocked"
+      Reader(name="system", onMenu=aim("system"))
+      Reader(name="blocked", onMenu=block)
       text target testId="target"
       text saved testId="saved"
       text clicks testId="clicks"
@@ -26,3 +26,7 @@ component App:
         for i in rows key=i:
           row height=40:
             text "Example"
+
+component Reader(name: string, onMenu: action()):
+  view:
+    text "Book example" user-select="text" contextmenu=onMenu testId=name
