@@ -44,7 +44,10 @@ class DeleteScroll: DeleteScrollBase {
   let width = scroll.bounds.width
   let distance = origin - drag.location(in: nil).x
   if width > 0, distance >= max(width * 0.75, scroll.contentSize.width - width) {
-    target = closed
+    // A generated row with a mutation owns a close request at rest.
+    // Leave the action revealed until the next request settles the swipe.
+    let request: ExactSceneScrollPosition? = host.snapshot?.row(start.row, .scrollposition)
+    target = request == nil ? closed : scroll.contentSize.width - width
     host.press(button)
     return
   }

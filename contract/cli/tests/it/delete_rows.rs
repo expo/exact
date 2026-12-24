@@ -554,3 +554,65 @@ fn a_sectioned_list_with_no_appearance_is_named() {
         .collect();
     assert_eq!(lines, [17]);
 }
+
+#[test]
+fn list_action_requires_a_keyed_button_and_one_completion() {
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    let source = r#"component App:
+  state cards = ["A", "B"]
+  state count = 0
+  mutation saved as shape string
+  action archive(e: ListActionEvent):
+    send saved = archiveCards(e.keys)
+  view:
+    list:
+      for card in cards key=card:
+        button "Archive" id="archive" press=archive
+"#;
+    session.set_contract_overlay(path, source);
+    for host in ["ios", "macos", "web", "android", "windows", "linux"] {
+        let result = session.check_target(path, Some(host), &mut Default::default());
+        if matches!(host, "ios" | "macos") {
+            result.unwrap();
+        } else {
+            let errors = result.err().expect("unsupported host");
+            assert!(
+                errors.iter().any(|e| e.message.contains("ListActionEvent")
+                    && e.message.contains("press=archive(card.id)")),
+                "{host} {errors:?}"
+            );
+        }
+    }
+    let send = "send saved = archiveCards(e.keys)";
+    for body in [
+        format!("if count == 0:\n      {send}"),
+        format!("{send}\n    count = 1"),
+    ] {
+        let error = contract::compile(&source.replace(send, &body)).unwrap_err();
+        assert!(
+            error.message.contains("one terminal") && error.message.contains("synchronous"),
+            "{error}"
+        );
+    }
+    for mode in ["queue", "parallel"] {
+        let error =
+            contract::compile(&source.replace("shape string", &format!("shape string {mode}")))
+                .unwrap_err();
+        assert!(error.message.contains("one terminal"), "{error}");
+    }
+    let shared = source.replace(
+        "  view:",
+        "  action other:\n    send saved = archiveCards(cards)\n  view:",
+    );
+    assert!(contract::compile(&shared)
+        .unwrap_err()
+        .message
+        .contains("own mutation"));
+    let unkeyed = source.replace("list:\n      for card in cards key=card:\n        ", "");
+    assert!(contract::compile(&unkeyed)
+        .unwrap_err()
+        .message
+        .contains("keyed list row"));
+    contract::compile(&source.replace(send, "count = e.keys.length")).unwrap();
+}

@@ -61,6 +61,15 @@ impl SourceMap {
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
             ));
         }
+        if let Some(span) = sites
+            .list_action
+            .filter(|_| !matches!(target, "ios" | "macos"))
+        {
+            errors.push(refusal(
+                "lower-handler-type", span,
+                format!("`{target}` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`."),
+            ));
+        }
         if target == "web" {
             return errors
                 .pop()

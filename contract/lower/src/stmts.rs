@@ -147,6 +147,9 @@ impl Lowerer<'_> {
             origin.set_action(action);
         }
         let mut asm = Asm::new();
+        if let Some(invocation) = self.list_actions.actions.get(&action) {
+            invocation.start(&mut asm);
+        }
         self.block(action, &mut asm, body, scope, &mut 0, None)?;
         let code = self.b.code(asm);
         if let Some(sites) = &mut self.sites {

@@ -917,6 +917,14 @@ impl Lowerer<'_> {
                 origins.resize(bindings.len(), Origin::Own(None));
             }
         }
+        if !self.list_actions.actions.is_empty() {
+            if let Some(binding) = self.list_binding(tag, expanded, children, scope, locals)? {
+                bindings.push(binding);
+                if let Some(origins) = &mut origins {
+                    origins.push(Origin::Own(None));
+                }
+            }
+        }
         self.data_row(tag, expanded, scope, locals, &mut bindings, &mut origins);
         // Two bindings for one row — a style's and the node's own, a
         // tag's fixed row and an attribute — the last one wins.
