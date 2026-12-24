@@ -29,7 +29,7 @@ pub(super) fn fields(list: &List, child: Child) -> Vec<(Field, Option<Value>)> {
             style(P::BOX_SIZING, Value::str("border-box")),
             #[cfg(all(target_os = "ios", exact_list_selection))]
             style(
-                P::PAD_LEFT,
+                P::PAD_INLINE_START,
                 Value::Number(if list.editing { 44. } else { 0. }),
             ),
             column(PropId::ListItemKey, Value::str(&list.row(i).identity)),

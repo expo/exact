@@ -4,6 +4,7 @@ use exact_schema::metrics;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let development = enabled("ANDROID_DIAGNOSTICS") || enabled("IOS_DEVELOPMENT");

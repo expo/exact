@@ -207,6 +207,8 @@ pub fn value_in(
     let sizing = intrinsic || property.limit().is_some();
     let padding = property == P::PADDING || property.padding_side().is_some();
     match (property, value) {
+        #[cfg(all(target_os = "ios", exact_list_selection))]
+        (P::PAD_INLINE_START, Literal::Number(n)) => length(property, n, false),
         (P::SHORTHAND, Literal::Bool(value)) => Some(V::Keyword(u16::from(value))),
         (P::WEIGHT, Literal::Str("-exact-heading-title-weight")) => Some(V::HeadingWeight),
         (P::APPEARANCE, Literal::Str("auto")) => Some(V::Keyword(1)),

@@ -116,6 +116,12 @@ impl StylePropId {
     pub const INLINE_START: Self = Self(93);
     pub const INLINE_END: Self = Self(94);
 
+    // Only the virtual row wrapper declares a logical padding edge.
+    #[cfg(all(target_os = "ios", exact_list_selection))]
+    pub const PAD_INLINE_START: Self = Self(95);
+    #[cfg(all(target_os = "ios", exact_list_selection))]
+    const LAST: Self = Self::PAD_INLINE_START;
+    #[cfg(not(all(target_os = "ios", exact_list_selection)))]
     const LAST: Self = Self::INLINE_END;
     pub fn font_math(self) -> bool {
         matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
@@ -312,6 +318,8 @@ impl StylePropId {
                 Auto | Math(1..) => true,
                 _ => false,
             },
+            #[cfg(all(target_os = "ios", exact_list_selection))]
+            Self::PAD_INLINE_START => matches!(v, Length(0..)),
             Self::PAD_LEFT | Self::PAD_RIGHT if matches!(v, ControllerPadding(0.., 0..)) => true,
             Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT
                 if matches!(v, ControllerMargin(0..)) =>
@@ -1056,6 +1064,10 @@ impl ComputedStyle {
             (P::WIDTH, v) => self.width = v,
             (P::HEIGHT, v) => self.height = v,
             (P::PADDING, v) => self.padding = [v; 4],
+            #[cfg(all(target_os = "ios", exact_list_selection))]
+            (P::PAD_INLINE_START, v) => {
+                self.padding[P::INLINE_START.inset_side(self.direction)] = v
+            }
             (P::GAP, v) => self.gap = [v; 2],
             (P::ROW_GAP, v) => self.gap[0] = v,
             (P::COLUMN_GAP, v) => self.gap[1] = v,

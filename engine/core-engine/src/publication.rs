@@ -968,10 +968,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
             });
+        #[cfg(all(exact_native, exact_list_selection))]
+        let bound_list = kind == Kind::Scroll && self.bound_list(site.declaration);
+        #[cfg(all(exact_native, target_os = "ios"))]
+        let leading_edge = presentation.grouped_edges != 0;
+        #[cfg(all(exact_native, target_os = "ios", exact_list_selection))]
+        let leading_edge = leading_edge || bound_list;
         #[cfg(all(exact_native, target_os = "ios"))]
         let rtl = rtl
-            || ((presentation.grouped_edges != 0
-                || cfg!(exact_list_selection) && kind == Kind::Scroll)
+            || (leading_edge
                 && row
                     .layout
                     .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl));
@@ -1123,7 +1128,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         self.publish_refresh(sides, node, kind, site.declaration, &row.properties);
         #[cfg(all(exact_native, exact_list_selection))]
-        if kind == Kind::Scroll && self.bound_list(site.declaration) {
+        if bound_list {
             state.0 |= exact_scene::state::BOUNDLIST;
         } else if row
             .properties
