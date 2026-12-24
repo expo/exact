@@ -108,12 +108,14 @@ pub struct Sites {
     pub modal_detents: Box<[Span]>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
-    /// First keyboard dismissal request on a multiline editor.
-    pub textarea_dismissal: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
+    /// First keyboard dismissal request on a multiline editor.
+    pub textarea_dismissal: Option<Span>,
+    /// Explicit iframe sizing declarations, including the default `auto`.
+    pub frame_sizing: std::collections::BTreeSet<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
@@ -414,9 +416,10 @@ impl Sites {
                 Box::default()
             },
             mouse_detail: None,
-            textarea_dismissal: None,
             share_paths: Default::default(),
             backdrop: None,
+            textarea_dismissal: None,
+            frame_sizing: Default::default(),
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
