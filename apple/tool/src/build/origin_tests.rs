@@ -1085,7 +1085,7 @@ component Panel(shown: bool)
 }
 
 #[test]
-fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
+fn origin_archives_select_catalog_and_list_readers_from_the_envelope() -> Result<()> {
     let app = App::new(
         "languages",
         &ORIGIN.replace("    column:", "    column:\n      text t(\"title\")"),
@@ -1098,7 +1098,14 @@ fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
             format!(r#"{{"title":"{text}"}}"#),
         )?;
     }
-    for (app, localized) in [(App::new("plain-origin", ORIGIN), false), (app, true)] {
+    let cards = ORIGIN
+        .replace("  view:", "  state selected: string[]? = none\n  view:")
+        .replace("list virtualized", "list bind=selected virtualized");
+    for (app, localized, bound) in [
+        (App::new("plain-origin", ORIGIN), false, false),
+        (app, true, false),
+        (App::new("cards", &cards), false, true),
+    ] {
         let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
         let (_, selected) = origin::Origin::select(
             &app.source(),
@@ -1108,8 +1115,9 @@ fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
         )?;
         let archive = selected.archive;
         let target = catalogue::target(true);
+        let catalogue = if bound { "rust-native" } else { "rust" };
         let account = delivery::AccountArchive {
-            catalogue: "rust",
+            catalogue,
             archive,
             origin: &selected,
             press_detail: false,
@@ -1119,7 +1127,7 @@ fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
         let (_, origin) = origin_product::command(
             &app.0,
             target,
-            ("rust", "shown"),
+            (catalogue, "shown"),
             (false, archive, &Default::default()),
         )?;
         let (_, account) =
@@ -1129,8 +1137,13 @@ fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
                 args.iter().any(|s| s.contains("exact_localized")),
                 localized
             );
+            assert_eq!(
+                args.iter().any(|s| s.contains("exact_list_selection")),
+                bound
+            );
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
             assert_eq!(dir[1].ends_with("-localized"), localized, "{dir:?}");
+            assert_eq!(dir[1].ends_with("-list-selection"), bound, "{dir:?}");
         }
     }
     Ok(())
