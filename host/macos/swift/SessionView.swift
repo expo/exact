@@ -55,6 +55,7 @@ final class SessionView: SessionViewBase {
   var fieldMaterials = MacFieldMaterials()
   let routeRoots = AppRouteRoots()
   var routeOwners = AppRouteOwners()
+  let routeDividers = AppRouteDividers()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
@@ -412,6 +413,7 @@ final class SessionView: SessionViewBase {
         if !retired, self.session == session {
           pendingCompletions.retry(self)
           routeOwners.retry(self)
+          routeDividers.retry()
           routeSheets.retry(self)
           scrollGeometry.retry(self)
         }
@@ -549,7 +551,7 @@ final class SessionView: SessionViewBase {
         break
       }
       applyWindowScheme(UInt32(scheme))
-    case 10...15, 53: sharing.apply(self, kind, arg)
+    case 10...15, 53, 83: sharing.apply(self, kind, arg)
     case 16...52, 54...56, Float.leastNormalMagnitude.bitPattern...: reveal.apply(self, arg, kind)
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)

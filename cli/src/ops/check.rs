@@ -33,7 +33,10 @@ fn check_standalone(
     map: &contract::SourceMap,
 ) -> Result<Option<Diagnostic>, String> {
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
-        m.data_actor().is_some() || m.frame_health_core() || m.json.get("share_target").is_some()
+        m.json.get("controls").is_some()
+            || m.data_actor().is_some()
+            || m.frame_health_core()
+            || m.json.get("share_target").is_some()
     }) else {
         return Ok(None);
     };
@@ -46,13 +49,28 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = direct_profile(request);
+    if manifest.json.get("controls").is_some()
+        && host != "preview"
+        && (host != "ios" || !standalone || !direct || release || arg("sign-identity").is_some())
+    {
+        return Err("Remove controls for this host or profile. Use a standalone iOS development build from source with the direct profile and --sdk simulator or --sdk device --unsigned.".into());
+    }
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
+            if manifest.json["share_target"].get("handle").is_some() {
+                return Err("Remove share_target, including share_target.handle, for this host. Only a standalone iOS extension runs share.ts.".into());
+            }
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
         }
         if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
             return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
         }
+        exact_apple_tool::build::check_share_handler(
+            &manifest.json,
+            map,
+            request.verb == "check",
+            !release,
+        )?;
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
@@ -182,7 +200,12 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         .into_iter()
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
-    if hosts.is_empty() && (manifest.data_actor().is_some() || manifest.frame_health_core()) {
+    if hosts.is_empty()
+        && (manifest.data_actor().is_some()
+            || manifest.frame_health_core()
+            || manifest.json.get("controls").is_some()
+            || manifest.json["share_target"].get("handle").is_some())
+    {
         hosts.push("ios");
     }
     if hosts.is_empty() {
@@ -893,8 +916,11 @@ fn check_report(
         // A strict check asks what a shipped app presents.
         let warn = host == "ios" && request.verb == "check" && !request.flag("strict");
         if warn && !is_origin && !findings.iter().any(is_error) {
-            for (site, message) in ios::development_styles(&plan, false) {
-                let ranges = admit::refusal_ranges(&ctx, None, &[site].into());
+            let sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
+            let styles = ios::development_styles(&plan, false).into_iter();
+            let styles = styles.map(|(site, message)| (Some(site), message));
+            for (site, message) in styles.chain(sources.map(|why| (None, why))) {
+                let ranges = admit::refusal_ranges(&ctx, None, &site.into_iter().collect());
                 let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
                 warning.range = ranges.into_iter().next();
                 findings.push(warning);
