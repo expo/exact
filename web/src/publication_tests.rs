@@ -911,6 +911,67 @@ component Page
     }
 }
 
+/// A visit keeps one value for each of its states. A component in a slot that shows more
+/// than once has a state for each place.
+#[test]
+fn a_visit_keeps_the_state_of_a_slot_that_shows_once() {
+    let app = r#"routes nav
+  home "/" Home
+    render=build
+  far "/far" Far
+    render=build
+  notfound Miss
+    render=build
+component App
+  action open
+    nav = push(nav, path("far"))
+  action leave
+    nav = back(nav)
+  view
+    column
+      button "Open" press=open
+      button "Leave" press=leave
+      outlet
+component Frame
+  slot
+  view
+    column
+      CHILDREN
+component Counter
+  state count = 0
+  action add
+    count = count + 1
+  view
+    button count.toString() press=add
+component Home
+  view
+    column
+      Frame()
+        Counter()
+component Far
+  view
+    column
+      Frame()
+        Counter()
+component Miss
+  view
+    text "Miss"
+"#;
+    for (children, kept) in [
+        ("children", true),
+        ("row\n        children", true),
+        ("for n in [\"a\", \"b\"] key=n\n        children", false),
+        ("children\n      children", false),
+    ] {
+        let source = app.replace("CHILDREN", children);
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let page = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(page.contains("function keptValue("), kept, "{children}");
+    }
+}
+
 #[test]
 fn a_document_records_early_media_events_and_an_embed_does_not() {
     let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
