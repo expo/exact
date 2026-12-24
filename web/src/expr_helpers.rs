@@ -123,6 +123,7 @@ helpers! {
     Finite => include_str!("finite.js"),
     FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
+    CalendarAdd => include_str!("calendar-add.js"),
     CalendarDiff => include_str!("calendar-diff.js"),
     Date => include_str!("format-date.js"),
     Weekday => concat!(
@@ -172,6 +173,7 @@ pub(crate) fn call_form(
         Stdlib::ToFixed => Some(Fixed),
         Stdlib::FormatNumber => Some(Decimal),
         Stdlib::Range => Some(Range),
+        Stdlib::CalendarAdd => Some(CalendarAdd),
         Stdlib::CalendarDiff => Some(CalendarDiff),
         Stdlib::FormatTime => Some(Time),
         Stdlib::FormatDate => Some(Date),
