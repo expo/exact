@@ -1078,9 +1078,9 @@ session_jni!(Java_exact_android_WindowScheme_setDark(
 });
 
 session_jni!(Java_exact_android_Native_lastError(
-    env, session: &Session
+    env, session: &mut Session
 ) -> JString, fallback(new_jstring(env, "")) {
-    new_jstring(env, session.last_error())
+    new_jstring(env, &session.take_error())
 });
 
 session_jni!(Java_exact_android_Native_setSurfaceRecord(

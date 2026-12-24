@@ -186,11 +186,12 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
         || plan_uses_android_progress(p)
         || p.bindings.iter().any(|b| {
-            b.is_prop(PropId::ButtonStyle)
-                && word_binding_active(p, &b, |name| {
-                    exact_kernel_style::generated::button_style(name)
-                        .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
-                })
+            b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
+                || b.is_prop(PropId::ButtonStyle)
+                    && word_binding_active(p, &b, |name| {
+                        exact_kernel_style::generated::button_style(name)
+                            .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
+                    })
         })
 }
 
