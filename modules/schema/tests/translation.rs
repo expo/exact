@@ -16,7 +16,7 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
             ("translate", "translate"),
             ("prepareTranslation", "prepare"),
         ] {
-            let load = |request: &str| {
+            let load = |request: &str, toolchain: &Path| {
                 let mut builder = PlanBuilder::new(0, 0);
                 builder.module(
                     SourcesId(0),
@@ -33,11 +33,26 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
                     target,
                     builder.plan(),
                     id,
-                    &root,
+                    toolchain,
                     (|| unreachable!(), || unreachable!(), || unreachable!()),
                 )
             };
-            let pkg = load(&format!("schema:{slice}:{digest}")).unwrap();
+            let request = format!("schema:{slice}:{digest}");
+            let missing = load(&request, &root.join("missing")).err().unwrap();
+            assert!(
+                missing.message.contains("@exact/translation")
+                    && missing.message.contains(".swift")
+            );
+            let pkg = load(&request, &root).unwrap();
+            for path in &pkg.sources {
+                let name = path
+                    .strip_prefix(root.join("modules/packages/translation"))
+                    .unwrap();
+                assert_eq!(
+                    pkg.implementations[&format!("@exact/translation/{}", name.display())],
+                    sha256_hex(&std::fs::read(path).unwrap())
+                );
+            }
             let [op] = pkg.schema.operations.as_slice() else {
                 panic!("expected one call")
             };
@@ -45,13 +60,12 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
             assert_eq!(op.requires_user_activation, slice == "prepare");
             assert_eq!(op.requires_foreground, slice == "prepare");
             assert_eq!(pkg.sources.len(), 2);
-            assert!(pkg.sources.iter().all(|path| path.is_file()));
             assert_eq!(
                 pkg.sources.iter().any(|p| p.ends_with("Prepare.swift")),
                 slice == "prepare"
             );
-            assert!(load(&format!("schema:{slice}:stale")).is_err());
-            assert!(load(&format!("schema:other:{digest}")).is_err());
+            assert!(load(&format!("schema:{slice}:stale"), &root).is_err());
+            assert!(load(&format!("schema:other:{digest}"), &root).is_err());
         }
     }
 }

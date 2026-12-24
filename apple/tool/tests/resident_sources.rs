@@ -77,18 +77,19 @@ fn unsigned_code(executable: &std::path::Path, out: &std::path::Path) -> Vec<u8>
 }
 
 #[test]
-fn resident_refuses_a_map_supplied_by_the_toolchain() {
-    let app = tempfile::tempdir().unwrap();
-    let source = root().join("modules/packages/maps/tests/places");
-    for file in ["app.json", "app.contract"] {
-        std::fs::copy(source.join(file), app.path().join(file)).unwrap();
+fn resident_names_toolchain_providers_that_need_a_standalone_build() {
+    let packages = root().join("modules/packages");
+    for (fixture, package) in [
+        ("translation/tests/reader", "@exact/translation"),
+        ("in-app-browser/tests/reader", "@exact/in-app-browser"),
+        ("maps/tests/places", exact_module_schema::local::MAPS),
+    ] {
+        let error = Resident::preflight("reader", &packages.join(fixture)).unwrap_err();
+        assert!(
+            matches!(&error, exact_apple_tool::Failure::ResidentSwift { provider, .. } if provider == package),
+            "{error}"
+        );
     }
-    let error = Resident::preflight("map", app.path()).unwrap_err();
-    assert!(matches!(
-        error,
-        exact_apple_tool::Failure::ResidentSwift { provider, .. }
-            if provider == exact_module_schema::local::MAPS
-    ));
 }
 
 #[test]

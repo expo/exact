@@ -189,6 +189,7 @@ pub struct AppleProvider {
     pub temporary_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
+    pub implementations: BTreeMap<String, String>,
 }
 
 /// Select sources and grants from the same slice. The tool supplies the
@@ -206,7 +207,7 @@ pub fn apple_provider(
     ),
 ) -> Result<AppleProvider, AppleAccessError> {
     let recording = target == Target::Ios && provider_interface(id) == media::PACKAGE_ID;
-    let (schema, folder, sources) = if recording {
+    let (schema, folder, sources): (_, _, Vec<PathBuf>) = if recording {
         let schema = linked_slice(
             plan,
             id,
@@ -308,6 +309,26 @@ pub fn apple_provider(
         .flat_map(|s| s.grants.iter().cloned())
         .collect();
     let access = apple_access(app, &schema.package_id, target, &grants)?;
+    let mut implementations = BTreeMap::new();
+    if !app_owned(id) && id != MAPS_PROVIDER {
+        let package = &schema.package_id;
+        let purposes = serde_json::to_vec(&access.purposes).map_err(|e| e.to_string())?;
+        implementations.insert(package.clone(), crate::digest::sha256_hex(&purposes));
+        // Pin files separately so an update can drop a slice and its sources.
+        for file in &sources {
+            let name = file
+                .strip_prefix(&folder)
+                .map_err(|e| e.to_string())?
+                .display();
+            let bytes = fs::read(file).map_err(|e| {
+                format!("{package} needs {name} ({e}). Reinstall the Apple toolchain.")
+            })?;
+            implementations.insert(
+                format!("{package}/{name}"),
+                crate::digest::sha256_hex(&bytes),
+            );
+        }
+    }
     let temporary_files = recording
         || (target == Target::Ios
             && access
@@ -315,6 +336,7 @@ pub fn apple_provider(
                 .iter()
                 .any(|g| matches!(g.as_str(), "fs.read" | "fs.write")));
     Ok(AppleProvider {
+        implementations,
         schema,
         access,
         temporary_files,

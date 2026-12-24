@@ -224,16 +224,37 @@ fn swift_pins(app: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(pins)
 }
 
+#[cfg(test)]
 pub(super) fn release_for(
     app: &Path,
     target: Target,
     artifact: &str,
     packages: &[&str],
 ) -> Result<Release, String> {
+    selected_release(app, target, artifact, packages, vec![])
+}
+
+type LinkedCalls = Vec<(ModuleSchema, BTreeMap<String, String>)>;
+
+fn selected_release(
+    app: &Path,
+    target: Target,
+    artifact: &str,
+    packages: &[&str],
+    providers: LinkedCalls,
+) -> Result<Release, String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let mut schemas = Vec::new();
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];
+    for (schema, digests) in providers {
+        let id = &schema.package_id;
+        for slice in &schema.slices {
+            slices.push((id.clone(), slice.name.clone()));
+        }
+        implementations.extend(digests);
+        schemas.push(schema);
+    }
     let mut uses_swift_sdk = false;
     let manifest = read_manifest(&app)?;
     let mut protocol_routes = routes(&manifest)?;
@@ -249,6 +270,15 @@ pub(super) fn release_for(
             implementations.insert(MAPS.into(), crate::digest::sha256_hex(maps::SWIFT));
             slices.push((MAPS.into(), schema.slices[0].name.clone()));
             schemas.push(schema);
+            continue;
+        }
+        if !app_owned(id) {
+            let name = provider_interface(id);
+            if !implementations.contains_key(name) {
+                return Err(format!(
+                    "Select the Apple provider for {name} before recording its calls"
+                ));
+            }
             continue;
         }
         let (unit, files) = Workspace::read_inputs(&app, id, &[target])?;
@@ -328,8 +358,8 @@ pub(super) fn release_for(
     })
 }
 
-fn recorded_providers(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
-    provider_ids(plan).filter(|id| *id == MAPS_PROVIDER || provider_interface(id) == *id)
+fn recorded_providers(plan: &exact_plan::Plan, target: Target) -> impl Iterator<Item = &str> {
+    provider_ids(plan).filter(move |id| target.is_apple() || *id == MAPS_PROVIDER || app_owned(id))
 }
 
 /// No release record and no file for apps without a recorded provider.
@@ -338,7 +368,7 @@ pub fn release(
     plan: &exact_plan::Plan,
     target: Target,
 ) -> Result<Option<Vec<u8>>, String> {
-    if recorded_providers(plan).next().is_none() {
+    if recorded_providers(plan, target).next().is_none() {
         if target == Target::Ios {
             check_ios_location(&read_manifest(app)?, false)?;
         }
@@ -352,7 +382,16 @@ pub fn release(
 
 /// The empty candidate remains inspectable when an update removes its last use.
 pub fn inspect(app: &Path, plan: &exact_plan::Plan, target: Target) -> Result<Release, String> {
-    let packages = recorded_providers(plan)
+    inspect_selected(app, plan, target, vec![])
+}
+
+pub fn inspect_selected(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    target: Target,
+    providers: LinkedCalls,
+) -> Result<Release, String> {
+    let packages = recorded_providers(plan, target)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
@@ -361,5 +400,5 @@ pub fn inspect(app: &Path, plan: &exact_plan::Plan, target: Target) -> Result<Re
         .as_str()
         .or_else(|| manifest["id"].as_str())
         .ok_or("local modules need an app.id for a release")?;
-    release_for(app, target, id, &packages)
+    selected_release(app, target, id, &packages, providers)
 }

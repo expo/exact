@@ -681,6 +681,19 @@ fn inline_translation_preserves_the_sentence_and_refuses_other_hosts() {
         let result = exact_cli::run(&["check".into(), host.into()], app.path());
         if matches!(host, "ios" | "macos") {
             assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
+            let inspect = exact_cli::run(
+                &["module".into(), "inspect".into(), host.into()],
+                app.path(),
+            );
+            let receipt: exact_module_schema::local::Release =
+                serde_json::from_value(inspect.result["surface"].clone()).unwrap();
+            assert_eq!(receipt.surface.entries.len(), 3);
+            assert!(receipt
+                .surface
+                .entries
+                .iter()
+                .all(|e| e.package_id == "@exact/translation"));
+            assert!(!receipt.delivery_capabilities().is_empty());
         } else {
             assert_ne!(result.exit_code, 0);
             assert!(

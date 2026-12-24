@@ -22,7 +22,7 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{inspect, protocol_routes, release, Release};
+pub use release::{inspect, inspect_selected, protocol_routes, release, Release};
 
 fn valid_scheme(scheme: &str) -> bool {
     scheme
