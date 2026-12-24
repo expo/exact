@@ -1,85 +1,17 @@
 #!/usr/bin/env bun
 // Static publication server for `exact --static-web build` (LLP 1172.011, LLP 1241 D1).
 // Usage: bun web/serve/serve.mjs --publication <dir> [--page-data <origin>] [--port <n>] [--loopback|--lan]
-import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { realpathSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
-import { extname, resolve, sep } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acceptsHTML, appDocumentPath, webRequestURL } from '../../tools/browser/origin.mjs';
-import { acceptedEncodings, bodyDigest, COMPRESSIBLE, compressionCache, encodeNow, matchesETag } from './compression.mjs';
+import { compressionCache } from './compression.mjs';
+import { REGION_TEMPLATE, readSiteFile, serveFile } from './file-response.mjs';
+export { sendStaticBody, webCacheControl, webContentType } from './file-response.mjs';
 import { openingAnswers } from './opening-answers.mjs';
 import { staticPublication } from './static-publication.mjs';
-
-const REGION_TEMPLATE = /^\/regions\/(?:[0-9a-f]{64}|[\w-]{43})\.js$/;
-const HASHED_ASSET = /^\/assets\/.+\.([0-9a-f]{12})(?:\.[a-z0-9]+)?$/i;
-
-const CONTENT_TYPES = {
-  '.html': 'text/html',
-  '.css': 'text/css',
-  '.js': 'text/javascript',
-  '.mjs': 'text/javascript',
-  '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json',
-  '.txt': 'text/plain; charset=utf-8',
-  '.md': 'text/markdown; charset=utf-8',
-  '.xml': 'application/xml',
-  '.wasm': 'application/wasm',
-  '.plan': 'application/vnd.exact.plan',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.avif': 'image/avif',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.ttf': 'font/ttf',
-  '.woff2': 'font/woff2',
-  '.ico': 'image/x-icon',
-};
-
-export function webContentType(route) {
-  if (route === '/manifest.json') return 'application/manifest+json';
-  return CONTENT_TYPES[extname(route).toLowerCase()] ?? 'application/octet-stream';
-}
-
-export function webCacheControl(found, body = found.body, digest = null) {
-  const immutable = 'public, max-age=31536000, immutable';
-  if (REGION_TEMPLATE.test(found.route)) {
-    const name = found.route.slice('/regions/'.length, -'.js'.length);
-    const hash = (body === found.body && found.hash) || createHash('sha256').update(body).digest();
-    return name === hash.toString(name.length === 64 ? 'hex' : 'base64url') ? immutable : 'no-cache';
-  }
-  const assetMatch = HASHED_ASSET.exec(found.route);
-  if (assetMatch) {
-    const prefix = typeof digest === 'string' && digest.length >= 8 ? digest : bodyDigest(body);
-    return Buffer.from(prefix.slice(0, 8), 'base64url').toString('hex') === assetMatch[1].toLowerCase() ? immutable : 'no-cache';
-  }
-  return found.immutable ? immutable : 'no-cache';
-}
-
-export function sendStaticBody(req, res, body, headers = {}, status = 200) {
-  const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
-  const size = bytes.length;
-  const range = status === 200 && req.method !== 'HEAD' && !req.headers['if-range']
-    && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
-  const common = { ...headers, 'accept-ranges': 'bytes' };
-  if (range && (range[1] || range[2])) {
-    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
-    const end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1;
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || end < start) {
-      res.writeHead(416, { ...common, 'content-range': `bytes */${size}`, 'content-length': 0 }).end();
-      return;
-    }
-    res.writeHead(206, { ...common, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
-    res.end(bytes.subarray(start, end + 1));
-    return;
-  }
-  res.writeHead(status, { ...common, 'content-length': size });
-  res.end(req.method === 'HEAD' ? undefined : bytes);
-}
 
 function requestTarget(raw) {
   if (typeof raw !== 'string' || !raw.startsWith('//')) return webRequestURL(raw);
@@ -87,23 +19,15 @@ function requestTarget(raw) {
 }
 
 async function readDirectoryFile(dist, pathname, accept = '') {
-  let root;
-  try {
-    root = realpathSync(dist);
-  } catch {
-    return { found: null, index: false };
-  }
-  const prefix = root.endsWith(sep) ? root : root + sep;
+  const root = await realpath(dist).catch(() => null);
+  if (!root) return {};
   const tryFile = async (route) => {
     try {
       const decoded = decodeURIComponent(route).replace(/\/+/g, '/');
       if (!decoded.startsWith('/') || decoded.includes('\\') || decoded.includes('\0')) return null;
       if (decoded.includes('/.')) return null;
       if (decoded.startsWith('/regions/') && !REGION_TEMPLATE.test(decoded)) return null;
-      const at = resolve(root, '.' + decoded);
-      const real = realpathSync(at);
-      if (real !== at || !real.startsWith(prefix) || !statSync(real).isFile()) return null;
-      return { path: real, route, body: await readFile(real), immutable: false };
+      return { ...await readSiteFile(root, '.' + decoded), route, immutable: false };
     } catch {
       return null;
     }
@@ -116,73 +40,15 @@ async function readDirectoryFile(dist, pathname, accept = '') {
     route = '/index.html';
     found = await tryFile('/index.html');
   }
-  const index = route === '/' || route === '/index.html' || found?.route === '/index.html';
-  return { found, index };
+  return { found, index: route === '/index.html' };
 }
 
-export async function serveStatic(dist, req, res, _listener = null, compression = null, publication = null, answers = null) {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.writeHead(405, { 'cache-control': 'no-store' }).end();
-    return;
-  }
-  let found, index = false, status = 200;
-  try {
-    if (publication) {
-      const document = await publication(req.url);
-      if (document.redirect) {
-        res.writeHead(document.status, { location: document.redirect }).end();
-        return;
-      }
-      ({ found, status } = document);
-    }
-  } catch (error) {
-    console.error(`serve: ${error.message}; rebuild the publication with --json > ${dist}.json`);
-    res.writeHead(500, { 'cache-control': 'no-store' }).end();
-    return;
-  }
-  if (!publication) {
-    const target = requestTarget(req.url);
-    if (target) ({ found, index } = await readDirectoryFile(dist, target.pathname, req.headers.accept));
-  }
-  if (!found) {
-    res.writeHead(404, { 'cache-control': 'no-store', ...(index ? { vary: 'Accept' } : {}) }).end();
-    return;
-  }
-  const type = webContentType(found.route);
-  const made = answers && status === 200 && type === 'text/html' ? await answers(req, found).catch(() => null) : null;
-  if (made) found = { route: found.route, ...made };
-  const body = Buffer.isBuffer(found.body) ? found.body : Buffer.from(found.body);
-  const digest = found.hash?.toString('base64url', 0, 24) ?? bodyDigest(body);
-  const compressed = compression && COMPRESSIBLE.has(type);
-  let encoding = null;
-  if (compressed) {
-    const accepted = acceptedEncodings(req.headers['accept-encoding']);
-    encoding = ['br', 'gzip'].find((name) => accepted.has(name) && (made || compression.get(digest, name))) ?? null;
-    if (!made) void compression.warm(digest, body);
-  }
-  const vary = [index && 'Accept', compressed && 'Accept-Encoding'].filter(Boolean).join(', ');
-  const headers = {
-    'content-type': type,
-    'x-content-type-options': 'nosniff',
-    'referrer-policy': 'strict-origin-when-cross-origin',
-    'cache-control': status === 200 ? webCacheControl(found, body, digest) : 'no-store',
-    ...(status === 200 ? { etag: `"${digest}${encoding ? `-${encoding}` : ''}"` } : {}),
-    ...(found.policy ? { 'content-security-policy': found.policy } : {}),
-    ...(vary ? { vary } : {}),
-    ...(encoding ? { 'content-encoding': encoding } : {}),
+export function serveStatic(dist, req, res, _listener = null, compression = null, publication = null, answers = null) {
+  const directory = raw => {
+    const target = requestTarget(raw);
+    return target ? readDirectoryFile(dist, target.pathname, req.headers.accept) : {};
   };
-  if (status === 200 && matchesETag(req.headers['if-none-match'], headers.etag)) {
-    const { 'content-type': _, 'content-encoding': __, ...validators } = headers;
-    res.writeHead(304, validators).end();
-    return;
-  }
-  let encoded = encoding ? made ? await encodeNow(body, encoding).catch(() => null) : compression.get(digest, encoding) : body;
-  if (!encoded) {
-    encoded = body;
-    delete headers['content-encoding'];
-    headers.etag = `"${digest}"`;
-  }
-  sendStaticBody(req, res, encoded, headers, status);
+  return serveFile(dist, req, res, publication ?? directory, compression, answers);
 }
 
 export async function servePublication(args = process.argv.slice(2)) {

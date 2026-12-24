@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync, realpathSync} from 'node:fs';
-import {readFile, realpath} from 'node:fs/promises';
+import {readRecordedFile} from './file-response.mjs';
 import {isAbsolute, normalize, resolve, sep} from 'node:path';
 import {sha256, webRequestURL} from '../../tools/browser/origin.mjs';
 import {canonical, decodedPath, enc, escapePath, matchesShape, patternShape} from './route-pattern.js';
@@ -417,10 +417,6 @@ export function staticPublication(dist) {
       if (row === missing) return {status: 404};
       throw Error('Missing publication file ' + file);
     }
-    const localPath = resolve(root, file);
-    if (await realpath(localPath) !== localPath) throw Error('Invalid publication file ' + file);
-    const body = await readFile(localPath);
-    if (sha256(body) !== files.get(file)) throw Error('Publication file has changed: ' + file);
-    return {status, found: {route: '/' + file, body, hash: Buffer.from(files.get(file), 'hex'), policy: policies.get(file)}};
+    return {status, found: await readRecordedFile(root, file, files.get(file), policies.get(file))};
   };
 }
