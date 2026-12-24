@@ -228,13 +228,16 @@ impl CompileSession {
     ) -> Result<PortCompiled, Vec<CompileError>> {
         self.with_cx(|cx| {
             cx.diagnostic_sources = Some(BTreeMap::new());
-            let compiled = crate::collection::compile_in(
+            let mut compiled = crate::collection::compile_in(
                 cx,
                 path,
                 contract_lower::CaptureSites::Admission,
                 target != Some("android"),
-                Some(target.unwrap_or("preview")),
+                target,
             );
+            if target.is_none() {
+                compiled = compiled.and_then(crate::collection::check_preview);
+            }
             if let Err(errors) = &compiled {
                 let sources = cx.diagnostic_sources.take().unwrap();
                 for path in errors.iter().filter_map(|error| error.file.as_deref()) {

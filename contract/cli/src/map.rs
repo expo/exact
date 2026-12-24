@@ -189,42 +189,44 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 impl SourceMap {
     pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
         let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
-        let refusal = |id, span, message| {
-            self.sources
-                .resolve(contract_lower::LowerError { id, message, span }.into())
-        };
+        if target == "web" {
+            return Ok(());
+        }
         let mut errors = Vec::new();
-        if target != "web" {
-            errors.extend(sites.grid_reorder.iter().map(|&span| {
+        let mut refuse = |id, span, message| {
+            errors.push(
                 self.sources
-                    .resolve(crate::collection::grid_refusal(target, span).into())
-            }));
-        }
-        if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
-            let message = format!(
-                "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
-                 Share text with `text=` or a picture with `files=[\"#id\"]`."
+                    .resolve(contract_lower::LowerError { id, message, span }.into()),
             );
-            errors.extend(
-                sites
-                    .share_paths
-                    .iter()
-                    .map(|&span| refusal("share-file-target", span, message.clone())),
-            );
+        };
+        if matches!(target, "ios" | "macos") {
+            for &span in &sites.share_paths {
+                refuse("share-file-target", span, format!(
+                    "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
+                     Share text with `text=` or a picture with `files=[\"#id\"]`."
+                ));
+            }
         }
-        let native = !matches!(target, "web" | "preview");
-        if let Some(span) = sites.backdrop.filter(|_| native) {
-            errors.push(refusal(
+        for &span in &sites.frame_sizing {
+            refuse("lower-attr-tag", span,
+                format!("`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web."));
+        }
+        for &span in &sites.grid_reorder {
+            let error = crate::collection::grid_refusal(target, span);
+            refuse(error.id, span, error.message);
+        }
+        if let Some(span) = sites.backdrop {
+            refuse(
                 "lower-attr-tag",
                 span,
                 format!(
                     "`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."
                 ),
-            ));
+            );
         }
-        if let Some(span) = sites.mouse_detail.filter(|_| native && target != "macos") {
-            errors.push(refusal("mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS.")));
+        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
+            refuse("mouse-detail-target", span,
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."));
         }
         if errors.is_empty() {
             Ok(())

@@ -31,6 +31,25 @@ pub(crate) fn grid_refusal(target: &str, span: Span) -> contract_lower::LowerErr
     }
 }
 
+/// The preview takes every app but one that drags tiles on a mounted grid.
+pub(crate) fn check_preview(app: PortCompiled) -> Result<PortCompiled, Vec<CompileError>> {
+    let map = match &app {
+        PortCompiled::Ordinary(_, map) => map,
+        PortCompiled::Collection(app) => &app.map,
+    };
+    let (sites, _) = map.unpruned().map_or(map, |(_, full)| full).parts();
+    let errors: Vec<_> = sites
+        .grid_reorder
+        .iter()
+        .map(|&span| map.parts().1.resolve(grid_refusal("preview", span).into()))
+        .collect();
+    if errors.is_empty() {
+        Ok(app)
+    } else {
+        Err(errors)
+    }
+}
+
 /// An app whose source declares an origin collection, compiled once with its development
 /// map: the envelope a collection engine opens, the plan and declaration it carries, and
 /// the map of the nodes it produces.
@@ -104,7 +123,7 @@ pub(crate) fn compile_in(
         None,
         capture,
         collection_port,
-        target.filter(|name| *name != "preview"),
+        target,
         None,
         None,
     )?;

@@ -1483,7 +1483,8 @@ pub fn check_plan_target(
     }
     if let Some(map) = map {
         map.check_host_support(target)?;
-    } else if target != "web" && has_mounted_reorder(plan) {
+    }
+    if map.is_none() && target != "web" && has_mounted_reorder(plan) {
         return Err(vec![
             collection::grid_refusal(target, Span::default()).into()
         ]);
