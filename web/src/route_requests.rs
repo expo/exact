@@ -545,10 +545,10 @@ pub(crate) fn adopt(plan: &crate::plan::Plan) -> &'static str {
 
 /// Ask the guards before a document adopts its published view. A refused page leaves, and the first
 /// turn draws the page that the guard names from nothing (`r._refused`), as a visit would.
-/// The fragment of the refused address goes into `next` and not after the new address. The address
-/// around an embedded app is not the app's own.
-pub(crate) fn guard_opening(embedded: bool) -> &'static str {
-    if embedded {
+/// The fragment of the refused address goes into `next` and not after the new address. An embedded
+/// app with a history of its own (`foreign`) leaves the address of the document alone.
+pub(crate) fn guard_opening(foreign: bool) -> &'static str {
+    if foreign {
         "{const top=routeTop();routeGuardEnforce();if(r._refused=routeTop()!==top)for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();}"
     } else {
         "{const top=routeTop(),part=top[5],hash=location.hash.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;if(r._refused=routeTop()!==top){if(hash)history.replaceState(history.state,'',location.pathname+location.search);for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();}}"

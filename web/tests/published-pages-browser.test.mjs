@@ -18,13 +18,13 @@ afterAll(async () => {
   if (dir) rmSync(dir, {recursive: true, force: true});
 });
 
-function publish(name, source, mode) {
-  const app = join(dir, name), out = join(app, mode || 'release');
+function publish(name, source, ...flags) {
+  const app = join(dir, name), out = join(app, flags.join('') || 'release');
   mkdirSync(app, {recursive: true});
   copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
   writeFileSync(join(app, 'app.contract'), source);
   const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
-    '--out', out, '--json', ...(mode ? [mode] : [])], {cwd: root});
+    '--out', out, '--json', ...flags], {cwd: root});
   expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
   return out;
 }
@@ -34,7 +34,7 @@ function publish(name, source, mode) {
 function published(title, name, source, path, check) {
   test(title, async () => {
     for (const dev of [false, true]) {
-      const site = publish(name, source, dev && '--dev');
+      const site = publish(name, source, ...(dev ? ['--dev'] : []));
       const routes = Bun.file(join(site, 'routes.json'));
       const table = await routes.exists() ? await routes.json() : [{pattern: '/', document: 'index.html'}];
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
@@ -632,17 +632,21 @@ ${follow}  view:
   expect(new URL(page.url()).pathname).toBe('/login');
 });
 
-test('a guard of an embedded app leaves the address around it alone', async () => {
+for (const [what, history, from, to] of [
+  ['leaves the address around it alone', 'memory', '/around#part', '/around#part'],
+  ['changes the address it owns', 'document', '/private#part', '/login?next=%2Fprivate%23part'],
+]) test(`a guard of an embedded app ${what}`, async () => {
   const site = publish('guard-embed', `routes nav:
   home "/"
   private "/private"
     when "no" == "yes" else redirect login
   login "/login"
+    ?next: string = ""
 component App:
   view:
     column:
       h1 top(nav).name
-`, '--embed');
+`, '--embed', '--history', history);
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
     const {pathname} = new URL(request.url);
     return pathname.endsWith('.js') ? new Response(Bun.file(join(site, pathname))) :
@@ -651,9 +655,9 @@ mount(document.getElementById('host'), {initialUrl: '/private'});</script>`, {he
   }});
   const page = await browser.newPage();
   try {
-    await page.goto(new URL('/around#part', server.url).href);
+    await page.goto(new URL(from, server.url).href);
     await heading(page, 'login');
-    expect(page.url()).toBe(new URL('/around#part', server.url).href);
+    expect(page.url()).toBe(new URL(to, server.url).href);
   } finally {
     await page.close();
     server.stop(true);

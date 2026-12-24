@@ -1250,7 +1250,7 @@ pub(crate) fn script(
     js.push_if(platform && (controls.ordinary || !remove_script), remove);
     // A guard may read a derive, so the caches and the scopes above must exist.
     let opening = if guards {
-        crate::routes::requests::guard_opening(census.embed.is_some())
+        crate::routes::requests::guard_opening(plan.facts.embed_non_doc.get())
     } else {
         ""
     };
