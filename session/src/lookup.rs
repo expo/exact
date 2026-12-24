@@ -346,6 +346,27 @@ pub(super) struct Inspection {
     pub chain: Vec<Value>,
     pub styles: Vec<Value>,
     pub instance: Option<Value>,
+    presentation: Option<(String, Value)>,
+}
+
+impl Inspection {
+    pub(super) fn details(self, shown: &mut String, result: &mut Value) {
+        use std::fmt::Write as _;
+        if let Some((text, presentation)) = self.presentation {
+            shown.push_str(&text);
+            result["presentation"] = presentation;
+        }
+        if let Some(instance) = self.instance {
+            let _ = writeln!(
+                shown,
+                "Instance at {}:{}:{}",
+                instance["file"].as_str().expect("instance has a file"),
+                instance["line"],
+                instance["col"],
+            );
+            result["instance"] = instance;
+        }
+    }
 }
 
 struct MountedDeclaration {
@@ -442,6 +463,82 @@ fn mounted_declaration(
         map,
         plan_bytes: bytes,
     })
+}
+
+fn presentation(
+    r: &Request,
+    site: &Site,
+    mounted: &MountedDeclaration,
+    sources: &crate::authored::Sources,
+) -> Option<(String, Value)> {
+    use contract_lower::Presentation::{Grouped, Header};
+    use exact_engine_api::Presenter;
+    use std::fmt::Write as _;
+
+    let (path, shape) = mounted.map.presentation(mounted.id)?;
+    let web = r.host.and_then(|host| host.split('#').next()) == Some("web");
+    let (layout, reason, incompatible) = match shape {
+        Grouped(Ok(())) => (
+            "value-row",
+            "the title and value are direct text children",
+            None,
+        ),
+        Grouped(Err((span, why))) => ("custom", why, Some((path, span))),
+        Header if web => (
+            "custom",
+            "the browser presents the header in the page",
+            None,
+        ),
+        Header => match site.header.as_ref()? {
+            Ok(()) => (
+                "navigation-bar",
+                "the route starts with a projectable header",
+                None,
+            ),
+            Err((decl, why)) => {
+                let (path, (span, _)) = mounted.map.node(*decl as usize)?;
+                ("custom", why.as_str(), Some((path, span)))
+            }
+        },
+    };
+    let mut result = json!({"layout":layout, "reason":reason});
+    let presenter = if ios(r.host) {
+        match site.presenter {
+            Some(Presenter::Labels {
+                count,
+                accessibility,
+            }) => {
+                result["labels"] = json!(count);
+                result["accessibility_size"] = json!(accessibility);
+                "Exact labels (UILabel)"
+            }
+            Some(Presenter::NavigationBar { accessibility }) => {
+                result["accessibility_size"] = json!(accessibility);
+                "UINavigationItem in UINavigationBar"
+            }
+            Some(Presenter::Content) => "UIKit content",
+            Some(Presenter::Unmounted) => "unmounted",
+            None => "unavailable",
+        }
+    } else if web {
+        "DOM"
+    } else if let Grouped(Ok(())) = shape {
+        "Exact labels"
+    } else {
+        "Exact scene"
+    };
+    result["presenter"] = json!(presenter);
+    let mut shown = format!("{layout} via {presenter} ({reason})\n");
+    if let Some((path, span)) = incompatible {
+        let file = sources.name_at(path)?;
+        let text = sources.text(file)?;
+        let [a, b] = crate::authored::Shift::range(text, span);
+        let child = text.get(a as usize..b as usize)?;
+        result["incompatible"] =
+            json!({"file": file, "line":span.line,"col":span.col,"child":child});
+        let _ = writeln!(shown, "{child} at {file}:{}:{}", span.line, span.col);
+    }
+    Some((shown, result))
 }
 
 pub(super) fn inspection(
@@ -545,6 +642,7 @@ pub(super) fn inspection(
         styles.push(json!({"property":property,"value":value,"origin":origin}));
     }
     Ok(Inspection {
+        presentation: presentation(r, site, &mounted, sources),
         place: mounted.place,
         component: node["component"]
             .as_str()

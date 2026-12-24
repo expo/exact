@@ -1277,6 +1277,11 @@ impl Lowerer<'_> {
                 origins,
                 look_sites,
             );
+            site.presentation = match tag.as_str() {
+                "row" if separated => Some(Presentation::Grouped(grouped::value_row(&self.cx, n))),
+                "header" => Some(Presentation::Header),
+                _ => None,
+            };
             site.component_def = self.components.active_def;
             site.slot_hosts = self.site_slot_hosts.clone();
             site.omitted = if look_omissions.is_empty() {

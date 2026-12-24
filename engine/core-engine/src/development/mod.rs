@@ -600,6 +600,81 @@ where
             .collect()
     }
 
+    fn inspect_header(&self, id: SlotId) -> Option<Result<(), (u32, String)>> {
+        use exact_core::scene_delta::ReaderProjection;
+        use exact_schema::bars::{self, Tree};
+
+        struct Live<'a> {
+            reader: &'a ReaderProjection,
+            facts: &'a dyn Fn(SlotId) -> u32,
+        }
+        impl Tree for Live<'_> {
+            type Node = SlotId;
+            fn facts(&self, id: SlotId) -> u32 {
+                (self.facts)(id)
+            }
+            fn children(&self, id: SlotId) -> Vec<SlotId> {
+                let order = self.reader.child_order(id);
+                (0..order.len()).filter_map(|i| order.get(i)).collect()
+            }
+        }
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let row = reader.get(id)?;
+        if !row
+            .properties
+            .string(StringProperty::SemanticTag)
+            .is_some_and(|s| s == "header")
+        {
+            return None;
+        }
+        let site = |id| {
+            self.view
+                .sites
+                .site(session.core(), id)
+                .map(|(_, site)| site)
+        };
+        let read = |id| crate::bar::read(&reader.get(id)?, site(id)?, self.plan()).ok();
+        let incomplete = std::cell::Cell::new(false);
+        let facts = |id| match read(id) {
+            Some(node) => node.facts,
+            None => {
+                incomplete.set(true);
+                0
+            }
+        };
+        let tree = Live {
+            reader: &reader,
+            facts: &facts,
+        };
+        let result = match row.layout.and_then(|l| l.parent) {
+            Some(parent)
+                if reader.get(parent).is_some_and(|r| {
+                    [
+                        StringProperty::NavigationKey,
+                        StringProperty::NavigationBar,
+                        StringProperty::NavigationScroll,
+                    ]
+                    .iter()
+                    .any(|&p| r.properties.string(p).is_some())
+                }) =>
+            {
+                bars::inspect_header(&tree, parent, id)
+            }
+            parent => Err((
+                parent.unwrap_or(id),
+                "put the header directly inside the route",
+            )),
+        };
+        if incomplete.get() {
+            return None;
+        }
+        Some(match result {
+            Ok(()) => Ok(()),
+            Err((child, why)) => Err((site(child)?.declaration, why.into())),
+        })
+    }
+
     pub(super) fn dev_site(&mut self, node: Node) -> Option<Site> {
         let (session, id) = self.mounted_node(node)?;
         let (_, site) = self.view.sites.site(session.core(), id)?;
@@ -607,6 +682,11 @@ where
         if declaration == exact_core_plan::lists::VIEW {
             return None;
         }
+        let header = self.inspect_header(id);
+        let plan = self.plan();
+        let grouped =
+            exact_core_plan::node_bindings(plan, &plan.node(exact_plan::NodesId(declaration)))
+                .any(|b| exact_core_plan::presentation::grouped_row(&b));
         let use_id = session.component_use_chain(id).last().copied();
         #[cfg(debug_assertions)]
         if !self.plan().component_uses.is_empty() {
@@ -628,10 +708,15 @@ where
                 source: intern_location(path, range, &mut dev.files),
             })
         });
-        let contract_revision = instance
-            .as_ref()
-            .and_then(|_| dev.locations.table.contract_revision().map(str::to_owned));
+        let contract_revision = dev
+            .locations
+            .table
+            .contract_revision()
+            .filter(|_| instance.is_some() || header.is_some() || grouped)
+            .map(str::to_owned);
         Some(Site {
+            header,
+            presenter: None,
             declaration: Some(declaration),
             source,
             tokens,

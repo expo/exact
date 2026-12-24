@@ -184,3 +184,158 @@ fn hourly_notes_and_hello_handle_opens() {
         );
     }
 }
+
+fn presentation_app(root: &Path, name: &str) -> std::path::PathBuf {
+    let app = root.join(name);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../apps")
+        .join(name);
+    exact_session::copy_app(&fixture, &app).unwrap();
+    let path = app.join("app.contract");
+    let source = if name == "apple-list" {
+        r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row testId="meaning":
+          text "Meaning"
+          text "Cat"
+        row testId="wrapped":
+          column:
+            text "Meaning"
+          text "Cat"
+        row testId="extra":
+          text "Meaning"
+          text "Cat"
+          text "Dog"
+"#
+        .into()
+    } else {
+        std::fs::read_to_string(&path).unwrap().replacen(
+            "header background",
+            "header testId=\"title\" background",
+            1,
+        )
+    };
+    std::fs::write(path, source).unwrap();
+    app
+}
+
+#[test]
+fn inspect_grouped_layout_before_the_generated_wrapper() {
+    let scratch = support::Scratch::new("row-layout");
+    let app = presentation_app(&scratch.0, "apple-list");
+    let opened = exact(&app, &["open", "/"]);
+    let inspect = |id| {
+        let read = exact(&app, &["inspect", id]);
+        assert_eq!(read["verdict"], "pass", "{read}");
+        assert_eq!(read["result"]["checkpoint"], opened["result"]["checkpoint"]);
+        read["result"]["presentation"].clone()
+    };
+    let direct = inspect("meaning");
+    let wrapped = inspect("wrapped");
+    let extra = inspect("extra");
+    exact(&app, &["close"]);
+    assert_eq!(direct["layout"], "value-row", "{direct}");
+    assert_eq!(direct["presenter"], "Exact labels");
+    assert_eq!(wrapped["layout"], "custom");
+    assert_eq!(wrapped["incompatible"]["child"], "column", "{wrapped}");
+    assert_eq!(wrapped["incompatible"]["line"], 9);
+    assert_eq!(wrapped["incompatible"]["col"], 11);
+    assert_eq!(extra["layout"], "custom");
+    assert_eq!(extra["incompatible"]["line"], 15, "{extra}");
+}
+
+#[test]
+fn inspect_header_follows_the_mounted_route() {
+    let scratch = support::Scratch::new("bar-layout");
+    let app = presentation_app(&scratch.0, "apple-navigation");
+    let path = app.join("app.contract");
+    let original = std::fs::read_to_string(&path).unwrap();
+    for spacer in [false, true] {
+        if spacer {
+            std::fs::write(
+                &path,
+                original.replace("header testId", "view height=10\n            header testId"),
+            )
+            .unwrap();
+        }
+        let inspect = || exact(&app, &["inspect", "title"])["result"]["presentation"].clone();
+        assert_eq!(exact(&app, &["open", "/"])["verdict"], "pass");
+        let p = inspect();
+        if spacer {
+            assert_eq!(p["layout"], "custom", "{p}");
+            assert_eq!(p["incompatible"]["child"], "view");
+        } else {
+            assert_eq!(p["layout"], "navigation-bar", "{p}");
+            for layout in ["navigation-bar", "custom"] {
+                assert_eq!(exact(&app, &["press", "chrome"])["verdict"], "pass");
+                assert_eq!(inspect()["layout"], layout);
+            }
+        }
+        exact(&app, &["close"]);
+    }
+}
+
+#[test]
+#[ignore = "observes UIKit on the leased iOS simulator"]
+fn hourly_inspect_presenters_at_both_text_sizes() {
+    let scratch = support::Scratch::new("presentation");
+    for name in ["apple-list", "apple-navigation"] {
+        let app = presentation_app(&scratch.0, name);
+        let opened = exact(&app, &["open", "ios", "/"]);
+        assert_eq!(opened["verdict"], "pass", "{opened}");
+        let dir = exact_session::default_dir(&app).unwrap();
+        let lease = dir
+            .join("ios")
+            .join(dir.file_name().unwrap())
+            .join("lease.json");
+        let lease: Value = serde_json::from_slice(&std::fs::read(lease).unwrap()).unwrap();
+        let device = lease["device"].as_str().unwrap();
+        let size = |category| {
+            assert!(std::process::Command::new("xcrun")
+                .args(["simctl", "ui", device, "content_size", category])
+                .status()
+                .unwrap()
+                .success());
+        };
+        let observed = std::panic::catch_unwind(|| {
+            for accessibility in [false, true] {
+                size(if accessibility {
+                    "accessibility-extra-extra-extra-large"
+                } else {
+                    "large"
+                });
+                let inspect = |id| {
+                    let until = Instant::now() + Duration::from_secs(10);
+                    loop {
+                        let read = exact(&app, &["inspect", "ios", id]);
+                        let p = &read["result"]["presentation"];
+                        if p["accessibility_size"] == accessibility {
+                            return p.clone();
+                        }
+                        assert!(Instant::now() < until, "{read}");
+                        std::thread::sleep(Duration::from_millis(80));
+                    }
+                };
+                if name == "apple-list" {
+                    for (id, layout) in [("meaning", "value-row"), ("wrapped", "custom")] {
+                        let p = inspect(id);
+                        assert_eq!(p["layout"], layout, "{p}");
+                        assert_eq!(p["presenter"], "Exact labels (UILabel)");
+                        assert_eq!(p["labels"], 2);
+                    }
+                } else {
+                    let p = inspect("title");
+                    assert_eq!(p["layout"], "navigation-bar", "{p}");
+                    assert_eq!(p["presenter"], "UINavigationItem in UINavigationBar");
+                }
+            }
+        });
+        size("large");
+        exact(&app, &["close"]);
+        if let Err(error) = observed {
+            std::panic::resume_unwind(error);
+        }
+    }
+}

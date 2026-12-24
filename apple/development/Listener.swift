@@ -233,6 +233,9 @@ final class HostListener {
             }
             host.wake.live = true
           }
+          if let node = action["inspect"] as? NSNumber {
+            shown = ["node": node, "presenter": presenter(node.uint32Value)]
+          }
           let data = try! JSONSerialization.data(
             withJSONObject: shown, options: [.fragmentsAllowed])
           let answer = data.withUnsafeBytes { b in
@@ -826,6 +829,34 @@ final class HostListener {
       ]
     }
   #endif
+  private func presenter(_ id: UInt32) -> Any {
+    guard let scene = host.snapshot, scene.node(id) != nil else { return "Unmounted" }
+    let accessibility = host.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    #if NAVIGATION
+      for entry in scene.entries where host.chrome(entry.node)?.header == id {
+        guard let controller = host.controllers[entry.visit],
+          let bar = controller.navigationController?.navigationBar, bar.window != nil,
+          !bar.isHidden, bar.topItem === controller.navigationItem
+        else { return "Unmounted" }
+        return ["NavigationBar": ["accessibility": accessibility]]
+      }
+    #endif
+    guard let site: ExactSceneSite = scene.row(id, .site), site.grouped_edges & 1 != 0
+    else { return "Content" }
+    let labels = scene.subtree([id]).compactMap { host.views[$0] as? UILabel }
+    let mounted = labels.filter { $0.window != nil }
+    guard !mounted.isEmpty else { return "Content" }
+    for label in mounted {
+      if sequence(first: label as UIView, next: \.superview).contains(where: {
+        $0 is UITableViewCell || $0 is UICollectionViewCell
+      }) {
+        return "Content"
+      }
+    }
+    let labelsShown: [String: Any] = ["count": mounted.count, "accessibility": accessibility]
+    return ["Labels": labelsShown]
+  }
+
   func style(_ action: [String: Any]) -> Any {
     guard let id = (action["style"] as? NSNumber)?.uint32Value else { return NSNull() }
     func frame(_ node: UInt32) -> CGRect? {

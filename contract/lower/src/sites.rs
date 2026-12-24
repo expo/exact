@@ -166,6 +166,15 @@ pub struct Sites {
     pub writes: Vec<(u64, Span)>,
 }
 
+/// Layout facts kept only in the development map. The live route selects its bar.
+#[derive(Clone, Copy, Debug)]
+pub enum Presentation {
+    /// Two direct labels or the first departure from that layout.
+    Grouped(Result<(), (Span, &'static str)>),
+    /// The mounted route decides whether this header projects.
+    Header,
+}
+
 /// One plan node's declaration.
 #[derive(Debug, Clone)]
 pub struct NodeSite {
@@ -193,6 +202,8 @@ pub struct NodeSite {
     pub looks: Vec<(&'static str, Vec<(StyleId, Origin)>)>,
     /// The button's compile-time appearance decision, absent on other tags.
     pub button: Option<ButtonSite>,
+    /// Grouped row or header to explain at inspection time.
+    pub presentation: Option<Presentation>,
     /// The part its element is named as (LLP 1139 D2, D5): what the
     /// selection report's `library` joins, since `part=` reaches no host.
     pub part: Option<String>,
@@ -642,6 +653,7 @@ pub(crate) fn node_site(
         omitted: Vec::new(),
         looks,
         button,
+        presentation: None,
         part: None,
         library: None,
     }

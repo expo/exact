@@ -6,6 +6,7 @@
 
 pub(crate) mod actions;
 mod cell;
+pub(crate) use cell::value_row;
 mod inputs;
 mod inset;
 pub(crate) use inset::{list_bottom, sheet, CARD_INSET};

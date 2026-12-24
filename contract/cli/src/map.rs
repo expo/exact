@@ -744,6 +744,17 @@ impl SourceMap {
         self.sites.nodes.get(node)?.component_def
     }
 
+    /// The source file is the incompatible child's when it came through a slot.
+    pub fn presentation(&self, node: usize) -> Option<(&Path, contract_lower::Presentation)> {
+        let site = self.sites.nodes.get(node)?;
+        let presentation = site.presentation?;
+        let span = match presentation {
+            contract_lower::Presentation::Grouped(Err((span, _))) => span,
+            _ => site.span,
+        };
+        Some((self.sources.path(span), presentation))
+    }
+
     /// The attribute that authored the plan node's base style row.
     pub fn written_style(
         &self,
