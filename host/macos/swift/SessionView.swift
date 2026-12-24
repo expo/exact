@@ -41,7 +41,7 @@ final class SessionView: SessionViewBase {
   weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   let interest = MacInterest()
-  var hoverPath: [ExactSceneTarget] = []
+  var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
   var scrollReportsStorage, fieldStorage, transportStorage, callsStorage: AnyObject?

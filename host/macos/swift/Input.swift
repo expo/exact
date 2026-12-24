@@ -139,7 +139,10 @@ extension SessionView {
 
   func routePointer(_ event: NSEvent, from sender: NSWindow) -> Bool {
     let handled = pointerInput.route(self, event, from: sender)
-    if event.type == .leftMouseDown, !retired, tracksPointer(event) {
+    // Pointer down can present a sheet before the hover hit.
+    if macosHasHover, event.type == .leftMouseDown, event.belongs(to: sender),
+      activePointerRoot(in: sender) != nil, tracksPointer(event)
+    {
       updatePointerTarget(windowPoint: event.locationInWindow)
     }
     return handled

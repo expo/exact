@@ -1,3 +1,5 @@
+typealias MacHoverPath = [ExactSceneTarget]
+
 extension SessionView {
   var hoveredNode: UInt32? { hoverPath.first?.node }
 

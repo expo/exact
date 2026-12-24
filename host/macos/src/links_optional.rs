@@ -341,7 +341,8 @@ struct MacInterest {
 }
 "#);
     swift_sources!(swift; selected.hover => [include_str!("../swift/Hover.swift")]
-        else r#"extension SessionView {
+        else r#"struct MacHoverPath {}
+extension SessionView {
   @inline(__always) func updateHover(_ hit: NSView?) {}
   @inline(__always) func leaveHover(where leaves: (UInt32) -> Bool) {}
 }

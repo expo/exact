@@ -2609,7 +2609,9 @@ From one AppKit hit, follow the scene parents through layout groups. Enter
 each enabled hover listener from the outside in. Leave from the inside out.
 Moving between children keeps the parent hovered. Post all crossings against
 one displayed revision before taking another. A press without prior motion
-delivers pointer down before the hover it causes and before release.
+delivers pointer down before the hover it causes and before release. Only
+apps with hover listeners repeat the hit after pointer down. Check that
+the receiving window still owns the pointer because a handler can open a sheet.
 
 Keep the generation of each entered node. A panel or a disabled state can
 block entry while the same mount still needs its leave. When a list moves,
