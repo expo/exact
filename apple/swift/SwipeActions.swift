@@ -3,8 +3,10 @@ import UIKit
 class SwipeScroll: SwipeScrollBase {
   fileprivate var row: SwipeRow?
   fileprivate var drag: (row: SwipeRow, start: CGFloat, origin: CGFloat)?
+  fileprivate weak var tap: SwipeTap?
+  fileprivate var targets: [NSObject] = []
+  fileprivate var seen: (revision: UInt64, tag: Int)?
 
-  private var seen: (revision: UInt64, tag: Int)?
   override func layoutSubviews() {
     super.layoutSubviews()
     updateRow()
@@ -14,7 +16,10 @@ class SwipeScroll: SwipeScrollBase {
     guard let scene = (delegate as? SessionView)?.snapshot else { return }
     guard seen?.revision != scene.header.revision || seen?.tag != tag else { return }
     seen = (scene.header.revision, tag)
-    let next = SwipeRow(scene, UInt32(clamping: tag))
+    replace(with: SwipeRow(scene, UInt32(clamping: tag)))
+  }
+
+  fileprivate func replace(with next: SwipeRow?) {
     guard row != next else { return }
     let previous = row
     row = next
@@ -23,27 +28,12 @@ class SwipeScroll: SwipeScrollBase {
     if previous?.content != next?.content || previous?.generation != next?.generation
       || previous?.id != next?.id || previous?.closed != next?.closed
     {
-      clearPresentation()
+      if tap?.opened === self { tap?.opened = nil }
+      for target in targets { target.accessibilityCustomActions = nil }
+      targets.removeAll()
+      drag = nil
       contentOffset.x = next?.closed ?? 0
     }
-  }
-
-  fileprivate weak var tap: SwipeTap?
-  fileprivate var targets: [NSObject] = []
-
-  private func clearPresentation() {
-    if tap?.opened === self { tap?.opened = nil }
-    for target in targets { target.accessibilityCustomActions = nil }
-    targets.removeAll()
-    drag = nil
-  }
-
-  fileprivate func resetSwipe() {
-    clearPresentation()
-    seen = nil
-    let left = row?.left ?? 0
-    row = nil
-    if left != 0 { contentInset.left += left }
   }
 
   fileprivate func close() {
@@ -66,7 +56,9 @@ class SwipeScroll: SwipeScrollBase {
 }
 
 @MainActor func resetAuthoredSwipe(_ host: SessionView, _ scroll: UIScrollView) {
-  (scroll as? SwipeScroll)?.resetSwipe()
+  guard let swipe = scroll as? SwipeScroll else { return }
+  swipe.seen = nil
+  swipe.replace(with: nil)
 }
 
 @MainActor func finishAuthoredSwipe(
