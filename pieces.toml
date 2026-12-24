@@ -2479,6 +2479,7 @@ grow = [
   [72, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [97, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [34, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
+  [242, "Apps retain line heights assembled from optional values and shared action writes."],
 ]
 
 [[piece]]
