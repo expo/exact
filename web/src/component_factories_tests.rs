@@ -384,11 +384,10 @@ assert.deepEqual(walk(root), ['1:1', '2:1', '1', '1:0', '2:0', '0']);
     );
 }
 
-/// An action that a component runs for its caller acts on the event of the component's own
-/// handler, also through a second component. A timer has no event, and a handler can receive
-/// an object without the event's methods.
+/// An action that a component runs for its caller acts on the event of the component's
+/// handler: bound to it or called by a local action, also through a second component.
 #[test]
-fn a_callers_action_can_cancel_the_event_in_a_component() {
+fn a_callers_action_cancels_the_event_in_a_component() {
     use super::component_dom::{extract_scripts, run};
     let source = r#"component App:
   state log = ""
@@ -411,33 +410,87 @@ component Step:
   props:
     name: string
     step: action(number)
+  action double(by: number):
+    step(by * 2)
   view:
     column:
       Inner(name=name, run=step)
-      Inner(name=name, run=step)
+      Inner(name=name, run=double)
 
 component Inner:
   props:
     name: string
     run: action(number)
+  action tap:
+    run(5)
   view:
-    button appearance="none" press=run(3):
-      text name
+    row:
+      button appearance="none" press=run(3):
+        text name
+      button appearance="none" press=tap:
+        text name
 "#;
-    let manifest = r#"{"name":"calls","id":"com.example.calls","app":{"id":"com.example.calls","name":"calls"}}"#;
-    let js = extract_scripts(&super::tests::component_page(manifest, source));
+    let js = extract_scripts(&super::tests::component_page(CALLS, source));
     assert_eq!(js.matches("function _c").count(), 2);
     run(
         &js,
         r#"
-let prevented = 0;
-buttons(root)[2].onclick({ stopPropagation() {}, preventDefault() { prevented++; } });
-buttons(root)[0].onclick({ stopPropagation() {} });
-if (prevented !== 1) throw Error(`prevented ${prevented} times`);
+const event = (calls) => ({ preventDefault: () => calls.push('prevent'), stopPropagation: () => calls.push('stop') });
+for (const at of [4, 5, 6, 7]) {
+  const calls = [];
+  buttons(root)[at].onclick(event(calls));
+  // A press never bubbles; the action adds its own two calls.
+  if (calls.join() !== 'stop,prevent,stop') throw Error(`button ${at}: ${calls}`);
+}
 advance(100);
 const log = walk(root)[0];
-if (log !== 'b3 a3 late') throw Error(log);
-if (prevented !== 1) throw Error('a timer used an old event');
+if (log !== 'b3 b5 b6 b10 late') throw Error(log);
 "#,
     );
 }
+
+/// A shared component bubbles the keys its caller's action lets through, as one that is
+/// written in place does. Both refuse an event that the commands cannot act on.
+#[test]
+fn a_component_keeps_the_rules_of_its_handlers_events() {
+    let source = |uses: usize, event: &str| {
+        let uses = "      Box(act=only)\n".repeat(uses);
+        format!(
+            r#"component App:
+  state last = ""
+  action only(name: string):
+    last = name
+    if name == "Enter":
+      stopPropagation()
+  view:
+    column:
+      text last
+{uses}
+component Box:
+  props:
+    act: action(string)
+  view:
+    column {event}:
+      text "box"
+"#
+        )
+    };
+    for uses in [1, 2] {
+        let html = super::tests::component_page(CALLS, &source(uses, "tabindex=0 keydown=act"));
+        assert_eq!(html.contains("function _c0("), uses == 2);
+        let (before, _) = html.split_once(r#",event:["keydown""#).unwrap();
+        let (_, handler) = before.rsplit_once("press:e=>{").unwrap();
+        assert!(handler.starts_with("turn("), "{uses} uses: {handler}");
+        let refused = source(uses, "tabindex=0 focus=act(\"Enter\")");
+        let (_dir, result) = crate::tests::build_app(CALLS, &refused, false);
+        assert_ne!(result.exit_code, 0, "{uses} uses");
+        let message = &result.findings[0].message;
+        assert!(
+            message.contains("stopPropagation needs"),
+            "{uses} uses: {message}"
+        );
+    }
+}
+
+const CALLS: &str =
+    r#"{"name":"calls","id":"com.example.calls","app":{"id":"com.example.calls","name":"calls"}}"#;

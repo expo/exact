@@ -208,7 +208,8 @@ fn emit_action_prop_arg(
     let rem_params: Vec<String> = (0..remaining)
         .map(|i| format!("p{}", curried_count + i))
         .collect();
-    let event = crate::commands::callback_event(plan);
+    // The handler that calls the prop refuses an event that cannot be acted on.
+    let event = crate::commands::callback_event(plan, ua.target, None).unwrap_or_default();
     let mut curried_vals = Vec::with_capacity(curried_count);
     // The caller evaluates every argument before it checks one.
     let mut checks = String::new();
@@ -242,6 +243,7 @@ fn emit_action_prop_arg(
         } else {
             let mut action_scope = scope.clone();
             action_scope.ordered = true;
+            action_scope.callback_event = event.is_some();
             census.action_expression(plan, ua.target, &action_scope, &site)
         };
     for (index, param) in target.params.iter().enumerate().skip(curried_count) {

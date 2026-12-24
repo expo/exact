@@ -4,8 +4,8 @@ use crate::control_emission::optional;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::props::{self, idref};
-use exact_plan::{Code, EventKind, Opcode};
-use std::{cell::Cell, rc::Rc};
+use exact_plan::{ActionsId, Code, EventKind, Opcode};
+use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
 const ROWS: &[(&str, &str)] = &[("showModal", "dialog"), ("close", "dialog")];
 /// The dialog transaction's helper, in order. A part marked `true` is the popover stack: it
@@ -51,9 +51,7 @@ pub(crate) struct Selection {
     pub(crate) block_moves: Cell<bool>,
     outbound: bool,
     blur: bool,
-    event_commands: bool,
-    /// A component receives an action that acts on the event.
-    event_callbacks: bool,
+    pub(crate) event_commands: bool,
     module_command: bool,
     pub(crate) scheme: bool,
     pub(crate) locale: bool,
@@ -83,14 +81,70 @@ pub(crate) fn requires_sync_activation(plan: &Plan) -> bool {
     selected(plan).activation_gated_handler
 }
 
-/// The argument that gives a component's callback the event of the handler that runs it.
-pub(crate) fn callback_event(plan: &Plan) -> Option<String> {
-    selected(plan).event_callbacks.then(|| "e".to_owned())
+/// The event commands `action` can run, itself or through the actions a component receives.
+fn event_commands<'a>(plan: &'a Plan, action: ActionsId) -> BTreeSet<&'a str> {
+    let mut names = BTreeSet::new();
+    if !selected(plan).event_commands {
+        return names;
+    }
+    let (mut seen, mut pending) = (BTreeSet::new(), vec![action]);
+    while let Some(action) = pending.pop() {
+        for target in plan.action_targets(vec![action]) {
+            if !seen.insert(target.0) {
+                continue;
+            }
+            for i in crate::active::walk(plan, vec![plan.action(target).body]) {
+                match i.op {
+                    Opcode::CallActionProp => pending.push(ActionsId(i.args[0] as u32)),
+                    Opcode::Command => {
+                        let name = plan.str(exact_plan::StrId(i.args[0] as u32));
+                        if matches!(name, "preventDefault" | "stopPropagation") {
+                            names.insert(name);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    names
+}
+
+/// The event argument of a component's callback, when `action` acts on the event. The
+/// handler's kind must admit the command, as it must for an action on the element itself.
+pub(crate) fn callback_event(
+    plan: &Plan,
+    action: ActionsId,
+    handler: Option<EventKind>,
+) -> Result<Option<String>, String> {
+    let names = event_commands(plan, action);
+    let refused = |name: &&&str| handler.is_some_and(|event| !admits(event, name));
+    match names.iter().find(refused) {
+        Some(name) => Err(unlowered(name)),
+        None => Ok((!names.is_empty()).then(|| "e".to_owned())),
+    }
+}
+
+/// Whether a handler of this kind can run the event command.
+fn admits(event: EventKind, name: &str) -> bool {
+    use EventKind as E;
+    crate::events::keyboard(event)
+        || matches!(
+            event,
+            E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
+        )
+        || name == "preventDefault" && matches!(event, E::Wheel | E::Cancel | E::Beforeunload)
+}
+
+fn unlowered(name: &str) -> String {
+    format!(
+        "browser Command {name} needs its declared web lowering; use a supported browser command"
+    )
 }
 
 #[derive(Clone)]
 pub(crate) struct HandlerSite {
-    event: exact_plan::EventKind,
+    pub(crate) event: exact_plan::EventKind,
     node: usize,
     body: Code,
     captures_row: Rc<Cell<bool>>,
@@ -104,6 +158,17 @@ pub(crate) fn handler_body(
     node: exact_plan::NodesId,
     site: &str,
 ) -> (String, bool) {
+    if let Some((_, index)) = plan.component_action_prop(handler.action) {
+        let event = callback_event(plan, handler.action, Some(handler.event));
+        let event = event.unwrap_or_else(|why| {
+            census.refuse(site, why);
+            None
+        });
+        let count = plan.action(handler.action).params.len;
+        let args = (0..count).map(|i| format!("p{i}")).chain(event);
+        let args = crate::resource::comma(args);
+        return (format!("$f[{index}]({args});"), false);
+    }
     let command_scope = browser(plan).then(|| {
         let mut command_scope = if handler.args.len != 0 {
             scope.with_command_args(handler.args)
@@ -221,13 +286,6 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 }
             }
         }
-        if seen.event_commands {
-            let callbacks = plan.component_use_actions.iter().map(|a| a.target);
-            let targets = plan.action_targets(callbacks.collect());
-            let bodies = targets.into_iter().map(|id| plan.action(id).body);
-            seen.event_callbacks = reached(plan, bodies.collect())
-                .any(|name| matches!(name, "preventDefault" | "stopPropagation"));
-        }
         seen.focus |= seen.context
             || plan.facts.mounted_refs
             || seen.geometry
@@ -277,8 +335,7 @@ fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str
 pub(crate) fn handles_key(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
     crate::events::keyboard(handler.event)
         && (crate::events::key_record(plan, handler)
-            || reached(plan, vec![plan.action(handler.action).body])
-                .any(|name| matches!(name, "preventDefault" | "stopPropagation")))
+            || !event_commands(plan, handler.action).is_empty())
 }
 
 pub(crate) fn dialog_command(plan: &Plan, i: &exact_plan::bytecode::Instruction) -> bool {
@@ -407,6 +464,7 @@ pub(crate) fn lower(
     name: &str,
     args: &[String],
     handler: Option<&HandlerSite>,
+    callback: bool,
 ) -> Result<String, String> {
     if name == "setScheme" {
         let [value] = args else {
@@ -492,33 +550,16 @@ pub(crate) fn lower(
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
         }
         ("preventDefault" | "stopPropagation", [])
-            if handler.is_some_and(|site| {
-                use exact_plan::EventKind as E;
-                crate::events::keyboard(site.event)
-                    || matches!(
-                        site.event,
-                        E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
-                    )
-            }) =>
+            if handler.is_some_and(|site| admits(site.event, name)) =>
         {
             return Ok(format!("browserCommands.push([()=>e.{name}()]);"));
         }
-        // A component's callback takes the event of the handler that runs it. A timer has none,
-        // and some handlers pass a plain object.
-        ("preventDefault" | "stopPropagation", []) if handler.is_none() => {
-            return Ok(format!(
-                "if(typeof e!=='undefined')browserCommands.push([()=>e?.{name}?.()]);"
-            ));
+        // A timer can also run a component's callback, then without an event.
+        ("preventDefault" | "stopPropagation", []) if callback => {
+            return Ok(format!("browserCommands.push([()=>e?.{name}()]);"));
         }
-        ("preventDefault", [])
-            if handler.is_some_and(|site| {
-                matches!(
-                    site.event,
-                    EventKind::Wheel | EventKind::Cancel | EventKind::Beforeunload
-                )
-            }) =>
-        {
-            return Ok("browserCommands.push([()=>e.preventDefault()]);".into());
+        ("preventDefault" | "stopPropagation", []) if handler.is_none() => {
+            return Ok(String::new());
         }
         ("showPopover" | "togglePopover", [_, _]) | ("hidePopover", [_]) => {
             return Ok(target_command("popoverCommand"));
@@ -593,7 +634,7 @@ pub(crate) fn lower(
         _ => {}
     }
     let Some((_, tag)) = ROWS.iter().find(|(command, _)| *command == name) else {
-        return Err(format!("browser Command {name} needs its declared web lowering; use a supported browser command"));
+        return Err(unlowered(name));
     };
     let [argument] = args else {
         return Err(format!("browser Command {name} needs one target id"));
