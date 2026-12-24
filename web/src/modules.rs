@@ -175,10 +175,7 @@ impl Modules {
             ext.to_owned()
         });
         for (ext, pkg) in packages {
-            let slug = pkg
-                .split_once('/')
-                .filter(|(scope, _)| *scope == "@exact")
-                .map_or(ext, |(_, name)| name);
+            let slug = pkg.strip_prefix("@exact/").unwrap_or(ext);
             if pkg.starts_with("local/") {
                 let (path, activation) =
                     local::bundle(app, pkg, &mut views, assets, &mut local_grants)?;
@@ -206,9 +203,7 @@ impl Modules {
                     assets.insert(path(name), bytes);
                 }
                 loaders.insert(ext.to_owned(), path(files[0].0));
-                if matches!(slug, "auth-session" | "oauth") {
-                    needs_auth_callback = true;
-                }
+                needs_auth_callback |= matches!(slug, "auth-session" | "oauth");
             } else if let Some(entry_path) = resolve_interface_provider(plan, map, app, ext, pkg)? {
                 let bytes = std::fs::read(&entry_path).map_err(|e| {
                     format!("Package {pkg} web provider {}: {e}", entry_path.display())
