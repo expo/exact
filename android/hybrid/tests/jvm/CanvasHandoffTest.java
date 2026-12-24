@@ -1217,6 +1217,31 @@ final class CanvasHandoffTest {
         }
     }
 
+    private void boundsInsideAMovingPanel() {
+        var panel = scene.getNodes().get(1);
+        panel.setBorderRight(1);
+        panel.setBorderBottom(1);
+        panel.setClipEnabled(true);
+        panel.setClipW(399);
+        panel.setClipH(699);
+        var button = new SceneNode(4);
+        button.setKind(KIND_BOX);
+        button.setParentId(1);
+        button.setFlags(FLAG_PRESSABLE);
+        button.setLabel("Close");
+        button.setX(10);
+        button.setY(40);
+        button.setWidth(200);
+        button.setHeight(40);
+        panel.setChildren(new int[]{4});
+        scene.getNodes().put(4, button);
+        panel.setLayoutSample$main(new double[]{0, 0, 120, 62});
+        canvas.layoutFrame$main();
+        var bounds = new android.graphics.Rect();
+        canvas.getAccessibilityNodeProvider().createAccessibilityNodeInfo(4).getBoundsInScreen(bounds);
+        expect(bounds.equals(new android.graphics.Rect(10, 40, 119, 61)), "bounds inside a moving panel " + bounds);
+    }
+
     private static void rippleHostReportsItsFrames() {
         for (boolean hardware : new boolean[]{true, false}) {
             var view = new android.view.View(new Context());
@@ -1233,6 +1258,7 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().detachBreaksClickCount();
         rippleHostReportsItsFrames();
         new CanvasHandoffTest(false).rippleWhileItsPanelMoves();
+        new CanvasHandoffTest(false).boundsInsideAMovingPanel();
         ScaledField.run();
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, true);
         new CanvasHandoffTest(false).fadeOverlay(KIND_NATIVE_VIEW, false);

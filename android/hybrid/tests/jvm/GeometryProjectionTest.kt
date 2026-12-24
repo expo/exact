@@ -430,15 +430,19 @@ internal fun testClosingPanel() {
     scene.layoutMotion.read(panel, ByteBuffer.allocate(24), true)
     scene.rebuildGestureAncestors()
     check(scene.gestureAncestors.containsAll(listOf(1, 2)))
+    // Nothing is recorded for a leaf, and it is skipped while it is out of view.
+    scene.layoutMotion.read(button, ByteBuffer.allocate(24), true)
+    scene.rebuildGestureAncestors()
+    check(3 !in scene.gestureAncestors && button.canCull(scene, null))
 
     val primitives = CanvasPrimitives(
         1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
     )
-    fun painted(): Float {
-        var edge = 0f
+    fun painted(): List<Float> {
+        var edge = emptyList<Float>()
         val canvas = object : Canvas() {
             override fun clipRect(left: Float, top: Float, right: Float, bottom: Float): Boolean {
-                edge = bottom
+                edge = listOf(right, bottom)
                 return true
             }
         }
@@ -453,14 +457,14 @@ internal fun testClosingPanel() {
     fun edited() = place.resolve(scene, field, 0, 1f) && place.bottom > place.top
     fun settled(moment: String) {
         check(tap(101f) == 0 && tap(120f) == 0 && explore(120f) != 3) { "$moment: the closed panel takes no touch" }
-        check(painted() == 1f && map() == null && video() == null && !edited()) { "$moment: the closed panel is empty" }
+        check(painted()[1] == 1f && map() == null && video() == null && !edited()) { "$moment: the closed panel is empty" }
     }
     settled("before")
     // The box is still 62 tall and 20 above its place, so its content ends at 141.
     panel.layoutSample = doubleArrayOf(0.0, 80.0, 200.0, 62.0)
     check(tap(95f) == 3 && tap(119f) == 3 && tap(85f) == 0)
     check(explore(95f) == 3 && explore(85f) != 3)
-    requireHybridEquals(61f, painted(), "the canvas clips at the edge shown")
+    check(painted() == listOf(199f, 61f)) { "the canvas clips at the edge shown" }
     val shown = checkNotNull(map())
     requireHybridEquals(120f, shown.topDp, "the native view moves with the panel")
     requireHybridEquals(21f, shown.localClipBottomDp, "and ends at the edge shown")
@@ -470,6 +474,8 @@ internal fun testClosingPanel() {
     panel.layoutSample = doubleArrayOf(0.0, 80.0, 200.0, 22.0)
     check(tap(95f) == 3 && tap(105f) == 0 && explore(95f) == 3 && explore(105f) != 3)
     check(map() == null && video() == null && !edited()) { "the edge has passed the overlays" }
+    panel.layoutSample = doubleArrayOf(0.0, 80.0, 120.0, 62.0)
+    check(painted() == listOf(119f, 61f)) { "a panel that narrows clips at its right edge" }
     panel.layoutSample = null
     settled("after")
 }
