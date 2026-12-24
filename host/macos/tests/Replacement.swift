@@ -1,12 +1,11 @@
 import AppKit
 
 typealias SceneTextAreaScroll = NSScrollView
-func macViewIsDark(_ view: NSView) -> Bool { false }
+
 final class SessionView {
   var changes: [String] = []
   var generation: UInt32 = 1
   var settled = true
-  let isDarkAppearance = false
   @discardableResult func deliverFieldText(nodeId: UInt32, value: String) -> Bool {
     changes.append(value)
     return true
