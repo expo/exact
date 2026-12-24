@@ -254,13 +254,18 @@ pub(crate) fn fills_slider(rules: &BTreeSet<String>) -> bool {
     rules.iter().any(fill)
 }
 
+pub(crate) const SCRIPT_ROOT: &str = "document.currentScript.parentElement";
+
+/// The code that keeps a slider's fill at its value, under the element that `root` names.
+pub(crate) fn slider_paint(root: &str) -> String {
+    include_str!("slider.js").replacen(SCRIPT_ROOT, root, 1)
+}
+
 /// A route template brings the rules that the opening document may lack.
 pub(crate) fn install_rules(plan: &Plan) -> String {
     let parts = plan.facts.part_rules.take();
     let fill = optional(fills_slider(&parts), || {
-        let slider = include_str!("slider.js");
-        let slider = slider.replace("document.currentScript.parentElement", "r");
-        format!("if(!r._rangePaint){slider}")
+        format!("if(!r._rangePaint){}", slider_paint("r"))
     });
     let rules: String = parts
         .into_iter()

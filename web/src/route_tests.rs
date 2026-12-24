@@ -443,6 +443,12 @@ fn seeded_shared_route_template_brings_its_rules() {
         let text = std::str::from_utf8(&site.files[file]).unwrap();
         text.contains(part)
     };
+    assert!(has(
+        "routes/9.html",
+        "document.currentScript.remove();</script>"
+    ));
+    let guarded = |file: &String| has(file, "if(!r._rangePaint){");
+    assert!(site.files.keys().any(guarded), "one painter for a page");
     for part in [
         ":where([data-exact-material=glass])",
         "--exact-slider-fill:#112233",

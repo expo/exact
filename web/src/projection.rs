@@ -421,7 +421,11 @@ pub(crate) fn project_plan<'p>(
     page.has_inline_script |= page.html.len() > before;
     let tail = page.html.len();
     if props::fills_slider(&plan.facts.part_rules.borrow()) {
-        page.run_once(include_str!("slider.js"));
+        let fragment = context.census.fragment.as_deref();
+        // A routed page adopts its children by position too.
+        page.adopts |= plan.router.is_some() && fragment.is_none();
+        let root = fragment.map_or(props::SCRIPT_ROOT.into(), crate::embed_build::fragment_root);
+        page.run_once(&props::slider_paint(&root));
     }
     // Route templates reuse the opening document's styles and tooltip handler.
     if live {
