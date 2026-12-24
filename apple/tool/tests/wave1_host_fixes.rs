@@ -355,6 +355,7 @@ final class SessionView: UIView {
     return true
   }
   func open(_ location: String, launching: Bool = false) {}
+  func flushWindowResize() {}
   func dispose() {}
   func exportWindowRestorationActivity() -> NSUserActivity? { nil }
   func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { false }
