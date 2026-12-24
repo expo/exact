@@ -729,6 +729,7 @@ fn seeded_scoped_rules_and_jar_metadata() {
             &[
                 ("sdk/Bridge.class", b"class", 0),
                 ("sdk/Model.class", b"class", 0),
+                ("sdk/Tag.class", b"class", 0),
                 ("META-INF/proguard/bridge.pro", rules, 8),
             ],
             false,
@@ -751,7 +752,9 @@ fn seeded_scoped_rules_and_jar_metadata() {
             "{error}"
         );
     }
-    library(b"-keep, allowoptimization class sdk.Bridge, sdk.Model { *; }");
+    library(
+        b"-keep, allowoptimization class sdk.Bridge, sdk.Model { *; }\n-keep @interface sdk.Tag",
+    );
     crate::check_manifests(&plan, &root, 29).unwrap();
     stage_android_native_views(&plan, &root, &out).unwrap();
     let inventory: serde_json::Value =
@@ -759,7 +762,10 @@ fn seeded_scoped_rules_and_jar_metadata() {
     let groups = inventory["rules"].as_array().unwrap();
     let receipt: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("ExactKeep.json")).unwrap()).unwrap();
-    assert_eq!(receipt[1], serde_json::json!(["sdk.Bridge", "sdk.Model"]));
+    assert_eq!(
+        receipt[1],
+        serde_json::json!(["sdk.Bridge", "sdk.Model", "sdk.Tag"])
+    );
     let archive = inventory["artifacts"]
         .as_array()
         .unwrap()

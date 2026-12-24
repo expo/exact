@@ -60,7 +60,7 @@ impl Runtime {
                 };
                 let mut options = options.split(',').map(str::trim);
                 let names = spec.split('{').next().unwrap();
-                if !matches!(kind, "class" | "interface" | "enum")
+                if !matches!(kind, "class" | "interface" | "@interface" | "enum")
                     || options.next() != Some("-keep")
                     || !options.all(|s| {
                         matches!(
