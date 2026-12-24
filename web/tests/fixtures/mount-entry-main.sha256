@@ -13,8 +13,8 @@
 # The root release page emits fixed GET URLs and evaluates independent gates once per update.
 # Development pages print why a turn was refused.
 d2bd3f6bc2c71618bdb79b19edc247b9c6a886bb0c241c507b0ef39fd62d7071  root-false
-1f41ac0cfef811686bac15385a7c89951d888c37a7107f89b68c447f60de8ca0  root-true
+0833d0b09da670ab75ed1d41f517a48bf637ed4060edae4d28e961dc6a313a10  root-true
 4e787c48f9113eec8669176c20db13047b6ba53e5934880e00ade2ddbc38d139  keyed-false
-64d2f63bc07866dcbf716a147c5961b96e80272ba47120ef7701065077e5e9bc  keyed-true
+f5b7e9818bd8bf688db36e0fcab6aaa6c2d6f74d74918ad1b385a105138e6253  keyed-true
 adc93e5b9bf626388b64f444cfe7be08159618ffe3bb35e06df3dd1e3137d92e  auth-false
-f61036d5a67aa5a27004353ac28fe3b53dfae9cd23b9c452bf05aeffb4f90a31  auth-true
+1321523033bc5aa0a5f295c8b4da07e764135fa9367b2a1c20326f97beb830fd  auth-true

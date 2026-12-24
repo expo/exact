@@ -1,6 +1,6 @@
 //! Static and live attribute rows share their element scope and value printer.
 pub(crate) use super::nodes::Target;
-use crate::control_emission::{choose, optional, pick};
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
@@ -101,6 +101,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ImageSource => Attribute("src", Printer::Image, Target::Image),
         P::Decoding => Attribute("decoding", Printer::String, Target::Image),
         P::DefaultSurface => Inert("the browser paints its default popover surface"),
+        P::ProgressiveBlurRadius => Elsewhere("a rule sets the radius of the material's layer"),
         P::GlassGroup => Inert("a glass group draws nothing and changes no layout off Apple hosts"),
         P::SafeAreaExtend => Inert("the browser paints the image within its authored box"),
         P::Loading => Attribute("loading", Printer::String, Target::Image),
@@ -548,12 +549,12 @@ pub(crate) fn offsets(plan: &Plan) -> bool {
 
 fn state_attribute(node: &exact_plan::NodesRow, binding: &exact_plan::BindingsRow) -> bool {
     use exact_kernel_style::NodeType;
-    binding.kind == exact_plan::BindingKind::Prop
-        && (binding.id == PropId::BackgroundMaterial as u16
-            || matches!(
+    paint_parts::is_material(binding)
+        || binding.kind == exact_plan::BindingKind::Prop
+            && matches!(
                 NodeType::from_wire(node.node_type),
                 Some(NodeType::SvgFilter | NodeType::SvgFe)
-            ))
+            )
 }
 
 /// The document's markup already holds everything this binding can show.
@@ -641,11 +642,8 @@ pub(crate) fn attribute(
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) && plan.is_some() {
         return Ok(String::new());
     }
-    if id == PropId::BackgroundMaterial {
-        let name = value.as_str();
-        return Ok(optional(paint_parts::material(plan, name)?, || {
-            html_attribute("data-exact-material", name.unwrap_or_default())
-        }));
+    if paint_parts::MATERIAL.contains(&id) {
+        return paint_parts::material_attribute(plan, id, value, tag);
     }
     if id == PropId::Dataset {
         let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
@@ -796,11 +794,7 @@ fn expression(
         if !plan.facts.fragment_href.get() && routes::fragment_link(plan, code) {
             plan.facts.fragment_href.set(true);
         }
-        return Ok(if plan.facts.route_options.external_paths.is_empty() {
-            format!("href:routeHref({value})")
-        } else {
-            format!("...((s,h=routeHref(s))=>({{href:h,'data-exact-local':+(s!==h)}}))({value})")
-        });
+        return Ok(routes::link(plan, code, value).0);
     }
     let (name, printer) = row(id, tag, namespace)?;
     let value = if matches!(printer, Printer::Presence | Printer::InversePresence) {
@@ -952,8 +946,8 @@ pub(crate) fn expression_scoped(
             .map(|text| Ok(format!("'{name}':{}", crate::resource::quote(&text))))
             .unwrap_or_else(|| Err(format!("property {} has no site value", id.name())));
     }
-    if id == PropId::BackgroundMaterial {
-        return paint_parts::live_material(plan, code, scope);
+    if paint_parts::MATERIAL.contains(&id) {
+        return paint_parts::live_material(plan, site, id, code, scope, tag);
     }
     if tag == "a" && ns == super::nodes::HTML {
         let target_lit = direct(plan, site, PropId::Target);
@@ -1408,6 +1402,7 @@ pub(crate) fn attribute_at(
     {
         return Ok(String::new());
     }
+    let tag = paint_parts::layer_tag(plan, site, id, tag);
     let mut out = attribute(Some(plan), id, value, tag, ns)?;
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(" data-exact-own-ink");

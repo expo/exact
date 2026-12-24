@@ -75,6 +75,15 @@ impl SourceMap {
                 .collect();
             errors.push(error);
         }
+        for &span in &sites.frame_sizing {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!(
+                    "`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web."
+                ),
+            ));
+        }
         if let Some(span) = sites.backdrop {
             errors.push(refusal(
                 "lower-attr-tag",
