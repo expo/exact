@@ -208,6 +208,23 @@ class CanvasProbe : Instrumentation() {
         checkNotNull(result).getOrThrow()
     }
 
+    internal fun checkThemeBars(window: android.view.Window, attached: Boolean) {
+        check(window.decorView.isAttachedToWindow == attached)
+        val status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+        val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        val both = status or navigation
+        val controller = checkNotNull(window.insetsController)
+        for (dark in listOf(false, true)) {
+            controller.setSystemBarsAppearance(if (dark) both else 0, both)
+            window.applySystemBarAppearance(dark)
+            val expected = if (attached) {
+                if (dark) status else navigation
+            } else if (dark) 0 else both
+            val actual = controller.systemBarsAppearance and both
+            check(actual == expected) { "Bar flags $actual, expected $expected for dark=$dark attached=$attached" }
+        }
+    }
+
     private fun checkStatusBars() {
         val activity = startActivitySync(
             Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -235,10 +252,8 @@ class CanvasProbe : Instrumentation() {
             frame("launch") {
                 val window = android.app.Dialog(activity).window!!
                 window.applyEdgeToEdge(Color.WHITE)
-                val controller = window.insetsController!!
-                controller.setSystemBarsAppearance(0, mask)
-                window.applySystemBarAppearance(false)
-                check(controller.systemBarsAppearance and mask != 0) { "Missing light theme before attachment" }
+                checkThemeBars(window, attached = false)
+                checkThemeBars(activity.window, attached = true)
                 view = probeCanvas(activity, scene)
                 // A video suppresses the preview, but Back still owns the icons.
                 view.videoAncestorCheck = { true }
