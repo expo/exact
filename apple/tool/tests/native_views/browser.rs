@@ -226,6 +226,7 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
     let serve = std::thread::spawn(move || {
         let mut held = vec![];
         let mut followed_redirect = false;
+        let mut fetched_download = false;
         for connection in server.incoming() {
             let mut stream = connection.unwrap();
             stream
@@ -250,12 +251,18 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
                 continue;
             }
             followed_redirect |= path == "/redirect-target";
+            fetched_download |= path == "/ordinary-download";
             if path == "/redirect" {
                 let _ = stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: /redirect-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 continue;
             }
-            if path == "/receipt" {
-                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=receipt.txt\r\nContent-Length: 7\r\nConnection: close\r\n\r\nreceipt");
+            if matches!(path, "/receipt" | "/quoted") {
+                let disposition = if path == "/receipt" {
+                    "  \t AtTaChMeNt "
+                } else {
+                    r#""attachment""#
+                };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: {disposition}; filename=receipt.txt\r\nContent-Length: 7\r\nConnection: close\r\n\r\nreceipt");
                 continue;
             }
             let mut page = format!(
@@ -270,6 +277,7 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}"
             );
         }
+        assert!(!fetched_download, "an ordinary tab fetched a download");
         assert!(!followed_redirect, "the download followed a redirect");
     });
     let result = run(bin.to_str().unwrap(), &[format!("http://{address}")]);
@@ -301,6 +309,9 @@ fn reading_desk_composes_the_browser() -> exact_apple_tool::Result<()> {
             "-lExactWebview",
             "-lExactAppModules",
             "-lExactModules",
+            app.join("modules/reading-desk/macos/ArticleFiles.swift")
+                .to_str()
+                .unwrap(),
             app.join("tests/ReadingDesk.swift").to_str().unwrap(),
             "-o",
             bin.to_str().unwrap(),

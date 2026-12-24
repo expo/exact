@@ -7,10 +7,11 @@ then run `exact build macos --unsigned` from this directory.
 
 Select **Float or dock** to move the article into a floating panel.
 Closing the panel returns the same page and history to the main window.
-In either window, focus the article to use Command–[ and Command–] for
-history and Command–R to reload. **Compare snapshot** toggles between
-an image held in memory and the live page. **Toggle inspection** makes
-the article available to Web Inspector for this mount.
+Select **Focus article** to give the article keyboard focus in either
+window. Use Command–[ and Command–] for history and Command–R to reload.
+**Compare snapshot** toggles between an image held in memory and the
+live page. **Toggle inspection** makes the article available to Web
+Inspector for this mount.
 
 The article's native provider uses the browser package already selected
 by the reference page. It declares four app capabilities in
@@ -19,8 +20,10 @@ by the reference page. It declares four app capabilities in
 macOS 27 and later, geolocation. It offers files only through a foreground
 system picker for the main frame. Downloads need macOS 15.2 or later,
 where WebKit can confirm user initiation. The app refuses download
-redirects and requires a new filename in the save sheet.
+redirects. Choose a new filename in the save sheet. Even if you confirm
+**Replace**, the sheet asks for another name and leaves the file intact.
 
-The loopback test declines a download in an inactive window and cancels
-a redirect. A separate delegate saves a seven-byte attachment in a
-temporary folder. Neither case opens a file picker.
+The loopback test opens and cancels both file sheets in the focused
+panel. It also declines unrequested downloads, refuses a download in an
+inactive window and cancels a redirect. A separate delegate saves a
+seven-byte attachment in a temporary folder.

@@ -1,7 +1,8 @@
 import AppKit
 import WebKit
 
-@MainActor final class ArticleFiles: NSObject, WKUIDelegate, WKDownloadDelegate {
+@MainActor
+final class ArticleFiles: NSObject, WKUIDelegate, WKDownloadDelegate, NSOpenSavePanelDelegate {
   weak var page: WKWebView?
   var status: ((String) -> Void)?
   private var picker: NSSavePanel?
@@ -71,18 +72,26 @@ import WebKit
     }
     let panel = NSSavePanel()
     panel.nameFieldStringValue = URL(fileURLWithPath: suggestedFilename).lastPathComponent
-    panel.message = "Save a file from \(response.url?.host ?? "this page")"
+    panel.delegate = self
+    panel.message =
+      "Choose a new filename for the download from \(response.url?.host ?? "this page")."
     guard await confirm(panel, in: window), let url = panel.url else {
       status?("Download cancelled")
-      return nil
-    }
-    guard !FileManager.default.fileExists(atPath: url.path) else {
-      status?("Choose a new filename to save the download")
       return nil
     }
     transfers.insert(download)
     status?("Downloading")
     return url
+  }
+
+  func panel(_ sender: Any, validate url: URL) throws {
+    if FileManager.default.fileExists(atPath: url.path) {
+      throw CocoaError(
+        .fileWriteFileExists,
+        userInfo: [
+          NSLocalizedDescriptionKey: "Choose a new filename to save the download."
+        ])
+    }
   }
 
   func downloadDidFinish(_ download: WKDownload) {

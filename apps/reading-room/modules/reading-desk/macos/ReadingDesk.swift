@@ -67,6 +67,7 @@ private final class Article: LocalReadingDesk_ArticlePane {
     case .focus:
       pane.showPage()
       page.isHidden = false
+      page.window?.makeKeyAndOrderFront(nil)
       try tab.command("focus", args: [:])
     case .toggle:
       pane.showPage()

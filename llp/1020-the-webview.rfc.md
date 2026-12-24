@@ -72,10 +72,16 @@ owns the instance until `destroy()`. There is no lookup by window or tag.
 Only a caller that supplies a download delegate receives downloads.
 A navigation must pass the tab's origin check and target the main frame.
 The app owns the destination, redirect policy, user confirmation and
-cancellation. Ordinary tabs cancel downloads. Apps declare the capabilities
-of their own providers and approve them in the manifest (LLP 1172.008.003).
+cancellation. Ordinary tabs cancel downloads. WebKit interrupts the load
+when it hands off or cancels a download. That interruption produces no
+load failure. Apps declare their providers' capabilities and approve
+them in the manifest (LLP 1172.008.003).
+
+Focusing a floating article makes the panel key so it receives keyboard
+input and can present file sheets. Reading Room validates the filename
+in the save sheet. WebKit requires a new file at the chosen URL.
 
 Run `cargo test -p exact-apple-tool --test native_views reading_desk -- --include-ignored`
 for provider composition, grant refusals, focused shortcuts in both
-windows, snapshots across navigation, inspection, redirect cancellation
-and both download paths.
+windows, snapshots, inspection, file sheets and redirect cancellation.
+Run `cargo test -p exact-apple-tool --lib reading_desk` for provider order.

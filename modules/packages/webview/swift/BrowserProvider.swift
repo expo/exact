@@ -152,10 +152,9 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
   {
     guard allows(response.response.url) else { return .cancel }
     let disposition = (response.response as? HTTPURLResponse)?.value(
-      forHTTPHeaderField: "Content-Disposition")
-    if response.canShowMIMEType && disposition?.lowercased().hasPrefix("attachment") != true {
-      return .allow
-    }
+      forHTTPHeaderField: "Content-Disposition")?.prefix { $0 != ";" }
+      .trimmingCharacters(in: CharacterSet(charactersIn: " \t\"")).lowercased()
+    if response.canShowMIMEType && disposition != "attachment" { return .allow }
     return response.isForMainFrame && downloads != nil ? .download : .cancel
   }
 
@@ -178,10 +177,9 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    let token = document
     evaluateJavaScript(
       "document.querySelector('link[rel~=icon i]')?.href ?? ''", in: nil, in: .defaultClient
-    ) { [weak self] result in
+    ) { [weak self, token = document] result in
       guard let self, document == token, case .success(let value) = result,
         let address = value as? String, allows(URL(string: address))
       else { return }
@@ -191,6 +189,9 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    let failure = error as NSError
+    let interrupted = failure.code == WebKitErrorFrameLoadInterruptedByPolicyChange
+    if interrupted && failure.domain == "WebKitErrorDomain" { return }
     if (error as? URLError)?.code != .cancelled { owner?.failure(error) }
   }
 
@@ -198,7 +199,7 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
     _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
     withError error: Error
   ) {
-    if (error as? URLError)?.code != .cancelled { owner?.failure(error) }
+    self.webView(webView, didFail: navigation, withError: error)
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

@@ -5,8 +5,18 @@ import LocalReadingDesk
 import WebKit
 
 @main struct ReadingDeskTest {
-  @MainActor static func main() async throws {
+  @MainActor static func main() {
     _ = NSApplication.shared
+    Task {
+      do {
+        try await exercise()
+        exit(0)
+      } catch { fatalError(String(describing: error)) }
+    }
+    NSApp.run()
+  }
+
+  @MainActor static func exercise() async throws {
     let base = CommandLine.arguments[1]
     var reports = [String]()
     let events = ExactNativeEvents(
@@ -67,6 +77,7 @@ import WebKit
     let panel = page.window as! NSPanel
     precondition(panel.isVisible)
     try pane.command("focus", args: [:])
+    precondition(panel.isKeyWindow && NSApp.keyWindow === panel, "Focus left the panel inactive")
     precondition(!shortcut("[", in: window))
     precondition(shortcut("[", in: panel), "The floating page missed Back")
     try await wait("floating shortcut") {
@@ -74,6 +85,65 @@ import WebKit
     }
     precondition(shortcut("]", in: panel), "The floating page missed Forward")
     try await wait("forward") { page.title == "/second" && !page.isLoading }
+
+    let frames = Frames()
+    let controller = page.configuration.userContentController
+    controller.add(frames, name: "frame")
+    _ = try await page.evaluateJavaScript("void window.webkit.messageHandlers.frame.postMessage(0)")
+    try await wait("article frame") { frames.frame != nil }
+    controller.removeScriptMessageHandler(forName: "frame")
+    let frame = frames.frame!
+    var decisions = [WKPermissionDecision]()
+    page.uiDelegate!.webView!(
+      page, requestMediaCapturePermissionFor: frame.securityOrigin, initiatedByFrame: frame,
+      type: .cameraAndMicrophone
+    ) { decisions.append($0) }
+    if #available(macOS 27, *) {
+      page.uiDelegate!.webView!(
+        page, requestGeolocationPermissionFor: frame.securityOrigin, initiatedByFrame: frame
+      ) { decisions.append($0) }
+      try await wait("two permission decisions") { decisions.count == 2 }
+    } else {
+      try await wait("permission decision") { decisions.count == 1 }
+    }
+    precondition(decisions.allSatisfy { $0 == .deny })
+
+    if #available(macOS 15.2, *) {
+      try pane.setProps(["src": base + "/receipt"])
+      try await wait("unrequested download") {
+        reports.contains("Download declined") || panel.attachedSheet != nil
+      }
+      precondition(panel.attachedSheet == nil && page.url?.path == "/second")
+      precondition(!reports.contains("Download failed"))
+      reports.removeAll()
+      for upload in [true, false] {
+        try pane.command("focus", args: [:])
+        _ = try await page.evaluateJavaScript(
+          upload
+            ? "const file = document.createElement('input'); file.type = 'file'; file.click()"
+            : "const save = document.createElement('a'); save.href = '/receipt'; save.download = 'article.txt'; save.click()"
+        )
+        try await wait("file picker") {
+          panel.attachedSheet != nil || reports.contains("Download declined")
+        }
+        let sheet = panel.attachedSheet as! NSSavePanel
+        precondition((sheet is NSOpenPanel) == upload)
+        if !upload {
+          let existing = URL(fileURLWithPath: CommandLine.arguments[0])
+          precondition(sheet.delegate === page.uiDelegate)
+          // Swift cannot lower the optional throwing AppKit method through the protocol.
+          let files = ArticleFiles()
+          try files.panel(sheet, validate: existing.appendingPathExtension("unused"))
+          do {
+            try files.panel(sheet, validate: existing)
+            fatalError("Accepted an existing file")
+          } catch CocoaError.fileWriteFileExists {}
+        }
+        sheet.cancel(nil)
+        try await wait("closed picker") { panel.attachedSheet == nil }
+      }
+      try await wait("download cancellation") { reports.contains("Download cancelled") }
+    }
     panel.performClose(nil)
     precondition(page.window === window && page.canGoBack && !panel.isVisible)
     try pane.command("inspect", args: [:])
@@ -127,4 +197,14 @@ import WebKit
   }
 
   func downloadDidFinish(_ download: WKDownload) { finished = true }
+}
+
+@MainActor private final class Frames: NSObject, WKScriptMessageHandler {
+  var frame: WKFrameInfo?
+
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    frame = message.frameInfo
+  }
 }
