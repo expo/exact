@@ -538,7 +538,7 @@ fn the_small_emitter_names_every_refused_operation_on_the_same_node() {
   action change
     n = n + 1
   view
-    button press=change aria-label=(sin(n).toString()) aria-pressed=(cos(n) > 0)
+    button press=change aria-label=formatDecimal(n, 0) aria-pressed=((calendarDiff(n.toString(), "2024-01-01", "years") ?? 0) > 0)
       text "Change"
 "#,
     )
@@ -550,13 +550,13 @@ fn the_small_emitter_names_every_refused_operation_on_the_same_node() {
     assert!(
         reasons
             .iter()
-            .any(|reason| reason.contains("Call lowering (Sin)")),
+            .any(|reason| reason.contains("Call lowering (FormatDecimal)")),
         "{reasons:?}"
     );
     assert!(
         reasons
             .iter()
-            .any(|reason| reason.contains("Call lowering (Cos)")),
+            .any(|reason| reason.contains("Call lowering (CalendarDiff)")),
         "{reasons:?}"
     );
     assert!(!out.exists());

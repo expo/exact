@@ -41,8 +41,9 @@ others are called as functions.
 | `calendarDiff(from, to, "years" or "months")` | `option<number>`; whole years or months from one `YYYY-MM-DD` date to another, counted as an age is: a period completes when `to`'s month and day reach `from`'s (months compare the day), so a Feb 29 start completes a year on Mar 1 of a common year and a Jan 31 start a month on Mar 1, as Temporal's `PlainDate.until` counts with `largestUnit` `"years"` or `"months"`. When `to` is earlier, the count back, negated; `none` when either is not a real date | `calendarDiff("1990-05-10", "2026-05-09", "years")` is `some(35)` |
 | `max(a, b)` | Number | `max(3, 7)` is `7` |
 | `min(a, b)` | Number | `min(3, 7)` is `3` |
-| `sin(rad)` | Number; `Math.sin`, CSS's `sin()`. The native runners' `libm` gives the same bits on every target; the web's `Math.sin` may differ in the last bits | `sin(0)` is `0` |
-| `cos(rad)` | Number; `Math.cos`, CSS's `cos()`, computed as `sin` is (a point on a ring is `cx + r * cos(a)`, `cy + r * sin(a)`) | `cos(0)` is `1` |
+| `sqrt(x)` | Number. The correctly rounded square root preserves negative zero and gives NaN for negative inputs. | `sqrt(25)` is `5` |
+| `sin(rad)` | Number. Sine in radians, with the same digits on every host, including the web. | `sin(0)` is `0` |
+| `cos(rad)` | Number. Cosine in radians, computed as `sin` is. A point on a ring is `cx + r * cos(a)`, `cy + r * sin(a)`. | `cos(0)` is `1` |
 | `sum(xs)` | Number; a list of numbers added left to right from 0, as `xs.reduce((a, x) => a + x, 0)` (`sum([])` is `0`), a list step an item; `sum(xs.map(x => …))` totals a field | `sum([1, 2, 3])` is `6` |
 | `range(n)` | `number[]`; Exact's own, not the web's: the whole numbers from 0 to `n - 1` in order (`range(0)` is `[]`), a list step an item. `n` is a whole number at least 0: another literal is refused, and another computed value traps (`RangeCount`), refusing the commit that made it. `range(a, b)` is refused: the numbers from `a` are `range(b).slice(a)`, a window `range(n).slice(a, b)` | `range(4)` is `[0, 1, 2, 3]` |
 | `text.includes(substring)` | Boolean, case-sensitive literal substring | `"grocery".includes("roc")` is `true` |
@@ -272,7 +273,7 @@ Exact 3 runtimes do not yet execute all of them:
   table on macOS. Other native targets accept only the default `en-US` format
   locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
-  the compiler refuses `sin`, `cos`, `depth`, `params`,
+  the compiler refuses `depth`, `params`,
   `formatDecimal`, `calendarDiff`, `elementFromPoint`,
   `elementsFromPoint`, and `sharedFiles`.
   Live `formatNumber` calls support all four styles, including an optional

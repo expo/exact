@@ -770,7 +770,7 @@ impl Pass<'_> {
                 }),
                 None => Value::measured(first.size, Form::Number, input),
             },
-            Sin | Cos => Value::measured(ONE, Form::Number, input),
+            Sin | Cos | Sqrt => Value::measured(ONE, Form::Number, input),
             Trim => Value::measured(first.size, Form::Text, input),
             Stack => {
                 let size = self.graph.input(Input::RouteStack);

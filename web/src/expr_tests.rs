@@ -1,14 +1,6 @@
-//! Every expression operation and standard function against the runner. The
-//! cases come from the table (`expr.rs`): each lowered row has fixture
-//! expressions over the rows of `apps/web-fixture/expr/rows.json`, whose
-//! operands carry the edges the runner defines (empty lists and strings,
-//! negative zero, negative and fractional indices, text that does not parse,
-//! astral characters, results that are not finite). The fixture is generated
-//! here and checked in as `apps/web-fixture/expr/app.contract`. Day labels use
-//! the same rows on a separate page so their bytes are measured independently.
-//! Bun and Chrome run the published scripts and compare the displayed texts
-//! with the hostless engine's. `web/tests/expr-browser.test.mjs` records the
-//! original page's hash and texts in `web/tests/expr-chrome.json`.
+//! Compare each lowered expression with the hostless engine in Bun and Chrome.
+//! Generate `apps/web-fixture/expr/app.contract` from the table. Day labels and
+//! math use separate pages so the original page keeps its byte budget.
 
 use super::expr::{function, opcode, Disposition};
 use exact_engine_api::{
@@ -21,6 +13,7 @@ use std::{collections::BTreeMap, path::Path};
 
 #[path = "expr_day_tests.rs"]
 pub(crate) mod days;
+mod math;
 
 #[test]
 fn an_unclosed_condition_cannot_release_a_refresh() {
@@ -473,6 +466,7 @@ const CASES: &[(Of, Ty, &str)] = &[
     (F(Stdlib::First), Ty::Ot, "first(r.tags.filter(t => t.n > 0 && t.name != r.id))"),
     (F(Stdlib::ToFixed), Ty::S, "(match parseNumber(r.s) { case some(p) => (p * 1.1).toFixed(2), case none => \"-\" })"),
     (F(Stdlib::EscapeHtml), Ty::S, r#"escapeHtml(`${r.s} & <峰> "Lake" 'Bay' &amp;`)"#),
+    (F(Stdlib::Sqrt), Ty::N, "sqrt(r.n)"),
 ];
 
 /// The view each data row repeats, beside its cases: an inner list's item
@@ -509,10 +503,11 @@ fn rows() -> Value {
 }
 
 /// The cases the fixture holds: those of lowered rows, in table order.
-pub(crate) fn lowered() -> Vec<(usize, Of, String)> {
+fn lowered(math: bool) -> Vec<(usize, Of, String)> {
     CASES
         .iter()
         .enumerate()
+        .filter(|(_, (of, ..))| matches!(of, F(Stdlib::Sin | Stdlib::Cos | Stdlib::Sqrt)) == math)
         .filter(|(_, (of, ..))| matches!(of.disposition(), Disposition::Lowered(_)))
         .map(|(i, (of, ty, e))| (i, *of, ty.present(e)))
         .collect()
@@ -531,7 +526,7 @@ fn row_fixture() -> String {
 /// The fixture's source, generated from the table.
 pub(crate) fn source() -> String {
     let mut s = row_fixture();
-    for (i, _, e) in lowered() {
+    for (i, _, e) in lowered(false) {
         s.push_str(&format!("        text {e} testId=`c{i}-${{r.id}}`\n"));
     }
     s.push_str(NESTING);
@@ -543,7 +538,7 @@ fn ids() -> Vec<String> {
     let mut ids = vec![];
     for r in rows().as_array().unwrap() {
         let id = r["id"].as_str().unwrap();
-        ids.extend(lowered().iter().map(|(i, ..)| format!("c{i}-{id}")));
+        ids.extend(lowered(false).iter().map(|(i, ..)| format!("c{i}-{id}")));
         let tags = r["tags"].as_array().unwrap();
         let ns = r["ns"].as_array().unwrap().len();
         for t in tags {
@@ -769,6 +764,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
     add(&source);
     add(&days::source());
+    add(&math::source());
     add(days::TIMESTAMP_BUTTON);
     add(crate::regressions_tests::DECIMAL_COUNTER);
     let ops: Vec<_> = Opcode::ALL
@@ -797,7 +793,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
         Ok(html) => html,
         Err(why) => {
             // Each case alone, so one run names every refusal.
-            for (i, of, e) in lowered() {
+            for (i, of, e) in lowered(false) {
                 let one = source
                     .lines()
                     .filter(|l| !l.contains("testId=`c") || l.contains(&format!("testId=`c{i}-")))
@@ -831,7 +827,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
         .filter(|o| !matches!(o.disposition(), Disposition::Lowered(_)))
         .count();
     println!("expressions: {} rows, {} lowered, {refused} compared elsewhere or refused; {} cases on {} ids; {} differ",
-        ops.len(), ops.len() - refused, lowered().len(), ids.len(), failures.len());
+        ops.len(), ops.len() - refused, lowered(false).len(), ids.len(), failures.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -984,6 +980,7 @@ fn expr_cases_for_the_browser() {
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
+        "math": math::cases(),
         "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},
     });
     std::fs::write(std::env::var("EXACT_EXPR_CASES").unwrap(), out.to_string()).unwrap();

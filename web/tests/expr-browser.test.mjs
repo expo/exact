@@ -65,6 +65,11 @@ test('every lowered expression row presents in Chrome what the runner presents',
   expect(failures, failures.join('\n')).toEqual([]);
 }, 60000);
 
+test('sine, cosine and square root match the runner over resource rows', async () => {
+  const {math} = data;
+  expect(await show(math.html, math.ids)).toEqual(math.engine);
+}, 60000);
+
 test('the four day label styles match the runner on their own page', async () => {
   const {days} = data;
   expect(await show(days.html, days.ids)).toEqual(days.engine);
