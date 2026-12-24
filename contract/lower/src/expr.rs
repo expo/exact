@@ -4,7 +4,7 @@
 //! (a re-inference at every node made deep expressions quadratic).
 
 use crate::{err, LowerError, Lowerer};
-use contract_syntax::{BinOp, Expr, Span, Stmt, TemplatePart, UnOp};
+use contract_syntax::{inline::calls, BinOp, Expr, Span, Stmt, TemplatePart, UnOp};
 use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
 use exact_plan::{Opcode, Stdlib};
@@ -975,16 +975,25 @@ pub fn merge_updates<'a>(
     shapes: &contract_types::Shapes,
     is_slot: impl Fn(&str) -> bool,
 ) -> Cow<'a, [Stmt]> {
+    let steps = || calls::straight_line(body);
+    let choices: BTreeMap<_, _> = steps()
+        .enumerate()
+        .filter_map(|(i, s)| calls::field_choice(s, &is_slot).map(|update| (i, update)))
+        .collect();
     let mut groups = BTreeMap::new();
-    for (i, stmt) in body.iter().enumerate() {
+    for (i, original) in steps().enumerate() {
+        let stmt = choices.get(&i).unwrap_or(original);
         let Stmt::Assign { target, expr, .. } = stmt else {
             continue;
         };
-        if let Some((base, fields)) = contract_analyze::self_update(target, expr, &is_slot) {
-            groups
-                .entry(target)
-                .or_insert_with(Vec::new)
-                .push((i, base, fields, expr.span()));
+        if let Some((base, fields)) = calls::self_update(target, expr, &is_slot) {
+            groups.entry(target).or_insert_with(Vec::new).push((
+                i,
+                base,
+                fields,
+                expr.span(),
+                stmt.span(),
+            ));
         }
     }
     groups.retain(|_, updates| updates.len() > 1);
@@ -994,7 +1003,7 @@ pub fn merge_updates<'a>(
 
     let mut edits = BTreeMap::new();
     for (target, updates) in groups {
-        let &(last, base, _, span) = updates.last().unwrap();
+        let &(last, base, _, span, store) = updates.last().unwrap();
         let shape = shapes.record_update_shape(span);
         // Record construction evaluates in declaration order. Only adjacent
         // updates already in that order can use their expressions directly.
@@ -1012,7 +1021,7 @@ pub fn merge_updates<'a>(
                     .is_sorted()
             });
         let mut fields = Vec::new();
-        for (i, _, args, _) in updates {
+        for (i, _, args, _, _) in updates {
             let at = edits.entry(i).or_insert_with(Vec::new);
             for arg in args {
                 if inline {
@@ -1046,11 +1055,11 @@ pub fn merge_updates<'a>(
         edits.get_mut(&last).unwrap().push(Stmt::Assign {
             target: target.clone(),
             expr,
-            span: body[last].span(),
+            span: store,
         });
     }
     let mut out = Vec::with_capacity(body.len());
-    for (i, stmt) in body.iter().enumerate() {
+    for (i, stmt) in steps().enumerate() {
         match edits.remove(&i) {
             Some(replacement) => out.extend(replacement),
             None => out.push(stmt.clone()),

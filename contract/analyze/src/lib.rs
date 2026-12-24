@@ -24,7 +24,6 @@ pub use properties::check_properties;
 mod suggestions;
 pub use suggestions::{check_suggestions, SuggestionCheck};
 mod rereads;
-pub use rereads::self_update;
 mod sends;
 mod shortcuts;
 mod vnext;

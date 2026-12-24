@@ -6,7 +6,10 @@
 
 use super::sends::{exclusive, forget_where, scoped_facts, Guard};
 use super::{AnalyzeError, Related};
-use contract_syntax::inline::{calls::shown, Expanded};
+use contract_syntax::inline::{
+    calls::{field_choice, self_update, shown},
+    Expanded,
+};
 use contract_syntax::{BinOp, Component, Expr, File, Span, Stmt};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,19 +23,6 @@ struct Write<'a> {
     block: &'a [Stmt],
 }
 type Written<'a> = BTreeMap<&'a str, Vec<Write<'a>>>;
-
-/// The base and overrides in `slot = slot with { … }` when the base names the assigned slot.
-pub fn self_update<'a>(
-    target: &str,
-    expr: &'a Expr,
-    is_slot: impl FnOnce(&str) -> bool,
-) -> Option<(&'a Expr, &'a [Expr])> {
-    let Expr::RecordUpdate { base, fields, .. } = expr else {
-        return None;
-    };
-    matches!(base.as_ref(), Expr::Ident(n, _) if n == target && is_slot(n))
-        .then_some((base, fields))
-}
 
 struct Walk<'a> {
     derives: &'a BTreeMap<&'a str, &'a contract_syntax::Binding>,
@@ -58,6 +48,17 @@ impl<'a> Walk<'a> {
         written: &mut Written<'a>,
         bound: &mut Vec<&'a str>,
     ) {
+        self.sequence(stmts, stmts, guard, written, bound);
+    }
+
+    fn sequence(
+        &mut self,
+        block: &'a [Stmt],
+        stmts: &'a [Stmt],
+        guard: &mut Guard,
+        written: &mut Written<'a>,
+        bound: &mut Vec<&'a str>,
+    ) {
         let depth = bound.len();
         let bind_depth = self.binders.len();
         for stmt in stmts {
@@ -77,7 +78,7 @@ impl<'a> Walk<'a> {
                             guard: guard.clone(),
                             calls: self.calls.clone(),
                             fields: None,
-                            block: stmts,
+                            block,
                         });
                     }
                     let fields = if let Some((base, args)) = self_update(target, expr, |n| {
@@ -95,7 +96,7 @@ impl<'a> Walk<'a> {
                         // The implicit copy is shared only within one straight-line block.
                         // Authored values still read the snapshot at their own sites.
                         let conflict = |w: &&Write<'_>| {
-                            let disjoint = std::ptr::eq(w.block, stmts)
+                            let disjoint = std::ptr::eq(w.block, block)
                                 && w.fields.as_ref().is_some_and(|fs| fs.is_disjoint(&names));
                             !disjoint && !exclusive(&w.guard, guard)
                         };
@@ -129,7 +130,7 @@ impl<'a> Walk<'a> {
                         guard: guard.clone(),
                         calls: self.calls.clone(),
                         fields,
-                        block: stmts,
+                        block,
                     });
                 }
                 Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
@@ -144,7 +145,7 @@ impl<'a> Walk<'a> {
                     self.calls.push((action, *span));
                     #[cfg(test)]
                     let saved = written.clone();
-                    self.block(body, guard, written, bound);
+                    self.sequence(block, body, guard, written, bound);
                     #[cfg(test)]
                     if self.fault == Fault::CalledWrite {
                         *written = saved;
@@ -164,8 +165,23 @@ impl<'a> Walk<'a> {
                     inner.extend(scoped_facts(cond, &self.binders));
                     let mut other = written.clone();
                     let mut outer = guard.clone();
-                    self.block(then, &mut inner, written, bound);
-                    self.block(otherwise, &mut outer, &mut other, bound);
+                    let choice =
+                        field_choice(stmt, |n| self.slots.contains(n) && !bound.contains(&n))
+                            .is_some();
+                    self.sequence(
+                        if choice { block } else { then },
+                        then,
+                        &mut inner,
+                        written,
+                        bound,
+                    );
+                    self.sequence(
+                        if choice { block } else { otherwise },
+                        otherwise,
+                        &mut outer,
+                        &mut other,
+                        bound,
+                    );
                     merge(written, other);
                     guard.retain(|f| inner.contains(f) && outer.contains(f));
                 }
@@ -374,9 +390,22 @@ impl<'a> Walk<'a> {
             .iter()
             .map(|(n, _)| format!(" through action `{}`", shown(n)))
             .collect::<String>();
+        let message = if w.fields.is_some() {
+            format!(
+                "`{slot}` is read{via} after its assignment at line {}{writer}. \
+                 Reads see the starting record. To keep both edits, list the changed fields \
+                 in a single `with`. Bind `let next = {slot} with {{ … }}` before assigning \
+                 `{slot} = next`, or bind `let was = {slot}` before the first edit to read the original.",
+                w.span.line
+            )
+        } else {
+            format!("`{slot}` is read{via} after its assignment at line {}{writer}. Reads see the state before the action; writes publish together. Bind the intended value before assigning and read the binding: for the new value, ``let next = count + 1; count = next; label = `n=${{next}}` ``; for the old value, ``let was = count; count = count + 1; label = `n=${{was}}` ``.", w.span.line)
+        };
         self.out.push(AnalyzeError {
-            id: "analyze-read-after-assign", span: at, related,
-            message: format!("`{slot}` is read{via} after its assignment at line {}{writer}. Reads see the state before the action; writes publish together. Bind the intended value before assigning and read the binding: for the new value, ``let next = count + 1; count = next; label = `n=${{next}}` ``; for the old value, ``let was = count; count = count + 1; label = `n=${{was}}` ``.", w.span.line),
+            id: "analyze-read-after-assign",
+            span: at,
+            related,
+            message,
         });
     }
 }

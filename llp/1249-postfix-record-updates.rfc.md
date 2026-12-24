@@ -79,7 +79,7 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
 2. **Conflict-Refusing Span-to-Shape Record (`Shapes::record_updates`):**
    - Mirrors `Shapes::lengths` (`contract/types/src/lists.rs`): `Shapes` owns a session-local `Mutex<RecordUpdateShapes>` (`P12`) mapping `Span -> String`.
    - **Normative conflict rule:** If a single authored `Span` resolves to two distinct shapes across two component expansions, `infer_record_update` refuses with `type-record-base` ("`with { ... }` here updates two different record types across uses: declare the prop's type").
-   - Every consumer that operates without a full expression type environment — **both `contract/cli/src/lean.rs` AND `contract/types/src/refinements/mod.rs`** — reads `shapes.record_update_shape(span)` as its single authority (`P11`). Lowering (`contract/lower/src/expr.rs`) requires no table because `compile(base)` directly returns `Ty::Record(shape)`.
+   - Every consumer that operates without a full expression type environment — **both `contract/cli/src/lean.rs` AND `contract/types/src/refinements/mod.rs`** — reads `shapes.record_update_shape(span)` as its single authority (`P11`). Ordinary expression lowering obtains `Ty::Record(shape)` from `compile(base)`. When combining assignments, both backends use the same table to check field order before emitting the record.
 3. **Refinement Checking (`contract/types/src/refinements/mod.rs`):**
    - `RefinementChecker::check_expr` handles `Expr::RecordUpdate { base, fields, span }` by checking `base` and all field values, then reading `let shape = self.types.shapes.record_update_shape(*span)` (never relying on `infer(base)` which yields `Ty::Unknown` for arrow parameters inside `rows.map(r => r with { qty: -1 })`) and verifying every updated field against any `RefinementTarget::ShapeField { shape, field }` predicate. A missing shape entry for a checked update fails closed rather than silently skipping refinement checks.
 4. **Retiring `Shape(base, field=...)` (`P17`, `P13`):**
@@ -114,6 +114,13 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
    intervene or the fields are out of declaration order. Both Plan and Lean
    construct one record at the final assignment, taking omitted fields from
    the starting snapshot. A complete set of fields needs no base read.
+
+   Follow expanded calls in the same block, keeping argument and local
+   bindings in evaluation order. Check each branch separately. When each arm
+   of an `if` binds values and updates the same single field, choose the
+   field value with the condition and evaluate only the chosen arm. Keep
+   the original call sites for diagnostics. If the writes cannot share a
+   copy safely, suggest a single `with` listing the changed fields.
 
 ### D4. Verification & Performance Ratchets (`W1`, `P9`)
 

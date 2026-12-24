@@ -1179,10 +1179,8 @@ impl Emitter<'_> {
                 return Err(refuse("resource pagination is outside the model", *span))
             }
             Stmt::Refresh { target, .. } => format!("(.refresh {})", string(target)),
-            // A call by its callee's name and whole argument list (LLP 1089
-            // D9), never the body the Rust compiler expanded: the semantics
-            // gives the call its own meaning, so difftest checks the
-            // expansion against it.
+            // Outside a merged record edit, emit the call by name so
+            // difftest checks expansion against the Lean semantics (LLP 1089 D9).
             Stmt::Call { action, args, .. } => format!(
                 "(.call {} {})",
                 string(action),

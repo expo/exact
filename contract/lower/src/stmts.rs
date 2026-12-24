@@ -28,7 +28,7 @@ impl Lowerer<'_> {
             origin.set_action(action);
         }
         let mut asm = Asm::new();
-        self.block(action, &mut asm, body, scope, &mut 0, 0)?;
+        self.block(action, &mut asm, body, scope, &mut 0, None)?;
         let code = self.b.code(asm);
         if let Some(sites) = &mut self.sites {
             // The runtime identifies a write by its action and instruction offset.
@@ -62,18 +62,22 @@ impl Lowerer<'_> {
         stmts: &[Stmt],
         scope: &Scope,
         locals: &mut u16,
-        param_count: usize,
+        call_params: Option<usize>,
     ) -> Result<(), LowerError> {
-        let stmts = expr::merge_updates(stmts, &self.types.shapes, |name| {
-            matches!(scope.lookup(name), Some((Ref::Slot(_), _)))
-        });
+        // The enclosing block already considered every expanded call.
+        let stmts = match call_params {
+            Some(_) => std::borrow::Cow::Borrowed(stmts),
+            None => expr::merge_updates(stmts, &self.types.shapes, |name| {
+                matches!(scope.lookup(name), Some((Ref::Slot(_), _)))
+            }),
+        };
         let mut scope = scope.clone();
         let mut bound = 0;
         for (i, stmt) in stmts.iter().enumerate() {
             if let Stmt::Let { name, expr, .. } = stmt {
                 // Expanded calls start with a let for each capture and argument.
                 // Collection write sites address those locals outside the plan.
-                if i < param_count && self.origin.is_none() {
+                if i < call_params.unwrap_or(0) && self.origin.is_none() {
                     if let Some((source, ty)) = expr::immutable_binding(self, expr, &scope, *locals)
                     {
                         scope.push(vec![(name.clone(), source, ty.clone())]);
@@ -268,7 +272,7 @@ impl Lowerer<'_> {
             // A statically bound call expands to a block whose locals drop
             // before the next statement (LLP 1089 D8).
             Stmt::Call { args, body, .. } => {
-                self.block(action, asm, body, scope, locals, args.len())?
+                self.block(action, asm, body, scope, locals, Some(args.len()))?
             }
             // Hosts receive records positionally, so the field names are sent
             // as arguments: `observe(name, Shape(a=x), sev)` becomes
@@ -383,10 +387,10 @@ impl Lowerer<'_> {
                 let els = asm.label();
                 let end = asm.label();
                 asm.jump_if_false(els);
-                self.block(action, asm, then, scope, locals, 0)?;
+                self.block(action, asm, then, scope, locals, None)?;
                 asm.jump(end);
                 asm.place(els);
-                self.block(action, asm, otherwise, scope, locals, 0)?;
+                self.block(action, asm, otherwise, scope, locals, None)?;
                 asm.place(end);
             }
             Stmt::Match {
@@ -411,13 +415,13 @@ impl Lowerer<'_> {
                     Ref::Local(u32::from(index)),
                     bound_ty,
                 )]);
-                self.block(action, asm, &some.1, &inner, locals, 0)?;
+                self.block(action, asm, &some.1, &inner, locals, None)?;
                 *locals -= 1;
                 asm.drop_local();
                 asm.jump(end);
                 asm.place(is_none);
                 asm.simple(Opcode::Pop);
-                self.block(action, asm, none, scope, locals, 0)?;
+                self.block(action, asm, none, scope, locals, None)?;
                 asm.place(end);
             }
             Stmt::MatchArms {
@@ -493,7 +497,7 @@ impl Lowerer<'_> {
                     if !bound_entries.is_empty() {
                         inner.push(bound_entries);
                     }
-                    self.block(action, asm, &arm.body, &inner, locals, 0)?;
+                    self.block(action, asm, &arm.body, &inner, locals, None)?;
                     for _ in 0..bound_count {
                         *locals -= 1;
                         asm.drop_local();
