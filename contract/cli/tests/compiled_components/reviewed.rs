@@ -10,6 +10,42 @@ pub const PROGRAMS: &[(&str, &str)] = &[
     ("uses-read-an-inject", injects::BADGES),
     ("injected-action-through-wrappers", injects::CHOICES),
     (
+        "uses-omit-a-callback",
+        r#"component App:
+  state last = 0
+  action keep(n: number):
+    last = n
+  view:
+    column:
+      Step(name="a")
+      Step(name="b", moved=keep)
+      Pair(name="c")
+      Pair(name="d")
+      text `${last}` testId="last"
+component Pair(name: string):
+  view:
+    row:
+      Step(name=`${name}1`)
+      Step(name=`${name}2`)
+component Step(name: string, moved: action(number) = noop, tapped: action = noop):
+  state n = 0
+  action go:
+    n = n + 1
+    moved(n)
+  view:
+    column:
+      button `${name} ${n}` press=go testId=name
+      button "tap" press=tapped testId=`${name}-tap`
+test "a use without the callback keeps its own count":
+  tap "a"
+  tap "b"
+  tap "b"
+  tap "c1"
+  tap "a-tap"
+  expect text "last" == "2"
+"#,
+    ),
+    (
         "uses-set-aria-state-from-a-bool-prop",
         r#"component App:
   state open = false

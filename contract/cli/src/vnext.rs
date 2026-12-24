@@ -678,7 +678,7 @@ fn collect_why_matches(
                 "derives": c.derives.iter().map(|b| b.name.clone()).collect::<Vec<_>>(),
                 "resources": c.resources.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
                 "mutations": c.mutations.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
-                "actions": c.actions.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
+                "actions": c.actions.iter().filter(|a| a.is_authored()).map(|a| a.name.clone()).collect::<Vec<_>>(),
                 "renderedBy": rendered_by,
             });
             if !c.exposes.is_empty() {

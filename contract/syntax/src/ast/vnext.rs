@@ -4,9 +4,19 @@
 //! untouched) so apps that use none of these forms pay zero allocation overhead
 //! while multi-file `use` merges carry declarations across files automatically.
 
-use crate::ast::{Attr, Binding, Expr, Node, Param, Stmt, TypeExpr};
+use crate::ast::{Action, Attr, Binding, Expr, Node, Param, Stmt, TypeExpr};
 use crate::Span;
 use std::collections::BTreeMap;
+
+/// The start of the name that the compiler gives the action behind `prop: action = noop`.
+pub const NOOP: &str = "@noop:";
+
+impl Action {
+    /// Whether the file declares it, rather than a prop's default.
+    pub fn is_authored(&self) -> bool {
+        !self.name.starts_with(NOOP)
+    }
+}
 
 /// A scalar field initializer, checked where the shape is declared.
 #[derive(Debug, Clone, PartialEq)]

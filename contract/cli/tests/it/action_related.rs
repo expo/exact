@@ -358,9 +358,8 @@ component Item:
     contract::compile(&source.replace("callback()", "callback(1)")).unwrap();
 }
 
-#[test]
-fn action_prop_default_noop_allows_omitting_optional_callbacks() {
-    let source = r#"component App:
+const MODAL: &str = r#"type Pt = { x: number }
+component App:
   state hits = 0
   action record(n: number):
     hits = hits + n
@@ -369,15 +368,74 @@ fn action_prop_default_noop_allows_omitting_optional_callbacks() {
       Modal()
       Modal(closed=record)
       Wrapper()
-      text `${hits}`
+      text `${hits}` testId="hits"
 component Wrapper:
   view:
     Modal()
-component Modal(closed: action(number) = noop, dismissed: action = noop):
+component Modal(closed: action(number) = noop, dismissed: action = noop, moved: action(Pt) = noop):
+  state n = 0
+  action close:
+    n = n + 1
+    closed(n)
   view:
     column:
-      button "Close" press=closed(1)
-      button "Dismiss" press=dismissed()
+      button `Close ${n}` press=close
+      button "Dismiss" press=dismissed
+      button "Move" press=moved(Pt(x=1))
 "#;
-    contract::compile(source).unwrap();
+
+#[test]
+fn action_prop_default_noop_allows_omitting_optional_callbacks() {
+    contract::compile(MODAL).unwrap();
+}
+
+#[test]
+fn a_noop_that_no_use_reads_costs_nothing() {
+    let used = r#"component App:
+  state hits = 0
+  action record(n: number):
+    hits = hits + n
+  view:
+    column:
+      Modal(closed=record)
+      Modal(closed=record)
+component Modal(closed: action(number) = noop):
+  view:
+    button "Close" press=closed(1)
+"#;
+    let plan = |source: &str| contract::compile(source).unwrap().encode();
+    assert_eq!(plan(used), plan(&used.replace(" = noop", "")));
+}
+
+#[test]
+fn a_component_that_joins_a_checked_file_can_omit_a_callback() {
+    let base = MODAL
+        .replace("      Modal()\n", "")
+        .replace("Wrapper()", "text \"w\"");
+    let mut file = contract_syntax::parse(&base).unwrap();
+    let joined = contract_syntax::parse(MODAL).unwrap();
+    file.components[0].view = joined.components[0].view.clone();
+    contract_syntax::normalize_merged(&mut file).unwrap();
+    contract_syntax::normalize_merged(&mut file).unwrap();
+    contract_types::check(&file, contract_lower::is_module_tag).unwrap();
+    let noops =
+        |c: &contract_syntax::Component| c.actions.iter().filter(|a| !a.is_authored()).count();
+    let noops: Vec<_> = file.components.iter().map(noops).collect();
+    // `closed`, `dismissed` and `moved` have three types.
+    assert_eq!(noops, [3, 3, 0]);
+}
+
+#[test]
+fn the_name_of_a_noop_does_not_reach_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    std::fs::write(&app, MODAL).unwrap();
+    let mut said = vec![contract::symbols_json(&app, None).unwrap()];
+    for name in ["App", "Modal", "Wrapper", "Modal.closed", "App.record"] {
+        said.push(contract::why_path_json(&app, name, None).to_string());
+    }
+    for said in said {
+        assert!(said.contains("Modal") || said.contains("record"), "{said}");
+        assert!(!said.contains("noop:") && !said.contains("_p0"), "{said}");
+    }
 }
