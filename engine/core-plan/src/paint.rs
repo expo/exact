@@ -79,7 +79,8 @@ pub use shadows::{ShadowColour, ShadowLayer, ShadowList};
 #[path = "motion.rs"]
 mod motion;
 pub use motion::{
-    press_opacity_active, press_scale_active, AnimEasing, AnimEntry, AnimList, AnimStop,
+    press_opacity_active, press_scale_active, timeline_name_hash, AnimEasing, AnimEntry,
+    AnimList, AnimStop,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +198,16 @@ pub struct PaintInputs<'a> {
     pub press_background_color: Option<[u32; 2]>,
     /// Enter and exit tracks borrow the selected operation, including dynamic choices.
     pub animations: [&'a [AnimEntry]; 2],
+    /// Hash of `animation-timeline: --name` (0 = auto/none).
+    pub animation_timeline: u32,
+    /// `animation-range` fractional `[start, end]` in `0..=1` (default `[0.0, 1.0]`).
+    pub animation_range: Option<[f32; 2]>,
+    /// Hash of `timeline-scope: --name` (0 = none).
+    pub timeline_scope: u32,
+    /// Hash of `scroll-timeline-name: --name` (0 = none).
+    pub scroll_timeline_name: u32,
+    /// `scroll-timeline-axis`: `0 = y/block`, `1 = x/inline`.
+    pub scroll_timeline_axis: u8,
     pub scroll_edge_effect: u16,
     pub scroll_edge_hidden: u8,
 }
@@ -326,6 +337,10 @@ impl PaintOp {
     scalar!(scroll_edge_effect, ScrollEdgeEffect, Fit, |n| n as u16);
     scalar!(scroll_edge_hidden, ScrollEdgeHidden, Fit, |n| n as u8);
     scalar!(color_scheme, ColorScheme, Fit, |n| Some(n as u8));
+    scalar!(animation_timeline, AnimationTimeline, Fit, identity);
+    scalar!(timeline_scope, TimelineScope, Fit, identity);
+    scalar!(scroll_timeline_name, ScrollTimelineName, Fit, identity);
+    scalar!(scroll_timeline_axis, ScrollTimelineAxis, Fit, |n| n as u8);
 
     pub fn z_index(value: Option<i32>) -> Self {
         Self::new(
@@ -349,6 +364,7 @@ impl PaintOp {
     pair!(press_background_color, PressBackgroundColor, Some);
     pair!(translate, Translate, optional_pair);
     pair!(translate_percent, TranslatePercent, optional_pair);
+    pair!(animation_range, AnimationRange, optional_pair);
     paint_color!(fill, Fill, VectorColor, None);
     paint_color!(stroke, Stroke, VectorColor, None);
     paint_color!(tint, Tint, Tint);

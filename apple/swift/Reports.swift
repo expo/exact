@@ -160,6 +160,7 @@ extension SessionView: UIScrollViewDelegate {
   }
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
+    scrollTimelineMotionHook(self, id, scroll)
     // A resting touch has no drag-end callback.
     let active = scroll.isDragging || scroll.isDecelerating
     if active { setRowRasterScrollerActive(self, id, true) }

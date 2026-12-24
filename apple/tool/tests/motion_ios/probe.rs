@@ -69,6 +69,7 @@ fn anim_op(
         fill_mode,
         easing: WireEasing::Linear,
         stops: vec![op_stop(0.0, from), op_stop(1.0, to)],
+        scroll_timeline: None,
     }
 }
 
@@ -107,6 +108,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     background: None,
                 },
             ],
+            scroll_timeline: None,
         }],
         &[],
     );
@@ -143,6 +145,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     background: None,
                 },
             ],
+            scroll_timeline: None,
         }],
     );
 
@@ -178,6 +181,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     background: Some([0x00ff_00ff, 0x00ff_00ff]),
                 },
             ],
+            scroll_timeline: None,
         }],
     );
 
@@ -217,6 +221,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     background: Some([0x0000_ffff, 0xffff_00ff]),
                 },
             ],
+            scroll_timeline: None,
         }],
         &[],
     );
@@ -295,6 +300,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     background: None,
                 },
             ],
+            scroll_timeline: None,
         }],
         &[],
     );
@@ -330,6 +336,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     background: None,
                 },
             ],
+            scroll_timeline: None,
         }],
         &[],
     );
@@ -390,6 +397,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
                     background: Some([0x0000_0000, 0x0000_0000]),
                 },
             ],
+            scroll_timeline: None,
         }],
         &[],
     );

@@ -19,6 +19,7 @@ struct MotionSpec {
     anim_has_exit: u32,
     entry_infinite: u8,
     entry_paused: u8,
+    entry_has_scroll_timeline: u8,
     prop_opacity: u8,
     prop_translate: u8,
     prop_scale: u8,
@@ -58,7 +59,7 @@ fn parse_spec(table: &Value) -> MotionSpec {
         table["easing_kinds"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
     assert_eq!(
         easing_kinds,
-        ["linear", "ease", "ease_in", "ease_out", "ease_in_out", "cubic_bezier"]
+        ["linear", "ease", "ease_in", "ease_out", "ease_in_out", "cubic_bezier", "piecewise_linear"]
     );
     MotionSpec {
         magic_bytes,
@@ -75,6 +76,7 @@ fn parse_spec(table: &Value) -> MotionSpec {
         anim_has_exit: table["anim_flags"]["has_exit"].as_u64().unwrap() as u32,
         entry_infinite: table["entry_flags"]["infinite"].as_u64().unwrap() as u8,
         entry_paused: table["entry_flags"]["paused"].as_u64().unwrap() as u8,
+        entry_has_scroll_timeline: table["entry_flags"]["has_scroll_timeline"].as_u64().unwrap() as u8,
         prop_opacity: table["prop_mask"]["opacity"].as_u64().unwrap() as u8,
         prop_translate: table["prop_mask"]["translate"].as_u64().unwrap() as u8,
         prop_scale: table["prop_mask"]["scale"].as_u64().unwrap() as u8,
@@ -91,7 +93,7 @@ pub(super) fn generate(table: &Value) -> (String, String) {
 
 fn generate_rust(s: &MotionSpec) -> String {
     let [m0, m1, m2, m3] = s.magic_bytes;
-    let entry_valid = s.entry_infinite | s.entry_paused;
+    let entry_valid = s.entry_infinite | s.entry_paused | s.entry_has_scroll_timeline;
     let prop_valid =
         s.prop_opacity | s.prop_translate | s.prop_scale | s.prop_rotate | s.prop_background;
     let mut out = String::new();
@@ -122,6 +124,7 @@ pub const MAX_FILL_MODE: u8 = {max_fill_mode};
 
 pub const ENTRY_INFINITE: u8 = {entry_infinite};
 pub const ENTRY_PAUSED: u8 = {entry_paused};
+pub const ENTRY_HAS_SCROLL_TIMELINE: u8 = {entry_has_scroll_timeline};
 pub const ENTRY_VALID_MASK: u8 = {entry_valid};
 
 pub const PROP_OPACITY: u8 = {prop_opacity};
@@ -131,7 +134,7 @@ pub const PROP_ROTATE: u8 = {prop_rotate};
 pub const PROP_BACKGROUND: u8 = {prop_background};
 pub const PROP_VALID_MASK: u8 = {prop_valid};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum WireEasing {{
     Linear,
     Ease,
@@ -139,9 +142,11 @@ pub enum WireEasing {{
     EaseOut,
     EaseInOut,
     CubicBezier {{ x1: f32, y1: f32, x2: f32, y2: f32 }},
+    /// Piecewise-linear `linear(...)` stops `(input, output)` with inputs sorted in `0..=1`.
+    PiecewiseLinear(Vec<(f32, f32)>),
 }}
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WireStop {{
     pub offset: f32,
     pub easing: Option<WireEasing>,
@@ -164,16 +169,35 @@ pub struct WireAnim {{
     pub fill_mode: u8,
     pub easing: WireEasing,
     pub stops: Vec<WireStop>,
+    /// Scroll-timeline binding: `(timeline_name_hash_fnv1a32, range_start_pct_0_1, range_end_pct_0_1)`.
+    /// A sentinel entry with `name == "__exact_st_src__"` declares a scroller source (`timeline_name_hash`, axis `0=y,1=x`).
+    /// A sentinel entry with `name == "__exact_st_scope__"` declares a timeline-scope (`timeline_name_hash`).
+    pub scroll_timeline: Option<(u32, f32, f32)>,
 }}
 
-fn validate_easing(e: WireEasing) -> Result<(), &'static str> {{
-    if let WireEasing::CubicBezier {{ x1, y1, x2, y2 }} = e {{
-        if !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite() {{
-            return Err("non-finite cubic-bezier control point");
+fn validate_easing(e: &WireEasing) -> Result<(), &'static str> {{
+    match e {{
+        WireEasing::CubicBezier {{ x1, y1, x2, y2 }} => {{
+            if !x1.is_finite() || !y1.is_finite() || !x2.is_finite() || !y2.is_finite() {{
+                return Err("non-finite cubic-bezier control point");
+            }}
+            if !(0.0..=1.0).contains(x1) || !(0.0..=1.0).contains(x2) {{
+                return Err("cubic-bezier x control point outside 0..=1");
+            }}
         }}
-        if !(0.0..=1.0).contains(&x1) || !(0.0..=1.0).contains(&x2) {{
-            return Err("cubic-bezier x control point outside 0..=1");
+        WireEasing::PiecewiseLinear(stops) => {{
+            if stops.len() < 2 || stops.len() > 64 {{
+                return Err("invalid piecewise-linear stop count");
+            }}
+            let mut prev = 0.0f32;
+            for &(input, output) in stops {{
+                if !input.is_finite() || !output.is_finite() || !(0.0..=1.0).contains(&input) || input < prev {{
+                    return Err("invalid piecewise-linear stop");
+                }}
+                prev = input;
+            }}
         }}
+        _ => {{}}
     }}
     Ok(())
 }}
@@ -197,7 +221,12 @@ fn validate_anim(a: &WireAnim) -> Result<(), &'static str> {{
     if a.fill_mode > MAX_FILL_MODE {{
         return Err("invalid animation fill mode");
     }}
-    validate_easing(a.easing)?;
+    validate_easing(&a.easing)?;
+    if let Some((_, r0, r1)) = a.scroll_timeline {{
+        if !r0.is_finite() || !r1.is_finite() {{
+            return Err("non-finite scroll timeline range");
+        }}
+    }}
     if a.stops.len() > MAX_STOPS {{
         return Err("too many keyframe stops");
     }}
@@ -210,7 +239,7 @@ fn validate_anim(a: &WireAnim) -> Result<(), &'static str> {{
             return Err("keyframe stops are not monotonically ordered");
         }}
         prev_offset = stop.offset;
-        if let Some(e) = stop.easing {{
+        if let Some(ref e) = stop.easing {{
             validate_easing(e)?;
         }}
         if let Some(op) = stop.opacity {{
@@ -245,7 +274,7 @@ fn push_u32(out: &mut Vec<u8>, v: u32) {{
     out.extend_from_slice(&v.to_le_bytes());
 }}
 
-fn push_easing(out: &mut Vec<u8>, e: WireEasing) {{
+fn push_easing(out: &mut Vec<u8>, e: &WireEasing) {{
     match e {{
         WireEasing::Linear => out.push(0),
         WireEasing::Ease => out.push(1),
@@ -254,10 +283,18 @@ fn push_easing(out: &mut Vec<u8>, e: WireEasing) {{
         WireEasing::EaseInOut => out.push(4),
         WireEasing::CubicBezier {{ x1, y1, x2, y2 }} => {{
             out.push(5);
-            push_f32(out, x1);
-            push_f32(out, y1);
-            push_f32(out, x2);
-            push_f32(out, y2);
+            push_f32(out, *x1);
+            push_f32(out, *y1);
+            push_f32(out, *x2);
+            push_f32(out, *y2);
+        }}
+        WireEasing::PiecewiseLinear(stops) => {{
+            out.push(6);
+            out.push(stops.len() as u8);
+            for &(input, output) in stops {{
+                push_f32(out, input);
+                push_f32(out, output);
+            }}
         }}
     }}
 }}
@@ -273,13 +310,19 @@ fn push_anim(out: &mut Vec<u8>, a: &WireAnim) -> Result<(), &'static str> {{
     out.push(a.direction);
     out.push(a.fill_mode);
     let flags = (if a.infinite {{ ENTRY_INFINITE }} else {{ 0 }})
-        | (if a.paused {{ ENTRY_PAUSED }} else {{ 0 }});
+        | (if a.paused {{ ENTRY_PAUSED }} else {{ 0 }})
+        | (if a.scroll_timeline.is_some() {{ ENTRY_HAS_SCROLL_TIMELINE }} else {{ 0 }});
     out.push(flags);
-    push_easing(out, a.easing);
+    push_easing(out, &a.easing);
+    if let Some((hash, r0, r1)) = a.scroll_timeline {{
+        push_u32(out, hash);
+        push_f32(out, r0);
+        push_f32(out, r1);
+    }}
     out.push(a.stops.len() as u8);
     for stop in &a.stops {{
         push_f32(out, stop.offset);
-        match stop.easing {{
+        match &stop.easing {{
             None => out.push(0),
             Some(e) => {{
                 out.push(1);
@@ -442,9 +485,20 @@ impl<'a> WireCursor<'a> {{
                 x2: self.f32()?,
                 y2: self.f32()?,
             }},
+            6 => {{
+                let count = usize::from(self.u8()?);
+                if count < 2 || count > 64 {{
+                    return Err("invalid piecewise-linear stop count");
+                }}
+                let mut stops = Vec::with_capacity(count);
+                for _ in 0..count {{
+                    stops.push((self.f32()?, self.f32()?));
+                }}
+                WireEasing::PiecewiseLinear(stops)
+            }},
             _ => return Err("unknown easing kind"),
         }};
-        validate_easing(e)?;
+        validate_easing(&e)?;
         Ok(e)
     }}
     fn anim(&mut self) -> Result<WireAnim, &'static str> {{
@@ -460,6 +514,11 @@ impl<'a> WireCursor<'a> {{
             return Err("unknown animation entry flags");
         }}
         let easing = self.easing()?;
+        let scroll_timeline = if (flags & ENTRY_HAS_SCROLL_TIMELINE) != 0 {{
+            Some((self.u32()?, self.f32()?, self.f32()?))
+        }} else {{
+            None
+        }};
         let stop_count = usize::from(self.u8()?);
         if stop_count > MAX_STOPS {{
             return Err("too many keyframe stops");
@@ -510,6 +569,7 @@ impl<'a> WireCursor<'a> {{
             fill_mode,
             easing,
             stops,
+            scroll_timeline,
         }};
         validate_anim(&anim)?;
         Ok(anim)
@@ -567,6 +627,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<(Vec<WireAnim>, Vec<WireAnim>), 
         anim_has_exit = s.anim_has_exit,
         entry_infinite = s.entry_infinite,
         entry_paused = s.entry_paused,
+        entry_has_scroll_timeline = s.entry_has_scroll_timeline,
         entry_valid = entry_valid,
         prop_opacity = s.prop_opacity,
         prop_translate = s.prop_translate,
@@ -581,7 +642,7 @@ pub fn decode_base64_wire(wire: &str) -> Result<(Vec<WireAnim>, Vec<WireAnim>), 
 
 fn generate_swift(s: &MotionSpec) -> String {
     let [m0, m1, m2, m3] = s.magic_bytes;
-    let entry_valid = s.entry_infinite | s.entry_paused;
+    let entry_valid = s.entry_infinite | s.entry_paused | s.entry_has_scroll_timeline;
     let prop_valid =
         s.prop_opacity | s.prop_translate | s.prop_scale | s.prop_rotate | s.prop_background;
     let mut out = String::new();
@@ -609,6 +670,12 @@ enum MotionEasingSpec: Equatable {{
   case easeOut
   case easeInOut
   case cubicBezier(Float, Float, Float, Float)
+  case piecewiseLinear([MotionLinearStop])
+}}
+
+struct MotionLinearStop: Equatable {{
+  let input: Float
+  let output: Float
 }}
 
 struct MotionStopSpec: Equatable {{
@@ -646,6 +713,11 @@ struct MotionAnimSpec: Equatable {{
   let fillMode: UInt8
   let easing: MotionEasingSpec
   let stops: [MotionStopSpec]
+  let scrollTimelineHash: UInt32
+  let scrollRangeStart: Float
+  let scrollRangeEnd: Float
+
+  var hasScrollTimeline: Bool {{ scrollTimelineHash != 0 }}
 }}
 
 enum MotionWire {{
@@ -658,6 +730,7 @@ enum MotionWire {{
   static let maxFillMode: UInt8 = {max_fill_mode}
   static let entryInfinite: UInt8 = {entry_infinite}
   static let entryPaused: UInt8 = {entry_paused}
+  static let entryHasScrollTimeline: UInt8 = {entry_has_scroll_timeline}
   static let entryValidMask: UInt8 = {entry_valid}
   static let propOpacity: UInt8 = {prop_opacity}
   static let propTranslate: UInt8 = {prop_translate}
@@ -715,6 +788,19 @@ enum MotionWire {{
           x1 >= 0, x1 <= 1, x2 >= 0, x2 <= 1
         else {{ return nil }}
         return .cubicBezier(x1, y1, x2, y2)
+      case 6:
+        guard let count = u8(), count >= 2, count <= 64 else {{ return nil }}
+        var stops: [MotionLinearStop] = []
+        stops.reserveCapacity(Int(count))
+        var prev: Float = 0
+        for _ in 0..<Int(count) {{
+          guard let inp = f32(), let outp = f32(), inp.isFinite, outp.isFinite,
+            inp >= 0, inp <= 1, inp >= prev
+          else {{ return nil }}
+          prev = inp
+          stops.append(MotionLinearStop(input: inp, output: outp))
+        }}
+        return .piecewiseLinear(stops)
       default: return nil
       }}
     }}
@@ -728,9 +814,18 @@ enum MotionWire {{
         let direction = u8(), direction <= MotionWire.maxDirection,
         let fillMode = u8(), fillMode <= MotionWire.maxFillMode,
         let flags = u8(), (flags & ~MotionWire.entryValidMask) == 0,
-        let easing = easing(),
-        let stopCount = u8(), Int(stopCount) <= MotionWire.maxStops
+        let easing = easing()
       else {{ return nil }}
+      var scrollHash: UInt32 = 0
+      var scrollStart: Float = 0
+      var scrollEnd: Float = 1
+      if (flags & MotionWire.entryHasScrollTimeline) != 0 {{
+        guard let h = u32(), let r0 = f32(), let r1 = f32(), r0.isFinite, r1.isFinite else {{ return nil }}
+        scrollHash = h
+        scrollStart = r0
+        scrollEnd = r1
+      }}
+      guard let stopCount = u8(), Int(stopCount) <= MotionWire.maxStops else {{ return nil }}
       var stops: [MotionStopSpec] = []
       stops.reserveCapacity(Int(stopCount))
       var prevOffset: Float = 0
@@ -798,7 +893,10 @@ enum MotionWire {{
         direction: direction,
         fillMode: fillMode,
         easing: easing,
-        stops: stops
+        stops: stops,
+        scrollTimelineHash: scrollHash,
+        scrollRangeStart: scrollStart,
+        scrollRangeEnd: scrollEnd
       )
     }}
   }}
@@ -846,6 +944,7 @@ enum MotionWire {{
         anim_has_exit = s.anim_has_exit,
         entry_infinite = s.entry_infinite,
         entry_paused = s.entry_paused,
+        entry_has_scroll_timeline = s.entry_has_scroll_timeline,
         entry_valid = entry_valid,
         prop_opacity = s.prop_opacity,
         prop_translate = s.prop_translate,

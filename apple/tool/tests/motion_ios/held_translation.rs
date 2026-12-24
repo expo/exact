@@ -23,6 +23,7 @@ pub(super) fn checks() -> String {
             fill_mode: 1,
             easing: WireEasing::Linear,
             stops: vec![stop(0.0), stop(1.0)],
+            scroll_timeline: None,
         }],
         &[],
     );

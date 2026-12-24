@@ -1435,6 +1435,7 @@ private func retireScrollEdgeHook(_: some UIView, _: UInt32, _: UIView?, _: Bool
 private func refreshFaceHook(_: some UIView, _: UInt32) {}
 private func retireRefreshHook(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func syncMotionApplyHook(_: some UIView, _: Set<UInt32>) {}
+private func scrollTimelineMotionHook(_: some UIView, _: UInt32, _: UIScrollView) {}
 @inline(__always) func reapplyMotionTransformsHook<T: UIView>(_: T, _: SceneRevision) {}
 private func prepareExitMotionHook(_: some UIView, _: UInt32) {}
 private func retireMotionHook(_: some UIView, _: UInt32) {}

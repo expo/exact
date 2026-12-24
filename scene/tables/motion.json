@@ -18,7 +18,8 @@
   },
   "entry_flags": {
     "infinite": 1,
-    "paused": 2
+    "paused": 2,
+    "has_scroll_timeline": 4
   },
   "prop_mask": {
     "opacity": 1,
@@ -33,7 +34,8 @@
     "ease_in",
     "ease_out",
     "ease_in_out",
-    "cubic_bezier"
+    "cubic_bezier",
+    "piecewise_linear"
   ],
   "header": {
     "bytes": 7,

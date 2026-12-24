@@ -974,6 +974,11 @@ fn style_entries<const EMIT: bool>(
                             format!("press_background_color({p:?})")
                         }
                         (F::ScrollEdgeHidden, V::Fit(c)) => format!("scroll_edge_hidden({c})"),
+                        (F::AnimationTimeline, V::Fit(h)) => format!("animation_timeline({h})"),
+                        (F::TimelineScope, V::Fit(h)) => format!("timeline_scope({h})"),
+                        (F::ScrollTimelineName, V::Fit(h)) => format!("scroll_timeline_name({h})"),
+                        (F::ScrollTimelineAxis, V::Fit(a)) => format!("scroll_timeline_axis({a})"),
+                        (F::AnimationRange, V::Pair(p)) => format!("animation_range({p:?})"),
                         _ => unreachable!("a paint operand has its field's type"),
                     };
                     format!("Paint(exact_core_plan::paint::PaintOp::{constructor})")

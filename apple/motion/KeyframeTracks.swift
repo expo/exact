@@ -25,6 +25,8 @@ extension MotionEasingSpec {
     case .easeInOut: return easeInOutTiming
     case .cubicBezier(let x1, let y1, let x2, let y2):
       return CAMediaTimingFunction(controlPoints: x1, y1, x2, y2)
+    case .piecewiseLinear:
+      return linearTiming
     }
   }
 
@@ -44,6 +46,9 @@ extension MotionEasingSpec {
       return .easeInOut
     case .cubicBezier(let x1, let y1, let x2, let y2):
       return .cubicBezier(1.0 - x2, 1.0 - y2, 1.0 - x1, 1.0 - y1)
+    case .piecewiseLinear(let stops):
+      return .piecewiseLinear(
+        stops.reversed().map { MotionLinearStop(input: 1.0 - $0.input, output: 1.0 - $0.output) })
     }
   }
 
@@ -64,7 +69,28 @@ extension MotionEasingSpec {
       return Self.solveBezier(
         x1: Double(x1), y1: Double(y1), x2: Double(x2), y2: Double(y2), x: x
       )
+    case .piecewiseLinear(let stops):
+      return Self.evaluatePiecewiseLinear(stops, at: x)
     }
+  }
+
+  private static func evaluatePiecewiseLinear(_ stops: [MotionLinearStop], at x: Double) -> Double {
+    guard let first = stops.first, let last = stops.last else { return x }
+    if x <= Double(first.input) { return Double(first.output) }
+    if x >= Double(last.input) { return Double(last.output) }
+    var lo = first
+    for stop in stops.dropFirst() {
+      let hiIn = Double(stop.input)
+      if x <= hiIn {
+        let loIn = Double(lo.input)
+        let span = hiIn - loIn
+        if span <= 0 { return Double(stop.output) }
+        let t = (x - loIn) / span
+        return Double(lo.output) + (Double(stop.output) - Double(lo.output)) * t
+      }
+      lo = stop
+    }
+    return Double(last.output)
   }
 
   private static func solveBezier(
@@ -140,6 +166,9 @@ extension AppleKeyframeTracks {
       && a.fillMode == b.fillMode
       && a.easing == b.easing
       && a.stops == b.stops
+      && a.scrollTimelineHash == b.scrollTimelineHash
+      && a.scrollRangeStart == b.scrollRangeStart
+      && a.scrollRangeEnd == b.scrollRangeEnd
   }
 
   private static func directed(_ progress: Double, direction: UInt8, odd: Bool) -> Double {

@@ -937,24 +937,36 @@ pub(super) fn keyframe_anim_row(
     let Some(paint) = paint else {
         return Ok(None);
     };
-    let [enter, exit] = paint.animations;
-    if enter.is_empty() && exit.is_empty() {
+    let [enter, exit] = &paint.animations;
+    let has_st_source = paint.scroll_timeline_name != 0;
+    let has_st_scope = paint.timeline_scope != 0;
+    if enter.is_empty() && exit.is_empty() && !has_st_source && !has_st_scope {
         return Ok(None);
     }
-    let map_easing = |e: AnimEasing| match e {
+    let map_easing = |e: &AnimEasing| match e {
         AnimEasing::Linear => WireEasing::Linear,
         AnimEasing::Ease => WireEasing::Ease,
         AnimEasing::EaseIn => WireEasing::EaseIn,
         AnimEasing::EaseOut => WireEasing::EaseOut,
         AnimEasing::EaseInOut => WireEasing::EaseInOut,
         AnimEasing::CubicBezier([x1, y1, x2, y2]) => WireEasing::CubicBezier {
-            x1: f32::from_bits(x1),
-            y1: f32::from_bits(y1),
-            x2: f32::from_bits(x2),
-            y2: f32::from_bits(y2),
+            x1: f32::from_bits(*x1),
+            y1: f32::from_bits(*y1),
+            x2: f32::from_bits(*x2),
+            y2: f32::from_bits(*y2),
         },
+        AnimEasing::PiecewiseLinear(stops) => WireEasing::PiecewiseLinear(
+            stops
+                .iter()
+                .map(|&[i, o]| (f32::from_bits(i), f32::from_bits(o)))
+                .collect(),
+        ),
     };
-    let map_entries = |slice: &[AnimEntry]| -> Vec<WireAnim> {
+    let st_binding = (paint.animation_timeline != 0).then(|| {
+        let [r0, r1] = paint.animation_range.unwrap_or([0.0, 1.0]);
+        (paint.animation_timeline, r0, r1)
+    });
+    let map_entries = |slice: &[AnimEntry], bind: Option<(u32, f32, f32)>| -> Vec<WireAnim> {
         slice
             .iter()
             .map(|e| WireAnim {
@@ -966,13 +978,13 @@ pub(super) fn keyframe_anim_row(
                 paused: e.paused,
                 direction: e.direction,
                 fill_mode: e.fill_mode,
-                easing: map_easing(e.easing),
+                easing: map_easing(&e.easing),
                 stops: e
                     .stops
                     .iter()
                     .map(|s| WireStop {
                         offset: f32::from_bits(s.offset),
-                        easing: s.easing.map(map_easing),
+                        easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
                         translate: s.translate.map(|t| t.map(f32::from_bits)),
                         scale: s.scale.map(f32::from_bits),
@@ -980,11 +992,42 @@ pub(super) fn keyframe_anim_row(
                         background: s.background,
                     })
                     .collect(),
+                scroll_timeline: bind,
             })
             .collect()
     };
-    let enter_wire = map_entries(enter);
-    let exit_wire = map_entries(exit);
+    let mut enter_wire = map_entries(enter, st_binding);
+    if has_st_source && enter_wire.len() < exact_scene::motion::MAX_ANIMS {
+        enter_wire.push(WireAnim {
+            name: "__exact_st_src__".into(),
+            duration_ms: 0.0,
+            delay_ms: 0.0,
+            iterations: 0.0,
+            infinite: false,
+            paused: true,
+            direction: 0,
+            fill_mode: 0,
+            easing: WireEasing::Linear,
+            stops: Vec::new(),
+            scroll_timeline: Some((paint.scroll_timeline_name, f32::from(paint.scroll_timeline_axis), 0.0)),
+        });
+    }
+    if has_st_scope && enter_wire.len() < exact_scene::motion::MAX_ANIMS {
+        enter_wire.push(WireAnim {
+            name: "__exact_st_scope__".into(),
+            duration_ms: 0.0,
+            delay_ms: 0.0,
+            iterations: 0.0,
+            infinite: false,
+            paused: true,
+            direction: 0,
+            fill_mode: 0,
+            easing: WireEasing::Linear,
+            stops: Vec::new(),
+            scroll_timeline: Some((paint.timeline_scope, 0.0, 0.0)),
+        });
+    }
+    let exit_wire = map_entries(exit, None);
     let flags = u32::from(!enter_wire.is_empty()) * anim_flag::HAS_ENTER
         | u32::from(!exit_wire.is_empty()) * anim_flag::HAS_EXIT;
     let wire = encode_base64_wire(&enter_wire, &exit_wire)

@@ -12,7 +12,7 @@ pub fn press_scale_active(v: f32) -> bool {
     v.is_finite() && v > 0.0 && (v - 1.0).abs() > 1e-6
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnimEasing {
     Linear,
     Ease,
@@ -21,9 +21,11 @@ pub enum AnimEasing {
     EaseInOut,
     /// Binary32 control points `[x1, y1, x2, y2]`.
     CubicBezier([u32; 4]),
+    /// Piecewise-linear `linear(...)` stops `[input_bits, output_bits]`.
+    PiecewiseLinear(Box<[[u32; 2]]>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnimStop {
     /// Binary32 offset in `[0.0, 1.0]`.
     pub offset: u32,
@@ -77,4 +79,14 @@ impl AnimList {
     pub fn is_exit(&self) -> bool {
         self.exit
     }
+}
+
+/// FNV-1a 32-bit hash for CSS dashed-ident timeline names (never returns 0).
+pub fn timeline_name_hash(name: &str) -> u32 {
+    let mut h: u32 = 2166136261;
+    for &b in name.as_bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(16777619);
+    }
+    if h == 0 { 1 } else { h }
 }

@@ -10,7 +10,8 @@ pub(super) const MOTION_HOOKS: &str = "@MainActor @inline(__always) func syncMot
      @MainActor @inline(__always) func resetRecycledMotion(_ view: SessionView, _ id: UInt32, _ child: UIView) { MotionHost.attached(to: view)?.resetRecycled(id, child, on: view) }\n\
      @MainActor @inline(__always) func resetPooledLayerMotion(_ view: SessionView, _ layer: CALayer) { MotionHost.attached(to: view)?.resetPooledLayer(layer) }\n\
      @MainActor @inline(__always) func refreshMotionAppearanceHook(_ view: SessionView) { view.refreshMotionAppearance() }\n\
-     @MainActor @inline(__always) func closeMotionHost(_ view: SessionView) { MotionHost.detach(from: view) }\n";
+     @MainActor @inline(__always) func scrollTimelineMotionHook(_ view: SessionView, _ id: UInt32, _ scroll: UIScrollView) { view.scrollTimelineMoved(id, scroll) }\n\
+     @MainActor @inline(__always) func closeMotionHost(_ view: SessionView) { view.detachMotionHost() }\n";
 
 pub(super) fn presents_transforms(hooks: &SwiftHooks) -> bool {
     hooks.gestures || hooks.transform || hooks.motion || hooks.hatches

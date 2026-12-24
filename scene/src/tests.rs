@@ -534,6 +534,7 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         fill_mode: 3,
         easing: WireEasing::CubicBezier { x1: 0.2, y1: 0.0, x2: 0.0, y2: 1.0 },
         stops: vec![sample_stop(0.0), sample_stop(1.0)],
+        scroll_timeline: None,
     }];
     let valid_exit = vec![WireAnim {
         name: "fadeOut".into(),
@@ -565,6 +566,7 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
                 background: None,
             },
         ],
+        scroll_timeline: None,
     }];
     let b64 = encode_base64_wire(&valid_enter, &valid_exit).expect("encode EXKA");
     let (dec_enter, dec_exit) = decode_base64_wire(&b64).expect("decode EXKA");
@@ -624,6 +626,17 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     // Header(7) + name_len(2) + "onboardingIn"(12) + dur(4) + delay(4) + iters(4) + dir(1) + fill(1) = offset 35
     let mut bad_entry_flags = raw.clone();
     bad_entry_flags[35] |= 0x04;
+    // Scroll-timeline & piecewise-linear easing roundtrip through EXKA wire.
+    let mut scroll_entry = valid_enter[0].clone();
+    scroll_entry.easing = WireEasing::PiecewiseLinear(vec![(0.0, 0.0), (0.5, 0.8), (1.0, 1.0)]);
+    scroll_entry.scroll_timeline = Some((0x1234_5678, 0.1, 0.9));
+    let scroll_wire = encode_wire(&[scroll_entry.clone()], &[]).unwrap();
+    let (dec_scroll, dec_exit) = decode_wire(&scroll_wire).unwrap();
+    assert_eq!(dec_scroll, vec![scroll_entry]);
+    assert!(dec_exit.is_empty());
+    // Unknown entry flags (bit 3 = 0x08):
+    let mut bad_entry_flags = raw.clone();
+    bad_entry_flags[35] |= 0x08;
     assert!(decode_wire(&bad_entry_flags).is_err());
     // Unknown direction (>3): offset 33
     let mut bad_dir = raw.clone();
@@ -749,6 +762,7 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
         fill_mode: 1,
         easing: WireEasing::Linear,
         stops: vec![],
+        scroll_timeline: None,
     }];
     let mut ok = Sides::default();
     ok.keyframe_anims.insert(

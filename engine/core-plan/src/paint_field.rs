@@ -79,7 +79,12 @@ paint_fields! {
     "press_opacity_to" => PressOpacityTo(open),
     "press_scale" => PressScale(open),
     "press_background_color" => PressBackgroundColor(open),
-    "animation" => Animation(closed),
+    "animation" => Animation(open),
     "exit_animation" => ExitAnimation(closed),
+    "animation_timeline" => AnimationTimeline(open),
+    "animation_range" => AnimationRange(open),
+    "timeline_scope" => TimelineScope(open),
+    "scroll_timeline_name" => ScrollTimelineName(open),
+    "scroll_timeline_axis" => ScrollTimelineAxis(open),
     "scroll_edge_effect_hidden" => ScrollEdgeHidden(open),
 }
