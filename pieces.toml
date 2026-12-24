@@ -5361,7 +5361,6 @@ grow = [
   [6, "Keep thin AppKit box borders visible on small boxes and across display and zoom changes while avoiding redraws when the painted width stays the same."],
   [57, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [54, "An anchored popover can open beside a word and keep its full width when the available space changes."],
-  [104, "Mac apps can keep their opening colors and window buttons in place across navigation and reopening, register fallback preferences before launch and give a pending save time to finish after quit approval."],
 ]
 
 [[piece]]
