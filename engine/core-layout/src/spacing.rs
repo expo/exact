@@ -43,6 +43,14 @@ fn longer(margin: StyleValue, points: f32) -> Option<StyleValue> {
     })
 }
 
+fn zero(length: StyleValue) -> bool {
+    match length {
+        StyleValue::Length(n) | StyleValue::Percent(n) => n == 0,
+        StyleValue::Points(bits) => f32::from_bits(bits) == 0.,
+        _ => false,
+    }
+}
+
 /// What `meta` shows the box above it and the box below it. To SwiftUI, text in a frame with a
 /// height is a box, and padding makes it one on the side that has it.
 fn edges(meta: &NodeMeta) -> [Edge; 2] {
@@ -51,14 +59,14 @@ fn edges(meta: &NodeMeta) -> [Edge; 2] {
     let text = matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText)
         && [style.height, min[1], max[1]] == [StyleValue::Auto; 3];
     [0, 2].map(|side| {
-        let bare =
-            style.padding[side] == StyleValue::Length(0) && style.painted_border()[side] == 0.;
+        let bare = zero(style.padding[side]) && style.painted_border()[side] == 0.;
         if !(text && bare) {
             return Edge::Box;
         }
         let size = style.text.size(style.font_size);
-        let line = style.text.start.named_line_height(size);
-        Edge::Text { size, line }
+        let line = style.text.start.system_line_height(size);
+        let (line, given) = line.map_or((None, false), |(line, given)| (Some(line), given));
+        Edge::Text { size, line, given }
     })
 }
 
@@ -136,18 +144,14 @@ impl CoreLayoutDriver {
     /// Give the boxes of each changed column their distances.
     pub(crate) async fn space_columns(
         &mut self,
+        text: &TextSource,
         slices: &LayoutCheckpoints,
     ) -> Result<(), CoreFault> {
         let Some(spacing) = &mut self.spacing else {
             return Ok(());
         };
         let stale = core::mem::take(&mut spacing.stale);
-        let scale = self
-            .measurer
-            .borrow()
-            .pixels
-            .as_ref()
-            .map_or(1., |p| p.get());
+        let scale = text.pixels.as_ref().map_or(1., |p| p.get());
         for column in stale {
             let Some(meta) = self.nodes.find(&slot_key(column)) else {
                 continue;
@@ -168,7 +172,8 @@ impl CoreLayoutDriver {
             for child in children {
                 slices.charge().await;
                 let solved = self.job.tree().style(child);
-                let out = solved.display == Display::None || solved.position == Position::Absolute;
+                let out = solved.display == Display::None
+                    || matches!(solved.position, Position::Absolute | Position::Fixed);
                 let Some(&id) = self.key_to_slot.find(&child) else {
                     continue;
                 };

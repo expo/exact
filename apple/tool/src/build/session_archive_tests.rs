@@ -100,12 +100,12 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    for mask in 1..16384 {
+    for mask in 1..32768 {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             field_defaults: mask & 2048 != 0,
             live_reads: mask & 8192 != 0,
-            system_spacing: mask & 1024 != 0,
+            system_spacing: mask & 16384 != 0,
             app_http: mask & 1024 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,

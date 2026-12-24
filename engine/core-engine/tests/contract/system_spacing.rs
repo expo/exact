@@ -36,9 +36,13 @@ impl Shown {
     }
 
     fn open_at(source: &str, width: f32) -> Self {
+        Self::open_in(source, width, Column::Ios)
+    }
+
+    fn open_in(source: &str, width: f32, column: Column) -> Self {
         let plan = contract::compile(source).unwrap();
         let inputs = exact_core_engine::HostInputs {
-            column: Column::Ios,
+            column,
             ..host(viewport(width))
         };
         let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
@@ -96,6 +100,18 @@ fn a_column_stands_its_boxes_apart_as_swiftui_does() {
     near(shown.apart("caption", "button"), 7.532, CAPTION);
 }
 
+/// A session with server data leaves each line to its font, which SwiftUI's height is.
+#[test]
+fn text_with_its_fonts_own_line_has_the_same_distances() {
+    let source = HEADER
+        .replace("BOX", r#"gap="-exact-system""#)
+        .replace("TITLE", "");
+    let mut shown = Shown::open_in(&source, 320., Column::Web);
+    near(shown.apart("image", "title"), 6.434, 0.);
+    near(shown.apart("title", "caption"), 2., 0.);
+    near(shown.apart("caption", "button"), 7.532, 0.);
+}
+
 /// A gap is only between boxes, and it adds to what they have: padding inside a button, margins.
 #[test]
 fn a_column_adds_its_distances_to_margins_and_leaves_padding_alone() {
@@ -124,6 +140,8 @@ fn text_with_a_height_or_padding_is_a_box() {
         ("max-width=200", true, true),
         ("width=200", true, true),
         ("padding-left=5 padding-right=5", true, true),
+        (r#"padding="0% 5%""#, true, true),
+        (r#"padding-top="0em""#, true, true),
         ("padding-top=5", false, true),
         ("padding-bottom=5", true, false),
         ("height=40", false, false),
@@ -178,8 +196,9 @@ fn a_column_spaces_the_boxes_as_they_are_shown() {
         ))
     };
     let absolute = "      text \"Text\" position=\"absolute\"";
+    let fixed = "      text \"Text\" position=\"fixed\"";
     let hidden = "      text \"Text\" display=\"none\"";
-    for middle in ["", absolute, hidden] {
+    for middle in ["", absolute, fixed, hidden] {
         let mut shown = shown("column", middle);
         near(shown.apart("image", "title"), 6.434, HEADLINE);
         near(shown.apart("title", "caption"), 2., HEADLINE + CAPTION);

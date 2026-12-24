@@ -54,8 +54,8 @@ fn system_spacing_on_appkit() {
   view:
     column gap="-exact-system" padding="-exact-system" align-items="start":
       view width=96 height=96 testId="image"
-      text "Headline" font="-exact-headline"
-      text "Caption" font="-exact-caption1"
+      text "Headline" font="-exact-headline" testId="title"
+      text "Caption" font="-exact-caption1" testId="caption"
       button "Larger" press=zoom testId="button"
 "#,
             include_str!("SpacingWindow.swift"),

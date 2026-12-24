@@ -47,11 +47,16 @@ fn compare(printed: &str, face: Face, column: Column) -> (usize, Vec<String>) {
                     Column::Ios => Some(style.ios_pitches[body]),
                     _ => style.leadings[column_index(column)].map(|ratio| ratio * size),
                 };
-                Edge::Text { size, line }
+                Edge::Text {
+                    size,
+                    line,
+                    given: true,
+                }
             }
             None => Edge::Text {
                 size: name.parse().unwrap(),
                 line: None,
+                given: false,
             },
         };
         let exact = match *name {
@@ -64,6 +69,7 @@ fn compare(printed: &str, face: Face, column: Column) -> (usize, Vec<String>) {
                     Edge::Text {
                         size,
                         line: Some(_),
+                        ..
                     } => face.text_height(size, scale),
                     _ => swiftui[3].parse().unwrap(),
                 };

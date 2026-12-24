@@ -24,8 +24,10 @@ pub enum Edge {
     Text {
         /// Its font size in points.
         size: f32,
-        /// Its line height in points, if a text style supplies it.
+        /// The line height in points that the system gives its text style, if it has one.
         line: Option<f32>,
+        /// Whether the text is laid out with that line height, and not with its font's own.
+        given: bool,
     },
 }
 
@@ -69,7 +71,7 @@ impl Face {
             (Edge::Text { size, .. }, Edge::Box) => {
                 apart(size) + (self.ascent - self.capital) * size
             }
-            (Edge::Text { .. }, Edge::Text { size, line }) => {
+            (Edge::Text { .. }, Edge::Text { size, line, .. }) => {
                 line.map_or(0., |line| whole_pixels(line - self.height(size), scale))
             }
         }
@@ -86,15 +88,24 @@ impl Face {
         height.max(ascent + whole_pixels(self.descent * size, 1.))
     }
 
-    /// The part of a text style's line height that SwiftUI has no space for, on each side.
+    /// What a line of a text style has on each side beyond the height that SwiftUI gives it.
     pub fn half_leading(self, edge: Edge, scale: f32) -> f32 {
-        match edge {
-            Edge::Text {
-                size,
-                line: Some(line),
-            } => (line - self.text_height(size, scale)) / 2.,
-            _ => 0.,
-        }
+        let Edge::Text {
+            size,
+            line: Some(line),
+            given,
+        } = edge
+        else {
+            return 0.;
+        };
+        // The font's own line has a whole number of points on macOS, and of pixels on iOS.
+        let grid = if self.whole_points { 1. } else { scale };
+        let height = if given {
+            line
+        } else {
+            whole_pixels(self.height(size), grid)
+        };
+        (height - self.text_height(size, scale)) / 2.
     }
 }
 

@@ -402,16 +402,19 @@ impl FontStart {
             LeadingKind::Number => Some(value * font),
             LeadingKind::Points => Some(value),
             LeadingKind::Normal => None,
-            _ => (self.leading != 0).then_some(value * font),
+            // A negative one is not the line's: see `system_line_height`.
+            _ => (self.leading as i32 > 0).then_some(value * font),
         }
     }
-    /// The line height that the text style of the size supplies, in points.
-    pub fn named_line_height(self, font: f32) -> Option<f32> {
+    /// The line height in points that the system gives the text style of the size, and whether
+    /// the text has it. `start` keeps one that the text does not have as a negative number.
+    pub fn system_line_height(self, font: f32) -> Option<(f32, bool)> {
         let named = matches!(
             self.leading_kind,
             LeadingKind::Fallback | LeadingKind::Shorthand
         );
-        self.line_height(font).filter(|_| named)
+        let value = f32::from_bits(self.leading);
+        (named && value != 0.).then(|| (value.abs() * font, value > 0.))
     }
     pub(crate) fn leading_flags(self) -> u8 {
         match self.leading_kind {
@@ -486,6 +489,14 @@ fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
             (pitch / size).to_bits()
         } else if index == IOS_COLUMN {
             (ramp(&row.ios_pitches, body.points()) / size).to_bits()
+        } else if super::SYSTEM_SPACING && row.leading[index] == 0 {
+            // The column leaves the line to the font. `-exact-system` still needs the system's.
+            let ratio = if cfg!(exact_host_appkit) {
+                f32::from_bits(row.leading[MAC_COLUMN])
+            } else {
+                ramp(&row.ios_pitches, body.points()) / size
+            };
+            (-ratio).to_bits()
         } else {
             row.leading[index]
         };

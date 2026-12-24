@@ -4,7 +4,10 @@ use exact_plan::Plan;
 #[path = "date_time.rs"]
 mod date_time;
 
-#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+#[cfg(all(
+    target_vendor = "apple",
+    not(any(exact_host_appkit, exact_no_system_spacing))
+))]
 #[path = "system_spacing.rs"]
 mod system_spacing;
 

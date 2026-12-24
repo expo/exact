@@ -148,9 +148,10 @@ pub fn named_length(name: &str) -> Option<Unit> {
         .map(|i| Unit::Ramp(i as u8))
 }
 
-/// Whether `text` asks for the distances of SwiftUI's stacks.
-fn is_system(text: &str) -> bool {
-    text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']) == crate::spacing::NAME
+/// Whether `text` asks for the distances of SwiftUI's stacks. A product without them says so.
+pub fn is_system(text: &str) -> bool {
+    !cfg!(exact_no_system_spacing)
+        && text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']) == crate::spacing::NAME
 }
 
 /// A text style's id by its written name: `-exact-<name>` or its WebKit

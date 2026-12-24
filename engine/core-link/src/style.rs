@@ -521,7 +521,7 @@ fn set(
             || (box_property.is_some_and(|p| {
                 let whole = lower.trim();
                 (p.border_width_side().is_none() || whole != "-exact-hairline")
-                    && whole != exact_kernel_style::spacing::NAME
+                    && !exact_kernel_style::style::relative::is_system(whole)
             }) && lower.contains("-exact-")
                 && !lower.contains("env(-exact-")
                 && !lower.contains("var(--exact-safe-area-inset-")

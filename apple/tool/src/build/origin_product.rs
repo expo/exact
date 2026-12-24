@@ -57,7 +57,10 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     flags.extend(cfgs([
         (plan.literal_colours, "exact_no_scene_colours"),
         (plan.appkit_host, "exact_host_appkit"),
-        (!plan.system_spacing, super::NO_SYSTEM_SPACING),
+        (
+            !(plan.system_spacing || plan.development),
+            super::NO_SYSTEM_SPACING,
+        ),
         (
             plan.appkit_host && plan.mac_paragraph_menus,
             "exact_mac_paragraph_menus",
@@ -108,6 +111,7 @@ pub fn build_target_origin_archive_with_options(
             (flags.contains(&"exact_mac_type_select"), "-type-select"),
             (flags.contains(&"exact_list_selection"), "-list-selection"),
             (plan.localized, "-localized"),
+            (plan.system_spacing || plan.development, "-spacing"),
             (plan.interest, "-interest"),
             (plan.popover_side, "-popover-side"),
             (plan.geometry_observers, "-geometry"),
