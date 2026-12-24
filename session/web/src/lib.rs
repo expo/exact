@@ -6,6 +6,7 @@ use exact_session_host::{
     About, Answer, Answered, Diagnostic, Host, InPlaceStyle, JournalDisposition, JournalReceipt,
     Record, Revisions, SiteRead,
 };
+use exact_static_web::Design;
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -28,7 +29,7 @@ pub struct Web {
     pipe_failed: bool,
     test: Option<Arc<AtomicBool>>,
     dir: PathBuf,
-    design: exact_static_web::Design,
+    design: Design,
     sources: Sources,
     launched_sources: Sources,
     shifts: Vec<Shift>,
@@ -66,7 +67,7 @@ enum Prepared {
         checked: exact_static_web::TokenEdit,
     },
     Reopen {
-        next: Box<exact_static_web::Design>,
+        next: Box<Design>,
         file: String,
         text: String,
         publication: PublicationDir,
@@ -100,18 +101,14 @@ struct Recovery {
     port: Option<exact_session_host::lease::Claim>,
 }
 
-struct PublicationDir(PathBuf);
-impl PublicationDir {
-    fn name(&self) -> &str {
-        self.0
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("publication slot")
-    }
+struct PublicationDir {
+    name: &'static str,
+    path: PathBuf,
 }
+
 impl Drop for PublicationDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.path);
     }
 }
 
@@ -149,7 +146,7 @@ impl Web {
         let design_path = selected_design.map(|(path, _)| path.to_owned());
         let current_design = selected_design.map_or_else(String::new, |(_, text)| text.to_owned());
         let launched_design = current_design.clone();
-        let mut design = exact_static_web::Design::read_session(
+        let mut design = Design::read_session(
             sources.root().to_owned(),
             source.to_owned(),
             design_path,
@@ -185,35 +182,29 @@ impl Web {
         std::fs::create_dir(&dir).map_err(|e| {
             format!("Session {session_id} lease: {e}; close its holder or use another id")
         })?;
-        let publication = dir.join("publication");
-        exact_session_host::stage::advance(&dir, "compile")?;
-        let built = design.publish(&publication);
-        if built.exit_code != 0 {
-            let _ = std::fs::remove_dir_all(&dir);
-            return Err(format!("Development publication: {:?}", built.findings));
-        }
-        let build = build::launched(
-            format!("{session_id}/publication"),
-            build::key(&built.receipt.input["inputs_sha256"])?,
-        );
-        exact_session_host::stage::advance(&dir, "launch")?;
-        if test
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::Relaxed))
-        {
-            return Err("Interrupted during publication".into());
-        }
-        let (child, input, output) = Self::spawn(
-            helper,
-            &dir,
-            session_id,
-            sources.revision(),
-            "publication",
-            test.is_some(),
-        )
-        .inspect_err(|_| {
+        let published = (|| {
+            exact_session_host::stage::advance(&dir, "compile")?;
+            let key = Self::publish(&mut design, &dir.join("publication"))?;
+            exact_session_host::stage::advance(&dir, "launch")?;
+            if test
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+            {
+                return Err("Interrupted during publication".to_owned());
+            }
+            let pipe = Self::spawn(
+                helper,
+                &dir,
+                sources.revision(),
+                "publication",
+                test.is_some(),
+            )?;
+            Ok((key, pipe))
+        })();
+        let (key, (child, input, output)) = published.inspect_err(|_| {
             let _ = std::fs::remove_dir_all(&dir);
         })?;
+        let build = build::launched(format!("{session_id}/publication"), key);
         let about = About {
             design: source_revision,
             host: "web".into(),
@@ -263,7 +254,6 @@ impl Web {
     fn spawn(
         helper: &Path,
         dir: &Path,
-        session: &str,
         revision: &str,
         site: &str,
         test: bool,
@@ -272,7 +262,7 @@ impl Web {
         command
             .arg(helper)
             .arg(dir)
-            .arg(session)
+            .arg(dir.file_name().expect("session name"))
             .arg(revision)
             .arg(site);
         if test {
@@ -291,19 +281,10 @@ impl Web {
     }
 
     fn restart_helper(&mut self) -> Result<(), String> {
-        let name = self
-            .dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("session name");
-        let launch = self
-            .replacement
-            .as_ref()
-            .map_or("publication", PublicationDir::name);
+        let launch = self.replacement.as_ref().map_or("publication", |p| p.name);
         let (child, input, output) = Self::spawn(
             &self.helper,
             &self.dir,
-            name,
             self.launched_sources.revision(),
             launch,
             false,
@@ -365,17 +346,8 @@ impl Web {
     }
 
     fn accepted_publication(&self) -> Result<PublicationDir, String> {
-        let name = if self
-            .recovered
-            .as_ref()
-            .is_some_and(|dir| dir.0.ends_with("accepted-a"))
-        {
-            "accepted-b"
-        } else {
-            "accepted-a"
-        };
-        let publication = PublicationDir(self.dir.join(name));
-        let (_, key) = self.publish_replacement(self.design.accepted_copy(), &publication)?;
+        let publication = self.other_slot(&self.recovered, ["accepted-a", "accepted-b"]);
+        let key = Self::publish(&mut self.design.accepted_copy(), &publication.path)?;
         if key != self.build.key {
             return Err(
                 "The accepted publication inputs changed; restore them before reloading".into(),
@@ -386,7 +358,7 @@ impl Web {
 
     fn recover_publication(&mut self) -> Result<serde_json::Value, String> {
         let publication = self.accepted_publication()?;
-        let command = serde_json::json!({"recover_edit":publication.name()});
+        let command = serde_json::json!({"recover_edit":publication.name});
         self.recovered = Some(publication);
         Ok(command)
     }
@@ -404,7 +376,7 @@ impl Web {
         }
         let recovery = self.recovery.as_ref().expect("pending recovery");
         let mut details = serde_json::json!({
-            "slot": recovery.publication.as_ref().expect("published recovery").name(),
+            "slot": recovery.publication.as_ref().expect("published recovery").name,
             "baseline": recovery.baseline
         });
         if recovery.baseline {
@@ -492,28 +464,31 @@ impl Web {
         }
     }
 
-    fn spare_publication(&self) -> (&'static str, PublicationDir) {
-        let mut name = "reopen-a";
-        if self
-            .replacement
-            .as_ref()
-            .is_some_and(|dir| dir.0.ends_with(name))
-        {
-            name = "reopen-b";
+    fn other_slot(
+        &self,
+        current: &Option<PublicationDir>,
+        [a, b]: [&'static str; 2],
+    ) -> PublicationDir {
+        let name = match current {
+            Some(active) if active.name == a => b,
+            _ => a,
+        };
+        PublicationDir {
+            name,
+            path: self.dir.join(name),
         }
-        (name, PublicationDir(self.dir.join(name)))
     }
 
-    fn publish_replacement(
-        &self,
-        mut design: exact_static_web::Design,
-        publication: &PublicationDir,
-    ) -> Result<(exact_static_web::Design, String), String> {
-        let built = design.publish(&publication.0);
+    fn spare_publication(&self) -> PublicationDir {
+        self.other_slot(&self.replacement, ["reopen-a", "reopen-b"])
+    }
+
+    fn publish(design: &mut Design, path: &Path) -> Result<String, String> {
+        let built = design.publish(path);
         if built.exit_code != 0 {
             return Err(format!("Publish the replacement: {:?}", built.findings));
         }
-        Ok((design, build::key(&built.receipt.input["inputs_sha256"])?))
+        build::key(&built.receipt.input["inputs_sha256"])
     }
 
     fn acknowledge_edit(&mut self, id: u64, accept: bool) -> Result<(), String> {
@@ -1121,8 +1096,10 @@ impl exact_session_host::InPlaceStyle for Web {
     ) -> Result<(), String> {
         self.ready()?;
         self.sources.check_files_except(None)?;
-        let (name, publication) = self.spare_publication();
-        let (design, key) = self.publish_replacement(self.design.launch_copy(), &publication)?;
+        let publication = self.spare_publication();
+        let name = publication.name;
+        let mut design = self.design.launch_copy();
+        let key = Self::publish(&mut design, &publication.path)?;
         if key != self.launch_key {
             return Err("The inputs for the launch publication changed; open a new session".into());
         }

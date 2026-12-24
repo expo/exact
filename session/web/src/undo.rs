@@ -5,12 +5,13 @@ use serde_json::Value;
 impl Web {
     pub(super) fn prepare_replacement(
         &self,
-        candidate: exact_static_web::Design,
+        mut next: Design,
         file: String,
         text: &str,
     ) -> Result<(Prepared, String, Value), String> {
-        let (name, publication) = self.spare_publication();
-        let (next, key) = self.publish_replacement(candidate, &publication)?;
+        let publication = self.spare_publication();
+        let name = publication.name;
+        let key = Self::publish(&mut next, &publication.path)?;
         let mut sources = self.sources.clone();
         sources.accept(&file, text);
         Ok((
@@ -60,7 +61,7 @@ impl Web {
         if self.replaying {
             return Err("The token inverse no longer fits its recorded publication".into());
         }
-        let candidate = exact_static_web::Design::read_session(
+        let candidate = Design::read_session(
             self.design.app().to_owned(),
             self.design.source().to_owned(),
             Some(path.to_owned()),

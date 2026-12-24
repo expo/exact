@@ -386,6 +386,10 @@ fn sessions_hold_distinct_leases() {
         .tempdir_in("/tmp")
         .unwrap();
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes");
+    let helper = installed_helper().unwrap();
+    let stop = Some(Arc::new(AtomicBool::new(true)));
+    let reason = Web::start_with(&app, scratch.path(), "a", &helper, stop).err();
+    assert_eq!(reason.as_deref(), Some("Interrupted during publication"));
     let mut a = Web::launch(&app, scratch.path(), "a").unwrap();
     let mut b = Web::launch(&app, scratch.path(), "b").unwrap();
     let resources = |id: &str| -> Value {
