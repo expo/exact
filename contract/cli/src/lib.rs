@@ -1401,12 +1401,21 @@ pub fn check_plan_target(
     if let Some(map) = map {
         map.check_host_support(target, plan)?;
     } else {
-        SourceMap::check_image_target(plan, target, None)?;
-    }
-    if map.is_none() && target != "web" && has_mounted_reorder(plan) {
-        return Err(vec![
-            collection::grid_refusal(target, Span::default()).into()
-        ]);
+        let mut errors = SourceMap::check_image_target(plan, target, None)
+            .err()
+            .unwrap_or_default();
+        if exact_core_plan::lists::uses_section_reorder(plan) {
+            errors.extend(map::section_reorder_error(target, Span::default()));
+        }
+        if target != "web" && has_mounted_reorder(plan) {
+            errors.push(collection::grid_refusal(target, Span::default()).into());
+        }
+        if !errors.is_empty() {
+            for error in &mut errors {
+                error.file = Some(input.into());
+            }
+            return Err(errors);
+        }
     }
     module_targets::check_plan_target(plan, target, map, input)?;
     match map.and_then(SourceMap::unpruned) {
