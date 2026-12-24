@@ -73,6 +73,7 @@ const recovery = {
   },
   async 'disable the last tab'(p) {
     await focus(p,'one');
+    assert.equal(await canceled(p,'End','one'),false);
     await key(p,'ArrowLeft','three');
     await key(p,'Enter','two');
     assert.equal(await p.evaluate(`${node('three')}.disabled`),true);
@@ -447,8 +448,10 @@ async function menuKeys(p) {
     await focus(p, 'menu-button');
     await key(p, 'Enter');
     await focus(p, 'cut');
-    await key(p, 'ArrowDown', 'cut');
-    assert.equal(await p.evaluate(`${node('seen')}.textContent`), 'ArrowDown', 'the app handles the key');
+    for (const name of ['End', 'ArrowDown']) {
+      await key(p, name, 'cut');
+      assert.equal(await p.evaluate(`${node('seen')}.textContent`), name, 'the app handles the key');
+    }
     await key(p, 'Tab', 'copy');
     await key(p, 'Tab', 'after');
     assert.equal(await p.evaluate("document.querySelector(':popover-open')"), null, 'Tab closes the menu');
