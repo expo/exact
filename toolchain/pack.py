@@ -502,7 +502,7 @@ def typescript_libraries(directory):
         if not library.is_file() or not library.stat().st_size:
             raise SystemExit(f"toolchain.ts-tools-missing: install the complete lib/{name} under {directory.parent}")
         text = library.read_text(encoding="utf-8")
-        named = re.findall(r"""^///\s*<reference\s+lib=["']([^"']+)["']""", text, re.M)
+        named = re.findall(r"""^\s*///\s*<reference\s+lib=["']([\w.]+)["']""", text, re.M)
         wanted += [f"lib.{part.lower()}.d.ts" for part in named]
     return libraries
 

@@ -144,8 +144,7 @@ pub(crate) fn tools_unavailable(error: BuildError) -> Box<Diagnostic> {
         title: "The TypeScript tools are unavailable",
         ..IO
     };
-    let mut refused =
-        Diagnostic::new(id, error.message).lost("The app's TypeScript was not built.");
+    let mut refused = Diagnostic::new(id, error.message).lost("The app's modules were not built.");
     refused.doc = "web/REFERENCE.md#refusals".into();
     Box::new(refused.fix(Fix::command(
         remedy,

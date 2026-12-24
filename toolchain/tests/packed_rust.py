@@ -80,6 +80,9 @@ def check_web_parts(root, origin, cache, record, env, publish):
     def sample(name):
         app = root / name
         shutil.copytree(CHECKOUT / "apps" / name, app, ignore=shutil.ignore_patterns(".exact"))
+        # A Windows checkout can have CRLF, with which the publisher leaves the answer to the browser.
+        for source in app.glob("app.ts"):
+            source.write_bytes(source.read_bytes().replace(b"\r\n", b"\n"))
         config = json.loads((app / "app.json").read_bytes())
         config["toolchain"] = "sha256:" + record["hash"]
         (app / "app.json").write_text(json.dumps(config), encoding="utf-8")

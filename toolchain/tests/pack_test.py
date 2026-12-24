@@ -33,7 +33,7 @@ class PackHost(unittest.TestCase):
                 # A library can also refer back to the one that named it.
                 for name, reference in (("d", 'lib="dom"'), ("esnext.full.d", 'lib="dom"'),
                                         ("dom.d", " lib='DOM.Iterable'"), ("dom.iterable.d", 'lib="dom"')):
-                    contents[f"lib/lib.{name}.ts"] = f"/// <reference {reference} />\n".encode()
+                    contents[f"lib/lib.{name}.ts"] = f"\n /// <reference {reference} />\n".encode()
                 for name in tools + ["bin/exact-ts-build", "node_modules/private", "lib/other.js"]:
                     path = source / name
                     path.parent.mkdir(parents=True, exist_ok=True)
