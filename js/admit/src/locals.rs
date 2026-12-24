@@ -14,6 +14,7 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(crate) struct Locals {
     pub parsed: bool,
+    pub constructor_reads: HashSet<usize>,
     pub runtime_members: HashSet<usize>,
     pub data_properties: HashSet<usize>,
     pub uses_intl: bool,
@@ -194,6 +195,16 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                 }
                 continue;
             }
+            AstKind::StaticMemberExpression(member)
+                if matches!(scope, Scope::Confined)
+                    && member.property.name == "constructor"
+                    && member_read(&built.semantic, node.id()) =>
+            {
+                locals
+                    .constructor_reads
+                    .insert(member.property.span.start as usize);
+                continue;
+            }
             AstKind::ObjectProperty(p)
                 if matches!(scope, Scope::Confined)
                     && p.computed
@@ -254,6 +265,27 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
 
 /// Whether a TypeScript declaration still binds its name once types are erased.
 /// `declare`, types and overload signatures leave a read of the host global.
+fn member_read(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
+    let nodes = semantic.nodes();
+    loop {
+        match nodes.parent_kind(id) {
+            AstKind::ParenthesizedExpression(_) | AstKind::ChainExpression(_) => {
+                id = nodes.parent_id(id)
+            }
+            AstKind::UpdateExpression(_)
+            | AstKind::ArrayAssignmentTarget(_)
+            | AstKind::AssignmentTargetRest(_) => return false,
+            AstKind::AssignmentTargetPropertyProperty(p) => return p.binding.node_id() != id,
+            AstKind::AssignmentTargetWithDefault(d) => return d.binding.node_id() != id,
+            AstKind::UnaryExpression(e) => return e.operator != UnaryOperator::Delete,
+            AstKind::AssignmentExpression(e) => return e.left.node_id() != id,
+            AstKind::ForOfStatement(e) => return e.left.node_id() != id,
+            AstKind::ForInStatement(e) => return e.left.node_id() != id,
+            _ => return true,
+        }
+    }
+}
+
 fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
     let scopes = semantic.scoping();
     let flags = scopes.symbol_flags(symbol);

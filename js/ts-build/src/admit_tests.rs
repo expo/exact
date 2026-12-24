@@ -192,7 +192,6 @@ fn stateless_still_checks_receivers_keys_values_and_nested_operations() {
         "x[Math.random()]",
         "({ [k]: require })",
         "x[k]['eval']",
-        "x[k].constructor",
         "x[k].require",
         "const { [k]: value } = x",
     ] {
@@ -209,5 +208,53 @@ fn stateless_still_checks_receivers_keys_values_and_nested_operations() {
                 "stateless {src} {origin:?}"
             );
         }
+    }
+}
+
+#[test]
+fn only_stateless_allows_constructor_reads() {
+    use super::{Bundle, ModuleOrigin::*};
+    for src in [
+        "obj.constructor",
+        "obj?.constructor.name",
+        "new date.constructor(n)",
+        "x[k].constructor",
+    ] {
+        for origin in [AppAuthored, NodeModules] {
+            assert!(Bundle::new(src)
+                .admit_segment(0..src.len(), origin, Default::default())
+                .is_err());
+            let (unchanged, report) = Bundle::confined_stateless(src)
+                .unwrap()
+                .admit_segment(0..src.len(), origin, Default::default())
+                .unwrap();
+            assert_eq!(unchanged, src);
+            assert_eq!(
+                report.runtime_keys.len(),
+                if src.starts_with("x[") { 2 } else { 1 }
+            );
+        }
+    }
+    for src in [
+        "x.constructor = 1",
+        "++x.constructor",
+        "delete (x?.constructor)",
+        "({ k: x.constructor } = y)",
+        "[x.constructor] = y",
+        "for (x.constructor of y) {}",
+        "const {constructor: c} = x",
+        "x['constructor']",
+        "x.constructor.Function",
+        "Function.constructor",
+        "eval.constructor",
+        "globalThis.constructor",
+    ] {
+        let bundle = Bundle::confined_stateless(src).unwrap();
+        assert!(
+            bundle
+                .admit_segment(0..src.len(), AppAuthored, Default::default())
+                .is_err(),
+            "{src}"
+        );
     }
 }

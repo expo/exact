@@ -55,7 +55,7 @@ pub struct Finding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdmissionReport {
-    /// One segment-relative line per access admitted by the stateless profile.
+    /// Segment-relative lines of computed keys and constructor reads needing confinement.
     pub runtime_keys: Vec<usize>,
     pub findings: Vec<Finding>,
     pub admitted_traps: Vec<Finding>,
@@ -476,11 +476,16 @@ fn inspect(
             }
         }
 
-        // Member `.constructor` / `.eval` / `.Function` / `.require` (and optional `?.`)
-        // — ALWAYS build-refused across all origins!
         if prev_is_member {
             if let TokKind::Ident(prop) = &tok.kind {
-                if restricted_property(prop) {
+                if prop == "constructor"
+                    && bundle
+                        .locals
+                        .get()
+                        .is_some_and(|p| p.constructor_reads.contains(&(base + tok.start)))
+                {
+                    report.runtime_keys.push(tok.line);
+                } else if restricted_property(prop) {
                     report.findings.push(Finding {
                         symbol: format!(".{prop}"),
                         line: tok.line,
