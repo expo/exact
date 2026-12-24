@@ -959,7 +959,7 @@ fn keyed_stack(plan: &Plan) -> bool {
 pub(crate) fn joined(plan: &Plan) -> bool {
     *plan.facts.joined.get_or_init(|| {
         if plan.handlers.is_empty() {
-            return false;
+            return plan.reads_split();
         }
         let keeps_state =
             plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);

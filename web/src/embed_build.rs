@@ -254,11 +254,20 @@ pub(crate) fn bundle_module(
     let app_hash_json = serde_json::to_string(&app_hash).unwrap_or_else(|_| "\"app\"".into());
 
     let raw_body = unwrap_script(&page.activation);
-    let sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history)?;
-    let retire = if plan.reads_split() {
-        "platformRetire();"
+    let mut sanitized_body = sanitize_embed_body(raw_body, &page.shape_data, embed.history)?;
+    let (cancel, retire) = if plan.reads_split() {
+        // A refused initial URL returns before the platform subscription exists.
+        sanitized_body
+            .push_str("routeEmbedAc.signal.addEventListener('abort',platformRetire,{once:true});");
+        (
+            "if(signal?.aborted)return {url:initialUrl,navigate(){},destroy(){}};",
+            "",
+        )
     } else {
-        "if(typeof routeSplitCleanup==='function')routeSplitCleanup();"
+        (
+            "",
+            "if(typeof routeSplitCleanup==='function')routeSplitCleanup();",
+        )
     };
 
     let mut adapter = match embed.history {
@@ -310,7 +319,7 @@ const __APP_HASH={app_hash_json};\n\
 const __IDREF_ATTRS=new Set(['aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
-  const routeEmbedInitUrl=String(initialUrl||'/');\n\
+  {cancel}const routeEmbedInitUrl=String(initialUrl||'/');\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
   const instPrefix=id=>shadow?id:(id?instId+'-'+id:id);\n\

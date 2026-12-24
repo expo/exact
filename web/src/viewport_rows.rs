@@ -250,7 +250,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
             .get(&row.name.0)
             .ok_or("splitCollapsed needs an initial layout")?;
         let initial = value(baked)?;
-        return Ok(format!("{{platform:{{read:()=>[!routeSplitOpen(routeSplits[{name}])],key:v=>v[0],valid:v=>Array.isArray(v)&&v.length===1&&typeof v[0]==='boolean'}},value:{initial},enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}"));
+        return Ok(format!("{{platform:{{split:true,read:()=>[!routeSplitOpen(routeSplits[{name}])],key:v=>v[0],valid:v=>Array.isArray(v)&&v.length===1&&typeof v[0]==='boolean'}},value:{initial},enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}"));
     }
     if matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain") {
         return geometry_platform(plan, row);
@@ -466,6 +466,13 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         gated,
         scalar_resize,
     )?);
+    if split && crate::routes::tab_contexts(plan) {
+        // Both route and resource turns replay the platform before evaluating the view.
+        runtime.after(
+            "function platformReplay(){",
+            "if(published&&published.tab!==nav.tab){routeSplitStart();for(const i of platformRows)if(resources[i].platform.split)platformGate(resources[i],true);}",
+        )?;
+    }
     runtime.push_str("function platformFirst(){platformSample(true);}\n");
     let wall = crate::wall_time::reads(plan);
     let page = plan.resources.iter().any(|row| {
@@ -622,6 +629,7 @@ fn gated_viewport(plan: &Plan) -> bool {
             .iter()
             .any(|refresh| platform(plan, &plan.resources[refresh.resource.0 as usize]))
         || viewport_refresh_action(plan)
+        || plan.reads_split() && crate::routes::tab_contexts(plan)
 }
 
 fn viewport_refresh_action(plan: &Plan) -> bool {

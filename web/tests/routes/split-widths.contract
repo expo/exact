@@ -3,7 +3,7 @@ routes nav:
   home "/" split Home width=200 minWidth=350 render=build:
     shelf "/shelf" split Shelf width=200 minWidth=700 render=build:
       book "/book" Book render=build
-  notfound Missing render=build
+  notfound Missing
 component App:
   resource windowSize = exactViewport() as shape Window
   view:

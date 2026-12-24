@@ -18,11 +18,13 @@ function routeSplitWidth(){
   return routeSplitMeasuredW??((routeSplitHostEl??r).clientWidth||0);
 }
 /*split-reader{*/function routeSplitStart(){
-  for(const [id]of nav.stack){
+  const stack=/*split-tabs{*/(published&&routeTab(published.tabs,nav.tab)?.[1])??/*}else{*//*}split-tabs*/nav.stack;
+  for(const [id]of stack){
     const pane=r.querySelector('[data-exact-visit="'+id+'"]');
     if(pane)return routeSplitObserve(pane.parentElement);
   }
-  routeSplitObserve(r);
+  const top=r.querySelector('[data-exact-visit][data-route-top=true]');
+  routeSplitObserve(top?.parentElement??r.querySelector('[data-exact-visit]')?.parentElement??r);
 }
 function routeSplitFold(){return /*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;}
 function routeSplitOpen(spec,w=routeSplitWidth(),fold=routeSplitFold()){return !!spec&&(fold||w>=spec[1]);}
@@ -241,7 +243,10 @@ routeSplitMedia.addEventListener('change',({matches})=>{
   }/*}else{*//*}split-tabs*/
   routeSplitObserve(host);
   const w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
-  const modal=typeof routeSplitModal==='function'&&routeSplitModal();
+  /*split-reader{*/routeSplitPlace(root,host,stack,w,fold);
+}
+function routeSplitColumns(stack,w,fold){
+  /*}else{*//*}split-reader*/const modal=typeof routeSplitModal==='function'&&routeSplitModal();
   const cols=new Array(stack.length).fill(0);
   if(!modal){
     let col=0,prevBase=-1;
@@ -259,7 +264,18 @@ routeSplitMedia.addEventListener('change',({matches})=>{
     }
   }
   const maxCol=cols.length?Math.max(...cols):0;
-  const hasEmpty=!!root?.matches(':has(~[data-route-split-empty])');
+  /*split-reader{*/return {cols,maxCol,modal};
+}
+function routeSplitVisible(visit){
+  if(!routeSplitOpen(routeSplits[visit[1]]))return false;
+  const stack=nav.stack,i=stack.findIndex(v=>v[0]===visit[0]);
+  if(i<0)return false;
+  const {cols,maxCol}=routeSplitColumns(stack,routeSplitWidth(),routeSplitFold());
+  return cols[i]<maxCol;
+}
+function routeSplitPlace(root,host,stack,w,fold){
+  const {cols,maxCol,modal}=routeSplitColumns(stack,w,fold);
+  /*}else{*//*}split-reader*/const hasEmpty=!!root?.matches(':has(~[data-route-split-empty])');
   const widths=new Map();
   for(let i=0;i<stack.length;i++){
     const spec=routeSplits[stack[i][1]];

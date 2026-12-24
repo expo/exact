@@ -195,10 +195,13 @@ fn declared_split_regression_publication() {
             return;
         }
         "split-covered" => EMPTY_TABS
-            .replace("main position=", "main width=\"100%\" position=")
+            .replace("main position=", "main width=\"80%\" position=")
             .replace("\"/item\" Item", "\"/item\" Item\n    sheet \"/sheet\" modal Item")
             .replace("\"/item\" :", "\"/sheet\" :")
-            .replacen("button `${count}`", "button `${splitCollapsed(nav, \"one\")}`", 1),
+            .replace("  notfound", "  other \"/other\" Thing\n  notfound")
+            .replace("  action close:", "  action other:\n    nav = push(nav, \"/other\")\n  action close:")
+            .replace("          button \"Back\"", "          button \"Other\" press=other\n          button \"Back\"")
+            .replace("button `${count}`", "button `${splitCollapsed(nav, \"one\")}`"),
         "split-widths" => include_str!("split-widths.contract").to_owned(),
         "shared-root" => EMPTY_TABS.replacen("split Two ", "split One ", 1),
         // Share every arm, including the fallback, so no inline visit supplies a navigation key.
