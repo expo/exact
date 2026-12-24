@@ -24,8 +24,14 @@ impl Written<'_> {
             };
             // Development always sends the script.
             let scripted = development || self.raw.is_none();
-            let (markup, script) =
-                document.split_at(document.find("<script").unwrap_or(document.len()));
+            let (mut markup, mut script, mut rest) = (String::new(), String::new(), &document[..]);
+            while let Some((before, after)) = rest.split_once("<script") {
+                let (body, after) = after.split_once("</script>").expect("a closed script");
+                markup.push_str(before);
+                script.push_str(body);
+                rest = after;
+            }
+            markup.push_str(rest);
             check(script.is_empty() != scripted, "script");
             for length in self.lengths {
                 // A property name starts after a quote or a semicolon, so `min-width` is another.
@@ -36,7 +42,7 @@ impl Written<'_> {
                         .filter(|(at, _)| part[..*at].ends_with(['"', ';']))
                         .count()
                 };
-                let found = [count(markup), count(script)];
+                let found = [count(&markup), count(&script)];
                 check(
                     found == [1, usize::from(scripted)],
                     &format!("{length}: {found:?}"),
