@@ -29,6 +29,9 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
 /// Host support shared by the text and JSON vocabulary entries.
 pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
+        "-exact-type-select" => Some(
+            "On a macOS workspace table's selection button, `-exact-type-select=w.reading` supplies the string AppKit matches when typing. The cell text and accessible name stay unchanged. An empty or omitted reading uses column text.",
+        ),
         "-exact-fit" => Some(
             r#"No app target supports `-exact-fit="shrink"` yet. To truncate a single line at the preferred font size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
         ),
