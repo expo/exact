@@ -1514,6 +1514,7 @@ grow = [
   [19, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
   [18, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [184, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
+  [41, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
 ]
 
 [[piece]]
@@ -4971,6 +4972,7 @@ grow = [
   [24, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [82, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
   [104, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
+  [22, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
 ]
 
 [[piece]]
