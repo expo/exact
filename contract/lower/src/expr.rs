@@ -1058,14 +1058,32 @@ pub fn merge_updates<'a>(
             span: store,
         });
     }
-    let mut out = Vec::with_capacity(body.len());
-    for (i, stmt) in steps().enumerate() {
-        match edits.remove(&i) {
-            Some(replacement) => out.extend(replacement),
-            None => out.push(stmt.clone()),
+    // Number leaves as straight_line does. Only open a call if a replacement
+    // needs its bindings. Other calls keep their own scope and Lean callee.
+    fn apply(
+        body: &[Stmt],
+        edits: &mut BTreeMap<usize, Vec<Stmt>>,
+        step: &mut usize,
+    ) -> Option<Vec<Stmt>> {
+        let mut out = None;
+        for (i, stmt) in body.iter().enumerate() {
+            let change = if let Stmt::Call { body, .. } = stmt {
+                apply(body, edits, step)
+            } else {
+                let change = edits.remove(step);
+                *step += 1;
+                change
+            };
+            if let Some(replacement) = change {
+                out.get_or_insert_with(|| body[..i].to_vec())
+                    .extend(replacement);
+            } else if let Some(out) = &mut out {
+                out.push(stmt.clone());
+            }
         }
+        out
     }
-    Cow::Owned(out)
+    Cow::Owned(apply(body, &mut edits, &mut 0).expect("a group replaces at least one statement"))
 }
 
 /// `Shape(field=expr, …)` (LLP 1035.005.000 D3) and `base with { field: expr, … }`

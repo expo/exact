@@ -40,6 +40,8 @@ component Editor:
     first: action()
     second: action()
   action clean:
+    edit()
+  action edit:
     first()
     second()
   view:

@@ -99,7 +99,7 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
    - **Performance guarantee:** For every record update with overrides, `base with { field: expr, ... }` emits the **bit-for-bit identical** Format-7 `.plan` bytecode and `exact-static-web` emitted JS as `Shape(base, field=expr, ...)`, adding zero Plan opcodes, zero Format-7 digest changes, and zero bytes to `apps/hello` (`257 B` Plan, `286 B raw / 118 B Br / 0 JS` web).
 2. **Lean Emission & Fixed Differential Gate (`contract/cli/src/lean.rs`, `semantics/difftest/src/gate.rs`):**
    - `lean.rs` emits `Expr::RecordUpdate { base, fields, span }` as existing `(.record "<shape>" (.some <base>) [(<k>, <v>), ...])` using `shapes.record_update_shape(span)`.
-   - Zero changes to `semantics/Contract/*.lean` or `vm-extract`; every existing Lean proof (`EvalR.recordBase`, `StepSound`, `LowerProof`) covers `with { ... }` automatically (`0 sorry`).
+   - The existing Lean record proofs (`EvalR.recordBase`, `StepSound`, `LowerProof`) cover the lowered expression. The VM needs no new instruction.
    - Add `records/build-copy.contract` (migrated to `with { ... }`) to `PROGRAMS` in `semantics/difftest/src/gate.rs` and refresh `semantics/gate/expectations.json` with fresh Lean observations so the fixed gate actively verifies `lean.rs` emission of `base with { ... }` on every run.
 
 3. **Assignments in one action (LLP 1172.013 §6 Q9).** In a straight-line block,
@@ -116,11 +116,20 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
    the starting snapshot. A complete set of fields needs no base read.
 
    Follow expanded calls in the same block, keeping argument and local
-   bindings in evaluation order. Check each branch separately. When each arm
-   of an `if` binds values and updates the same single field, choose the
-   field value with the condition and evaluate only the chosen arm. Keep
-   the original call sites for diagnostics. If the writes cannot share a
-   copy safely, suggest a single `with` listing the changed fields.
+   bindings in evaluation order. Calls outside the merge keep their own
+   scope and release their locals on return. Check each branch separately.
+   When each arm of an `if` binds values and updates the same single
+   field, choose the value with the condition and evaluate only the
+   chosen arm. Keep the original call sites for diagnostics. If the
+   writes cannot share a copy safely, suggest a single `with` listing
+   the changed fields.
+
+   `difftest expansion` compares the two expansions before lowering and runs
+   the lowered actions against the original components. The component
+   interpreter carries omitted fields from a pending self-update to the same
+   slot of the same instance. Each explicit field reads the starting snapshot.
+   The record case in `semantics/corpus/actions/calls` checks that two calls
+   between edits leave the third field intact.
 
 ### D4. Verification & Performance Ratchets (`W1`, `P9`)
 

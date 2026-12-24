@@ -393,9 +393,9 @@ impl<'a> Walk<'a> {
         let message = if w.fields.is_some() {
             format!(
                 "`{slot}` is read{via} after its assignment at line {}{writer}. \
-                 Reads see the starting record. To keep both edits, list the changed fields \
-                 in a single `with`. Bind `let next = {slot} with {{ … }}` before assigning \
-                 `{slot} = next`, or bind `let was = {slot}` before the first edit to read the original.",
+                 Reads see the starting record. For the new value, bind `let next = {slot} with {{ … }}` \
+                 before assigning `{slot} = next` and read `next`. For the original, bind `let was = {slot}` \
+                 before the first edit. To combine field edits, list them in a single `with`.",
                 w.span.line
             )
         } else {
