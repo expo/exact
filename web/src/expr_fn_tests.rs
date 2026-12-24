@@ -85,12 +85,13 @@ component App:
 #[test]
 fn shared_arithmetic_initializes_live_state_and_folds_fixed_styles() {
     let source = r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+fn step(x: number) -> number = x < 100 ? 200 : 400
 component App:
   state n = score(1, 2)
   state base = 1
   derive size = score(base, 2)
   action more:
-    n = score(n, 3)
+    n = step(n)
   view:
     column:
       text `${n} ${score(n, 5)}` width=size
@@ -103,8 +104,10 @@ component App:
         crate::bindings::evaluate(&web, plan.derives[0].body),
         Some(exact_plan::Value::Number(64.))
     );
-    let page = build(source).unwrap();
-    assert!(page.contains("64 2068"), "{page}");
+    for app in [source, &source.replace("column:", "column padding-top=n:")] {
+        let page = build(app).unwrap();
+        assert!(page.contains("64 2068"), "{page}");
+    }
 }
 
 #[test]

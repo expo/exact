@@ -1011,6 +1011,8 @@ fn state<'a>(plan: &'a Plan, index: u32) -> Checked<&'a exact_plan::SlotsRow> {
             LoadItem | LoadBound | LoadIndex => slot.owner.is_some(),
             StoreSlot | Refresh | Send | Command | NativeProps | PendingMutation
             | FailedMutation | FailureMutation => false,
+            // A validated arithmetic body can read only the arguments checked here.
+            CallFn => true,
             Call => exact_plan::Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
                 matches!(
                     crate::expr::function(f),
