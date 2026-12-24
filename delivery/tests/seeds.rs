@@ -378,6 +378,11 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "repair::confirmed_os_terminations_do_not_quarantine_a_release",
         "confirmed OS termination must not quarantine",
     ),
+    (
+        "seeded_ignores_recorded_crashes",
+        "repair::a_recorded_crash_counts_only_for_its_boot_and_inside_the_stability_window",
+        "a recorded crash at 29000 ms",
+    ),
     #[cfg(target_os = "linux")]
     (
         "seeded_reads_blob_checkpoints_twice",

@@ -11,8 +11,8 @@ pub(super) const EMBEDDED: &str = "assets/delivery-assets.json";
 pub(super) const LIB: &str = "lib/arm64-v8a/libexact_delivery.so";
 const APPLICATION: &str = "exact.android.ExactDeliveryApplication";
 const NATIVE: &str = "exact.android.DeliveryNative";
-const METHODS: [&str; 10] = [
-    "activate", "blob", "crashed", "files", "healthy", "open", "refuse", "shown", "stage", "status",
+const METHODS: [&str; 11] = [
+    "activate", "blob", "boot", "crashed", "files", "healthy", "open", "refuse", "shown", "stage", "status",
 ];
 
 pub(super) struct Apk<'a> {

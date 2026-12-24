@@ -37,7 +37,7 @@ internal class UpdateDownload(private val app: Context, private val session: Lon
             }
         }
         DeliveryNative.activate(session)
-        Log.i(ExactDelivery.TAG, "Selected for the next launch, running ${String(DeliveryNative.status(session))}")
+        Log.i(ExactDelivery.TAG, "The newest update is ready. Running ${String(DeliveryNative.status(session))}")
     }
 
     private fun get(url: URL): InputStream {

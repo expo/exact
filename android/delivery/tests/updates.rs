@@ -7,7 +7,9 @@ mod common;
 
 use common::{blob, Fixture, Signed};
 use exact_android_delivery::Updates;
+use exact_delivery::host::{prior_crash, prior_from_boot_id};
 use exact_delivery::{encode_hex, Error, PriorTermination};
+use ring::signature::Ed25519KeyPair;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const EMBEDDED_CODE: &[u8] = b"embedded bytecode";
@@ -30,6 +32,10 @@ impl App {
     }
 
     fn launch(&self) -> Updates {
+        self.launch_after(PriorTermination::Unknown)
+    }
+
+    fn launch_after(&self, prior: PriorTermination) -> Updates {
         let trust = self.fixture.bootstrap();
         let envelope = &self.fixture.envelope;
         let bootstrap = serde_json::json!({
@@ -50,7 +56,7 @@ impl App {
             bootstrap.to_string().as_bytes(),
             embedded.to_string().as_bytes(),
             &self.fixture.dir.path().join("updates"),
-            PriorTermination::Unknown,
+            prior,
         )
         .unwrap()
     }
@@ -166,17 +172,58 @@ fn a_file_already_in_the_apk_is_named_and_not_downloaded() {
     assert_eq!(lines, expected);
 }
 
+/// Signs an envelope's payload again with `key`, still under the name of the trusted key.
+fn signed_by(key: &Ed25519KeyPair, envelope: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8(envelope.to_vec()).unwrap();
+    let (payload, signature) = text.rsplit_once("\n---\n").unwrap();
+    let (name, _) = signature.rsplit_once(' ').unwrap();
+    let forged = encode_hex_all(key.sign(payload.as_bytes()).as_ref());
+    format!("{payload}\n---\n{name} {forged}\n").into_bytes()
+}
+
+fn encode_hex_all(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[test]
-fn a_changed_signature_a_changed_file_and_a_missing_file_select_nothing() {
+fn an_update_someone_else_signed_selects_nothing() {
+    let mut app = App::new();
+    let updates = app.launch();
+    let other = Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap();
+    let real = app.signed(1, ONE);
+
+    let mut timestamp = app.signed(1, ONE);
+    timestamp.timestamp = signed_by(&other, &real.timestamp);
+    // The trusted key signs the digest of the forged targets, so only their signature is wrong.
+    let mut targets = app.signed(1, ONE);
+    targets.targets = signed_by(&other, &real.targets);
+    let text = String::from_utf8(real.timestamp.clone()).unwrap();
+    let digest = |envelope: &[u8]| encode_hex(blob(envelope).sha256);
+    let text = text.replace(&digest(&real.targets), &digest(&targets.targets));
+    let payload = text.rsplit_once("\n---\n").unwrap().0;
+    targets.timestamp = app.fixture.sign(payload);
+    app.fixture.key = other;
+    let both = app.signed(1, ONE);
+
+    for (forged, what) in [
+        (timestamp, "timestamp"),
+        (targets, "targets"),
+        (both, "key"),
+    ] {
+        let refusal = updates.stage(&metadata(&forged));
+        assert!(
+            matches!(refusal, Err(Error::Trust(_))),
+            "{what}: {refusal:?}"
+        );
+        assert!(updates.activate().is_err(), "{what}: nothing was staged");
+    }
+    updates.stage(&metadata(&real)).unwrap();
+}
+
+#[test]
+fn a_changed_file_and_a_missing_file_select_nothing() {
     let app = App::new();
     let updates = app.launch();
-    let mut forged = app.signed(1, ONE);
-    let last = forged.targets.len() - 2;
-    forged.targets[last] ^= 1;
-    let refusal = updates.stage(&metadata(&forged)).unwrap_err();
-    assert!(matches!(refusal, Error::Trust(_)), "{refusal}");
-    assert!(updates.activate().is_err(), "nothing was staged");
-
     updates.stage(&metadata(&app.signed(1, ONE))).unwrap();
     let refusal = app.hand_over(&updates, b"plan one", b"plan 0ne");
     assert!(matches!(refusal, Err(Error::BlobDigest)), "{refusal:?}");
@@ -228,4 +275,45 @@ fn an_exit_after_the_first_frame_without_a_crash_keeps_the_update() {
         assert_eq!(running(&updates), pair(b"plan one", b"code one"));
         updates.shown().unwrap();
     }
+}
+
+/// Launches an update three times, each ending as `end` says after its first frame if `shown`,
+/// and tells whether the update still runs. A launch that shows a frame finds the same update
+/// at the origin again.
+fn survives(shown: bool, end: impl Fn(u64) -> PriorTermination) -> bool {
+    let app = App::new();
+    app.update(&app.launch(), 1, ONE);
+    let mut prior = PriorTermination::Unknown;
+    for _ in 0..3 {
+        let updates = app.launch_after(prior);
+        if running(&updates).is_none() {
+            return false;
+        }
+        if shown {
+            updates.shown().unwrap();
+            let again = updates.stage(&metadata(&app.signed(1, ONE))).unwrap();
+            assert_eq!(again, "", "every file is in the store");
+            updates.activate().unwrap();
+        }
+        prior = end(updates.boot());
+    }
+    true
+}
+
+#[test]
+fn how_the_system_says_a_launch_ended_decides_whether_it_counts() {
+    for shown in [false, true] {
+        assert!(survives(shown, prior_from_boot_id), "ended by the system");
+        assert!(!survives(shown, |boot| prior_crash(boot, 2_000)), "crashed");
+    }
+    // A report counts only for the launch it names, and a crash only in the first 30 seconds.
+    assert!(!survives(false, |boot| prior_from_boot_id(boot + 1)));
+    assert!(survives(true, |boot| prior_crash(boot + 1, 2_000)));
+    assert!(survives(true, |boot| prior_crash(boot, 60_000)));
+}
+
+#[test]
+fn the_embedded_release_has_no_launch_to_name() {
+    let app = App::new();
+    assert_eq!(app.launch().boot(), 0);
 }

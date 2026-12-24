@@ -18,7 +18,8 @@ internal object DeliveryNative {
         System.loadLibrary("exact_delivery")
     }
 
-    @JvmStatic external fun open(bootstrap: ByteArray, embedded: ByteArray, root: String, priorBoot: Long): Long
+    @JvmStatic external fun open(bootstrap: ByteArray, embedded: ByteArray, root: String, prior: Long, crashed: Long): Long
+    @JvmStatic external fun boot(handle: Long): Long
     @JvmStatic external fun files(handle: Long, names: String): Array<ByteArray?>?
     @JvmStatic external fun refuse(handle: Long)
     @JvmStatic external fun shown(handle: Long)
@@ -59,6 +60,8 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
         allowCoreThreadTimeOut(true)
     }
     @Volatile private var session = 0L
+    /** Names the launch of the update that runs. 0 for the embedded release. */
+    private var boot = 0L
     private val shown = AtomicBoolean()
     private var appHandle = 0L
 
@@ -67,7 +70,15 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
     /** Opens the store and selects a release. Any failure runs the embedded one. */
     private fun launch(): Map<String, ByteArray?>? = try {
         val root = File(app.noBackupFilesDir, "exact-delivery")
-        session = DeliveryNative.open(asset("delivery.json"), asset("delivery-assets.json"), root.path, 0)
+        val prior = PriorExit.read(app)
+        session = DeliveryNative.open(
+            asset("delivery.json"), asset("delivery-assets.json"), root.path, prior.boot, prior.crashed,
+        )
+        val next = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
+            DeliveryNative.crashed(session)
+            next?.uncaughtException(thread, failure)
+        }
         selected()
     } catch (failure: Throwable) {
         embedded(failure)
@@ -75,9 +86,17 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
 
     private fun asset(name: String) = app.assets.open(name).use { it.readBytes() }
 
-    /** Every file of the selected update, or null for the embedded release. */
-    private fun selected(): Map<String, ByteArray?>? =
-        DeliveryNative.files(session, PLAN_FILES.joinToString("\n"))?.let { PLAN_FILES.zip(it).toMap() }
+    /**
+     * Every file of the selected update, or null for the embedded release. A launch that cannot
+     * read its update never reports a first frame, so it counts against the update.
+     */
+    private fun selected(): Map<String, ByteArray?>? {
+        boot = 0L
+        val files = DeliveryNative.files(session, PLAN_FILES.joinToString("\n")) ?: return null
+        boot = DeliveryNative.boot(session)
+        PriorExit.name(app, boot)
+        return PLAN_FILES.zip(files).toMap()
+    }
 
     private fun embedded(failure: Throwable): Map<String, ByteArray?>? {
         Log.w(TAG, "Running the embedded release: ${failure.message}")
@@ -126,8 +145,10 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
         if (!shown.compareAndSet(false, true)) return
         work.execute {
             if (session == 0L) return@execute
-            attempt { DeliveryNative.shown(session) }
-            work.schedule({ attempt { DeliveryNative.healthy(session) } }, 30, TimeUnit.SECONDS)
+            if (boot != 0L) {
+                attempt { DeliveryNative.shown(session) }
+                work.schedule({ attempt { DeliveryNative.healthy(session) } }, 30, TimeUnit.SECONDS)
+            }
             Thread({
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                 attempt { UpdateDownload(app, session).run() }

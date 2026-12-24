@@ -61,11 +61,14 @@ Omit credentials, query strings and fragments from the URL.
   fragment. The generated page stages updates and displays the embedded build.
 - Linux reads `delivery.json` only when `host.linux.updates` is set in
   `app.json`. See [Linux signed updates](../../docs/site/pages/platforms/linux.md#signed-updates).
-- The Android hybrid builder (`exact build android` and
-  `toolchain/mobile_worker.py`) does not bundle `delivery.json` yet.
-  If the file is present, `exact build android` warns that the app cannot
-  receive signed updates. The warning also appears with `--plan`. Add
-  `--strict` to stop before packaging.
+- On Android, build from a source checkout. The builder adds the host
+  features it linked to the bundled file's `linked_capabilities`, under
+  `host.android.v1` (see [Sign an Android update](#sign-an-android-update)).
+  Do not declare these names yourself. It refuses the file for an app with
+  a world, `openURL` or requests that start at launch. An installed
+  toolchain has no update library: `exact build android` leaves the file
+  out and warns, also with `--plan`. Add `--strict` to stop before
+  packaging.
 
 ### Create a trust root
 
@@ -158,6 +161,42 @@ that the build writes into the app, such as route sheet heights. A Mac
 app built before the build recorded its features refuses every update
 that lists them; give it a new executable.
 
+### Sign an Android update
+
+An APK runs only the host features its build linked. Build the candidate
+from source with the same `delivery.json`, and take the manifest's parts
+from its APK, which is a ZIP archive:
+
+- Copy `linked_capabilities` from `assets/delivery.json` unchanged. The list
+  names the features the candidate's plan selected, its bundled images,
+  fonts and videos with their digests, and the digest of its `app.plan`.
+- Copy `assets/delivery-assets.json` as the manifest's `assets`. It names
+  `app.plan`, and `app.ibc` and `vectors.bin` if the app has them. Publish
+  all of them: the installed app takes none of these files from its APK
+  once an update runs.
+
+Add `evolution.json` to the assets if you [check the update against the last
+one](#check-one-pair-of-updates). Use the SHA-256 of the manifest's bytes as
+`approved_sha256`, and pass the installed APK's `assets/delivery.json` to
+`exact sign`. Publish the resulting `update.json` at the `origin` URL and
+each blob at `blobs/<sha256>` in the directory that contains it.
+
+The signer and the installed app refuse a manifest without the list, and
+one that names something the installed APK lacks, for example `capability
+host.android.v1.video`. The app keeps its current release. Ship a new APK
+instead, or remove the feature from the update.
+
+The app checks the origin once in each launch, after its first frame, and
+runs an update from the next launch. It returns to the last good release at
+once if it cannot open the update, and after two launches in a row that
+crash within 30 seconds of their first frame. Android 11 and later tell the
+app how it ended, so memory pressure, a swipe from recents and a reinstall
+do not count. On Android 10, a launch that ends before its first frame
+counts whatever ended it.
+
+A new APK keeps running an update it already has if the update still fits.
+Publish the content of a new APK as an update too, with a higher sequence.
+
 ## Check one pair of updates
 
 Use this workflow when a release operator has supplied all of the following.
@@ -231,7 +270,7 @@ writes, other builds and Android. Full `plan_decoding` stays `pending`.
 
 ## Show the release in the app
 
-On iOS and macOS, a build that bundles `delivery.json` checks for
+On iOS, macOS and Android, a build that bundles `delivery.json` checks for
 updates after the first frame and applies a staged release on the next
 launch without an app command.
 

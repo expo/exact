@@ -956,6 +956,27 @@ fn confirmed_os_terminations_do_not_quarantine_a_release() {
 }
 
 #[test]
+fn a_recorded_crash_counts_only_for_its_boot_and_inside_the_stability_window() {
+    for (offset, crashed_at, counts) in [(0, 29_000, true), (0, 31_000, false), (1, 500, false)] {
+        let fixture = Fixture::new();
+        let mut store = fixture.open();
+        let active = fixture.install(&mut store, 1, &[("plan", b"current")]);
+        let mut id = boot(&mut store, active);
+        let mut selected = ActiveRelease::Staged(active);
+        for _ in 0..2 {
+            store.mark_first_pixel(id, 1).unwrap();
+            store = fixture.restart(store);
+            let prior = host::prior_crash(u64::from(id) + offset, crashed_at);
+            let launch = store.begin_launch_with_termination(SCHEMA, prior).unwrap();
+            selected = launch.active;
+            id = launch.boot_id.unwrap_or(id);
+        }
+        let dropped = selected == ActiveRelease::Embedded;
+        assert_eq!(dropped, counts, "a recorded crash at {crashed_at} ms");
+    }
+}
+
+#[test]
 fn trust_change_without_a_replacement_stage_aborts_blob_publication() {
     let fixture = Fixture::new();
     let mut download = fixture.open();

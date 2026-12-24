@@ -1487,6 +1487,7 @@ dependencies = [
  "exact-text-android",
  "exact-vector",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

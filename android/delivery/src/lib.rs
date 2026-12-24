@@ -75,6 +75,12 @@ impl Updates {
         self.opened.elapsed().as_millis() as u64
     }
 
+    /// Names this launch in what the next one reports about its end, or 0 when the embedded
+    /// release runs, which no crash can drop.
+    pub fn boot(&self) -> u64 {
+        self.state().session.boot_id().map_or(0, u64::from)
+    }
+
     /// The verified files of the release that runs, all from the same one, or `None` when the
     /// embedded release runs. A name the release does not have gets `None` in its place.
     pub fn files(&self, names: &[String]) -> Result<Option<Vec<Option<Vec<u8>>>>> {

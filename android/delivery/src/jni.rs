@@ -2,7 +2,7 @@
 //! `IllegalStateException` with its reason.
 
 use crate::Updates;
-use exact_delivery::host::prior_from_boot_id;
+use exact_delivery::host::{prior_crash, prior_from_boot_id};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JClass, JObjectArray, JString};
 use jni::strings::JNIString;
@@ -41,16 +41,25 @@ macro_rules! entry {
     };
 }
 
+// `prior` is the boot the system reported an end of, or 0, and `crashed` the milliseconds from
+// its start to its crash, or a negative number if it did not crash.
 entry!(Java_exact_android_DeliveryNative_open(
     env, bootstrap: JByteArray<'frame>, embedded: JByteArray<'frame>, root: JString<'frame>,
-    prior: jlong
+    prior: jlong, crashed: jlong
 ) -> jlong {
     let bootstrap = env.convert_byte_array(&bootstrap)?;
     let embedded = env.convert_byte_array(&embedded)?;
     let root = PathBuf::from(root.try_to_string(env)?);
-    let prior = prior_from_boot_id(prior as u64);
+    let prior = match u64::try_from(crashed) {
+        Ok(ms) => prior_crash(prior as u64, ms),
+        Err(_) => prior_from_boot_id(prior as u64),
+    };
     let updates = reported(env, Updates::open(&bootstrap, &embedded, &root, prior))?;
     Ok(Box::into_raw(Box::new(updates)) as jlong)
+});
+
+entry!(Java_exact_android_DeliveryNative_boot(_env, updates: Updates) -> jlong {
+    Ok(updates.boot() as jlong)
 });
 
 // The verified files of the release that runs, in the order of the names, or null when the

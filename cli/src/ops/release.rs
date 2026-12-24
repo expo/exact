@@ -798,11 +798,13 @@ fn build_mobile(
         }
     }
     let mut check = super::check::check_source(request, "app.contract", false, None);
-    if !ios && request.cwd.join("delivery.json").is_file() {
+    // A source checkout builds the update library. An installed toolchain has none.
+    let installed = cfg!(windows) || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
+    if !ios && installed && request.cwd.join("delivery.json").is_file() {
         check.findings.push(
             Diagnostic::new(
                 ids::CHECK_WARNING,
-                "The Android hybrid builder omits delivery.json, so this build cannot receive signed updates. See toolchain/guides/app.md.",
+                "This toolchain has no Android update library, so the APK leaves out delivery.json and cannot receive signed updates. Build it from a source checkout. See toolchain/guides/app.md.",
             )
             .actual("delivery.json"),
         );

@@ -509,6 +509,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir=$stage
 use_core=1
+has_delivery=0
 has_ibc=0
 has_pan=0
 has_native_views=0

@@ -919,24 +919,39 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     #[cfg(unix)]
     assert!(direct_build_warnings(scratch.path()).is_empty());
 
+    // A source checkout builds the update library. An installed toolchain has none.
     std::fs::write(scratch.path().join("delivery.json"), "{}").unwrap();
-    let plan = prepared();
+    assert_eq!(prepared()["findings"], serde_json::json!([]));
+    let installed = |args: &[&str]| {
+        let output = command(args)
+            .arg("--json")
+            .env("EXACT_TOOLCHAIN_ROOT", scratch.path())
+            .output()
+            .unwrap();
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let plan = installed(&["build", "android", "--plan"]);
     let [warning] = plan["findings"].as_array().unwrap().as_slice() else {
         panic!("expected one warning: {plan}");
     };
     assert_eq!(warning["id"], "check.warning");
     assert_eq!(warning["actual"], "delivery.json");
     let message = warning["message"].as_str().unwrap();
-    assert!(message.contains("signed updates") && message.contains("app.md"));
+    assert!(message.contains("no Android update library") && message.contains("app.md"));
 
-    let (status, refused) = run(&["build", "android", "--strict"]);
-    assert_eq!(status, 1, "{refused}");
-    assert_eq!(refused["findings"], plan["findings"]);
+    let refused = installed(&["build", "android", "--strict"]);
+    assert_eq!(refused["findings"], plan["findings"], "{refused}");
     assert_eq!(refused["artifacts"], serde_json::json!([]));
     assert!(!scratch.path().join(".exact").exists());
     assert!(!scratch.path().join("jdk/invoked").exists());
     #[cfg(unix)]
-    assert_eq!(direct_build_warnings(scratch.path()), [message]);
+    {
+        let direct = direct_build_warnings(scratch.path());
+        let [warning] = direct.as_slice() else {
+            panic!("expected one warning: {direct:?}");
+        };
+        assert!(warning.contains("signed updates") && warning.contains("--core"));
+    }
 }
 
 #[cfg(unix)]

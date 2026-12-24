@@ -671,12 +671,14 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
         .replace("\\\n", " ");
     let expected: HashSet<_> = build
         .lines()
-        .filter_map(|line| line.trim_start().strip_prefix("rm -f "))
-        .flat_map(|args| args.split('"'))
-        .filter_map(|arg| {
-            arg.strip_prefix("$stage/classes/exact/android/")?
-                .strip_suffix(".class")
+        .filter_map(|line| {
+            let line = line.trim_start();
+            line.strip_prefix("rm -f ")
+                .or(line.strip_prefix("for stub in "))
         })
+        .flat_map(|args| args.split(['"', ' ', ';']))
+        .map(|arg| arg.strip_prefix("$stage/classes/exact/android/").unwrap_or(arg))
+        .filter_map(|arg| arg.strip_suffix(".class"))
         .collect();
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path();
