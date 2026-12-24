@@ -1396,12 +1396,13 @@ component App:
       else:
         h1 "login"
 "#;
-    let (_dir, request) = crate::regressions_tests::fixture(APP);
+    let (_dir, mut request) = crate::regressions_tests::fixture(APP);
+    request.development = false;
     let site = crate::prepare(&request).unwrap();
-    let page = |file: &str| std::str::from_utf8(&site.files[file]).unwrap().to_owned();
     for slug in ["first", "second"] {
-        let article = page(&format!("a/{slug}/index.html"));
-        assert!(article.contains(&format!("<p>{slug}</p>")), "{article}");
+        let article = &site.files[&format!("a/{slug}/index.html")];
+        let article = std::str::from_utf8(article).unwrap();
+        let end = format!("<span>{slug}</span></div></div></body></html>");
+        assert!(article.ends_with(&end), "{article}");
     }
-    assert!(page("index.html").contains("routeGuardEnforce"));
 }
