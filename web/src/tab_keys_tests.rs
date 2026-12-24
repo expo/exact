@@ -2,26 +2,31 @@ use super::*;
 
 #[test]
 fn select_detects_unauthored_and_authored_tablists() {
-    let compiled = contract::compile(
-        r#"component App:
+    for (handler, keys, authored) in [
+        ("keyup=remember", Keys::Guarded, BTreeSet::from([1])),
+        ("", Keys::Roving, BTreeSet::new()),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
   state key = ""
   action remember(value: string):
     key = value
   view:
     column:
       row role="tablist":
-        button role="tab" keyup=remember:
+        button role="tab" aria-controls="pane" {handler}:
           text key
       row role="tablist":
         button role="tab":
           text "Two"
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    let selection = select(&plan);
-    assert!(selection.script.is_some());
-    assert_eq!(selection.authored, BTreeSet::from([1]));
+      column role="tabpanel" id="pane"
+"#
+        ))
+        .unwrap();
+        let selection = select(&Plan::new(&compiled));
+        assert_eq!(selection.script.and_then(|s| s.keys), Some(keys));
+        assert_eq!(selection.authored, authored);
+    }
 }
 
 #[test]

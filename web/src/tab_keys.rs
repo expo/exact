@@ -119,7 +119,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
-            if tab && changing
+            if tab && (changing || has(PropId::AccessibilityControls))
                 || radio
                 || groups.contains("toolbar") && indexed
                 || menu && (changing || !seen_menus.insert(parent.0))
