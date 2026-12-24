@@ -610,6 +610,13 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
     Outcome::refused(vec![finding])
 }
 
+pub(super) fn direct_profile(raw: Option<&str>) -> bool {
+    matches!(
+        DistributionProfile::parse(raw.unwrap_or("direct")),
+        Ok(DistributionProfile::Direct)
+    )
+}
+
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
     let Some(warning) = super::check::build_grant_warning(request) else {
@@ -635,7 +642,7 @@ fn build_target(request: &Request) -> Outcome {
     }
     let ios_development = host_str == "ios" && !request.flag("release");
     if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
-        let direct = request.string("profile").unwrap_or("direct") == "direct";
+        let direct = direct_profile(request.string("profile"));
         if cfg!(windows) && ios_development && direct && !request.flag("plan") {
             return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
         }

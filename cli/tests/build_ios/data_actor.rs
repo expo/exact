@@ -42,13 +42,15 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
     fs::write(dir.join("app.contract"), APP).unwrap();
     fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
 
-    let build = mobile(dir, "build ios", false);
-    let finding = &build["findings"][0];
-    assert_eq!(finding["id"], "build.host-unavailable", "{build}");
-    assert!(finding["message"]
-        .as_str()
-        .unwrap()
-        .contains("macOS with Xcode"));
+    for command in ["build ios", "build ios --profile Direct"] {
+        let build = mobile(dir, command, false);
+        let finding = &build["findings"][0];
+        assert_eq!(finding["id"], "build.host-unavailable", "{build}");
+        assert!(finding["message"]
+            .as_str()
+            .unwrap()
+            .contains("macOS with Xcode"));
+    }
     let release = mobile(dir, "build ios --release", false);
     assert!(
         release["findings"][0]["message"]
@@ -202,7 +204,7 @@ fn seeded_data_actor_admission() {
         );
     }
     for mode in [
-        &["--sdk", "simulator"][..],
+        &["--sdk", "simulator", "--profile", "Direct"][..],
         &["--sdk", "device", "--unsigned"],
     ] {
         assert!(findings(dir, &[&["check", "ios"][..], mode].concat()).is_empty());

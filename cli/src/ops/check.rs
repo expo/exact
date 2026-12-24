@@ -38,7 +38,7 @@ fn check_standalone(
         && !flag("allow-unpinned-host-pack")
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
-    let direct = arg("profile").unwrap_or("direct") == "direct";
+    let direct = super::release::direct_profile(arg("profile"));
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
         host == "ios" && standalone && direct && arg("sign-identity").is_none(),
