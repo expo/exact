@@ -56,7 +56,7 @@ fn detect_host_env(target: ReleasePlatform) -> HostEnvironment {
     }
 }
 
-fn current_target() -> Target {
+pub(super) fn current_target() -> Target {
     Target::parse(TARGET).unwrap_or(Target::MacArm64)
 }
 
@@ -245,6 +245,13 @@ fn resolve_host_pack_for_stamp(
             .map_err(|e| e.to_string())?;
         return Ok((request.cwd.join(dir), core_commit, None));
     }
+    installed_host_pack(&request.cwd, sdk)
+}
+
+pub(super) fn installed_host_pack(
+    app: &Path,
+    sdk: SdkTarget,
+) -> Result<(PathBuf, Option<String>, Option<HostPartPin>), String> {
     let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT").map(PathBuf::from) else {
         return Err(
             "no `--host-pack <dir>` supplied and no packed toolchain in `EXACT_TOOLCHAIN_ROOT`"
@@ -259,8 +266,8 @@ fn resolve_host_pack_for_stamp(
     let part_name = sdk.part_name();
     emit_step_event(&StepEvent::start("fetch-host"));
     let t = Instant::now();
-    let installed = exact_toolchain::install_core_parts(&root, &core, usage, &request.cwd)
-        .map_err(|e| e.to_string())?;
+    let installed =
+        exact_toolchain::install_core_parts(&root, &core, usage, app).map_err(|e| e.to_string())?;
     let entry = installed
         .get(part_name)
         .ok_or_else(|| format!("toolchain did not install `{part_name}`"))?;

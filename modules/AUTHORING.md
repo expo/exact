@@ -49,6 +49,17 @@ the corresponding target. Press Read to see the result. A missing implementation
 is a build error. Check `failed(answer)` to display a refused request.
 The mutation's `then` action runs on a successful reply.
 
+On a Mac with Xcode, run `exact dev ios` to try the example in Simulator.
+Change “Read” to “Read again” and save. Exact reuses the executable,
+reinstalls the bundle and relaunches the app. Press Read again to see
+“ready”. Edit the return value in `modules/meter/ios/Meter.swift` and
+save. Exact names the file and links a new executable.
+
+Reuse lasts for one run of `exact dev` and covers plain Swift providers,
+including shared Apple sources. Modules with Swift packages, frameworks
+or resource bundles go through the full link on every save. Check the
+[simulator build plan](#build-for-a-phone) if a feature prevents linking.
+
 Use lowercase words separated by hyphens for the slug.
 Keep the directory under the app root. Provider files must be regular files.
 

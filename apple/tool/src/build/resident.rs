@@ -177,29 +177,13 @@ fn copy_entries(from: &Path, to: &Path, skip_exact: bool) -> Result<()> {
 }
 
 pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
-    use exact_apple_stamp::{
-        host_manifest::HostPackManifest, plist::associated_domains, SdkTarget,
-    };
-
     let manifest = contract::Manifest::read(app)?;
     reject_if!(exact_module_schema::local::requests_background_audio(&manifest.json) =>
         "The resident host cannot provide audio in host.ios.backgroundModes. Build a standalone app with a local/ audio provider or remove the mode.".into());
     reject_if!(manifest.json.get("share_target").is_some() =>
         Failure::check("The resident host cannot embed share_target. Run `exact build ios --sdk simulator` for a standalone app."));
-    return_if!(associated_domains(&manifest).next().is_none() => Ok(manifest));
-    let sdk = SdkTarget::Simulator;
-    let plan = classify::classify(&ClassifyRequest {
-        app_dir: app,
-        sdk,
-        overrides: Default::default(),
-        host_target: Target::MacArm64,
-        host_env: Default::default(),
-        development_host: Some(DevelopmentHost {
-            manifest: &HostPackManifest::default_for(sdk),
-            part_pin: None,
-        }),
-    })
-    .map_err(|e| Failure::finding(e.message, &["exact", "check", "ios"]))?;
+    return_if!(exact_apple_stamp::plist::associated_domains(&manifest).next().is_none() => Ok(manifest));
+    let plan = simulator_plan(app)?;
     let command: &[&str] = if plan.module_link {
         &["exact", "build", "ios", "--sdk", "simulator"]
     } else {
@@ -220,6 +204,24 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
         ),
         command,
     ))
+}
+
+pub fn simulator_plan(app: &Path) -> Result<classify::PlanClassification> {
+    use exact_apple_stamp::{host_manifest::HostPackManifest, SdkTarget};
+
+    let sdk = SdkTarget::Simulator;
+    classify::classify(&ClassifyRequest {
+        app_dir: app,
+        sdk,
+        overrides: Default::default(),
+        host_target: Target::MacArm64,
+        host_env: Default::default(),
+        development_host: Some(DevelopmentHost {
+            manifest: &HostPackManifest::default_for(sdk),
+            part_pin: None,
+        }),
+    })
+    .map_err(|e| Failure::finding(e.message, &["exact", "check", "ios"]))
 }
 
 pub(super) fn check_swift(

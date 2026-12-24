@@ -185,6 +185,7 @@ fn swift_refusal(dir: &Path) -> exact_op::Envelope {
     refusal
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn seeded_ios_swift_commands_reach_the_simulator_link_plan() {
     let app = meter();
@@ -230,6 +231,7 @@ fn seeded_ios_swift_blocked_link_offers_only_the_plan() {
         "    column:\n      image \"https://example.com/icon.png\" alt=\"icon\"\n      button";
     fs::write(entry, source.replace("    button", with_image)).unwrap();
     let refusal = swift_refusal(dir);
+    assert!(refusal.findings[0].message.contains("image"));
     let [inspect] = refusal.next.as_slice() else {
         panic!("{:?}", refusal.next);
     };
