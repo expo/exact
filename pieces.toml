@@ -526,6 +526,7 @@ grow = [
   [86, "Give a covered web page no room beside the page on top. An `outlet` draws the pages of a stack one after another."],
   [4, "The reserved data- words have a file of their own, with its header and imports."],
   [47, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
+  [55, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
 ]
 
 [[piece]]
@@ -2764,6 +2765,7 @@ grow = [
   [54, "`exact test` runs an app that uses styles only a host paints, and names the ones that change the layout."],
   [63, "The plan queries stand one a line, so two features that add one do not conflict."],
   [132, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
+  [48, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
 ]
 
 [[piece]]
