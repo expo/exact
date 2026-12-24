@@ -141,3 +141,47 @@ component App:
         assert_eq!(scene.row::<Authored>(progress).unwrap().0.value, value);
     }
 }
+
+// Two routes with one page component share its body. The home page stays mounted under the
+// pushed one, so its text has to follow the router both ways.
+#[test]
+fn a_page_component_of_two_routes_follows_the_router() {
+    let source = r#"
+routes nav
+  home "/" Page
+  far "/far" Page
+component App
+  action open
+    nav = push(nav, path("far"))
+  action leave
+    nav = back(nav)
+  view
+    column
+      button "Open" testId="open" press=open
+      button "Leave" testId="leave" press=leave
+      outlet
+component Page
+  view
+    column
+      text `${top(nav).name}, ${stack(nav).length}` testId=`at-${top(nav).name}-${stack(nav).length}`
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    let vp = Viewport {
+        width: 320.,
+        height: 480.,
+        font: 16.,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host(vp)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    find(&mut engine, "at-home-1");
+    for (button, shown) in [("open", "at-far-2"), ("leave", "at-home-1")] {
+        let node = find(&mut engine, button);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        find(&mut engine, shown);
+    }
+}

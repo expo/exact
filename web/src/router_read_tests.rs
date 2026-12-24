@@ -493,3 +493,39 @@ assert.equal(walk(root).at(-1), '3');
 "#,
     );
 }
+
+// Two routes with one page component share its body.
+#[test]
+fn a_page_component_of_two_routes_reads_the_router() {
+    let source = r#"routes nav
+  home "/" Page
+    render=build
+  far "/far" Page
+    render=build
+  notfound Page
+    render=build
+component App
+  action open
+    nav = push(nav, path("far"))
+  view
+    column
+      button "Open" press=open
+      outlet
+component Page
+  STATE
+  view
+    column
+      text `${top(nav).name}, ${stack(nav).length}`
+"#;
+    for state in ["", "state count = 0"] {
+        component_dom::run(
+            &page(&source.replace("STATE", state), "/", false),
+            r#"
+const assert = require('node:assert/strict');
+assert.deepEqual(walk(root), ['Open', 'home, 1']);
+buttons(root)[0].onclick(ev());
+assert.equal(walk(root).at(-1), 'far, 2');
+"#,
+        );
+    }
+}

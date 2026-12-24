@@ -478,6 +478,30 @@ component Badge(label: string)
     assert_eq!(lower(&synthetic).component_defs.len(), 1);
 }
 
+// Two routes with one page component share its body, which reads the app's router.
+#[test]
+fn a_shared_body_reads_the_router() {
+    let source = r#"routes nav
+  home "/" Page
+  far "/far" Page
+  notfound Page
+component App
+  view
+    column
+      outlet
+component Page
+  STATE
+  view
+    column
+      text top(nav).name
+"#;
+    let lower = |src: &str| lower_with_census(src, None, crate::ComponentTier::Frames, false).0;
+    for state in ["", "state count = 0"] {
+        let plan = lower(&source.replace("STATE", state));
+        assert_eq!(plan.component_defs.len(), 1, "{state}");
+    }
+}
+
 #[test]
 fn framing_census_is_off_by_default_and_reports_stages_reasons_and_counts() {
     let design = "forma app\n\ntheme\n  brand = #2563eb\n";
