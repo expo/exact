@@ -66,6 +66,8 @@ pub(crate) fn script(
         return Err(why.into());
     }
     let deferred_local = census.split_regions && !cold && no_requests;
+    let commands = crate::commands::selected(plan);
+    // A change of locale replaces only text the page already holds, so its turn settles here.
     let local = selection::local(
         plan,
         development,
@@ -73,7 +75,11 @@ pub(crate) fn script(
         no_requests,
         deferred_local,
         plan_hover,
-    );
+    ) || commands.locale
+        && !crate::commands::browser(plan)
+        && no_requests
+        && plan.timers.is_empty()
+        && !cold;
     if census.split_regions && local {
         local_request_rows(plan)?;
     }
@@ -289,7 +295,7 @@ pub(crate) fn script(
         }
         js.push_str(&session);
     }
-    js.push_str(&crate::texts::runtime(plan));
+    js.push_str(&crate::texts::runtime(plan, census.app_id.as_deref())?);
     let persisted_slots = crate::web_persist::eligible_slots(plan, census, &reached);
     if !persisted_slots.is_empty() {
         js.push_str(&crate::web_persist::runtime(
@@ -622,6 +628,9 @@ pub(crate) fn script(
     if routed {
         let keep_rows = local && !deferred_local || transport.after_history;
         runtime = route_turn(plan, runtime, local, keep_rows)?;
+    }
+    if commands.locale {
+        crate::texts::prepare(plan, &mut runtime)?;
     }
     let settled = guards && plan.route_hold_slot().is_some();
     let fence = guards && crate::routes::operations(plan).reset;
