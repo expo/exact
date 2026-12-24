@@ -134,6 +134,34 @@ impl WorkerCore {
 }
 
 worker_ffi! {
+    /// Return 1 with the open sequence, 0 to retry on wake or -1 on refusal.
+    ///
+    /// # Safety
+    /// Supply a live session, readable local route and writable sequence.
+    unsafe fn exact_worker_protocol_open(
+        &mut s, url: *const u8, len: usize, sequence: *mut u64
+    ) -> i32 {
+        let_or_return!(Ok(route) = core::str::from_utf8(slice::from_raw_parts(url, len)) => -1);
+        s.post_window("protocol open", (-1, 0), |worker| {
+            *sequence = worker.open_or_wake(route)?;
+            Ok(*sequence)
+        })
+    }
+
+    /// # Safety
+    /// Main owns the session and both outputs. Only the requested open
+    /// can grant permission to bring this window forward.
+    unsafe fn exact_worker_take_protocol(
+        &mut s, waiting: *mut u64, accepted: *mut bool
+    ) -> *mut c_void {
+        s.drain_with_opens(|sequence, success| {
+            if sequence == *waiting {
+                *waiting = 0;
+                *accepted = success;
+            }
+        }).map_or(ptr::null_mut(), |rev| Box::into_raw(Box::new(rev)).cast())
+    }
+
     /// # Safety
     /// Main owns the session and writable out parameters. Only main replaces the
     /// output strings. Their storage remains valid until the next take or teardown.
@@ -309,7 +337,7 @@ pub(super) struct WindowRequests {
     projected_shortcut: Option<u64>,
     pub(super) probe_press: bool,
     in_flight: bool,
-    #[cfg(any(exact_mac_selection, exact_mac_replacements))]
+    #[cfg(any(exact_mac_selection, exact_mac_replacements, exact_composition))]
     pub(super) input_through: Option<u64>,
 }
 
@@ -405,9 +433,19 @@ impl WorkerCore {
         }
         // Command-only turns can wake AppKit before the mailbox is drained.
         // Cover only inputs consumed by this projection, never newer queued edits.
-        #[cfg(any(exact_mac_selection, exact_mac_replacements))]
+        #[cfg(any(exact_mac_selection, exact_mac_replacements, exact_composition))]
         if let Some(through) = self.requests.input_through.take() {
-            self.meta.0.lock().unwrap().appkit.settle_edits(through);
+            let mut meta = self.meta.0.lock().unwrap();
+            let pending = meta.appkit.edits.len();
+            meta.appkit.settle_edits(through);
+            // A handler can leave the binding unchanged. AppKit still owes the held write.
+            if cfg!(exact_composition) && meta.appkit.edits.len() < pending {
+                let wake = meta.wake.clone();
+                drop(meta);
+                if let Some(wake) = wake {
+                    wake.call();
+                }
+            }
         }
         // No older frame is holding up publication. A resize without
         // a visual delta must not suppress the next authored transition.

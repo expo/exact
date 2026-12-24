@@ -34,6 +34,11 @@ pub fn plan_uses_image_events(p: &Plan) -> bool {
 /// Conservative for dynamic roles/sources and repeated `for`-generated tab templates so a
 /// build never omits `TabBarHost.swift` when the engine projects `Table::TabBar`.
 pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
+    any_native_tab_bar(p, |_| true)
+}
+
+/// Check individual lists because a page can also have text-only tabs.
+pub fn any_native_tab_bar(p: &Plan, include: impl Fn(exact_plan::NodesId) -> bool) -> bool {
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
         return false;
     }
@@ -65,7 +70,10 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
         })
     };
     p.nodes.iter().enumerate().any(|(bar_idx, n)| {
-        if !may_have_role(&n, "tablist") || is_literal_appearance_none(&n) {
+        if !include(exact_plan::NodesId(bar_idx as u32))
+            || !may_have_role(&n, "tablist")
+            || is_literal_appearance_none(&n)
+        {
             return false;
         }
         let mut sym_tabs = 0usize;
@@ -178,11 +186,12 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
         || plan_uses_android_progress(p)
         || p.bindings.iter().any(|b| {
-            b.is_prop(PropId::ButtonStyle)
-                && word_binding_active(p, &b, |name| {
-                    exact_kernel_style::generated::button_style(name)
-                        .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
-                })
+            b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
+                || b.is_prop(PropId::ButtonStyle)
+                    && word_binding_active(p, &b, |name| {
+                        exact_kernel_style::generated::button_style(name)
+                            .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
+                    })
         })
 }
 
@@ -561,6 +570,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_composition_end(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Compositionend)
 }
 
 /// Whether `p` declares any `textarea` with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).

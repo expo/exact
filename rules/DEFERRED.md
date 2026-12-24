@@ -152,6 +152,8 @@ than the beta still needs that reason answered.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
+- **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
+
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the MapKit camera and read settled bounds on iOS and macOS.
 
 - **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
@@ -184,6 +186,10 @@ than the beta still needs that reason answered.
   profile. Shop’s native modules are the beta consumer. Physical iPhone
   verification is pending. Account access, automatic provisioning, device
   registration and installation remain outside this waiver.
+
+- **Settings row reordering** (LLP 1215.004 D3). The owner waiver of
+  2026-12-23 covers moving a string-keyed row within one grouped section
+  on iOS and the web. Other sections stay fixed.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers and binary bodies
@@ -283,11 +289,9 @@ than the beta still needs that reason answered.
   setting before its first launch to reproduce a value the app can no
   longer write. The waiver covers only the test driver and its syntax.
 
-- **Press click counts on web and AppKit** (LLP 1190 C10, LLP 1252 D3).
-  Granted on 2026-12-18 under the owner’s delegation for the backlog run,
-  pending the owner’s ratification. Expose numeric `MouseEvent.detail` on
-  `press`. Refuse reads on UIKit and Android until they can distinguish
-  pointer clicks from keyboard and assistive activation.
+- **Press click counts** (LLP 1190 C10, LLP 1252 D3). The owner waiver
+  of 2026-12-23 covers `MouseEvent.detail` on web, AppKit, UIKit and
+  Android. A press without a pointer sequence has a click count of zero.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
@@ -298,6 +302,9 @@ than the beta still needs that reason answered.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
+  The owner waiver of 2026-12-23 covers simulator development with
+  local Swift providers and executable reuse across compatible Contract
+  edits (LLP 1199 D3).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 

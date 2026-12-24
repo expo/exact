@@ -372,12 +372,12 @@ impl WorkerCore {
                                     ..
                                 }
                         );
+                    #[cfg(any(exact_mac_selection, exact_mac_replacements, exact_composition))]
+                    {
+                        self.requests.input_through = Some(_sequence);
+                    }
                 }
                 drop(meta);
-                #[cfg(any(exact_mac_selection, exact_mac_replacements))]
-                {
-                    self.requests.input_through = Some(_sequence);
-                }
                 #[cfg(exact_mac_reader)]
                 return_if!(!self.reader_event_current(&input) => Verdict::Dropped);
                 return self
@@ -803,6 +803,10 @@ impl WorkerSession {
     }
 
     fn drain_mailbox(&mut self) -> Option<Revision> {
+        self.drain_with_opens(|_, _| {})
+    }
+
+    fn drain_with_opens(&mut self, mut opened: impl FnMut(Sequence, bool)) -> Option<Revision> {
         let_or_return!(Some(ref worker) = self.worker => None);
         #[cfg(all(exact_host_appkit, exact_native))]
         {
@@ -835,8 +839,11 @@ impl WorkerSession {
                         self.error = format!("worker turn {v:?}");
                     }
                 },
-                Notification::Opened { result: Err(r), .. } => {
-                    self.error = format!("open refused: {r:?}");
+                Notification::Opened { sequence, result } => {
+                    opened(sequence, result.is_ok());
+                    if let Err(r) = result {
+                        self.error = format!("open refused: {r:?}");
+                    }
                 }
                 Notification::Stopped { panicked: true, .. } => {
                     if let Some(err) = self.meta.0.lock().unwrap().error.take() {
@@ -1268,6 +1275,11 @@ impl WorkerSession {
         #[cfg(any(exact_host_appkit, test))]
         let editing = match input {
             Event::Text { .. } => true,
+            #[cfg(all(exact_native, exact_composition))]
+            Event::Native {
+                kind: exact_scene::NativeEvent::CompositionEnd,
+                ..
+            } => true,
             #[cfg(all(exact_native, exact_mac_replacements))]
             Event::Native {
                 kind: exact_scene::NativeEvent::RangeReplacement,

@@ -492,6 +492,8 @@ fn delivery_records_the_host_features_a_plan_selects() {
     );
     assert!(has(&tooltip, "tooltips") && !has(&text, "tooltips"));
     assert!(!has(&text, "menu_titles"));
+    let button = features("component App:\n  view:\n    button \"Go\"\n", &config);
+    assert!(!has(&button, "first_click"));
     for build in ["core.development", "core.debug_info", "styled_measure"] {
         assert!(!has(&text, build) && !has(&tooltip, build), "{build}");
     }
@@ -873,12 +875,18 @@ fn a_provider_free_app_can_share_compilers_without_a_reusable_host() {
 fn route_heights_select_the_first_detent_and_a_dedicated_host() {
     let source = include_str!("../tests/mail/route-heights.contract");
     let plain = source
+        .replace(" width=640", "")
         .replace(" detents=\"fit-content large\"", "")
         .replace(" detents=\"50%,large\"", "");
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let config = super::MacosAppConfig::defaults_for("Sheet");
-    for (text, sized) in [(source, true), (plain.as_str(), false)] {
+    let width_only = plain.replace("modal sizing", "modal width=640 sizing");
+    for (text, sized, width) in [
+        (source, true, true),
+        (&plain, false, false),
+        (&width_only, false, true),
+    ] {
         fs::write(dir.join("app.contract"), text).unwrap();
         let app = super::compile_presented_app(dir, None, false).unwrap();
         for release in [true, false] {
@@ -890,14 +898,86 @@ fn route_heights_select_the_first_detent_and_a_dedicated_host() {
                 sized
             );
             assert_eq!(swift.contains("enum MacSheetHeight"), sized);
+            assert_eq!(
+                swift.contains(include_str!("../swift/FormWidth.swift")),
+                width
+            );
+            assert_eq!(swift.contains("case 2: return 640.0"), width);
             if sized {
                 assert!(swift.contains("case 2: return MacSheetHeight(\"fit-content\","));
-                assert!(swift.contains("case 3: return MacSheetHeight(\"50%\","));
+                assert!(!swift.contains("case 3: return MacSheetHeight("));
+                assert!(swift.contains("case 4: return MacSheetHeight(\"50%\","));
             }
         }
         let (_, report) = super::compatibility::requirements(&app, &config, dir, false);
         let missing = report["missing"].as_array().unwrap();
-        assert_eq!(missing.iter().any(|key| key == "route_heights"), sized);
+        assert_eq!(
+            missing.iter().any(|key| key == "route_heights"),
+            sized || width
+        );
+    }
+}
+
+#[test]
+fn only_protocol_routes_link_window_delivery() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let module = root.join("modules/probe");
+    fs::create_dir_all(module.join("macos")).unwrap();
+    fs::write(module.join("macos/Probe.swift"), "").unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires auth.redirect\n  present read() -> string\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use read from "local/probe"
+routes nav:
+  home "/"
+  order "/open" ?source: string identity window=reuse
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read()
+  view:
+    column:
+      button "Read" press=start
+      list virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
+        for i in range(80) key=`row${i}`:
+          row height=40:
+            text `Order ${i}`
+"#,
+    )
+    .unwrap();
+    let mut manifest = serde_json::json!({
+        "app":{"id":"test.probe","name":"Probe"},
+        "packages":["local/probe"], "grants":["auth.redirect"],
+        "host":{"macos":{"urlSchemes":["appauth"]}},
+    });
+    for protocol in [None, Some("appauth"), Some("orders-demo")] {
+        let routes = protocol == Some("orders-demo");
+        if let Some(protocol) = protocol {
+            manifest["protocol_handlers"] =
+                serde_json::json!([{"protocol":protocol,"url":"/open?source=%s"}]);
+        }
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let app = super::compile_presented_app(root, None, false).unwrap();
+        for worker in [false, true] {
+            let mut config = super::MacosAppConfig::load(root).unwrap();
+            config.worker_engine = worker;
+            let selected = app.select(&mut config, true);
+            assert!(selected.multi_window && config.url_schemes.iter().any(|s| s == "appauth"));
+            assert_eq!(selected.worker_engine, worker);
+            let (header, swift) = super::emit_links(&selected);
+            assert_eq!(header.contains("exact_app_protocol_window"), routes);
+            assert_eq!(swift.contains("final class AppProtocolOpens"), routes);
+            assert_eq!(swift.contains("protocolCandidates"), routes);
+            assert_eq!(
+                header.contains("exact_worker_take_protocol"),
+                routes && worker
+            );
+        }
     }
 }
 
