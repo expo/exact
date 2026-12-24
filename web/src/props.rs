@@ -472,32 +472,7 @@ pub(crate) fn attribute(
         return paint_parts::material_attribute(plan, id, value, tag);
     }
     if id == PropId::Dataset {
-        let data: std::collections::BTreeMap<String, String> = serde_json::from_str(
-            value
-                .as_str()
-                .ok_or("dataset needs a record of text values")?,
-        )
-        .map_err(|_| "dataset needs a record of text values")?;
-        let mut out = String::new();
-        for (word, value) in data {
-            if contract_lower::part_colors::property(&word).is_some() {
-                continue;
-            }
-            let name = if word == "exact-gesture" {
-                "data-exact-gesture".into()
-            } else {
-                data_name(&word)?
-            };
-            if let Some(plan) = plan {
-                part_rule(plan, &name, &value)?;
-            }
-            if value.contains('\0') {
-                return Err(format!("{name} needs text without NUL"));
-            }
-            let escaped = super::escape(&value).replace('\r', "&#13;");
-            out.push_str(&format!(" {name}=\"{escaped}\""));
-        }
-        return Ok(out);
+        return crate::expr::dataset::attributes(plan, value, &mut String::new());
     }
     if inert(id) || id == PropId::ScrollDocument && value.as_bool() == Some(false) {
         return Ok(String::new());

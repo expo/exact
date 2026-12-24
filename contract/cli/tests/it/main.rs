@@ -104,6 +104,7 @@ mod live_time;
 mod llp1259;
 mod llp1261;
 mod locals;
+mod manifest_icons;
 mod match_guards;
 mod media;
 mod media_session;
@@ -208,3 +209,4 @@ mod shared_derives;
 
 mod fonts;
 mod modules;
+mod persist_records;
