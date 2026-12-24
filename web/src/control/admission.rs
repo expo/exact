@@ -127,9 +127,11 @@ pub(crate) fn for_plan<'a>(plan: &'a Plan) -> &'a Admission {
 }
 
 fn verdict<'a>(plan: &'a Plan) -> &'a Rc<Admission> {
-    plan.facts
-        .early_input
-        .get_or_init(|| Rc::new(classify(plan)))
+    plan.facts.early_input.get_or_init(|| {
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.input_verdicts);
+        Rc::new(classify(plan))
+    })
 }
 
 /// Gives a wrapper that publishes part of `document` from an altered plan the document's

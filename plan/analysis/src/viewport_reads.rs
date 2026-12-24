@@ -119,7 +119,7 @@ impl Reads {
 }
 
 impl Declared {
-    /// Walk every code body once, as [`Reads::of`] does.
+    /// What [`Reads::of`] finds, and the same for each declaration.
     pub fn of(plan: &Plan) -> Declared {
         let mut derived: BTreeMap<_, usize> = BTreeMap::new();
         for row in &plan.derives {

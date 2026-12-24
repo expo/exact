@@ -149,6 +149,11 @@ component App:
         .unwrap();
     let size_reads = &by_res[&size_id];
     let scheme_reads = &by_res[&scheme_id];
+    let row = &compiled.resources[size_id.0 as usize];
+    assert!(std::ptr::eq(
+        declaration_reads(&plan, row).unwrap(),
+        size_reads
+    ));
     let width = size_reads.comparisons_for("width").unwrap();
     assert_eq!(width.len(), 1, "size.width >= 800 is its only comparison");
     assert!(size_reads.media().is_some() && !size_reads.reads("prefersColorScheme"));

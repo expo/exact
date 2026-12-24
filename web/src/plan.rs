@@ -916,9 +916,11 @@ impl<'p> Plan<'p> {
     }
 
     fn declared_viewports(&self) -> &exact_plan_analysis::viewport_reads::Declared {
-        self.facts
-            .viewport_reads
-            .get_or_init(|| exact_plan_analysis::viewport_reads::Declared::of(self))
+        self.facts.viewport_reads.get_or_init(|| {
+            #[cfg(test)]
+            crate::census::record_visit(&self.facts.publication_work.viewport_analyses);
+            exact_plan_analysis::viewport_reads::Declared::of(self)
+        })
     }
 
     pub(crate) fn evaluation_router(&self) -> Result<Option<Rc<Routes>>, String> {
