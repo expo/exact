@@ -563,6 +563,7 @@ component App
         search,
         false,
         true,
+        #[cfg(exact_dynamic_colours)]
         None,
     );
     assert_eq!(
@@ -577,6 +578,7 @@ component App
         search,
         false,
         false,
+        #[cfg(exact_dynamic_colours)]
         None,
     );
     assert_eq!(
@@ -1073,6 +1075,71 @@ component App:
                 scene.nodes[&scene.by_test_id("name").unwrap()].caret_color,
                 Some(0xff123456)
             );
+        }
+    }
+}
+
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+#[test]
+fn caret_roles_follow_the_device_and_the_nearest_accent() {
+    use exact_android::dynamic_colours::{MaterialRole, DYNAMIC_PALETTE_WORDS, DYNAMIC_ROLE_COUNT};
+    let plan = contract::compile(
+        r##"type Palette = { ink: string }
+component App:
+  state palette = Palette(ink="AccentColor")
+  state tint = false
+  action flip:
+    tint = !tint
+  view:
+    column caret-color=palette.ink:
+      input aria-label="Device" testId="device"
+      column accent-color=(tint ? "#112233" : "auto"):
+        textarea aria-label="Scoped" testId="scoped" color-scheme="dark"
+        input aria-label="Native" testId="native" caret-color="auto"
+      button "Flip" press=flip testId="flip"
+"##,
+    )
+    .unwrap();
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    assert!(links.contains("caret_role("));
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = Mirror::default();
+    let mut words = [0; DYNAMIC_PALETTE_WORDS];
+    for (step, color) in [0xff22_3344u32, 0xff55_6677].into_iter().enumerate() {
+        let night = color ^ 0x00ff_ffff;
+        words[MaterialRole::Primary as usize] = color as i32;
+        words[DYNAMIC_ROLE_COUNT + MaterialRole::Primary as usize] = night as i32;
+        assert!(session.set_dynamic_palette(&words).unwrap());
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let [device, scoped, native, flip] =
+            ["device", "scoped", "native", "flip"].map(|id| scene.by_test_id(id).unwrap());
+        assert_eq!(scene.nodes[&device].caret_color, Some(color));
+        assert_eq!(scene.nodes[&scoped].caret_color, Some(night));
+        assert_eq!(scene.nodes[&native].caret_color, None);
+        for (time, tint) in [(1, 0xff11_2233), (2, night)] {
+            assert!(session.press(
+                scene.revision,
+                flip,
+                scene.nodes[&flip].generation,
+                time + 2 * step as u64
+            ));
+            let delta = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert!(!delta.whole);
+            assert_eq!(scene.nodes[&scoped].caret_color, Some(tint));
+            assert!(!delta.masks.contains_key(&device));
+            assert!(!delta.masks.contains_key(&native));
         }
     }
 }

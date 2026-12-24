@@ -724,7 +724,7 @@ fn android_open_colour_follows_shared_component_actions() {
   action set(next: string):
     ink = next
   view:
-    column background-color=ink:
+    column background-color=ink caret-color=ink:
       Tint(choose=set)
       Tint(choose=set)
 component Tint(choose: action(string)):
@@ -736,6 +736,7 @@ component Tint(choose: action(string)):
     assert!(!plan.component_use_actions.is_empty());
     let links = exact_core_link::emit_android(&plan).unwrap();
     assert!(links.contains("PaintField::Background, "));
+    assert!(links.contains("caret_role("));
 }
 
 #[test]
@@ -759,5 +760,33 @@ component App:
         "Set(ColorRole(",
     ] {
         assert!(links.contains(op), "{op}");
+    }
+}
+
+#[test]
+fn only_a_device_caret_selects_the_android_palette() {
+    let source = r#"type Palette = { ink: string }
+component App:
+  state palette = Palette(ink="AccentColor")
+  view:
+    input aria-label="Name" caret-color=palette.ink
+"#;
+    for (source, device) in [
+        (source.to_owned(), true),
+        (source.replace("palette.ink", "\"CanvasText\""), true),
+        (source.replace("AccentColor", "#c00"), false),
+        (
+            format!("theme:\n  AccentColor = \"#abc\"\n\n{source}"),
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(
+            exact_core_link::plan_uses_android_palette(&plan),
+            device,
+            "{source}"
+        );
+        let links = exact_core_link::emit_android(&plan).unwrap();
+        assert_eq!(links.contains("caret_role("), device, "{source}");
     }
 }

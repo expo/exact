@@ -736,7 +736,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         OpenAnimation,
         BorderPattern,
         InitialColour,
-        CaretRole,
         Range,
         PullToRefresh,
         FrameNavigation,
@@ -786,8 +785,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             record(Gap::BorderPattern, site);
         } else if super::style::invalid_initial_colour(p, &b) {
             record(Gap::InitialColour, site);
-        } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b) {
-            record(Gap::CaretRole, site);
         }
     }
     gaps.into_iter().map(|(gap, sites)| {
@@ -819,11 +816,6 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.initial-colour".into(),
                 "Android cannot read this record field as a colour.".into(),
                 "Initialize the field with a colour such as `#123456` or `AccentColor`.".into(),
-            ),
-            Gap::CaretRole => (
-                "host.android.caret-role".into(),
-                "Android cannot follow a system colour in `caret-color`.".into(),
-                "Use a fixed colour, such as `light-dark(#0b57d0, #a8c7fa)`, or omit `caret-color` to keep the device's cursor.".into(),
             ),
             Gap::Range => (
                 "input.range".into(),

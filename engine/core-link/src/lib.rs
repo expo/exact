@@ -768,7 +768,16 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
     .map(|(styles, _)| styles)
 }
 
-const ANDROID_STYLES: Links = dynamic(StyleColumn::Web);
+pub const ANDROID_STYLES: Links = {
+    const BASE: Links = dynamic(StyleColumn::Web);
+    Links {
+        styles: Some(&StyleUnit {
+            parse: style::android,
+            ..*BASE.styles.unwrap()
+        }),
+        ..BASE
+    }
+};
 
 fn style_entries(
     p: &Plan,
@@ -974,6 +983,7 @@ fn style_entries(
                         (F::AccentColor, V::Pair(p)) => {
                             format!("accent_color(exact_core_plan::paint::ScopeColor::Pair({p:?}))")
                         }
+                        (F::CaretColor, V::Role(role)) => format!("caret_role({role})"),
                         (F::CaretColor, V::None) => "caret_color(None)".into(),
                         (F::CaretColor, V::Pair(p)) => format!("caret_color(Some({p:?}))"),
                         (F::GlassTint, V::Pair(p)) => format!("glass_tint({p:?})"),

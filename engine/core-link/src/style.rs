@@ -1214,32 +1214,38 @@ pub(super) fn open_roles(
     Some(())
 }
 
-/// Whether a caret can name a colour that the device chooses. A theme can fix it for a literal.
-/// The reader of an open value knows no such name.
+/// Android resolves a system caret at the field, where the palette and
+/// any local accent are known. A fixed theme override still supplies a pair.
+pub(super) fn android(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
+    if binding.is_style(StyleId::CaretColor) && supports_colour_roles(None) {
+        if let Some(role) = caret_role(plan, binding, value) {
+            return Some(Declaration::Paint(super::paint::PaintOp::caret_role(role)));
+        }
+    }
+    parse_in_column(plan, binding, value, Column::Web)
+}
+
+fn caret_role(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<u8> {
+    let mut patch = StyleProps::default();
+    set_binding_style(&mut patch, binding, value, plan).ok()?;
+    let ColorValue::Role(id) = patch.caret_color? else {
+        return None;
+    };
+    fixed_role_pair(plan, roles::role_of(id)?.name)
+        .is_none()
+        .then_some(id + 1)
+}
+
 pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
     let mut found = false;
-    let literal = exact_core_plan::binding_literal_value(plan, binding).is_some();
-    let mut read = |value: &Value| {
-        found |= !literal
-            && value
-                .as_str()
-                .is_some_and(|word| roles::role(word).is_some());
-        let mut patch = StyleProps::default();
-        found |= set_binding_style(&mut patch, binding, value, plan).is_ok()
-            && match patch.caret_color {
-                Some(ColorValue::Role(id)) => {
-                    roles::role_of(id).is_none_or(|r| fixed_role_pair(plan, r.name).is_none())
-                }
-                Some(ColorValue::Platform(_)) => true,
-                _ => false,
-            };
-    };
     let closed = exact_core_plan::binding_closed_values(plan, binding, |value| {
-        read(&value);
+        found |= caret_role(plan, binding, &value).is_some();
         Some(())
     });
     if closed.is_none() {
-        open_words(plan, binding, |word| read(&Value::str(word)));
+        open_words(plan, binding, |word| {
+            found |= caret_role(plan, binding, &Value::str(word)).is_some();
+        });
     }
     found
 }

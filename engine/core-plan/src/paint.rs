@@ -94,6 +94,7 @@ pub enum VectorColor {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScopeColor {
+    Role(u8),
     Auto,
     Inherit,
     Pair([u32; 2]),
@@ -471,6 +472,9 @@ impl PaintOp {
     }
     pub fn accent_color(accent: ScopeColor) -> Self {
         let (value, apply): (PaintValue, Apply) = match accent {
+            ScopeColor::Role(role) => (PaintValue::Role(role), |p, v, _, _| {
+                p.accent_color = Some(ScopeColor::Role(v[0] as u8))
+            }),
             ScopeColor::Auto => (PaintValue::None, |p, _, _, _| {
                 p.accent_color = Some(ScopeColor::Auto)
             }),
@@ -482,6 +486,15 @@ impl PaintOp {
             }),
         };
         Self::new(PaintField::AccentColor, value, apply)
+    }
+    pub fn caret_role(role: u8) -> Self {
+        Self::new(
+            PaintField::CaretColor,
+            PaintValue::Role(role),
+            |p, v, _, _| {
+                p.caret_color = Some(ScopeColor::Role(v[0] as u8));
+            },
+        )
     }
     pub fn caret_color(pair: Option<[u32; 2]>) -> Self {
         let (value, apply): (_, Apply) = match pair {

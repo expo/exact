@@ -1430,6 +1430,7 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         None => ScopeScheme::Inherit,
     };
     let resolve = |color| match color {
+        ScopeColor::Role(id) => (ScopeAccent::Role, id.into(), 0),
         ScopeColor::Auto => (ScopeAccent::Auto, 0, 0),
         ScopeColor::Pair([l, d]) => (ScopeAccent::Rgba, l, d),
         ScopeColor::Inherit => (ScopeAccent::Inherit, 0, 0),

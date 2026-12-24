@@ -588,7 +588,7 @@ component App:
 }
 
 #[test]
-fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
+fn android_checks_system_colours_in_caret_color_and_reads_open_values() {
     let app = |theme: &str, caret: &str| {
         format!(
             r##"{theme}component App:
@@ -611,7 +611,7 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
     let alias = "theme:\n  brand = \"AccentColor\"\n  AccentColor = \"#a92d21\"\n\n";
     let settled =
         app(fixed, "tint").replace("  action", "  derive tint = \"accentcolor\"\n  action");
-    let refused = [
+    let admitted = [
         settled,
         app(choose, r#"(choose(ink, "AccentColor"))"#),
         app(canvas, "ink").replace("#abc", "canvastext"),
@@ -625,24 +625,6 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
         app("", "ink").replace("= next", r#"= next == "auto" ? "auto" : "AccentColor""#),
         app("", "ink").replace("  ink = next", kept),
         app(fixed, "ink").replace("#abc", "accentcolor"),
-    ];
-    for source in refused {
-        let out = run_app("exact check android", &source);
-        let key = "host.android.caret-role";
-        let line = source
-            .lines()
-            .position(|l| l.contains("caret-color"))
-            .unwrap()
-            + 1;
-        assert_eq!(
-            finding_sites(&out, key),
-            [("app.contract", line)],
-            "{source}"
-        );
-        let repair = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(repair.contains("light-dark"), "{repair}");
-    }
-    let admitted = [
         app("", "ink"),
         app(fixed, r#""AccentColor""#),
         app(alias, "ink").replace("#abc", "brand"),

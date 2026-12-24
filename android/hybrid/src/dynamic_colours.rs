@@ -483,7 +483,7 @@ fn neutral_role_argb(role: ColourRole, dark: bool) -> Option<u32> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AccentTextSurface {
+pub(crate) enum AccentTextSurface {
     #[cfg(exact_dynamic_colours)]
     PlatformOnPrimary,
     ContrastOver(u32),
@@ -630,7 +630,7 @@ impl Session {
 }
 
 #[cfg(exact_dynamic_colours)]
-fn resolve_role_argb(
+pub(crate) fn resolve_role_argb(
     role: ColourRole,
     dark: bool,
     palette: Option<&DynamicPalette>,

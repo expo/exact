@@ -205,7 +205,7 @@ pub(crate) fn collect_scope_invalidations(
     }
     let walk = |mut roots: Vec<u32>,
                 stops_at: fn(&ColourScope) -> bool,
-                include: fn(&Snapshot, u32) -> bool|
+                include: &mut dyn FnMut(&Snapshot, u32) -> bool|
      -> Vec<u32> {
         if roots.is_empty() {
             return Vec::new();
@@ -237,19 +237,30 @@ pub(crate) fn collect_scope_invalidations(
     let scheme = walk(
         scheme_roots,
         |s| s.scheme != ScopeScheme::Inherit as u32,
-        |_, _| true,
-    );
-    #[cfg(exact_dynamic_colours)]
-    let accent = walk(
-        accent_roots,
-        |s| s.accent != ScopeAccent::Inherit as u32,
-        crate::dynamic_colours::node_follows_accent,
+        &mut |_, _| true,
     );
     #[cfg(exact_caret_color)]
     let caret = walk(
         caret_roots,
         |s| s.caret != ScopeAccent::Inherit as u32,
-        |snap, id| snap.row::<exact_scene::FieldHints>(id).is_some(),
+        &mut |snap, id| snap.row::<exact_scene::FieldHints>(id).is_some(),
+    );
+    #[cfg(all(exact_dynamic_colours, exact_caret_color))]
+    let mut caret = caret;
+    #[cfg(exact_dynamic_colours)]
+    let accent = walk(
+        accent_roots,
+        |s| s.accent != ScopeAccent::Inherit as u32,
+        &mut |snap, id| {
+            #[cfg(exact_caret_color)]
+            if snap.row::<exact_scene::FieldHints>(id).is_some()
+                && crate::fields::caret_role(snap, id)
+                    .is_some_and(crate::dynamic_colours::role_follows_accent)
+            {
+                caret.push(id);
+            }
+            crate::dynamic_colours::node_follows_accent(snap, id)
+        },
     );
     ScopeInvalidations {
         scheme,

@@ -6259,7 +6259,8 @@
   "scope_accents": [
     "inherit",
     "auto",
-    "rgba"
+    "rgba",
+    "role"
   ],
   "native_style_groups": {
     "accent_color": "colour_scope",
