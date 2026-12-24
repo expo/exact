@@ -1550,6 +1550,7 @@ grow = [
   [10, "A named image keeps its hint when the image companion supplies its artwork, and a container releases its old accessibility children when a native view takes over."],
   [5, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
+  [335, "Apps can present named iPad menus whose groups, enabled states and keyboard shortcuts follow the visible buttons in the active window or dialog."],
 ]
 
 [[piece]]
