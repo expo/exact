@@ -742,7 +742,7 @@ where
             if let Some(style) = reader.computed_style(row.id) {
                 opacity = style.opacity();
                 let mut next = TerminalNodeMeta::default();
-                let field = cfg!(feature = "field-type") && kind == exact_scene::Kind::Field;
+                let field = kind == exact_scene::Kind::Field;
                 presentation::<SPARSE>(session.core(), row, &style, field, &mut next);
                 if next.paragraph != prev.paragraph
                     || next.snap != prev.snap
@@ -1264,8 +1264,7 @@ where
             if let Some(style) = reader.computed_style(slot_id) {
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
-                let field = cfg!(feature = "field-type")
-                    && item.node.kind == exact_scene::Kind::Field as u32;
+                let field = item.node.kind == exact_scene::Kind::Field as u32;
                 presentation::<SPARSE>(session.core(), row, &style, field, &mut meta);
             }
             let paint =

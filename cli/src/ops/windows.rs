@@ -175,7 +175,8 @@ fn publish(
     };
     if let Some((_, at)) = archive.filter(|(_, at)| at.exists()) {
         let bytes = fs::read(at).map_err(|e| format!("{}: {e}", at.display()))?;
-        if !is_archive(&bytes) {
+        let folder = dest.file_name().unwrap_or_default().to_string_lossy();
+        if !is_archive(&bytes, &folder, program) {
             return Err(foreign(at));
         }
     }
@@ -232,9 +233,9 @@ fn publish(
     })
 }
 
-/// Whether `bytes` is a zip file of one build: a folder with the package and a program.
-/// The archiver picks how it writes other alphabets, so this reads no app name.
-fn is_archive(bytes: &[u8]) -> bool {
+/// Whether `bytes` is a zip file of one build: `folder` with the package and `program`.
+/// The archiver picks how it writes other alphabets, so only an ASCII name is compared.
+fn is_archive(bytes: &[u8], folder: &str, program: &str) -> bool {
     let number = |at: usize, size: usize| {
         let field = bytes.get(at..at + size)?;
         Some(field.iter().rev().fold(0, |n, &b| n << 8 | usize::from(b)))
@@ -242,23 +243,26 @@ fn is_archive(bytes: &[u8]) -> bool {
     // The file ends with a 22-byte record of where its list of entries starts.
     let list = || {
         let end = bytes.len().checked_sub(22)?;
+        bytes[end..].strip_prefix(b"PK\x05\x06")?;
         let mut at = number(end + 16, 4)?;
-        let mut files = Vec::new();
+        let mut entries = Vec::new();
         for _ in 0..number(end + 10, 2)? {
             let name = at + 46;
             let next = name + number(at + 28, 2)?;
-            let path = bytes.get(at..next)?.strip_prefix(b"PK\x01\x02")?;
-            let slash = path[42..].iter().position(|&b| b == b'/')?;
-            files.push(&path[42 + slash + 1..]);
+            let path = &bytes.get(at..next)?.strip_prefix(b"PK\x01\x02")?[42..];
+            let slash = path.iter().position(|&b| b == b'/')?;
+            entries.push((&path[..slash], &path[slash + 1..]));
             at = next + number(at + 30, 2)? + number(at + 32, 2)?;
         }
-        Some(files)
+        Some(entries)
     };
+    let named = |found: &[u8], name: &str| !name.is_ascii() || found == name.as_bytes();
     let mut files = list().unwrap_or_default();
-    files.retain(|file| !file.is_empty());
-    files.sort_by_key(|file| *file != PACKAGE.as_bytes());
-    matches!(files[..], [package, program]
-        if package == PACKAGE.as_bytes() && program.ends_with(b".exe") && !program.contains(&b'/'))
+    files.retain(|(_, file)| !file.is_empty());
+    files.sort_by_key(|(_, file)| *file != PACKAGE.as_bytes());
+    matches!(files[..], [(home, package), (beside, other)]
+        if home == beside && named(home, folder) && package == PACKAGE.as_bytes()
+            && !other.contains(&b'/') && named(other, program))
 }
 
 /// Put the previous build back. The result is where it stays when that fails.
@@ -566,7 +570,12 @@ mod tests {
         let publish = || publish(&next, &dest, "Notes.exe", Some((&made, &zip)));
         // Another file can have the archive's name.
         let mine = ["Notes/app.exact", "Notes/Notes.exe", "Notes/letter.txt"];
-        for other in [b"photos".to_vec(), listing("mine", &mine)] {
+        let mail = ["Mail/app.exact", "Mail/Mail.exe"];
+        for other in [
+            b"photos".to_vec(),
+            listing("mine", &mine),
+            listing("mail", &mail),
+        ] {
             fs::write(&zip, &other).unwrap();
             let error = publish().unwrap_err();
             assert!(error.contains("not part of the app's build"), "{error}");

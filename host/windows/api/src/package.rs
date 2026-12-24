@@ -174,6 +174,7 @@ fn device(stem: &str) -> bool {
     let port = stem.strip_prefix("com").or(stem.strip_prefix("lpt"));
     matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
         || port.is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+        || matches!(port, Some("¹" | "²" | "³"))
 }
 
 /// Whether the app needs a folder. Its processes then share one at a time.

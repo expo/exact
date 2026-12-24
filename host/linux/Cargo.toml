@@ -116,7 +116,7 @@ sized-buttons = []
 # Give a plain dialog a surface, the focus and its `closedby` rule.
 dialogs = ["exact-core-engine/dialog-facts"]
 # Fields for a window whose one native editor covers the focused text (LLP 1271.002).
-native-fields = ["dep:exact-text", "dep:exact-core-layout", "exact-core-engine/field-type"]
+native-fields = ["dep:exact-text", "dep:exact-core-layout"]
 bitmap-wrap = ["dep:exact-text"]
 glass = ["smooth-pictures"]
 smooth-pictures = []

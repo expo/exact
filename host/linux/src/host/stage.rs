@@ -253,6 +253,11 @@ where
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
                 self.stale |= self.blur.is_some();
+                // Without an open editor the focus is on something that the page draws.
+                #[cfg(feature = "native-fields")]
+                if self.blur.is_none() {
+                    self.set_focus(None);
+                }
             }
             ("focus", Some(target)) => self
                 .aimed

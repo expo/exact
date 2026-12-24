@@ -35,8 +35,6 @@ desktop-audio = ["exact-core-plan/desktop-audio"]
 display-list-seek = []
 shortcut-menu = []
 dialog-facts = []
-# An empty field keeps its type for the editor that covers it.
-field-type = []
 web-links = ["exact-core-plan/web-links"]
 default = []
 app-modules = ["exact-core-plan/app-modules"]

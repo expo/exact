@@ -126,6 +126,7 @@ fn seeded_an_app_name_is_always_a_safe_file_name() {
         ("@list", "list"),
         ("CON", "CON-app"),
         ("aux.Tools", "aux-app.Tools"),
+        ("COM¹.Tools", "COM¹-app.Tools"),
         ("Console", "Console"),
     ] {
         let app = App {

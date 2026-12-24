@@ -808,16 +808,16 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_SIZE if wparam == SIZE_MINIMIZED as usize => post(Input::Size(0, 0)),
         #[cfg(feature = "appearance")]
-        appearance::RESCALE => match client_size(hwnd) {
-            // A minimized window is measured when it returns.
-            Ok((0, _) | (_, 0)) => (),
-            Ok(size) => {
-                #[cfg(feature = "forms")]
-                forms::renew(&targets);
-                post(Input::Resize(size, targets.look.dpi(hwnd)))
+        appearance::RESCALE => {
+            #[cfg(feature = "forms")]
+            forms::renew(&targets);
+            match client_size(hwnd) {
+                // A minimized window is measured when it returns.
+                Ok((0, _) | (_, 0)) => (),
+                Ok(size) => post(Input::Resize(size, targets.look.dpi(hwnd))),
+                Err(_) => PostQuitMessage(1),
             }
-            Err(_) => PostQuitMessage(1),
-        },
+        }
         WM_SIZE | WM_DPICHANGED => {
             if message == WM_DPICHANGED {
                 let r = *(lparam as *const RECT);
