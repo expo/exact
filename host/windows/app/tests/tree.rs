@@ -40,6 +40,8 @@ const PAGE: &str = r##"component App:
         for i in range(30) key=i:
           li:
             text `Row ${i}`
+            text "Moved" display="none"
+            text "Mark" aria-hidden=true
       button command="show-modal" commandfor="ask" testId="open":
         text "Ask"
       dialog id="ask" aria-label="Sure?":

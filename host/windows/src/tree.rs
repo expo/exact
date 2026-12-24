@@ -251,7 +251,7 @@ impl Viewport {
     }
 }
 
-/// The text inside a node. Runs of one paragraph join, and paragraphs do not.
+/// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
 fn words(scene: &Snapshot, node: u32, out: &mut String) {
     let kind = |id: u32| scene.item(id).and_then(|i| SceneKind::of(i.node.kind));
     let text = |id: Option<u32>| id.and_then(kind) == Some(SceneKind::Text);
@@ -262,7 +262,10 @@ fn words(scene: &Snapshot, node: u32, out: &mut String) {
         out.push_str(own);
     }
     for &child in scene.item(node).map_or(&[][..], |i| &i.children) {
-        words(scene, child, out);
+        let authored = scene.row::<Authored>(child);
+        if authored.is_none_or(|(r, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) == 0) {
+            words(scene, child, out);
+        }
     }
 }
 
