@@ -181,30 +181,11 @@ fn ios_browser_delegate_replies_and_cancellation() -> exact_apple_tool::Result<(
 #[ignore = "builds the AppKit provider and drives two private WebKit pages"]
 fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::run_swift;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
     let package = super::repo_root().join("modules/packages/webview");
     let app = package.join("tests/panel");
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
-    else {
-        panic!("expected an ordinary app")
-    };
     let temp = tempfile::tempdir()?;
     let out = temp.path();
-    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
-    let ctx = local::Build {
-        out,
-        cache: out,
-        resources: out,
-        sdk: &sdk,
-        sdk_name: "macosx",
-        triple: "arm64-apple-macos14",
-        has_exact_modules: false,
-    };
-    let packages = local::macos(&plan, &app)?;
-    assert!(packages.views && packages.selected());
-    packages.attach(&ctx, &mut vec![])?;
+    build_pages(&app, out)?;
     let bin = out.join("panel");
     let mut args = strings(&[
         "swiftc",
@@ -234,6 +215,12 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
         bin.to_str().unwrap(),
     ]));
     run_swift(&args, out)?;
+    drive_pages(&bin)
+}
+
+fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
     let server = TcpListener::bind("127.0.0.1:0")?;
     let address = server.local_addr()?;
     let serve = std::thread::spawn(move || {
@@ -261,6 +248,10 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
                 held.push(stream);
                 continue;
             }
+            if path == "/receipt" {
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=receipt.txt\r\nContent-Length: 7\r\nConnection: close\r\n\r\nreceipt");
+                continue;
+            }
             let mut page = format!(
                 r#"<!doctype html><title>{path}</title><link rel="icon" href="/icon"><input id="query"><button onclick="document.title='Clicked'">Find this</button><a href="/new" target="_blank">Open</a>"#
             );
@@ -278,4 +269,108 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     std::net::TcpStream::connect(address)?.write_all(b"quit\n")?;
     serve.join().unwrap();
     result.map(|_| ())
+}
+
+#[test]
+#[ignore = "links a desktop reading app to the AppKit browser provider"]
+fn reading_desk_composes_the_browser() -> exact_apple_tool::Result<()> {
+    let root = super::repo_root();
+    let app = root.join("apps/reading-room");
+    let temp = tempfile::tempdir()?;
+    let out = temp.path();
+    build_pages(&app, out)?;
+    let bin = out.join("desk");
+    exact_apple_tool::run_swift(
+        &strings(&[
+            "swiftc",
+            "-parse-as-library",
+            "-swift-version",
+            "6",
+            "-I",
+            out.to_str().unwrap(),
+            "-L",
+            out.to_str().unwrap(),
+            "-lLocalReadingDesk",
+            "-lExactWebview",
+            "-lExactAppModules",
+            "-lExactModules",
+            app.join("tests/ReadingDesk.swift").to_str().unwrap(),
+            "-o",
+            bin.to_str().unwrap(),
+        ]),
+        out,
+    )?;
+    drive_pages(&bin)
+}
+
+fn build_pages(app: &Path, out: &Path) -> exact_apple_tool::Result<()> {
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
+    else {
+        panic!("expected an ordinary app")
+    };
+    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
+    let ctx = local::Build {
+        out,
+        cache: out,
+        resources: out,
+        sdk: &sdk,
+        sdk_name: "macosx",
+        triple: "arm64-apple-macos14",
+        has_exact_modules: false,
+    };
+    let packages = local::macos(&plan, app)?;
+    assert!(packages.views && packages.selected());
+    packages.attach(&ctx, &mut vec![])?;
+    Ok(())
+}
+
+#[test]
+fn reading_desk_requires_its_declared_access() {
+    let source = super::repo_root().join("apps/reading-room");
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    for name in [
+        "app.contract",
+        "modules/reading-desk/module.contract",
+        "modules/reading-desk/macos/ReadingDesk.swift",
+        "modules/reading-desk/macos/ArticleFiles.swift",
+    ] {
+        let file = app.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::copy(source.join(name), file).unwrap();
+    }
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(source.join("app.json")).unwrap()).unwrap();
+    let approved = manifest["grants"].take();
+    assert_eq!(approved.as_array().unwrap().len(), 4);
+    for denied in approved.as_array().unwrap() {
+        let grants: Vec<_> = approved
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|g| *g != denied)
+            .collect();
+        manifest["grants"] = serde_json::json!(grants);
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let error = exact_module_schema::local::apple_access(
+            app,
+            "local/reading-desk",
+            exact_module_schema::Target::Macos,
+            &exact_module_schema::local::load(
+                app,
+                "local/reading-desk",
+                exact_module_schema::Target::Macos,
+            )
+            .unwrap()
+            .slices[0]
+                .grants,
+        )
+        .err()
+        .expect("missing approval must block access");
+        assert!(
+            error.message.contains(denied.as_str().unwrap()),
+            "{error:?}"
+        );
+    }
 }

@@ -10,8 +10,19 @@ final class ExactWebviewModule: ExactModule {
   }
 }
 
-final class BrowserTab: ExactWebview_Browser {
-  private let page = BrowserPage(frame: .zero, configuration: webConfiguration(scripts: true))
+/// Compose a private tab inside an app-owned view. The caller owns its lifetime
+/// and retains the download delegate for as long as it accepts transfers.
+@MainActor public func makeBrowser(
+  src: String, events: ExactNativeEvents, downloads: WKDownloadDelegate? = nil
+) throws -> (instance: ExactNativeInstance, page: WKWebView) {
+  let tab = BrowserTab(events: events)
+  tab.page.downloads = downloads
+  try tab.update(.init(src: src))
+  return (tab, tab.page)
+}
+
+private final class BrowserTab: ExactWebview_Browser {
+  let page = BrowserPage(frame: .zero, configuration: webConfiguration(scripts: true))
   private var requested: String?
   private var observations: [NSKeyValueObservation] = []
   private var last: BrowserState?
@@ -101,6 +112,7 @@ final class BrowserTab: ExactWebview_Browser {
     closed = true
     observations.removeAll()
     page.owner = nil
+    page.downloads = nil
     page.stopLoading()
     page.navigationDelegate = nil
     page.removeFromSuperview()
@@ -109,6 +121,7 @@ final class BrowserTab: ExactWebview_Browser {
 
 private final class BrowserPage: WKWebView, WKNavigationDelegate {
   weak var owner: BrowserTab?
+  weak var downloads: WKDownloadDelegate?
   var origins: Set<String> = []
   private(set) var document = 0
   private(set) var icon = ""
@@ -130,13 +143,32 @@ private final class BrowserPage: WKWebView, WKNavigationDelegate {
       }
       return .cancel
     }
-    return action.shouldPerformDownload ? .cancel : .allow
+    guard action.shouldPerformDownload else { return .allow }
+    return downloads != nil && action.targetFrame?.isMainFrame == true ? .download : .cancel
   }
 
   func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async
     -> WKNavigationResponsePolicy
   {
-    allows(response.response.url) && response.canShowMIMEType ? .allow : .cancel
+    guard allows(response.response.url) else { return .cancel }
+    let disposition = (response.response as? HTTPURLResponse)?.value(
+      forHTTPHeaderField: "Content-Disposition")
+    if response.canShowMIMEType && disposition?.lowercased().hasPrefix("attachment") != true {
+      return .allow
+    }
+    return response.isForMainFrame && downloads != nil ? .download : .cancel
+  }
+
+  func webView(
+    _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+  ) {
+    download.delegate = downloads
+  }
+
+  func webView(
+    _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) {
+    download.delegate = downloads
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {

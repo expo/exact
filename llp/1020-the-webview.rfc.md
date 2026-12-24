@@ -59,3 +59,21 @@ plan, target refusals and zero selected slices without a view. Run
 `cargo test -p exact-apple-tool --test native_views appkit_browser_panel -- --ignored`
 for two loopback tabs, isolated storage, history, page reports, zoom,
 search, focus, a new-window request and teardown.
+
+### App-owned controls
+
+A macOS app can compose a private tab in a native view when its plan also
+selects `Browser`. The Apple builder compiles linked package providers
+before app-owned providers. The latter can import `ExactWebview` and call
+`makeBrowser` to get the instance and its WebKit view together. The caller
+owns the instance until `destroy()`. There is no lookup by window or tag.
+
+Only a caller that supplies a download delegate receives downloads.
+A navigation must pass the tab's origin check and target the main frame.
+The app owns the destination, redirect policy, user confirmation and
+cancellation. Ordinary tabs cancel downloads. Apps declare the capabilities
+of their own providers and approve them in the manifest (LLP 1172.008.003).
+
+Run `cargo test -p exact-apple-tool --test native_views reading_desk -- --include-ignored`
+for provider composition, grant refusals, focus, shortcuts, floating the
+page, snapshots, inspection and both download paths.

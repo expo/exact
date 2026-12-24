@@ -256,7 +256,9 @@ fn resolve_packages(
     let mut seen = BTreeMap::new();
     check_unbound_calls(plan)?;
     let mut calls = vec![];
-    for id in local::provider_ids(plan) {
+    // Linked providers (local/@exact/…) must be available before an app-owned
+    // Swift target can import one. Plan extensions sort by digest, not provider.
+    for id in local::provider_ids(plan).collect::<BTreeSet<_>>() {
         let schemas = (
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
