@@ -24,13 +24,12 @@ fn check_standalone(
     host: &str,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
-    findings: &mut Vec<Diagnostic>,
-) -> Result<(), String> {
+) -> Result<Option<Diagnostic>, String> {
     let Some((manifest, _)) = map
         .admitted_manifest()
         .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
     else {
-        return Ok(());
+        return Ok(None);
     };
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     let flag = |name| request.flags.get(name) == Some(&true);
@@ -49,24 +48,20 @@ fn check_standalone(
         host == "ios" && standalone && direct && arg("sign-identity").is_none(),
     )?;
     if host == "ios" && !release {
-        // Windows validates the build options after Contract admission and never links.
-        if cfg!(windows) && request.verb == "build" && !flag("plan") {
-            return Ok(());
+        let windows_build = cfg!(windows) && request.verb == "build";
+        if !windows_build {
+            exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         }
-        exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
-        if manifest.data_actor().is_some() {
+        if manifest.data_actor().is_some() && (!windows_build || flag("plan")) {
             if let Err(why) = exact_apple_tool::build::actor::check(plan, map) {
-                if cfg!(windows)
-                    && flag("plan")
-                    && why.starts_with("app.ts [contract-ts-tools-missing]:")
-                {
-                    findings.extend(super::release::windows_ios_refusal().findings);
+                if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {
+                    return Ok(Some(Diagnostic::new(ids::CHECK_FINDING, why)));
                 }
                 return Err(why);
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 fn diag_id_for(error: &contract::CompileError) -> Id {
@@ -154,7 +149,7 @@ pub fn run(request: &Request) -> Outcome {
             return out;
         }
     }
-    check_source(request, target, request.flag("stdin"), overlays)
+    check_source(request, target, request.flag("stdin"), overlays).0
 }
 
 /// Each target can select different imports and providers. Read the editor
@@ -188,7 +183,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
             session.set_contract_overlay(&path, text.as_str());
             session
         });
-        check_source(&check, target, false, overlay)
+        check_source(&check, target, false, overlay).0
     };
     let mut out = run(None);
     let common = out.findings.len();
@@ -260,12 +255,14 @@ pub(super) fn located<'a>(
     }
 }
 
+/// A missing compiler must not suppress later source checks or change their verdict.
 pub(super) fn check_source(
     request: &Request,
     target: &str,
     stdin: bool,
     overlays: Option<contract::CompileSession>,
-) -> Outcome {
+) -> (Outcome, Option<Diagnostic>) {
+    let mut tools = None;
     let mut session = overlays;
     let path = request.cwd.join(target);
 
@@ -281,7 +278,7 @@ pub(super) fn check_source(
     } else if stdin {
         let buf = match check_stdin() {
             Ok(s) => s,
-            Err(out) => return out,
+            Err(out) => return (out, None),
         };
         contract::check_path_source(&path, &buf)
     } else {
@@ -490,8 +487,9 @@ pub(super) fn check_source(
                 }
             }
         }
-        if let Err(why) = check_standalone(request, host, &plan, map, &mut findings) {
-            findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+        match check_standalone(request, host, &plan, map) {
+            Ok(missing) => tools = missing,
+            Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
         let ctx = admit::AdmissionContext {
             plan: &plan,
@@ -776,7 +774,7 @@ pub(super) fn check_source(
     }
     let mut out = Outcome::new(result, text);
     out.findings = findings;
-    out
+    (out, tools)
 }
 
 /// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).

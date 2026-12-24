@@ -130,7 +130,7 @@ pub(super) fn export(
         let check = Fix::command(title, Applicability::None, argv);
         return Outcome::refused(vec![needs_mac.fix(check)]);
     }
-    let check = super::super::check::check_source(request, "app.contract", false, None);
+    let (check, _) = super::super::check::check_source(request, "app.contract", false, None);
     if exact_op::Verdict::of(&check.findings, request.flag("strict")) != exact_op::Verdict::Pass {
         return Outcome::refused(check.findings);
     }

@@ -35,7 +35,6 @@ fn windows_actor() -> TempDir {
     let dir = root.path();
     let manifest = json!({
         "app":{"id":"com.example.counter","name":"Counter"},
-        "env":["EXACT_TEST_ACTOR_START"],
         "dataActor":{"scope":"session-reset","sources":["count"]}
     });
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
@@ -86,13 +85,8 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
             .contains("macOS with Xcode"));
     }
     let release = mobile(dir, "build ios --release", false);
-    assert!(
-        release["findings"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("physical iPhone"),
-        "{release}"
-    );
+    let reason = release["findings"][0]["message"].as_str().unwrap();
+    assert!(reason.contains("physical iPhone"), "{release}");
 
     fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
     let plan = mobile(dir, "build ios --plan", false);
@@ -132,19 +126,33 @@ fn windows_data_actor_keeps_source_errors_without_tools() {
         assert_eq!(out["exit_code"], 1, "{out}");
         let finding = &out["findings"][0];
         assert_eq!(finding["id"], "check.finding", "{out}");
-        assert!(
-            finding["message"].as_str().unwrap().contains(reason),
-            "{out}"
-        );
+        let message = finding["message"].as_str().unwrap();
+        assert!(message.contains(reason), "{out}");
+        out
     };
+    check("build ios", "app.ts");
     check("build ios --plan", "app.ts");
-    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    let entry = dir.join("app.ts");
+    let grant = r#"export const grants = "sqlite.open app:/data/probe.db";
+export function count() { return 1 }"#;
+    fs::write(&entry, grant).unwrap();
+    for command in [
+        "build ios --dmg",
+        "build ios --plan --dmg",
+        "build ios --plan",
+    ] {
+        let out = check(command, "sqlite.open");
+        assert_eq!(out["findings"].as_array().unwrap().len(), 1, "{out}");
+    }
+    fs::write(entry, "export function count() { return 1 }").unwrap();
 
     let path = dir.join("app.json");
     let manifest = fs::read_to_string(&path).unwrap();
     fs::write(&path, manifest.replace("session-reset", "session")).unwrap();
     check("build ios", "/dataActor/scope");
-    fs::write(path, manifest).unwrap();
+    let mut valid: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    valid["env"] = json!(["EXACT_TEST_ACTOR_START"]);
+    fs::write(path, valid.to_string()).unwrap();
 
     fs::write(dir.join("app.contract"), "component").unwrap();
     check("build ios --plan", "[syntax-expected-name]");
@@ -153,6 +161,42 @@ fn windows_data_actor_keeps_source_errors_without_tools() {
 
     fs::write(dir.join(".env"), [0xff]).unwrap();
     check("build ios --plan", ".env");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_data_actor_keeps_warnings_without_tools() {
+    let root = windows_actor();
+    let dir = root.path();
+    let path = dir.join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["apple"] = json!({"permissions":{"NSCameraUsageDescription":"Take a picture."}});
+    fs::write(path, manifest.to_string()).unwrap();
+    let entry = r#"export const grants = "net.fetch https://api.example.test";
+export function count() { return 1 }"#;
+    fs::write(dir.join("app.ts"), entry).unwrap();
+
+    let strict = mobile(dir, "build ios --plan --strict", false);
+    assert_eq!(strict["exit_code"], 1, "{strict}");
+    let warnings = strict["findings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 2, "{strict}");
+    assert!(
+        warnings.iter().all(|d| d["id"] == "check.warning"),
+        "{strict}"
+    );
+    for (command, code, first) in [
+        ("build ios", 3, "build.host-unavailable"),
+        ("build ios --plan", 3, "build.host-unavailable"),
+        ("build ios --dmg", 1, "check.finding"),
+        ("build ios --plan --dmg", 1, "check.finding"),
+    ] {
+        let out = mobile(dir, command, false);
+        assert_eq!(out["exit_code"], code, "{out}");
+        assert_eq!(out["findings"][0]["id"], first, "{out}");
+        let all = out["findings"].as_array().unwrap();
+        assert!(all.ends_with(warnings), "{out}");
+    }
 }
 
 #[test]

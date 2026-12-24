@@ -165,7 +165,7 @@ fn block_ios(plan: &mut Outcome) {
     plan.text.push_str(&text);
 }
 
-pub(super) fn windows_ios_refusal() -> Outcome {
+fn windows_ios_refusal() -> Outcome {
     host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS))
 }
 
@@ -618,18 +618,6 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
 
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
-    let Some(warning) = super::check::build_grant_warning(request) else {
-        return build_target(request);
-    };
-    if request.flag("strict") {
-        return Outcome::refused(vec![warning]);
-    }
-    let mut outcome = build_target(request);
-    outcome.findings.push(warning);
-    outcome
-}
-
-fn build_target(request: &Request) -> Outcome {
     if let Err(reason) = sign::check_inputs(request) {
         return usage(reason);
     }
@@ -643,41 +631,48 @@ fn build_target(request: &Request) -> Outcome {
     if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
         let mut target = request.clone();
         target.host = Some(host_str);
-        let checked = super::check::check_source(&target, "app.contract", false, None);
-        let verdict = Verdict::of(&checked.findings, request.flag("strict"));
-        // Source faults come first. Check the options before reporting missing tools.
-        if cfg!(windows)
-            && ios_development
-            && matches!(verdict, Verdict::Pass | Verdict::Environment)
-        {
-            return match exact_apple_stamp::classify::standalone_plan(request) {
-                Err(why) => {
-                    let fix = Fix::command(
-                        "Correct the standalone build options and retry",
-                        Applicability::None,
-                        &request.argv,
-                    );
-                    Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why).fix(fix)])
-                }
-                Ok(_) if verdict == Verdict::Environment => Outcome::refused(checked.findings),
-                Ok(_) if !request.flag("plan") => windows_ios_refusal(),
-                Ok((_, mut plan)) => {
-                    block_ios(&mut plan);
-                    plan.findings = checked.findings;
-                    plan
-                }
-            };
-        }
-        if verdict != Verdict::Pass {
+        let (checked, tools) = super::check::check_source(&target, "app.contract", false, None);
+        if Verdict::of(&checked.findings, request.flag("strict")) != Verdict::Pass {
             return Outcome::refused(checked.findings);
         }
         if host_str == "ios" {
-            let mut result = exact_apple_tool::build::actor::link(request)
-                .unwrap_or_else(|err| err.outcome_of(request.argv.clone()));
+            let mut result = if cfg!(windows) && ios_development {
+                match exact_apple_stamp::classify::standalone_plan(request) {
+                    Err(why) => {
+                        let title = "Correct the standalone build options and retry";
+                        let fix = Fix::command(title, Applicability::None, &request.argv);
+                        Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why).fix(fix)])
+                    }
+                    Ok(_) if !request.flag("plan") || tools.is_some() => {
+                        let mut refusal = windows_ios_refusal();
+                        refusal.findings.extend(tools);
+                        refusal
+                    }
+                    Ok((_, mut plan)) => {
+                        block_ios(&mut plan);
+                        plan
+                    }
+                }
+            } else {
+                exact_apple_tool::build::actor::link(request)
+                    .unwrap_or_else(|err| err.outcome_of(request.argv.clone()))
+            };
             result.findings.extend(checked.findings);
             return result;
         }
     }
+    let Some(warning) = super::check::build_grant_warning(request) else {
+        return build_target(request, host_str);
+    };
+    if request.flag("strict") {
+        return Outcome::refused(vec![warning]);
+    }
+    let mut outcome = build_target(request, host_str);
+    outcome.findings.push(warning);
+    outcome
+}
+
+fn build_target(request: &Request, host_str: &str) -> Outcome {
     let platform = match host_str {
         "web" => ReleasePlatform::Web,
         "ios" => ReleasePlatform::Ios,
@@ -818,7 +813,7 @@ fn build_mobile(
             return host_unavailable(e);
         }
     }
-    let mut check = super::check::check_source(request, "app.contract", false, None);
+    let (mut check, _) = super::check::check_source(request, "app.contract", false, None);
     if !ios && request.cwd.join("delivery.json").is_file() {
         check.findings.push(
             Diagnostic::new(
