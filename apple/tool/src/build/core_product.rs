@@ -47,8 +47,8 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
-    links: Option<String>,
-    pub(super) bodies: Option<Vec<Vec<u8>>>,
+    pub(super) links: Option<String>,
+    pub(super) delivery: Option<delivery::LinkedValues>,
 }
 
 impl Options {
@@ -468,7 +468,7 @@ impl Selected {
                 failure.unwrap_or_else(|| Failure::finding(message, &build_fix("device")))
             })?);
             if !self.development && !self.config.worlds {
-                self.bodies = Some(delivery::linked_bodies(plan, images)?);
+                self.delivery = Some(delivery::LinkedValues::collect(plan, images)?);
             }
         }
         header.clear();
@@ -566,12 +566,12 @@ impl Selected {
                 );
                 let archive = build_target_core_archive(out, &plan, self.links.as_deref())?;
                 #[cfg(unix)]
-                if self.bodies.is_some() {
+                if self.delivery.is_some() {
                     let deps = fs::read_to_string(archive.with_extension("d"))?;
                     let source = out.join("core-links.rs");
                     reject_if!(!catalogue::dependencies(&deps)?.any(|p| p == source)
                         || fs::read_to_string(source).ok() != self.links =>
-                        "The archive did not compile the selected evaluator. Rebuild without Cargo overrides.".into());
+                        "The archive did not compile the selected evaluator and styles. Rebuild without Cargo overrides.".into());
                 }
                 Ok(archive)
             }
@@ -734,6 +734,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.grouped_rows, "exact_grouped_rows"),
         (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
+        (plan.localized, "exact_localized"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
     ]));
@@ -770,6 +771,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
+            (plan.field_length, "exact_field_length"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.audio, "exact_audio"),
             (plan.wakelock, "exact_wakelock"),
@@ -807,6 +809,7 @@ fn dynamic_recipe(
         (true, "exact_bar_menus"),
         (true, "exact_arrangement"),
         (true, "exact_date_input"),
+        (true, "exact_field_length"),
         (true, "exact_wall_clock"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
@@ -899,9 +902,12 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
+    pub reader_links: bool,
     pub mac_table: bool,
+    pub mac_type_select: bool,
     pub selection_events: bool,
     pub composition: bool,
+    pub field_length: bool,
     pub mac_replacements: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
@@ -929,6 +935,7 @@ pub struct CoreArchivePlan {
     pub shortcut_rows: bool,
     pub button_hints: bool,
     pub invokers: bool,
+    pub interest: bool,
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
@@ -940,6 +947,7 @@ pub struct CoreArchivePlan {
     pub select_control: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
+    pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
     pub button_metrics: bool,
@@ -1067,6 +1075,7 @@ fn host_cfgs(
         (mac && dynamic, SELECTS),
         (mac && dynamic, DYNAMIC),
         (mac && plan.shared_settings, SHARED_SETTINGS),
+        (mac && plan.interest, "exact_interest"),
         (mac && plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.selection_events, "exact_selection_events"),
@@ -1076,7 +1085,9 @@ fn host_cfgs(
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
+        (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
+        (mac && plan.mac_type_select, "exact_mac_type_select"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])
@@ -1099,6 +1110,7 @@ pub fn build_target_dynamic_core_archive(
         cfgs.extend([
             "exact_host_appkit",
             "exact_mac_selection",
+            "exact_interest",
             "exact_geometry_observers",
         ]);
     }
