@@ -41,29 +41,6 @@ pub(crate) fn direct_prop(
     }
 }
 
-pub(crate) fn needs_turns(plan: &Plan) -> bool {
-    use crate::{active, projection::props};
-    use exact_kernel_style::{NodeType, PropId};
-    use exact_plan::BindingKind;
-
-    // Each document chooses the writer of its own head (head::action_script).
-    let mut nodes = plan
-        .view_nodes()
-        .filter(|(_, n)| n.node_type != NodeType::Head as u8);
-    nodes.any(|(_, node)| {
-        crate::plan::bindings(plan, &node).any(|b| {
-            let indirect = b.kind == BindingKind::Prop
-                && PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id));
-            let offset = crate::derive::effects(plan, b.expr).zone_offset;
-            (indirect || offset)
-                && !props::fixed_markup(plan, &node, &b)
-                && active::depends(plan, b.expr)
-                && crate::regions::emitted_node(plan, &node)
-                && (indirect || crate::lowering::live(plan, b.expr, None).is_err())
-        })
-    })
-}
-
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
     use crate::projection::styles::{disposition, Disposition, Printer};
     binding.kind == exact_plan::BindingKind::Style

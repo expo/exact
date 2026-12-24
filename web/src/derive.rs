@@ -647,7 +647,7 @@ pub(crate) fn may_need_root_guard(plan: &Plan, id: usize) -> bool {
 
 pub(crate) fn arithmetic(op: Opcode) -> bool {
     use Opcode::*;
-    matches!(op, Add | Sub | Mul | Div | Rem)
+    matches!(op, Add | Sub | Mul | Div | Rem | CallFn)
 }
 
 fn candidate(plan: &Plan, id: u32) -> bool {
@@ -666,7 +666,6 @@ pub(crate) struct Effects {
     pub concat: bool,
     pub range: bool,
     pub to_fixed: bool,
-    pub zone_offset: bool,
 }
 
 pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
@@ -689,7 +688,6 @@ pub(crate) fn summarize(plan: &Plan, roots: Vec<Code>) -> Effects {
             Concat => e.concat = true,
             Call if i.args[0] == exact_plan::Stdlib::Range as u64 => e.range = true,
             Call if i.args[0] == exact_plan::Stdlib::ToFixed as u64 => e.to_fixed = true,
-            Call if i.args[0] == exact_plan::Stdlib::UtcOffsetAt as u64 => e.zone_offset = true,
             op => e.resource |= crate::active::uses_resource(op),
         }
     }
