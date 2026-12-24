@@ -516,3 +516,13 @@ fn writing_mode_names_the_block_and_incompatible_declaration() {
         );
     }
 }
+
+#[test]
+fn writing_mode_requires_vertical_text_in_the_terminal_too() {
+    let source = "component App:\n  view:\n    text \"A\" writing-mode=\"vertical-rl\"\n";
+    let app = crate::diagnostics::App::new("terminal-writing-mode");
+    let path = app.write("app.contract", source);
+    let errors = contract::compile_path_terminal(&path).unwrap_err();
+    assert_eq!(errors[0].id, "terminal-refused");
+    assert!(errors[0].message.contains("writing-mode"), "{errors:?}");
+}

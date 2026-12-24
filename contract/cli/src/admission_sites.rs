@@ -56,8 +56,38 @@ fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
     .into()
 }
 
+fn writing_mode_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    let mode = StyleId::WritingMode;
+    if target == "web"
+        || !plan
+            .bindings
+            .iter()
+            .any(|b| b.kind == BindingKind::Style && b.id == mode as u16)
+        || crate::target_links(target, plan)
+            .0
+            .native
+            .is_some_and(|n| n.vertical_text)
+    {
+        return None;
+    }
+    let span = map
+        .and_then(|m| (0..plan.nodes.len()).find_map(|i| m.written_style(i, mode)))
+        .map(|w| w.span)
+        .unwrap_or_default();
+    Some(contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` cannot draw vertical text. Remove `writing-mode` for horizontal text or target web."),
+    }.into())
+}
+
 pub(crate) fn check_saved_host_support(plan: &Plan, target: &str) -> Result<(), Vec<CompileError>> {
     let mut errors = Vec::new();
+    errors.extend(writing_mode_refusal(plan, target, None));
     if target != "web" && crate::has_mounted_reorder(plan) {
         errors.push(crate::collection::grid_refusal(target, Span::default()).into());
     }
@@ -123,6 +153,8 @@ impl SourceMap {
         if target == "web" {
             return self.resolve_refusals(errors);
         }
+        let (source, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
+        errors.extend(writing_mode_refusal(source, target, Some(map)));
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
                 "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \

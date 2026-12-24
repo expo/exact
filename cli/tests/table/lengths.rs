@@ -229,3 +229,35 @@ fn native_checks_locate_one_length_error_per_authored_property() {
         );
     }
 }
+
+#[test]
+fn writing_mode_requires_a_vertical_text_presenter() {
+    let source = r#"component App:
+  view:
+    column:
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl"
+      text "Font size"
+"#;
+    let files = [
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"name":"Preview","app":{"name":"Preview","id":"example.preview"}}"#,
+        ),
+    ];
+    let (web, _) = run("exact check web", &files);
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("writing-mode")
+                    && f.message.contains("horizontal")
+                    && f.range.as_ref().is_some_and(|r| r.line == 4)),
+            "{host} {:?}",
+            out.findings
+        );
+    }
+}

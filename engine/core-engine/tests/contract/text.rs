@@ -1302,7 +1302,21 @@ fn writing_mode_engine(plan: &Plan) -> exact_core_engine::CoreEngine {
     }
     let mut input = host(VIEWPORT);
     input.platform = Box::new(Em);
-    let mut engine = exact_core_engine::CoreEngine::new(plan, 1, input).unwrap();
+    use exact_core_plan::native_tables::NativeTables;
+    let mut links = exact_core_link::dynamic(input.column);
+    assert!(links
+        .admit(plan)
+        .unwrap()
+        .missing
+        .contains_key("style.writing_mode"));
+    links.native = Some(
+        &const {
+            let mut reader = NativeTables::DYNAMIC;
+            reader.vertical_text = true;
+            reader
+        },
+    );
+    let mut engine = exact_core_engine::CoreEngine::selected(plan, 1, input, links).unwrap();
     engine.open("/").unwrap();
     engine
 }

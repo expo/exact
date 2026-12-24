@@ -60,6 +60,9 @@ impl crate::Links {
         if let Some(name) = key.strip_prefix("opcode.") {
             return (self.opcodes)(name);
         }
+        if key == "style.writing_mode" && !self.native.is_some_and(|n| n.vertical_text) {
+            return false;
+        }
         if lookup(key).is_some()
             || (DATA && support::MUTATION_WORK.contains(&key))
             || (routed && key == "command.openWindow")
