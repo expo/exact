@@ -1496,6 +1496,7 @@ expected a numeric default after `-`
 
 ```text
 `status=` on `redirect` takes an HTTP status number (301, 302, 307, 308)
+declare redirects outside route fragments
 expected `-> <targetRoute>` after redirect pattern
 unknown field `…` on `redirect`
 ```
