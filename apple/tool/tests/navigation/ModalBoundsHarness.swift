@@ -11,28 +11,6 @@ final class DraggingSheet: UINavigationController {
   var dragging = true
   override var isBeingDismissed: Bool { dragging || super.isBeingDismissed }
 }
-enum SceneTable: UInt32 { case paintorder = 1 }
-
-struct ExactSceneHeader {
-  var session: UInt64 = 7
-  var revision: UInt64 = 1
-  var generation: UInt32 = 1
-  var whole: UInt32 = 0
-}
-typealias ExactSceneAcknowledgement = ExactSceneHeader
-struct ExactSceneEntry {
-  var visit: UInt64 = 0
-  var node: UInt32 = 0
-  var outlet: UInt32 = 0
-  var order: UInt32 = 0
-  var presentation: UInt32 = 0
-  var route: UInt32 = 0
-  var modal_group: UInt32 = 0
-  var column: UInt32 = 0
-  var backGuarded: Bool = false
-  var stackOrder: UInt32 { order }
-}
-
 struct ProbeNode { let generation: UInt32 }
 final class Snapshot {
   var generation: UInt32 = 1
@@ -69,10 +47,6 @@ func exact_session_set_modal_bounds(
 func exact_session_dismiss_modal(_ raw: UnsafeMutableRawPointer?, _ visit: UInt64, _ count: UInt32)
   -> Bool
 { true }
-func settleBarSelection(_: SessionView, _: Bool) {}
-func exact_session_traverse(
-  _: UnsafeMutableRawPointer?, _: ExactSceneAcknowledgement, _: UInt32, _: UInt64, _: UInt64
-) -> Bool { true }
 func exact_session_back(_ raw: UnsafeMutableRawPointer?) -> Bool {
   guard let raw else { return false }
   Unmanaged<BoundsRecorder>.fromOpaque(raw).takeUnretainedValue().backs += 1
@@ -109,6 +83,7 @@ final class SessionView: UIView {
   var navigation: [UInt32: UINavigationController] = [:]
   var controllers: [UInt64: UIViewController] = [:]
   let modals = ModalChain()
+  func independentPaint(_ id: UInt32) -> CALayer? { layers[id] }
   var paintProbe = InspectorPaintProbe()
   var routeDetents: [UInt32: [UISheetPresentationController.Detent]] = [:]
   var entryByNode: [UInt32: ExactSceneEntry] = [:]

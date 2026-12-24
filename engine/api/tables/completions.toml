@@ -534,7 +534,7 @@ compares = { session = true, generation = true, owner = true }
 in_turn = "queued"
 status = "carried"
 interim = "native stack traversal"
-evidence = "engine/core-engine/src/routing.rs: traverse; engine/core-engine/src/routing_tests/history.rs"
+evidence = "engine/core-engine/src/routing.rs: traverse; engine/core-engine/src/routing_tests/history_tests.rs"
 scope = "Back history compares the displayed session, generation and revision. The source and destination visits must belong to the same selected stack and outlet."
 finding = []
 

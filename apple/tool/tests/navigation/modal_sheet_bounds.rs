@@ -42,6 +42,7 @@ const MODAL_BOUNDS_HARNESS: &str = concat!(
     "\n",
     include_str!("InspectorTransfer.swift"),
     "\n",
+    include_str!("ModalStack.swift"),
     include_str!("ModalBoundsHarness.swift"),
     "\n",
     include_str!("ModalBoundsAnimator.swift"),
