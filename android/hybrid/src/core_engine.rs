@@ -186,7 +186,7 @@ fn from_plan(
     let mut engine = CoreEngine::product(input.clone(), session_id, host, LINKS)?;
     #[cfg(not(exact_core_product))]
     let mut engine = {
-        let mut links = exact_core_link::dynamic(host.column)
+        let mut links = exact_core_link::ANDROID_STYLES
             .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
             .with_wakelock(cfg!(exact_wakelock));
         #[cfg(exact_local_calls)]

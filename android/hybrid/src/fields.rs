@@ -143,14 +143,49 @@ pub(crate) fn uses_insets(snapshot: &Snapshot, id: u32) -> bool {
 }
 
 #[cfg(all(exact_native, exact_scene_admission, exact_caret_color))]
-fn caret_color(snapshot: &Snapshot, node: u32, dark: bool) -> Option<u32> {
-    use exact_scene::{ColourScope, ScopeAccent};
-    let scope = std::iter::successors(Some(node), |&id| snapshot.parent(id))
+fn caret_scope(snapshot: &Snapshot, node: u32) -> Option<&exact_scene::ColourScope> {
+    use exact_scene::{ColourScope, ScopeCaret};
+    std::iter::successors(Some(node), |&id| snapshot.parent(id))
         .take(crate::MAX_SCENE_DEPTH)
         .filter_map(|id| snapshot.row::<ColourScope>(id))
         .map(|(scope, _)| scope)
-        .find(|scope| scope.caret != ScopeAccent::Inherit as u32)?;
-    (scope.caret == ScopeAccent::Rgba as u32).then(|| {
+        .find(|scope| scope.caret != ScopeCaret::Inherit as u32)
+}
+
+#[cfg(all(
+    exact_native,
+    exact_scene_admission,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+pub(crate) fn caret_role(snapshot: &Snapshot, node: u32) -> Option<exact_scene::ColourRole> {
+    let scope = caret_scope(snapshot, node)?;
+    (scope.caret == exact_scene::ScopeCaret::Role as u32)
+        .then(|| exact_scene::ColourRole::of(scope.caret_light))?
+}
+
+#[cfg(all(exact_native, exact_scene_admission, exact_caret_color))]
+fn caret_color(
+    snapshot: &Snapshot,
+    node: u32,
+    dark: bool,
+    #[cfg(exact_dynamic_colours)] host_dark: bool,
+    #[cfg(exact_dynamic_colours)] palette: Option<&crate::dynamic_colours::DynamicPalette>,
+) -> Option<u32> {
+    use exact_scene::ScopeCaret;
+    let scope = caret_scope(snapshot, node)?;
+    #[cfg(exact_dynamic_colours)]
+    if scope.caret == ScopeCaret::Role as u32 {
+        return crate::dynamic_colours::resolve_ink(
+            snapshot,
+            node,
+            exact_scene::ColourRole::of(scope.caret_light)?,
+            dark,
+            host_dark,
+            palette,
+        );
+    }
+    (scope.caret == ScopeCaret::Rgba as u32).then(|| {
         rgba_to_argb(if dark {
             scope.caret_dark
         } else {
@@ -175,7 +210,8 @@ pub fn encode_field_hints(
     node: u32,
     dark: bool,
     seed_drop: bool,
-    dynamic_placeholder_argb: Option<u32>,
+    #[cfg(exact_dynamic_colours)] _host_dark: bool,
+    #[cfg(exact_dynamic_colours)] palette: Option<&crate::dynamic_colours::DynamicPalette>,
 ) {
     #[cfg(exact_native)]
     {
@@ -250,7 +286,15 @@ pub fn encode_field_hints(
                     cfg!(exact_field_sizing) && h.content_sizing != 0,
                 );
                 #[cfg(all(exact_scene_admission, exact_caret_color))]
-                let caret = caret_color(snapshot, node, dark);
+                let caret = caret_color(
+                    snapshot,
+                    node,
+                    dark,
+                    #[cfg(exact_dynamic_colours)]
+                    _host_dark,
+                    #[cfg(exact_dynamic_colours)]
+                    palette,
+                );
                 #[cfg(not(all(exact_scene_admission, exact_caret_color)))]
                 let caret: Option<u32> = None;
                 #[cfg(exact_composition)]
@@ -261,7 +305,12 @@ pub fn encode_field_hints(
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })
                 } else {
-                    dynamic_placeholder_argb.unwrap_or(if dark { 0xFF94_A3B8 } else { 0xFF64_748B })
+                    let fallback = if dark { 0xFF94_A3B8 } else { 0xFF64_748B };
+                    #[cfg(exact_dynamic_colours)]
+                    let fallback = palette.map_or(fallback, |p| {
+                        p.role(crate::dynamic_colours::MaterialRole::OnSurfaceVariant, dark)
+                    });
+                    fallback
                 };
                 let margins = h.scroll_margin_top != 0. || h.scroll_margin_bottom != 0.;
                 let tag = match (margins, edges.is_some()) {
@@ -292,7 +341,9 @@ pub fn encode_field_hints(
         }
     }
     #[cfg(not(exact_native))]
-    let _ = (snapshot, node, dark, seed_drop, dynamic_placeholder_argb);
+    let _ = (snapshot, node, dark, seed_drop);
+    #[cfg(all(not(exact_native), exact_dynamic_colours))]
+    let _ = palette;
     buf.push(0);
 }
 

@@ -3639,7 +3639,7 @@
           "u32",
           [
             0,
-            2
+            3
           ]
         ],
         [
@@ -6266,6 +6266,12 @@
     "inherit",
     "auto",
     "rgba"
+  ],
+  "scope_carets": [
+    "inherit",
+    "auto",
+    "rgba",
+    "role"
   ],
   "native_style_groups": {
     "accent_color": "colour_scope",
