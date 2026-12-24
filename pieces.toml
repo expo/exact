@@ -749,6 +749,7 @@ grow = [
   [1, "A card can tilt and move from one drag sample while the Windows checker tells authors to omit rotation where it cannot be drawn."],
   [20, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
   [8, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [22, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
 ]
 
 [[piece]]
@@ -1627,6 +1628,7 @@ grow = [
   [71, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [147, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [115, "UIKit clips bordered scrollers at the padding edge without moving a mask during a bounce and keeps material-backed rows, negative margins, paging and keyboard clearance aligned."],
+  [3, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
 ]
 
 [[piece]]
