@@ -522,14 +522,13 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
     let mut theme = plan.theme.iter();
     let token = theme.find(|row| row.kind == 6 && plan.str(row.name) == text);
     let word = |word: &&str| text.trim().eq_ignore_ascii_case(word);
-    match token {
-        Some(row) => names(plan.str(row.value)),
-        None => exact_core_plan::generic_font_stack(text.trim()).is_some(),
-    }
-    || {
-        StyleValue::text_unsets(text, StyleId::FontFamily)
-            || ["initial", "revert", "revert-layer"].iter().any(word)
-    }
+    let drawn = token.map_or_else(
+        || exact_core_plan::generic_font_stack(text.trim()).is_some(),
+        |row| names(plan.str(row.value)),
+    );
+    drawn
+        || StyleValue::text_unsets(text, StyleId::FontFamily)
+        || ["initial", "revert", "revert-layer"].iter().any(word)
 }
 
 const FONT: &str =
