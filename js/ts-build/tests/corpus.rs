@@ -1044,6 +1044,21 @@ export async function countLetters(text: string): Promise<number> {{
         let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
         assert!(error.contains("TS2367"), "{error}");
     });
+    // Only a Linux reminder reads this option, and only Contract can send one.
+    let tap = r#"import { scheduleLocal } from "@exact/notifications";
+export async function countLetters(text: string): Promise<number> {
+  await scheduleLocal({ id: text, title: text, tapUrl: "/" });
+  return text.length;
+}
+"#;
+    with_source(dir.path(), tap, |req| {
+        let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
+        assert!(error.contains("TS2353"), "{error}");
+    });
+    with_source(dir.path(), &tap.replace(", tapUrl: \"/\"", ""), |req| {
+        let bundle = build_with_hoisted_packages(&req).unwrap();
+        assert!(bundle.bundle_mjs.contains("tapUrl"));
+    });
 }
 
 #[test]

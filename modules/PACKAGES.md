@@ -105,9 +105,10 @@ export async function whereAmI(): Promise<{ text: string }> {
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Streams and views also stay in Contract. On iOS,
-Android and macOS, call `writeText` in Contract. On iOS and macOS, start an
-audio recording there too, and ask for permission to notify: `scheduleLocal`
-with `requestPermission: true` needs a press.
+Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
+dismiss reminders there too. On iOS and macOS, start an audio recording
+there, and ask for permission to notify: `scheduleLocal` with
+`requestPermission: true` needs a press. `tapUrl` is a Contract option.
 
 You can leave out an optional field. An absent field in a reply is
 `undefined`. When a package refuses a call, its promise rejects.

@@ -71,17 +71,23 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
     if runtime {
         let mut codec = bytes::Conversions::new(schema, encode);
         for op in schema.operations.iter().filter(|op| !op.read_only) {
+            let (withheld, offered): (Vec<_>, Vec<_>) =
+                (op.args.iter().cloned()).partition(|f| standard::contract_only(id, &f.name));
             let args = if op.args.is_empty() {
                 String::new()
             } else {
-                format!("options: {{ {} }}", fields(&op.args))
+                format!("options: {{ {} }}", fields(&offered))
             };
             let name = &op.name;
             let reply = ty(&op.result);
             let options = match (op.args.is_empty(), encode) {
                 (false, false) => "options".to_owned(),
-                _ => codec.args(&op.args),
+                _ => codec.args(&offered),
             };
+            // The wire names every option.
+            let options = withheld.iter().fold(options, |options, f| {
+                format!("{{...{options},{}:null}}", f.name)
+            });
             let call = format!("$invoke('{id}#{name}',{options})");
             let body = codec.reply(&op.result, call);
             writeln!(

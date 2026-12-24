@@ -40,6 +40,11 @@ fn declaration(id: &str) -> Option<&'static str> {
         .find_map(|(name, text)| (*name == id).then_some(*text))
 }
 
+/// An option that only Linux uses, where TypeScript cannot make the call.
+pub(super) fn contract_only(id: &str, field: &str) -> bool {
+    id == "@exact/notifications" && field == "tapUrl"
+}
+
 /// Whether the build generates the module behind this import.
 pub(crate) fn generated(id: &str) -> bool {
     id.starts_with("local/") || declaration(id).is_some()
