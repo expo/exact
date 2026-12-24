@@ -31,11 +31,14 @@ import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+private const val ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription"
 
 private fun SceneState.paint(id: Int, radius: Float = 0f, glass: Boolean = false) {
     val delta = ByteBuffer.allocate(128 + roots.size * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -64,13 +67,14 @@ class ProbeActivity : Activity() {
             scene.nodes[id] = this
         }
         scene.roots = intArrayOf(1, 8)
-        node(1, 0, 2, 5, 6, 7).apply {
+        node(1, 0, 2, 9, 6, 7).apply {
             testId = "products"
             flags = FLAG_SCROLLS
             contentWidth = 360f
             contentHeight = 180f
         }
         node(2, 1, 3).apply {
+            role = ROLE_BUTTON
             flags = FLAG_PRESSABLE
             width = 120f
         }
@@ -83,8 +87,20 @@ class ProbeActivity : Activity() {
             width = 96f
             height = 32f
         }
+        fun SceneNode.rename(name: String) {
+            text = name
+            cachedLayout = null
+            singleLineState = 0
+            scene.markEnclosingRowDirty(id)
+        }
         val add = label(4, 3, "Add")
-        label(5, 1, "Details").x = 240f
+        val link = node(9, 1, 5).apply {
+            role = ROLE_LINK
+            flags = FLAG_PRESSABLE
+            x = 240f
+            width = 120f
+        }
+        val details = label(5, 9, "Details")
         label(6, 1, "Shipping").y = 120f
         node(7, 1).apply {
             kind = KIND_FIELD
@@ -99,14 +115,24 @@ class ProbeActivity : Activity() {
         label(8, 0, "Total").y = 160f
         lateinit var fields: ExactFieldHost
         val images = ImageStore(this, assets, HttpTransport({ error("no requests") }, false), { it }, {})
+        // Exercise the system's translated link label without changing the device language.
+        val french = createConfigurationContext(Configuration(resources.configuration).apply {
+            setLocale(Locale.FRENCH)
+        })
         lateinit var canvas: ExactCanvasView
         canvas = ExactCanvasView(
-            this, scene, TextMeasurer(resources.displayMetrics.density), images,
+            french, scene, TextMeasurer(resources.displayMetrics.density), images,
             vectors = ExactVectorRenderer(assets),
             themeState = ExactThemeState(),
             onPress = { _, id, _ ->
-                check(id == 2)
-                add.text = "Added"
+                when (id) {
+                    2 -> add.rename("Added")
+                    link.id -> {
+                        details.rename("Opened")
+                        link.flags = FLAG_PRESSABLE or FLAG_DISABLED
+                    }
+                    else -> error("Unexpected press on $id")
+                }
                 scene.revision++
                 canvas.onSceneUpdated()
             },
@@ -165,7 +191,9 @@ class CanvasProbe : Instrumentation() {
                 Intent(targetContext, ProbeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             val button = checkNotNull(label("Add", focusedParent = true).parent) { "Missing virtual button parent" }
-            check(button.isClickable && button.text.toString() == "Add")
+            check(button.className == "android.widget.Button" && button.text.toString() == "Add")
+            check(button.isClickable && AccessibilityAction.ACTION_CLICK in button.actionList)
+            check(!button.extras.containsKey(ROLE_DESCRIPTION))
             val products = checkNotNull(button.parent)
             val canvas = checkNotNull(label("Total").parent)
             check(products.isScrollable && products.parent == canvas)
@@ -177,7 +205,20 @@ class CanvasProbe : Instrumentation() {
             check(AccessibilityAction.ACTION_SCROLL_DOWN in start.actionList)
             check(AccessibilityAction.ACTION_SCROLL_LEFT !in start.actionList)
             check(start.performAction(AccessibilityAction.ACTION_SCROLL_RIGHT.id))
-            val end = checkNotNull(label("Details").parent)
+            val link = checkNotNull(label("Details").parent) { "Missing virtual link parent" }
+            check(link.className == "android.widget.TextView" && link.text.toString() == "Details")
+            val description = link.extras.getCharSequence(ROLE_DESCRIPTION)?.toString()
+            check(description == "lien") { "Expected French link role, got $description" }
+            check(link.isClickable && AccessibilityAction.ACTION_CLICK in link.actionList)
+            check(link.parent == products)
+            check(link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val disabled = checkNotNull(label("Opened").parent)
+            check(disabled.className == "android.widget.TextView")
+            check(disabled.extras.getCharSequence(ROLE_DESCRIPTION)?.toString() == description)
+            check(!disabled.isEnabled && !disabled.isClickable)
+            check(AccessibilityAction.ACTION_CLICK !in disabled.actionList)
+            check(!link.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            val end = checkNotNull(disabled.parent)
             check(!button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) // Scrolled out of view.
             check(AccessibilityAction.ACTION_SCROLL_LEFT in end.actionList)
             check(AccessibilityAction.ACTION_SCROLL_RIGHT !in end.actionList)
@@ -222,86 +263,6 @@ class CanvasProbe : Instrumentation() {
             } else if (dark) 0 else both
             val actual = controller.systemBarsAppearance and both
             check(actual == expected) { "Bar flags $actual, expected $expected for dark=$dark attached=$attached" }
-        }
-    }
-
-    private fun checkStatusBars() {
-        val activity = startActivitySync(
-            Intent(targetContext, Activity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-        val scene = SceneState()
-        val root = SceneNode(1).apply {
-            width = 100f
-            height = 100f
-        }
-        scene.nodes[1] = root
-        scene.roots = intArrayOf(1)
-        scene.entries.add(SceneEntry(1, 1, 0, 0f, 0f, 0, 0, 0, 0, true, false, false, isBackTop = true))
-        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-        lateinit var view: ExactCanvasView
-        fun frame(label: String, change: () -> Unit) {
-            val drawn = CountDownLatch(1)
-            onMain {
-                change()
-                view.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
-            }
-            check(drawn.await(5, TimeUnit.SECONDS)) { "Missing status frame after $label" }
-        }
-        fun darkIcons() = activity.window.insetsController!!.systemBarsAppearance and mask != 0
-        var dialog: android.app.Dialog? = null
-        try {
-            frame("launch") {
-                checkThemeBars(android.app.Dialog(activity).window!!, attached = false)
-                checkThemeBars(activity.window, attached = true)
-                view = probeCanvas(activity, scene)
-                // A video suppresses the preview, but Back still owns the icons.
-                view.videoAncestorCheck = { true }
-                activity.setContentView(view)
-            }
-            for (end in listOf("cancel", "unregister", "pause")) {
-                var wasDark = false
-                frame("Back start") {
-                    wasDark = darkIcons()
-                    view.onPredictiveBackStarted(0, 100f, false)
-                    scene.readStatus(root, ByteBuffer.wrap(byteArrayOf(if (wasDark) 0x41 else 0x40)))
-                    view.invalidate()
-                }
-                frame(end) {
-                    check(darkIcons() == wasDark) { "Changed icons while holding Back before $end" }
-                    when (end) {
-                        "cancel" -> view.onPredictiveBackCancelled()
-                        "unregister" -> view.onPredictiveBackCallbackUnregistered()
-                        else -> view.cancelPredictiveBackImmediate(clearGestureFence = true)
-                    }
-                }
-                onMain { check(darkIcons() != wasDark) { "Stale icons after $end" } }
-            }
-            var pageDark = false
-            frame("open dialog") {
-                pageDark = darkIcons()
-                val card = SceneNode(2).apply {
-                    flags = FLAG_DIALOG_ROOT
-                    width = 100f
-                    height = 100f
-                }
-                scene.nodes[2] = card
-                scene.readStatus(card, ByteBuffer.wrap(byteArrayOf(if (pageDark) 0x41 else 0x40)))
-                view = probeCanvas(activity, scene).apply { renderRootOverride = card.id }
-                dialog = android.app.Dialog(activity).apply {
-                    setContentView(view)
-                    show()
-                    window!!.insetsController!!.setSystemBarsAppearance(if (pageDark) mask else 0, mask)
-                }
-            }
-            onMain {
-                val flags = dialog!!.window!!.insetsController!!.systemBarsAppearance
-                check((flags and mask != 0) != pageDark && darkIcons() == pageDark)
-            }
-        } finally {
-            onMain {
-                dialog?.dismiss()
-                activity.finish()
-            }
         }
     }
 
@@ -552,7 +513,10 @@ class CanvasProbe : Instrumentation() {
     }
 
     private fun find(node: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? {
-        if (node.className == "android.widget.TextView" && node.text?.toString() == text) return node
+        // A link and its text child both expose the same text as a TextView.
+        if (node.childCount == 0 && node.className == "android.widget.TextView" && node.text?.toString() == text) {
+            return node
+        }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             find(child, text)?.let { return it }
@@ -561,7 +525,7 @@ class CanvasProbe : Instrumentation() {
     }
 }
 
-private fun probeCanvas(context: Context, scene: SceneState) = ExactCanvasView(
+internal fun probeCanvas(context: Context, scene: SceneState) = ExactCanvasView(
     context, scene, TextMeasurer(context.resources.displayMetrics.density),
     ImageStore(context, context.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
     ExactVectorRenderer(context.assets), ExactThemeState(),
