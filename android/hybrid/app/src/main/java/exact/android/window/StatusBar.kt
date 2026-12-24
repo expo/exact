@@ -35,7 +35,7 @@ internal fun SceneState.applyStatus(view: ExactCanvasView, paint: CanvasPrimitiv
     val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
     val light = if (icons.isEmpty()) view.isDarkMode else {
         val probe = projection ?: StatusProjection().also { projection = it }
-        probe.resolve(this, view, paint, (top - view.top).coerceAtLeast(1)) ?: view.isDarkMode
+        probe.resolve(this, view, paint, top) ?: view.isDarkMode
     }
     val flags = if (light) 0 else mask
     if (controller.systemBarsAppearance and mask != flags) controller.setSystemBarsAppearance(flags, mask)
@@ -60,8 +60,8 @@ internal class StatusProjection : Canvas() {
         return clipPath(rect)
     }
 
-    fun resolve(scene: SceneState, view: ExactCanvasView, paint: CanvasPrimitives, bottom: Int): Boolean? {
-        band.set(0, 0, view.width, bottom)
+    fun resolve(scene: SceneState, view: ExactCanvasView, paint: CanvasPrimitives, statusHeight: Int): Boolean? {
+        band.set(0, 0, view.width, (statusHeight - view.top).coerceAtLeast(1))
         var light: Boolean? = null
         for ((node, request) in scene.icons) {
             chain.clear()

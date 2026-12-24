@@ -693,8 +693,23 @@ private fun checkBoxClips(context: Context) {
     check(light() == true) // The rounded corner clips the whole badge.
     badge.x = 28f
     check(light() == false)
+    val tail = ByteBuffer.allocate(37).putInt(0x45585446)
+        .put(1).putInt(0).putInt(1).putInt(badge.id)
+        .putFloat(0f).putFloat(24f).putFloat(0f).putFloat(0f).putFloat(0f)
+    tail.flip()
+    check(scene.transforms.applyTail(tail, scene))
+    check(light() == true) { "Translated badge still controls the status bar" }
+    scene.transforms.clear()
+
+    view.offsetTopAndBottom(px(16))
+    check(light() == false) { "Missed the first safe pixel" }
+    badge.y = 2f
+    check(light() == true) { "Counted the status inset twice" }
+    view.offsetTopAndBottom(-px(16))
+    check(light() == false)
+    badge.y = 0f
     root.flags = FLAG_SCROLLS
-    // Supply only the height sample normally delivered by the native gesture engine.
+    // Supply the samples normally delivered by the native gesture engine.
     fun field(owner: Any, name: String) =
         owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)
     val gestures = checkNotNull(field(view, "gestures"))
@@ -708,6 +723,12 @@ private fun checkBoxClips(context: Context) {
         check(light() == (if (id == root.id) null else true)) { "Ignored height override on $id" }
         heights.clear()
     }
+    @Suppress("UNCHECKED_CAST")
+    val photos = field(gestures, "photos") as MutableMap<Int, Int>
+    photos[badge.id] = 99
+    samples[99] = GestureController.TransformState().apply { ty = 24f }
+    check(light() == true) { "Dragged badge still controls the status bar" }
+    photos.clear()
     samples.clear()
     root.scrollY = 12f
     check(light() == true)

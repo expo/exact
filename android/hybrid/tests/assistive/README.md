@@ -9,7 +9,8 @@ check uses the hybrid host's no-image selection. Its activity renders a small
 shop scene in a separate process. The test reads Android's tree, presses through
 a label's parent and scrolls through the containing panel. It checks a revealed
 item painted outside its row and status icon choices during height changes,
-clipping and predictive Back. It turns a mouse wheel over a nested list,
+translation, clipping and predictive Back. It checks both bars before attachment,
+then navigation icons alone, and the first pixel below a reserved status bar. It turns a mouse wheel over a nested list,
 a snapping rail, a native view and a multiline editor. It checks offset reports
 during row reveals and verifies that an aligned row cancels a pending snap.
 Back must block wheel input on the canvas of a page, sheet or centered modal
@@ -52,14 +53,14 @@ for file in "$host"/*.kt; do
     case "$file" in
         */ExactDialogHostStub.kt|*/ScrollSnapStub.kt|*/WheelScrollStub.kt|*/ExactNativeViewHostStub.kt) continue ;;
         */GrowingFieldStub.kt|*/LayoutMotionStub.kt) continue ;;
-        */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/BoxShadowStub.kt|*/StatusBarStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
+        */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BoxShadowStub.kt|*/StatusBarStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
     esac
     set -- "$@" "$file"
 done
 kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/test.jar" "$@" \
     "$host/scroll/WheelScroll.kt" "$host/scroll/ScrollSnap.kt" "$host"/nativeviews/*.kt \
     "$host"/predictiveback/*.kt \
-    "$host/window/StatusBar.kt" "$host/paint/BoxShadow.kt" \
+    "$host/transforms/ExactTransforms.kt" "$host/window/StatusBar.kt" "$host/paint/BoxShadow.kt" \
     "$host/fields/GrowingField.kt" "$host/layout/LayoutMotion.kt" \
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \
     "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" "$host/scroll/RoundedClips.kt" \
