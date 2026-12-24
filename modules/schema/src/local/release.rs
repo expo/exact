@@ -300,7 +300,8 @@ pub(super) fn release_for(
     }
     let background_audio = if target == Target::Ios {
         check_ios_location(&manifest, recording)?;
-        ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?
+        // `inspect` has the plan and refuses a request that nothing plays for.
+        ios_background_audio(&manifest, [], true)?
     } else {
         false
     };
@@ -391,5 +392,8 @@ pub fn inspect(app: &Path, plan: &exact_plan::Plan, target: Target) -> Result<Re
         .as_str()
         .or_else(|| manifest["id"].as_str())
         .ok_or("local modules need an app.id for a release")?;
+    if target == Target::Ios {
+        ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
+    }
     release_for(app, target, id, &packages)
 }
