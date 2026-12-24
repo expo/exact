@@ -143,3 +143,35 @@ fn computed_box_math_matches_dynamic_layout_on_mount_and_update() {
         }
     }
 }
+
+#[test]
+fn computed_scroll_padding_credits_only_the_safe_area() {
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/scroll-padding.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/scroll-padding.plan"
+    )))
+    .unwrap();
+    let mut engine = CoreEngine::<
+        { LINKS.data.is_some() },
+        { edits(&LINKS) },
+        { routes(&LINKS) },
+        { LINKS.selection() },
+    >::product(&plan, 7, measured(), LINKS)
+    .unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    drain_scene(&mut engine, &mut scene);
+    let port = find(&mut engine, "port");
+    let mut sample = ViewportSample::from_viewport(VIEWPORT);
+    sample.safe_area.top = 34.;
+    assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+    drain_scene(&mut engine, &mut scene);
+    let value = engine
+        .navigation_clearance(scene.header.revision, port)
+        .unwrap();
+    assert_eq!(
+        (value.padding.top, value.credit.top, value.edges),
+        (41., 34., 1)
+    );
+}

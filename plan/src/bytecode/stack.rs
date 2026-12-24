@@ -478,7 +478,7 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     target = true;
                     if falls_through {
                         (incoming.locals == locals).then_some(())?;
-                        self.join::<PRODUCERS>(plan, &mut stack, &incoming.stack, producer)?;
+                        self.join::<PRODUCERS, TRACE>(plan, &mut stack, &incoming.stack, producer)?;
                     } else {
                         stack = incoming.stack;
                         locals = incoming.locals;
@@ -930,7 +930,7 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
     }
 
     /// Both arms must supply the same stack shape at a branch target.
-    fn join<const PRODUCERS: bool>(
+    fn join<const PRODUCERS: bool, const TRACE: bool>(
         &mut self,
         p: &Plan,
         stack: &mut [Operand],
@@ -939,7 +939,13 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
     ) -> Option<()> {
         (stack.len() == other.len()).then_some(())?;
         for (value, &incoming) in stack.iter_mut().zip(other) {
-            *value = self.common::<PRODUCERS>(p, *value, incoming, producer)?;
+            // An implied style can choose between a number and a named length.
+            // Only the string arm has an origin for the linker to follow.
+            *value = match (TRACE, value.0, incoming.0) {
+                (true, String, Number) => *value,
+                (true, Number, String) => incoming,
+                _ => self.common::<PRODUCERS>(p, *value, incoming, producer)?,
+            };
         }
         Some(())
     }

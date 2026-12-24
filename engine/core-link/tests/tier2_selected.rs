@@ -898,7 +898,12 @@ component App:
         exact_core_link::emit_appkit(&plan, false, false, true, false),
     ] {
         let problem = result.unwrap_err();
-        assert!(problem.contains("top") && problem.contains("calc()") && problem.contains("px"));
+        assert!(
+            problem.contains("top")
+                && problem.contains("calc()")
+                && problem.contains("px")
+                && problem.contains("pixel")
+        );
     }
 }
 

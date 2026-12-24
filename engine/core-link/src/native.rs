@@ -11,6 +11,15 @@ use std::{
     fmt::Write,
 };
 
+/// The declarations of a computed style that the product's own parser reads.
+pub(super) fn product_forms(
+    plan: &Plan,
+    binding: &BindingsRow,
+    links: super::Links,
+) -> Option<Vec<(exact_plan::Value, exact_core_plan::Declaration)>> {
+    exact_core_plan::guarded_forms::<{ super::STYLE_CHOICES }>(plan, binding, links.styles?.parse)
+}
+
 /// A Rust expression for the plan's runtime links. Matching the complete
 /// wire body prevents a different plan's operand from selecting stale code.
 pub fn emit(p: &Plan) -> Result<String, String> {
@@ -350,8 +359,15 @@ pub fn admit_ios_with_sites(
 ) -> Result<Admission, String> {
     let links = DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios);
     let links = super::split_readers(links, account);
-    admit_product(plan, AdmissionHost::UIKit, links, with_images, sites)
-        .map(|(admission, _)| admission)
+    admit_product(
+        plan,
+        AdmissionHost::UIKit,
+        links,
+        with_images,
+        account,
+        sites,
+    )
+    .map(|(admission, _)| admission)
 }
 
 pub(super) fn admit_product(
@@ -359,10 +375,13 @@ pub(super) fn admit_product(
     target: AdmissionHost,
     mut links: super::Links,
     with_images: bool,
+    product: bool,
     sites: &mut ProductGaps,
 ) -> Result<(Admission, u32), String> {
     *sites = ProductGaps::default();
-    sites.calculations.extend(box_math_refusals(plan, links));
+    if product {
+        sites.calculations.extend(length_refusals(plan, links));
+    }
     let host = target.presenter();
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
@@ -509,8 +528,133 @@ pub fn unlinked_uikit_paint<'a>(
     })
 }
 
+const LENGTH_REPAIR: &str = "Use a pixel length such as `24px`, or choose between literal lengths.";
+
+/// Check the same whole values and live templates that the product emits.
+/// A reader serves every node with the same property and written bit.
+pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = PresenterRefusal> {
+    use super::style::{is_length, lowers, open_lengths, Missing};
+    use exact_kernel_style::style::calc::math_function;
+    let _batch = super::style::theme_batch::enter(p);
+    let by_platform = p.resources.iter().any(|row| {
+        p.str(row.source) == exact_plan::page::SOURCE && p.field_index(row.ty, "platform").is_some()
+    });
+    let mut readers = BTreeMap::<_, Vec<_>>::new();
+    let mut pending = Vec::new();
+    let mut unread = BTreeMap::new();
+    for (index, b) in p.bindings.iter().enumerate() {
+        let Some(id) = b.style_id().filter(|&id| is_length(id)) else {
+            continue;
+        };
+        let Some(styles) = links.styles else { continue };
+        let parse = styles.parse;
+        let key = BindingsId(index as u32);
+        let words = readers.entry((b.id, b.written)).or_default();
+        // A closed choice must link every alternative, even on an inactive arm.
+        if let Some(value) = super::literal_value(p, &b) {
+            if parse(p, &b, &value).is_some_and(|decl| !lowers(&decl)) {
+                unread.insert(key, value.as_str().and_then(math_function));
+            } else if let (StyleId::LineHeight, Some(word)) = (id, value.as_str()) {
+                words.push((key, word.to_owned(), ""));
+            }
+        } else if let Some(forms) = product_forms(p, &b, links) {
+            for (value, decl) in forms {
+                if !lowers(&decl) {
+                    unread.insert(key, value.as_str().and_then(math_function));
+                }
+            }
+        } else {
+            let lengths = open_lengths(p, &b, index, parse);
+            for (v, _) in lengths.fixed {
+                if let Some(text) = v.as_str() {
+                    words.push((key, text.into(), ""));
+                }
+            }
+            for (head, tail, _) in lengths.terms {
+                words.push((key, head.into(), tail));
+            }
+            if !by_platform && !lengths.unread.is_empty() {
+                pending.push((key, b, lengths.unread));
+            }
+        }
+    }
+    for (key, b, texts) in pending {
+        for (text, tail) in texts {
+            let linked = readers[&(b.id, b.written)]
+                .iter()
+                .any(|(owner, prefix, suffix)| {
+                    let head = text.trim_end_matches('-') == prefix;
+                    match tail {
+                        Missing::Invalid => false,
+                        Missing::Template(tail) => head && *suffix == tail,
+                        Missing::Partial(tail) => {
+                            head && suffix.starts_with(tail)
+                                || suffix.is_empty()
+                                    && *owner != key
+                                    && prefix.starts_with(text)
+                                    && prefix.contains(tail)
+                        }
+                        Missing::Part => {
+                            head || suffix.contains(text)
+                                || *owner != key && prefix.contains(text.trim())
+                        }
+                    }
+                });
+            if !linked {
+                unread.insert(key, math_function(text));
+                break;
+            }
+        }
+    }
+    let mut refused = Vec::new();
+    for (index, node) in (0..).zip(p.nodes.iter()) {
+        let mut gaps = BTreeSet::new();
+        for id in node.bindings.iter() {
+            let Some(&name) = unread.get(&id) else {
+                continue;
+            };
+            let b = p.binding(id);
+            let Some(property) = b.style_id() else {
+                continue;
+            };
+            let mut names = property.name().replace('_', "-");
+            // The two longhands of gap share the authored span.
+            if matches!(property, StyleId::RowGap | StyleId::ColumnGap) {
+                if !gaps.insert((b.expr.offset, b.expr.len)) {
+                    continue;
+                }
+                if node.bindings.iter().any(|other| {
+                    let row = p.binding(other);
+                    other != id
+                        && row.expr == b.expr
+                        && matches!(row.style_id(), Some(StyleId::RowGap | StyleId::ColumnGap))
+                }) {
+                    names = "column-gap, row-gap".into();
+                }
+            }
+            let live = super::style_operand(property).is_some_and(|p| p.accepts_math_input());
+            let (key, message, repair) = match name {
+                Some(name) if live => (
+                    format!("style.{names}"),
+                    format!("The product cannot link this computed `{name}()` for {names}."),
+                    "Use one numeric pixel term, as in `calc(50% - ${gap}px)`. Write a zero length as 0px.",
+                ),
+                _ => (COMPUTED.into(), format!("The product cannot read a length computed for {names}."), LENGTH_REPAIR),
+            };
+            refused.push(PresenterRefusal {
+                key,
+                message,
+                repair: repair.into(),
+                sites: [AdmissionSite::NodeBinding(exact_plan::NodesId(index), id)].into(),
+            });
+        }
+    }
+    refused.into_iter()
+}
+
 pub fn uikit_paint_repair(binding: &BindingsRow) -> &'static str {
     match binding.style_id() {
+        Some(id) if super::style::is_length(id) => LENGTH_REPAIR,
         Some(StyleId::Filter) => UIKIT_FILTER_REPAIR,
         Some(StyleId::Display) => {
             r#"Choose a supported display value in each branch, as in display=(visible ? "flex" : "none")."#
@@ -530,7 +674,14 @@ pub fn paint_refusal(p: &Plan, gaps: &[PaintGap]) -> (String, &'static str) {
         .iter()
         .any(|g| matches!(g, &(FILTER_VALUE, NodeBinding(..))))
     {
-        let hint = "Apply filter to a standalone text label or image. Move the background and border to a wrapper.";
+        let hint = if gaps.iter().any(|gap| {
+            matches!(gap, &(FILTER_VALUE, NodeBinding(id, _))
+                if p.node(id).node_type == exact_core_plan::vocab::NodeType::View as u8)
+        }) {
+            "Use a literal blur on a childless box without borders. Limit other styles to width, height, background-color, align-self, opacity and one literal radius such as `border-radius=15`. Put margins and positioning on the parent."
+        } else {
+            "Apply filter to a standalone text label or image. Move the background and border to a wrapper."
+        };
         let message = format!("UIKit cannot draw this foreground blur ({FILTER_VALUE}). {hint}");
         return (message, hint);
     }
@@ -687,36 +838,6 @@ pub struct PresenterRefusal {
     pub sites: BTreeSet<AdmissionSite>,
 }
 
-pub fn box_math_refusals(
-    plan: &Plan,
-    links: super::Links,
-) -> impl Iterator<Item = PresenterRefusal> + '_ {
-    plan.bindings.iter().enumerate().filter_map(move |(i, b)| {
-        let parse = links.styles?.parse;
-        let id = b.style_id()?;
-        if id == StyleId::FontSize || !super::style_operand(id)?.accepts_math_input()
-            || super::literal_value(plan, &b).is_some()
-        {
-            return None;
-        }
-        let name = super::style::open_lengths(plan, &b, i, parse).err()?;
-        if exact_core_plan::guarded_forms::<{ super::STYLE_CHOICES }>(plan, &b, parse).is_some()
-            || exact_core_plan::fixed_template(plan, &b).is_some_and(|v| {
-                matches!(parse(plan, &b, &v), Some(super::Declaration::Set(_)))
-            })
-        {
-            return None;
-        }
-        let property = id.name().replace('_', "-");
-        Some(PresenterRefusal {
-            key: format!("style.{property}"),
-            message: format!("Native `{property}` cannot link this computed `{name}()`."),
-            repair: "Use one numeric state or derive followed by px, as in `calc(50% - ${gap}px)`. Write a zero length as 0px.".into(),
-            sites: [AdmissionSite::Binding(BindingsId(i as u32))].into(),
-        })
-    })
-}
-
 /// Check the commands at compile time and again with the linked Android presenters.
 pub fn check_android_commands(
     plan: &Plan,
@@ -754,10 +875,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     enum Gap {
         Transition(Property),
         OpenTransition,
+        OpenAnimation,
         BorderPattern,
         CaretRole,
         Range,
         PullToRefresh,
+        FrameNavigation,
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -768,6 +891,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     for site in super::refresh_sites(p) {
         record(Gap::PullToRefresh, site);
     }
+    for (id, node) in exact_core_plan::native_tables::listeners(p, exact_plan::EventKind::Navigate)
+    {
+        if node.node_type == exact_core_plan::vocab::NodeType::WebView as u8 {
+            record(Gap::FrameNavigation, AdmissionSite::Node(id));
+        }
+    }
     let mut border_pattern = super::predicates::border_pattern(p);
     // The canvas receives final translations, rotations and opacity, and the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
@@ -775,7 +904,13 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             continue;
         }
         let site = AdmissionSite::Binding(BindingsId(index as u32));
-        if b.id == StyleId::Transition as u16 {
+        if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
+            if super::literal_value(p, &b).is_none()
+                && product_forms(p, &b, super::ANDROID_STYLES).is_none()
+            {
+                record(Gap::OpenAnimation, site);
+            }
+        } else if b.id == StyleId::Transition as u16 {
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
                 for property in [Property::Translate, Property::Opacity, Property::Rotate] {
@@ -805,6 +940,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     format!("Omit `transition` for an immediate `{name}` change. For a scale animation, keep only the `scale` entry."),
                 )
             }
+            Gap::OpenAnimation => (
+                "host.android.animation".into(),
+                "Android cannot read every value of this animation.".into(),
+                "Write a complete animation string as a literal or choose between complete literal strings.".into(),
+            ),
             Gap::OpenTransition => (
                 "host.android.transition".into(),
                 "Android cannot check every property in this transition.".into(),
@@ -830,9 +970,15 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android has no pull-to-refresh control for a `scroll` or `list`.".into(),
                 REFRESH_REPAIR.into(),
             ),
+            Gap::FrameNavigation => (
+                "host.android.iframe-navigate".into(),
+                "Android cannot deliver `navigate=` on an `iframe`.".into(),
+                "Use a Contract link to open the destination.".into(),
+            ),
         };
         PresenterRefusal { key, message, repair, sites }
     })
+    .chain(length_refusals(p, super::ANDROID_STYLES))
 }
 
 /// Check that the selected native target can present every admitted style and control.

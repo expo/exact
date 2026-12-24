@@ -744,16 +744,6 @@ pub(crate) fn has_math(style: &ComputedStyle) -> bool {
 }
 
 impl CoreLayoutDriver {
-    pub(crate) fn resolve_math(
-        &mut self,
-        id: u32,
-        signed: bool,
-        initial: LengthValue,
-        padding: Option<usize>,
-    ) -> Result<(LengthValue, Option<i32>), CoreFault> {
-        self.resolve_before_extension((id, 0.), signed, initial, padding, [0; 4])
-    }
-
     pub(super) fn resolve_before_extension(
         &mut self,
         (id, input_px): (u32, f64),

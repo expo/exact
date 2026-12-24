@@ -1,5 +1,5 @@
 //! Follow the strings that can reach a binding, including through state writes.
-use super::{calc, math, LengthTemplate};
+use super::calc;
 use exact_plan::{
     bytecode::{
         stack::{Detail, Input, StackTypes},
@@ -80,73 +80,85 @@ pub(super) enum Source {
     Literal(StrId),
     Load(Op, u32),
     Digits,
-    Prefix(StrId),
-    Template(StrId, Option<StrId>),
+    Boolean,
+    Invalid(StrId),
+    Join(Detail, Detail),
+    Template(StrId, StrId),
+    Part(StrId),
+    Partial(StrId, StrId),
     Other,
 }
 
-pub(super) fn open_results(plan: &Plan, expr: Code, index: usize, font: bool) -> Vec<Source> {
+/// Return each whole word, template or fragment and whether a guard can
+/// keep it out of the binding. A held word can still supply a reader.
+pub(super) fn open_results(
+    plan: &Plan,
+    expr: Code,
+    index: usize,
+    font: bool,
+) -> Vec<(Source, bool)> {
     use Source::*;
     let mut output = Vec::new();
-    let mut bodies = vec![(expr, None, Scope::Binding)];
+    let mut bodies = vec![(expr, None, Scope::Binding, true, false)];
     let mut seen = BTreeSet::new();
-    while let Some((body, slot, scope)) = bodies.pop() {
-        if !seen.insert((body.offset, slot, scope)) {
+    while let Some((body, slot, scope, whole, kept)) = bodies.pop() {
+        if !seen.insert((body.offset, body.len, slot, scope, whole, kept)) {
             continue;
         }
         let code = plan.code_at(body);
         let mut types = StackTypes::<0>::default();
         let mut origins = BTreeMap::new();
         let mut results = Vec::new();
+        let mut branches = false;
         let value = types.trace(
             plan,
             &code,
             |s| scope.read(plan, index, s, exact_plan::MAX_SITE_DEPTH),
             |step, stack| {
+                branches |= matches!(step.op, Op::JumpIfFalse | Op::JumpIfNone);
                 let id = step.args[0] as u32;
                 let origin = match (step.op, stack) {
                     (Op::LoadDerive | Op::LoadSlot | Op::LoadParam, _) => Load(step.op, id),
                     (Op::StoreSlot, [.., value]) if slot == Some(id) => {
-                        results.push(*value);
+                        results.push((*value, whole));
                         return;
                     }
-                    (Op::Call, [.., (TypeKind::Number, _)])
+                    (Op::Call, [.., (kind, _)])
                         if Stdlib::from_wire(id as u8) == Some(Stdlib::ToString) =>
                     {
-                        Digits
-                    }
-                    (Op::Concat, [.., (_, left), (_, right)]) => {
-                        match (source(*left, &origins), source(*right, &origins)) {
-                            (Literal(head), right) if font || matches!(right, Digits) => {
-                                Prefix(head)
-                            }
-                            (Prefix(head), Literal(tail)) => Template(head, Some(tail)),
-                            (Literal(head) | Prefix(head) | Template(head, _), _) => {
-                                Template(head, None)
-                            }
-                            _ => Other,
+                        match kind {
+                            TypeKind::Number => Digits,
+                            TypeKind::Bool => Boolean,
+                            _ => return,
                         }
                     }
+                    (Op::Concat, [.., (_, left), (_, right)]) => Join(*left, *right),
                     _ => return,
                 };
                 origins.insert(step.pc, origin);
             },
         );
         if slot.is_none() {
-            results.extend(value);
+            results.extend(value.map(|v| (v, whole)));
         }
         let mut visited = BTreeSet::new();
-        while let Some((kind, detail)) = results.pop() {
+        let mut joined = BTreeSet::new();
+        while let Some(((kind, detail), whole)) = results.pop() {
             if kind == TypeKind::Option {
-                results.extend(types.element(plan, detail));
+                results.extend(types.element(plan, detail).map(|v| (v, whole)));
                 continue;
             }
             if let Detail::Choice(i) = detail {
-                if visited.insert(i) {
+                if visited.insert((i, whole)) {
                     let (a, b) = types.choice(i);
-                    results.extend([(kind, a), (kind, b)]);
+                    results.extend([((kind, a), whole), ((kind, b), whole)]);
                 }
                 continue;
+            }
+            if let Detail::Source(pc) = detail {
+                if !joined.insert((pc, whole)) {
+                    continue;
+                }
             }
             match source(detail, &origins) {
                 Load(Op::LoadDerive, id) => {
@@ -154,19 +166,36 @@ pub(super) fn open_results(plan: &Plan, expr: Code, index: usize, font: bool) ->
                     if let Some((def, prop)) = plan.component_prop(id) {
                         for site in plan.component_uses.iter().filter(|site| site.def == def) {
                             if let Some(arg) = site.args.iter().nth(prop as usize) {
-                                bodies.push((plan.arg(arg).expr, None, Scope::Arm(site.arm)));
+                                bodies.push((
+                                    plan.arg(arg).expr,
+                                    None,
+                                    Scope::Arm(site.arm),
+                                    whole,
+                                    false,
+                                ));
                             }
                         }
                     } else {
-                        bodies.push((row.body, None, Scope::Arm(row.owner)));
+                        // A condition can keep a derive's other text out of the length.
+                        let guarded = branches
+                            && exact_plan::bytecode::instructions(&plan.code_at(row.body))
+                                .flatten()
+                                .any(|s| matches!(s.op, Op::JumpIfFalse | Op::JumpIfNone));
+                        bodies.push((
+                            row.body,
+                            None,
+                            Scope::Arm(row.owner),
+                            whole,
+                            kept || guarded,
+                        ));
                     }
                 }
                 Load(Op::LoadSlot, id) => {
                     let row = plan.slot(exact_plan::SlotsId(id));
-                    bodies.push((row.init, None, Scope::Arm(row.owner)));
+                    bodies.push((row.init, None, Scope::Arm(row.owner), whole, true));
                     for (at, action) in plan.actions.iter().enumerate() {
                         if action.writes.iter().any(|i| plan.write(i).slot.0 == id) {
-                            bodies.push((action.body, Some(id), Scope::Action(at)));
+                            bodies.push((action.body, Some(id), Scope::Action(at), whole, true));
                         }
                     }
                 }
@@ -178,12 +207,43 @@ pub(super) fn open_results(plan: &Plan, expr: Code, index: usize, font: bool) ->
                                 continue;
                             }
                             if let Some(arg) = handler.args.iter().nth(id as usize) {
-                                bodies.push((plan.arg(arg).expr, None, Scope::Arm(node.arm)));
+                                bodies.push((
+                                    plan.arg(arg).expr,
+                                    None,
+                                    Scope::Arm(node.arm),
+                                    whole,
+                                    false,
+                                ));
                             }
                         }
                     }
                 }
-                origin => output.push(origin),
+                Join(left, right) => {
+                    let from = |d| source(d, &origins);
+                    let template = || {
+                        let (Join(head, input), Literal(tail)) = (from(left), from(right)) else {
+                            return None;
+                        };
+                        let Literal(head) = from(head) else {
+                            return None;
+                        };
+                        calc::math_function(plan.str(head))?;
+                        match from(input) {
+                            _ if font && whole => Some(Template(head, tail)),
+                            Digits if whole => Some(Template(head, tail)),
+                            Digits => Some(Partial(head, tail)),
+                            Boolean => Some(Invalid(head)),
+                            _ => None,
+                        }
+                    };
+                    if let Some(term) = template() {
+                        output.push((term, kept));
+                        continue;
+                    }
+                    results.extend([left, right].map(|d| ((TypeKind::String, d), false)));
+                }
+                Literal(id) => output.push((if whole { Literal(id) } else { Part(id) }, kept)),
+                _ => {}
             }
         }
     }
@@ -195,37 +255,5 @@ fn source(detail: Detail, origins: &BTreeMap<usize, Source>) -> Source {
         Detail::Literal(id) => Source::Literal(id),
         Detail::Source(pc) => origins.get(&pc).copied().unwrap_or(Source::Other),
         _ => Source::Other,
-    }
-}
-
-pub(super) fn template(
-    plan: &Plan,
-    source: Source,
-    font: bool,
-) -> Result<Option<LengthTemplate<'_>>, &'static str> {
-    let (head, tail) = match source {
-        Source::Template(head, tail) => (head, tail.map(|id| plan.str(id))),
-        Source::Prefix(head) => (head, None),
-        _ => return Ok(None),
-    };
-    let prefix = plan.str(head);
-    let Some(name) = calc::math_function(prefix) else {
-        return Ok(None);
-    };
-    if let Some(suffix) = tail {
-        let tree = if font {
-            calc::font_size_template(prefix, suffix)
-        } else {
-            math::link_segments();
-            calc::box_template(prefix, suffix)
-        };
-        if let Some(tree) = tree {
-            return Ok(Some((prefix, suffix, math::Source::Template(tree))));
-        }
-    }
-    if font {
-        Ok(None)
-    } else {
-        Err(name)
     }
 }

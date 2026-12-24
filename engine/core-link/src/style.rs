@@ -12,7 +12,7 @@ use super::{Declaration, Direction, StyleValue};
 use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey};
 use exact_kernel_style::style::{calc, metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
-use exact_plan::{bytecode::returns_value, BindingsRow, Plan, Value};
+use exact_plan::{BindingsRow, Plan, Value};
 
 #[path = "box_values.rs"]
 mod box_values;
@@ -513,6 +513,13 @@ fn set(
         {
             return None;
         }
+    }
+    if id == K::FontFamily
+        && value
+            .as_str()
+            .is_some_and(|s| exact_core_plan::inherits_family(binding, s))
+    {
+        return Some(Declaration::Set(StyleValue::Auto));
     }
     // A branch that leaves no value removes the declaration, as an authored clear does.
     if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
@@ -1047,17 +1054,23 @@ pub(super) fn guards(
     Some(std::iter::once((false, guard)).chain(alias))
 }
 
-#[derive(Default)]
-pub(super) struct OpenLengths<'a> {
-    pub fixed: Vec<(Value, Declaration)>,
-    pub terms: Vec<LengthTemplate<'a>>,
-}
-
-type LengthTemplate<'a> = (&'a str, &'a str, math::Source);
-
 #[path = "lengths.rs"]
 mod lengths;
 use lengths::{open_results, Source};
+
+#[derive(Default)]
+pub(super) struct OpenLengths<'a> {
+    pub fixed: Vec<(Value, Declaration)>,
+    pub terms: Vec<(&'a str, &'a str, math::Source)>,
+    pub unread: Vec<(&'a str, Missing<'a>)>,
+}
+
+pub(super) enum Missing<'a> {
+    Invalid,
+    Part,
+    Partial(&'a str),
+    Template(&'a str),
+}
 
 /// A choice can return a complete literal on one arm and a live calculation
 /// on another. Check and emit both with the same readers.
@@ -1066,31 +1079,116 @@ pub(super) fn open_lengths<'a>(
     binding: &BindingsRow,
     index: usize,
     parse: exact_core_plan::StyleLink,
-) -> Result<OpenLengths<'a>, &'static str> {
+) -> OpenLengths<'a> {
     let mut out = OpenLengths::default();
-    if !binding
-        .style_id()
-        .and_then(super::style_operand)
-        .is_some_and(|p| p.accepts_math_input())
-    {
-        return Ok(out);
+    let Some(id) = binding.style_id().filter(|&id| is_length(id)) else {
+        return out;
+    };
+    if let Some(pair) = fixed_length(plan, binding, parse) {
+        out.fixed.push(pair);
+        return out;
     }
-    let font = binding.is_style(StyleId::FontSize);
-    for source in open_results(plan, binding.expr, index, font) {
-        let (false, Source::Literal(id)) = (font, source) else {
-            out.terms.extend(lengths::template(plan, source, font)?);
-            continue;
+    let live = super::style_operand(id).is_some_and(|p| p.accepts_math_input());
+    let font = id == StyleId::FontSize;
+    for (source, kept) in open_results(plan, binding.expr, index, font) {
+        let (text, suffix) = match source {
+            Source::Literal(id) => {
+                let text = plan.str(id);
+                let value = Value::str(text);
+                if !needs_link(plan, binding, &value) {
+                    continue;
+                }
+                if let Some(decl @ Declaration::Set(_)) =
+                    parse(plan, binding, &value).filter(lowers)
+                {
+                    out.fixed.push((value, decl));
+                    continue;
+                }
+                if !names_function(text) && in_column(plan, binding, &value, Column::Web).is_none()
+                {
+                    continue;
+                }
+                (text, Missing::Part)
+            }
+            Source::Template(head, tail) => {
+                let (prefix, suffix) = (plan.str(head), plan.str(tail));
+                if live {
+                    let tree = if font {
+                        calc::font_size_template(prefix, suffix)
+                    } else {
+                        math::link_segments();
+                        calc::box_template(prefix, suffix)
+                    };
+                    if let Some(term) = tree
+                        .map(math::Source::Template)
+                        .filter(|s| s.lower(&mut Vec::new()).is_some())
+                    {
+                        out.terms.push((prefix, suffix, term));
+                        continue;
+                    }
+                }
+                (prefix, Missing::Template(suffix))
+            }
+            Source::Partial(head, tail) => (plan.str(head), Missing::Partial(plan.str(tail))),
+            Source::Invalid(head) => (plan.str(head), Missing::Invalid),
+            Source::Part(id) => {
+                let text = plan.str(id);
+                if !names_function(text) {
+                    let value = Value::str(&format!("1{text}"));
+                    if !needs_link(plan, binding, &value)
+                        || !matches!(parse(plan, binding, &value), Some(Declaration::Set(_)))
+                    {
+                        continue;
+                    }
+                }
+                (text, Missing::Part)
+            }
+            _ => continue,
         };
-        let text = plan.str(id);
-        if let Some(name) = calc::math_function(text) {
-            let value = Value::str(text);
-            let Some(d @ Declaration::Set(_)) = parse(plan, binding, &value) else {
-                return Err(name);
-            };
-            out.fixed.push((value, d));
+        if !kept {
+            out.unread.push((text, suffix));
         }
     }
-    Ok(out)
+    out
+}
+
+/// Whether the math table of a product can hold the value.
+pub(super) fn lowers(value: &Declaration) -> bool {
+    let Declaration::Set(StyleValue::Math(id)) = value else {
+        return true;
+    };
+    let source = math::Source::Dimension(*id);
+    source.lower(&mut Vec::new()).is_some()
+}
+
+/// The calculation a helper returns for constant arguments, when a product links it whole.
+fn fixed_length(
+    plan: &Plan,
+    binding: &BindingsRow,
+    parse: exact_core_plan::StyleLink,
+) -> Option<(Value, Declaration)> {
+    let value = exact_core_plan::fixed_template(plan, binding)?;
+    let decl = parse(plan, binding, &value).filter(lowers)?;
+    let whole = matches!(
+        decl,
+        Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))
+    );
+    (whole
+        || binding.is_style(StyleId::LineHeight)
+        || value.as_str().and_then(calc::math_function).is_some())
+    .then_some((value, decl))
+}
+
+/// Whether the first parenthesis in `text` opens a CSS length function.
+fn names_function(text: &str) -> bool {
+    let name = text
+        .split_once('(')
+        .and_then(|(before, _)| before.rsplit(|c: char| !c.is_ascii_alphanumeric()).next());
+    name.is_some_and(|name| {
+        ["calc", "min", "max", "clamp", "env", "var"]
+            .iter()
+            .any(|function| function.eq_ignore_ascii_case(name))
+    })
 }
 
 /// A computed colour can return a system role through an optional argument
@@ -1149,7 +1247,7 @@ pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow, index: usiz
         Some(())
     });
     if closed.is_none() {
-        for source in open_results(plan, binding.expr, index, false) {
+        for (source, _) in open_results(plan, binding.expr, index, false) {
             if let Source::Literal(id) = source {
                 read(&Value::str(plan.str(id)));
             }
@@ -1158,36 +1256,21 @@ pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow, index: usiz
     found
 }
 
-/// A numeric padding expression can share a class choice with a local
-/// inset or a platform length. The scalar fallback cannot read those names.
-/// Emit only strings returned directly, never operands of a predicate.
-pub(super) fn open_padding(
-    plan: &Plan,
-    binding: &BindingsRow,
-    parse: fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>,
-    arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
-) -> Option<()> {
-    use exact_plan::{Opcode, StrId};
-    use StyleValue::{Inset, Length, Math};
-    let property = StyleId::from_bit(binding.id.into()).and_then(super::style_operand);
-    if property.and_then(|p| p.padding_side()).is_none() {
-        return Some(());
-    }
-    let code = plan.code_at(binding.expr);
-    let mut reader = exact_plan::bytes::Reader::new(&code);
-    while !reader.is_empty() {
-        let (op, args) = exact_core_eval::instruction(&mut reader).ok()?;
-        if op != Opcode::Str || returns_value(&code, reader.position()) != Some(true) {
-            continue;
-        }
-        let value = Value::str(plan.str(StrId(args[0] as u32)));
-        if let Some(d @ Declaration::Set(Math(_) | Inset(_) | Length(_))) =
-            parse(plan, binding, &value)
-        {
-            arm(&value, d)?;
-        }
-    }
-    Some(())
+pub(super) fn is_length(id: StyleId) -> bool {
+    super::style_operand(id).is_some_and(|p| {
+        exact_core_plan::open_style_supported(p)
+            && (matches!(id, StyleId::FontSize | StyleId::LineHeight) || p.font_relative_length())
+    })
+}
+
+/// Whether the product's reader for live values cannot take this value of a length.
+fn needs_link(plan: &Plan, binding: &BindingsRow, value: &Value) -> bool {
+    let live = match StyleId::from_bit(binding.id.into()) {
+        Some(StyleId::LineHeight) => exact_core_plan::themed_line_height,
+        Some(id) if is_length(id) => exact_core_plan::parse_scalar_open,
+        _ => return false,
+    };
+    live(plan, binding, value).is_none()
 }
 
 #[cfg(test)]

@@ -5,7 +5,8 @@ use core::any::Any;
 #[cfg(exact_tier2_text)]
 use exact_core::layout_seam::{LayoutDriver, ShaperAttachHook};
 use exact_core::layout_seam::{LayoutEnv, MeasurePoints, TextRequest};
-use exact_core_plan::{viewport_data::Sample, NativeBand, NativeReport};
+use exact_core::CoreFault;
+use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport};
 use exact_engine_api::{
     ContentOwnerId, EnvViewport, InsetViewport, OwnerSample, SafeAreaInsets, ViewportSample,
 };
@@ -262,7 +263,7 @@ where
         let safe = self.window.layout_env().safe_area;
         let mut edges = 0;
         let credit = |i: usize| {
-            if matches!(style.padding[i], exact_core::style_ir::StyleValue::Math(_)) {
+            if style.padding[i].math_input().is_some() {
                 limits[i].map(|limit| used[i].min(limit) as f32 / 64.)
             } else {
                 direct[i].map(|units| (units as f32 / 64.).min(safe[i]))
