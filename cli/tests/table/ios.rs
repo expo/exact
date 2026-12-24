@@ -1122,8 +1122,11 @@ export const grants = "net.fetch https://api.example.test";"#;
         "exact build ios --plan",
         "exact build android --plan",
     ] {
-        let (out, _) = run(cmd, files);
+        let (mut out, _) = run(cmd, files);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
+        // `exact check ios` also warns on a machine without the TypeScript tools.
+        out.findings
+            .retain(|d| d.actual.as_deref() != Some("contract-ts-tools-missing"));
         assert_eq!(out.findings.len(), 1, "{cmd}: {:?}", out.findings);
         assert_eq!(out.findings[0].id, "check.warning");
         assert_eq!(
@@ -1373,4 +1376,42 @@ fn markdown_format_keeps_other_linux_refusals() {
     let range = finding(&out, key).unwrap().range.as_ref().unwrap();
     assert_eq!(&origin[range.start..range.end], "format");
     assert_eq!(out.findings.len(), 1);
+}
+
+#[test]
+fn ios_check_compiles_app_ts_or_says_that_it_did_not() {
+    let contract = b"component App:\n  resource answer = pick(1) as shape string else empty()\n  view:\n    text answer\n";
+    let check = |entry: &[u8]| {
+        run(
+            "exact check ios",
+            &[("app.contract", contract), ("app.ts", entry)],
+        )
+        .0
+    };
+    let refused = check(
+        b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows[n]!; }\n",
+    );
+    let admitted = check(
+        b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows.at(n)!; }\n",
+    );
+    assert_eq!(admitted.exit_code, 0, "{:?}", admitted.findings);
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        for out in [refused, admitted] {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+            assert_eq!(
+                finding(&out, "contract-ts-tools-missing").unwrap().id,
+                "check.warning"
+            );
+        }
+        return;
+    }
+    assert!(admitted.findings.is_empty(), "{:?}", admitted.findings);
+    assert_eq!(refused.exit_code, 1, "{:?}", refused.findings);
+    assert_eq!(refused.findings.len(), 1, "{:?}", refused.findings);
+    assert!(
+        refused.findings[0].message.contains("app.ts:2:"),
+        "{:?}",
+        refused.findings
+    );
 }

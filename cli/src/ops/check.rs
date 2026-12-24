@@ -581,7 +581,15 @@ pub(super) fn check_source(
             );
         }
         if !is_origin {
-            findings.extend(admit::app_grants(&ctx));
+            let refused = admit::app_grants(&ctx);
+            // `check_standalone` compiles the module of an app with a data actor.
+            let compiled = map
+                .admitted_manifest()
+                .is_some_and(|(m, _)| m.data_actor().is_some());
+            if refused.is_none() && request.verb == "check" && !compiled {
+                findings.extend(admit::ios_app_module(&ctx));
+            }
+            findings.extend(refused);
         }
         if host == "android" && request.verb == "check" {
             for (file, text, span) in map.modal_detents() {

@@ -323,7 +323,7 @@ The web refuses each "No" when it builds the app, with `web.static-required`. Th
 
 For HTTP reads, use a Contract source with a `url`. In a standalone iOS or macOS app with neither a collection nor `dataActor`, you can use `import { fetch } from "exact:http"` for a mutation. Android rejects this import at check time.
 
-`exact:http` is the only `exact:` import that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`. `exact check ios` and `exact check android` do not compile an ordinary `app.ts`, so they can miss it. Use one of these instead:
+`exact:http` is the only `exact:` import that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`. `exact check android` does not compile `app.ts`, so it can miss it. Use one of these instead:
 
 | To | Use |
 | --- | --- |
@@ -392,11 +392,11 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 ## Check your code
 
-`exact check web`, `exact check macos` and `exact check linux` compile `app.ts`. With `dataActor`, `exact check ios` also compiles `app.ts`. For ordinary named sources, `exact check ios`, `exact check android` and `exact check --strict` check the form of the `grants` export and flag `sqlite.open` without compiling TypeScript. Run the target build to check the full module.
+`exact check web`, `exact check ios`, `exact check macos` and `exact check linux` compile `app.ts`. For named sources, `exact check android` and `exact check --strict` check the form of the `grants` export and flag `sqlite.open` without compiling TypeScript. Run the target build to check the full module.
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there for esbuild and TypeScript. Android then needs `bin/exact-ts-build` in the same directory.
 
-Without the tools, the web still builds the Words example and reports `web.ts-check-skipped`. Both `exact check macos` and `exact check linux` fail with `contract-ts-tools-missing` for any `app.ts`. The `exact test` command needs the tools for imports and for public settings. It runs a single-file `app.ts` inline when the app uses neither.
+Without the tools, the web still builds the Words example and reports `web.ts-check-skipped`. `exact check ios` warns that it did not compile `app.ts`, except that it fails for an app with `dataActor`. Both `exact check macos` and `exact check linux` fail with `contract-ts-tools-missing` for any `app.ts`. The `exact test` command needs the tools for imports and for public settings. It runs a single-file `app.ts` inline when the app uses neither.
 
 ## Read a public setting
 

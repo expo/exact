@@ -27,8 +27,8 @@ pub(super) fn read_entry(root: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
-/// Desktop checks already compile the module. Mobile and preview checks need
-/// only the entry declaration, even on a machine without TypeScript tools.
+/// Read the entry declaration for the checks that can run without the
+/// TypeScript tools. Desktop checks always compile the module.
 pub(super) fn app_grants(ctx: &AdmissionContext<'_>) -> Option<Diagnostic> {
     if !matches!(ctx.host, "ios" | "android" | "preview")
         || !exact_core_plan::has_app_sources(ctx.plan)
@@ -52,6 +52,25 @@ pub(super) fn app_grants(ctx: &AdmissionContext<'_>) -> Option<Diagnostic> {
             .actual("contract-ts-grants")
             .range(range),
     )
+}
+
+/// Compile `app.ts` as the iOS build does. A machine without the TypeScript
+/// tools can still check the Contract, so it gets a warning.
+pub(super) fn ios_app_module(ctx: &AdmissionContext<'_>) -> Option<Diagnostic> {
+    if ctx.host != "ios"
+        || !exact_core_plan::has_app_sources(ctx.plan)
+        || !ctx.map.compiled_app_root().join("app.ts").is_file()
+    {
+        return None;
+    }
+    if let Err(e) = exact_js_ts_build::Tools::resolve() {
+        let message = format!("This check did not compile app.ts, which the iOS build does. {e}");
+        return Some(
+            Diagnostic::new(ids::CHECK_WARNING, message).actual("contract-ts-tools-missing"),
+        );
+    }
+    let message = exact_apple_tool::build::actor::check(ctx.plan, ctx.map).err()?;
+    Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 
 pub(super) fn check_source_fix(host: &str) -> Fix {
