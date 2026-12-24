@@ -45,6 +45,9 @@ pub const NO_URL: &str = "\n// Ibex prelude without URL\n";
 /// A fixed program without a granted digest call can omit the SHA implementations.
 pub const NO_DIGEST: &str = "\n// Ibex prelude without digest\n";
 
+/// An ordinary fixed module uses only the raw IBC reader.
+pub const NO_STATELESS_PROFILE: &str = "\n// Ibex raw IBC only\n";
+
 /// A fixed program can omit `String.prototype.normalize` and its Unicode tables.
 /// A replaceable program keeps them.
 pub const NO_NORMALIZE: &str = "\n// Ibex prelude without normalize\n";
