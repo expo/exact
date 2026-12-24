@@ -449,6 +449,7 @@ grow = [
   [40, "Web apps keep drafts, focus and selection with their keyed controls across startup and retries, initialize components from the first accepted sample and deliver early actions once with their original arguments."],
   [79, "Translated web pages and embedded views keep their language and reading direction in sync with the text on screen."],
   [68, "A static web build records what it published and replaces only that output on a rebuild."],
+  [37, "Apps can display Web Push notifications and receive clicks on ordinary and server-driven pages while local reminders ship without a worker."],
 ]
 
 [[piece]]
