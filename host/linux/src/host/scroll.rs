@@ -15,7 +15,7 @@ where
         let mut left = _left;
         // An open dialog is painted over the page that holds it, which must stay.
         #[cfg(feature = "dialogs")]
-        let dialog = (self.companion.open_modals.last()).and_then(|id| self.find(id));
+        let dialog = crate::paint::open_dialogs(&self.companion).last();
         #[cfg(not(feature = "dialogs"))]
         let dialog = None;
         let mut at = self.snapshot.parent(node).filter(|_| dialog != Some(node));

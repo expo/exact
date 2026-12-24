@@ -258,7 +258,7 @@ fn seeded_a_dialog_leaves_the_page_behind_it_where_it_was() {
     column align-items="start":
       button commandfor="ask" command="show-modal" testId="open" height=30:
         text "Open"
-      button press=ask testId="ask" height=30:
+      button press=ask testId="again" height=30:
         text "Ask"
       scroll height=100 width=200:
         column:
@@ -279,7 +279,7 @@ fn seeded_a_dialog_leaves_the_page_behind_it_where_it_was() {
     key(&mut display, "Tab");
     assert_eq!(display.host.focus(), display.host.find("second"));
     key(&mut display, "Escape");
-    click(&mut display, "ask");
+    click(&mut display, "again");
     key(&mut display, "Escape");
     assert_eq!(offset(&display), 300.);
 }
@@ -290,7 +290,7 @@ fn seeded_a_dialog_shows_the_field_it_focuses() {
         r##"component App:
   view:
     column align-items="start":
-      button commandfor="form" command="show-modal" testId="open":
+      button commandfor="form" command="show-modal" testId="form":
         text "Open"
       dialog id="form" aria-label="Form":
         scroll height=60 width=200:
@@ -299,7 +299,7 @@ fn seeded_a_dialog_shows_the_field_it_focuses() {
             input autofocus testId="name" aria-label="Name" width=100 height=30
 "##,
     );
-    click(&mut display, "open");
+    click(&mut display, "form");
     assert_eq!(display.host.focus(), display.host.find("name"));
     let shown = display.host.presented().unwrap();
     assert_eq!(shown.scrollers[0].offset, 270.);

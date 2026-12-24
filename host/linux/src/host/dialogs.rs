@@ -24,10 +24,16 @@ impl<
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
+    /// The dialog that commands name. Another element can have the same `testId`.
+    fn dialog(&self, id: &str) -> Option<u32> {
+        let mut nodes = self.companion.nodes.iter();
+        nodes.find_map(|(&node, meta)| (meta.id.as_deref() == Some(id)).then_some(node))
+    }
+
     /// An opened dialog takes the focus. A closed one returns it.
     pub(super) fn follow_dialogs(&mut self) {
-        let top = self.companion.open_modals.last();
-        let row = top.and_then(|id| self.snapshot.item(self.find(id)?));
+        let top = crate::paint::open_dialogs(&self.companion).last();
+        let row = top.and_then(|dialog| self.snapshot.item(dialog));
         self.dialogs.actions = row.and_then(|item| {
             let last = self.snapshot.item(*item.children.last()?)?.node;
             let [_, part] = self.engine.dialog_facts(last.node, last.generation);
@@ -43,7 +49,7 @@ where
         }
         for id in opened {
             self.dialogs.open.push((id.clone(), focus));
-            focus = self.find(&id).and_then(|dialog| self.first_stop(dialog));
+            focus = self.dialog(&id).and_then(|dialog| self.first_stop(dialog));
         }
         if focus != self.focus {
             self.set_focus(focus.filter(|&id| self.snapshot.item(id).is_some()));
@@ -71,7 +77,7 @@ where
             return false;
         }
         if let Some(id) = open.last() {
-            let dialog = self.find(id);
+            let dialog = self.dialog(id);
             if dialog.is_none_or(|dialog| node != dialog && !self.inside(node, dialog)) {
                 // A dialog that has just opened returns the focus to `node`.
                 return self.dialogs.open.iter().all(|(kept, _)| kept != id);
@@ -83,7 +89,7 @@ where
 
     pub(super) fn note_closed(&mut self, id: &str) {
         if self.companion.open_modals.iter().any(|open| open == id) {
-            self.dialogs.closed.extend(self.find(id));
+            self.dialogs.closed.extend(self.dialog(id));
         }
     }
 
@@ -118,7 +124,7 @@ where
     /// Whether `closedby` lets a person close the dialog by `way`, which is
     /// `any` for a press outside it and `closerequest` for Escape.
     pub(super) fn dismissible(&self, id: &str, way: &str) -> bool {
-        let row = self.find(id).and_then(|node| self.snapshot.item(node));
+        let row = self.dialog(id).and_then(|node| self.snapshot.item(node));
         let rule = row.and_then(|item| {
             let node = item.node;
             let [rule, _] = self.engine.dialog_facts(node.node, node.generation);
