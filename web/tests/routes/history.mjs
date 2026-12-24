@@ -20,7 +20,7 @@ export function historyTests({test,tab,afterAll}){
   temp=mkdtempSync(join(tmpdir(),'exact-history-'));
   const child=Bun.spawn(['cargo','test','-q','-p','exact-web-routes-check','publish_history_fixture','--','--ignored'],{env:{...process.env,CARGO_INCREMENTAL:'0',EXACT_HISTORY_CASES:temp},stdout:'inherit',stderr:'inherit'});
   assert.equal(await child.exited,0);
-  return Object.fromEntries(['dev','release','window','window-release','unframed-dev','unframed-release'].map(mode=>[mode,join(temp,mode)]));
+  return Object.fromEntries(['dev','release','window','window-release','unframed-dev','unframed-release','paned-dev','paned-release'].map(mode=>[mode,join(temp,mode)]));
  }
  async function run(check,mutate,mode='dev',cache=false){
   const directories=await (sites??=publish());
@@ -334,6 +334,8 @@ export function historyTests({test,tab,afterAll}){
   assert.deepEqual(await p.evaluate('({id:document.activeElement.dataset.testid,text:document.activeElement.textContent})'),{id:'heading',text:'search'},'missing opener falls back to route heading');
  }
  acceptance('focus',focus);
+ acceptance('focus in panes',focus,'paned-dev');
+ acceptance('focus in panes release',focus,'paned-release');
  async function globalFocus(p){
   await click(p,'push-product');
   const id=await p.evaluate(`(()=>{
@@ -367,6 +369,11 @@ export function historyTests({test,tab,afterAll}){
   await assert.rejects(()=>run(frame,s=>once(s,
    "if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);",''),'release'),
    e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('the adopted opener carries its visit frame'));
+  for(const mode of ['paned-dev','paned-release']){
+   await run(frame,undefined,mode);
+   await assert.rejects(()=>run(frame,s=>once(s,"node.dataset.k.replace(/^n\\d+/,'')","''"),mode),
+    e=>e.code==='ERR_ASSERTION'&&e.message.startsWith('the adopted opener carries its visit frame'));
+  }
  },120000);
  test('routed history focus refuses missing restoration and hidden targets',async()=>{
   await assert.rejects(()=>run(focus,s=>once(s,'node?.focus({preventScroll:true});','void node;')),
