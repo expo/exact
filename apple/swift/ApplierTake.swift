@@ -108,6 +108,7 @@ extension SessionView {
     drainImmediateCommands()
     syncScreenRequests(self)
     guard let raw = taken else {
+      if sequence == takeSequence { settleSheetReturn(self, error.isEmpty) }
       if sequence == takeSequence { completeModuleCommands(self, error.isEmpty) }
       guard hatchSessionAlive(self, session) else { return }
       guard sequence == takeSequence else { return }
@@ -503,8 +504,11 @@ extension SessionView {
         if needsTake {
           self.take()
         } else {
+          let sequence = self.takeSequence
+          let settled = ready && accepted && self.projectionFailure == nil
+          if ready { settleSheetReturn(self, settled) }
           self.drainImmediateCommands()
-          if ready && accepted && self.projectionFailure == nil { self.drainWorldCommands() }
+          if settled && sequence == self.takeSequence { self.drainWorldCommands() }
         }
         if accepted && publish && observeClose { self.recordListCloseWake() }
       #else
