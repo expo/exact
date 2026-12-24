@@ -41,7 +41,7 @@ final class SessionView: SessionViewBase {
   weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   let interest = MacInterest()
-  private var liveRegions = MacLiveRegions()
+  var liveRegions = MacLiveRegions()
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()

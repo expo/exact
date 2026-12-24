@@ -1591,7 +1591,8 @@ In `cold_boot::shared_windows_open_with_their_own_safe_area`, open the primary w
 
 Select this observer for a local or window read of the safe area or any of its five layout regions (LLP 1263.000 D2). A region can depend on the safe area even when the style has no explicit safe-area read. Select the observer for any safe edge of `exactViewport()` even without a fit or style declaration. Check fixed-size changes with `mail::viewport_edges_without_fit_or_style_reads`. A window can have additional insets at a fixed size with its ordinary title bar. Leave the window style alone unless the fit requests cover. Inspect the style expression’s string operands, including conditional branches. Text labels and keyboard-only reads do not select the observer. A name supplied entirely at runtime requires an explicit fit to select reporting. Check selection in `inset_reads_select_appkit_samples_without_changing_window_style` and vary the insets in both `header_search` window tests.
 
-A read of `exactViewport().screenReader` selects the window preference report.
+A read of `exactViewport().screenReader` selects the window preference report,
+so an account collection refuses it like any other viewport read.
 Sample `NSWorkspace.isVoiceOverEnabled` before opening and observe changes at
 a fixed size. Geometry reports preserve the last known value.
 
@@ -1601,10 +1602,12 @@ after the first sample speaks immediately. Use high priority for alerts and
 medium priority for a status. Explicit `aria-live` takes precedence.
 Speak an alert or a status as a whole and, in any other region, only the
 texts that are new or changed, as on Linux. Removed text is silent. So is
-a region in a closed dialog; it counts as new when the dialog opens.
+text in a closed dialog; it counts as new when the dialog opens, which need
+not publish a revision. Changes behind a modal dialog are never spoken.
 Keep each window's history separate and discard it when VoiceOver is off.
 The live region checks cover text inside a group, reading order, hidden
-content, lines added to a region, a closed dialog and reuse of a node number.
+content, lines added to a region, closed and modal dialogs and reuse of a node
+number.
 
 A read of `exactViewport().prefersColorScheme` alone selects viewport reports. Observe
 `NSApp.effectiveAppearance` before opening and on changes, even at a fixed size

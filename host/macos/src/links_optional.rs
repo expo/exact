@@ -246,7 +246,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
-        else "struct MacLiveRegions { func applied(_: SessionView, _: Revision) {} }\n");
+        else "struct MacLiveRegions { func applied(_: SessionView, _: Revision? = nil) {} }\n");
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
         let mask = CHECKED | PRESSED | SELECTED;
@@ -942,6 +942,8 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             "(host.dialogHostStorage as? MacDialogHost)?.openDialogCount ?? 0", "0";
         "appHasDialogSurfaces(_ host: SessionView) -> Bool" =>
             "((host.dialogHostStorage as? MacDialogHost)?.surfaceCount ?? 0) > 0", "false";
+        "macModalDialog(_ host: SessionView) -> UInt32?" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.modal", "nil";
         "requestCloseAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.requestCloseDialog(dialogId) ?? false", "false";
         "requestCloseTopmostAppDialog(_ host: SessionView)" =>

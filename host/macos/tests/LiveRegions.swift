@@ -11,10 +11,12 @@ struct Revision {
 final class SessionView: NSView {
   var snapshot: Snapshot?
   var closed: UInt32?
+  var modal: UInt32?
 }
 func isClosedAppDialog(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
   host.closed == id
 }
+func macModalDialog(_ host: SessionView) -> UInt32? { host.modal }
 final class Snapshot {
   struct Node {
     var kind = SceneKind.text.rawValue
@@ -44,7 +46,7 @@ MainActor.assumeIsolated {
   let host = SessionView()
   let scene = Snapshot()
   var regions = MacLiveRegions()
-  var revision = Revision()
+  var revision: Revision? = Revision()
   @MainActor func check(_ expected: [String], listening: Bool = true, line: Int = #line) {
     let changes = regions.announcements(host, scene, revision, listening: listening)
     let heard = changes.map { $0.0 + ($0.1 == .high ? "!" : "") }
@@ -61,7 +63,7 @@ MainActor.assumeIsolated {
   check([])
   scene.nodes[3]!.text = "Saved"
   scene.nodes[5] = .init(text: "Offline", role: .alert, parent: 2)
-  revision.roles = [.init(node: 5)]
+  revision!.roles = [.init(node: 5)]
   check(["Offline!", "Saved"])
   check([])
   scene.nodes[5]!.state = macLivePoliteMask
@@ -79,7 +81,7 @@ MainActor.assumeIsolated {
   check([])
   scene.nodes[7] = .init(state: macLivePoliteMask, parent: 1)
   scene.nodes[8] = .init(text: "Ana: Hello", parent: 7)
-  revision.roles = [.init(node: 7)]
+  revision!.roles = [.init(node: 7)]
   check([])
   scene.nodes[9] = .init(text: "Ben: Lunch?", parent: 7)
   check(["Ben: Lunch?"])
@@ -93,13 +95,30 @@ MainActor.assumeIsolated {
   host.closed = 1
   scene.nodes[3]!.text = "Unseen"
   scene.nodes[11] = .init(text: "Unseen alert", role: .alert, parent: 1)
-  revision.roles = [.init(node: 11)]
+  revision!.roles = [.init(node: 11)]
   check([])
   scene.nodes[3]!.text = "Three"
   host.closed = nil
+  revision = nil
   check(["Unseen alert!"])
   scene.nodes[3]!.text = "Four"
   check(["Four notes!"])
+  scene.nodes[12] = .init(parent: 7)
+  scene.nodes[13] = .init(text: "Rename", parent: 12)
+  host.closed = 12
+  check([])
+  host.closed = nil
+  check(["Rename"])
+  scene.nodes[14] = .init(role: .status, parent: 12)
+  scene.nodes[15] = .init(text: "Checking", parent: 14)
+  revision!.roles = [.init(node: 14)]
+  check([])
+  host.modal = 12
+  scene.nodes[3]!.text = "Behind"
+  scene.nodes[15]!.text = "Taken"
+  check(["Taken"])
+  host.modal = nil
+  check([])
   precondition(scene.scans == 1)
   check([], listening: false)
   scene.nodes[3]!.text = "Unobserved"

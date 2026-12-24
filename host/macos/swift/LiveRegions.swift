@@ -5,7 +5,8 @@ import AppKit
   private typealias Heard = (generation: UInt32, texts: [UInt32: String]?)
   private var previous: [UInt32: Heard]?
 
-  mutating func applied(_ host: SessionView, _ revision: Revision) {
+  /// Compares the texts after a revision, or after a dialog opened or closed without one.
+  mutating func applied(_ host: SessionView, _ revision: Revision? = nil) {
     guard let scene = host.snapshot else { return }
     let changes = announcements(
       host, scene, revision, listening: NSWorkspace.shared.isVoiceOverEnabled)
@@ -17,7 +18,7 @@ import AppKit
   }
 
   mutating func announcements(
-    _ host: SessionView, _ scene: Snapshot, _ revision: Revision, listening: Bool
+    _ host: SessionView, _ scene: Snapshot, _ revision: Revision?, listening: Bool
   ) -> [(String, NSAccessibilityPriorityLevel)] {
     guard listening else {
       previous = nil
@@ -26,23 +27,27 @@ import AppKit
 
     // A text-only revision need not repeat the role of the containing region.
     var candidates: Set<UInt32>
-    if let previous, revision.header.whole == 0 {
+    if let previous, (revision?.header.whole ?? 0) == 0 {
       candidates = Set(previous.keys)
-      for row in revision.roles { candidates.insert(row.node) }
+      for row in revision?.roles ?? [] { candidates.insert(row.node) }
     } else {
       candidates = Set(scene.all)
     }
+    let modal = macModalDialog(host)
     var current: [UInt32: Heard] = [:]
     var changes: [(UInt32, String, NSAccessibilityPriorityLevel)] = []
     for id in candidates {
       guard let node = scene.node(id), let priority = scene.livePriority(id) else { continue }
       // The scene keeps the content of a closed dialog. Opening it makes its regions new.
-      if scene.inClosedDialog(id, host) {
+      let ancestors = scene.ancestors(id)
+      if ancestors.contains(where: { isClosedAppDialog(host, $0, scene) }) {
         current[id] = (node.generation, nil)
         continue
       }
-      let texts = scene.announcementTexts(id)
+      let texts = ancestors.contains(where: scene.displayNone) ? [] : scene.liveTexts(id, host)
       current[id] = (node.generation, Dictionary(uniqueKeysWithValues: texts))
+      // A modal dialog makes the page behind it inert.
+      if let modal, id != modal, !ancestors.contains(modal) { continue }
       guard let previous else { continue }
       var added = texts
       if let old = previous[id], old.generation == node.generation, let heard = old.texts {
@@ -74,25 +79,19 @@ extension Snapshot {
     }
   }
 
-  fileprivate func inClosedDialog(_ id: UInt32, _ host: SessionView) -> Bool {
-    var ancestor = parent(id)
-    while let next = UInt32(exactly: ancestor) {
-      if isClosedAppDialog(host, next, self) { return true }
-      ancestor = parent(next)
-    }
-    return false
+  fileprivate func ancestors(_ id: UInt32) -> [UInt32] {
+    var path: [UInt32] = []
+    while let next = UInt32(exactly: parent(path.last ?? id)) { path.append(next) }
+    return path
   }
 
-  fileprivate func announcementTexts(_ id: UInt32) -> [(UInt32, String)] {
-    var ancestor = parent(id)
-    while let next = UInt32(exactly: ancestor) {
-      if displayNone(next) { return [] }
-      ancestor = parent(next)
-    }
+  fileprivate func liveTexts(_ id: UInt32, _ host: SessionView) -> [(UInt32, String)] {
     var pending = [id]
     var parts: [(UInt32, String)] = []
     while let child = pending.popLast() {
-      guard !isAccessibilityHidden(child), !displayNone(child) else { continue }
+      guard !isAccessibilityHidden(child), !displayNone(child),
+        !isClosedAppDialog(host, child, self)
+      else { continue }
       guard node(child)?.kind != SceneKind.field.rawValue else { continue }
       if child != id {
         let authored: ExactSceneAuthored? = row(child, .authored)
