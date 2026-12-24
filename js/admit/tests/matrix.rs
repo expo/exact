@@ -770,10 +770,17 @@ fn seeded_method_names_are_not_expressions() {
     for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
         let check = |src| admit_source(src, origin, Default::default());
         assert!(check(methods).passed(), "{origin:?} {:?}", check(methods));
+        let src = "const x = { [process()]() {} };";
+        let report = check(src);
+        let [key, nested] = report.findings.as_slice() else {
+            panic!("{origin:?} {report:?}");
+        };
+        assert_eq!(key.symbol, "[<dynamic>]");
+        assert_eq!(nested.symbol, "process");
+        assert_eq!(nested.byte_start, src.find("process").unwrap());
         for (src, name) in [
             ("process()", "process"),
             ("class Hash { field = process() }", "process"),
-            ("const x = { [process()]() {} };", "process"),
             ("class Hash { process(x = process()) {} }", "process"),
             ("const x = { with() { return process.env; } };", "process"),
             ("with (obj) { read() }", "with"),

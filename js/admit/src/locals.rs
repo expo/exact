@@ -16,7 +16,6 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct Locals {
     pub parsed: bool,
     pub constructor_reads: HashSet<usize>,
-    pub confined: bool,
     pub data_properties: HashSet<usize>,
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
@@ -29,7 +28,7 @@ pub(crate) struct Locals {
     // Closing brackets of proven members and of arrays, which have no key.
     pub safe_brackets: HashSet<usize>,
     // Use the full parse even when a segment starts in the middle of a receiver.
-    pub unproved_members: HashSet<usize>,
+    pub runtime_members: HashSet<usize>,
     // Ibex evaluates an asserted operand even in `typeof window!`.
     pub asserted_typeof: HashSet<usize>,
     // Erased spans in source order and whether they end a statement.
@@ -130,7 +129,6 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     }
     let mut locals = Locals {
         parsed: true,
-        confined: matches!(scope, Scope::Confined),
         ..Default::default()
     };
     let typescript = parsed.program.source_type.is_typescript();
@@ -217,8 +215,8 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                         && record_lookup(&built.semantic, member, &mut locals).is_some()
                 {
                     locals.safe_brackets.insert(member.span.end as usize);
-                } else {
-                    locals.unproved_members.insert(member.span.end as usize);
+                } else if matches!(scope, Scope::Confined) {
+                    locals.runtime_members.insert(member.span.end as usize);
                 }
                 continue;
             }
@@ -232,7 +230,9 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
                 continue;
             }
             // Without semicolons an array can follow what looks like its receiver.
-            AstKind::ArrayExpression(_) | AstKind::ArrayAssignmentTarget(_) => {
+            AstKind::ArrayExpression(_)
+            | AstKind::ArrayAssignmentTarget(_)
+            | AstKind::ArrayPattern(_) => {
                 locals.safe_brackets.insert(node.kind().span().end as usize);
                 continue;
             }
@@ -282,8 +282,6 @@ fn build_locals(src: &str, scope: Scope, parsed: &mut ParserReturn<'_>) -> Local
     locals
 }
 
-/// Whether a TypeScript declaration still binds its name once types are erased.
-/// `declare`, types and overload signatures leave a read of the host global.
 fn member_read(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
     let nodes = semantic.nodes();
     loop {
@@ -305,6 +303,8 @@ fn member_read(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
     }
 }
 
+/// Whether a TypeScript declaration still binds its name once types are erased.
+/// `declare`, types and overload signatures leave a read of the host global.
 fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
     let scopes = semantic.scoping();
     let flags = scopes.symbol_flags(symbol);

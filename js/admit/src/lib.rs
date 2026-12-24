@@ -299,11 +299,6 @@ fn inspect(
             if let Some((eval, close)) = inspect_bracket_key(&tokens, i) {
                 let end = tokens[close].end;
                 let safe = || bundle.locals().safe_brackets.contains(&(base + end));
-                let is_computed_prop_key = in_prop_key_pos
-                    && matches!(
-                        tokens.get(close + 1).map(|t| &t.kind),
-                        Some(TokKind::Other(':'))
-                    );
                 match eval {
                     ConstStrEval::TooDeep => {
                         report.findings.push(Finding {
@@ -336,14 +331,11 @@ fn inspect(
                         }
                     }
                     ConstStrEval::Dynamic => {
-                        let sites = bundle.locals();
-                        let member = sites.unproved_members.contains(&(base + end));
-                        let property = sites.data_properties.contains(&(base + tok.start));
-                        if (member || property || is_computed_prop_key || !sites.parsed)
-                            && !is_provably_numeric_bracket(&tokens, i, close)
-                            && !safe()
-                        {
-                            if sites.confined && (member || property) {
+                        if !is_provably_numeric_bracket(&tokens, i, close) && !safe() {
+                            let sites = bundle.locals();
+                            if sites.runtime_members.contains(&(base + end))
+                                || sites.data_properties.contains(&(base + tok.start))
+                            {
                                 report.runtime_keys.push(tok.line);
                                 i += 1;
                                 continue;
