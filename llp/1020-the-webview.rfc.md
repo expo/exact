@@ -44,15 +44,22 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 A placed `Browser` selects the macOS `browser` slice. Its declaration digest
 identifies the view and its commands in the plan. The Apple builder verifies
 that digest before generating the decoder and records the sources in the
-release receipt. Other targets refuse this slice. The local reader (LLP
-1253.002) and jailed artifacts have no path to a browser tab.
+release receipt. The macOS toolchain ships the browser provider alongside
+the shared WebView source. Other targets refuse the view even when the
+app sends no commands.
+The local reader (LLP 1253.002) and jailed artifacts have no path to a
+browser tab.
 
 Each mount owns one ephemeral store, history and page. App-supplied HTTPS
 origins and HTTP on 127.0.0.1 authorize navigations, including the final
-response. A main-frame link requesting a new window reports its permitted
-URL to the host without creating another view. Hiding a mount retains it.
+response. A browser tab treats a scheme's default port and an omitted
+port as the same origin. A main-frame link requesting a new window reports
+its permitted URL to the host without creating another view. Hiding a mount retains it.
 WebKit schedules background work. Teardown removes delegates and observers
 and fences pending search and metadata results by mount and document.
+An icon belongs to the document. It survives a same-document history change.
+While WebKit loads a page the tab reports an empty icon so a new address
+cannot carry the previous page's icon.
 
 Run `cargo test -p contract --test it browser_panel_selects` for the saved
 plan, target refusals and zero selected slices without a view. Run

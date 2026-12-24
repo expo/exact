@@ -8,9 +8,18 @@ import enum ExactModules.ModuleCallError
   @MainActor static func main() async throws {
     _ = NSApplication.shared
     let base = CommandLine.arguments[1]
+    for (source, origin) in [
+      ("http://127.0.0.1:80/path", "http://127.0.0.1"),
+      ("https://example.org:443/path", "https://example.org"),
+      ("https://example.org:8443/path", "https://example.org:8443"),
+    ] {
+      precondition(
+        ExactWebViewPolicy.origin(URL(string: source)!, httpsOnly: false) == origin, source)
+    }
     var reports: [BrowserState] = []
     var matches: [Bool] = []
     var popups: [String] = []
+    var failures: [String] = []
     let events = ExactNativeEvents(
       emit: { _, text in
         let event = try! JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
@@ -21,6 +30,7 @@ import enum ExactModules.ModuleCallError
           reports.append(try! JSONDecoder().decode(BrowserState.self, from: bytes))
         case "onfind": matches.append(args[0] as! Bool)
         case "onpopup": popups.append(args[0] as! String)
+        case "onfailure": failures.append(args[0] as! String)
         default: fatalError(text)
         }
       }, onIntrinsicSize: { _ in })
@@ -56,14 +66,23 @@ import enum ExactModules.ModuleCallError
     _ = try await web.evaluateJavaScript("localStorage.setItem('name','first')")
     let isolated = try await other.evaluateJavaScript("localStorage.getItem('name')===null")
     precondition(isolated as? Bool == true)
+    _ = try await web.evaluateJavaScript("history.pushState({}, '', '#section')")
+    try await wait("same document") { reports.last?.url == base + "/first#section" }
+    precondition(reports.last?.icon == base + "/icon", "A history entry lost the document icon")
     web.isHidden = true
     try a.setProps(["src": base + "/next"])
     try await wait("hidden tab") {
-      reports.last?.canGoBack == true && reports.last?.title == "/next"
+      reports.last?.canGoBack == true && reports.last?.title == "/next" && !web.isLoading
     }
+    precondition(
+      reports.allSatisfy { $0.url != base + "/next" || $0.icon.isEmpty },
+      "The new address carried a stale or disallowed icon")
     web.isHidden = false
     try a.command("back", args: [:])
-    try await wait("back") { reports.last?.canGoForward == true && reports.last?.title == "/first" }
+    try await wait("back") {
+      reports.last?.canGoForward == true && reports.last?.title == "/first"
+        && reports.last?.icon == base + "/icon" && reports.last?.url == base + "/first#section"
+    }
     try a.setProps(["src": base + "/next"])
     precondition(web.canGoForward)
     try a.command("forward", args: [:])
@@ -75,6 +94,8 @@ import enum ExactModules.ModuleCallError
     precondition(web.pageZoom == 1.25 && other.pageZoom == 1)
     try a.command("find", args: ["query": "Find this", "backwards": false])
     try await wait("find") { matches == [true] }
+    try a.command("find", args: ["query": "missing", "backwards": true])
+    try await wait("no match") { matches == [true, false] }
     try a.command("focus", args: [:])
     precondition(
       window.firstResponder === web
@@ -82,10 +103,12 @@ import enum ExactModules.ModuleCallError
     _ = try await web.evaluateJavaScript("document.querySelector('a').click()")
     try await wait("popup") { popups == [base + "/new"] }
     precondition(web.url?.path == "/next")
-    do {
-      try a.setProps(["src": "file:///refused"])
-      fatalError("accepted a file URL")
-    } catch ModuleCallError.invalidArgument {}
+    for src in ["file:///refused", "http://example.org/", "https://user@example.org/"] {
+      do {
+        try a.setProps(["src": src])
+        fatalError("accepted \(src)")
+      } catch ModuleCallError.invalidArgument {}
+    }
     _ = try await web.evaluateJavaScript(
       """
       const link = document.createElement("a")
@@ -105,6 +128,9 @@ import enum ExactModules.ModuleCallError
     try await wait("unfinished response") { web.title == "/stall" && web.isLoading }
     try a.command("stop", args: [:])
     try await wait("stop") { !web.isLoading && reports.last?.loading == false }
+    precondition(failures.isEmpty)
+    try a.setProps(["src": base + "/disconnect"])
+    try await wait("load error") { failures.first?.isEmpty == false }
     a.destroy()
     precondition(web.navigationDelegate == nil && web.uiDelegate == nil && web.superview == nil)
     do {

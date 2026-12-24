@@ -393,7 +393,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "webview-embed",
         dir: "webview",
         file: "ExactWebViewEmbed.swift",
-        edits: &[("guard sessionId == self.sessionId else { return }", "")],
+        edits: &[("      guard sessionId == self.sessionId else { return }\n", "")],
         message: "a destroy naming another session ended this one",
     },
 ];

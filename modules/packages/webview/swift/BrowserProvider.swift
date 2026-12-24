@@ -60,8 +60,10 @@ private final class BrowserTab: ExactWebview_Browser {
 
   func report() {
     guard !closed else { return }
+    // WebKit can expose the destination URL while the old document is still visible.
     let state = BrowserState(
-      url: page.url?.absoluteString ?? "", title: page.title ?? "", icon: page.icon,
+      url: page.url?.absoluteString ?? "", title: page.title ?? "",
+      icon: page.isLoading ? "" : page.icon,
       loading: page.isLoading, canGoBack: page.canGoBack, canGoForward: page.canGoForward)
     guard last != state else { return }
     do {

@@ -1,6 +1,7 @@
 //! Compiler input exported from a module schema.
 
 use contract_syntax::{File, Span};
+use exact_module_schema::local::{webview, BROWSER_PROVIDER};
 use serde_json::{json, Value};
 
 pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> Result<(), String> {
@@ -36,12 +37,11 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         });
         add(&entry, slice)?;
     }
-    use exact_module_schema::local::{webview, BROWSER_PROVIDER};
     let browser = package == webview::PACKAGE_ID;
     if local || browser {
         for (view, value) in super::object(&json["views"]) {
             let slice = value["slice"].as_str().ok_or("view missing `slice`")?;
-            if browser && view != webview::VIEW {
+            if !crate::preflight::admits_source(package, "views", view) {
                 continue;
             }
             let provider = if browser { BROWSER_PROVIDER } else { package };

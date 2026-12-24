@@ -84,6 +84,7 @@ const SLICES: &[(&str, &str, Android)] = &[
             &["android.permission.POST_NOTIFICATIONS"],
         ),
     ),
+    ("@exact/notifications", "dismiss", Refused("cancelLocal")),
     (
         "@exact/notifications",
         "push",

@@ -182,11 +182,16 @@ fn ios_browser_delegate_replies_and_cancellation() -> exact_apple_tool::Result<(
 #[ignore = "builds the AppKit provider and drives two private WebKit pages"]
 fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::run_swift;
+    use exact_module_schema::{local::webview, Target};
     let package = super::repo_root().join("modules/packages/webview");
     let app = package.join("tests/panel");
     let temp = tempfile::tempdir()?;
     let out = temp.path();
     build_pages(&app, out)?;
+    let mut plan = macos_plan(&app);
+    let receipt = local::inspect(&app, &plan, Target::Macos)?;
+    plan.modules[0].request = plan.views[0].tag;
+    assert!(local::macos(&plan, &app).is_err());
     let bin = out.join("panel");
     let mut args = strings(&[
         "swiftc",
@@ -201,13 +206,15 @@ fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
         "-lExactModules",
         out.join("ExactWebviewBindings.swift").to_str().unwrap(),
     ]);
-    let schema = exact_module_schema::local::webview::schema();
+    let schema = webview::schema();
     for source in schema
-        .slice("browser")
+        .slice(webview::BROWSER)
         .unwrap()
-        .adapter_sources(exact_module_schema::Target::Macos)
+        .adapter_sources(Target::Macos)
         .unwrap()
     {
+        let key = format!("{}/{source}", webview::PACKAGE_ID);
+        assert!(receipt.implementations.contains_key(&key), "{key}");
         args.push(package.join(source).display().to_string());
     }
     args.extend(strings(&[
@@ -247,6 +254,9 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
                 }
             }
             let path = request.split_whitespace().nth(1).unwrap();
+            if path == "/disconnect" {
+                continue;
+            }
             if path == "/pending" {
                 held.push(stream);
                 continue;
@@ -266,8 +276,13 @@ fn drive_pages(bin: &Path) -> exact_apple_tool::Result<()> {
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Disposition: {disposition}; filename=receipt.txt\r\nContent-Length: 7\r\nConnection: close\r\n\r\nreceipt");
                 continue;
             }
+            let icon = if path == "/next" {
+                "https://example.org/foreign"
+            } else {
+                "/icon"
+            };
             let mut page = format!(
-                r#"<!doctype html><title>{path}</title><link rel="icon" href="/icon"><input id="query"><button onclick="document.title='Clicked'">Find this</button><a href="/new" target="_blank">Open</a>"#
+                r#"<!doctype html><title>{path}</title><link rel="icon" href="{icon}"><p>Find this</p><a href="/new" target="_blank">Open</a>"#
             );
             if path == "/stall" {
                 page.push_str(r#"<img src="/pending">"#);

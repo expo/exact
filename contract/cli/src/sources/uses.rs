@@ -13,7 +13,7 @@ use super::{compiler_call, digest, name_error, unknown, ByLocal, Import, Loader,
 use crate::CompileError;
 use crate::RelatedLocation;
 use contract_syntax::scope::{Elsewhere, Kind, Missing, Scope};
-use exact_module_schema::local::{webview, BROWSER_PROVIDER, MAPS, MAPS_PROVIDER};
+use exact_module_schema::local::{maps, webview, BROWSER_PROVIDER, MAPS, MAPS_PROVIDER};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -705,12 +705,16 @@ impl Loader<'_, '_> {
                 crate::package_views::local(provider, &declaration, names).map_err(error)?
             {
                 // A view-only package has no operation row to carry its pinned schema.
-                if provider == BROWSER_PROVIDER && declared != webview::VIEW {
+                if provider != MAPS_PROVIDER
+                    && !crate::preflight::admits_source(id, "views", &declared)
+                {
                     continue;
                 }
-                if matches!(provider, MAPS_PROVIDER | BROWSER_PROVIDER) {
-                    let slice = declaration["views"][&declared]["slice"].as_str().unwrap();
-                    view.extension = format!("schema:{slice}:{}", self.sources.digests[index]);
+                let digest = &self.sources.digests[index];
+                if provider == MAPS_PROVIDER {
+                    view.extension = format!("{}{digest}", maps::CAMERA);
+                } else if provider == BROWSER_PROVIDER {
+                    view.extension = format!("{}{digest}", webview::BROWSER_SCHEMA);
                 }
                 for ((kind, name), to) in names.iter_mut() {
                     if *kind == Kind::Call

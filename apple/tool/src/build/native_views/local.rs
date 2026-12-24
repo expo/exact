@@ -306,9 +306,14 @@ fn resolve_packages(
             .map(|name| format!("{name:?}"))
             .collect::<Vec<_>>()
             .join(", ");
+        let mut bindings = String::new();
+        if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
+            bindings.push_str("typealias MapSurface = MapCamera\n");
+        }
         let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
-        let files = codegen::generate_swift6_package(&schema, &slices, "ExactModules")?;
-        let mut bindings: String = files.into_iter().map(|file| file.content).collect();
+        for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
+            bindings.push_str(&file.content);
+        }
         bindings.push_str("import Foundation\nimport ExactAppModules\n");
         writeln!(
             bindings,

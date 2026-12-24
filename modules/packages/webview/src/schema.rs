@@ -255,13 +255,14 @@ fn browser_schema(targets: &[Target]) -> ModuleSchema {
 }
 
 pub const BROWSER: &str = "browser";
+pub const BROWSER_SCHEMA: &str = "schema:browser:";
 pub const VIEW: &str = "Browser";
 
 pub(super) fn provider(plan: &exact_plan::Plan, target: Target) -> Result<ModuleSchema, String> {
     use super::{view_tag, BROWSER_PROVIDER};
     use sha2::{Digest, Sha256};
-    let declaration = include_bytes!("../../../registry/declarations/webview.json");
-    let expected = format!("schema:{BROWSER}:{:x}", Sha256::digest(declaration));
+    let bytes = include_bytes!("../../../registry/declarations/webview.json");
+    let expected = format!("{BROWSER_SCHEMA}{:x}", Sha256::digest(bytes));
     let linked = |id| plan.str(id) == BROWSER_PROVIDER;
     let mut views = plan.views.iter().filter(|v| linked(v.package));
     let mut calls = plan.modules.iter().filter(|m| linked(m.package));
