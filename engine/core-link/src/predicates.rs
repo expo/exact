@@ -545,6 +545,13 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
 }
 
+/// Whether a modal route in `p` declares the heights at which its sheet rests.
+pub fn plan_uses_route_sheets(p: &Plan) -> bool {
+    p.routes
+        .iter()
+        .any(|route| p.sheet_stops(route).next().is_some())
+}
+
 fn video_nodes(p: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {
     let video = NodeType::Video as u8;
     p.nodes
@@ -570,6 +577,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_composition_end(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Compositionend)
 }
 
 /// Whether `p` declares any `textarea` with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).
