@@ -2,6 +2,7 @@ import {expect, test} from 'bun:test';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {fixtureReady} from './browser.mjs';
+import {once} from './differential.mjs';
 import {byTestId} from './dialog-regressions.mjs';
 
 // Each command opens the other page and then scrolls something on it. `show` stays.
@@ -173,7 +174,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
   for (const mode of modes)
     test(`${mode} a command does not reach a covered page`, async () => {
       const active = `document.activeElement.id.split('@')[0]`;
-      const always = html => html.replace('commandVisit===routeTop()[0]||', '');
+      const always = html => once(html, '(commandVisit??top)===top||', '');
       for (const seed of [undefined, always]) {
         const image = Promise.withResolvers();
         await page(mode, coveredSource, async p => {

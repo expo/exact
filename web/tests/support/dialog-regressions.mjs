@@ -2,6 +2,7 @@ import {expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {fixtureReady} from './browser.mjs';
+import {once} from './differential.mjs';
 
 export const dialogCopySource = readFileSync('web/tests/fixtures/dialog-copy.contract', 'utf8');
 export const frameOfDialogs = ({evaluate}) => evaluate(`Array.from(document.querySelectorAll('dialog'), d =>
@@ -216,7 +217,8 @@ component Far:
 ${dialog ? `      dialog id="notice" aria-label="${name}":
         text "Notice"
 ` : ''}`;
-    for (const [both, opened] of [[true, ['Far']], [false, []]]) {
+    const unguarded = html => once(html, 'if(command&&inCoveredPage(node))return;', '');
+    for (const [both, opened, seed] of [[true, ['Far']], [false, []], [false, ['Home'], unguarded]]) {
       const source = `routes nav:
   home "/" Home render=build
   far "/far" Far render=build
@@ -236,7 +238,7 @@ ${screen('Home', true)}${screen('Far', both)}`;
         await press(p, byTestId('open-Home'));
         expect(await p.evaluate("[location.pathname, Array.from(document.querySelectorAll('dialog[open]'),n=>n.getAttribute('aria-label'))]"))
           .toEqual(['/far', opened]);
-      });
+      }, {seed});
     }
   });
 
