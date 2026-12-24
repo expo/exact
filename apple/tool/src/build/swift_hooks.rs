@@ -411,6 +411,7 @@ pub(super) struct SwiftHooks {
     pub pinned_headers: bool,
     pub grouped_rows: bool,
     pub delete_rows: bool,
+    pub swipe_actions: bool,
     pub chrome_badges: bool,
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
@@ -1301,6 +1302,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             super::selected([
                 (self.accessibility, "resetRecycledPresentation(id, view)"),
                 (self.button_hints, "view.accessibilityHint = nil"),
+                (self.swipe_actions, "view.accessibilityCustomActions = nil"),
             ]),
         );
         let label = swift(self.typography, "PlainTypographyLabel", "PlatformLabel");
