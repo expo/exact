@@ -5,6 +5,17 @@ enum AlertClose {
   case immediate, afterPostedTurn
 }
 typealias AlertDelivery = (NativeTarget, @escaping (AlertClose) -> Void) -> Bool
+
+// A retained action or close can outlive a revision. Keep its issuing authority and mount.
+@MainActor private func dialogTarget(_ held: NativeTarget, in host: SessionView) -> NativeTarget {
+  guard let scene = host.snapshot,
+    scene.node(held.target.node)?.generation == held.target.generation
+  else { return held }
+  var current = held
+  current.target.revision = scene.header.revision
+  return current
+}
+
 final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   weak var host: SessionView?
   let storage = UIView()
@@ -512,7 +523,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
             guard let self, let alert, self.controllers[part.owner] === alert else { return }
             self.close(part.owner, timing: timing)
           }
-          _ = deliver(captured, close)
+          _ = deliver(dialogTarget(captured, in: host), close)
         }
         handlers[part.node] = handler
         let action = UIAlertAction(title: s.name(part.node), style: style) { [weak self] _ in
@@ -1105,7 +1116,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if barrierSeq > 0 { pendingPostedCloses.append(barrierSeq) }
       // The posted turn frees queue room before Close delivers the dismissed dialog's target.
       DispatchQueue.main.async { [weak self, weak host] in
-        for (_, target) in targets { host?.nativeInput(target, .close) }
+        if let host {
+          for (_, target) in targets { host.nativeInput(dialogTarget(target, in: host), .close) }
+        }
         if let self, barrierSeq > 0 {
           if let index = self.pendingPostedCloses.firstIndex(of: barrierSeq) {
             self.pendingPostedCloses.remove(at: index)
@@ -1119,7 +1132,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         if barrier > seq {
           deferredRetirements.append((seq, target))
         } else {
-          host.nativeInput(target, .close)
+          host.nativeInput(dialogTarget(target, in: host), .close)
         }
       }
     }
@@ -1185,7 +1198,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         host.snapshot?.inert(address.node) == false
       else { return }
     #endif
-    host.nativeInput(captured, .close, reportError: false)
+    host.nativeInput(dialogTarget(captured, in: host), .close, reportError: false)
   }
   private func flushRetirements(above minSeq: UInt64 = 0) {
     guard pending == nil, !deferredRetirements.isEmpty else { return }
