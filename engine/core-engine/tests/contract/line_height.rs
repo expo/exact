@@ -178,7 +178,7 @@ fn a_host_reads_the_padding_that_a_line_gives() {
     #[cfg(exact_native)]
     {
         let node = find(&mut engine, "go").unwrap();
-        let face = scene.row::<exact_scene::ButtonFace>(node).unwrap();
+        let (face, _) = scene.row::<exact_scene::ButtonFace>(node).unwrap();
         assert_eq!((face.inset_left, face.flags & 15), (40., 8));
     }
 }
