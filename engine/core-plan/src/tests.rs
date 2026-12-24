@@ -689,23 +689,21 @@ component App:
             Some(Lower::Style(StylePropId::CONTROL_SIZE))
         ));
         if host != AdmissionHost::UIKit {
-            assert!(matches!(
-                lookup("style.press_haptic"),
-                Some(Lower::Metadata)
-            ));
-            for key in [
-                "style.filter",
-                "style.scroll_snap_stop",
-                "style.scroll_behavior",
-            ] {
+            assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
+            for key in ["style.filter", "style.scroll_behavior"] {
                 assert!(expected.remove(key), "{key}");
-                assert!(lookup(key).is_none(), "{key}");
+                assert_eq!(lookup(key), None, "{key}");
             }
-        } else {
-            assert!(matches!(
-                lookup("style.scroll_snap_stop"),
+        }
+        let stop = "style.scroll_snap_stop";
+        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
+            assert_eq!(
+                lookup(stop),
                 Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
-            ));
+            );
+        } else {
+            assert!(expected.remove(stop));
+            assert_eq!(lookup(stop), None);
         }
         if !matches!(
             host,
