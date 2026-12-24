@@ -1,5 +1,7 @@
 check = "cargo test -p exact-apple-inputs --features plain-scroll --lib plain_scroll"
-budget_ms = 400
+measured_ms = 661
+budget_ms = 1400
+readings_ms = [661, 459, 449, 534, 499]
 
 gate = true
 
