@@ -45,6 +45,9 @@ pub enum Due {
     Queue(usize),
     Timer(usize),
     Poll(usize),
+    /// The next ask of a resource over a `live` source.
+    #[cfg(exact_live_reads)]
+    Feed(usize),
     LiveTime,
 }
 

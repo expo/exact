@@ -367,10 +367,14 @@ where
     }
 
     fn publish_window_page(&mut self, page: Page) -> Result<bool, ActionError> {
+        #[cfg(exact_live_reads)]
+        let woke = (self.session.as_mut()).is_some_and(|s| s.hide_feeds(page.hidden));
+        #[cfg(not(exact_live_reads))]
+        let woke = false;
         let previous = self.window_sample();
         let current = previous.unwrap_or_default();
         if !DATA || current == page {
-            return Ok(false);
+            return Ok(woke);
         }
         let changed = if let Some(session) = self.session.as_mut() {
             let changed = session.set_window_page(page)?;
@@ -390,7 +394,7 @@ where
                 .get_or_insert_with(Default::default)
                 .window_page = Some(page);
         }
-        Ok(changed)
+        Ok(changed || woke)
     }
 
     /// A check has no arguments. All requests in a turn join the same transfer.
@@ -941,6 +945,14 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_core_no_std))]
         session.clear_last_write_pcs();
         let target = session.work_target(cap.record).expect("admitted ticket");
+        #[cfg(exact_live_reads)]
+        let mut clock = || sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
+        #[cfg(exact_live_reads)]
+        let mut reading =
+            match feeds::Reading::open(session, cap.record, target, reply.as_ref(), &mut clock) {
+                Ok(reading) => reading,
+                Err(verdict) => return empty(verdict),
+            };
         let (source, resource) = session.work_source(target);
         let mut invalid_cause: Option<String> = None;
         let resp_headers: Vec<(String, String)> = match &reply {
@@ -1044,6 +1056,13 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(WorkFailure::new("error", &why, ""))
             }
         };
+        #[cfg(exact_live_reads)]
+        if let Some(reading) = &mut reading {
+            let answer = answer.as_ref().ok();
+            if let Err(verdict) = reading.decoded(session, cap.record, answer, &mut clock) {
+                return empty(verdict);
+            }
+        }
         let value = answer.as_ref().ok().cloned();
         let now = sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
         let receipt = match if auto_land {
@@ -1062,6 +1081,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 });
             }
             Err(error) => {
+                #[cfg(exact_live_reads)]
+                if let Some(reading) = reading {
+                    reading.settled(session, false);
+                }
                 if let Some(why) = invalid_cause {
                     return empty(self.invalid_reply(cap, why));
                 }
@@ -1071,6 +1094,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         };
         let committed = value.as_ref().filter(|_| receipt.answer_committed);
+        #[cfg(exact_live_reads)]
+        if let Some(reading) = reading {
+            reading.settled(session, committed.is_some());
+        }
         if let (Some(answer), Some((i, args))) = (committed, asked_for_kept) {
             if forbids_keep {
                 // A no-store or Vary: * reply also scrubs any stale disk entry (LLP 1240.004 D2).

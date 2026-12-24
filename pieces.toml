@@ -455,6 +455,7 @@ grow = [
   [70, "A shared web component hands its handler's event to the action its caller gave it, so the action can cancel the event."],
   [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
   [4, "The web publisher leaves the position of a dialog to the browser, also under a progressive blur."],
+  [126, "A resource over a `live` source shows other people's changes by asking again from the browser, unseen until an answer differs, and a page without one keeps its bytes."],
 ]
 
 [[piece]]
@@ -1634,6 +1635,7 @@ grow = [
   [33, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
   [8, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
   [11, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
+  [13, "An app with a `live` source gets its own Core archive, and other apps keep theirs."],
 ]
 
 [[piece]]
@@ -2549,6 +2551,7 @@ grow = [
   [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [16, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
+  [454, "A resource over a `live` source shows other people's changes on every native host by asking again, unseen until an answer differs, and an app without one links none of it."],
 ]
 
 [[piece]]
@@ -3934,6 +3937,7 @@ grow = [
   [30, "Android setup checks Kotlin and Python as the build does, and the build uses the JDK that setup accepted."],
   [2, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [4, "An app with a `live` source links the decoder that reads it."],
 ]
 
 [[piece]]
@@ -4707,6 +4711,7 @@ grow = [
   [210, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [65, "Scroll bars, keys and the wheel move the scroller on top and rest on the next snap position when the scroller holds all of them, and a button's symbol stands where the page puts it."],
   [3, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
+  [1, "An app with a `live` source is admitted with the decoder that reads it."],
 ]
 
 [[piece]]

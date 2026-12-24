@@ -86,6 +86,8 @@ pub use host_commands::{
     EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest,
     TextRange, TextReplacement,
 };
+#[cfg(exact_live_reads)]
+mod feeds;
 mod input;
 mod journal;
 #[cfg(not(exact_core_no_std))]
@@ -1441,6 +1443,8 @@ mod fuzz_tests;
 mod kept_answers_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(all(test, exact_live_reads))]
+mod live_read_tests;
 #[cfg(test)]
 mod routing_tests;
 #[cfg(all(test, exact_native))]
