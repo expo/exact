@@ -154,6 +154,7 @@ pub(crate) fn sheets(
         (scheme.is_none() && census.scheme_cookie.is_none()).then_some(census.edit_scheme);
     page.destructive_ink
         .append_css(&mut layout_css, button_scheme);
+    sizing_titles_css(plan, &mut layout_css);
     let insets = census.local_insets
         | pointer_local_insets
         | projection::styles::reads_local_inset(&page.grouped_style);
@@ -169,7 +170,11 @@ pub(crate) fn sheets(
         &page.split_style
     };
     let ground = &page.ground.css;
-    let mut root_css = format!("{root_css}{ground}{layout_css}{route_css}{}", fonts);
+    let page_css = crate::page_scroll::css(plan);
+    let mut root_css = format!(
+        "{root_css}{page_css}{ground}{layout_css}{route_css}{}",
+        fonts
+    );
     if plan.facts.route_options.slide {
         root_css.extend(include_str!("route-slide.css").lines());
     }
@@ -182,6 +187,17 @@ pub(crate) fn sheets(
         fixed_css,
         scheme,
     })
+}
+
+/// A button's other titles follow its caption's text in a box with no height, so the longest
+/// sets the width. They wrap only if the text may, and every space counts, so no caption is
+/// wider. Generated content stays out of selection and Find, and hidden content out of the
+/// accessibility tree. Layout containment keeps the button's baseline on its own title.
+fn sizing_titles_css(plan: &plan::Plan<'_>, css: &mut String) {
+    let titles = exact_kernel_style::PropId::TextReservation;
+    if plan::has_prop(plan.bindings.iter(), titles) {
+        css.push_str("[data-exact-titles]::after{content:attr(data-exact-titles);display:block;height:0;overflow:hidden;visibility:hidden;white-space:pre-wrap;text-wrap-mode:inherit;contain:layout}");
+    }
 }
 
 pub(crate) fn project(
@@ -274,6 +290,7 @@ pub(crate) fn project(
                     && (!options.development || all_tabs.script.is_some())
                     && snapshot.is_none()
                     && !window_mode::enabled(plan)
+                    && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
                 let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
@@ -321,7 +338,7 @@ pub(crate) fn project(
                     tabs.script
                 };
                 let script = tabs.script.and(shared_script);
-                census.authored_tab_keys = tabs.marks(shared_script);
+                census.tab_keys = tabs.for_script(shared_script);
                 if let Some(script) = script {
                     out.tabs_by_document.insert(file.clone(), script);
                 }
