@@ -72,6 +72,7 @@ fn session_readers(
     functions: bool,
     live_reads: bool,
     system_spacing: bool,
+    rereads: bool,
 ) -> Vec<&'static str> {
     cfgs([
         (true, "exact_literal_timers"),
@@ -79,6 +80,7 @@ fn session_readers(
         (!functions, "exact_no_functions"),
         (!live_reads, "exact_no_live_reads"),
         (!system_spacing, NO_SYSTEM_SPACING),
+        (!rereads, "exact_no_rereads"),
     ])
     .collect()
 }
@@ -107,7 +109,10 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &session_readers(false, false, false, false));
+            push_rustflags(
+                &mut args,
+                &session_readers(false, false, false, false, false),
+            );
             push_rustflags(&mut args, release_size_flags(target, false));
             recipes.push(args);
         }

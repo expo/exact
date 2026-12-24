@@ -106,6 +106,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             field_defaults: mask & 2048 != 0,
             live_reads: mask & 8192 != 0,
             system_spacing: mask & 16384 != 0,
+            rereads: mask & 4096 != 0,
             app_http: mask & 1024 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
@@ -160,6 +161,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             !selected.system_spacing
         );
         assert_eq!(flags.contains("exact_no_live_reads"), !selected.live_reads);
+        assert_eq!(flags.contains("exact_no_rereads"), !selected.rereads);
         for flag in [
             "exact_vectors",
             "exact_typography",

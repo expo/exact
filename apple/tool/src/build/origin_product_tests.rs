@@ -51,6 +51,7 @@ fn origin_archive_matches_the_swift_press_reader() {
             field_defaults: false,
             live_reads: false,
             system_spacing: false,
+            rereads: false,
         };
         let catalogue = if press_detail { "rust-native" } else { "rust" };
         let (_, args) = origin_product::command(

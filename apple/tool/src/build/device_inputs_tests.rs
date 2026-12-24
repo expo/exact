@@ -1085,6 +1085,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 field_defaults: false,
                 live_reads: false,
                 system_spacing: false,
+                rereads: false,
             },
             &Default::default(),
         ),

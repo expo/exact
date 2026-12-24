@@ -12,6 +12,7 @@ pub(super) struct SessionArchive {
     pub functions: bool,
     pub live_reads: bool,
     pub system_spacing: bool,
+    pub rereads: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -63,6 +64,7 @@ impl SessionArchive {
             functions: !plan.functions.is_empty(),
             live_reads: plan.has_live_sources(),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
+            rereads: plan.has_http_context(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -73,7 +75,7 @@ impl SessionArchive {
             key_routes: crate::selection::window_keys(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
-            press_detail: plan.takes_mouse_record(),
+            press_detail: plan.reads_mouse_record(),
             popover_side: crate::selection::popover_side(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
@@ -115,6 +117,7 @@ impl SessionArchive {
             self.functions,
             self.live_reads,
             self.system_spacing,
+            self.rereads,
         );
         if self.functions {
             dir.push_str("-functions");
@@ -124,6 +127,9 @@ impl SessionArchive {
         }
         if self.field_defaults || self.functions || share {
             flags.extend_from_slice(super::release_size_flags(target, self.development));
+        }
+        if self.rereads {
+            dir.push_str("-rereads");
         }
         if self.live_reads {
             dir.push_str("-live");
