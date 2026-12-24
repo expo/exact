@@ -44,6 +44,8 @@ impl IosAdmissionRefusal {
     }
 }
 
+const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the timeline declarations to use timed keyframes, or target iOS.";
+
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
 const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, you can choose among literal lists with the same properties and delay per property. Vary only duration and supported easing, such as `linear` or `ease-out`.";
@@ -55,6 +57,12 @@ pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a n
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
+        ("value.style.animation_timeline", r#"On iOS, give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view."#),
+        ("style.animation_timeline", TIMELINE_HINT),
+        ("style.animation_range", TIMELINE_HINT),
+        ("style.scroll_timeline_name", TIMELINE_HINT),
+        ("style.scroll_timeline_axis", TIMELINE_HINT),
+        ("style.timeline_scope", TIMELINE_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
         ("value.style.rotate", ROTATION_HINT),
@@ -68,7 +76,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
-        ("handlers.event.intersect", "For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. The action receives no visibility record. To read offsets, put `scroll=` on the scroller."),
+        ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
@@ -395,7 +403,11 @@ pub fn check_ios_plan(
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
     }
     if !standalone {
+        check(exact_apple_stamp::classify::unlinked_intersect(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
+        check(exact_apple_stamp::classify::unlinked_field_decorations(
+            plan,
+        ));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
         refusals.extend(
             exact_module_schema::local::standalone_ios_refusals(plan)
@@ -501,8 +513,15 @@ pub fn check_ios_plan(
             message,
             None,
         ));
+        // Package resolution would report the invalid mode again. Check links
+        // with the same provider declarations as the iOS build plan.
+        if let Err(message) = exact_apple_stamp::classify::check_protocols(app_dir, &manifest, plan)
+        {
+            refusals.push(app_error(Some("protocol_handlers".into()), message, None));
+        }
     } else if !requests.hatches.is_empty()
         || !requests.uses.is_empty()
+        || manifest.json.get("protocol_handlers").is_some()
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)
@@ -525,8 +544,13 @@ pub fn check_ios_plan(
             }
             Err(errors) => refusals.extend(errors.into_iter().map(IosAdmissionRefusal::from)),
         }
-    } else if let Err(message) = modules::check_ios_location(&manifest.json, false) {
+    } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new()) {
         refusals.push(app_error(None, message, None));
+    }
+    if standalone && !check_links {
+        if let Err(message) = link::check_uikit_decorations(plan) {
+            refusals.push(app_error(Some("prop.decorations".into()), message, None));
+        }
     }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));
     let images = selection::native(plan, "Image") || selection::native(plan, "Svg");
@@ -536,7 +560,9 @@ pub fn check_ios_plan(
         || link::plan_uses_set_scheme(plan);
     // Preflight discards the generated tables. The shared selector covers
     // every presenter that the linker requires on UIKit.
-    let native_hints = scene_admission || selection::native_hints(plan);
+    let native_hints = scene_admission
+        || selection::native_hints(plan)
+        || exact_apple_stamp::classify::unlinked_intersect(plan).is_some();
 
     let mut paint_gaps = link::ProductGaps::default();
     if let Err(raw) = link::emit_apple_with_sites(
@@ -797,6 +823,7 @@ impl From<local::ViewRefusal> for IosAdmissionRefusal {
                 );
                 (key, Some(hint))
             }
+            RefusalCause::ProtocolHandler => ("protocol_handlers".into(), None),
             RefusalCause::Configuration => ("host.ios.native-views.configuration".into(), None),
         };
         Self {

@@ -608,6 +608,8 @@ where
                 }
                 self.deliver_action(id, kind, payload, writes)
             }
+            #[cfg(exact_engine_development)]
+            Event::Back if let Some(verdict) = self.authored_back(writes) => verdict,
             Event::Back if self.plan.router.is_none() => Verdict::Accepted,
             #[cfg(all(exact_native, exact_host_appkit))]
             Event::Back if self.view.sites.history_policy && self.back_withheld() => {
@@ -618,6 +620,13 @@ where
                 self.dispatch_back_guard(writes)
             }
             Event::Back => self.back(writes),
+            #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+            Event::Traverse {
+                shown,
+                outlet,
+                source,
+                destination,
+            } => self.traverse(*shown, *outlet, *source, *destination, writes),
             Event::DismissModal { .. } if self.plan.router.is_none() => Verdict::Accepted,
             Event::DismissModal { modal_root_visit } => {
                 self.dismiss_modal_writes(*modal_root_visit, writes)
