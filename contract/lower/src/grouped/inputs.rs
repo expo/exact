@@ -63,8 +63,11 @@ pub(super) fn field_kind(node: &Node) -> Option<Field> {
 /// A row of a label and the field after it, written as such: its first
 /// shown part a `text`, and a text, date or time `input` or a `select` among
 /// the rest.
-pub(super) fn field_beside_label(children: &[Node]) -> Option<Field> {
+pub(super) fn field_beside_label(tag: &str, children: &[Node]) -> Option<Field> {
     let mut shown = children.iter().filter(|c| !hidden(c));
+    if tag == "label" {
+        return shown.find_map(field_kind);
+    }
     if !matches!(shown.next(), Some(Node::Element { tag, .. }) if tag == "text") {
         return None;
     }

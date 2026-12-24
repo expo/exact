@@ -286,8 +286,8 @@ async function journey(site, run, { patchReplies = [], size = 2, heldRead, first
       await address(path);
       await wait(`visible ${id}`, () => visible(id));
     }
-    async function click(id) {
-      const point = await evaluate(`(() => { const n = ${node(id)}; n.scrollIntoView({ block: 'nearest' }); const r = n.getBoundingClientRect(); return {x:r.x+r.width/2, y:r.y+r.height/2}; })()`);
+    async function click(id, at) {
+      const point = await evaluate(at ?? `(() => { const n = ${node(id)}; n.scrollIntoView({ block: 'nearest' }); const r = n.getBoundingClientRect(); return {x:r.x+r.width/2, y:r.y+r.height/2}; })()`);
       for (const type of ['mousePressed', 'mouseReleased']) {
         await call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
       }
@@ -489,6 +489,25 @@ for (const profile of profiles) describe(profile, () => {
     await page.address('/items/1');
     await wait('Forward settles on the cold form', page.form, cold);
     console.info(`${profile} accessibility elements: Items ${listAX}, Editor ${editAX}`);
+  }), 20000);
+
+  test('a setting toggles once from its title, gap or control', () => run(async page => {
+    await page.open('/settings', 'reminders');
+    await page.settled();
+    await page.ax('frequency', 'combobox', 'Frequency');
+    const input = page.node('reminders');
+    await page.evaluate(`window.changes = 0; ${input}.addEventListener('change', () => window.changes++)`);
+    const gap = `(() => {
+      const title = ${page.node('reminders-title')}.getBoundingClientRect();
+      const box = ${input}.getBoundingClientRect();
+      if (title.right >= box.left) throw Error('Missing label gap');
+      return { x: (title.right + box.left) / 2, y: box.top + box.height / 2 };
+    })()`;
+    for (const [i, id] of ['reminders-title', 'gap', 'reminders'].entries()) {
+      await page.click(id, id === 'gap' ? gap : undefined);
+      await page.settled();
+      assert.deepEqual(await page.evaluate(`[window.changes, ${input}.checked]`), [i + 1, i !== 1]);
+    }
   }), 20000);
 
   test('tab switches retain the editor stack, draft, and pressed preference', () => run(async page => {

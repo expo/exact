@@ -1,5 +1,5 @@
 //! Bind row titles when compiling a scene. HTML resolves the original ID list in the browser.
-use crate::a11y_merge::{as_string_expr, join_two};
+use crate::a11y_merge::{as_string_expr, is_hidden_from_a11y, join_two, mark_aria_hidden};
 use contract_syntax::{Attr, BinOp, Expr, Node, Span};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -179,4 +179,114 @@ fn words(mut text: Expr, span: Span) -> Expr {
     };
     let filtered = Expr::Call("filter".into(), vec![list, nonempty], span);
     Expr::Call("join".into(), vec![filtered, string(" ")], span)
+}
+
+const REMEDY: &str = "Give each setting a separate `label` containing its title and one control. Put links and buttons outside it.";
+
+// Walk only the title and static containers. A select's choices never name it.
+fn collect_label<'a>(
+    nodes: &'a mut [Node],
+    title: &mut Option<Expr>,
+    control: &mut Option<&'a mut Vec<Attr>>,
+    cx: &crate::cx::LowerCx,
+) -> Result<(), crate::LowerError> {
+    use crate::warnings::names::kind;
+    for node in nodes {
+        let Node::Element {
+            tag,
+            attrs,
+            positional,
+            children,
+            span,
+            ..
+        } = node
+        else {
+            return crate::err("lower-attr-tag", REMEDY, node.span());
+        };
+        let span = *span;
+        if crate::controls::labelable(tag) && kind(tag, attrs).is_some() {
+            if control.is_some() {
+                return crate::err(
+                    "lower-attr-tag",
+                    format!("Multiple controls in one label. {REMEDY}"),
+                    span,
+                );
+            }
+            if let Some(name) =
+                contract_syntax::input_control(tag, attrs).filter(|_| cx.android_target)
+            {
+                return crate::err("lower-attr-tag", format!("Android cannot present a labeled `{name}` control. Use named buttons for the choices."), span);
+            }
+            *control = Some(attrs);
+            continue;
+        }
+        if tag == "label"
+            || kind(tag, attrs).is_some()
+            || attrs
+                .iter()
+                .any(|a| matches!(a.name.as_str(), "press" | "href"))
+        {
+            return crate::err(
+                "lower-attr-tag",
+                format!("A label cannot contain `{tag}` here. {REMEDY}"),
+                span,
+            );
+        }
+        if tag == "text" && !is_hidden_from_a11y(attrs) {
+            if let Some(text) = positional.first() {
+                let part = flat(text);
+                *title = Some(match title.take() {
+                    Some(first) => join_two(first, part, " ", span),
+                    None => part,
+                });
+                if cx.scene_names {
+                    mark_aria_hidden(attrs, span);
+                }
+            }
+        }
+        collect_label(children, title, control, cx)?;
+    }
+    Ok(())
+}
+
+impl crate::Lowerer<'_> {
+    pub(super) fn control_children(
+        &self,
+        tag: &str,
+        control: Option<&str>,
+        children: &[Node],
+        span: Span,
+    ) -> Result<Option<Vec<Node>>, crate::LowerError> {
+        if tag != "label" {
+            return Ok((control == Some("button"))
+                .then(|| crate::grouped::unsheet(children))
+                .flatten());
+        }
+        let mut children = children.to_vec();
+        let (mut title, mut input) = (None, None);
+        collect_label(&mut children, &mut title, &mut input, &self.cx)?;
+        let (Some(title), Some(attrs)) = (title, input) else {
+            return crate::err("lower-attr-tag", REMEDY, span);
+        };
+        if matches!(&title, Expr::Str(s, _) if s.is_empty()) {
+            return crate::err(
+                "lower-control-unnamed",
+                "Give the `label` a nonempty text title.",
+                span,
+            );
+        }
+        if self.cx.scene_names {
+            if let Some(label) = attrs.iter_mut().rev().find(|a| a.name == "aria-label") {
+                label.value = fallback(label.value.clone(), title);
+            } else {
+                attrs.push(Attr {
+                    name: "aria-label".into(),
+                    value: title,
+                    span,
+                    written: false,
+                });
+            }
+        }
+        Ok(Some(children))
+    }
 }

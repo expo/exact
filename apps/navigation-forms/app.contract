@@ -30,6 +30,8 @@ component Inventory:
   state drafts: Draft[] = []
   state saveOf = 0
   state preference = false
+  state reminders = false
+  state frequency = "daily"
   derive visit = top(nav).id
   derive itemId = top(nav).name == "editor" ? top(nav).params.id : ""
   derive loaded = itemId != "" && !pending(item) && !failed(item) && (match item { case some(reply) => `${reply.id}` == itemId, case none => false })
@@ -157,6 +159,17 @@ component Inventory:
                   h1 "Settings"
                   button press=toggle aria-pressed=preference testId="preference":
                     text "Show item counts"
+                  list listStyle="inset-grouped" height=240:
+                    section:
+                      label:
+                        text "Reminders" testId="reminders-title"
+                        input type="checkbox" switch bind=reminders testId="reminders"
+                      label:
+                        text "Frequency"
+                        select bind=frequency testId="frequency":
+                          option "Daily" value="daily"
+                          option "Weekly" value="weekly"
+                          option "Monthly" value="monthly"
       dialog id="discard" role="alertdialog" aria-label="Discard changes?" testId="discard-dialog":
         button commandfor="discard" command="close" testId="keep-editing":
           text "Keep editing"

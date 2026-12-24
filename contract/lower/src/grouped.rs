@@ -1034,7 +1034,7 @@ fn styled(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> N
     // A label beside a field: the row wraps, so where both do not fit (the accessibility text
     // sizes) the field goes under the label, as in a `Form`, rather than squeezing the label
     // to nothing.
-    let field = field_beside_label(children);
+    let field = field_beside_label(tag, children);
     let mut sheet = vec![
         s("display", "flex", span),
         s("flex-direction", "row", span),

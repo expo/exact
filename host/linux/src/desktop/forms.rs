@@ -6,6 +6,47 @@ use exact_core_engine::forms::Choices;
 use gtk4::{DropDown, ListItem, SignalListItemFactory, StringList};
 use std::sync::Arc;
 
+pub(super) fn label_click(row: &Widget) {
+    fn control(row: &Widget) -> Option<Widget> {
+        let mut next = row.first_child();
+        while let Some(child) = next {
+            if child.is::<gtk4::CheckButton>()
+                || child.is::<gtk4::Switch>()
+                || child.is::<DropDown>()
+                || child.is::<Entry>()
+                || child.is::<gtk4::TextView>()
+                || child.is::<gtk4::Range>()
+                || child.is::<Button>()
+            {
+                return Some(child);
+            }
+            if let Some(found) = control(&child) {
+                return Some(found);
+            }
+            next = child.next_sibling();
+        }
+        None
+    }
+    let click = gtk4::GestureClick::new();
+    click.set_button(1);
+    click.connect_released(|click, _, x, y| {
+        let Some(row) = click.widget() else { return };
+        let Some(input) = control(&row).filter(|w| w.is_sensitive() && w.is_mapped()) else {
+            return;
+        };
+        let Some(hit) = row.pick(x, y, gtk4::PickFlags::DEFAULT) else {
+            return;
+        };
+        if hit != input && !hit.is_ancestor(&input) {
+            input.grab_focus();
+            if !input.is::<gtk4::Editable>() && !input.is::<gtk4::TextView>() {
+                input.activate();
+            }
+        }
+    });
+    row.add_controller(click);
+}
+
 #[derive(Default)]
 struct Display {
     frame: u64,

@@ -101,3 +101,40 @@ fn card_inset_requires_a_nonnegative_literal_on_a_grouped_list() {
         assert!(error.message.contains("cardInset"), "{attrs}: {error}");
     }
 }
+
+#[test]
+fn a_setting_names_one_control() {
+    let label = |body: &str| {
+        app(
+            "",
+            &format!("list listStyle=\"grouped\"\n  section\n    label\n      {body}"),
+        )
+    };
+    let input = r#"input type="checkbox" bind=on"#;
+    let titled = format!("text \"Reminders\"\n      {input}");
+    contract::compile(&label(&format!(
+        "image \"symbol:star\" alt=\"\"\n      {titled}"
+    )))
+    .unwrap();
+    contract::compile(&label(&format!(
+        "text \"Reminders\"\n      row\n        {input}"
+    )))
+    .unwrap();
+    for other in [
+        "label\n        text \"Nested\"",
+        "select\n        option \"Daily\"",
+        "link href=\"/details\"\n        text \"Details\"",
+        "row\n        button \"Edit\"",
+    ] {
+        let err = contract::compile(&label(&format!("{titled}\n      {other}"))).unwrap_err();
+        assert!(err.message.contains("separate"), "{other}: {err}");
+    }
+    for body in [
+        "text \"Name\"",
+        input,
+        "text \" \"\n      select\n        option \"Daily\"",
+    ] {
+        let err = contract::compile(&label(body)).unwrap_err();
+        assert!(err.message.contains("label"), "{err}");
+    }
+}

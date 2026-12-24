@@ -628,6 +628,39 @@ fn computed_ids_keep_the_caption() {
 }
 
 #[test]
+fn implicit_titles_follow_changes_and_yield_to_explicit_names() {
+    check(
+        r#"component App:
+  state on = false
+  action rename:
+    on = !on
+  view:
+    column:
+      text "External" id="title"
+      label:
+        text (on ? "Later" : "Reminders")
+        input type="checkbox" switch bind=on testId="auto"
+      label:
+        text "Title"
+        input aria-label="Direct" testId="direct"
+      label:
+        text "Frequency"
+        select aria-labelledby="title" aria-label="Other" testId="choice":
+          option "Daily"
+      button "Rename" press=rename testId="rename"
+"#,
+        &[
+            ("auto", "Reminders"),
+            ("direct", "Direct"),
+            ("choice", "External"),
+        ],
+        "rename",
+        &[("auto", "Later")],
+        Labels(&["Direct", "Other"], &["title"]),
+    );
+}
+
+#[test]
 fn ordinary_settings_keep_direct_and_indirect_names() {
     check(
         r#"component App:
