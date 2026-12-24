@@ -55,8 +55,12 @@ where
 
     /// An action can open or close a dialog and then move the focus to `node`. The
     /// dialog must first keep the focus that it returns, or return it. Returns whether
-    /// `node` can take the focus: not in a closed dialog, nor behind an open one.
+    /// `node` can take the focus: not when it is disabled, in a closed dialog, or behind
+    /// an open one.
     pub(super) fn enter_dialog(&mut self, node: u32) -> bool {
+        if !self.enabled(node) {
+            return false;
+        }
         self.show_dialogs();
         let open = &self.companion.open_modals;
         let closed = std::iter::successors(Some(node), |&id| self.snapshot.parent(id))

@@ -194,6 +194,9 @@ const ENTERED: &str = r##"component App:
     focus("second")
   action behind:
     focus("other")
+  action idle:
+    showModal("ask")
+    focus("idle")
   view:
     column align-items="start":
       button press=ask testId="open":
@@ -202,6 +205,8 @@ const ENTERED: &str = r##"component App:
         text "After"
       button id="other" testId="other":
         text "Other"
+      button press=idle testId="none":
+        text "None"
       dialog id="ask" aria-label="Ask":
         button commandfor="ask" command="close" testId="first":
           text "First"
@@ -213,12 +218,18 @@ const ENTERED: &str = r##"component App:
           text "Inside"
         button press=behind testId="behind":
           text "Behind"
+        button id="idle" disabled:
+          text "Idle"
 "##;
 
 #[test]
 fn seeded_an_action_chooses_the_focus_in_the_dialog_it_opens() {
     let mut display = open(ENTERED);
-    for (press, focused, back) in [("open", "second", "open"), ("after", "first", "other")] {
+    for (press, focused, back) in [
+        ("open", "second", "open"),
+        ("after", "first", "other"),
+        ("none", "first", "none"),
+    ] {
         click(&mut display, press);
         assert_eq!(display.host.focus(), display.host.find(focused), "{press}");
         key(&mut display, "Escape");

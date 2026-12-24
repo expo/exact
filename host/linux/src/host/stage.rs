@@ -253,10 +253,14 @@ where
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
                 self.stale |= self.blur.is_some();
-                // Without an open editor the focus is on something that the page draws.
                 #[cfg(feature = "native-fields")]
-                if self.blur.is_none() {
-                    self.set_focus(None);
+                {
+                    let focus = |aim: &Aim| matches!(aim, Aim::Element(Aimed::Focus, _));
+                    self.aimed.retain(|aim| !focus(aim));
+                    // Without an open editor the focus is on something that the page draws.
+                    if self.blur.is_none() {
+                        self.set_focus(None);
+                    }
                 }
             }
             ("focus", Some(target)) => self
@@ -334,7 +338,8 @@ where
                         continue;
                     }
                     self.set_focus(Some(node));
-                    #[cfg(feature = "pointing")]
+                    // GTK brings the focus into view itself.
+                    #[cfg(any(feature = "pointing", not(feature = "desktop")))]
                     self.reveal(node);
                 }
                 Aimed::Reveal => self.reveal(node),

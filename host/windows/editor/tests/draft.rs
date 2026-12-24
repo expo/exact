@@ -108,6 +108,15 @@ fn seeded_an_edit_that_no_longer_fits_removes_nothing() {
     ledger.observe(Some("12345"));
     editor.0.receive(&ledger.publish(), 5).unwrap();
     assert_eq!(editor.0.text(), "12345");
+
+    // The app can write more than fits. Then the text can only become shorter.
+    let mut ledger = Ledger::new(Some("abc"));
+    let mut editor = Editor::open(&ledger);
+    editor.0.edit(2..3, "");
+    editor.0.edit(1..2, "xy");
+    ledger.observe(Some("123456"));
+    editor.0.receive(&ledger.publish(), 5).unwrap();
+    assert_eq!(editor.0.text(), "12345");
 }
 
 #[test]

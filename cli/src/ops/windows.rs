@@ -191,8 +191,9 @@ fn publish(
         let entries = entries.map_err(|e| format!("{}: {e}", dest.display()))?;
         let package = || fs::read(dest.join(PACKAGE)).is_ok_and(|bytes| api::is_package(&bytes));
         let other = entries.iter().find(|e| !ours(e));
-        // A program without a package beside it is somebody else's.
-        let other = other.or(entries.first().filter(|_| !package()));
+        // A program or a package without the other beside it is somebody else's.
+        let whole = entries.len() == 2 && package();
+        let other = other.or(entries.first().filter(|_| !whole));
         if let Some(other) = other {
             return Err(foreign(&other.path()));
         }
@@ -234,7 +235,7 @@ fn publish(
 }
 
 /// Whether `bytes` is a zip file of one build: `folder` with the package and `program`.
-/// The archiver picks how it writes other alphabets, so only an ASCII name is compared.
+/// The archiver picks how it writes other alphabets. Compare the ASCII around them.
 fn is_archive(bytes: &[u8], folder: &str, program: &str) -> bool {
     let number = |at: usize, size: usize| {
         let field = bytes.get(at..at + size)?;
@@ -256,7 +257,21 @@ fn is_archive(bytes: &[u8], folder: &str, program: &str) -> bool {
         }
         Some(entries)
     };
-    let named = |found: &[u8], name: &str| !name.is_ascii() || found == name.as_bytes();
+    let named = |found: &[u8], name: &str| {
+        let first = name
+            .split(|c: char| !c.is_ascii())
+            .next()
+            .unwrap_or_default();
+        let last = name
+            .rsplit(|c: char| !c.is_ascii())
+            .next()
+            .unwrap_or_default();
+        found == name.as_bytes()
+            || !name.is_ascii()
+                && found.len() > first.len() + last.len()
+                && found.starts_with(first.as_bytes())
+                && found.ends_with(last.as_bytes())
+    };
     let mut files = list().unwrap_or_default();
     files.retain(|(_, file)| !file.is_empty());
     files.sort_by_key(|(_, file)| *file != PACKAGE.as_bytes());
@@ -510,17 +525,15 @@ mod tests {
         .unwrap_err();
         assert!(dest.join(PACKAGE).join("letter.txt").exists());
 
-        // Another program can have the app's name.
-        let dest = folder(root.path(), "Lone", "mine");
-        fs::remove_file(dest.join(PACKAGE)).unwrap();
-        publish(
-            &folder(root.path(), "late", "new"),
-            &dest,
-            "Notes.exe",
-            None,
-        )
-        .unwrap_err();
-        assert_eq!(program(&dest), "mine");
+        // Another program can have the app's name, and another app's package can be there.
+        for (name, gone) in [("Lone", PACKAGE), ("Mail", "Notes.exe")] {
+            let dest = folder(root.path(), name, "mine");
+            fs::remove_file(dest.join(gone)).unwrap();
+            let next = folder(root.path(), &format!("{name} next"), "new");
+            publish(&next, &dest, "Notes.exe", None).unwrap_err();
+            assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+            assert!(!dest.join(gone).exists());
+        }
     }
 
     /// A zip file with `text` as its contents and `names` as its list of entries.
@@ -581,6 +594,12 @@ mod tests {
             assert!(error.contains("not part of the app's build"), "{error}");
             assert_eq!(fs::read(&zip).unwrap(), other);
         }
+        // The archiver writes `é` in one of several ways. The rest of a name is certain.
+        let cafe = |names: &[&str]| is_archive(&listing("", names), "Café", "Café.exe");
+        assert!(cafe(&["Café/app.exact", "Café/Café.exe"]));
+        assert!(cafe(&["Caf?/app.exact", "Caf?/Caf?.exe"]));
+        assert!(!cafe(&["Mail/app.exact", "Mail/Mail.exe"]));
+        assert!(!cafe(&["Café/app.exact", "Café/letter.txt"]));
         fs::write(&zip, holds("old")).unwrap();
         publish().unwrap_err();
         assert_eq!(program(&dest), "old");
