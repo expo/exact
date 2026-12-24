@@ -92,6 +92,34 @@ impl<'a> Pattern<'a> {
     }
 }
 
+pub(super) fn check_mounts(
+    file: &File,
+    table: &exact_route::Table,
+    rows: &[RouteDecl],
+) -> Result<(), TypeError> {
+    let pattern = |i: usize| Pattern::route(&rows[i], table.routes[i].allowed_values.as_deref());
+    for (i, row) in rows.iter().enumerate() {
+        let Some(at) = row.mount else { continue };
+        let a = pattern(i);
+        for (j, other) in rows.iter().enumerate() {
+            if other.notfound || (other.mount.is_some() && j >= i) {
+                continue;
+            }
+            let b = pattern(j);
+            if a.overlaps(&b) {
+                if let Some(url) = a.example(&b, file) {
+                    return err(
+                        "route-pattern",
+                        format!("{} mounted at {at} and {} at {} both match {url}. Choose disjoint patterns.", row.name, other.name, other.span),
+                        row.span,
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Diagnose the first offending pair without changing the row name in the
 /// lookup error, which locates the later declaration in the source file.
 pub fn conflict(

@@ -402,3 +402,121 @@ component LoadCard:
         );
     }
 }
+
+const EDITORS: &str = r#"
+routes nav:
+  fragment EditorSteps():
+    sentence "sentence" Sentence
+    picker "picker" modal Picker
+  cards "/cards" Cards:
+    cardsEdit "/cards/:id/edit" modal Editor:
+      EditorSteps()
+  archive "/archive" Archive:
+    archiveEdit "/archive/:id/edit" modal Editor:
+      EditorSteps()
+  notfound Cards
+
+component App:
+  state signedIn = true
+  view:
+    main:
+      outlet
+
+component Cards:
+  view:
+    text "Cards"
+
+component Archive:
+  view:
+    text "Archive"
+
+component Editor:
+  props:
+    id: string
+  view:
+    text id
+
+component Sentence:
+  props:
+    id: string
+  view:
+    text id
+
+component Picker:
+  view:
+    text "Picker"
+"#;
+
+#[test]
+fn route_fragments_expand_in_mount_order() {
+    let plan = contract::compile(EDITORS).unwrap();
+    let names: Vec<_> = plan.routes.iter().map(|r| plan.str(r.name)).collect();
+    assert_eq!(
+        names,
+        [
+            "cards",
+            "cardsEdit",
+            "cardsEdit.sentence",
+            "cardsEdit.picker",
+            "archive",
+            "archiveEdit",
+            "archiveEdit.sentence",
+            "archiveEdit.picker",
+            "notfound",
+        ]
+    );
+    for (editor, list) in [(1, "cards"), (5, "archive")] {
+        for (offset, step, presentation) in [
+            (1, "sentence", RoutePresentation::Push),
+            (2, "picker", RoutePresentation::Sheet),
+        ] {
+            let row = &plan.routes[editor + offset];
+            assert_eq!(row.parent.unwrap().0 as usize, editor);
+            assert_eq!(plan.str(row.pattern), format!("/{list}/:id/edit/{step}"));
+            assert_eq!(row.presentation, presentation);
+            let url = format!("/{list}/7/edit/{step}");
+            assert_eq!(
+                exact_core_route::canonical_url(&plan, Some(&url)).unwrap(),
+                url
+            );
+        }
+    }
+
+    let typed = EDITORS
+        .replace(":id/edit", ":id: uint/edit")
+        .replace("id: string", "id: number")
+        .replace("text id", "text `${id}`")
+        .replace(
+            "\"sentence\" Sentence",
+            "\"sentence\" ?draft: bool = false Sentence:\n      when signedIn else redirect cards",
+        );
+    let plan = contract::compile(&typed).unwrap();
+    let rows = |kind| {
+        plan.route_params
+            .iter()
+            .filter(|p| p.kind == kind)
+            .map(|p| p.route.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(RouteParamKind::SafeUint), [1, 2, 3, 5, 6, 7]);
+    assert_eq!(rows(RouteParamKind::Bool), [2, 6]);
+    assert_eq!(plan.route_guards.len(), 2);
+}
+
+#[test]
+fn route_fragments_locate_declarations_and_mounts() {
+    for (bad, expected) in [
+        ("EditorSteps()", "syntax-fragment-cycle"),
+        ("sentence \"picker\" Picker", "route-duplicate"),
+        ("picker \"sentence\" Picker", "route-shadowed"),
+        ("picker \":step\" Picker", "route-pattern"),
+        ("picker \":id\" Picker", "route-pattern"),
+        ("picker \"picker\" ?id: string Picker", "route-pattern"),
+    ] {
+        let src = EDITORS.replace("picker \"picker\" modal Picker", bad);
+        let err = contract::compile(&src).unwrap_err();
+        assert_eq!(err.id, expected, "{bad}: {err}");
+        assert_eq!(err.span.line, 5, "{bad}: {err}");
+        assert!(err.message.contains("8:7"), "{bad}: {err}");
+    }
+}

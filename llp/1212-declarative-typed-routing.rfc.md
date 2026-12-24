@@ -74,7 +74,7 @@ Keep **two strictly layered crates**, inverting today's `location -> route` depe
 
 ### D2. Declarative `routes` lowering (co-sequenced with `LLP 1191` S4b per `LLP 1210.002` D2)
 
-Follow `LLP 1172.013` step 6's `routes` spelling — extending it only with explicit `redirect` rows, conditional `when` clauses on redirects/routes, and route-scoped typed query parameter declarations (each admitted through Contract's table per P17, with **no** `nav.query` verb sugar):
+A `routes` block declares destinations, redirects, guards and typed query parameters (LLP 1172.013 step 6).
 
 ```text
 routes nav
@@ -86,6 +86,8 @@ routes nav
   redirect "/n/:id: uint" -> note
   notfound NotFound
 ```
+
+A `fragment EditorSteps():` inside `routes` groups relative child rows. Each call to `EditorSteps()` under a named route inserts those children in order. A row `sentence "sentence" Sentence` under `cardsEdit "/cards/:id/edit"` becomes `cardsEdit.sentence` at `/cards/:id/edit/sentence`. It inherits the parent's path captures and types and keeps its own query, guard and presentation. The compiler rejects recursive calls, duplicate names, overlapping destinations and parameters that hide a capture. Only the expanded rows enter the plan.
 
 For tabbed apps (`apps/shop`), an optional `shell` component wraps `<outlet />` for custom tab bars without owning stacks:
 

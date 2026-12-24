@@ -127,6 +127,8 @@ pub struct RouteDecl {
     pub pattern: String,
     /// Enclosing route, if any.
     pub parent: Option<usize>,
+    /// Outermost fragment call that placed this declaration in the table.
+    pub mount: Option<Span>,
     /// A tab root.
     pub tab: bool,
     /// The bare fallback line.

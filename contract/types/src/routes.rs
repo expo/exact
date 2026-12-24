@@ -94,6 +94,23 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
     let Some(routes) = &file.routes else {
         return Ok(());
     };
+    for (row, route) in routes.rows.iter().zip(&table.routes) {
+        if let Some(at) = row.mount {
+            let mut seen = std::collections::BTreeSet::new();
+            for name in route
+                .captures()
+                .chain(row.query_params.iter().map(|q| q.name.as_str()))
+            {
+                if !seen.insert(name) {
+                    return err(
+                        "route-pattern",
+                        format!("Rename `{name}` in `{}` mounted at {at} to avoid shadowing another parameter", row.name),
+                        row.span,
+                    );
+                }
+            }
+        }
+    }
     if let Err(e) = table.check() {
         let id = match e.code.as_str() {
             "route-duplicate" => "route-duplicate",
@@ -107,12 +124,14 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
         } else {
             e.message
         };
-        return err(
-            id,
-            message,
-            routes.rows.get(e.route).map_or(routes.span, |r| r.span),
-        );
+        let row = routes.rows.get(e.route);
+        let message = match row.and_then(|r| r.mount) {
+            Some(at) => format!("{message}. Check the fragment mounted at {at}"),
+            None => message,
+        };
+        return err(id, message, row.map_or(routes.span, |r| r.span));
     }
+    reserved::check_mounts(file, table, &routes.rows)?;
     // A route with `pages=` claims the pages of its list, which the pass with
     // evaluated domains supplies.
     if let Some(paths) = file
