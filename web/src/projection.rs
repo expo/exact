@@ -71,7 +71,11 @@ pub(crate) struct Page {
     pub(crate) view_helpers: crate::expr::Helpers,
     pub viewport_activation: bool,
     pub(crate) has_inline_script: bool,
+    /// The script that measures a pinned header needs nothing from the app, so a page rendered for
+    /// a request can hold it.
+    pub(crate) measures_bar: bool,
     pub(crate) press_haptic: bool,
+    pub(crate) command_key: bool,
     pub(crate) window_baked: bool,
     /// At least one published component or list row still needs its instance key.
     pub(crate) stamp_keys: bool,
@@ -212,9 +216,7 @@ pub(crate) fn project_plan<'p>(
     plan.facts.modules = census.modules.clone();
     plan.facts.motion = census.motion.clone();
     plan.facts.media = census.media.clone();
-    plan.facts
-        .authored_tab_keys
-        .clone_from(&census.authored_tab_keys);
+    plan.facts.tab_keys.clone_from(&census.tab_keys);
     plan.facts.viewport_bake = plan
         .resources
         .iter()
@@ -263,6 +265,7 @@ pub(crate) fn project_plan<'p>(
     if live {
         crate::commands::prove_row_ids(&plan);
     }
+    plan.facts.split_navigation = crate::routes::split::active(&plan, census);
     let plan = &plan;
     if census.development && census.selections.is_none() {
         let (map, app) = sources.ok_or_else(|| unsupported("Development needs source ranges"))?;
@@ -307,7 +310,7 @@ pub(crate) fn project_plan<'p>(
         && !census.defer_cover
         && plan.router.is_some()
         && crate::routes::joined(plan);
-    let split = crate::routes::split::active(plan, census);
+    let split = plan.facts.split_navigation;
     if split {
         page.covered = true;
     }
@@ -441,13 +444,20 @@ pub(crate) fn project_plan<'p>(
         }
     }
     crate::tooltip::publish(plan, &mut page);
+    crate::page_scroll::publish(plan, &mut page);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
     }
-    if let Some(policy) = &plan.facts.shortcuts {
-        crate::shortcuts::publish(policy, plan, &mut page);
+    page.command_key = plan.facts.command_key.get();
+    if page.command_key && context.census.embed.is_none() {
+        let root = context.census.fragment.as_deref().map_or_else(
+            || "document.currentScript.parentElement".into(),
+            crate::embed_build::fragment_root,
+        );
+        page.run_once(&crate::shortcuts::init(&root));
     }
+    crate::shortcuts::publish(plan, &mut page);
     page.close_root();
     crate::routes::requests::join_constant_launch(&mut page, context.census);
     page.tail = page.html.len() - tail;
@@ -599,16 +609,11 @@ fn open(
         }
     }
     let occurrences = || runner.view_occurrences(node.id);
-    // Form IDs are document-wide even where patch keys only distinguish siblings.
-    let qualified = || {
-        // Match the qualified paths from component factories and keyed loops.
-        let path = crate::resource::comma(
-            occurrences().filter_map(|step| crate::component_factories::qualified_step(plan, step)),
-        );
-        optional(!path.is_empty(), || format!("[{path}]"))
-    };
     let suffix = if plan.facts.variable_address {
-        escape(&qualified())
+        escape(&crate::component_factories::qualified_path(
+            plan,
+            occurrences(),
+        ))
     } else if *resource_keys {
         escape(&crate::resource::row_suffix(
             plan,
@@ -842,7 +847,8 @@ fn open(
         let tuple = crate::mode::words(plan, runner.view_tuple_at(node.id)).join(" ");
         attrs.push_str(&format!(" data-exact-mode=\"{}\"", escape(&tuple)));
     }
-    nodes::input_attributes(plan, site, tag, |name, value| {
+    let role = node.props.str(PropId::AccessibilityRole);
+    nodes::input_attributes(plan, site, tag, role, |name, value| {
         attrs.push_str(&format!(r#" {name}="{value}""#));
     });
     if census.control_paint.contains_key(&(site.0 as usize)) {
@@ -853,16 +859,20 @@ fn open(
         page.media_styles = true;
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }
-    attrs.push_if(
-        plan.facts.authored_tab_keys.contains(&site.0),
-        " data-exact-key=\"\"",
-    );
+    if let Some(name) = plan.facts.tab_keys.marker(site.0) {
+        attrs.push_str(&format!(" {name}=\"\""));
+    }
     let mask = node.style.mask.union(node.style.written);
-    if let Some(m) = census
-        .layout_defaults
-        .mark(tag, heading.is_some(), pressable, mask)
-    {
+    if let Some(m) = census.layout_marker(plan, site, tag, heading.is_some(), pressable, mask) {
         attrs.push_str(&format!(" data-exact-layout=\"{m}\""));
+    }
+    if authored
+        .handlers
+        .iter()
+        .any(|id| plan.reads_mouse_offsets(&plan.handler(id)))
+    {
+        attrs.push_str(" data-exact-point");
+        page.cold.press_point |= records_press;
     }
     if records_press && control_press && !crate::control::admission::outside(plan) {
         crate::control::admission::writer();
@@ -1171,7 +1181,7 @@ fn open(
             live_key('g')
         ));
     }
-    let login = submit::cold(plan, site, census, qualified, &mut attrs);
+    let login = submit::cold(plan, site, census, occurrences, &mut attrs);
     page.cold.login |= !*live && login.is_some() && census.embed.is_none();
     if form {
         if enabled && !crate::control::admission::outside(plan) {
@@ -1301,6 +1311,7 @@ fn emit_checked(
     let disabled = node.props.str(PropId::SemanticTag) == Some("fieldset")
         && node.props.bool(PropId::Disabled) == Some(true);
     let mut saw_legend = false;
+    let items = window.is_some_and(|w| w.section_spacing.is_none());
     for (index, child) in node.child_nodes().enumerate() {
         if label {
             page.html
@@ -1313,10 +1324,9 @@ fn emit_checked(
             page.disabled_fieldset = outer || !exempt;
         }
         // A complete static list needs item roles, but no rail or script to place its rows.
-        page.html
-            .push_if(window.is_some(), "<div role=\"listitem\">");
+        page.html.push_if(items, "<div role=\"listitem\">");
         emit(child, index, page, context, collect_links, interactive);
-        page.html.push_if(window.is_some(), "</div>");
+        page.html.push_if(items, "</div>");
     }
     page.disabled_fieldset = outer;
     if let Some(len) = saved_preloads {
@@ -1347,8 +1357,12 @@ fn emit_window(
     if total == 0 {
         return Ok(());
     }
+    let gap = window
+        .section_spacing
+        .map(|(n, _)| format!(";--exact-section-top:{n}px"))
+        .unwrap_or_default();
     page.html.push_str(&format!(
-        "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px\">",
+        "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px{gap}\">",
         total as f64 * window.pitch
     ));
     let mut occurrences = BTreeMap::new();
@@ -1368,9 +1382,15 @@ fn emit_window(
             })
             .ok_or_else(|| unsupported("A baked row needs its item key"))?;
         let ordinal = occurrences.entry(key.clone()).or_insert(0);
+        let position = index + 1;
+        let attrs = if window.section_spacing.is_some() {
+            format!(r#"data-section-pos="{position}""#)
+        } else {
+            format!(r#"role="listitem" aria-posinset="{position}" aria-setsize="{total}""#)
+        };
         page.html.push_str(&format!(
-            "<div role=\"listitem\" aria-posinset=\"{}\" aria-setsize=\"{total}\" data-window-item=\"{}:{ordinal}\"",
-            index + 1, escape(&key),
+            r#"<div {attrs} data-window-item="{}:{ordinal}""#,
+            escape(&key),
         ));
         *ordinal += 1;
         if !window.measured {

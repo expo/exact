@@ -28,7 +28,7 @@ sudo xcode-select -s /Applications/Xcode.app
 exact dev macos
 ```
 
-The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps. Run `exact why macos/publication` in the app directory to see what the last build reused.
+The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps. An app that needs more than that host has, such as `app.ts`, its own Swift or `wakelock`, takes a few minutes once to compile a host of its own. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
 
 The app opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
 
@@ -104,7 +104,7 @@ report=$(mktemp)
   --exact-script 'press:playtest;wait-for:Step:2000;press:Step'
 ```
 
-`wait-for:<testId>:<milliseconds>` uses the same lookup as `press` and continues immediately if the target is mounted. Supply a whole number from 1 to 5000. A missing target name or invalid deadline puts the step in `script.missed` without waiting.
+`wait-for:<testId>:<milliseconds>` uses the same lookup as `press` and continues immediately if the target is mounted. Supply a whole number from 1 to 60000. A missing target name or invalid deadline puts the step in `script.missed` without waiting.
 
 On timeout, the probe adds the step to `script.missed` and records the target and elapsed time in `script.timeouts`, for example `[{"test_id":"Step","waited_ms":2000}]`. The remaining steps still run. Check the report for the final state. A plain `press` tries once. If the button is mounted but disabled, the probe lists the refused press in `script.missed`. A fixed `wait:250` always waits for the full 250 milliseconds.
 

@@ -366,7 +366,7 @@ fn boot_samples_only_opening_field_types() {
         super::boot(
             "runtime",
             &[("home", "home")],
-            false,
+            Default::default(),
             drawings,
             Default::default(),
             markup,
@@ -700,6 +700,17 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
         .unwrap();
     assert!(library.contains("set n($v){n=$v}"));
     assert!(routes["home"].contains("$.n++;return {read:$.read,value:(0,$.read)()}"));
+}
+
+#[test]
+fn moved_functions_leave_no_empty_lines() {
+    let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (_, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    let kept = "const n=(0,$.one)(r)\n// Kept.\nreturn (0,$.two)(n)}";
+    assert!(routes["home"].ends_with(kept), "{}", routes["home"]);
 }
 
 #[test]

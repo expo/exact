@@ -924,7 +924,7 @@ The generated source link supplies the work book and its prepared receipts throu
 
 A send to an app source releases a typed call with the mutation name, source name and encoded snapshot arguments. An HTTP send uses the declared fetch row. A later delivery checks the issuing record's class and result type before settling the mutation. An assignment to a mutation result clears its failure. In newest mode it also retires the active request and any send to that mutation in the same action. Queued and parallel requests survive the assignment. The work book indexes mutation rows by their result slot, so a write selects only its own row. A source-only product links the read work book, a product with only HTTP sends links the HTTP mutation work book, and a product with an app send selects call construction. Each successfully committed answer arms its declared continuation. Contract excludes a continuation on a parallel declaration. On a format-6 parallel row carrying one, an older successful reply also runs it against the latest committed result. The action runs as a distinct turn at the delivery clock, before a queued head due at that clock. A refused continuation leaves the answer committed. An unavailable turn reservation keeps the continuation armed. The host receives `Delayed` and `action.retry`, with the committed writes. It resumes the due work with the spent answer ticket left consumed. Only a send to a queued mutation or a mutation with a continuation links the current-time scheduler.
 
-A reader that refuses the answer spends its ticket. When the follow-up failure commits, delivery retains its sampled clock, reports the refusal and committed writes, and starts the waiting queue head before returning. A send captures its arguments in the action's snapshot. A newest mutation retires its earlier send, a queue starts its waiting head when the active send concludes, and a parallel mutation lets the latest send to have concluded own its result and failure. A success refreshes its declared resource rows. A failure refreshes each of those rows whose last pending writer has ended. The refresh work releases before the queue starts its next send. A send is numbered when it is sent. One whose request cannot be assembled, such as a header value with a line break, is a writer that ends failed in the turn it starts, in every mode, so its refreshes and the newer-over-older order are a failed reply's. A row refreshed by two settlements of one turn is asked twice: the first request is released and cancelled by the second. The result slot, flags, writer counts, removals and releases commit in the same turn.
+A reader that refuses the answer spends its ticket. When the follow-up failure commits, delivery retains its sampled clock, reports the refusal and committed writes, and starts the waiting queue head before returning. A send captures its arguments in the action's snapshot. A newest mutation retires its earlier send, a queue starts its waiting head when the active send concludes, and a parallel mutation lets the latest send to have concluded own its result and failure. A success refreshes its declared resource rows. A failure refreshes each of those rows whose last pending writer has ended. Assigning a newest mutation cancels its pending send, except that `none` in its own failure handler only clears that failure. The server may already have taken a send of an earlier turn, so its cancellation refreshes the same rows as a failure does. Withdrawing a prepared send in the action that made it refreshes nothing. The refresh work releases before the queue starts its next send. A send is numbered when it is sent. One whose request cannot be assembled, such as a header value with a line break, is a writer that ends failed in the turn it starts, in every mode, so its refreshes and the newer-over-older order are a failed reply's. A row refreshed by two settlements of one turn is asked twice: the first request is released and cancelled by the second. The result slot, flags, writer counts, removals and releases commit in the same turn.
 
 A delivery's verdict says whether its ticket was spent. `Accepted` and `CommitRefused` spend it. A reservation that fails before the turn leaves it live, commits nothing and answers `QueueFull`. A reply of the wrong class, a mistyped app-source answer and a reply whose commit a reader refuses are spent with `CommitRefused`: nothing the reply proposed is committed, and its request reports the failure in the same delivery with the refreshes a failed reply releases (LLP 1172.005 E12), as the current engine reports it.
 
@@ -1963,7 +1963,7 @@ AppKit admits a layout `pan` without a gesture program or pointer handler. The t
 A press may take a trailing `MouseEvent`. Resolve the mounted component
 action and its bound arguments before checking whether the action needs
 this record. Two uses of one row can have different signatures. Fill an
-unsupplied record with false modifiers, zero client coordinates and a
+unsupplied record with false modifiers, zero client and local points and a
 zero click count for keyboard or assistive activation without a pointer.
 On web and AppKit, `detail` is the platform click count. On iOS a
 `UIControl` reads `tapCount` from the ending touch of its `touchUpInside`
@@ -1974,8 +1974,8 @@ a hold can still be a click. A shortcut without a pointer supplies zero.
 
 Check each press that reads `detail`, including through a component action
 prop. Refuse the read on native alert buttons on both mobile hosts and
-on native navigation bar, toolbar, tab bar and menu items on iOS. Their
-callbacks carry no touch. On iOS, interactive glass backgrounds and
+on iOS switches, navigation bar items, toolbar items, tab bar items and
+menu items. Their callbacks can lack a touch. Interactive glass backgrounds and
 segmented radio groups also forward the action without its touch. Use
 an ordinary button on the page when the action needs a count. Products
 that link the iOS press reader keep live list rows so the button gets
@@ -1983,10 +1983,23 @@ the ending touch even in a device release build.
 
 A native pointer activation carries finite client x and y, the four
 integral modifier bits and a positive integer click count, in that order.
-UIKit and Android leave the coordinates and modifiers at their defaults.
+An ending touch counts as at least one tap, including after a hold.
+Android leaves the coordinates and modifiers at their defaults. UIKit
+and AppKit append the finite local x and y in the handler’s border box.
+The engine subtracts the displayed left and top borders once for UIKit
+and AppKit presses and for UIKit and Android double taps. Linux passes
+GTK widget coordinates through unchanged on a double tap. On the web
+and Apple hosts, press offsets `offsetX` and `offsetY` give logical pixels
+from the handler’s padding edge. Undo scrolling and transforms on the
+element and its ancestors. A child hit
+keeps the same origin. Refuse reads on other hosts and on the same
+touchless UIKit controls that cannot supply a count. Native AppKit
+toolbar, menu and status items and alert buttons supply the same
+zeroes as an activation without a pointer.
 Check the payload before action delivery. Bind the fields in declaration
-order and retain the original input for replay. Only link the mobile
-count reader when a press can take the record.
+order and retain the original input for replay. Link the UIKit touch
+reader in `apple/press` only when a press reads the record or the host
+accepts a replacement plan.
 
 The host applies a displayed dialog or popover invocation. If its button
 has no press handler, accept the activation with or without a count.

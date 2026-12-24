@@ -287,14 +287,16 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS};
+    use exact_plan::code_links::{header, FAMILY_HEADINGS, INLINE_SIDES};
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    if !links.contains(FAMILY_HEADINGS) {
-        links.insert_str(header(true).len(), FAMILY_HEADINGS);
+    for marker in [FAMILY_HEADINGS, INLINE_SIDES] {
+        if !links.contains(marker) {
+            links.insert_str(header(true).len(), marker);
+        }
     }
 }
 
@@ -614,7 +616,10 @@ pub(super) fn uses_open_srgb(
             field,
             Some(F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_))
         )
-        || host == AdmissionHost::AndroidCanvas && matches!(field, Some(F::Fill | F::Stroke))
+        || match host {
+            AdmissionHost::AndroidCanvas => matches!(field, Some(F::Fill | F::Stroke)),
+            _ => field == Some(F::GlassTint),
+        }
 }
 
 pub(super) fn supports_open_paint(
@@ -1014,7 +1019,10 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             return b.direct_text(plan).is_some() || interactive::local_read(plan, b.expr);
         }
         let style = match b.style_id() {
-            Some(Width | Height | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft) => true,
+            Some(
+                Width | Height | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft
+                | PaddingInlineStart | PaddingInlineEnd,
+            ) => true,
             Some(Display | FlexDirection | AlignItems | JustifyContent) => true,
             Some(RowGap | ColumnGap) => true,
             Some(AccentColor | ColorScheme | BackgroundColor) => true,
@@ -1101,7 +1109,7 @@ const REFRESH_REPAIR: &str =
 pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRefusal> {
     use exact_core_plan::binding_closed_values;
     use exact_core_plan::presentation::{
-        carries, drag, may_have_gesture, scale_origin, transition_text,
+        carries, drag, may_have_gesture, scale_origin, slop_edge, transition_text,
     };
     use exact_motion::{Property, Transitions};
     use std::collections::BTreeMap;
@@ -1112,6 +1120,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         OpenTransition,
         OpenAnimation,
         BorderPattern,
+        HitSlop,
         InitialColour,
         Range,
         PullToRefresh,
@@ -1186,6 +1195,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
+        } else if b.style_id().and_then(slop_edge).is_some() && !carries(p, &b) {
+            record(Gap::HitSlop, site);
         } else if super::style::invalid_initial_colour(p, &b) {
             record(Gap::InitialColour, site);
         }
@@ -1214,6 +1225,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.border-pattern".into(),
                 "Android draws dashed and dotted borders as solid lines.".into(),
                 "Use `solid` for the border style or `none` to hide the border.".into(),
+            ),
+            Gap::HitSlop => (
+                "host.android.hit-slop".into(),
+                "Android takes `-exact-hit-slop` only as fixed pixel lengths.".into(),
+                "Write each length in px, such as `-exact-hit-slop=\"8px\"`.".into(),
             ),
             Gap::InitialColour => (
                 "host.android.initial-colour".into(),

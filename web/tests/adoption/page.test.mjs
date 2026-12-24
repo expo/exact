@@ -160,15 +160,34 @@ pages.coldProp = savedProp.replace('  state picked', '  resource page = exactPag
   .replace('      text picked', '      text picked\n      text page.navigationType');
 pages.savedProp = savedProp.replace('      text picked', '      text picked\n      if picked == "":\n        text "Waiting"\n      input aria-label="Tail"');
 // A large routed view with a pending read defers activation until after parsing.
-pages.startup = `routes nav:
+const startup = `routes nav:
   tab start "/" render=build
   tab other "/other"
   notfound
 source read(id: number) -> number[]:
   url "https://rows.example/list/{id}"
-` + savedProp.replace('  state ready', '  resource rows = read(0) as shape number[] else empty()\n  state ready')
+`;
+const padding = '      text ""\n'.repeat(600);
+pages.startup = startup + savedProp.replace('  state ready', '  resource rows = read(0) as shape number[] else empty()\n  state ready')
   .replace('    column:', '    main navigationKey=`${top(nav).id}`:')
-  .replace('      text picked', '      text picked\n      text rows.length.toString()\n' + '      text ""\n'.repeat(600));
+  .replace('      text picked', '      text picked\n      text rows.length.toString()\n' + padding);
+const indexed = startup + `component App:
+  state picked = 0
+  resource rows = read(0) as shape number[] else empty()
+  action pick(i: number):
+    picked = i
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      text picked.toString() testId="picked"
+      text rows.length.toString()
+      column:
+        for i in [1,2] key=i:
+          row:
+            text (i == picked ? "Selected" : "Available")
+            button \`Pick \${i}\` press=pick(i)
+` + padding;
+const media = indexed + '      video src="https://rows.example/video" muted=true play=pick(2)\n';
+const startupLists = {indexed, media, single: media.replace('[1,2]', '[1]')};
 pages.windowRetry = pages.retry.replace('  state allowed', '  state ready = false persist\n  state allowed')
   .replace('      Badge(ready=page.navigationType != "")', `      Badge(ready=ready)
       list listStyle="none" virtualized=true height=200 estimated-item-height=100:
@@ -246,15 +265,53 @@ pages.blurRetry = pages.routed.split('type Page')[0] + pages.resizeRetry
   .replace('  derive value', '  state draft = ""\n  action clear:\n    draft = ""\n  derive value')
   .replace('    column:', '    main navigationKey=`${top(nav).id}`:')
   .replace('input aria-label', 'input blur=clear aria-label');
+const blurred = page => pages.routed.split('type Page')[0] + page
+  .replace('  action accept', '  state draft = ""\n  action clear:\n    draft = ""\n  action accept');
+const addDraft = page => blurred(page)
+  .replace('    column:', '    main navigationKey=`${top(nav).id}`:\n      input blur=clear aria-label="Draft"');
+pages.blurAccept = addDraft(pages.retry);
+pages.currentAccept = pages.retry.split('\ncomponent Badge:')[0]
+  .replace('component App:', 'type VP = { width: number }\ncomponent App:')
+  .replace('  view:', '  resource vp = exactViewport() as shape VP\n  view:')
+  .replace('      button', '      if current(vp):\n        button')
+  .replace('Badge(ready=page.navigationType != "")', 'text (page.navigationType != "" ? "Yes" : "No")');
+pages.blurCurrent = addDraft(pages.currentAccept);
+pages.blurWindow = blurred(pages.windowRows)
+  .replace('    column:', '    main navigationKey=`${top(nav).id}`:')
+  .replace('input aria-label', 'input blur=clear aria-label');
 
 let browser, published;
 beforeAll(async () => {
-  published = publications(pages);
+  published = publications({...pages, ...startupLists});
   browser = await observedBrowser();
 }, 120_000);
 afterAll(async () => {
   await browser?.close();
   published?.close();
+});
+
+for (const kind of Object.keys(startupLists)) test(`deferred startup keeps rows and replays a press (${kind})`, async () => {
+  const dir = published.dirs.get(kind + '/release');
+  const html = readFileSync(join(dir, 'index.html'), 'utf8');
+  expect(html).toContain('function startupBoundary(');
+  expect(html).toContain('function viewportEach(');
+  const server = site(dir, 'script');
+  const page = await browser.newPage();
+  try {
+    const loaded = page.goto(server.url);
+    const button = page.getByRole('button', {name:'Pick 1'});
+    await button.evaluate(() => { window.buttons = [...document.querySelectorAll('button')]; });
+    await button.click();
+    const outcome = Promise.race([page.waitForEvent('pageerror'), page.getByText('2', {exact:true}).waitFor()]);
+    server.release();
+    await loaded;
+    await outcome;
+    expect(await page.evaluate(() => buttons.every(n => n.isConnected))).toBe(true);
+    expect(await page.getByTestId('picked').innerText()).toBe('1');
+  } finally {
+    server.close();
+    await page.close();
+  }
 });
 
 for (const mode of ['release', 'development']) {
@@ -270,18 +327,18 @@ for (const mode of ['release', 'development']) {
       const retry = ['resizeRetry', 'retryLocals', 'blurRetry'].includes(kind);
       const writeCase = ['localWrite', 'visitWrite'].includes(kind);
       const saved = ['savedChoice', 'savedProp', 'startup'].includes(kind);
-      const retryList = ['windowRetry', 'windowRows', 'windowPlatform'].includes(kind);
+      const retryList = ['windowRetry', 'windowRows', 'windowPlatform', 'blurWindow'].includes(kind);
       const presses = ['keptChoice', 'routed'].includes(kind) ? 2 :
         saved || ['choice', 'viewportChoice', 'clockChoice'].includes(kind) ? 1 : 0;
-      const refused = ['retry', 'rangeRetry'].includes(kind);
+      const refused = ['retry', 'rangeRetry', 'blurAccept', 'currentAccept', 'blurCurrent'].includes(kind);
       if (kind === 'viewport' || retry || kind === 'viewportChoice') await page.setViewportSize({width:1280, height:800});
       const loaded = page.goto(server.url);
       await page.waitForSelector('input, button');
-      if (['persist', 'restored', 'windowRetry', 'windowRows', 'coldProp'].includes(kind) || saved) {
+      if (['persist', 'restored', 'windowRetry', 'windowRows', 'blurWindow', 'coldProp'].includes(kind) || saved) {
         const {src} = activationScript(html);
         const script = src ? readFileSync(join(dir, src), 'utf8') : html;
         if (kind === 'startup') expect(script).toContain('function startupBoundary(');
-        const [prefix] = script.match(/exact:persist:v1:\w+:/);
+        const [prefix] = script.match(/exact:persist:v1:[^:]+:/);
         await page.evaluate(key => localStorage.setItem(key, 'true'), prefix + 'ready');
       }
       if (kind === 'coldProp') {
@@ -344,7 +401,7 @@ for (const mode of ['release', 'development']) {
         return expect(await text()).toBe(output(picked + 'green'));
       }
       if (refused) {
-        const value = kind === 'retry' ? 10 : 1;
+        const value = kind === 'rangeRetry' ? 1 : 10;
         expect(await text()).toBe(`Accept\n${value}\nNo`);
         await page.getByRole('button').click();
         return expect(await text()).toBe(`Accept\n${value}\nYes`);

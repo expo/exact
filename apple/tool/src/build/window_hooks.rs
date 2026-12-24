@@ -241,6 +241,10 @@ mod tests;
 const BORDER_PATTERNS: &str = "apple/border/BorderPatterns.swift";
 
 impl super::SwiftHooks {
+    pub(crate) fn resizable_split(&self) -> bool {
+        self.window_host && self.route_splits.iter().any(|s| s.3 > s.2)
+    }
+
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
         if self.window_host {
@@ -261,7 +265,7 @@ impl super::SwiftHooks {
             sources.push(root.join("apple/development/Visibility.swift"));
         }
         if self.resident {
-            sources.group("development", &["Input", "Listener"]);
+            sources.group("development", &["Input", "Listener", "FrameSpan"]);
         }
         sources.swift(self.tabs_acceptance, "development/Input");
         if self.notes_acceptance {
@@ -548,7 +552,9 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
                 id == StyleId::SafeArea as u16 && s.starts_with("controller ")
             }),
         view_margins: selection::native_property(plan, &safe_area::MARGIN_PROPERTIES),
-        enabled: chain
+        // UIKit extends the detail under the primary and supplies its safe area.
+        enabled: plan.route_splits.iter().any(|s| s.max_pane > s.min_pane)
+            || chain
             || bar_width
             || vertical_bar
             || sidebar
@@ -604,7 +610,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         hooks.window_host && (policy.controller_margins || reloaded_margins) => [include_str!("../../../swift/ControllerMargins.swift")];
         policy.view_margins || reloaded_margins => [include_str!("../../../swift/ViewMargins.swift")];
         policy.view_geometry && !hooks.canvas => [include_str!("../../../swift/ViewGeometry.swift")];
-        policy.keyboard_tracking => [include_str!("../../../swift/KeyboardEdges.swift")];
+        policy.keyboard_tracking => [include_str!("../../../keyboard/KeyboardEdges.swift")];
         policy.keyboard_guide => [
             r#"@MainActor func followsKeyboardGuide(_ screen: ScreenController) -> Bool { true }
 @MainActor func readKeyboardGuide(_ view: UIView, _ band: inout ExactNativeBand) {
@@ -934,7 +940,7 @@ impl super::SwiftHooks {
             && self.button
             && self.button_face
             && (reloadable || selection::prominent_header_button(plan));
-        self.chrome_readouts = chrome && (reloadable || selection::status_role(plan));
+        self.chrome_readouts = chrome && (reloadable || selection::has_role(plan, &["status"]));
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
     }
 

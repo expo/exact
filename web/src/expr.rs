@@ -18,8 +18,8 @@ mod analysis;
 mod calls;
 #[path = "expr_finite.rs"]
 mod finite_eval;
-pub(crate) use finite_eval::StyleFacts;
 use finite_eval::StyleType;
+pub(crate) use finite_eval::{StyleFacts, Swatch};
 #[path = "expr_print.rs"]
 mod printer;
 #[path = "expr_script.rs"]
@@ -34,8 +34,8 @@ pub(crate) use calls::{
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
-    can_refuse, check_format, conditional, event_arguments, fold_function, page_read, primitive,
-    primitive_arity, print, request_expr,
+    can_refuse, check_format, conditional, event_arguments, fold_function, fold_values, page_read,
+    primitive, primitive_arity, print, request_expr,
 };
 pub(crate) use scripts::{finite_helper, script, SCRIPT_START};
 
@@ -77,7 +77,7 @@ pub(crate) struct Scope {
     pub(crate) page: bool,
     pub(crate) timer_clock: bool,
     pub(crate) root_background: bool,
-    pub(crate) swatch: Option<(exact_kernel_style::StyleId, String)>,
+    pub(crate) swatch: Option<Swatch>,
     pub(crate) svg_length: Option<exact_kernel_style::StyleId>,
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) flat: bool,
@@ -1334,13 +1334,15 @@ fn lower_checked(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    statements.push_str(&crate::commands::lower(
-                        plan,
-                        command,
-                        &args,
-                        scope.command_site.as_ref(),
-                        scope.callback_event,
-                    )?);
+                    if !crate::commands::other_host(plan, &ops, at) {
+                        statements.push_str(&crate::commands::lower(
+                            plan,
+                            command,
+                            &args,
+                            scope.command_site.as_ref(),
+                            scope.callback_event,
+                        )?);
+                    }
                     None
                 }
                 Opcode::NativeProps if scope.authored_data.group(&ops, at) => Some(
@@ -1365,9 +1367,9 @@ fn lower_checked(
                     let js = page_read(plan, op, id).ok_or_else(unlowered)?;
                     let row = exact_plan::ResourcesId(id);
                     if plan.pagination(row).is_none()
-                        && !(op == Opcode::CurrentResource && printer::has_current(plan, row))
+                        && !(op == Opcode::CurrentResource && plan.resource(row).each.is_empty())
                     {
-                        return Err("current requires a paginated resource on the web".into());
+                        return Err("current(x) on the web cannot read a resource with `for`. Compare a field of each answer with what the row asks for".into());
                     }
                     Some(if op == Opcode::FailureMoreResource {
                         printer::resource_failure(js)
