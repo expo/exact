@@ -2507,6 +2507,11 @@ size, weight, slant, digit spacing and family. Resolve additional
 faces normally. Release the lookup table at the end of the pass so
 the next update can use the current system settings.
 
+For the system sans serif design, apply the requested weight between
+400 and 700 on the `wght` axis after choosing the slant. The named
+medium and semibold faces use 510 and 590. Labels, native controls and
+shaped text must agree on the advance (LLP 1186.003).
+
 A list can use a bundled face, an installed family or a stack that falls
 back to a system design. The window and worker resolve the same face,
 glyph fallback order and digit spacing. Cache up to 64 resolved custom

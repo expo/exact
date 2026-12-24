@@ -240,6 +240,18 @@ extension SceneTextView {
 }
 
 @MainActor private func checkTextRasters() {
+  // Native controls must use the same CSS weight as shaped labels.
+  for weight: UInt32 in [400, 425, 500, 501, 502, 525, 550, 600, 650, 700] {
+    let native = resolveMacFont(size: 12, weight: weight, slant: 0, numeric: 0)
+    let axis = CTFontDescriptorCreateWithAttributes(
+      [kCTFontVariationAttribute: [0x7767_6874: weight]] as CFDictionary)
+    let expected = CTFontCreateCopyWithAttributes(NSFont.systemFont(ofSize: 12), 12, nil, axis)
+    func advance(_ font: CTFont) -> Double {
+      let label = NSAttributedString(string: "Scroll to end", attributes: [.font: font])
+      return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(label), nil, nil, nil)
+    }
+    precondition(abs(advance(native) - advance(expected)) < 0.01, "wrong system weight")
+  }
   var badgePaint = ExactScenePaint()
   badgePaint.background_light = 0xE0F2_FEFF
   badgePaint.background_dark = 0x0C4A_6EFF
