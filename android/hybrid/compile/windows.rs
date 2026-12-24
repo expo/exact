@@ -15,6 +15,7 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
+    field_scheme: bool,
     caret: bool,
     keyboard: bool,
     images: bool,
@@ -58,9 +59,10 @@ impl Features {
         let decoration = link::plan_uses_text_decoration(plan);
         let typography =
             tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
+        let keyboard = crate::uses_ime(plan);
+        let scheme = link::plan_uses_color_scheme(plan);
         let caret = link::binds_style(plan, &[exact_core_plan::vocab::StyleId::CaretColor]);
-        let admission =
-            caret || link::plan_uses_color_scheme(plan) || link::plan_uses_accent_color(plan);
+        let admission = caret || scheme || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
         flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
@@ -73,8 +75,9 @@ impl Features {
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
+            keyboard,
+            field_scheme: scheme && keyboard,
             caret,
-            keyboard: crate::uses_ime(plan),
             images,
             image_sizes,
             tier2,
@@ -140,6 +143,7 @@ impl Features {
             (self.decoration, "text", "TextDecoration"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.field_length, "fields", "FieldLength"),
+            (self.field_scheme, "fields", "FieldScheme"),
             (self.caret, "fields", "Caret"),
         ] {
             if selected {
@@ -351,6 +355,7 @@ pub(crate) fn compile_rust(
     )?;
     for (selected, flag) in [
         (features.field_length, "--cfg=exact_field_length"),
+        (features.field_scheme, "--cfg=exact_field_scheme"),
         (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
         (features.colours, "--cfg=exact_dynamic_colours"),
         (features.child_order, "--cfg=exact_android_child_order"),

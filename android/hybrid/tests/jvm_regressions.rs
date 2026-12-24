@@ -528,6 +528,8 @@ object PlainStubParityTest {
     fs::remove_file(android.join("StatusBarStubKt.class")).unwrap();
     fs::remove_file(android.join("BoxShadowStubKt.class")).unwrap();
     fs::remove_file(android.join("CaretStubKt.class")).unwrap();
+    fs::remove_file(android.join("FieldSchemeStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactDynamicPaletteStubKt.class")).unwrap();
     fs::remove_file(android.join("RoundedClipsStubKt.class")).unwrap();
     fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
@@ -554,6 +556,10 @@ object PlainStubParityTest {
                 "focusCommand",
                 "getTextCursorDrawable",
                 "nativeCursorFilter",
+                "getTextSelectHandle",
+                "syncSelection",
+                "fieldTheme",
+                "FieldSchemeStubKt",
                 "caretColor",
                 "ProgressStubKt",
                 "drawProgress",
@@ -608,6 +614,8 @@ object PlainStubParityTest {
             "CaretBinding.class",
             "CaretHint.class",
             "GestureController$StyleSlot.class",
+            "FieldSchemeBinding.class",
+            "FieldSchemeHost.class",
             "StatusHost.class",
             "StatusProjection.class",
             "ShadowHost.class",
@@ -624,12 +632,33 @@ object PlainStubParityTest {
             "PageNative.class",
             "MotionNative.class",
             "MotionActivity.class",
+            "ExactDocumentActivity.class",
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
         }
         let fields = fs::read(host.join("ExactFieldHost.class")).unwrap();
         let sync = b"syncCaret";
         assert_eq!(fields.windows(sync.len()).any(|w| w == sync), selected);
+        let launcher = run_checked(
+            jdk.command("javap")
+                .args(["-p", "-c"])
+                .arg(host.join("ExactWindowLauncherKt.class")),
+            "javap ExactWindowLauncherKt",
+        );
+        let target = if selected {
+            "ExactDocumentActivity"
+        } else {
+            "ExactActivity"
+        };
+        let (class, _) = launcher
+            .lines()
+            .zip(launcher.lines().skip(1))
+            .find(|(_, call)| call.contains("Method android/content/Intent.\"<init>\""))
+            .expect("secondary window Intent constructor");
+        assert!(
+            class.ends_with(&format!("// class exact/android/{target}")),
+            "{class}"
+        );
         // Source maps name the inline stub even when no instruction calls it.
         let activity = run_checked(
             jdk.command("javap")
@@ -684,6 +713,7 @@ object PlainStubParityTest {
         "exact/android/ExactWallClockStubKt.class",
         "exact/android/LinkRoleStubKt.class",
         "exact/android/ExactPageStubKt.class",
+        "exact/android/ExactDocumentActivityStubKt.class",
         "exact/android/MotionPreferenceStubKt.class",
         "exact/android/GrowingFieldStubKt.class",
     ] {
