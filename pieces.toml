@@ -406,7 +406,7 @@ grow = [
   [53, "The publisher decides which pages keep the records that an answer repeats, and emits the function for them."],
   [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
   [1, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
-  [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [342, "Web token fields preserve the draft, caret and undo history as labels load and replies change the text."],
 ]
 
 [[piece]]
@@ -1515,7 +1515,6 @@ grow = [
   [19, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
   [18, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [184, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
-  [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
 ]
 
 [[piece]]
@@ -2380,7 +2379,7 @@ grow = [
   [70, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
   [50, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [113, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
-  [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [50, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
 ]
 
 [[piece]]
@@ -3706,6 +3705,7 @@ grow = [
   [41, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
   [7, "Android content moves with the software keyboard frame by frame."],
   [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
+  [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
 ]
 
 [[piece]]
@@ -3732,6 +3732,7 @@ grow = [
   [14, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
   [7, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [2, "The package check names the stub that a build without a limit compiles."],
+  [6, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
 ]
 
 [[piece]]
@@ -4974,7 +4975,6 @@ grow = [
   [24, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [82, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
   [104, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
-  [170, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
 ]
 
 [[piece]]
