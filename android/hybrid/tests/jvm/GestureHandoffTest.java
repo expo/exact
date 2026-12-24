@@ -109,7 +109,7 @@ final class Native {
     }
 
     static int gestureStepPointer(long handle, int id, int phase, double x, double y,
-            double time, double leading, double trailing, long[] hits) {
+            double time, double leading, double trailing, long[] hits, boolean still) {
         received.add(id + ":" + phase + ":" + (int) y);
         return 0;
     }

@@ -77,7 +77,6 @@ class GestureController(
                 val now = nowSeconds()
                 syncTarget(id, binding, now)
                 sampleAllNow(now)
-                ensureAnimating()
             }
         }
         settlements.put(id, settle)?.let { hostView.removeCallbacks(it) }
@@ -156,7 +155,7 @@ class GestureController(
             val nowS = nowSeconds()
             val dt = if (lastFrameS > 0.0) (nowS - lastFrameS).coerceIn(0.0, 0.05) else 0.0
             lastFrameS = nowS
-            Native.gestureAdvance(handle, nowS)
+            Native.gestureAdvance(handle, nowS, reducedMotion())
             deliverGestures()
             var anyActive = stepReorderAutoScroll(nowS, dt)
             if (sampleReorderNow(nowS)) anyActive = true
@@ -394,9 +393,11 @@ class GestureController(
     // Style-only samples never enter the hit chain or occupy a real scene node id.
     private fun scaleKey(id: Int) = (1L shl 32) + id.toLong()
 
+    private fun reducedMotion() =
+        Build.VERSION.SDK_INT >= 26 && !android.animation.ValueAnimator.areAnimatorsEnabled()
+
     private fun setScale(key: Long, scale: Float, m: CanvasMotion?, now: Double) {
-        val animate = Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()
-        val timing = m?.timing?.takeIf { animate }
+        val timing = m?.timing?.takeUnless { reducedMotion() }
         check(Native.gestureSetScale(handle, key, scale.toDouble(), timing?.curve ?: -1,
             timing?.duration?.toDouble() ?: 0.0, timing?.delay?.toDouble() ?: 0.0, timing?.p1?.toDouble() ?: 0.0,
             timing?.p2?.toDouble() ?: 0.0, timing?.p3?.toDouble() ?: 0.0, timing?.p4?.toDouble() ?: 0.0, now))
@@ -808,7 +809,6 @@ class GestureController(
                 gestureRecognized = recognizedNow
                 if (gestureRecognized) {
                     sampleAllNow(nowS)
-                    ensureAnimating()
                     return TouchDecision.CLAIMED
                 }
                 return TouchDecision.PASS_THROUGH
@@ -822,7 +822,6 @@ class GestureController(
                 val nowS = nowSeconds()
                 stepPointer(pid, PHASE_UP, touchX(event, idx), touchY(event, idx), nowS, EMPTY_LONGS)
                 sampleAllNow(nowS)
-                ensureAnimating()
                 return if (gestureRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
             }
 
@@ -834,7 +833,6 @@ class GestureController(
                 val pid = event.getPointerId(idx)
                 stepPointer(pid, PHASE_UP, touchX(event, idx), touchY(event, idx), nowS, EMPTY_LONGS)
                 sampleAllNow(nowS)
-                ensureAnimating()
                 resetTouchState()
                 return if (wasRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
             }
@@ -846,7 +844,6 @@ class GestureController(
                     stepPointer(pid, PHASE_CANCEL, touchX(event), touchY(event), nowS, EMPTY_LONGS)
                 }
                 sampleAllNow(nowS)
-                ensureAnimating()
                 resetTouchState()
                 return TouchDecision.PASS_THROUGH
             }
@@ -983,7 +980,6 @@ class GestureController(
                     action != MotionEvent.ACTION_CANCEL && !cancelled
                 stepPointer(pid, if (lift) PHASE_UP else PHASE_CANCEL, x, y, nowS, EMPTY_LONGS)
                 sampleAllNow(nowS)
-                ensureAnimating()
             }
             resetTouchState()
             // A remaining finger never inherits the original sheet or scroll contact.
@@ -1016,7 +1012,6 @@ class GestureController(
                     gestureRecognized = true
                     stepPointer(pid, PHASE_MOVE, x, y, nowS, EMPTY_LONGS)
                     sampleAllNow(nowS)
-                    ensureAnimating()
                     return TouchDecision.CLAIMED
                 }
             }
@@ -1030,7 +1025,6 @@ class GestureController(
                     stepPointer(pid, PHASE_DOWN, x, y, nowS, activeHitChain)
                     stepPointer(pid, PHASE_MOVE, x, y + touchSlopDp * density, nowS, EMPTY_LONGS)
                     sampleAllNow(nowS)
-                    ensureAnimating()
                     return TouchDecision.CLAIMED
                 }
                 return TouchDecision.HANDOFF_SCROLL
@@ -1042,7 +1036,6 @@ class GestureController(
                     gestureRecognized = true
                 }
                 sampleAllNow(nowS)
-                ensureAnimating()
                 return if (gestureRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
             }
 
@@ -1112,7 +1105,7 @@ class GestureController(
         val leading = if (isRtl) right else left
         val trailing = if (isRtl) left else right
         val state = Native.gestureStepPointer(
-            h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes,
+            h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes, reducedMotion(),
         )
         deliverGestures()
         if (phase == PHASE_CANCEL || phase == PHASE_UP) {
@@ -1133,10 +1126,9 @@ class GestureController(
         if (h == 0L || target < 0.0) return@Runnable
         val advanceS = maxOf(nowSeconds(), target)
         lastNowS = advanceS
-        val st = Native.gestureAdvance(h, advanceS)
+        val st = Native.gestureAdvance(h, advanceS, reducedMotion())
         if (st == STATE_BEGAN || st == STATE_CHANGED) {
             gestureRecognized = true
-            ensureAnimating()
         }
         deliverGestures()
         sampleAllNow(advanceS)
@@ -1158,8 +1150,8 @@ class GestureController(
     private fun sampleAllNow(nowS: Double) {
         val h = handle
         if (h == 0L) return
-        if (sampleReorderNow(nowS)) ensureAnimating()
-        sampleVisuals(nowS)
+        val reorder = sampleReorderNow(nowS)
+        if (sampleVisuals(nowS) || reorder) ensureAnimating() else stopAnimation()
         hostView.invalidate()
         onTransformsChanged()
         onTransformUpdated?.let { if (registrations.isNotEmpty() || scales.isNotEmpty() || reorderActive || hasReorderLists()) it() }

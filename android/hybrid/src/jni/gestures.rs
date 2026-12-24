@@ -66,6 +66,7 @@ session_jni!(Java_exact_android_Native_gestureStepPointer(
     leading_edge: JDouble,
     trailing_edge: JDouble,
     hit_nodes: JLongArray,
+    still: JBoolean,
 ) -> JInt, fallback(0) {
     let mut hit_u64 = Vec::new();
     if !hit_nodes.is_null() {
@@ -80,6 +81,7 @@ session_jni!(Java_exact_android_Native_gestureStepPointer(
             hit_u64 = raw.into_iter().map(|n| n as u64).collect();
         }
     }
+    session.set_still(still != 0);
     session.step_pointer(
         pointer_id as u32,
         phase as u32,
@@ -95,7 +97,9 @@ session_jni!(Java_exact_android_Native_gestureStepPointer(
 session_jni!(Java_exact_android_Native_gestureAdvance(
     _env, session: &mut HybridGestureSession,
     now_s: JDouble,
+    still: JBoolean,
 ) -> JInt, fallback(0) {
+    session.set_still(still != 0);
     session.advance(now_s) as JInt
 });
 
