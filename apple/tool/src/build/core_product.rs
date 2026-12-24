@@ -383,12 +383,16 @@ impl Selected {
         self.module_host || self.is_dynamic_core()
     }
 
-    pub(super) fn base_session(&mut self, plan: &exact_plan::Plan) -> &'static str {
-        self.text_root = !self.development
+    fn fixed_text_root(&self, plan: &exact_plan::Plan) -> bool {
+        !self.development
             && !self.packages.selected()
             && !self.config.delivery_check
             && exact_core_plan::plain_text_root(plan)
-            && plan.populated_tables_mask() & !exact_plan::input::TEXT_ROOT_TABLES == 0;
+            && plan.populated_tables_mask() & !exact_plan::input::TEXT_ROOT_TABLES == 0
+    }
+
+    pub(super) fn base_session(&mut self, plan: &exact_plan::Plan) -> &'static str {
+        self.text_root = self.fixed_text_root(plan);
         if self.text_root {
             "session"
         } else {
@@ -487,6 +491,18 @@ impl Selected {
         };
         let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
         *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
+        // A fixed label has no commands, callbacks or changing links.
+        if self.text_root || self.own == Some(Own::Core) && self.fixed_text_root(plan) {
+            registry.push_str(
+                r"struct FixedTextPublication {
+  var sequence: UInt64 { get { 0 } set {} }
+  var unapplied: Bool { get { false } set {} }
+  var failure: String? { get { nil } set {} }
+}
+func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
+",
+            );
+        }
         if self.text_root {
             registry.push_str(
                 "@inline(__always) func fixedTextRoot(_: SessionView) -> Bool { true }\n",
