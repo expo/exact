@@ -794,9 +794,10 @@ fn build_compiled(
         links_swift.push_str(&swift.replace("import AppKit\n", ""));
         Archive::Built(archive)
     } else {
-        let mut links_source = selected
-            .core_links(plan, reuse_host || share)
-            .map_err(|raw| crate::admit::link_refusal(raw).message)?;
+        let mut links_source = match selected.core_links(plan, reuse_host || share) {
+            Ok(links) => links,
+            Err(refusal) => return Err(presentation(compiled.plan, compiled.map, vec![refusal])),
+        };
         let fixed_ibc = ibc.as_deref().filter(|_| options.release && !use_pack);
         exact_apple_tool::build::select_code(&mut links_source, delivery_json.is_some(), fixed_ibc);
         if share {
@@ -910,15 +911,9 @@ fn build_compiled(
         swift_args.extend(path_args(swift_sources));
     }
     if options.release {
-        // The separate object build must resolve each provider's imported SDKs.
-        for pair in package_links.windows(2) {
-            if matches!(pair[0].as_str(), "-I" | "-F") {
-                swift_args.extend_from_slice(pair);
-            }
-        }
         let link = apple_tool!("compile macOS Swift release object" =>
             compile_macos_release(packages, !config.launch.is_empty(), options.unsigned,
-                work_dir, swift_args));
+                work_dir, swift_args, &package_links));
         swift_args = driver;
         swift_args.extend(clipboard_args);
         swift_args.extend(link);

@@ -1,5 +1,5 @@
 {
-  "version": 317,
+  "version": 321,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -2963,12 +2963,10 @@
           ]
         ],
         [
-          "large",
+          "title_mode",
           "u32",
-          [
-            0,
-            1
-          ]
+          [0, 2],
+          "Navigation title placement. 0 inline, 1 large, 2 leading inline."
         ],
         [
           "scroll",
@@ -5753,8 +5751,8 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 318,
-  "admission_version": 319,
+  "native_version": 322,
+  "admission_version": 323,
   "field_traits": {
     "content": [
       [
@@ -6431,8 +6429,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 320,
-  "admission_vector_version": 321,
+  "native_vector_version": 324,
+  "admission_vector_version": 325,
   "vector_kinds": [
     {
       "name": "Svg",
