@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {frozenDocument, webPublisher} from './support/browser.mjs';
+import {registerCompositionEnd} from './support/composition-end.mjs';
 import {contextMenu, staysOpen, staysOpenInShadow} from './support/context-menu.mjs';
 
 const exact = webPublisher(process.env.EXACT_BIN);
@@ -187,6 +188,42 @@ async function drive(browser, {url}, run, mutate, prepare) {
 }
 const field = page => page.getByTestId('field');
 const text = (page, id) => page.getByTestId(id).textContent();
+for (const engine of browserEngines) test(`release ${engine} a scalar press updates native control attributes`, async () => {
+  const counter = `component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action dec:
+    count = count - 1
+  view:
+    column:
+      button "Plus" press=add
+      button "Minus" press=dec disabled=(count == 0) aria-expanded=(count > 0) aria-label=count.toString() title=count.toString() testId="minus"
+      input aria-label="Note" placeholder=count.toString() disabled=(count == 0) testId="field"
+      progress value=count max=10
+      text count.toString() testId="count"
+`;
+  const routes = 'routes nav:\n  home "/" render=build\n  about "/about" render=build\n';
+  for (const [name, source] of [['counter', counter], ['routed-counter', routes + counter]]) {
+    await drive(engineBrowser(engine), publish(name, 'release', source), async page => {
+      const minus = page.getByTestId('minus');
+      const plus = page.getByRole('button', {name:'Plus'});
+      for (const [press, count] of [[null, 0], [plus, 1], [minus, 0]]) {
+        if (press) await press.click();
+        expect(await text(page, 'count')).toBe(String(count));
+        expect(await minus.isDisabled()).toBe(count === 0);
+        expect(await minus.getAttribute('aria-expanded')).toBe(String(count > 0));
+        expect(await minus.getAttribute('aria-label')).toBe(String(count));
+        expect(await minus.getAttribute('title')).toBe(String(count));
+        expect(await field(page).isDisabled()).toBe(count === 0);
+        expect(await field(page).getAttribute('placeholder')).toBe(String(count));
+        expect(await page.locator('progress').evaluate(node => node.value)).toBe(count);
+        if (count === 1) await field(page).fill('Draft');
+      }
+      expect(await field(page).inputValue()).toBe('Draft');
+    });
+  }
+});
 async function replace(page, letters) {
   await field(page).selectText();
   await page.keyboard.type(letters);
@@ -194,6 +231,48 @@ async function replace(page, letters) {
 async function compose(cdp, value) {
   await cdp.send('Input.imeSetComposition', {text:value,selectionStart:value.length,selectionEnd:value.length});
 }
+for (const engine of browserEngines) test(`${engine} a context menu preserves the selected character`, async () => {
+  const app = publish('sentence', 'release', `component App:
+  state target = ""
+  state saved = ""
+  action aim(id: string):
+    target = id
+  action save:
+    saved = target
+  view:
+    column:
+      text "今日も本を読む。" user-select="text" contextmenu=aim("first") contextPopover="actions" testId="sentence"
+      column id="actions" popover="auto" role="menu":
+        button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide" testId="save"
+      text target testId="target"
+      text saved testId="saved"
+`);
+  await drive(engineBrowser(engine), app, async page => {
+    const point = await page.getByTestId('sentence').evaluate(node => {
+      const text = node.firstChild;
+      getSelection().setBaseAndExtent(text, 3, text, 4);
+      const rect = getSelection().getRangeAt(0).getBoundingClientRect();
+      return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+    });
+    const selected = () => page.evaluate(() => getSelection().toString());
+    const save = page.getByTestId('save');
+    for (const activate of [false, true]) {
+      expect(await selected()).toBe('本');
+      await page.mouse.move(...point);
+      await page.mouse.down({button:'right'});
+      if (process.platform !== 'win32') expect(await selected()).toBe('本');
+      await page.mouse.up({button:'right'});
+      expect(await save.isVisible()).toBe(true);
+      expect(await text(page, 'target')).toBe('first');
+      expect(await selected()).toBe('本');
+      if (activate) await save.click();
+      else await page.keyboard.press('Escape');
+      expect(await save.isVisible()).toBe(false);
+      expect(await text(page, 'saved')).toBe(activate ? 'first' : '');
+      expect(await selected()).toBe('本');
+    }
+  });
+});
 if (process.platform !== 'win32') for (const engine of browserEngines) test(`0 embed ${engine} a context menu stays open without a focus event`, async () => {
   const {url} = publish('context-embed', 'release', contextMenu, '--embed');
   const app = join(root, 'context-embed-release');
@@ -464,6 +543,8 @@ ${rows}`;
         'composition reader count');
     }
   });
+  // `facts` is declared below, so the tests read it when they run.
+  registerCompositionEnd({browserEngines, compose, drive, engineBrowser, field, fixture, mode, publications, publish, removable: () => facts.removable.source, text});
   test(`4 ${mode} distinct input after compositionend without beforeinput is never dropped`, async () => {
     for (const sibling of ['select', 'reader', 'none']) {
       await drive(chromium, publish(`compose-next-${sibling}`, mode, fixture('controlled', sibling)), async page => {
@@ -618,7 +699,7 @@ ${rows}`;
   view:
     column:
       if visible:
-        input value=text change=commit aria-label="Name" testId="field"
+        input value=text change=commit compositionend=commit aria-label="Name" testId="field"
       button press=hide testId="hide":
         text "Hide"
 `;
@@ -631,7 +712,7 @@ ${rows}`;
         const hadOffer = !!n._offer;
         n.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
         document.querySelector('[data-testid=hide]').click();
-        const retiredAfterHide = !!n._retired && !n._offer && n._prior === null;
+        const retiredAfterHide = !!n._retired && !n._offer && n._prior === null && !n._composition;
         n.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
         return { hadOffer, retiredAfterHide, offerAfterCancel: n._offer, priorAfterCancel: n._prior, composingAfterCancel: n.composing };
       });

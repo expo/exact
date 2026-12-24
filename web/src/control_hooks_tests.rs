@@ -88,7 +88,17 @@ fn seeded_login_form_needs_both_roles_and_a_password_submit() {
         &fields.replace("input type", "column\n        input type"),
         true,
     );
+    let between = |field: &str| {
+        fields.replace(
+            "input type",
+            &format!("input {field} aria-label=\"Other\"\n      input type"),
+        )
+    };
+    check(&between(r#"autocomplete="organization""#), true);
     for unrelated in [
+        between(r#"type="password" autocomplete="new-password""#),
+        between(r#"autocomplete="section-other username""#),
+        fields.replace("type=\"password\"", "type=\"text\""),
         fields.replace("username", "off"),
         fields.replace("current-password", "new-password"),
         fields.replace("username", "section-other username"),
@@ -573,7 +583,16 @@ fn admitted_writer(plan: &Plan, hooks: &Hooks, render: Render) -> String {
     let mut cold = ColdControls::default();
     (cold.press, cold.reader) = (render.press, true);
     cold.cut(plan, hooks);
-    cold_doors(&mut recorder, cold, &[], true, false, None);
+    cold_doors(
+        &mut recorder,
+        cold,
+        &Default::default(),
+        &[],
+        true,
+        false,
+        false,
+        None,
+    );
     [
         recorder,
         cold.activation(),
@@ -769,7 +788,16 @@ fn recorder_samples_the_kinds_of_field_its_plan_has() {
     let mut cold = ColdControls::default();
     (cold.press, cold.reader) = (true, true);
     let mut uncut = String::new();
-    cold_doors(&mut uncut, cold, &[], true, false, None);
+    cold_doors(
+        &mut uncut,
+        cold,
+        &Default::default(),
+        &[],
+        true,
+        false,
+        false,
+        None,
+    );
     assert_eq!(sampled(&uncut), format!("{NOT_TEXT},textarea"));
     assert!(
         uncut.contains("if(n===active)last=n;else edit(n);"),
@@ -1290,6 +1318,7 @@ fn focus_placement_skips_display_only_pages() {
             "column tabindex=0",
             "column overflow-y=\"auto\"",
             "scroll",
+            "scroll scroll-restoration=\"manual\"",
             "button \"Keep\"",
             "link href=\"https://example.org/\":\n        text \"Home\"",
         ] {

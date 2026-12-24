@@ -79,7 +79,11 @@ Two settings can follow a value, after two spaces:
 - `scheme=fixed` marks a colour that is the same in light and dark on purpose, such as white text on a brand fill. Without it, `exact check` warns about a colour that is the same in both (`lower-colour-one-scheme`).
 - `pair=<token>` names the background a text colour sits on. `contract forma check` warns when the pair's contrast is below 4.5:1 in either scheme.
 
-A token named for a colour role replaces the role in the app, as `AccentColor` does above. `exact check` warns when `AccentColor` is below 3:1 under the white label of a prominent button.
+A token named for a colour role replaces the role in the app, as `AccentColor` does above. On the web, it colours checkboxes, switches, sliders, progress bars, links in the default link colour, and text and fills that use `AccentColor`. `AccentColorText` is then black or white, whichever has more contrast with it, unless the design sets that role too.
+
+For `box-shadow` on the web, use a plain colour or a `light-dark()` pair. The web publisher refuses colour roles such as `AccentColor` in a shadow.
+
+`exact check` warns when `AccentColor` is below 3:1 under the white label of a prominent button.
 
 ## Share a text field across hosts
 
@@ -103,7 +107,7 @@ component App:
 
 ## Light and dark
 
-`light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. On the web, `setScheme` needs `app.id` in `app.json` to name its scheme cookie. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme. iOS, macOS, Linux and the web apply `setScheme`. Android accepts it and follows the system's setting.
+`light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. On the web, `setScheme` needs `app.id` in `app.json` to name its scheme cookie. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme.
 
 ## App modes
 

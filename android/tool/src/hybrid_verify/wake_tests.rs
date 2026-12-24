@@ -40,26 +40,28 @@ fn only_progress_apps_ship_the_canvas_indicator() {
 }
 
 #[test]
-fn only_date_apps_ship_the_native_picker() {
-    for (control, required) in [
-        ("text \"Hello\"", false),
-        ("input type=\"text\" aria-label=\"Name\"", false),
-        ("input type=\"date\" aria-label=\"Date\"", true),
-        ("input type=\"time\" aria-label=\"Time\"", false),
+fn only_apps_with_a_date_or_a_select_ship_its_picker() {
+    let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
+    let (date, menu) = (Some("ExactPickerHost"), Some("SelectHost"));
+    for (control, picker) in [
+        ("text \"Hello\"", None),
+        ("input type=\"text\" aria-label=\"Name\"", None),
+        ("input type=\"date\" aria-label=\"Date\"", date),
+        ("input type=\"time\" aria-label=\"Time\"", None),
+        (select, menu),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
-        let stub = ["exact.android.ExactPickerHostStubKt".to_owned()].into();
-        assert!(verify(&plan, false, &stub, "").is_err());
-        for present in [false, true] {
-            let classes = present
-                .then(|| "exact.android.ExactPickerHost".to_owned())
-                .into_iter()
-                .collect();
-            assert_eq!(
-                verify(&plan, false, &classes, "").is_ok(),
-                required == present,
-                "{control}, present={present}"
-            );
+        let ships = |classes: &[&str]| {
+            let dex = classes.iter().map(|c| format!("exact.android.{c}"));
+            verify(&plan, false, &dex.collect(), "").is_ok()
+        };
+        for present in [None, date, menu] {
+            let classes = present.as_slice();
+            assert_eq!(ships(classes), picker == present, "{control}, {present:?}");
+        }
+        for stub in ["ExactPickerHostStubKt", "SelectMenuStubKt"] {
+            let classes: Vec<_> = picker.into_iter().chain([stub]).collect();
+            assert!(!ships(&classes), "{control}, {stub}");
         }
     }
 }
@@ -236,5 +238,42 @@ fn seeded_motion_bridge_matches_the_viewport_fields() {
         assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
         assert!(verify(&plan, false, &dex, "").is_err());
         assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
+fn app_scheme_bridge_must_match_the_set_scheme_command() {
+    // Other host commands link their own bridge and none of this one.
+    for (body, required, own) in [
+        ("setScheme(\"dark\")", true, None),
+        ("focus(\"note\")", false, None),
+        (
+            "openURL(\"https://example.com\")",
+            false,
+            Some("OpenUrlNative"),
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {body}\n  view:\n    button press=go:\n      text \"Go\"\n"
+        ))
+        .unwrap();
+        for class in [false, true] {
+            let dex = own
+                .into_iter()
+                .chain(class.then_some("SchemeNative"))
+                .map(|name| format!("exact.android.{name}"))
+                .collect();
+            for kind in ["T", "U"] {
+                let mut symbols = format!("00000100 {kind} Java_exact_android_SchemeNative_take\n");
+                if let Some(own) = own {
+                    symbols += &format!("00000200 T Java_exact_android_{own}_take\n");
+                }
+                assert_eq!(
+                    verify(&plan, false, &dex, &symbols).is_ok(),
+                    required == class && required == (kind == "T"),
+                    "{body}, class={class}, symbol={kind}"
+                );
+            }
+        }
     }
 }

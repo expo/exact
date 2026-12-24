@@ -10,11 +10,15 @@
 -keep class exact.android.ExactFoldBridge {
     public *;
 }
+-keep class exact.android.WindowScheme {
+    public native <methods>;
+}
 -keep class exact.android.ChildOrder
 -keep class exact.android.MaterialBackdrop
 -keep class exact.android.GestureController$StyleSlot
 -keep class exact.android.ProgressKt
 -keep class exact.android.ExactPickerHost
+-keep class exact.android.SelectHost
 -keep class exact.android.ExactActivity {
     public *;
 }
@@ -41,7 +45,13 @@
 -keep class exact.android.PageNative {
     public static native <methods>;
 }
+-keep class exact.android.SchemeNative {
+    public static native <methods>;
+}
 -keep class exact.android.ClipboardNative {
+    public static native <methods>;
+}
+-keep class exact.android.CompositionNative {
     public static native <methods>;
 }
 -keep class exact.android.Native {

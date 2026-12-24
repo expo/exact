@@ -66,6 +66,8 @@ pub(crate) fn script(
         return Err(why.into());
     }
     let deferred_local = census.split_regions && !cold && no_requests;
+    let commands = crate::commands::selected(plan);
+    // A change of locale replaces only text the page already holds, so its turn settles here.
     let local = selection::local(
         plan,
         development,
@@ -73,7 +75,11 @@ pub(crate) fn script(
         no_requests,
         deferred_local,
         plan_hover,
-    );
+    ) || commands.locale
+        && !crate::commands::browser(plan)
+        && no_requests
+        && plan.timers.is_empty()
+        && !cold;
     if census.split_regions && local {
         local_request_rows(plan)?;
     }
@@ -86,7 +92,8 @@ pub(crate) fn script(
         return Err("mutation routes".into());
     }
     let (mut reply_source, app_mutations) = host::mutation_sends(plan)?;
-    let app = plan.facts.tx_split.then(|| plan.selection());
+    // The page and the route files of a split run in one session, so they take the app's decisions.
+    let app = (plan.facts.tx_split || census.region_template).then(|| plan.selection());
     let cap_plan = app.as_ref().unwrap_or(plan);
     crate::bindings::select_graph(cap_plan);
     crate::bindings::share_graph(cap_plan, plan);
@@ -289,16 +296,18 @@ pub(crate) fn script(
         }
         js.push_str(&session);
     }
-    js.push_str(&crate::texts::runtime(plan));
+    js.push_str(&crate::texts::runtime(plan, census)?);
     let persisted_slots = crate::web_persist::eligible_slots(plan, census, &reached);
     if !persisted_slots.is_empty() {
         js.push_str(&crate::web_persist::runtime(
             plan,
             &persisted_slots,
             census.settings.as_ref(),
+            census.app_id.as_deref(),
         )?);
     }
-    let adoption_inputs = crate::viewport_list::adoption(plan);
+    let adoption_inputs =
+        crate::viewport_list::select(plan, !persisted_slots.is_empty(), page.window_baked);
     let mut published = String::new();
     let initial = js.len();
     for (i, id) in reached.iter().enumerate() {
@@ -347,7 +356,8 @@ pub(crate) fn script(
         js.push(']');
     }
     js.push(';');
-    let preparation_failures = !plan.mutation_failures.is_empty()
+    let handlers = !plan.mutation_failures.is_empty();
+    let preparation_failures = (handlers || sources::queued(plan))
         && plan.fetches.iter().any(|f| {
             !f.headers.is_empty() || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
         });
@@ -418,6 +428,9 @@ pub(crate) fn script(
     }
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
+    // A split page's continuation takes over lists that the first script has already filled.
+    let continued = census.split_regions && census.list_windows.enabled();
+    let adopt_windows = page.window_baked || continued;
     let component_keys = !census.emitted_component_defs.is_empty();
     census.emitted_component_defs.clear();
     let view_functions = census.view_functions.take();
@@ -458,21 +471,7 @@ pub(crate) fn script(
         modules: !plan.modules.is_empty(),
     };
     if transport.mutations {
-        let mut push_list =
-            |pre: &str, f: fn(&Plan<'_>, &exact_plan::FetchesRow) -> exact_plan::StrId| {
-                js.push_str(pre);
-                for (i, row) in plan.fetches.iter().enumerate() {
-                    if i > 0 {
-                        js.push(',');
-                    }
-                    js.push_str(&quote(plan.str(f(plan, row))));
-                }
-            };
-        push_list("const sourceNames=[", |p, r| {
-            p.sources[r.source.0 as usize].name
-        });
-        push_list("],origins=[", |_, r| r.origin);
-        js.push_str("];");
+        stages::mutation_tables(plan, &mut js);
     }
     let (range_validation, mut derive_validation, boot_validation) = if f.derive_cache.get() {
         crate::derive::validation(plan)?
@@ -492,12 +491,12 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
-        if delivery && !plan.mutation_failures.is_empty() {
-            host::failure_actions(
-                &mut template,
-                preparation_failures,
-                !plan.resources.is_empty(),
-            )?;
+        if delivery && (handlers || preparation_failures) {
+            let refresh = !plan.resources.is_empty();
+            host::failure_actions(&mut template, handlers, preparation_failures, refresh)?;
+        }
+        if !plan.conditional_mutations().is_empty() {
+            host::mutation_owners(&mut template, preparation_failures)?;
         }
         if development && !crate::admission::auth::declared(plan) {
             template.patch("crypto.randomUUID()", PREVIEW_ID)?;
@@ -536,8 +535,8 @@ pub(crate) fn script(
         .any(|(site, _)| shapes.site(site).is_some());
     let mut adopt_site = page.cold.bind_action(plan, shaped);
     adopt_site.push_if(
-        page.window_baked && adoption_inputs.platform,
-        "if(row.windowPitch!==undefined)windowRows(node,row);",
+        adoption_inputs.window,
+        "if(row.windowPitch!==undefined&&node.firstElementChild)windowAdopt({rail:node.firstElementChild,slots:node._bakedSlots=new Map()},row.children);",
     );
     if !controls.ordinary && controls.activates_early() {
         crate::control::admission::writer();
@@ -573,7 +572,9 @@ pub(crate) fn script(
         ""
     });
     let viewport_lists = crate::viewport_list::enabled(plan);
-    let mode_sheet = census.fragment.is_some() && !census.mode_css.is_empty() && !viewport_lists;
+    let mode_sheet = census.fragment.is_some()
+        && (!census.mode_css.is_empty() || crate::tint::enabled(plan))
+        && !viewport_lists;
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
         && !mode_sheet
@@ -599,7 +600,7 @@ pub(crate) fn script(
     let exits = !plan.facts.motion.exits.is_empty();
     const RECORD_EXIT: &str = "if(row.exit)(parent._exits??=new Map).set(node,row.exit);";
     // The projected spans belong to the editor and have no authored child rows.
-    let mut descend = String::from(pick(page.window_baked, "&&row.windowPitch===undefined"));
+    let mut descend = String::from(pick(adopt_windows, "&&row.windowPitch===undefined"));
     descend.push_if(f.replies.atoms, "&&!row.atoms");
     let mut adoption = if cold_patch {
         String::new()
@@ -635,6 +636,7 @@ pub(crate) fn script(
         let keep_rows = local && !deferred_local || transport.after_history;
         runtime = route_turn(plan, runtime, local, keep_rows)?;
     }
+    crate::texts::prepare(plan, &mut runtime)?;
     let settled = guards && plan.route_hold_slot().is_some();
     let fence = guards && crate::routes::operations(plan).reset;
     // A field can cancel an outer reset. Compare each tentative router
@@ -651,7 +653,7 @@ pub(crate) fn script(
     };
     let split = routed && !plan.route_splits.is_empty();
     let finite = pick(
-        crate::resource::guarded(plan, None),
+        crate::resource::guarded(plan, None) || plan.facts.expr_finite.get(),
         include_str!("finite.js"),
     );
     let pairs = [
@@ -685,7 +687,6 @@ pub(crate) fn script(
     let locals = instances
         && !cold_patch
         && (page.cold.actions() || page.cold.reader)
-        && adoption_inputs.initialize
         && adoption_inputs.locals;
     if locals {
         crate::viewport_list::undo_early(&mut runtime)?;
@@ -740,11 +741,15 @@ pub(crate) fn script(
         )?;
     }
     let blur = retire && focus_loss;
+    if !commands.locale {
+        crate::texts::commit(plan, &mut runtime)?;
+    }
     runtime = events::retirement_turn(runtime, hover, blur, dialog)?;
     runtime = crate::commands::scheme_turn(plan, runtime, census.scheme_cookie.as_ref())?;
     runtime = crate::number_rows::wire(plan, runtime, true)?;
     if delivery {
         runtime = sources::wire(plan, runtime, &instance_slots, late, development)?;
+        runtime = crate::live_reads::wire(plan, runtime)?;
         if has_kept {
             runtime = crate::web_keep::template(plan, runtime)?;
         }
@@ -794,7 +799,10 @@ pub(crate) fn script(
     }
     runtime = crate::app_data::esm::wire(plan, runtime, delivery)?;
     if has_kept {
-        runtime.insert_str(0, &crate::web_keep::runtime(plan, &kept_indices));
+        runtime.insert_str(
+            0,
+            &crate::web_keep::runtime(plan, &kept_indices, cold_patch),
+        );
     }
     if delivery && !plan.resource_pages.is_empty() {
         runtime = gates::order_page_gates(plan, routed.then_some(&mut head), runtime)?;
@@ -803,7 +811,7 @@ pub(crate) fn script(
     js.push_str(&crate::world::runtime(plan, development));
     js.push_str(&crate::modules::runtime(plan, census));
     js.push_str(&crate::motion::runtime(plan));
-    js.push_str(&crate::media::runtime(plan));
+    js.push_str(&crate::media::runtime(plan, page.cold));
     js.push_str(crate::wall_time::elements(plan));
     // A stream callback may be the only reader of a derive.
     crate::live_replies::emit(plan, census, &mut js);
@@ -857,7 +865,7 @@ pub(crate) fn script(
         js.push_str(&crate::resource::each_runtime(plan, each, named)?);
         js.push('\n');
     }
-    js.push_if(mode_sheet, "const modeSheet=Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'));");
+    js.push_if(mode_sheet, crate::bindings::MODE_SHEET);
     let count_platform = development && platform;
     let count_scans = count_platform && !viewport_lists;
     let pins = match (census.mode_children, window_pins) {
@@ -865,7 +873,10 @@ pub(crate) fn script(
         (true, true) => "if(row.pins||row.mode)pinChildren(node,row);",
         (true, false) => "if(row.pins)pinChildren(node,row);",
     };
-    let multi = if cold && !plan_hover {
+    // A retained row must use the same event table as the continuation.
+    let retained_events =
+        census.list_windows.enabled() && kinds.iter().copied().any(events::extended);
+    let multi = if cold && !plan_hover && !retained_events {
         census.events_multiple
     } else {
         plan.multiple_handlers()
@@ -983,12 +994,16 @@ pub(crate) fn script(
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
+    row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));
+    row_hooks.press_keys = crate::press_keys::selected(cap_plan);
+    row_hooks.focus_path = plan.shared_focus_path();
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.route_blur = route_blur;
+    row_hooks.early_media = page.cold.sent();
     // A lone input handler normally uses the control writer, which skips files.
     row_hooks.file_input = !multi
         && plan.facts.modules.file_input
@@ -1041,29 +1056,7 @@ pub(crate) fn script(
     if plan.facts.binding_graph.get() || mode_sheet {
         dom = crate::bindings::dom(&dom, mode_sheet, pins, count_scans, row_hooks.placement())?;
     }
-    if split && crate::routes::split::has_resizable(plan) {
-        crate::routes::split::keep_rails(&mut dom)?;
-    }
-    let shared_door = row_hooks.text_input && row_hooks.control_dispatch == Some(true);
-    if shared_door {
-        dom.patch(
-            "r.contains(node)&&node._press?controlRun(node,e,node._press):'Dropped'",
-            "controlRun(node,e,node._press)",
-        )?;
-    } else if retire {
-        dom.patch(
-            "r.contains(node)&&node._press?",
-            "r.contains(node)&&!node._retired&&node._press?",
-        )?;
-    }
-    if retire {
-        let anchor = "if(row.text!==undefined){";
-        let drop_child = row_hooks.drop_child();
-        dom.after(anchor, &format!(
-                "if(node.firstElementChild){{for(const child of node.children){{{drop_child}retireEvents(child);}}node.textContent='';node._text=null;node._rows=null;}}"
-            ),
-        )?;
-    }
+    stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
     dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
     if !ordered {
         dom = crate::viewport_list::preserve(
@@ -1110,12 +1103,7 @@ pub(crate) fn script(
         dom = crate::resource::range_rows::ordered_dom(plan, &mut js, dom, plain)?;
     }
     if plan.facts.range_selection.get() {
-        js.extend(
-            include_str!("range-selection.js")
-                .lines()
-                .map(str::trim_start)
-                .filter(|line| !line.starts_with("//")),
-        );
+        js.push_str(&crate::resource::range_rows::selection(plan));
         dom = crate::resource::range_rows::dom(dom)?;
     }
     if !deferred_local && !mode_sheet && !retire && !census.list_windows.enabled() {
@@ -1150,13 +1138,22 @@ pub(crate) fn script(
     if census.list_windows.enabled() {
         js.push_str(&crate::list_window::runtime(
             development,
-            (routed, routed && kept_windows.is_some()),
+            // Kept heights serve a restore. A page with only `manual` boxes has none.
+            (
+                routed,
+                kept_windows.is_some() && !crate::route_scroll::scroll_kinds(plan).is_empty(),
+            ),
             routed
                 && authored.is_some_and(|plan| {
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()
                 }),
             census.list_windows,
-            page.window_baked,
+            crate::list_window::Adoption {
+                publication: adopt_windows.then_some(adoption_inputs),
+                continued,
+                cold,
+                artwork: (cold || continued) && page.boot.rows.has_artwork(),
+            },
             viewport_lists,
             kinds.contains(&E::Intersect),
             (
@@ -1179,26 +1176,7 @@ pub(crate) fn script(
         census,
         window_pins,
     ));
-    if development {
-        js.push_if(local, "const work=[],cancelled=[],capabilities=[],deliveries=[],book=new Map(),wake=null,complete=()=>'UnknownCapability',land=()=>verdict='Accepted',schedule=()=>{};let sample=()=>performance.now();");
-        js.push_str(&crate::routes::select_template(
-            include_str!("mutation-dev.js"),
-            "writes",
-            !read_only,
-        ));
-    }
-    if routed && development {
-        js.push_str(&crate::routes::development(plan));
-    }
-    if routed && crate::routes::joined(plan) && development {
-        if let Some(detail) = plan
-            .resources
-            .iter()
-            .position(|r| plan.type_(r.ty).kind == TypeKind::Record)
-        {
-            js.push_str(&format!("const routeFrame=r.routeCheck.frame;r.routeCheck.frame=()=>({{...routeFrame(),detail:resources[{detail}].value}});"));
-        }
-    }
+    stages::development(plan, &mut js, development, local, read_only, routed);
     if census.refusals.is_empty() && instances {
         view = crate::routes::instances(
             plan,
@@ -1274,21 +1252,24 @@ pub(crate) fn script(
     }
     let adopt = js.len();
     let projection = adoption_inputs.projection(plan, published);
-    let isolated = !cold_patch && (!projection.is_empty() || adoption_inputs.initialize);
+    let isolated = !cold_patch
+        && (!projection.is_empty() || adoption_inputs.initialize || adoption_inputs.restore_window);
     let defer = isolated
-        && !locals
-        && !adoption_inputs.platform
-        && projection.is_empty()
+        && platform
+        && !adoption_inputs.structural
         && !startup
         && !cooperative
         && !routed
-        && !page.cold.actions()
         && !controls.activates_early();
     let mut adoption = crate::routes::requests::adopt(plan).to_owned();
     if isolated {
         let capture = locals.then_some(&instance_slots);
-        adoption_inputs.wire(plan, &mut js, &mut head, &projection, defer, capture)?;
-        adoption = adoption.replace("view()", "publishedView()");
+        adoption_inputs.wire(plan, (&mut head, &mut js), &projection, defer, capture)?;
+        if adoption_inputs.window {
+            adoption.patch("adopt(r,view());", "publishedView(adopt);")?;
+        } else {
+            adoption.patch("view()", "publishedView()")?;
+        }
     }
     if startup {
         page.boot.startup = Some(crate::routes::requests::startup_activation(
@@ -1299,18 +1280,32 @@ pub(crate) fn script(
             !crate::route_scroll::scroll_kinds(plan).is_empty(),
             restore_controls,
             page.cold.actions(),
+            data_module && page.cold.shared,
             !plan.route_guards.is_empty(),
             cold_patch,
             has_kept,
+            locals,
             &controls,
         ));
     } else {
         if !boot_validation.is_empty() {
             let _ = write!(js, "try{{{boot_validation}}}catch(error){{verdict='CommitRefused';turn.error=error;return;}}");
         }
-        // Calls share definition keys in the markup until adoption stamps instance keys.
+        // Calls share definition keys in the markup until adoption stamps instance keys. So do rows.
+        // Without adoption the first turn makes a row again and moves the elements after it, and
+        // what a person did there is lost: text, choices, focus. Adoption goes by position, so the
+        // first view must be the published one. Restored state changes that view, and a resource
+        // counts as pending in the document but not in the first view.
+        page.adopts = page.stamp_keys
+            && !cold_patch
+            && plan.router.is_none()
+            && plan.resources.is_empty()
+            && persisted_slots.is_empty()
+            && census.fragment.is_none()
+            && census.embed.is_none();
         if !cold_patch
             && !component_keys
+            && !page.adopts
             && !isolated
             && page.cold.actions()
             && !page.deferred_href
@@ -1338,7 +1333,16 @@ pub(crate) fn script(
             }
             if cooperative {
                 js.push_str("function activate(rows){const queued=turn.boot;turn.boot=null;if(hidden||!r.isConnected)return false;adopt(r,rows);");
-            } else if !defer {
+            } else if defer {
+                // With no queued press, the first live view can stamp the
+                // published rows without running the initializers twice.
+                js.push_if(
+                    development,
+                    "if(globalThis.exactSessionCold)publishedView();",
+                );
+                js.push_if(development && page.cold.actions(), "else ");
+                js.push_if(page.cold.actions(), "if(r._log?.length)publishedView();");
+            } else {
                 js.push_str(&adoption);
             }
             js.push_if(
@@ -1435,6 +1439,8 @@ pub(crate) fn script(
 mod gates;
 #[path = "mutation_selection.rs"]
 mod selection;
+#[path = "mutation_stages.rs"]
+mod stages;
 #[path = "mutation_tail.rs"]
 mod tail;
 pub(crate) use gates::{

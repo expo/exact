@@ -701,7 +701,7 @@ pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<St
 
 // Share the string pool lookup across control and semantic tag checks.
 #[inline(never)]
-pub(super) fn literal_text<'a>(p: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
+pub fn literal_text<'a>(p: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
     literal_prop(p, node, prop).map(|id| p.str(id))
 }
 
@@ -713,6 +713,19 @@ pub fn button_box(p: &Plan, n: &NodesRow) -> bool {
 }
 pub(super) fn dialog_block(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::View as u8 && literal_text(p, n, PropId::SemanticTag) == Some("dialog")
+}
+/// Whether the host shows `n` in a window of its own.
+#[cfg(not(exact_core_no_std))]
+pub(super) fn own_window(p: &Plan, n: &NodesRow) -> bool {
+    dialog_block(p, n) || node_bindings(p, n).any(|b| b.is_prop(PropId::Popover))
+}
+/// Whether an overflow declaration can make `n` scroll.
+#[cfg(not(exact_core_no_std))]
+pub(super) fn authored_scroller(p: &Plan, n: &NodesRow) -> bool {
+    node_bindings(p, n).any(|b| {
+        (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
+            && !matches!(b.direct_text(p), Some("visible" | "hidden" | "clip"))
+    })
 }
 pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     if n.node_type != NodeType::View as u8 {
@@ -784,6 +797,21 @@ pub fn needs_switch(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Switch).next().is_some()
 }
 
+/// Shared by saved-plan admission and the AppKit suppression button link.
+pub fn alert_checkboxes(p: &Plan) -> bool {
+    let mut cache = crate::ComponentCache::default();
+    let mounts = crate::Mounts::new(p, &mut cache);
+    p.nodes.iter().any(|n| {
+        n.node_type == NodeType::Control as u8
+            && literal_text(p, &n, PropId::Type) == Some("checkbox")
+            && mounts.ancestors(&n).into_iter().any(|id| {
+                let owner = p.node(id);
+                dialog_block(p, &owner)
+                    && literal_text(p, &owner, PropId::AccessibilityRole) == Some("alertdialog")
+            })
+    })
+}
+
 /// Products with a date control need the native calendar picker.
 pub fn needs_date_picker(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Date).next().is_some()
@@ -805,6 +833,17 @@ pub fn needs_slider_text(p: &Plan) -> bool {
 
 pub fn range_input(p: &Plan, node: &NodesRow) -> bool {
     form_control(p, node) == Some(LayoutKind::Range)
+}
+
+/// Whether a `head` gives only a title and stays directly under a permanent root view.
+pub fn permanent_title(p: &Plan, head: &NodesRow) -> bool {
+    let root = head.parent.is_some_and(|id| {
+        let root = p.node(id);
+        root.parent.is_none() && root.arm.is_none() && root.node_type == NodeType::View as u8
+    });
+    let mut all = node_bindings(p, head);
+    let title = all.next().is_some_and(|b| b.is_prop(PropId::HeadTitle));
+    root && head.arm.is_none() && title && all.next().is_none()
 }
 
 pub fn button(p: &Plan, n: &NodesRow) -> bool {

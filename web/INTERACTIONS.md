@@ -46,7 +46,7 @@ Pass the ID of one mounted video to `requestPictureInPicture`. If the ID is miss
 
 The video's `pictureinpictureerror` handler receives the browser's error name, `NotSupportedError` for a missing API or `UnknownError` for a failure without a valid name. If you remove a video with a pending request, Exact waits for the outcome and asks the browser to close any resulting window before releasing the source. The original handler can still receive events while that page is active.
 
-Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one. Native apps read `false` for the capability and require the picture-in-picture commands and listeners to be omitted.
+Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one. The iOS and macOS players always disable picture in picture, so omit the attribute there or set it to the literal `true`. Omit it on Android. Native apps read `false` for the capability and require the picture-in-picture commands and listeners to be omitted.
 
 ## Early input
 
@@ -58,6 +58,10 @@ For example, if a field contains `a` when you press Save and `ab` when the scrip
 
 A page is admitted only when every control and every button on it is plain. A control is plain when: (1) its `value` or `checked` reads one state directly, that state is the page's own (a state of the root component, or of a component placed once and not inside a `for`), and no other control reads it; (2) its `input` or `change` action only stores its argument in that state, with no branch, call or second assignment, nothing else assigns that state, and a text field has an `input` action, not `change` alone; (3) nothing else about it reads a state that a control or a press changes: not `disabled` or any other attribute or style, not an option or child, not an `if`, `match` or `for` around it, not an element around it, and not the route when a press navigates; (4) it is not inside a `for`. A `button`, and a checkbox, range or `select` with a `press`, is plain by (3), and its action reads controls' states directly, not through a `derive`. A `press` on a text field or another element is not plain, nor is a checkbox, range or `select` with a reader on a page with no `press` or `submit`.
 
+Before the page's script runs, Exact records image, video and audio events that have an action. For frames it records only `load`. It delivers these events in order once the script runs. Each action receives the time, duration or error from the moment of the event. On an admitted page, presses and edits keep their place among these events.
+
+If an action replaces a source, Exact drops pending events from the old load. A seek also supersedes any remaining recorded `timeupdate` events for that player. On a page that records media events, replaying an earlier action preserves a later play, pause or seek made with the player's controls. This also applies when the action belongs to another element. When several early presses start and stop the same player, the last press wins. If the page's initial `paused` setting cancels an automatic start, the app receives neither the start nor the stop.
+
 For pages outside these conditions, look for `note: early-control-interference` after `pass: Built N files`. Each note explains one failed condition, names up to three affected pages and counts any others. When available, it gives the Contract file, line and column to edit. For the full list, run the build with `--json` and read each page in `result.control_needs`: `early_input` gives the condition that failed, and `early_input_source` its place in the Contract file when there is one.
 
 This note is informational and expected for forms that clear inputs after submit, presets sharing a slider slot, tab strips styled by selection, or master-detail editors. To earn the early-input recorder on a simple form page, bind each control's `value` or `checked` to its own state, make its reader only store its argument there, read a text field with `input`, let nothing else about a control or a button read state a control or a press changes, and read state directly in a button's action.
@@ -66,13 +70,21 @@ This note is informational and expected for forms that clear inputs after submit
 
 Use `button role="tab"` in a `tablist`, `button role="radio"` directly inside a `radiogroup`, or buttons inside a `menu`. Arrows move focus within the group and skip disabled members. Radio arrows press the new radio, so bind its `press` action to update `aria-checked`. A menu takes Up and Down. A tab list takes Left and Right, or Up and Down with `aria-orientation="vertical"`. A key handler on the group or one of its members takes over navigation.
 
-A tab list whose tabs can disappear or become disabled keeps one Tab stop. Removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. Selection stays under the app's control. The same recovery works for a toolbar whose buttons bind `tabindex`. Write its arrow keys in a `keydown` action and keep the index in state within the bounds of the list. An explicit `focus(id)` in the action takes precedence.
+A `role="menu"` with `popover="auto"` closes when Tab or Shift+Tab moves focus out of it. The menu stays open when focus moves into a popover opened from it. To keep the menu open and focus in place, call `preventDefault()` for the `Tab` key in a `keydown` action. Put that action on an element around the menu to keep the built-in arrow keys.
+
+Give each tab button or link `role="tab"`. Set `aria-controls` to the ID of its `role="tabpanel"` and mark the selected tab with `aria-selected=true`. On first entry, Tab focuses the selected tab or the first available tab. Arrows move focus without changing selection. Enter activates the focused tab. Tab leaves the list for the next control.
+
+On a page with only fixed tab lists, each list linked to a panel gets one Tab stop. When focus leaves the list, that stop follows the selected tab. Use literal IDs and roles or choose among literal values. If a panel appears conditionally, set `"web_mounted_references": true` in `app.json`. The list returns to native Tab order whenever none of its tabs names a mounted panel. Empty references and links to tooltips do not count.
+
+On pages that already use focus recovery for other groups, all tab lists without key handlers keep one stop and remember the last focused tab.
+
+Lists whose tabs can disappear or become disabled also keep one Tab stop. Removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. The same recovery works for a toolbar whose buttons bind `tabindex`. Write its arrow keys in a `keydown` action and keep the index in state within the bounds of the list. An explicit `focus(id)` in the action takes precedence.
 
 ## Declare editor shortcuts
 
 Use `keycapture` on the page’s outermost element for a shortcut such as `/` that should work before a control has focus. The handler also receives keys from focused descendants outside modal dialogs. Put shortcuts for a modal on the dialog or its children. A key that closes the dialog cannot also trigger a page shortcut or dismiss the sheet beneath it. Check the keyboard event’s `isComposing` flag before acting on Enter so a person can confirm an input method candidate without submitting the form.
 
-Add `"web_shortcuts": {}` to the manifest and give each action button an `aria-keyshortcuts` chord such as `"Space"`. The document dispatches a matching chord to the first visible, enabled button in the active modal or app. A button reached by Tab keeps its native Space and Enter activation. A pointer-focused toolbar button lets the app claim Space. A game receives unclaimed keys.
+Add `"web_shortcuts": {}` to the manifest and give each action button an `aria-keyshortcuts` chord such as `"Space"`. The document dispatches a matching chord to the first visible, enabled button in the active modal or app. A button reached by Tab keeps its native Space and Enter activation. An element with a widget role and `press` keeps its activation keys too. A pointer-focused toolbar button lets the app claim Space. A game receives unclaimed keys.
 
 Plain Escape dismisses an open automatic or hint popover first. Once those popovers are closed, Escape can activate a shortcut. A manual popover leaves the Escape shortcut available. A shortcut such as `Shift+Escape` still works with any popover open.
 

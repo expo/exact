@@ -4,6 +4,7 @@ use super::{
 };
 use crate::plan::Plan;
 use crate::resource::{comma, guarded, quote};
+use crate::visit_writes::finite_writes;
 use exact_plan::bytecode::{
     js_binary_operator, js_number_literal, stdlib_list_stepped, stdlib_returns_option, Instruction,
     MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES,
@@ -271,20 +272,15 @@ pub(crate) fn event_arguments(
     let mut checks = String::new();
     for (index, (arg, param)) in args.iter().zip(action.params.iter()).enumerate() {
         let code = plan.arg(arg).expr;
-        let param = plan.param(param);
-        let name = plan.str(param.name);
         let mut value = census.expression(plan, code, &scope, site);
         let local = format!("p{index}");
-        if !name.starts_with('@')
-            && crate::active::numeric(plan, param.ty)
-            && guarded(plan, Some(code))
-        {
-            plan.facts.expr_finite.set(true);
-            let name = quote(name);
+        let place = finite_writes::Site::Argument(code);
+        if let Some(check) = finite_writes::argument_check(plan, handler.action, param, place) {
+            let name = quote(plan.str(plan.param(param).name));
             if authored == 1 {
-                value = format!("finite({value},{name})");
+                value = format!("{check}({value},{name})");
             } else {
-                checks.push_str(&format!("finite({local},{name});"));
+                checks.push_str(&format!("{check}({local},{name});"));
             }
         }
         parameters.push(local);
@@ -351,7 +347,8 @@ pub(super) fn inline_derive(
 }
 
 pub(super) fn ordered_instruction(plan: &Plan, instruction: &Instruction) -> bool {
-    matches!(instruction.op, Opcode::Div | Opcode::Rem) || can_refuse(plan, instruction)
+    matches!(instruction.op, Opcode::CallFn | Opcode::Div | Opcode::Rem)
+        || can_refuse(plan, instruction)
 }
 
 pub(crate) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {
@@ -582,6 +579,13 @@ pub(super) fn call(
         Disposition::Elsewhere(_) if f == Stdlib::QuerySelectorAll => {
             Helper::SelectIds.require(plan);
             Ok(entry(print("$selectIds(r,{0})", &args), false))
+        }
+        Disposition::Elsewhere(_) if f == Stdlib::Params => {
+            let names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();
+            let index = text(1).and_then(|name| names.iter().position(|n| n == name));
+            let index = index.ok_or("params() needs the literal name of a path parameter")?;
+            let list = format!("{}.stack.flatMap(e=>e[4][{index}]||[])", args[0].js);
+            Ok(entry(list, false))
         }
         Disposition::Elsewhere(_) if plan.router.is_some() && f != Stdlib::PerformanceNow => {
             if f == Stdlib::EncodeRouteSegment && (args[0].number_text || args[0].bool_text) {

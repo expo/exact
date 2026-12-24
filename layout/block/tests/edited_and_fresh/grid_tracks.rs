@@ -51,3 +51,81 @@ fn content_as_wide_as_its_stretched_column_takes_from_the_other_columns() {
     let items = [1, 2, 1, 3].map(|words| text(style(Display::Block), words));
     assert_fresh(node(s, items.into()), &[Edit::Text(3, 3)]);
 }
+
+/// The second column is 120 wide while an item in it spans an implicit one as well, then 240, as in
+/// Chromium and Firefox.
+#[test]
+fn an_item_that_leaves_an_implicit_column_takes_the_column_away() {
+    let mut s = style(Display::Grid);
+    s.grid.columns = vec![GridTrackSize::Length(px(80.)), GridTrackSize::Auto];
+    let mut placed = style(Display::Block);
+    placed.grid_item.placement[0] = [GridLine::Line(2), GridLine::Span(2)];
+    let mut root = root(s, &[10.; 7]);
+    root.2.push(node(style(Display::Block), vec![]));
+    root.2.push(node(placed, vec![]));
+    assert_fresh(root, &[Edit::Style(16, style(Display::Block))]);
+}
+
+/// The first item leaves the second row, which is then 10 high instead of 30, as in Chromium and
+/// Firefox.
+#[test]
+fn an_item_that_spans_one_row_less_takes_its_height_from_the_next_row() {
+    let height = |h| sized(LengthValue::Auto, px(h));
+    let item = |s| node(s, vec![node(height(10.), vec![])]);
+    for flow in [GridPacking::Dense, GridPacking::Sparse] {
+        let mut s = grid(Display::Grid, 2);
+        s.grid_container.auto_flow.packing = flow;
+        let mut tall = height(60.);
+        tall.grid_item.placement[1][0] = GridLine::Span(2);
+        let mut second = style(Display::Block);
+        second.grid_item.placement[0][0] = GridLine::Line(2);
+        let auto = || style(Display::Block);
+        let items = [tall, auto(), second, auto(), auto()].map(item);
+        assert_fresh(node(s, items.into()), &[Edit::Style(1, height(10.))]);
+    }
+}
+
+/// The baseline of a row is that of the item aligned to its baseline, or else of its first or
+/// last item.
+#[test]
+fn an_item_that_leaves_the_baseline_no_longer_gives_the_grid_its_own() {
+    let plain = style(Display::Block);
+    let styles = [AlignSelf::Baseline, AlignSelf::LastBaseline].map(|align| {
+        let (mut own, mut in_grid) = (plain.clone(), plain.clone());
+        own.align_self = align;
+        in_grid.grid_item.align_self = GridAlignment::Standard(align);
+        [own, in_grid]
+    });
+    for aligned in styles.into_iter().flatten() {
+        let item = |i| match i {
+            5 => text(plain.clone(), 1),
+            _ => node(plain.clone(), vec![]),
+        };
+        let edits = [&aligned, &plain, &aligned, &plain].map(|s| Edit::Style(5, s.clone()));
+        // The place of the text beside the grid shows the baseline.
+        for align in [AlignItems::Baseline, AlignItems::LastBaseline] {
+            let mut row = style(Display::Flex);
+            row.align_items = align;
+            let mut s = grid(Display::Grid, 3);
+            s.size[0] = px(240.);
+            let grid = node(s, (0..6).map(item).collect());
+            let root = node(row, vec![grid, text(plain.clone(), 1)]);
+            assert_fresh(root, &edits);
+        }
+    }
+}
+
+/// Its rows give a box with a ratio a width, and so the columns, once its height is definite.
+#[test]
+fn a_grid_that_stretches_a_ratio_has_no_natural_height() {
+    let mut ratio = style(Display::Block);
+    ratio.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    for (item, natural) in [(style(Display::Block), true), (ratio, false)] {
+        let mut tree = SimpleTree::default();
+        let s = grid(Display::Grid, 2);
+        let grid = tree.insert(None, s.clone());
+        tree.insert(Some(grid), item);
+        let arena = FragmentArena::default();
+        assert_eq!(natural_height_item(&tree, &arena, grid, &s), natural);
+    }
+}

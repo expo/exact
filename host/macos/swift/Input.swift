@@ -267,7 +267,7 @@ extension SessionView {
     guard let node = pressTarget() else { return queuedGeneration != nil }
     if let queuedGeneration, queuedGeneration != node.generation { return true }
     // The edit can remove or disable the command before the press is posted.
-    let ready = prepareAppFieldPress(self) {
+    let ready = prepareAppFieldPress(self, action: id) {
       self.session == session && self.snapshot === snapshot
         && pressTarget()?.generation == node.generation
     }
@@ -304,7 +304,7 @@ func macMouseModifiers(_ event: NSEvent) -> Int {
     | (f.contains(.option) ? 4 : 0) | (f.contains(.command) ? 8 : 0)
 }
 
-// Keep the four keyboard fields in the same order as apple/swift/FieldKeys.swift.
+// Keep the four keyboard fields in the same order as apple/keyboard/FieldKeys.swift.
 func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String {
   let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
   let (specialName, code) = macKeyCodeToW3C(event.keyCode)
@@ -382,6 +382,7 @@ final class ExactWindow: NSWindow {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if macVideoBlocksFocus(responder) { return false }
     let accepted = super.makeFirstResponder(responder)
+    if accepted && macFocusEvents { sessionView?.responderChanged(in: self) }
     syncAppEditorKeys(self)
     return accepted
   }

@@ -46,6 +46,7 @@ pub(crate) fn newest_only_no_resources(plan: &Plan, development: bool) -> bool {
     no_resources(plan, development)
         && !plan.mutations.is_empty()
         && plan.mutation_failures.is_empty()
+        && plan.conditional_mutations().is_empty()
         && plan
             .mutations
             .iter()
@@ -69,18 +70,16 @@ pub(crate) fn no_delivery_routed(plan: &Plan, development: bool, cold: bool) -> 
         && plan.timers.is_empty()
         && !crate::commands::enabled(plan)
         && !plan.facts.drawings.enabled()
-        && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
 }
 
 /// True when the cold view of `plan` (under `plan.facts.route_arms`) carries at least one
 /// non-navigation interactive handler (press, input, change, submit, etc.).
 pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
-    plan.view_nodes().any(|(_, node)| {
-        crate::regions::included(plan, node.parent, node.arm)
-            && plan
-                .events(&node)
-                .any(|event| event != exact_plan::EventKind::Navigate)
+    plan.nodes.iter().any(|node| {
+        plan.events(&node)
+            .any(|event| event != exact_plan::EventKind::Navigate)
+            && crate::regions::included(plan, node.parent, node.arm)
     })
 }
 
@@ -235,15 +234,36 @@ pub(crate) fn prune_runtime(
     runtime
 }
 
+/// Whether an action assigns a newest mutation that the page sends and that refreshes a
+/// resource, as cancelling its pending send does.
+fn cancellation_refreshes(plan: &Plan) -> bool {
+    let has = |code: Opcode, row: u32| {
+        plan.actions
+            .iter()
+            .flat_map(|action| exact_plan::bytecode::instructions(plan.code(action.body)).flatten())
+            .any(|op| op.op == code && op.args[0] as u32 == row)
+    };
+    plan.mutations.iter().enumerate().any(|(index, m)| {
+        m.mode == exact_plan::MutationMode::Newest
+            && m.refreshes.len > 0
+            && has(Opcode::StoreSlot, m.slot.0)
+            && has(Opcode::Send, index as u32)
+    })
+}
+
 /// Slot writes invalidate pending work only when the plan declares mutations.
 pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
     if plan.mutations.is_empty() {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);}"
+    } else if !plan.conditional_mutations().is_empty() && cancellation_refreshes(plan) {
+        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
+    } else if !plan.conditional_mutations().is_empty() {
+        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
     } else if newest_only_no_resources(plan, development) {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
-    } else if no_resources(plan, development) || !plan.mutation_failures.is_empty() {
-        // With completion handlers, only a settled reply can trigger a refresh.
-        // An assignment that cancels a send has no reply.
+    } else if no_resources(plan, development)
+        || !plan.mutation_failures.is_empty() && !cancellation_refreshes(plan)
+    {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
     } else {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
@@ -272,8 +292,12 @@ fn mutation_row(
             _ => "parallel",
         });
         let refs = crate::resource::comma(refresh.iter().map(|r| r.resource.0));
+        let retired = pick(
+            plan.conditional_mutations().contains_key(&row.slot.0),
+            "retired:0,",
+        );
         format!(
-            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},pending:false,failure:null,active:[],waiting:[],{handlers},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:v=>{dec}}},",
+            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},{retired}pending:false,failure:null,active:[],waiting:[],{handlers},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:v=>{dec}}},",
         )
     }
 }
@@ -477,7 +501,7 @@ fn needs_boot_url_parse(plan: &Plan) -> bool {
     }
     let mut codes = crate::regions::codes(plan);
     codes.extend(plan.derives.iter().map(|d| d.body));
-    active::walk(plan, codes).iter().any(|i| {
+    plan.any_instruction(codes, |i| {
         i.op == Opcode::Call
             && matches!(
                 Stdlib::from_wire(i.args[0] as u8),
@@ -1001,12 +1025,10 @@ fn mutation_handler(
     let Some(id) = action else {
         return "null".into();
     };
-    let body = census.action_expression(
-        plan,
-        id,
-        &crate::expr::Scope::default(),
-        &format!("mutation:{index}"),
-    );
+    let owner = plan.slot(plan.mutations[index].slot).owner;
+    let mut scope = crate::expr::Scope::at_arm(plan, owner);
+    scope.instances = owner.is_some();
+    let body = census.action_expression(plan, id, &scope, &format!("mutation:{index}"));
     let params = match (
         plan.action(id).params.len,
         crate::window_mode::argument(plan),

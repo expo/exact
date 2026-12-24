@@ -835,7 +835,7 @@ internal class CanvasAccessibility(
             nextClipR = minOf(nextClipR, r)
             nextClipB = minOf(nextClipB, b)
         } else if (node.clipEnabled) {
-            val clipBox = RectF(node.clipX, node.clipY, node.clipX + node.clipW, node.clipY + node.clipH)
+            val clipBox = RectF(node.clipX, node.clipY, node.clipX + node.shownClipW, node.clipY + node.shownClipH)
             nodeMatrix.mapRect(clipBox)
             nextClipL = maxOf(nextClipL, (clipBox.left * density).roundToInt())
             nextClipT = maxOf(nextClipT, (clipBox.top * density).roundToInt())
@@ -852,6 +852,12 @@ internal class CanvasAccessibility(
             val child = scene.nodes[cid] ?: continue
             collectAx(child, childMatrix, effAlpha, nextClipL, nextClipT, nextClipR, nextClipB, nextAxParent, hasActiveModal)
         }
+    }
+
+    /** What is drawn of a node, on the screen. */
+    internal fun shownBounds(id: Int): Rect? {
+        refresh()
+        return absRects[id]?.bounds
     }
 
     private fun rawVirtualViewAt(xPx: Float, yPx: Float, includeSentinels: Boolean): Int {
@@ -1432,8 +1438,8 @@ internal class CanvasAccessibility(
             } else if (node.clipEnabled) {
                 nextL = maxOf(nextL, l + node.clipX)
                 nextT = maxOf(nextT, t + node.clipY)
-                nextR = minOf(nextR, l + node.clipX + node.clipW)
-                nextB = minOf(nextB, t + node.clipY + node.clipH)
+                nextR = minOf(nextR, l + node.clipX + node.shownClipW)
+                nextB = minOf(nextB, t + node.clipY + node.shownClipH)
             }
             val childOriginX = if (node.isScrollable) l - node.scrollX else l
             val childOriginY = if (node.isScrollable) t - scene.shownScrollY(node) else t

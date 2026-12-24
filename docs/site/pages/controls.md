@@ -12,7 +12,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Not yet | Yes | Yes |
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Not yet | Yes | Yes |
 | Radio button (`input type="radio"`) | Refused | Refused | Refused | Not yet | Refused | Refused |
-| Picker (`select`) | Yes | Yes | Yes | Not yet | Yes | Yes |
+| Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes | Yes |
 | Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
 | Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused | Refused |
@@ -26,7 +26,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date or time), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, and a canvas for buttons, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, and a canvas for buttons, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
@@ -64,6 +64,50 @@ On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four gl
 On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption. To use a parent’s font on a native button, write `appearance="auto" font-family="inherit"` on the button.
 
 The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+
+## Text fields
+
+An `input` or `textarea` uses the host's default appearance until you give it a background, a border or a corner radius. The web, macOS, Android, Linux and Windows draw a box or a fill. iOS draws nothing around the text, like a new [`UITextField`](https://developer.apple.com/documentation/uikit/uitextfield/borderstyle-swift.property), so an empty field needs a `placeholder` or something that shows where it is.
+
+```contract
+component App:
+  state name = ""
+  state code = ""
+  action typeName(v: string):
+    name = v
+  action typeCode(v: string):
+    code = v
+  view:
+    column gap=12 padding=16:
+      input value=name input=typeName placeholder="Name" aria-label="Name"
+      input value=code input=typeCode aria-label="Code" border="1px solid -exact-separator" border-radius=8 padding=12
+```
+
+`exact check ios` warns [`lower-field-invisible`](../../@main/diag/REFERENCE.md#lower-field-invisible) about a field that starts empty with neither. A field in a grouped list, a card or a bar gets no warning.
+
+## Edit a record field
+
+Use `bind=draft.front` on an input to edit one field of a record in the current component's state. For a reusable control, declare which prop supplies its value and which action accepts an edit. Both inputs below update the same draft.
+
+```contract
+type Draft = { front: string, back: string }
+
+component App:
+  state draft = Draft(front="cat", back="猫")
+  view:
+    column:
+      WordField(bind=draft.front)
+      input bind=draft.back aria-label="Back"
+
+component WordField(value: string, edit: action(string)):
+  bind value = edit
+  view:
+    input value=value input=edit aria-label="Front"
+```
+
+`bind value = edit` pairs a prop of type `T` with an `action(T)`. The caller owns the state. Editing the front runs the equivalent of `draft = draft with { front: s }` in the caller, so an earlier edit to the back survives.
+
+A component can declare one pair. To validate an edit or handle an optional record, pass the value and setter explicitly, as in `WordField(value=draft.front, edit=editFront)`.
 
 ## Switches, pickers and radio buttons
 
@@ -108,15 +152,13 @@ On macOS, Linux and Windows, use fixed options and bind a value that matches one
 
 ### State-bound attributes on the web
 
-From state, the web host updates text, a control's `value` or `checked`, an image's source, `aria-invalid` and `aria-pressed`. A page gets the smallest script that it needs, and the smallest one of all cannot change `disabled`, `aria-selected` or `aria-checked`. On a page with that script, such as a counter with two buttons, `exact check web` refuses them bound to state, as in `disabled=(count >= 3)` (`web.static-required`). A page that loads data while it runs or has an `if` on state that changes has a larger script and accepts them. iOS, Android, macOS and Linux accept them, and every host accepts a literal, such as `disabled=true`.
+Bind the attribute to the state it follows. For example, `button "Minus" press=dec disabled=(count == 0)` starts disabled when the count is zero. A press on a second button that raises the count to one enables Minus.
 
-For [routed tabs](navigation.md#tabs), the web accepts `aria-selected=(nav.tab == "mail")` directly.
-
-To pass on every host, write the control twice with literal values and pick one with `if`. The tab bar in the next section does this.
+The page updates the existing control. A text field can change its `placeholder` or `disabled` state while the browser keeps the text you typed. A button can change its `aria-label`, `title` or `aria-expanded`. For [routed tabs](navigation.md#tabs), use `aria-selected=(nav.tab == "mail")`.
 
 ## Tabs and segmented choices
 
-A tab bar is a `row role="tablist"` of `button role="tab"` buttons, each with `aria-selected`, and a `role="tabpanel"` for the content. A segmented choice is a `role="radiogroup"` of `button role="radio"` buttons, each with `aria-checked`. Written with `if` in the same way, a segmented choice passes on every host and can stand in for radio buttons.
+A tab bar is a `row role="tablist"` of `button role="tab"` buttons, each with `aria-selected`, and a `role="tabpanel"` for the content. A segmented choice is a `role="radiogroup"` of `button role="radio"` buttons, each with `aria-checked`. Bind each button’s state to the current choice.
 
 ```contract
 component App:
@@ -126,23 +168,10 @@ component App:
   view:
     column gap=8 padding=16:
       row role="tablist" aria-label="Range":
-        Tab(label="Day", selected=(tab == "day"), choose=pick("day"))
-        Tab(label="Week", selected=(tab == "week"), choose=pick("week"))
+        button "Day" role="tab" aria-selected=(tab == "day") aria-controls="panel" press=pick("day")
+        button "Week" role="tab" aria-selected=(tab == "week") aria-controls="panel" press=pick("week")
       column id="panel" role="tabpanel":
         text (tab == "day" ? "Today" : "This week")
-
-component Tab:
-  props:
-    label: string
-    selected: bool
-    choose: action
-  view:
-    if selected:
-      button role="tab" aria-selected=true aria-controls="panel" press=choose:
-        text label
-    else:
-      button role="tab" aria-selected=false aria-controls="panel" press=choose:
-        text label
 ```
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux.
@@ -152,6 +181,35 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 - On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, and neither the group nor its buttons have a background or border of their own or a key or hover action.
 
 Exact supplies no arrow keys for other group roles, such as `listbox` and `toolbar`. `exact check` warns `lower-role-keys` unless the group or its members have a `keydown` action.
+
+## Press a widget on the web
+
+Give a `row`, `column`, `box` or `text` the role it plays in its group. For example, a listbox can move focus with the arrows and select the focused fruit with Enter or Space.
+
+```contract
+component App:
+  state active = "apple"
+  state selected = "apple"
+  action pick(fruit: string):
+    selected = fruit
+  action move(key: string, event: KeyboardEvent):
+    if key == "ArrowDown" || key == "ArrowUp":
+      preventDefault()
+      let next = active == "apple" ? "banana" : "apple"
+      active = next
+      focus(next)
+  view:
+    column role="listbox" aria-label="Fruits" keydown=move:
+      row id="apple" role="option" tabindex=(active == "apple" ? 0 : -1) aria-selected=(selected == "apple") press=pick("apple"):
+        text "Apple"
+      text "Banana" id="banana" role="option" tabindex=(active == "banana" ? 0 : -1) aria-selected=(selected == "banana") press=pick("banana")
+```
+
+Exact leaves [focus within the group](accessibility.md#focus) to you for `option`, `treeitem`, `gridcell`, `row`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab` and `radio` on these elements. A role can also vary by item, as in `role=(branch ? "treeitem" : "option")`.
+
+In a list of fallback roles such as `role="custom link"`, the first recognized role determines the Tab stop and activation keys.
+
+Enter clicks the focused widget after your `keydown` actions. Space does too unless its role is `link`. Call `preventDefault()` if your action already handles the key. The click has `detail` 0. Holding the key, composing text, or holding Control, Alt or Meta adds no click.
 
 ## Sliders and progress
 

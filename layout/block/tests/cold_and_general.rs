@@ -11,6 +11,8 @@ mod flex_bases;
 mod keyword_heights;
 #[path = "cold_and_general/lanes.rs"]
 mod lanes;
+#[path = "cold_and_general/nests.rs"]
+mod nests;
 #[path = "cold_and_general/positioned.rs"]
 mod positioned;
 #[path = "cold_and_general/ratios.rs"]
@@ -118,6 +120,7 @@ fn registry() -> SolverRegistry {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.flex = exact_layout_flex::flex_factory;
     exact_layout_grid::register_grid(&mut registry);
+    exact_layout_columns::register_columns(&mut registry);
     registry.register_measured_leaves();
     registry
 }

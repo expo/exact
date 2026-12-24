@@ -55,6 +55,7 @@ pub struct Node {
     pub background: u32,
     pub light_icons: Option<bool>,
     pub shadow: Option<([f32; 4], u32)>,
+    pub hit_slop: Option<[f32; 4]>,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -76,6 +77,8 @@ pub struct Node {
     pub image_url: String,
     pub placeholder: String,
     pub picker: Option<(u8, i32, i32)>,
+    /// A select's chosen index, then the title, value and state of each option.
+    pub choices: Option<(i32, Vec<(String, String, bool)>)>,
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
     pub field_dark: bool,
@@ -362,12 +365,18 @@ impl Mirror {
                     has_hints = r.u8();
                     shadow
                 });
+                node.hit_slop = (has_hints == 0x20).then(|| {
+                    let edges = std::array::from_fn(|_| r.f32());
+                    has_hints = r.u8();
+                    edges
+                });
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
                 if has_limit {
                     has_hints -= 8;
                 }
                 node.picker = None;
+                node.choices = None;
                 node.field_dark = false;
                 node.caret_color = None;
                 node.field_hints = match has_hints {
@@ -381,6 +390,14 @@ impl Mirror {
                     }
                     2 => {
                         node.picker = Some((has_hints, r.u32() as i32, r.u32() as i32));
+                        None
+                    }
+                    8 => {
+                        let chosen = r.u32() as i32;
+                        let options = (0..r.u32())
+                            .map(|_| (r.string(), r.string(), r.u8() != 0))
+                            .collect();
+                        node.choices = Some((chosen, options));
                         None
                     }
                     7 => {
