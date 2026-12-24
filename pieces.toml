@@ -512,6 +512,7 @@ grow = [
   [16, "A page loads the location adapter, lets its permission prompt wait outside the module call queue and keeps an installed package of the same name on its own provider."],
   [6, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
   [121, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
+  [71, "Send a web command to the page on top. An action can open a page and then focus, scroll or select something on it."],
 ]
 
 [[piece]]
