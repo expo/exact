@@ -25,7 +25,7 @@ use exact_apple_tool::developer_dir::{self, has_sdk, Source, XCODE};
 use exact_apple_tool::sign;
 use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest};
 use exact_diag::{ids, Applicability, Diagnostic, Fix};
-use exact_op::{Outcome, Request};
+use exact_op::{Outcome, Request, Verdict};
 use exact_toolchain_api::{
     plan_host_target, DistributionProfile, HostBuildMode, HostEnvironment, Refusal,
     ReleasePlatform, Target, BETA_OS_SUPPORT_POLICY, STABILITY_INVENTORY, TARGET,
@@ -616,13 +616,6 @@ fn profile_refusal(raw: &str, refusal: Refusal) -> Outcome {
     Outcome::refused(vec![finding])
 }
 
-pub(super) fn direct_profile(raw: Option<&str>) -> bool {
-    matches!(
-        DistributionProfile::parse(raw.unwrap_or("direct")),
-        Ok(DistributionProfile::Direct)
-    )
-}
-
 /// `exact build [host] [--release] [--plan] [--unsigned] ...`: classifies or builds a target artifact.
 pub fn build(request: &Request) -> Outcome {
     let Some(warning) = super::check::build_grant_warning(request) else {
@@ -648,32 +641,39 @@ fn build_target(request: &Request) -> Outcome {
     }
     let ios_development = host_str == "ios" && !request.flag("release");
     if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
-        if cfg!(windows)
-            && ios_development
-            && direct_profile(request.string("profile"))
-            && super::check::standalone_host(request, host_str)
-        {
-            if let Err(why) = exact_apple_stamp::classify::standalone_plan(request) {
-                return exact_apple_tool::Failure::check(why).outcome();
-            }
-            if !request.flag("plan") {
-                return windows_ios_refusal();
-            }
-        }
         let mut target = request.clone();
         target.host = Some(host_str);
         let checked = super::check::check_source(&target, "app.contract", false, None);
-        if exact_op::Verdict::of(&checked.findings, request.flag("strict"))
-            != exact_op::Verdict::Pass
+        let verdict = Verdict::of(&checked.findings, request.flag("strict"));
+        // Source faults come first. Check the options before reporting missing tools.
+        if cfg!(windows)
+            && ios_development
+            && matches!(verdict, Verdict::Pass | Verdict::Environment)
         {
+            return match exact_apple_stamp::classify::standalone_plan(request) {
+                Err(why) => {
+                    let fix = Fix::command(
+                        "Correct the standalone build options and retry",
+                        Applicability::None,
+                        &request.argv,
+                    );
+                    Outcome::refused(vec![Diagnostic::new(ids::CHECK_FINDING, why).fix(fix)])
+                }
+                Ok(_) if verdict == Verdict::Environment => Outcome::refused(checked.findings),
+                Ok(_) if !request.flag("plan") => windows_ios_refusal(),
+                Ok((_, mut plan)) => {
+                    block_ios(&mut plan);
+                    plan.findings = checked.findings;
+                    plan
+                }
+            };
+        }
+        if verdict != Verdict::Pass {
             return Outcome::refused(checked.findings);
         }
         if host_str == "ios" {
             let mut result = exact_apple_tool::build::actor::link(request)
-                .unwrap_or_else(exact_apple_tool::Failure::outcome);
-            if cfg!(windows) && result.result["state"] == "prepared" {
-                block_ios(&mut result);
-            }
+                .unwrap_or_else(|err| err.outcome_of(request.argv.clone()));
             result.findings.extend(checked.findings);
             return result;
         }
@@ -828,7 +828,7 @@ fn build_mobile(
             .actual("delivery.json"),
         );
     }
-    if exact_op::Verdict::of(&check.findings, request.flag("strict")) != exact_op::Verdict::Pass {
+    if Verdict::of(&check.findings, request.flag("strict")) != Verdict::Pass {
         return Outcome::refused(check.findings);
     }
     let mut outcome = if ios {
@@ -1062,7 +1062,7 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         fragment: None,
     };
     let envelope = publish_web(&options, &revision);
-    if envelope.verdict != exact_op::Verdict::Pass {
+    if envelope.verdict != Verdict::Pass {
         return Outcome::refused(envelope.findings);
     }
     result["bundle"] = json!(options.out.display().to_string());

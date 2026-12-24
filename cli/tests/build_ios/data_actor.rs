@@ -45,6 +45,31 @@ fn windows_actor() -> TempDir {
 
 #[cfg(windows)]
 #[test]
+fn windows_standalone_refusal_redacts_signing_inputs() {
+    let root = windows_actor();
+    let dir = root.path();
+    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+    let out = mobile(
+        dir,
+        "build ios --sdk device --sign-identity private-id \
+         --provisioning-profile private.mobileprovision --device private-device",
+        false,
+    );
+    let json = out.to_string();
+    for value in ["private-id", "private.mobileprovision", "private-device"] {
+        assert!(!json.contains(value), "{out}");
+    }
+    let finding = &out["findings"][0];
+    assert_eq!(finding["id"], "check.finding", "{out}");
+    assert_eq!(
+        finding["fixes"][0]["action"]["argv"],
+        out["receipt"]["argv"]
+    );
+    assert_eq!(out["next"][0]["argv"], out["receipt"]["argv"]);
+}
+
+#[cfg(windows)]
+#[test]
 fn windows_data_actor_refuses_before_compiling_typescript() {
     let root = windows_actor();
     let dir = root.path();
@@ -95,33 +120,39 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
             assert!(message.contains(reason), "{out}");
         }
     }
-
-    fs::write(dir.join("app.contract"), "component").unwrap();
-    let invalid = mobile(dir, "build ios --plan", false);
-    assert_eq!(invalid["exit_code"], 1, "{invalid}");
-    assert_eq!(invalid["findings"][0]["id"], "check.finding", "{invalid}");
 }
 
 #[cfg(windows)]
 #[test]
-fn windows_data_actor_plan_keeps_source_errors_without_tools() {
+fn windows_data_actor_keeps_source_errors_without_tools() {
     let root = windows_actor();
     let dir = root.path();
-    let check = |reason: &str| {
-        let plan = mobile(dir, "build ios --plan", false);
-        assert_eq!(plan["exit_code"], 1, "{plan}");
-        let finding = &plan["findings"][0];
-        assert_eq!(finding["id"], "check.finding", "{plan}");
+    let check = |command, reason: &str| {
+        let out = mobile(dir, command, false);
+        assert_eq!(out["exit_code"], 1, "{out}");
+        let finding = &out["findings"][0];
+        assert_eq!(finding["id"], "check.finding", "{out}");
         assert!(
             finding["message"].as_str().unwrap().contains(reason),
-            "{plan}"
+            "{out}"
         );
     };
-    check("app.ts");
-
+    check("build ios --plan", "app.ts");
     fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
+
+    let path = dir.join("app.json");
+    let manifest = fs::read_to_string(&path).unwrap();
+    fs::write(&path, manifest.replace("session-reset", "session")).unwrap();
+    check("build ios", "/dataActor/scope");
+    fs::write(path, manifest).unwrap();
+
+    fs::write(dir.join("app.contract"), "component").unwrap();
+    check("build ios --plan", "[syntax-expected-name]");
+    check("build ios --plan --dmg", "[syntax-expected-name]");
+    fs::write(dir.join("app.contract"), APP).unwrap();
+
     fs::write(dir.join(".env"), [0xff]).unwrap();
-    check(".env");
+    check("build ios --plan", ".env");
 }
 
 #[test]

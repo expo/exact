@@ -6,6 +6,7 @@ use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Outcome, Request};
+use exact_toolchain_api::DistributionProfile;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -17,14 +18,6 @@ const CANVAS_ROTATION: &str =
     "On a view, text, image or button with no children, use a literal angle around the z axis or choose between literals, as in rotate=(open ? \"180deg\" : \"0deg\").";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
-
-pub(super) fn standalone_host(request: &Request, host: &str) -> bool {
-    matches!(host, "ios" | "macos" | "preview")
-        && request.args.get("host-pack").is_none_or(Option::is_none)
-        && request.flags.get("export-host-pack") != Some(&true)
-        && request.flags.get("allow-unpinned-host-pack") != Some(&true)
-        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
-}
 
 fn check_standalone(
     request: &Request,
@@ -41,14 +34,25 @@ fn check_standalone(
     };
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     let flag = |name| request.flags.get(name) == Some(&true);
-    let standalone = standalone_host(request, host);
+    let standalone = matches!(host, "ios" | "macos" | "preview")
+        && arg("host-pack").is_none()
+        && !flag("export-host-pack")
+        && !flag("allow-unpinned-host-pack")
+        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
-    let direct = super::release::direct_profile(arg("profile"));
+    let direct = matches!(
+        DistributionProfile::parse(arg("profile").unwrap_or("direct")),
+        Ok(DistributionProfile::Direct)
+    );
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
         host == "ios" && standalone && direct && arg("sign-identity").is_none(),
     )?;
     if host == "ios" && !release {
+        // Windows validates the build options after Contract admission and never links.
+        if cfg!(windows) && request.verb == "build" && !flag("plan") {
+            return Ok(());
+        }
         exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         if manifest.data_actor().is_some() {
             if let Err(why) = exact_apple_tool::build::actor::check(plan, map) {
