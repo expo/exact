@@ -616,6 +616,7 @@ grow = [
   [9, "An iOS Simulator build in a source clone without a host pack names the command that works."],
   [2, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
   [199, "The edit loop of Windows and Linux desktop apps ends when the person closes the window, prints each reason for an invalid edit once and keeps a window whose app did not change."],
+  [105, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
 ]
 
 [[piece]]
@@ -1634,6 +1635,7 @@ grow = [
   [33, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
   [8, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
   [11, "Publish a macOS line's baseline where its glyphs stand. A label on one line published the fraction that its fonts report: 16.29 points for 14-point text in a 22-point line, and 15.47 for 16-point text with no line height."],
+  [184, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
 ]
 
 [[piece]]
