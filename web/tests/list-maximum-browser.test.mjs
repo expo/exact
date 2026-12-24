@@ -101,7 +101,7 @@ afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-function build(name, source, dev, inputs = {}) {
+function build(name, source, dev, inputs = {}, embed = false) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.json'), '{"name":"Bounds","app":{"id":"dev.exact.bounds","name":"Bounds"}}');
@@ -112,7 +112,7 @@ function build(name, source, dev, inputs = {}) {
     writeFileSync(path, bytes);
   }
   const out = join(app, 'out');
-  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...(dev ? ['--dev'] : [])], { cwd: root });
+  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...(dev ? ['--dev'] : []), ...(embed ? ['--embed'] : [])], { cwd: root });
   return { result, out };
 }
 
@@ -220,7 +220,7 @@ const read = (page, id) => page.getByTestId(id).textContent();
 registerPublications(build, visit, read, cli);
 registerSiblingPaths(build, visit, cli);
 unmatchedLinks(build, visit, read);
-registerTileReorder(build, visit, cli);
+registerTileReorder(build, visit);
 for (const engine of ['chromium', 'firefox']) {
   test(`a native color well fills its cell and keeps keyboard focus in ${engine}`, async () => {
     const html = publish(`color-well-${engine}`, `component App:

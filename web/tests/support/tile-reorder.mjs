@@ -1,13 +1,52 @@
-import { test, expect } from 'bun:test';
+import { beforeAll, describe, test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export function registerTileReorder(build, visit, cli) {
-  for (const dev of [false, true]) {
-    test(`mounted tiles preview row crossings and drop by key (dev=${dev})`, async () => {
-      const layout = dev ? 'virtualized=false display="grid" grid-template-columns="100px 100px 100px"' :
-        'display="flex" flex-direction="row" flex-wrap="wrap"';
-      const source = `component App:
+// Inputs name the slots at rest, even after the app changes the order.
+async function slots(page) {
+  const grid = page.locator('#tiles');
+  const grip = page.getByTestId('b').locator('[data-reorderfor][tabindex="0"]');
+  await grip.waitFor();
+  const read = () => grid.evaluate(async list => {
+    await new Promise(requestAnimationFrame);
+    const centre = el => {
+      const {x,y,width,height} = el.getBoundingClientRect();
+      return [x+width/2,y+height/2];
+    };
+    const cells = fn => Object.fromEntries([...list.children].map(el=>[el.dataset.testid,centre(fn(el))]));
+    return {at:cells(el=>el), grips:cells(el=>el.querySelector('button')),
+      scrolled:{page:scrollY,grid:list.scrollTop}, sent:list.getRootNode().querySelector('[data-testid=drops]').textContent};
+  });
+  const {at:slots,grips} = await read(), rest = Object.values(slots);
+  async function see(order,{drops='',lift,scroll}={}) {
+    const end = performance.now()+2000;
+    for (;;) {
+      const {at,sent,scrolled} = await read(), dy = scroll ? at.a[1]-slots.a[1] : 0;
+      const diff = sent===drops ? {} : {drops:{expected:drops,sent}};
+      if (scroll && !(Math.abs(scrolled[scroll.target]-scroll.limit)<1))
+        diff.scroll = {...scroll,actual:scrolled[scroll.target]};
+      for (const [i,tile] of [...order].entries()) {
+        const target = tile==='b' && lift ? lift.map((n,j)=>n+slots.b[j]) : [rest[i][0],rest[i][1]+dy];
+        if (!at[tile]?.every((n,j)=>Math.abs(n-target[j])<0.5)) diff[tile] = {at:at[tile],target};
+      }
+      if (!Object.keys(diff).length || performance.now()>end) return expect(diff).toEqual({});
+    }
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const point = type => (slot,dx=0,dy=0) => cdp.send('Input.dispatchMouseEvent',{
+    type, x:grips[slot][0]+dx, y:grips[slot][1]+dy, button:'left',
+    buttons:type==='mouseReleased'?0:1, ...(type==='mouseWheel' && {deltaX:0,deltaY:80}),
+  });
+  return {page,grid,grips,grip,see,key:k=>page.keyboard.press(k),
+    down:point('mousePressed'),move:point('mouseMoved'),up:point('mouseReleased'),wheel:point('mouseWheel')};
+}
+
+export function registerTileReorder(build, visit) {
+  for (const host of ['published','dev','embed']) describe('mounted tiles · '+host, () => {
+    const dev = host==='dev', embed = host==='embed';
+    const layout = dev ? 'virtualized=false display="grid" grid-template-columns="100px 100px 100px"' :
+      'display="flex" flex-direction="row" flex-wrap="wrap"';
+    const source = `component App:
   state tiles = ["a", "b", "c", "d", "e"${dev ? '' : ', "f"'}]
   state drops = ""
   action move(item: string, before: string?):
@@ -23,139 +62,103 @@ export function registerTileReorder(build, visit, cli) {
             button "Move" reorderFor="tiles" touch-action="none" aria-label=tile
       text drops testId="drops"
 `;
-      const {result,out} = build(`tile-order-${dev}`,source,dev);
-      expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
-      if (!dev) {
-        const embed = join(out,'..','embed');
-        const built = Bun.spawnSync([cli,'--static-web','build',join(out,'..'),'--embed','--out',embed]);
-        expect(built.exitCode, built.stdout.toString()).toBe(0);
-        const host = '<div id="host"></div><script type="module">import {mount} from "/index.js"; mount(document.getElementById("host"))</script>';
-        await visit(host, async (page,url) => {
-          await page.goto(url.href);
-          await page.locator('#tiles').evaluate(el=>Object.assign(el.style,{height:'128px',overflow:'auto'}));
-          await page.getByTestId('b').locator('[tabindex="0"]').hover();
-          await page.mouse.down();
-          await page.mouse.move(130,56);
-          await page.mouse.wheel(0,80);
-          await page.waitForFunction(el=>el.getBoundingClientRect().y<0, await page.getByTestId('d').elementHandle(), {timeout:3000});
-          await page.mouse.up();
-        }, path=>path!=='/' ? new Response(Bun.file(join(embed,path))) : undefined);
-      }
-      await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+    const tail = dev ? '' : 'f', original = 'abcde'+tail;
+    let html, answer;
+    beforeAll(()=>{
+      const {out,result} = build('tile-order-'+host,source,dev,{},embed);
+      expect(result.exitCode,result.stdout.toString()+result.stderr.toString()).toBe(0);
+      const files = new Set(JSON.parse(result.stdout).result.files.map(f=>'/'+f.file));
+      answer = path=>path==='/' ? undefined : files.has(path) ?
+        new Response(Bun.file(join(out,path))) : new Response(null,{status:404});
+      html = embed ? '<input aria-label="Outside the grid" autofocus><div id="host"></div><script type="module">import {mount} from "/index.js"; mount(document.getElementById("host"))</script>' :
+        readFileSync(join(out,'index.html'),'utf8');
+    }, 30000);
+    function scenario(name,run,{css,animated=false}={}) {
+      test(name,()=>visit(html,async (page,url)=>{
+        if (!animated) await page.emulateMedia({reducedMotion:'reduce'});
         await page.goto(url.href);
-        const tile = name => page.getByTestId(name);
-        const grip = tile('b').getByRole('button');
-        await tile('b').locator('[data-reorderfor][tabindex="0"]').waitFor();
-        const origin = await tile('b').boundingBox();
-        const at = (name, dx, dy) => page.waitForFunction(({name,x,y}) => {
-          const box = document.querySelector('[data-testid="'+name+'"]').getBoundingClientRect();
-          return Math.abs(box.x-x)<0.5 && Math.abs(box.y-y)<0.5;
-        }, {name,x:origin.x+dx,y:origin.y+dy}, {timeout:3000});
-        const start = await grip.boundingBox();
-        const move = (dx,dy) => page.mouse.move(start.x+5+dx,start.y+5+dy);
-        await move(0,0);
-        await page.mouse.down();
-        await move(108,0);
-        await at('c',0,0);
-        await page.keyboard.press('Escape');
-        await page.mouse.up();
-        await at('c',108,0);
-        expect(await tile('drops').textContent()).toBe('');
-        await move(0,0);
-        await page.mouse.down();
-        await move(108,0);
-        await at('c',0,0);
-        await move(48,0);
-        await at('c',108,0);
-        await page.mouse.up();
-        expect(await tile('drops').textContent()).toBe('');
-        await move(0,0);
-        await page.mouse.down();
-        await move(-108,108);
-        await at('d',108,0);
-        await at('c',0,0);
-        await at('e',0,108);
-        expect(await tile('drops').textContent()).toBe('');
-        await page.mouse.up();
-        await at('b',-108,108);
-        expect(await tile('drops').textContent()).toBe('b/e,');
-        await grip.press('Space');
-        await page.keyboard.press('ArrowUp');
-        await at('b',-108,0);
-        await page.keyboard.press('ArrowDown');
-        await page.keyboard.press('ArrowRight');
-        if (!dev) await page.keyboard.press('ArrowRight');
-        await at('b',dev ? 0 : 108,108);
-        await page.keyboard.press('Enter');
-        expect(await tile('drops').textContent()).toBe('b/e,b/end,');
-        // The release can be the first contact reported over the final slot.
-        await page.emulateMedia({reducedMotion:'reduce'});
-        const input = await page.context().newCDPSession(page);
-        const mouse = (type,dx,dy) => input.send('Input.dispatchMouseEvent',{
-          type, button:'left', buttons:type==='mouseReleased'?0:1, clickCount:1,
-          x:start.x+5+dx, y:start.y+5+dy,
-        });
-        await mouse('mousePressed',dev ? 0 : 108,108);
-        await mouse('mouseMoved',-108,108);
-        await at('b',-108,108);
-        await mouse('mouseReleased',-108,0);
-        await at('b',-108,0);
-        expect(await tile('drops').textContent()).toBe('b/e,b/end,b/a,');
+        if (css) await page.locator('#tiles').evaluate((el,css)=>{
+          const root = el.getRootNode(), sheet = new CSSStyleSheet();
+          sheet.replaceSync(css);
+          root.adoptedStyleSheets = [...root.adoptedStyleSheets,sheet];
+        },css);
+        await run(await slots(page));
+      },answer), 15000);
+    }
 
-        // A fast drag may cross slop only on release.
-        await mouse('mousePressed',-108,0);
-        await mouse('mouseReleased',-101,0);
-        expect(await tile('drops').textContent()).toBe('b/e,b/end,b/a,');
-        await mouse('mousePressed',-108,0);
-        await mouse('mouseReleased',0,0);
-        expect(await tile('drops').textContent()).toBe('b/e,b/end,b/a,b/c,');
-        // At 125% zoom a 126px viewport rounds to 158px, leaving 102px to scroll.
-        const rail = await page.addStyleTag({content:`#tiles{height:${dev ? 126 : 128}px;overflow:auto;zoom:1.25}`});
-        await mouse('mousePressed',27,0);
-        await mouse('mouseMoved',27,140);
-        await at('d',162,dev ? -102 : -100);
-        await at('b',27,140);
-        // Once the last scroll event has landed, holding the edge needs no new boxes.
-        expect(await tile('b').evaluate(async el => {
+    for (const mode of embed ? ['wheel'] : ['page','zoom:1.25','scale:.5','scale:1.25']) {
+      const scrollPage = mode==='page';
+      const css = scrollPage ? 'body{min-height:200vh}' :
+        '#tiles{margin:50px;height:'+(dev?126:128)+'px;overflow:auto;'+(embed?'':mode)+'}';
+      scenario('hold, scroll and cancel · '+mode, async ({page,grid,grips,down,move,up,wheel,key,see}) => {
+        const limit = scrollPage ? 80 : await grid.evaluate(el=>el.scrollHeight-el.clientHeight);
+        const scroll = {target:scrollPage?'page':'grid',limit};
+        expect(limit).toBeGreaterThan(0);
+        const dy = scrollPage || embed ? 32 : await grid.evaluate(el=>el.getBoundingClientRect().bottom)-2-grips.b[1];
+        await down('b');
+        await move('b',0,dy);
+        if (embed) await wheel('b',0,dy);
+        if (scrollPage) await page.evaluate(()=>scrollTo(0,80));
+        await see('acdeb'+tail,{lift:[0,dy],scroll});
+        expect(await page.getByTestId('b').evaluate(async el=>{
           await new Promise(requestAnimationFrame);
-          let reads = 0;
-          el.getBoundingClientRect = () => {
-            reads++;
-            return Element.prototype.getBoundingClientRect.call(el);
-          };
+          let afterScroll = 0;
+          el.getBoundingClientRect = ()=>{afterScroll++;return Element.prototype.getBoundingClientRect.call(el);};
           await new Promise(requestAnimationFrame);
           delete el.getBoundingClientRect;
-          return reads;
+          return afterScroll;
         })).toBe(0);
-        await page.keyboard.press('Escape');
-        await mouse('mouseReleased',27,140);
-        await rail.evaluate(node=>node.remove());
+        await key('Escape');
+        await up('b',0,dy);
+        await see(original,{scroll});
+      }, {css});
+    }
+    if (embed) return;
 
-        await page.addStyleTag({content:'body{min-height:200vh}'});
-        await mouse('mousePressed',0,0);
-        await mouse('mouseMoved',0,32);
-        await page.evaluate(() => scrollBy(0,80));
-        await at('b',0,32);
-        await at('d',108,-80);
-        await page.keyboard.press('Escape');
-        await mouse('mouseReleased',0,32);
-        await page.evaluate(() => scrollTo(0,0));
-
-        // Distributing one spare pixel makes the centre tile slightly wider.
-        await page.addStyleTag({content:`
-          #tiles{width:317px}
-          #tiles > *{flex-grow:1}
-          [data-testid=b]{margin-top:.1px}
-        `});
-        await grip.press('Space');
-        await page.keyboard.press('ArrowRight');
-        await page.keyboard.press('Enter');
-        expect(await tile('drops').textContent()).toEndWith('b/d,');
-        await mouse('mousePressed',108,0);
-        await mouse('mouseMoved',0,0);
-        await mouse('mouseReleased',0,0);
-        expect(await tile('drops').textContent()).toEndWith('b/d,b/c,');
-      }, path => ['/motion.wasm','/exact-motion.mjs'].includes(path) ? new Response(Bun.file(join(out,path))) : undefined);
+    scenario('hold the slot through the midpoint band', async ({down,move,up,see}) => {
+      await down('b');
+      await move('c');
+      await see('acbde'+tail);
+      await move('b',50);
+      await see('acbde'+tail,{lift:[50,0]});
+      await move('b',48);
+      await see(original,{lift:[48,0]});
+      await up('b',48);
+      await see(original);
     });
-  }
+    for (const scale of [1,0.5]) {
+      scenario('make room across rows at '+scale*100+'%', async ({down,move,up,see}) => {
+        await down('b');
+        await move('d');
+        await see('acdbe'+tail);
+        await up('d');
+        await see('acdbe'+tail,{drops:'b/e,'});
+      }, {animated:true, css:'body{scale:'+scale+';transform-origin:0 0}'});
+    }
+    scenario('count travel through the release', async ({down,move,up,see}) => {
+      await down('b');
+      await move('d');
+      await see('acdbe'+tail);
+      await up('a');
+      await see('bacde'+tail,{drops:'b/a,'});
+      await down('a');
+      await up('a',7);
+      await see('bacde'+tail,{drops:'b/a,'});
+      await down('a');
+      await up('b');
+      await see(original,{drops:'b/a,b/c,'});
+    });
+    for (const css of ['','#tiles{width:317px} #tiles>*{flex-grow:1} [data-testid=b]{margin-top:.1px}']) {
+      scenario('reach the last slot by key'+(css?' with one spare pixel':''), async ({grip,key,see}) => {
+        await grip.press('Space');
+        for (const [step,order] of [['Right','acbde'+tail],['Left',original],['Down','acdeb'+tail],
+            ['Up',original],['Down','acdeb'+tail],['Right','acde'+tail+'b']]) {
+          await key('Arrow'+step);
+          await see(order);
+        }
+        await key('Enter');
+        await see('acde'+tail+'b',{drops:'b/end,'});
+      }, {css});
+    }
+  });
 }
