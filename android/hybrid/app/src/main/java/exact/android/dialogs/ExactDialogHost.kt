@@ -341,7 +341,7 @@ internal class ExactDialogHost(
             for ((id, field) in bindings) {
                 field.view.clearFocus()
                 // A service can set text without focusing the editor.
-                if (field.changeDraftDirty) flushChangeDraft(id, field)
+                finishChange(id, field)
             }
         }
         if (act == null) return

@@ -180,7 +180,7 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
     assert!(before_clear.contains("edit.pendingWindowFocus = null"));
     assert!(before_clear.contains("edit.onCompositionChanged = null"));
     assert!(before_clear.contains("scene.nodes[id]?.generation == binding.generation"));
-    assert!(before_clear.contains("flushChangeDraft(id, binding)"));
+    assert!(before_clear.contains("finishChange(id, binding)"));
     assert!(before_clear.contains(r#"recordEngineText(binding, "")"#));
 
     // ExactActivity syncs native fields whenever live editable nodes exist so ancestor shifts / overlays update EditText.
@@ -444,6 +444,59 @@ component App:
             .expect("delta after text"),
     );
     assert_eq!(mirror.nodes[&pw_id].text, "hunter2");
+}
+
+/// The host sends each edit, and one settled text when the person leaves the field.
+#[cfg(exact_native)]
+#[test]
+fn a_field_with_both_handlers_hears_the_text_that_was_left_in_it() {
+    use exact_scene::NativeEvent::ControlChange;
+    let activity = include_str!("../app/src/main/java/exact/android/ExactActivity.kt");
+    let constant = format!("const val NATIVE_EVENT_CHANGE = {}\n", ControlChange as u32);
+    assert!(activity.contains(&constant));
+    let plan = compile_plan(
+        r#"component App:
+  state draft = ""
+  state saved = ""
+  action edit(value: string):
+    draft = value
+  action save(value: string):
+    saved = value
+  view:
+    column:
+      input value=draft input=edit change=save aria-label="Name" testId="name"
+      text `Saved ${saved}` testId="saved"
+"#,
+    );
+    let mut session = Session::boot(
+        &plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let name = mirror.by_test_id("name").unwrap();
+    let generation = mirror.nodes[&name].generation;
+    let shown = mirror.revision;
+    assert!(session.text_with_capture(shown, name, generation, "Ada".into(), false, 1));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let saved = mirror.by_test_id("saved").unwrap();
+    assert_eq!(mirror.nodes[&saved].text, "Saved ");
+    // The screen can still show the revision before the last edit.
+    let kind = ControlChange as u32;
+    assert!(session.native_event(shown, name, generation, kind, "Ada".into(), 2));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(mirror.nodes[&saved].text, "Saved Ada");
+    // A text that was hidden when the person left it says so.
+    let edits = include_str!("../app/src/main/java/exact/android/FieldEdits.kt");
+    assert!(edits.contains("ExactActivity.NATIVE_EVENT_CHANGE or (1 shl 8)"));
+    let hidden = kind | 1 << 8;
+    assert!(session.native_event(shown, name, generation, hidden, "Eve".into(), 3));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(mirror.nodes[&saved].text, "Saved Eve");
 }
 
 #[cfg(exact_native)]

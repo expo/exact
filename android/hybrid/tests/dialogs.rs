@@ -1405,11 +1405,11 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     let choose = body("private fun chooseAlertAction(");
     let (before_action, _) = choose.split_once("activateDialogAction(").unwrap();
     let (before_blur, before_action) = before_action.split_once("clearFocus()").unwrap();
-    assert!(before_action.contains("flushChangeDraft("));
+    assert!(before_action.contains("finishChange("));
     assert!(!before_blur.contains("act.enabled") && !before_action.contains("act.enabled"));
     let submit = field_kt.split_once("setOnEditorActionListener").unwrap().1;
     assert!(submit.contains("prompt()"));
-    assert!(submit.contains("(prompt == null && !binding.acceptsSubmit)"));
+    assert!(submit.contains("prompt != null || binding.acceptsSubmit"));
     // A draft a service set before focus is still a draft after it.
     assert!(field_kt.contains("if (!binding.changeDraftDirty) binding.changeDraftOriginal ="));
     assert!(field_kt.contains("fun syncPromptDialogFields("));
