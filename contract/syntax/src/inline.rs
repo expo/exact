@@ -100,6 +100,8 @@ pub struct Expanded {
     pub framed_tasks: Vec<crate::ast::Task>,
     /// Inlined calls whose tasks must be retained on a definition before lowering.
     pub task_frames: BTreeMap<String, crate::Span>,
+    /// Literal string arguments and the input types they read after substitution.
+    pub string_inputs: BTreeMap<crate::Span, crate::Span>,
     /// At-read instance expressions available for sharing during lowering.
     pub thunks: Vec<Thunk>,
     /// For each of `root.states`, what owns it.
@@ -390,14 +392,9 @@ fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&st
     }
 }
 
-/// Keep scalar literals visible to lowering. A substituted string carries the
-/// declaration's span so the type checker can distinguish a read of a string
-/// or enum input from a literal written directly at the use site.
-fn ascribe_input(mut value: Expr, ty: &TypeExpr, defaulted: bool) -> Expr {
+/// Keep matching scalar literals visible to lowering.
+fn ascribe_input(value: Expr, ty: &TypeExpr, defaulted: bool) -> Expr {
     if defaulted && value.is_literal_of(ty) {
-        if let Expr::Str(_, span) = &mut value {
-            *span = ty.span();
-        }
         return value;
     }
     let span = value.span();
@@ -545,6 +542,7 @@ fn expand_once(
     }
     let mut ctx = Ctx {
         file,
+        string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
         hidden_data: std::cell::OnceCell::new(),
         component_index,
@@ -649,6 +647,11 @@ fn expand_once(
         root,
         framed_tasks: ctx.framed_tasks,
         task_frames: ctx.task_frames,
+        string_inputs: ctx
+            .string_inputs
+            .into_iter()
+            .map(|(literal, ty)| (literal, ty.span()))
+            .collect(),
         thunks: ctx.thunks,
         owners,
         instances: ctx.instances,
@@ -671,6 +674,7 @@ fn expand_once(
 
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
+    string_inputs: BTreeMap<crate::Span, &'a TypeExpr>,
     clock_readers: std::cell::OnceCell<BTreeSet<use_node::Reader<'a>>>,
     hidden_data: std::cell::OnceCell<Vec<&'a str>>,
     file: &'a File,

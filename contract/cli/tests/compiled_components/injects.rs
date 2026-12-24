@@ -525,6 +525,37 @@ fn scalar_inputs_lower_like_the_literal_at_the_use_site() {
 }
 
 #[test]
+fn an_invalid_role_points_to_the_literal_that_supplied_it() {
+    for (arg, default, inject) in [
+        ("kind=\"buton\"", "button", ""),
+        ("", "buton", ""),
+        (
+            "kind=pick",
+            "button",
+            "  inject:\n    pick: string = \"buton\"\n",
+        ),
+    ] {
+        let src = format!(
+            r#"component App:
+{inject}  view:
+    Card({arg})
+component Card(kind: string = "{default}"):
+  view:
+    text "Label" role=kind
+"#
+        );
+        let err = contract::compile(&src).unwrap_err();
+        assert_eq!(err.id, "lower-unknown-role", "{err}");
+        let span = err.span;
+        let line = src.lines().nth(span.line as usize - 1).unwrap();
+        assert_eq!(
+            &line[span.col as usize - 1..span.end_col as usize - 1],
+            r#""buton""#
+        );
+    }
+}
+
+#[test]
 fn literal_defaults_keep_style_checks_without_adding_derives() {
     let src = r#"component App:
   view:

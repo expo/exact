@@ -85,7 +85,7 @@ pub(super) fn bind_injects<'a>(
             .rev()
             .find(|b| b.name == p.name && (action || b.origin != Origin::Fallback));
         let supplied = provided.map(|b| b.value.clone());
-        let value = input_value(ctx.file, c, p, supplied, typed).unwrap_or_else(|| {
+        let value = input_value(ctx, c, p, supplied, typed).unwrap_or_else(|| {
             missing.push(index);
             absent(span)
         });
@@ -98,19 +98,37 @@ pub(super) fn bind_injects<'a>(
 
 /// A default and its override both stand for a read of the declared input.
 /// Resolve a default in file scope and a supplied value in the caller's scope.
-fn input_value(
-    file: &File,
-    c: &Component,
-    p: &Param,
+fn input_value<'a>(
+    ctx: &mut Ctx<'a>,
+    c: &'a Component,
+    p: &'a Param,
     supplied: Option<Expr>,
     typed: bool,
 ) -> Option<Expr> {
+    let file = ctx.file;
     let defaulted = supplied.is_none() || file.prop_default(&c.name, &p.name).is_some();
     let value = supplied.or_else(|| file.filled_default(&c.name, &p.name))?;
-    Some(match &p.ty {
-        Some(ty) if (defaulted || typed) && !is_action(ty) => ascribe_input(value, ty, defaulted),
-        _ => value,
-    })
+    let Some(ty) = &p.ty else {
+        return Some(value);
+    };
+    if !(typed || defaulted) || is_action(ty) {
+        return Some(value);
+    }
+    let value = ascribe_input(value, ty, defaulted);
+    if let (true, Expr::Str(_, span)) = (defaulted, &value) {
+        // Keep the literal's source. Forwarding needs an annotation only
+        // when it changes the type, as from an enum to a string.
+        let original = *ctx.string_inputs.entry(*span).or_insert(ty);
+        let same = match (original, ty) {
+            (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
+            (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
+            _ => false,
+        };
+        if !same {
+            return Some(ascribe_input(value, ty, false));
+        }
+    }
+    Some(value)
 }
 
 #[cold]
@@ -481,7 +499,7 @@ fn prepare_use<'a>(
         let typed = typed_props
             || supplied.as_ref().is_some_and(untyped_leaf)
             || p.ty.as_ref().is_some_and(TypeExpr::contains_enum);
-        let value = input_value(ctx.file, c, p, supplied, typed).unwrap_or_else(|| absent(*span));
+        let value = input_value(ctx, c, p, supplied, typed).unwrap_or_else(|| absent(*span));
         child_subst.insert(p.name.clone(), value);
     }
     bind_injects(c, *span, ctx, typed_props, |name, value| {
