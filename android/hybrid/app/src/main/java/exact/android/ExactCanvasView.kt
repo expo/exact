@@ -289,12 +289,9 @@ class ExactCanvasView(
         val pb = predictiveBack
         val outId = if (renderRootOverride == 0 && pb != null && pb.isActive) pb.outgoingNodeId else 0
         val frame = if (outId != 0) currentPredictiveBackFrame() else null
-        if (frame != null) {
-            val origin = ExactPredictiveBack.absOriginPx(scene, outId, density)
-            listener(frame, outId, ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
-        } else {
-            listener(null, 0, 0f, 0f)
-        }
+        if (frame == null) return listener(null, 0, 0f, 0f)
+        val origin = ExactPredictiveBack.absOriginPx(scene, outId, density)
+        listener(frame, outId, ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
     }
 
     private fun nodeHasRenderOverlay(id: Int): Boolean {

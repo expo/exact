@@ -8,7 +8,6 @@ import android.graphics.RenderNode
 import android.os.Build
 import android.view.MotionEvent
 import android.view.VelocityTracker
-import android.view.View
 import android.widget.EdgeEffect
 import android.widget.OverScroller
 import kotlin.math.abs
@@ -701,14 +700,5 @@ internal class CanvasScrollReports(private val scene: SceneState, private val on
         if (node != null && owner.matches(node) &&
             scene.canReplayScroll(node, renderRootOverride, held || owner.throughFade)
         ) offer(node, force = settled || owner.settled)
-    }
-}
-
-internal fun View.reportVelocity(pxPerSec: Float) {
-    if (Build.VERSION.SDK_INT >= 35) {
-        try {
-            frameContentVelocity = abs(pxPerSec)
-        } catch (_: Throwable) {
-        }
     }
 }
