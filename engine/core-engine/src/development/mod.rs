@@ -839,7 +839,23 @@ where
         let Some(session) = &self.session else {
             return Ok(None);
         };
-        Self::walked(session, &self.view, self.inspect.dev.as_deref()).map(Some)
+        let mut tables = Self::walked(session, &self.view, self.inspect.dev.as_deref())?;
+        // A host needs the editor's value. Inspection uses the same field read as a subtree query.
+        if self.admitted.used().contains_key("prop.type") {
+            for item in &tables.items {
+                if item.node.kind != Kind::Field as u32 {
+                    continue;
+                }
+                let node = item.node.node;
+                if let Some((_, text)) = tables.sides.texts.get_mut(&u64::from(node)) {
+                    let mut values = self.texts(node).map_err(|v| v.fix())?;
+                    *text = values
+                        .pop()
+                        .ok_or("field value missing from the current scene")?;
+                }
+            }
+        }
+        Ok(Some(tables))
     }
 
     /// [`Self::walk`] for a caller that holds the session apart from the engine.
@@ -867,7 +883,7 @@ where
             .session
             .as_ref()
             .ok_or("open the app before reading the screen")?;
-        let tables = Self::walked(session, &self.view, self.inspect.dev.as_deref())?;
+        let tables = self.walk()?.expect("open session");
         let scene = exact_scene::Snapshot::for_reading(tables, self.selected_tab_orders())?;
         Ok((session, scene))
     }

@@ -373,3 +373,32 @@ fn fields_that_can_never_hide_their_text_are_no_password_fields() {
     let toggled = r#"input type=(open ? "text" : "password")"#;
     assert_eq!(found::<CARRIED>(toggled), 1);
 }
+
+#[cfg(exact_engine_development)]
+#[test]
+fn screen_and_target_mask_the_same_password() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = "sample secret"
+  state revealed = false
+  action reveal:
+    revealed = true
+  view:
+    column:
+      input type=(revealed ? "text" : "password") value=draft aria-label="Password" testId="field"
+      button "Reveal" press=reveal testId="reveal"
+"#,
+    );
+    let check = |fields: &mut Fields, expected: &str| {
+        let node = fields.node("field");
+        let read = fields.engine.sync(Question::Text { node }).unwrap();
+        assert_eq!(read, Answered::Texts(vec![expected.into()]));
+        assert_eq!(fields.engine.screen().unwrap(), [expected, "Reveal"]);
+        let scene = fields.engine.walk().unwrap().unwrap();
+        assert_eq!(scene.sides.texts[&u64::from(node)].1, expected);
+    };
+    check(&mut fields, "•••");
+    fields.press("reveal");
+    fields.present();
+    check(&mut fields, "sample secret");
+}
