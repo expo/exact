@@ -16,8 +16,7 @@ remove = [["item.rs", "self.minimum = Some((suggestion - edges).max(ZERO));", "s
 
 [keyword-preference]
 families = ["keywords"]
-remove = [["item.rs", "let mut keywords = s.flex_item_keywords;", "let mut keywords = { let mut k = s.flex_item_keywords; k.set_preferred(0, None); k.set_preferred(1, None); k };"],
-          ["item.rs", "if keywords.preferred(a).is_none() {", "if false {"]]
+remove = [["item.rs", "let mut keywords = s.flex_item_keywords;", "let mut keywords = { let mut k = s.flex_item_keywords; k.set_preferred(0, None); k.set_preferred(1, None); k };"]]
 
 [keyword-basis]
 families = ["keywords"]
@@ -47,7 +46,7 @@ remove = [["item.rs", "resolve_signed_edges(&s.margin, basis[0], calc)?", "resol
 
 [percentage-preference]
 families = ["margins", "basis"]
-remove = [["item.rs", "let basis_length = match s.flex_basis {", "if resolve_length(s.size[axis], c.basis()[c.main], calc)?.is_none() { metrics.size[axis] = None; }\n        let basis_length = match s.flex_basis {"]]
+remove = [["item.rs", "let specified = metrics.size[axis].map(", "let specified = metrics.size[axis].filter(|_| resolve_length(s.size[axis], c.basis()[c.main], calc).is_ok_and(|v| v.is_some())).map("]]
 
 [baseline-line-order]
 families = ["margins", "ratio"]
@@ -118,16 +117,15 @@ remove = [["types.rs", "None => size,", "None => LayoutUnit::ZERO,"]]
 
 [baseline-wrap-reverse]
 families = ["margins"]
-remove = [["alignment.rs", "size - offset", "offset"]]
+remove = [["alignment.rs", "if c.flex_reverse[axis] {", "if c.flex_reverse[axis] && c.main == 1 {"]]
 
 [baseline-column]
 families = ["margins"]
-package = "api"
-remove = [["types.rs", "if reversed { size - offset } else { offset }", "offset"]]
+remove = [["alignment.rs", "if c.flex_reverse[axis] {", "if c.main == 1 {\n                U::ZERO\n            } else if c.flex_reverse[axis] {"]]
 
 [baseline-auto-margins]
 families = ["margins"]
-remove = [["item.rs", "&& !c.sides(1 - c.main).into_iter().any(|side| self.auto[side])", "&& c.main < 2"]]
+remove = [["layout.rs", "if item.shares_baseline(c) {", "if item.align == AlignItems::Baseline || item.shares_baseline(c) {"]]
 
 [baseline-line-size]
 families = ["margins"]
