@@ -233,14 +233,18 @@ async function compose(cdp, value) {
 for (const engine of browserEngines) test(`${engine} a context menu preserves the selected character`, async () => {
   const app = publish('sentence', 'release', `component App:
   state target = ""
+  state saved = ""
   action aim(id: string):
     target = id
+  action save:
+    saved = target
   view:
     column:
       text "今日も本を読む。" user-select="text" contextmenu=aim("first") contextPopover="actions" testId="sentence"
       column id="actions" popover="auto" role="menu":
-        button "Save sentence" popovertarget="actions" popovertargetaction="hide" testId="save"
+        button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide" testId="save"
       text target testId="target"
+      text saved testId="saved"
 `);
   await drive(engineBrowser(engine), app, async page => {
     const point = await page.getByTestId('sentence').evaluate(node => {
@@ -250,14 +254,22 @@ for (const engine of browserEngines) test(`${engine} a context menu preserves th
       return [rect.x + rect.width / 2, rect.y + rect.height / 2];
     });
     const selected = () => page.evaluate(() => getSelection().toString());
-    expect(await selected()).toBe('本');
-    await page.mouse.click(...point, {button:'right'});
-    expect(await page.getByTestId('save').isVisible()).toBe(true);
-    expect(await page.getByTestId('target').textContent()).toBe('first');
-    expect(await selected()).toBe('本');
-    await page.keyboard.press('Escape');
-    expect(await page.getByTestId('save').isVisible()).toBe(false);
-    expect(await selected()).toBe('本');
+    const save = page.getByTestId('save');
+    for (const activate of [false, true]) {
+      expect(await selected()).toBe('本');
+      await page.mouse.move(...point);
+      await page.mouse.down({button:'right'});
+      if (process.platform !== 'win32') expect(await selected()).toBe('本');
+      await page.mouse.up({button:'right'});
+      expect(await save.isVisible()).toBe(true);
+      expect(await text(page, 'target')).toBe('first');
+      expect(await selected()).toBe('本');
+      if (activate) await save.click();
+      else await page.keyboard.press('Escape');
+      expect(await save.isVisible()).toBe(false);
+      expect(await text(page, 'saved')).toBe(activate ? 'first' : '');
+      expect(await selected()).toBe('本');
+    }
   });
 });
 if (process.platform !== 'win32') for (const engine of browserEngines) test(`0 embed ${engine} a context menu stays open without a focus event`, async () => {
