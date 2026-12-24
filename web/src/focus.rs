@@ -132,13 +132,45 @@ pub(crate) fn wire_rows(plan: &Plan, hooks: &mut crate::control_emission::RowHoo
     }
 }
 
+/// The selectors of the pages of a plan that keeps covered pages in the document.
+pub(crate) struct Pages {
+    /// Any page.
+    page: &'static str,
+    /// A page below the one on top. The list of a wide split stays visible there.
+    under: &'static str,
+    /// A page below another that is inert.
+    covered: &'static str,
+}
+pub(crate) fn pages(plan: &Plan) -> Option<Pages> {
+    let split = crate::routes::split::selected(plan);
+    let paged = split
+        || crate::resource::outlet_key(plan).is_some()
+        || crate::plan::has_prop(
+            plan.bindings.iter(),
+            exact_kernel_style::PropId::NavigationKey,
+        );
+    let pick = |plain, all| if split { all } else { plain };
+    let covered = r#"[data-route-pane=""][inert]"#;
+    (crate::routes::joined(plan) && paged).then(|| Pages {
+        page: pick("[data-route-pane]", "[data-route-pane],[data-route-top]"),
+        under: pick(
+            covered,
+            r#"[data-route-pane=""][inert],[data-route-top="false"]"#,
+        ),
+        covered: pick(
+            covered,
+            r#":is([data-route-pane=""],[data-route-top="false"])[inert]"#,
+        ),
+    })
+}
+
 pub(crate) fn runtime(
     development: bool,
     select_text: bool,
     reveal: bool,
     geometry: bool,
     target_action: bool,
-    pages: Option<crate::routes::Pages>,
+    pages: Option<Pages>,
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
     let covers = pages.is_some();

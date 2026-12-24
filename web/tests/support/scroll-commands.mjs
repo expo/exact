@@ -65,8 +65,9 @@ const returning = source.replace('  view\n    column\n      outlet', `  action l
       outlet`);
 
 // `open` names a field of the page that it covers. `remind` runs in the home page when its
-// image fails, after that page is covered. Both pages have a search field, which `search` draws.
-const coveredSource = (search, target = 'search') => `routes nav
+// image fails, after that page is covered. `search` draws the search field of the page on top,
+// and `home` that of the home page.
+const coveredSource = (search, target = 'search', home = search) => `routes nav
   home "/" Home
     render=build
   far "/far" Far
@@ -106,7 +107,7 @@ component Home
       button "Open" press=open testId="open"
       image "/late.svg" alt="Late" width=10 height=10 error=remind
       input id="draft" value="" aria-label="Draft"
-      ${search}
+      ${home}
 component Far
   view
     column
@@ -218,7 +219,8 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
       for (const [source, focused, seed] of [
         [coveredSource(plainSearch), ''],
         [coveredSource('Finder()'), ''],
-        [coveredSource('Finder()'), 'search', unscoped],
+        [coveredSource(plainSearch, 'search', ''), ''],
+        [coveredSource(plainSearch, 'search', ''), 'search', unscoped],
         [coveredSource(plainSearch, 'shell'), 'shell'],
         [coveredSource(plainSearch, 'shell'), '', confined],
       ]) {

@@ -923,7 +923,7 @@ pub(crate) fn wire(
         }
     }
     let activated = crate::routes::activated(plan, development);
-    let pages = crate::routes::pages(plan).filter(|_| selection.focus && activated);
+    let pages = crate::focus::pages(plan).filter(|_| selection.focus && activated);
     let covers = pages.is_some();
     if selection.focus {
         let focus = crate::focus::runtime(
