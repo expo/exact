@@ -633,7 +633,7 @@ fn build_at(
         flags.nav_chrome |= (own.config.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search
-            || selection::navigation_chrome(&plan)
+            || selection::uikit_navigation_chrome(&plan)
             || hooks.native_tab_bar
             || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
@@ -648,6 +648,9 @@ fn build_at(
             sources.push(fold_sdk_source(&sdk)?);
         }
         sources.swift(flags.nav_chrome, "swift/Chrome");
+        own.config.leading_titles =
+            flags.nav_chrome && (reloadable || selection::leading_titles(&plan));
+        sources.swift(own.config.leading_titles, "swift/LeadingTitle");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
             sources.group(
@@ -667,6 +670,7 @@ fn build_at(
         hooks.accessibility |= hooks.alerts;
         let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
+        own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);

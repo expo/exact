@@ -14,9 +14,17 @@ use super::check_admit::{self as admit, rel_display};
 mod overlays;
 
 const CANVAS_ROTATION: &str =
-    "On a view, text, image or button with no children, use a literal angle around the z axis or choose between literals, as in rotate=(open ? \"180deg\" : \"0deg\").";
+    "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
+
+fn direct_profile(request: &Request) -> bool {
+    request
+        .args
+        .get("profile")
+        .and_then(|_| request.string("profile"))
+        .is_none_or(|value| value.eq_ignore_ascii_case("direct"))
+}
 
 fn check_standalone(
     request: &Request,
@@ -37,7 +45,7 @@ fn check_standalone(
         && !flag("allow-unpinned-host-pack")
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
-    let direct = arg("profile").unwrap_or("direct") == "direct";
+    let direct = direct_profile(request);
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
@@ -299,20 +307,21 @@ pub(super) fn check_source(
             }
             return None;
         }
-        match session.check_target(&path, request.host, &mut report.files) {
+        let compiled = session.check_target(&path, request.host, &mut report.files);
+        let (plan, map, is_origin) = match compiled {
             Ok(Ordinary(plan, map)) if host == "ios" => {
                 match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
-                    Ok(plan) => Some((host, plan, map, false)),
+                    Ok(plan) => Some((plan, map, false)),
                     Err(why) => {
                         target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
                         None
                     }
                 }
             }
-            Ok(Ordinary(plan, map)) => Some((host, plan, map, false)),
+            Ok(Ordinary(plan, map)) => Some((plan, map, false)),
             Ok(Collection(coll)) if host == "ios" => {
                 match exact_apple_tool::build::admit_ios_collection(&path, coll) {
-                    Ok((plan, map)) => Some((host, plan, map, true)),
+                    Ok((plan, map)) => Some((plan, map, true)),
                     Err(failure) => {
                         target_findings = failure.outcome().findings;
                         None
@@ -340,7 +349,7 @@ pub(super) fn check_source(
                         return None;
                     }
                 }
-                Some((host, coll.plan.into_plan(), coll.map, true))
+                Some((coll.plan.into_plan(), coll.map, true))
             }
             Err(errors) => {
                 report.diagnostics.retain(|d| d.error.is_warning());
@@ -354,7 +363,17 @@ pub(super) fn check_source(
                 }));
                 None
             }
+        }?;
+        // Scroll view selection also checks the app's bundle resources.
+        if host == "macos"
+            && (!direct_profile(request) || request.flags.get("unsigned") == Some(&true))
+        {
+            if let Err(why) = exact_macos::build::require_no_helper(map.compiled_app_root()) {
+                target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+                return None;
+            }
         }
+        Some((host, plan, map, is_origin))
     });
     let mut findings = Vec::with_capacity(report.diagnostics.len());
     let mut holes = Vec::new();
@@ -798,11 +817,14 @@ fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_synt
 }
 
 fn check_stdin() -> Result<String, Outcome> {
+    // Input that is not UTF-8 or is over the bound is the caller's, as for
+    // `--overlays-stdin`: a usage refusal, never `cli.internal`.
     read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {
         Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_INTERNAL,
+            ids::CLI_ARGUMENT_MALFORMED,
             format!("cannot read stdin: {e}"),
-        )])
+        )
+        .expected("UTF-8 text of at most 16 MiB")])
     })
 }
 
