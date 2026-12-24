@@ -1302,7 +1302,9 @@ component App
 
 On `focusout` and `blur`, the other element is where focus goes. On `focusin` and `focus`, it is where focus came from. Each listener gets `within = true` if that element is the listener itself or one of its descendants. This follows the document tree even for popovers and dialogs. No IDs are needed. If there is no other element, `within` is false.
 
-`target` is the focused control's ID, or `""` if it has none. On the web, `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. Native hosts always supply `none` for `relatedTarget` and refuse reads of `within` at check time.
+`target` is the focused control's ID, or `""` if it has none. On the web, `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
+
+Native hosts always supply `none` for `relatedTarget` and refuse reads of `within` at check time, including comparisons of whole events. You can compare the ID fields or check whether a saved event is `none`.
 
 ### Keys
 

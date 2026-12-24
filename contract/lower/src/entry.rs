@@ -549,6 +549,9 @@ fn lower_expanded<'a>(
         warnings::refusals_view(&full_ex.root.view)
     };
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
+    if let Some(sites) = &mut sites {
+        sites.connect_saved_focus(&plan);
+    }
     // Check every declaration before dropping private entries. Collection
     // envelopes also refer to actions by id outside the ordinary plan.
     if ordinary {

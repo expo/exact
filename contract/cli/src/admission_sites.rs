@@ -212,7 +212,7 @@ impl SourceMap {
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {
             errors.push(refusal(
                 "focus-within-target", read.first,
-                format!("`{target}` does not report the other focused element. Omit `FocusEvent.within` or target web."),
+                format!("`{target}` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web."),
             ));
         }
         if let Some(span) = sites.section_reorder {

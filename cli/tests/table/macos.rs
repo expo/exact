@@ -294,6 +294,10 @@ fn focus_within_requires_a_host_that_knows_both_elements() {
 "#;
     let web = check_focus("web", source);
     assert_eq!(web.verdict, Verdict::Pass, "{:?}", web.findings);
+    let compare = source
+        .replace("state open = true", "state last: FocusEvent? = none")
+        .replace("!e.within", "last != some(e)")
+        .replace("open = false", "last = some(e)");
     for host in ["ios", "macos", "android", "linux", "windows"] {
         let out = check_focus(host, source);
         let error = finding(&out, "[focus-within-target]").unwrap();
@@ -303,6 +307,15 @@ fn focus_within_requires_a_host_that_knows_both_elements() {
             error.message.contains("FocusEvent.within") && error.message.contains("target web")
         );
         if host != "windows" {
+            let out = check_focus(host, &compare);
+            assert!(finding(&out, "[focus-within-target]").is_some());
+            let presence = check_focus(host, &compare.replace("last != some(e)", "last == none"));
+            assert_eq!(
+                presence.verdict,
+                Verdict::Pass,
+                "{host} {:?}",
+                presence.findings
+            );
             let ids = source.replace("!e.within", "e.relatedTarget == none");
             let out = check_focus(host, &ids);
             assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);

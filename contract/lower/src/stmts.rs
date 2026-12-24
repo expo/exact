@@ -353,6 +353,9 @@ impl Lowerer<'_> {
                     }
                 }
                 if let Some(sites) = &mut self.sites {
+                    if crate::sites::carries_focus(&have, &self.types.shapes) {
+                        sites.focus_stores.insert(action);
+                    }
                     sites.writes.push((u64::from(asm.position()), *span));
                 }
                 asm.store_slot(self.slot_named(target));

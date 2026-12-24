@@ -46,6 +46,60 @@ export function registerSelectionRegressions({mode, app, column, editorSource, p
     }
   });
 
+  test(`${mode} focus within survives storage by an enclosing listener`, async () => {
+    const source = `component App
+  state last: FocusEvent? = none
+  state outside = false
+  action left(e: FocusEvent)
+    last = some(e)
+  action clear
+    last = none
+  action other(e: FocusEvent)
+    outside = !e.within
+  view
+    column
+      column focusout=left
+        button "First" focusout=clear
+        button "Second"
+      button "Outside" blur=other
+      text (match last { case some(saved) => (saved.within ? "in" : "out"), case none => "-" }) testId="events"
+`;
+    await page(mode, source, async p => {
+      await press(p, 'button');
+      for (const answer of ['in', 'out']) {
+        await key(p, 'Tab', 'Tab', 9);
+        expect((await read(p)).events).toBe(answer);
+      }
+    });
+    const ids = await publish(mode, source.replace('(saved.within ? "in" : "out")', 'saved.target'));
+    expect(ids.html.match(/currentTarget\.contains\(e\.relatedTarget\)/g)).toHaveLength(1);
+  });
+
+  test(`${mode} focus within distinguishes otherwise equal events`, async () => {
+    const source = `component App
+  state last: FocusEvent? = none
+  state events = ""
+  action save(e: FocusEvent)
+    last = some(e)
+  action compare(e: FocusEvent)
+    events = events + (last == some(e) ? "=" : "!")
+  view
+    column
+      column focusout=save
+        button "Start"
+      column focusout=compare
+        button "First"
+        button "Second"
+      button "Outside"
+      text events testId="events"
+`;
+    await page(mode, source, async p => {
+      await press(p, 'button');
+      for (let i = 0; i < 3; i++) await key(p, 'Tab', 'Tab', 9);
+      expect((await read(p)).events).toBe('!=');
+    });
+  });
+
   test(`${mode} focus within keeps unrelated listeners local`, async () => {
     const source = `component App
   state events = ""
