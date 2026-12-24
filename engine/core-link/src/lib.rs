@@ -18,7 +18,7 @@ mod android_url;
 mod android_url_tests;
 pub use android_url::android_open_url;
 mod appkit;
-pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
+pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_workspace_refusal};
 mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
