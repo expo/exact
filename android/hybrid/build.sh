@@ -63,35 +63,6 @@ if [ -f "$app_dir/delivery.json" ]; then
     echo "warning: The Android hybrid builder omits delivery.json, so this build cannot receive signed updates. See toolchain/guides/app.md." >&2
 fi
 
-pkg_override=$pkg
-if [ -f "$app_dir/app.json" ]; then
-    if [ -z "$pkg" ]; then
-        pkg=$(python3 - "$app_dir/app.json" <<'PYEOF'
-import json, re, sys
-with open(sys.argv[1]) as source:
-    manifest = json.load(source)
-host = manifest.get("host", {})
-if not isinstance(host, dict) or not isinstance(host.get("android", {}), dict):
-    sys.exit("Use an object for host.android in app.json")
-android = host.get("android", {})
-if "id" in android:
-    sys.exit("Use host.android.applicationId instead of host.android.id")
-if "applicationId" in android:
-    package = android["applicationId"]
-    if not isinstance(package, str) or not re.fullmatch(r"[A-Za-z]\w*(?:\.[A-Za-z]\w*)+", package, re.ASCII):
-        sys.exit("Invalid host.android.applicationId")
-    print(package)
-else:
-    print(manifest.get("app", {}).get("id") or manifest.get("id") or "org.exact.app")
-PYEOF
-)
-    fi
-    if [ -z "$app_name" ]; then
-        app_name=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("app",{}).get("name") or d.get("name") or "Exact")' "$app_dir/app.json")
-    fi
-fi
-pkg=$(printf '%s' "${pkg:-org.exact.app}" | tr '-' '_')
-app_name="${app_name:-Exact}"
 installed=0
 storage="$root/target/android"
 export_kit="${EXACT_ANDROID_EXPORT:-}"
@@ -112,6 +83,21 @@ host_tool() (
     exec cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p "$name" --bin "$name" -- "$@"
 )
+out_dir=$storage
+if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
+mkdir -p "$out_dir" "$storage"
+
+# The package and numeric fields cannot contain colons. The label can.
+format=apk
+if [ -n "$play_input" ]; then format=play; fi
+settings=$(host_tool exact-android-tool hybrid-manifest "$app_dir" "$format")
+IFS=: read -r app_id version_code version_name rest <<EOF
+$settings
+EOF
+pkg_override=$pkg
+pkg=$(printf '%s' "${pkg:-$app_id}" | tr '-' '_')
+app_name="${app_name:-${settings#*:*:*:}}"
+
 android_recipe() {
     # The version script's contents matter. Its absolute producer path does not.
     python3 -I - "$stage" "$1" "$links" "$profile" "$rustflags" "$cargo_feature_flags" "$api_level" <<'PYEOF'
@@ -150,8 +136,6 @@ select_android_library() (
 )
 out_apk="${out_apk:-$storage/$pkg.apk}"
 
-out_dir=$(dirname -- "$out_apk")
-mkdir -p "$out_dir" "$storage"
 out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd)
 out_apk="$out_dir/$(basename -- "$out_apk")"
 stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
@@ -366,6 +350,7 @@ has_keyboard=$(provider_flag keyboard)
 child_order=$(provider_flag child_order)
 material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
+tap_positions=$(provider_flag tap_positions)
 gestures=$(provider_flag gestures)
 field_length=$(provider_flag field_length)
 viewport_scheme=$(provider_flag viewport_scheme)
@@ -717,11 +702,13 @@ if [ "$profile" != host-dev ] && [ -n "$links" ]; then
         rustflags="--cfg exact_no_markdown $rustflags"
     fi
 fi
-if [ "$profile" != host-dev ] && [ "$gestures" = 0 ]; then
+if [ "$profile" = host-dev ]; then
+    field_length=1
+    tap_positions=1
+elif [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
 fi
-[ "$profile" != host-dev ] || field_length=1
 if [ "$field_length" = 1 ]; then
     rustflags="--cfg exact_field_length $rustflags"
 fi
@@ -811,6 +798,9 @@ for f in "$host_dir"/*.kt; do
         CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
         WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;
         ExactDocumentActivityStub.kt) [ ! -f "$nv_stage/src/document-activity" ] || f="$host_dir/window/ExactDocumentActivity.kt" ;;
+        GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
+        TapPositionsStub.kt) [ "$tap_positions" = 0 ] || f="$host_dir/gestures/TapPositions.kt" ;;
+        KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
@@ -887,9 +877,6 @@ for f in "$host_dir"/*.kt; do
     fi
     if [ "$has_layout_motion" = "1" ] && [ "$base" = "LayoutMotionStub.kt" ]; then
         f="$host_dir/layout/LayoutMotion.kt"
-    fi
-    if [ "$has_keyboard" = "1" ] && [ "$base" = "KeyboardMotionStub.kt" ]; then
-        f="$host_dir/keyboard/KeyboardMotion.kt"
     fi
     if [ "$has_field_sizing" = "1" ] && [ "$base" = "GrowingFieldStub.kt" ]; then
         f="$host_dir/fields/GrowingField.kt"
@@ -1177,7 +1164,7 @@ compile_host() {
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
             TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
-            ExactPickerHostStubKt.class CompositionStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
+            TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
             ExactPageStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
             ProgressStubKt.class \
@@ -1356,6 +1343,12 @@ fi
 set --
 if [ -f "$nv_stage/src/resources.zip" ]; then
     set -- --stable-ids "$nv_stage/src/resource-ids.txt" "$nv_stage/src/resources.zip"
+fi
+if [ -n "$version_code" ]; then
+    set -- "$@" --version-code "$version_code"
+fi
+if [ -n "$version_name" ]; then
+    set -- "$@" --version-name "$version_name"
 fi
 "$build_tools/aapt2" link \
     -I "$android_jar" \
