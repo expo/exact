@@ -1213,7 +1213,7 @@ fn a_listener_observes_the_native_clip_while_the_landing_uses_the_new_extent() {
     let source = source("scroll=moved", 200)
         .replace(
             "  action jump",
-            "  state seen = 0\n  action moved(x: number, y: number)\n    seen = y\n  action jump",
+            "  state seen = \"\"\n  action moved(x: number, y: number, e: ScrollEvent)\n    seen = `${y}:${e.firstVisibleKey ?? \"-\"}`\n  action jump",
         )
         .replace("text \"Jump\"", "text \"Jump\" testId=`seen-${seen}`");
     let mut lab = Lab::from_source(&source, Some(0.));
@@ -1225,7 +1225,10 @@ fn a_listener_observes_the_native_clip_while_the_landing_uses_the_new_extent() {
     assert_eq!(row.total, 3040.);
     assert!(lab.mounted("item-187"), "live clip");
     assert!(lab.mounted("item-263"), "corrected clip");
-    assert!(lab.mounted("seen-7480"), "native scroll listener");
+    // AppKit draws the new rows in place. Mobile hosts translate them.
+    let first = if cfg!(exact_host_appkit) { 111 } else { 187 };
+    let seen = format!("seen-7480:{first}");
+    assert!(lab.mounted(&seen), "native scroll listener");
     lab.engine.set_scroll_interactive(false);
     lab.scroll(7480., 10840.);
     lab.answer(row, 3040., 10520.);

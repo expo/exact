@@ -51,6 +51,18 @@ impl Case {
     mixed = true
   action trim:
     first = 8
+  state added = 0
+  action fork:
+    first = -20
+    extra = 20
+    added = 20
+  action wedge:
+    extra = 40
+    added = 40
+  state swollen = false
+  action burst:
+    first = -2
+    swollen = true
   view:
     column width="100%" height="100%":
       button "page" press=page testId="page"
@@ -60,9 +72,12 @@ impl Case {
       button "splice" press=splice testId="splice"
       button "replace" press=replace testId="replace"
       button "grow" press=grow testId="grow"
+      button "fork" press=fork testId="fork"
+      button "wedge" press=wedge testId="wedge"
+      button "burst" press=burst testId="burst"
       list virtualized=true testId="list" width="100%" listStyle="none" estimated-item-height={height} height=(mixed ? 200 : {port}) scrollFollowEnd={follow}:
-        for i in range({count} + extra - first) key=(edit == 1 && i + first <= 11 ? i + first - 1 : edit == 2 && i >= 18 && i <= 22 ? 200 + i : i + first):
-          row width="100%" height=(mixed && i + first == 20 ? 60 : {height}) testId=`row-${{i + first}}`
+        for i in range({count} + extra - first) key=(edit == 1 && i + first <= 11 ? i + first - 1 : edit == 2 && i >= 18 && i <= 22 ? 200 + i : added > 0 && i + first >= 12 ? (i + first < 12 + added ? 1000 + i : i + first - added) : i + first):
+          row width="100%" height=(mixed && i + first == 20 ? 60 : swollen && i + first == 20 ? 640 : {height}) testId=`row-${{i + first}}`
 "#, page = if height == 80 {20} else {2})).unwrap();
         let mut engine = CoreEngine::new(
             &plan,
@@ -293,13 +308,19 @@ impl Case {
         self.send(host, "begin");
         for word in steps.split_whitespace() {
             match word {
-                "append" | "page" | "resize" | "trim" | "splice" | "replace" | "grow" => {
+                "append" | "page" | "resize" | "trim" | "splice" | "replace" | "grow" | "fork"
+                | "wedge" => {
                     let node = self.find(word);
                     self.event(Event::Press { node });
                     self.take();
                     assert!(self.flight.is_some());
                 }
+                "take" => self.take(),
                 "drain" => self.drain(host),
+                _ if word.starts_with('+') => {
+                    let node = self.find(&word[1..]);
+                    self.event(Event::Press { node });
+                }
                 "queue" | "lift" | "flush" | "range" => self.send(host, word),
                 "ack" => self.ack(),
                 _ if word.starts_with(['=', '~']) => {
@@ -402,6 +423,44 @@ pub fn exercise(command: &mut Command) {
             40,
             false,
             "page =80 trim =-400 -200 lift queue",
+            0.,
+        ),
+        // The reader moved up a row before an edit that splits the view. More
+        // rows above the split are visible there than where Core published.
+        (400., 200, 40, false, "-40 fork =800 lift queue", 1160.),
+        (
+            400.,
+            200,
+            40,
+            false,
+            "-40 wedge =0 lift queue drain append =0",
+            360.,
+        ),
+        // A report after an edit anchors at its own rows.
+        (
+            700.,
+            200,
+            40,
+            false,
+            "append +burst ~0 170 flush ack take =680 lift queue",
+            1550.,
+        ),
+        // Core stays at a reported start. Before that report the rows on
+        // screen keep their place.
+        (
+            400.,
+            200,
+            40,
+            false,
+            "trim =-320 -300 resize =400 lift queue",
+            400.,
+        ),
+        (
+            400.,
+            200,
+            40,
+            false,
+            "trim =-320 -300 flush resize =0 lift queue",
             0.,
         ),
         (

@@ -83,7 +83,7 @@ internal class ListPlacement {
         fun resolve(scene: SceneState, list: SceneNode, next: Request): Request {
             if (!holding || next.end || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
             val held = held()
-            val start = list.scrollY + held
+            val start = (list.scrollY + held).coerceAtLeast(0.0)
             val votes = HashMap<Int, Int>()
             var count = 0
             var top = Float.POSITIVE_INFINITY
@@ -111,7 +111,7 @@ internal class ListPlacement {
                 if (old.values.none { it.y < start + viewport && it.y + it.height > start }) return next
             }
             val shift = votes.entries.firstOrNull { it.value > count / 2 }?.key ?: first
-            return next.copy(shownShift = held + shift / 64.0)
+            return next.copy(shownShift = start - list.scrollY + shift / 64.0)
         }
     }
 

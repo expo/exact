@@ -845,7 +845,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 old.port.map_or(height, |s| s.0),
                 old.follow_anchor(),
             )?;
-            if !report && old.remeasure && !anchor.follows_end {
+            if report {
+                // The edit's rows were visible at an earlier offset.
+                next.placement.shown = None;
+            } else if old.remeasure && !anchor.follows_end {
                 next.remember_rows(&index, offset - previous_leading);
             }
             index.set_padding(leading, trailing);

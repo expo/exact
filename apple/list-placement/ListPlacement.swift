@@ -150,7 +150,7 @@ extension SessionView {
       let node = snapshot.node(id)
     else { return }
     let state = ListPlacementHost.on(snapshot).state(id, node.generation)
-    guard sequence > state.sequence else { return }
+    guard sequence > state.sequence, sequence != state.resolved?.sequence else { return }
     state.incoming = sequence
     state.origin = scroll.contentOffset.y
     state.visible.removeAll(keepingCapacity: true)
@@ -194,7 +194,7 @@ extension SessionView {
     state.pendingHeight = nil
     guard size.height < scroll.contentSize.height,
       let row: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement),
-      row.sequence > state.sequence, row.kind == 1, state.shift(row) < 0
+      row.sequence > state.sequence, row.kind == 1, state.shift(row) != 0
     else { return size }
     state.pendingHeight = size.height
     return CGSize(width: size.width, height: scroll.contentSize.height)
@@ -245,18 +245,23 @@ extension SessionView {
   }
 
   /// A status bar tap names a destination even if it interrupts deceleration.
-  func revealListStart(_ scroll: UIScrollView) {
+  /// Refuse it when translated rows already show the start.
+  func revealListStart(_ scroll: UIScrollView) -> Bool {
     let id = UInt32(clamping: scroll.tag)
-    guard let snapshot else { return }
+    guard let snapshot else { return true }
     let host = ListPlacementHost.existing(on: snapshot)
-    let shown = scroll.contentOffset.y + (host?.existingState(id)?.translation ?? 0)
-    guard shown + scroll.adjustedContentInset.top > 0 else { return }
+    let translation = host?.existingState(id)?.translation ?? 0
+    let shown = scroll.contentOffset.y + translation
+    guard shown + scroll.adjustedContentInset.top > 0 else { return translation == 0 }
     beginListGesture(scroll)
-    guard let state = ListPlacementHost.existing(on: snapshot)?.existingState(id) else { return }
+    guard let state = ListPlacementHost.existing(on: snapshot)?.existingState(id) else {
+      return true
+    }
     // Start UIKit's animation at the displayed position. Passive requests
     // arriving during the animation cannot redirect it.
     applyListPlacements(revealing: id)
     state.revealingStart = true
+    return true
   }
 
   // A resize can call the delegate during a drag. Only a physical step or

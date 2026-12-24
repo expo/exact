@@ -185,7 +185,7 @@ extension SessionView: UIScrollViewDelegate {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return false }
     interruptEndReveal(scroll)
-    revealListStartHook(self, scroll)
+    guard revealListStartHook(self, scroll) else { return false }
     if scroll.contentOffset.y + scroll.adjustedContentInset.top > 0 {
       reports.scrollingToTop.insert(id)
     }
@@ -444,7 +444,7 @@ private func listMovementHook(_: some UIView, _: UIScrollView, _ active: Bool, _
   active
 }
 private func boundListDragHook(_: some UIView, _: UIScrollView) {}
-private func revealListStartHook(_: some UIView, _: UIScrollView) {}
+private func revealListStartHook(_: some UIView, _: UIScrollView) -> Bool { true }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
 private func resetAuthoredSwipe(_: some UIView, _: UIScrollView) {}

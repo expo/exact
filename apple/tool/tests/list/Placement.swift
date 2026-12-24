@@ -317,7 +317,7 @@ var answers = [(sequence: UInt32, run: UInt32, offset: Double, cancelled: Bool)]
   beginListGestureHook(view, scroll)
   place(1, kind: 1)
   check(!listMovementHook(view, scroll, true, false), "a range update became movement")
-  revealListStartHook(view, scroll)
+  check(revealListStartHook(view, scroll), "a tap below the start was refused")
   scroll.contentOffset.y = 0
   resumeListPlacementsHook(view, scroll)
   DispatchQueue.main.drain()
@@ -449,7 +449,7 @@ shrink(duringDrag: true, recycle: true)
   boundListDragHook(view, scroll)
   check(abs(shown + 20) < 0.01, "a prepend suppressed native overscroll")
   scroll.contentOffset.y = 0
-  revealListStartHook(view, scroll)
+  _ = revealListStartHook(view, scroll)
   check(abs(shown - 1600) < 0.01 && row.layer.position.y == 0, "a reveal lost the shown origin")
   check(answers.last?.offset == shown, "the reveal acknowledged the old offset")
   scroll.contentOffset.y = 120
@@ -461,3 +461,49 @@ shrink(duringDrag: true, recycle: true)
   check(shown == 0, "the reveal failed to settle at the start")
 }
 delivery()
+
+// Deceleration can meet an edit that shortens the list below the clip.
+@MainActor func coast(total: Float, height: CGFloat) -> (SessionView, UIScrollView, UIView) {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  let row = UIView(10)
+  scroll.subviews = [row]
+  view.views[10] = row
+  scroll.bounds.size.height = 300
+  scroll.contentSize.height = 1000
+  scroll.contentOffset.y = 440
+  snapshot.wrappers[10] = .init(y: 440, height: 300)
+  beginListGestureHook(view, scroll)
+  scroll.isDecelerating = true
+  let next = ExactSceneScrollPlacement(sequence: 1, kind: 1, input_epoch: 1, run: 1, total: total)
+  captureListPlacementsHook(view, Revision(scroll_placements: [next]))
+  snapshot.row = next
+  snapshot.wrappers[10]!.y += total
+  snapshot.size.height = height
+  noteListPlacementsHook(view, Revision())
+  scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
+  stageListPlacementsHook(view)
+  applyListPlacementsHook(view)
+  return (view, scroll, row)
+}
+@MainActor func shorten() {
+  // Forty points arrive above and 520 leave below. The list ends at 220.
+  var (view, scroll, row) = coast(total: 40, height: 520)
+  check(
+    scroll.contentOffset.y == 180 && row.layer.position.y == -40,
+    "the shorter end counted twice at \(scroll.contentOffset.y)")
+  scroll.contentOffset.y = 100
+  scroll.isDecelerating = false
+  resumeListPlacementsHook(view, scroll)
+  DispatchQueue.main.drain()
+  check(scroll.contentOffset.y == 140, "the coast could not return from the shorter end")
+
+  (view, scroll, row) = coast(total: -320, height: 680)
+  scroll.contentOffset.y = 320
+  check(!revealListStartHook(view, scroll), "a tap animated away from the visible start")
+  view.snapshot = Snapshot()
+  scroll.contentOffset.y = 0
+  check(revealListStartHook(view, scroll), "a tap at the native start was refused")
+}
+shorten()
