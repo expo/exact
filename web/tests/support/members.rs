@@ -73,7 +73,7 @@ fn version_arms(page: &str, code: &str) -> BTreeMap<String, BTreeSet<String>> {
             Some(table) => {
                 let (_, table) = page
                     .split_once(&format!("{table}={{__proto__:null,"))
-                    .unwrap();
+                    .unwrap_or_else(|| panic!("no table of arms {table} in {code}"));
                 table.split_once('}').unwrap().0
             }
             None => names,
