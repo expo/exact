@@ -126,7 +126,7 @@ pub struct Compiled {
     portable: Admissions,
     native: Admissions,
     dev: DevState,
-    view_declarations: Option<contract::test_views::Declarations>,
+    view_map: Option<Box<SourceMap>>,
 }
 
 impl Compiled {
@@ -214,7 +214,11 @@ impl Compiled {
         let manifest = map.compiled_app_root().join("app.json");
         Ok(Self {
             clipboard_writer: exact_core_link::app_clipboard_writer(&plan, &manifest),
-            view_declarations: (!plan.views.is_empty()).then(|| map.test_view_declarations()),
+            view_map: plan
+                .views
+                .iter()
+                .any(|v| plan.str(v.package).starts_with("local/"))
+                .then(|| Box::new(map.clone())),
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),
@@ -226,7 +230,7 @@ impl Compiled {
 #[derive(Clone)]
 pub(super) struct DevState {
     pub(super) authored: bool,
-    views: Option<Rc<BTreeMap<String, contract::test_views::View>>>,
+    views: Option<Rc<BTreeMap<String, views::View>>>,
     focused: Option<Mount>,
     autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
@@ -543,8 +547,8 @@ impl CoreEngine {
         let mut dev = app.dev.clone();
         dev.authored = test;
         if test {
-            if let Some(declarations) = &app.view_declarations {
-                let views = declarations.load(plan)?;
+            if let Some(map) = &app.view_map {
+                let views = views::load(map, plan)?;
                 if !views.is_empty() {
                     dev.views = Some(Rc::new(views));
                 }

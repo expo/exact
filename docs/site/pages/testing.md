@@ -165,6 +165,15 @@ test "Open the control":
   expect state active == true
 ```
 
+Use the test ID to choose an instance. A tap also accepts a unique
+accessible name when no test ID matches. An explicit `aria-label` takes
+precedence over the fixture's `name`, which reads a `string` or
+`option<string>` prop. A missing value supplies no name.
+
+If the view binds `press`, that action runs on a tap. Otherwise, bind the
+event named by `tap` to a typed action. A raw `message` listener can
+receive other messages on the same view.
+
 For a touch drag, supply `down`, `move` and `up` together. Each takes the
 same form as `tap`. Use `"args": []` for an event with no payload. For a
 point, use `"args": [{"x":"$x","y":"$y"}]`. A step such as
@@ -173,9 +182,10 @@ point, use `"args": [{"x":"$x","y":"$y"}]`. A step such as
 100 ms later. Coordinates are relative to the view.
 
 Hostless `exact test` and the authored tests in `exact verify` check the
-event arguments against the handler. Keep the fixture at or below 64 KiB.
-Omit it to leave the view without simulated gestures. Run the app on
-the target host to check its gesture recognizer and accessible name.
+event arguments against the handler. Use a regular file of at most 64 KiB
+without symlinks in the module path. Omit it to leave the view without
+simulated gestures. Run the app on the target host to check its gesture
+recognizer and accessible name.
 
 ### Test an account collection
 

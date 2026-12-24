@@ -443,12 +443,8 @@ fn seeded_local_view_fixtures_bind_live_gestures_and_check_the_payload() {
     let result = run(&app);
     assert_eq!(result.text, "3 tests, 0 failed", "{:?}", result.findings);
 
-    let dir = Dir::fresh().unwrap();
+    let dir = voice_copy(&app);
     let root = &dir.0;
-    std::fs::create_dir_all(root.join("modules/sensor")).unwrap();
-    for file in ["app.json", "app.contract", "modules/sensor/module.contract"] {
-        std::fs::copy(app.join(file), root.join(file)).unwrap();
-    }
     let test = root.join("app.test.contract");
     std::fs::write(&test, "test \"input\"\n  tap \"open\"\n").unwrap();
     let refusal = |expected: &str| {
@@ -459,6 +455,9 @@ fn seeded_local_view_fixtures_bind_live_gestures_and_check_the_payload() {
         );
     };
     refusal("Tap was refused");
+    std::fs::write(&test, "test \"drag\"\n  tap \"open\" drag 0 -80\n").unwrap();
+    refusal("views.test.json");
+    std::fs::write(&test, "test \"input\"\n  tap \"open\"\n").unwrap();
     let file = "modules/sensor/views.test.json";
     let fixture = root.join(file);
     for (binding, why) in [
@@ -496,12 +495,77 @@ component App:
   view:
     column:
       test-sensor(label="Unbound", message=raw, testId="open")
+      test-sensor(label="Fallback", role="button", aria-label="Close", press=retire, testId="direct")
       if visible:
         test-sensor(label="Drag", started=retire, width=80, height=48, testId="drag")
 "#,
     )
     .unwrap();
     refusal("Bind the declared view event");
-    std::fs::write(test, "test \"unmount\"\n  tap \"drag\" drag 0 -80\n").unwrap();
+    std::fs::write(&test, "test \"unmount\"\n  tap \"drag\" drag 0 -80\n").unwrap();
     refusal("touch Move refused");
+    std::fs::write(
+        test,
+        r#"test "direct press"
+  expect name "direct" == "Close"
+  tap "direct"
+  expect state visible == false
+"#,
+    )
+    .unwrap();
+    let direct = run(root);
+    assert_eq!(direct.text, "1 tests, 0 failed", "{:?}", direct.findings);
+}
+
+fn voice_copy(app: &Path) -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::create_dir_all(dir.0.join("modules/sensor")).unwrap();
+    for file in ["app.json", "app.contract", "modules/sensor/module.contract"] {
+        std::fs::copy(app.join(file), dir.0.join(file)).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn seeded_local_view_fixtures_check_the_file_and_its_declarations() {
+    use std::fs;
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/voice");
+    let dir = voice_copy(&app);
+    let module = dir.0.join("modules/sensor");
+    let source = module.join("module.contract");
+    let text = fs::read_to_string(&source).unwrap();
+    fs::write(source, format!("{text}    prop muted: bool = false\n")).unwrap();
+    let mode = CompileMode::Authored;
+    let compiled = mode.compiled(&dir.0).unwrap();
+    let load = || mode.start(&compiled, 1);
+    let file = module.join("views.test.json");
+    let refused = |why: &str| {
+        let error = load().err().expect("invalid view fixture accepted");
+        assert!(error.contains(why), "{error}");
+    };
+    for (json, why) in [
+        (r#"{"unknown":{}}"#, "use a view declared in local/sensor"),
+        (r#"{"test-sensor":{"name":"muted"}}"#, "string prop"),
+        (
+            r#"{"test-sensor":{"down":{"event":"started","args":[]}}}"#,
+            "supply down, move and up",
+        ),
+    ] {
+        fs::write(&file, json).unwrap();
+        refused(why);
+    }
+    let valid = "{}".to_owned() + &" ".repeat(64 * 1024 - 2);
+    fs::write(&file, format!("{valid} ")).unwrap();
+    refused("64 KiB");
+    fs::write(&file, valid).unwrap();
+    load().unwrap();
+    #[cfg(unix)]
+    for path in [file, module, dir.0.join("modules")] {
+        let saved = dir.0.join("saved");
+        fs::rename(&path, &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, &path).unwrap();
+        refused("regular file");
+        fs::remove_file(&path).unwrap();
+        fs::rename(saved, path).unwrap();
+    }
 }

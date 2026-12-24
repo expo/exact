@@ -1,7 +1,7 @@
 type Point = { x: number, y: number }
 module:
   view test-sensor:
-    prop label: string
+    prop label: option<string>
     event activated(value: bool)
     event started()
     event moved(point: Point)

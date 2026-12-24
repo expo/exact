@@ -7,6 +7,8 @@ component App:
   state releasedAt = 0
   action activate(value: bool):
     active = value
+  action raw(text: string):
+    trace = text
   action start:
     trace = "started"
   action move(point: Point):
@@ -17,7 +19,7 @@ component App:
     trace = trace + " released"
   view:
     column:
-      voice-control(label="Record", activated=activate, started=start, moved=move, finished=finish, width=80, height=48, testId="open")
+      voice-control(label="Record", message=raw, activated=activate, started=start, moved=move, finished=finish, width=80, height=48, testId="open")
       text trace testId="trace"
       Switch(id="first")
       Switch(id="second")

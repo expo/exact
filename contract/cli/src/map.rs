@@ -22,8 +22,6 @@ mod plan_map;
 mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
-#[path = "test_views.rs"]
-pub mod test_views;
 
 pub(crate) use admission_sites::check_saved_host_support;
 pub use admission_sites::{binding_declarations, cache_only_image};
@@ -267,6 +265,19 @@ impl SourceMap {
     /// The app directory the compiler used for the manifest and local resources.
     pub fn compiled_app_root(&self) -> &Path {
         &self.graph_base.app_root
+    }
+
+    /// Look up the declaration by the local name, independent of the import alias.
+    pub fn local_view(
+        &self,
+        package: &str,
+        name: &str,
+    ) -> Option<&crate::package_views::PackageView> {
+        let tag = exact_module_schema::local::view_tag(package, name);
+        self.sources
+            .views
+            .get(&tag)
+            .filter(|v| v.package == package)
     }
 
     /// Literal SVG image sources relative to the app, including missing files.

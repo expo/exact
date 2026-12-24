@@ -231,10 +231,11 @@ where
         let session = self.session.as_ref().unwrap();
         let id = session.reader().resolve(touch.node).unwrap();
         let kind = pointer_kind(phase);
-        if let Some(payload) = self.view_message(id, kind, Some(local)) {
-            return self.deliver_view_message(id, payload, writes);
+        let bound = session.handler(id, kind).is_some();
+        if let Some(verdict) = self.deliver_view_message(id, kind, Some(local), writes) {
+            return verdict;
         }
-        if session.handler(id, kind).is_none() {
+        if !bound {
             return Verdict::Accepted;
         }
         let button = if phase == TouchPhase::Move { -1. } else { 0. };

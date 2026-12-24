@@ -1,7 +1,8 @@
 test "voice control":
   expect name "open" == "Record"
-  tap "open"
+  tap "Record"
   expect state active == true
+  expect state trace == ""
   expect no requests
 
 test "only the selected mount changes its label":
