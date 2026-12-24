@@ -1552,6 +1552,10 @@ Keep eligible grouped headers at the adjusted leading edge of their own clip vie
 
 Placement returns the absolute origin of the child, including offsets from flattened boxes. Snap the absolute leading and trailing edges. Subtract the snapped parent origin for local placement. Adjacent boxes must agree at a fractional boundary on both 1× and 2× displays.
 
+On `SceneBoxView`, give a visible uniform border a minimum width of one device pixel. Limit the minimum to half the shorter side so the stroke of a one-pixel rounded box stays visible. Preserve wider authored strokes. Keep layout and hit bounds in points. A display scale change requests a repaint only when the visible width changes.
+
+Check both the backing layer and the rounded fill across display changes and at 25%, 200% and 100% page zoom. Sample each edge of an opaque half-point border at its midpoint for full opacity at 1× and 2×. Shrink a rounded box to one pixel, change scales and restore its size. Check that a transparent border and a one-point border require no repaint between 2× and 1× at normal zoom.
+
 #### Scroll indicators
 
 For a scroll view or list with `scrollbar-width`, use AppKit’s own scrollers on both axes. Choose the small control size for `thin`, the regular size for `auto` and remove the scrollers for `none`. Keep the document, scroll range, automatic inset policy and scroller insets intact. Let AppKit keep auto-hiding visible scrollers. Check the clip bounds before and after each switch and scroll an offscreen rectangle into view with and without indicators. The worker list check restores thin scrollers on the same view after a button press.
