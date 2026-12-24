@@ -444,12 +444,8 @@ impl Active {
             }
         }
         let mut helpers = crate::expr::Helpers::default();
-        let mut js = match &census.fragment {
-            Some(id) if crate::control::submit::needed(plan) => {
-                format!("const r={};", crate::embed_build::fragment_root(id))
-            }
-            _ => "const r=document.currentScript.parentElement;".to_string(),
-        };
+        let root = crate::embed_build::script_root(census.fragment.as_deref());
+        let mut js = format!("const r={root};");
         let mut buttons = self
             .handlers
             .iter()
@@ -820,6 +816,7 @@ impl Active {
             "r.exact={verdict:'Accepted',deliveries:[],work:[],cancelled:[]};",
         );
         if let Some(node) = single {
+            js.push_str(cold.retire_recorder());
             js.push_str(&crate::control::drain_button(
                 &format!("n{node}"),
                 &format!("n{node}.onclick"),
@@ -1321,16 +1318,11 @@ fn can_move_focus(plan: &Plan, embedded: bool) -> bool {
                     Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
                 ) || crate::plan::bindings(plan, &node).any(|b| {
                     b.kind == BindingKind::Prop
-                        && matches!(
-                            PropId::from_wire(b.id),
-                            // The text of a markup can have links.
-                            Some(
-                                PropId::Href
-                                    | PropId::TabIndex
-                                    | PropId::ReorderFor
-                                    | PropId::Markup
-                            )
-                        )
+                        && match PropId::from_wire(b.id) {
+                            Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
+                            Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
+                            _ => false,
+                        }
                 }) || crate::projection::props::dialog(plan, &node)
                     || crate::press_keys::can_stop(plan, site);
                 holds
