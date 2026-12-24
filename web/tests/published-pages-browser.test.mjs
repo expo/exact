@@ -583,11 +583,33 @@ ${read}  action edit(value: string):
     nav = go(nav, "/private")
 ${follow}  view:
     column navigationKey=\`\${top(nav).id}\` navigate=follow:
-${view}`, '/private', async page => {
+${view}`, '/private', async (page, mode) => {
   const main = page.locator('h1, a');
-  await main.filter({hasText: 'login'}).waitFor();
-  expect(await main.allTextContents()).toEqual(['login']);
-  expect(new URL(page.url()).pathname).toBe('/login');
+  const onlyLogin = async () => {
+    await main.filter({hasText: 'login'}).waitFor();
+    expect(await main.allTextContents()).toEqual(['login']);
+    expect(new URL(page.url()).pathname).toBe('/login');
+  };
+  await onlyLogin();
+  if (mode === 'development' || !name.startsWith('refused-file')) return;
+  // The same visit while the login page's file fails to load once, and while the fragment changes
+  // before that file arrives.
+  for (const trouble of ['lost', 'moved']) {
+    let met = false;
+    await page.route('**/*.js', async route => {
+      const response = await route.fetch();
+      if (!met && (await response.text()).includes('Field 20 of the login page')) {
+        met = true;
+        if (trouble === 'lost') return route.abort();
+        await page.evaluate(() => { location.hash = 'part'; });
+      }
+      return route.fulfill({response});
+    });
+    await page.goto(new URL('/private', page.url()).href);
+    await onlyLogin();
+    expect(met).toBe(true);
+    await page.unroute('**/*.js');
+  }
 });
 
 published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
