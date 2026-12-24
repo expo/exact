@@ -196,7 +196,7 @@ fn comparison_css(
 // The browser lifts these elements out of a container that may have cleared its edges.
 const TOP_LAYER: &str = ":where(:modal,:popover-open)";
 
-pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, sheets: bool) {
+pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, sheet: Option<&str>) {
     use std::fmt::Write;
     write!(css, "{selector},{TOP_LAYER}{{").unwrap();
     for edge in Edge::ALL.map(Edge::name) {
@@ -204,9 +204,9 @@ pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, shee
     }
     region_aliases(css, selected);
     write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height,0px);}}").unwrap();
-    if sheets {
+    if let Some(sheet) = sheet {
         // The compact sheet starts below the unsafe band. The centered card clears all edges.
-        css.push_str(":where([data-route-modal][navigationpresentation=modal]){");
+        write!(css, ":where([data-route-modal]{sheet}){{").unwrap();
         write!(css, "{LOCAL_PREFIX}top:0px;").unwrap();
         for edge in ["right", "bottom", "left"] {
             write!(
@@ -219,16 +219,18 @@ pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, shee
         css.push('}');
     }
     if selected >= INLINE {
-        inline_insets(css, selector, selected, sheets);
+        inline_insets(css, selector, selected, sheet);
     }
 }
 
 // A sheet may inherit direction but supply a different safe area. A child
 // can do the reverse. Rebind aliases only at those two kinds of boundary.
-fn inline_insets(css: &mut String, root: &str, selected: u32, sheets: bool) {
+fn inline_insets(css: &mut String, root: &str, selected: u32, sheet: Option<&str>) {
     use std::fmt::Write;
     let mut boundaries = root.to_string();
-    boundaries.push_if(sheets, ",[data-route-modal][navigationpresentation=modal]");
+    if let Some(sheet) = sheet {
+        write!(boundaries, ",[data-route-modal]{sheet}").unwrap();
+    }
     for style in [false, true] {
         for (dir, rtl) in [("ltr", 0), ("rtl", 1)] {
             let selector = if style {
@@ -571,7 +573,7 @@ impl super::Page {
 }
 
 /// Collected from cold elements and live templates for one publication.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct LayoutDefaults {
     pub(crate) markdown: crate::markup::Markers,
     heading: bool,
@@ -580,6 +582,14 @@ pub(crate) struct LayoutDefaults {
 }
 
 impl LayoutDefaults {
+    pub(crate) fn include(&mut self, other: &Self) {
+        self.markdown.outside |= other.markdown.outside;
+        self.markdown.inside |= other.markdown.inside;
+        self.heading |= other.heading;
+        self.button |= other.button;
+        self.rule |= other.rule;
+    }
+
     pub fn mark(
         &mut self,
         tag: &str,

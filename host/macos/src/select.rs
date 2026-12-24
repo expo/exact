@@ -49,6 +49,7 @@ macro_rules! selection_flags {
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
             pub route_heights: Vec<(u32, String)>,
+            pub form_widths: Vec<(u32, f64)>,
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
             pub reader_messages: Vec<usize>,
@@ -147,7 +148,7 @@ macro_rules! selection_flags {
                 add("store", mac_store.is_some() || mac_store_package.is_some() || !mac_store_sources.is_empty());
                 add("launch", !self.launch.is_empty());
                 add("tooltip_delays", self.archive_plan.interest && self.tooltip_delays != [None; 2]);
-                add("route_heights", !self.route_heights.is_empty());
+                add("route_heights", !self.route_heights.is_empty() || !self.form_widths.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
                     || !self.reader_messages.is_empty() || !self.reader_closes.is_empty());
                 flags
@@ -173,8 +174,8 @@ selection_flags! {
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         selection_events: true,
+        composition: true [shown] from handles(plan, &[Compositionend]),
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
-        composition: false,
         field_length: false,
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
@@ -195,6 +196,7 @@ selection_flags! {
         delivery_check: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         orientationlock: false,
+        field_decorations: false,
         clipboard_writer: false from exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         leading_titles: false,
@@ -245,6 +247,7 @@ selection_flags! {
         caret_color: true derived(base.field && has_style(plan, StyleId::CaretColor)),
         appearance: true from selection::appearance(plan),
         visual_effects: true [hint] => "macosHasVisualEffects" from selection::visual_effects(plan),
+        swipe_actions: true [hint] from presentation::has_swipe_groups(plan),
         snap: true [hint] => "macosHasSnap" from selection::snap(plan),
         scroll_indicators: true => "macosHasScrollIndicators" from selection::scroll_indicators(plan),
         scroll_policy: true [hint] from selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES),
@@ -262,7 +265,7 @@ selection_flags! {
         native_chain: true from selection::native_chain(plan),
         auxiliary_areas: true from exact_core_plan::geometry_auxiliary(plan),
         opening_cover: false,
-        window_page: true from plan.resources.iter()
+        window_page: true from plan.has_live_sources() || plan.resources.iter()
             .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None)),
         window_name: true from selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
         keep_running: true from config.window.keep_running,
@@ -343,6 +346,11 @@ selection_flags! {
         header_subtitle: true from selection::header_subtitle(plan),
         search_controls: true [hint] from selection::search_controls(plan),
         header_search: true derived(base.nav_chrome && base.field && selection::header_search(plan)),
+        first_click: true from plan.bindings.iter()
+            .any(|b| b.is_prop(PropId::Href) && b.direct_text(plan) != Some(""))
+            || ["Button", "Pressable"].iter().any(|kind| selection::native(plan, kind))
+            || exact_core_plan::native_tables::listeners(plan, Press)
+                .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
         drag_links: true from selection::drag_links(plan),
         local_drops: true from selection::local_drops(plan),
@@ -640,6 +648,11 @@ pub(crate) fn select_with_modules(
         && exact_core_plan::native_tables::opening_viewport_cover(plan);
     s.image_data = images && exact_apple_tool::build::uses_image_data(plan);
     if s.route_sheets {
+        s.form_widths.extend(
+            plan.route_form_widths
+                .iter()
+                .map(|s| (s.route.0 + 1, s.width)),
+        );
         for (index, route) in plan.routes.iter().enumerate() {
             let first = plan
                 .str(route.detents)

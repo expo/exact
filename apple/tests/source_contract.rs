@@ -174,6 +174,7 @@ fn swift_files_are_formatted() {
     let mut unformatted = Vec::new();
     let folders = [
         "swift",
+        "scene",
         "share",
         "controls",
         "auth/swift",
