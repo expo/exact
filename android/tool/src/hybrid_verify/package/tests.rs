@@ -369,8 +369,13 @@ fn source_build_packages_paragraph_from_checkout() {
 fn build_source_fixture(body: &str, export: &str) {
     let dir = tempfile::tempdir().unwrap();
     write_app(dir.path(), body);
+    let manifest =
+        r#"{"app":{"id":"com.exact.hello","name":"Hello"},"icons":[{"src":"assets/sample.png"}]}"#;
+    fs::write(dir.path().join("app.json"), manifest).unwrap();
     let apk = package_source(dir.path());
     let bytes = fs::read(&apk).unwrap();
+    let icon = b"res/mipmap-anydpi-v26/exact_app_icon.xml";
+    assert!(bytes.windows(icon.len()).any(|w| w == icon));
     let zip = verify::zip_directory(Cursor::new(&bytes)).unwrap();
     let lib = zip
         .entries(&bytes, None, INVALID_ZIP)
