@@ -342,3 +342,6 @@ component App:
     assert_eq!(height(&session), 20.);
     assert_eq!(session.slot(SlotsId(0)), Some(&Value::str("20px")));
 }
+
+#[path = "state/design.rs"]
+mod design;
