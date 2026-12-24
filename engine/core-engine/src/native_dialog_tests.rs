@@ -655,7 +655,7 @@ component App:
 #[test]
 fn a_header_default_survives_validation_and_cancel_replacement() {
     let mut host = presented(include_str!(
-        "../../../apps/apple-navigation/editor.contract"
+        "../../../apps/apple-navigation/sheet-editor/app.contract"
     ));
     for (op, disabled) in [
         (Op::Press("edit"), true),

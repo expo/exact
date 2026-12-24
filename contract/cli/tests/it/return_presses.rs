@@ -62,14 +62,16 @@ component App:
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
     let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
     for host in ["macos", "ios", "web", "android", "windows", "linux"] {
-        for checked in [
-            contract::check_plan_target(&plan, host, Some(&map), path),
-            contract::check_plan_target(&saved, host, None, path),
-        ] {
+        for (candidate, source_map) in [(&plan, Some(&map)), (&saved, None)] {
+            let checked = contract::check_plan_target(candidate, host, source_map, path);
             if matches!(host, "macos" | "ios") {
                 checked.unwrap();
             } else {
-                let message = &checked.unwrap_err()[0].message;
+                let error = &checked.unwrap_err()[0];
+                if source_map.is_some() {
+                    assert_eq!(error.span.line, 14);
+                }
+                let message = &error.message;
                 assert!(
                     message.contains(host)
                         && message.contains("-exact-return-presses")

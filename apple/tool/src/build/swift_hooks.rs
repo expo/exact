@@ -1086,7 +1086,7 @@ struct HistoryPop {
         out.when(self.vectors, "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n");
         self.emit_media_hooks(out);
         swift_sources! { out;
-            self.header_default => [include_str!("../../../swift/BarConfirmation.swift")]
+            self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
                 else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n";
             self.chrome_prominence => [include_str!("../../../swift/ChromeProminence.swift")]
                 else "@MainActor @inline(__always) func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}\n";

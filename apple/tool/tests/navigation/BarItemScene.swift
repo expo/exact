@@ -402,22 +402,21 @@ struct ChromeBarItemsMain {
     session.modals.navigation[9] = UINavigationController(rootViewController: sheet)
     session.modal = ExactSceneEntry(visit: 3, node: 30, outlet: 1, column: 0)
     snap.entries.append(session.modal!)
-    snap.kids[32] = [33, 34]
     snap.chromes[30] = ExactSceneChrome(
       node: 30, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 32)
-    snap.chromeItems[33] = ExactSceneChromeItem(
-      node: 33, route: 30, header: 32, ordinal: 0, flags: 0)
-    snap.chromeItems[34] = ExactSceneChromeItem(
-      node: 34, route: 30, header: 32, ordinal: 0, flags: (1 << 12) | 3)
-    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 33] = "6:Cancel0:0:"
     snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 34] = "4:Done0:0:"
-    session.applyModalChrome()
-    check(session.projectedModal === sheet, "module missed a modal route")
-    for enabled in [false, true] {
-      if enabled {
-        snap.chromeItems[34]?.flags = (1 << 12) | 1
-        session.applyModalChrome()
-      }
+    // The last edit replaces Cancel without changing either label or disabling Done.
+    for (cancel, enabled) in [(UInt32(33), false), (33, true), (35, true)] {
+      snap.kids[32] = [cancel, 34]
+      snap.chromeItems[33] = nil
+      snap.chromeItems[cancel] = ExactSceneChromeItem(
+        node: cancel, route: 30, header: 32, ordinal: 0, flags: 0)
+      snap.chromeItems[34] = ExactSceneChromeItem(
+        node: 34, route: 30, header: 32, ordinal: 0, flags: (1 << 12) | (enabled ? 1 : 3))
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | UInt64(cancel)] =
+        "6:Cancel0:0:"
+      session.applyModalChrome()
+      check(session.projectedModal === sheet, "module missed a modal route")
       guard let done = sheet.navigationItem.rightBarButtonItem else {
         fatalError("missing confirmation")
       }
@@ -427,7 +426,8 @@ struct ChromeBarItemsMain {
       }
     }
     snap.chromes[30] = nil
-    snap.chromeItems[33] = nil
+    snap.kids[32] = nil
+    snap.chromeItems[35] = nil
     snap.chromeItems[34] = nil
     snap.entries.removeLast()
     session.modal = nil

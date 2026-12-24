@@ -1211,7 +1211,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
     let toolbar: NSToolbar? = items.isEmpty && !showBack && search == nil ? nil : th.toolbar
     th.sync(items: items, showBack: showBack, search: search)
-    installHeaderDefault(win, toolbar, snapshot)
+    defer { installHeaderDefault(win, toolbar, snapshot) }
     let attached = win.toolbar === th.toolbar
     guard attached != (toolbar != nil) else { return }
     // AppKit sizes the window in points even when its content has zoomed bounds.

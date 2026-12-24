@@ -210,7 +210,7 @@ fn tab_ranks_link_only_for_plans_with_a_tab_index() {
 #[test]
 fn return_presses_links_the_default_only_for_a_marked_header() {
     let config = MacosAppConfig::defaults_for("Editor");
-    let editor = include_str!("../../../apps/apple-navigation/editor.contract");
+    let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract");
     let plain = editor.replace(r#" -exact-return-presses="default""#, "");
     for (source, enabled) in [(editor, true), (plain.as_str(), false)] {
         let plan = contract::compile(source).unwrap();

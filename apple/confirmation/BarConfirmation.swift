@@ -1,3 +1,5 @@
+import UIKit
+
 @MainActor
 func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool {
   guard let row: ExactSceneChromeItem = scene.row(id, .chromeitem), row.flags & (1 << 12) != 0

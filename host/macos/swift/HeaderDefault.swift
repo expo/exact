@@ -14,6 +14,8 @@
     item.view = icon
     button = icon
   }
+  // AppKit drops a default whose view has not joined the window yet.
+  if let button, button.window !== window { window.layoutIfNeeded() }
   let cell = button?.cell as? NSButtonCell
   guard window.defaultButtonCell !== cell else { return }
   button?.bezelStyle = .rounded

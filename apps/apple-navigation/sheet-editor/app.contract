@@ -16,9 +16,9 @@ component App:
     saved = name
     leave()
   view:
-    main navigationKey=`${top(nav).id}` navigationBack="cancel":
+    main navigationKey=`${top(nav).id}` navigationBack="cancel" position="absolute" inset=0:
       for entry in stack(nav) key=entry.id:
-        column navigationKey=`${entry.id}` navigationBar="auto" position="absolute" inset=0:
+        column navigationKey=`${entry.id}` navigationBar="auto" position="absolute" inset=0 padding=16 gap=12:
           if entry.name == "home":
             button "Edit" press=edit testId="edit"
             text saved testId="saved"
@@ -30,8 +30,8 @@ component App:
                 button "Cancel" id="cancel" testId="cancel" press=leave
               h1 "Editor"
               button "Done" testId="done" press=save disabled=(name == "") -exact-return-presses="default"
-            input aria-label="Name" bind=name testId="name"
-            textarea aria-label="Notes" bind=draft testId="notes"
+            input aria-label="Name" placeholder="Name" height=44 bind=name testId="name"
+            textarea aria-label="Notes" placeholder="Notes" height=120 bind=draft testId="notes"
             dialog id="discard" role="alertdialog" aria-label="Discard changes?":
               button "Keep editing" commandfor="discard" command="close"
               button "Discard changes" commandfor="discard" command="close" press=leave

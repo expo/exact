@@ -125,7 +125,10 @@ fn header_default_refusal(
         node_bindings(plan, &n)
             .any(|b| b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default"))
     })?;
-    let at = map.and_then(|m| m.named_binding_source(node, "-exact-return-presses"));
+    let at = map.and_then(|m| {
+        m.binding_source(node, BindingKind::Prop, PropId::ReturnPresses as u16)
+            .or_else(|| m.node(node).map(|(path, (start, _))| (path, start)))
+    });
     let mut error = CompileError::from(contract_lower::LowerError {
         id: "lower-attr-value",
         message: format!(
