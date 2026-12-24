@@ -123,8 +123,13 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     } else {
         "  mounted:sites=>[...r.querySelectorAll('[data-site]')]."
     });
-    runtime.push_str(&crate::routes::select_template(
+    let mount = crate::routes::select_template(
         include_str!("host-dev-mount.js"),
+        "slot-frames",
+        !plan.keyed_fills().is_empty(),
+    );
+    runtime.push_str(&crate::routes::select_template(
+        &mount,
         "component-frames",
         components,
     ));
@@ -178,7 +183,7 @@ const STYLE_READ: &str = "const read=n=>{";
 
 fn omitted_style_runtime(base: &str) -> Checked<String> {
     use crate::active::events::replace_once;
-    let indexed = replace_once(
+    let mut indexed = replace_once(
         base,
         STYLE_LOOKUP,
         r"hostStyleVisits=0;
@@ -187,8 +192,7 @@ fn omitted_style_runtime(base: &str) -> Checked<String> {
     hostStyleVisits++;
     const first=numeric&&Number(numeric[1])<=0xffffffff?nodes[Number(numeric[1])]:hostMutations?hostNamed.get(id):this.node(id);",
     )?;
-    let mut indexed = replace_once(
-        &indexed,
+    indexed.patch(
         STYLE_READ,
         "const read=n=>hostOmittedTrace(n,property,resolve(n));\n    const resolve=n=>{",
     )?;
@@ -265,12 +269,74 @@ pub(super) fn checkpoint(
 pub(super) fn page_request_template(plan: &Plan, writes: bool, managed: bool) -> String {
     // Host-managed pages and writes that can land later need the scheduler.
     let scheduled = managed
+        || !plan.mutation_failures.is_empty()
         || crate::admission::auth::declared(plan)
         || plan
             .mutations
             .iter()
             .any(|m| m.mode == exact_plan::MutationMode::Queue || m.then.is_some());
     request_template(include_str!("mutation.js"), writes, scheduled)
+}
+
+// Each decoded failure is a fresh record. Its identity lets the handler acknowledge
+// that send without overwriting a later answer or cancelling a retry (LLP 1172.013 E11).
+pub(super) fn failure_actions(
+    template: &mut String,
+    preparation: bool,
+    resources: bool,
+) -> Checked<()> {
+    template.patch_all(&[
+        (
+            "if(success&&mutation.then)mutation.due=sample();",
+            "recordReply(mutation,answer.failure);",
+        ),
+        ("result=turn(m.then);", "result=runReply(m);"),
+        (
+            "if(hidden)return verdict='Accepted';",
+            "if(hidden||!r.isConnected)return verdict='Accepted';",
+        ),
+    ])?;
+    // A chain of synchronous failures can keep just one completion outstanding.
+    template.after(
+        "pumping=true;",
+        &format!("let remaining={};", exact_plan_analysis::TIMER_FIRE_LIMIT),
+    )?;
+    template.after("if(!due)break;", "if(--remaining<0)return stopLanding();")?;
+    template.before(
+        "if(mutation.mode==='queue'",
+        "if(mutation.completed?.length>=64)throw Error('completion queue full');",
+    )?;
+    template.patch(
+        "mutation.active.length>=64",
+        "mutation.active.length+(mutation.completed?.length||0)>=64",
+    )?;
+    template.after("m.waiting=[];", "if(m.completed)m.completed=[];")?;
+    if preparation {
+        // A synchronous preparation failure changes status. Wait until the action
+        // has read its snapshot, then prepare every send in statement order.
+        template.patch_all(&[
+            ("function send(", "function prepareSend("),
+            (
+                "/*mode.body*/",
+                "try{/*mode.body*/for(const args of sends)prepareSend(...args);}finally{sends.length=0;}",
+            ),
+            ("head.request=requestFor(source,args);", ""),
+            ("mutation.active.push(head);", "startSend(mutation,head);"),
+            (
+                "head.request=requestFor(head.source,head.args);m.active.push(head);",
+                "startSend(m,head);",
+            ),
+            ("if(m.active.some(e=>!e.capability))m.failure=null;", ""),
+        ])?;
+    }
+    let script =
+        crate::routes::select_template(include_str!("mutation-failures.js"), "refresh", resources);
+    template.push_script(&crate::routes::select_template(
+        &script,
+        "preparation",
+        preparation,
+    ));
+    Ok(())
 }
 
 pub(super) fn request_template(source: &str, writes: bool, scheduled: bool) -> String {
@@ -355,18 +421,16 @@ pub(super) fn transaction_with_requests(
         return Err("Restore the delivery alternatives in the transaction template".into());
     }
     let source = crate::drawing::turn(&source, drawing_runtime)?;
-    let source = crate::routes::requests::wire_transport(
+    let mut source = crate::routes::requests::wire_transport(
         &source,
         launch,
         transport,
         normalized,
         keep_headers,
     )?;
-    let source = if local {
-        crate::active::events::replace_once(&source, crate::resource::sources::GATES_END, "")?
-    } else {
-        source
-    };
+    if local {
+        source.patch(crate::resource::sources::GATES_END, "")?;
+    }
     Ok(crate::routes::select_template(&source, "delivery", !local))
 }
 
@@ -526,6 +590,9 @@ pub(super) fn route_turn(
         ("gates();", "routeGates();")
     };
     let commit = crate::routes::commit_body(plan, true);
+    if plan.facts.route_options.slide {
+        runtime.before("const saved=snapshot();", "slideFlush();")?;
+    }
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
     runtime.patch(prepare_hook, gates)?;
@@ -585,7 +652,7 @@ pub(super) fn route_turn(
     if runtime.matches("commitView();").count() != 1 {
         return Err("a routed turn must call commitView(); exactly once".into());
     }
-    for (anchor, replacement) in [
+    runtime.patch_all(&[
         ("return {slots:read(),", snapshot),
         (
             "function commitView(){patch(r,prepared);}",
@@ -595,22 +662,20 @@ pub(super) fn route_turn(
             "restore(saved.slots);",
             "restore(saved.slots);nav=saved.navigation;",
         ),
-    ] {
-        runtime.patch(anchor, replacement)?;
-    }
+    ])?;
     Ok(runtime)
 }
 
 // Queue writes on a single draft. A refused view still restores the original slots.
 pub(super) fn draft(runtime: &str) -> Checked<String> {
-    let hook = crate::active::events::replace_once;
-    let runtime = hook(runtime, "edits.push([i,v]);", "edits[i]=v;")?;
-    let runtime = hook(&runtime, ";edits=[];", ";edits=read();")?;
-    hook(
-        &runtime,
+    let mut runtime = runtime.to_owned();
+    runtime.patch("edits.push([i,v]);", "edits[i]=v;")?;
+    runtime.patch(";edits=[];", ";edits=read();")?;
+    runtime.patch(
         "for(const [i,v]of edits)applyWrite(i,v);",
         "restore(edits);",
-    )
+    )?;
+    Ok(runtime)
 }
 
 /// Match only the original source. At the same position a complete hook wins over its prefix.

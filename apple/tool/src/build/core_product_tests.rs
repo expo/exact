@@ -340,6 +340,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_arrangement",
         "exact_date_input",
         "exact_wall_clock",
+        "exact_live_options",
     ] {
         assert_eq!(flags.matches(&format!("'{cfg}'")).count(), 1, "{flags}");
         assert!(flags.contains(&format!("'--cfg','{cfg}'")), "{flags}");
@@ -355,6 +356,10 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
     assert!(!mac.iter().any(|arg| arg.contains("exact_advisory")));
     assert!(mac.iter().any(|arg| arg.contains("exact_wall_clock")));
     assert!(mac.iter().any(|arg| arg.contains("exact_select_control")));
+    assert!(
+        !mac.iter().any(|arg| arg.contains("exact_live_options")),
+        "{mac:?}"
+    );
     assert!(
         mac.iter().any(|arg| arg.contains("exact_bound_path")),
         "{mac:?}"
@@ -523,7 +528,7 @@ fn every_other_product_links_the_catalogue_archive() {
 /// observed and named on a device.
 #[test]
 fn only_the_observed_link_reports_a_mark() {
-    let list = || plist("id", false);
+    let list = || plist("id", false, false);
     let marks = |selected: &Selected| {
         let mut sources = vec![];
         selected.mark(&mut sources);
@@ -826,8 +831,8 @@ fn register(
             &mut registry,
         )
         .unwrap();
-    if let Some(keys) = &product.bodies {
-        launch_link_tests::check_expression_record(product.links.as_ref().unwrap(), keys);
+    if let Some(keys) = &product.delivery {
+        launch_link_tests::check_expression_record(product.links.as_ref().unwrap(), &keys.bodies);
     }
     (header, registry)
 }

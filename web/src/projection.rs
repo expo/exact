@@ -5,11 +5,11 @@ use crate::{
     events::Template,
     grouped, provenance,
 };
-use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
+use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Fill, Row};
 use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
 use exact_diag::{Diagnostic, Range};
 use exact_kernel_style::{NodeType, PropId, StyleId};
-use exact_plan::{ArmsId, NodesId};
+use exact_plan::{ArmsId, NodesId, RegionKind::Each};
 use exact_plan_analysis::viewport_reads::Reads;
 use std::{collections::BTreeMap, path::Path};
 #[cfg(test)]
@@ -20,6 +20,8 @@ pub(crate) mod nodes;
 #[cfg(test)]
 #[path = "nodes_tests.rs"]
 mod nodes_tests;
+#[path = "painted_reads.rs"]
+mod painted_reads;
 #[path = "props.rs"]
 pub(crate) mod props;
 #[path = "styles.rs"]
@@ -28,6 +30,7 @@ pub(crate) mod styles;
 #[path = "styles_tests.rs"]
 mod styles_tests;
 pub(crate) use crate::sanitize::escape;
+use painted_reads::{mounted_live_style_choice, painted_viewport_reads};
 
 // The input keeps its place in the parent layout unless its form is itself a split pane.
 pub(crate) const SUBMIT_FORM_STYLE: &str = "display:contents";
@@ -40,7 +43,7 @@ pub(crate) struct Page {
     pub app_head: String,
     pub activation: String,
     pub activation_view: Option<std::ops::Range<usize>>,
-    /// A route module binds its root through `regionScript` instead of `document.currentScript`.
+    /// The data split passes the document root to the route module.
     pub activation_module: bool,
     pub edit_activation: Option<String>,
     pub region_edits: Vec<crate::regions::Edit>,
@@ -53,7 +56,8 @@ pub(crate) struct Page {
     pub row_helpers: String,
     pub shape_data: String,
     pub control_needs: crate::control::Needs,
-    pub(crate) cold_control: Option<bool>,
+    /// Present after projection has established which controls are mounted.
+    pub(crate) cold_control: Option<()>,
     pub(crate) cold: crate::control::ColdControls,
     cold_unread: Vec<u32>,
     selected_options: std::collections::BTreeSet<u32>,
@@ -65,6 +69,8 @@ pub(crate) struct Page {
     pub(crate) has_inline_script: bool,
     pub(crate) press_haptic: bool,
     pub(crate) window_baked: bool,
+    /// At least one published component or list row still needs its instance key.
+    pub(crate) stamp_keys: bool,
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
     pub root_height: bool,
@@ -118,8 +124,7 @@ struct Context<'a> {
     path: String,
     row_markup: Option<&'a crate::markup::row::Bake>,
     plan: &'a crate::plan::Plan<'a>,
-    ranges: provenance::NodeRanges<'a>,
-    app: &'a Path,
+    ranges: Option<(provenance::NodeRanges<'a>, &'a Path)>,
     routes: &'a [(String, String)],
     census: &'a mut crate::census::Census,
     live: bool,
@@ -255,8 +260,7 @@ pub(crate) fn project(
     project_plan(
         crate::plan::Plan::new(runner.plan()),
         runner,
-        map,
-        app,
+        Some((map, app)),
         routes,
         census,
         (live, style_candidate),
@@ -266,13 +270,13 @@ pub(crate) fn project(
 pub(crate) fn project_plan<'p>(
     mut plan: crate::plan::Plan<'p>,
     runner: &'p DevStyleSnapshot,
-    map: &'p contract::SourceMap,
-    app: &Path,
+    sources: Option<(&'p contract::SourceMap, &Path)>,
     routes: &[(String, String)],
     census: &mut crate::census::Census,
     (live, style_candidate): (bool, bool),
 ) -> Result<Page, Box<Diagnostic>> {
-    plan.idref_sources = Some(map);
+    let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
+    plan.idref_sources = sources.map(|(map, _)| map);
     // The handler census compares this document's records with what it emits.
     census.document_handlers.clear();
     #[cfg(test)]
@@ -320,6 +324,7 @@ pub(crate) fn project_plan<'p>(
     }
     let plan = &plan;
     if census.development && census.selections.is_none() {
+        let (map, app) = sources.ok_or_else(|| unsupported("Development needs source ranges"))?;
         let (sites, selections) =
             provenance::sites(plan, map, app, census.session_selection).map_err(unsupported)?;
         census.sites = sites;
@@ -329,7 +334,7 @@ pub(crate) fn project_plan<'p>(
         }
     }
     let mut page = Page {
-        cold_control: Some(false),
+        cold_control: Some(()),
         head: runner.head(),
         root_mode: crate::window_mode::initial(plan, runner),
         host_head: crate::commands::scheme_head(census.scheme_cookie.as_ref()),
@@ -368,8 +373,7 @@ pub(crate) fn project_plan<'p>(
         path: String::new(),
         row_markup: row_markup.as_deref(),
         plan,
-        ranges: provenance::NodeRanges::new(map),
-        app,
+        ranges: sources.map(|(map, app)| (provenance::NodeRanges::new(map), app)),
         routes,
         census,
         live,
@@ -401,7 +405,6 @@ pub(crate) fn project_plan<'p>(
         emit(node, index, &mut page, &mut context, collect_links, true);
     }
     if crate::control::admission::outside(plan) {
-        page.cold_control = Some(false);
         page.cold = crate::control::ColdControls {
             routed: page.cold.routed,
             discrete: page.cold.discrete,
@@ -484,12 +487,7 @@ pub(crate) fn project_plan<'p>(
         page.html.push_str("</script>");
         page.has_inline_script = true;
     }
-    if plan.view_nodes().any(|(site, _)| {
-        props::literal(plan, site, PropId::AccessibilityRole).as_deref() == Some("tooltip")
-            && props::literal(plan, site, PropId::Popover).as_deref() == Some("manual")
-    }) {
-        plan.facts.tooltips.publish(plan, &mut page);
-    }
+    crate::tooltip::publish(plan, &mut page);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page);
@@ -503,7 +501,9 @@ pub(crate) fn project_plan<'p>(
     if !context.census.defer_activation() {
         page.html.push_str(&page.activation);
     }
-    page.control_needs = crate::control::needs(plan, map, context.app);
+    if let Some((map, app)) = sources {
+        page.control_needs = crate::control::needs(plan, map, app);
+    }
     page.animation_style = crate::keyframes::stylesheet(plan);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
     page.part_style
@@ -520,95 +520,6 @@ pub(crate) fn project_plan<'p>(
         context.ids.check(runner, context.census);
     }
     Ok(page)
-}
-
-fn painted_viewport_reads(plan: &crate::plan::Plan, runner: &DevStyleSnapshot) -> Reads {
-    use std::collections::BTreeSet;
-
-    let mut sites = BTreeSet::new();
-    let mut arms = BTreeSet::new();
-    for (_, site, path) in runner.view_sites_all() {
-        sites.insert(site);
-        arms.extend(path.into_iter().filter_map(|step| match step {
-            SsrInstanceStep::Row { region, .. } => plan.region(region).arms.iter().next(),
-            SsrInstanceStep::Arm { region, arm } => {
-                arm.and_then(|index| plan.region(region).arms.iter().nth(index))
-            }
-        }));
-    }
-    for &(region, idx, _) in runner.active_regions() {
-        if let Some(arm) = plan.region(region).arms.iter().nth(idx) {
-            arms.insert(arm);
-        }
-    }
-    let mut codes = Vec::new();
-    // Handler bodies and arguments run at dispatch. The live subscription still uses the full plan.
-    for site in &sites {
-        let node = plan.node(*site);
-        codes.extend(crate::plan::bindings(plan, &node).map(|b| b.expr));
-    }
-    // The subject still decides membership for an empty list at a mounted site.
-    for region in &plan.regions {
-        if region.parent.is_none_or(|site| sites.contains(&site))
-            && region.arm.is_none_or(|arm| arms.contains(&arm))
-        {
-            codes.push(region.subject);
-            if region.arms.iter().any(|arm| arms.contains(&arm)) {
-                codes.push(region.key);
-            }
-        }
-    }
-    viewport_inputs(plan, &mut codes);
-    Reads::of_codes(plan, &codes, &[])
-}
-
-fn viewport_inputs(plan: &crate::plan::Plan, codes: &mut Vec<exact_plan::Code>) {
-    use exact_plan::{Opcode, Operand};
-    use std::collections::BTreeSet;
-
-    let mut slots = BTreeSet::new();
-    let mut resources = BTreeSet::new();
-    let mut start = 0;
-    while start < codes.len() {
-        let reached = crate::active::walk(plan, codes[start..].to_vec());
-        start = codes.len();
-        for i in reached {
-            if i.op == Opcode::LoadSlot && slots.insert(i.args[0]) {
-                codes.push(plan.slots[i.args[0] as usize].init);
-            }
-            for (operand, id) in i.op.operands().iter().zip(i.args) {
-                if *operand == Operand::Idx("resources") && resources.insert(id) {
-                    codes.extend(
-                        plan.resources[id as usize]
-                            .gate
-                            .iter()
-                            .map(|a| plan.arg(a).expr),
-                    );
-                }
-            }
-        }
-    }
-}
-
-fn mounted_live_style_choice(
-    node: SsrNode<'_>,
-    runner: &DevStyleSnapshot,
-    plan: &crate::plan::Plan,
-) -> bool {
-    if node.node_type == NodeType::Head
-        || node.node_type == NodeType::List && node.props.bool(PropId::Virtualized) == Some(true)
-    {
-        // The live projection omits head nodes and substitutes a window mount for the list.
-        return false;
-    }
-    runner.view_site(node.id).is_some_and(|site| {
-        plan.node(site)
-            .bindings
-            .iter()
-            .any(|id| crate::bindings::styles::live_choice(plan, &plan.binding(id)))
-    }) || node
-        .child_nodes()
-        .any(|child| mounted_live_style_choice(child, runner, plan))
 }
 
 fn emit(
@@ -687,7 +598,6 @@ fn open(
         row_markup,
         plan,
         ranges,
-        app,
         routes,
         census,
         live,
@@ -733,18 +643,22 @@ fn open(
     let occurrences = || runner.view_occurrences(node.id);
     let suffix = if plan.facts.variable_address {
         // Match the qualified paths from component factories and keyed loops.
-        let step = |part| match part {
-            Component(id) => format!(r#"["u",{}]"#, id.0),
-            Row(region, key, ordinal) => {
-                let key = crate::resource::row_key(key);
-                serde_json::to_string(&(region.0, format!("{key}:{ordinal}"))).unwrap()
-            }
-        };
-        let path = crate::resource::comma(occurrences().map(step));
+        let path = crate::resource::comma(
+            occurrences().filter_map(|step| crate::component_factories::qualified_step(plan, step)),
+        );
         optional(!path.is_empty(), || escape(&format!("[{path}]")))
     } else if *resource_keys {
-        escape(&crate::resource::row_suffix(plan, occurrences()))
+        escape(&crate::resource::row_suffix(
+            plan,
+            String::new(),
+            occurrences(),
+        ))
     } else {
+        // The documents of a development app with routes and keyed content all remove the script
+        // before they count rows, so the scripts stay equal and can share one file.
+        let alike = plan.facts.development && plan.router.is_some();
+        let any = || !plan.component_uses.is_empty() || plan.regions.iter().any(|r| r.kind == Each);
+        page.stamp_keys |= *live && (alike && any() || occurrences().next().is_some());
         String::new()
     };
     let live_key = |prefix: char| {
@@ -770,12 +684,19 @@ fn open(
         page.html.push_str(&format!("<div{}></div>", live_key('n')));
         return Ok(None);
     }
-    let range = ranges.range(site.0 as usize, app).map_err(unsupported)?;
-    let needs = |e| unsupported(format!("Node {} needs {e}", site.0)).range(range.clone());
+    let range = ranges
+        .as_mut()
+        .map(|(ranges, app)| ranges.range(site.0 as usize, app))
+        .transpose()
+        .map_err(unsupported)?;
+    let at = |mut d: Diagnostic| {
+        d.range.clone_from(&range);
+        d
+    };
+    let needs = |e| at(unsupported(format!("Node {} needs {e}", site.0)));
     if node.node_type == NodeType::Head {
         for (id, value) in node.props.iter() {
-            crate::head::validate(id, value.as_str())
-                .map_err(|why| unsupported(why).range(range.clone()))?;
+            crate::head::validate(id, value.as_str()).map_err(|why| at(unsupported(why)))?;
         }
         if !*live {
             for id in authored.bindings.iter() {
@@ -824,7 +745,7 @@ fn open(
     } else {
         None
     };
-    let heading = heading_tag(node.props).map_err(|e| unsupported(e).range(range.clone()))?;
+    let heading = heading_tag(node.props).map_err(|e| at(unsupported(e)))?;
     let tag = heading.as_deref().unwrap_or(tag);
     if tag == "button" && node.props.bool(PropId::Destructive) == Some(true) {
         page.destructive_ink.include(plan, site.0 as usize);
@@ -920,7 +841,6 @@ fn open(
         census.mounted_shadows.insert(site.0 as usize);
     }
     if *live && matches!(node.node_type, NodeType::Control | NodeType::TextInput) && kind != 0 {
-        page.cold_control = Some(true);
         page.cold.mounted = true;
         page.cold.discrete |= kind == 1;
     }
@@ -931,15 +851,14 @@ fn open(
     let mut attrs = live_key('n') + if pressable { " type=\"button\"" } else { "" };
     let part = grouped::part(plan, site.0 as usize);
     let part = part.html(plan, runner, node, site.0 as usize, &mut attrs);
-    if tag == "pattern" {
+    if styles::svg_region(node.node_type) {
         for id in node
             .style
             .mask
             .iter()
-            .filter(|&id| styles::pattern_length(id))
+            .filter(|&id| styles::region_length(id))
         {
-            let value =
-                styles::value(node.style, id, styles::Printer::Length, plan).map_err(needs)?;
+            let value = styles::region_value(tag, node.style, id, plan).map_err(needs)?;
             attrs.push_str(&format!(" {}=\"{}\"", styles::css_name(id), escape(&value)));
         }
     }
@@ -1100,10 +1019,9 @@ fn open(
                         && crate::routes::split::width(plan, site.0 as usize).is_some()
                         && !crate::routes::split::stack_root(&node, runner) =>
                 {
-                    return Err(unsupported(
+                    return Err(at(unsupported(
                         "navigationSplit belongs on the stack's root visit pane",
-                    )
-                    .range(range.clone())
+                    ))
                     .into());
                 }
                 PropId::NavigationSplit
@@ -1113,6 +1031,7 @@ fn open(
                 }
                 id if *split && crate::routes::split::owns_property(plan, site.0 as usize, id) => {}
                 id if crate::routes::split::browser_default(id, || value.as_str()) => {}
+                PropId::Fe => {}
                 PropId::SemanticTag => {
                     if value.as_str() == Some("remote-surface") {
                         attrs.push_str(" data-exact-surface=\"remote\"");
@@ -1123,17 +1042,15 @@ fn open(
                 PropId::NavigationBack if value.as_str() == Some("") => {}
                 PropId::Href if namespace == nodes::HTML => {
                     if tag != "a" {
-                        return Err(unsupported("A link handler needs anchor projection")
-                            .range(range.clone())
-                            .into());
+                        return Err(
+                            at(unsupported("A link handler needs anchor projection")).into()
+                        );
                     }
                     let raw = value.as_str().unwrap_or("");
-                    props::href_url(raw).map_err(|why| {
-                        unsupported(format!("Unreachable link {raw}: {why}")).range(range.clone())
-                    })?;
-                    let href = crate::routes::href(plan, raw).map_err(|why| {
-                        unsupported(format!("Unreachable link {raw}: {why}")).range(range.clone())
-                    })?;
+                    let unreachable =
+                        |why| at(unsupported(format!("Unreachable link {raw}: {why}")));
+                    props::href_url(raw).map_err(unreachable)?;
+                    let href = crate::routes::href(plan, raw).map_err(unreachable)?;
                     let target = href.split('#').next().unwrap();
                     let sibling = crate::routes::external(plan, raw);
                     if !sibling
@@ -1144,9 +1061,7 @@ fn open(
                                 && !census.native
                                 && !routes.iter().any(|(url, _)| url == target)))
                     {
-                        return Err(unsupported(format!("Unreachable link {href}"))
-                            .range(range.clone())
-                            .into());
+                        return Err(at(unsupported(format!("Unreachable link {href}"))).into());
                     }
                     if census.defer_route_links && census.deferred_route_hrefs.contains(&site) {
                         page.deferred_href = true;
@@ -1286,7 +1201,8 @@ fn open(
             .push_str(&format!("<form novalidate{wrapper}{}>", live_key('f')));
     }
     if census.development {
-        page.elements.insert(path.clone(), range);
+        page.elements
+            .insert(path.clone(), range.expect("development ranges"));
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
@@ -1448,7 +1364,7 @@ fn emit_window(
             .rev()
             .find_map(|step| match step {
                 Row(_, key, _) => Some(crate::resource::row_key(key)),
-                Component(_) => None,
+                Component(_) | Fill(..) => None,
             })
             .ok_or_else(|| unsupported("A baked row needs its item key"))?;
         let ordinal = occurrences.entry(key.clone()).or_insert(0);
@@ -1486,7 +1402,6 @@ pub(crate) const RESET: &str = "background:none;border:0;padding:0;font:inherit;
 
 pub(crate) use styles::{node_styles as styles, STYLES};
 
-/// Route-scoped `boot` helper forwarded from `projection::styles`.
 pub(crate) fn boot(
     plan: exact_plan::Plan,
     route: &str,

@@ -141,6 +141,7 @@ mod publication;
 mod scene_headers;
 mod session_archive;
 use session_archive::SessionArchive;
+pub(crate) mod share_target;
 pub(crate) mod sharing;
 mod swift_hooks;
 mod swift_link;
@@ -308,6 +309,8 @@ fn build_at(
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
     let compiled = if reference {
+        reject_if!(manifest.json.get("share_target").is_some() =>
+            Failure::check("Remove share_target from the reference app or build a standalone app."));
         None
     } else {
         let fix = build_fix(platform);
@@ -321,7 +324,7 @@ fn build_at(
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
         let (compiled, selected) =
-            origin::compile_for_build(source, target, qualify_origin, |errors| {
+            origin::compile_for_build(None, source, target, qualify_origin, |errors| {
                 Failure::compilation_refusals(errors, &fix)
             })?;
         reject_if!(qualify_origin && selected.is_none() =>
@@ -330,15 +333,13 @@ fn build_at(
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
+        let standalone = !shared_host
+            && origin.is_none()
+            && selected_canvas.is_none()
+            && app_worlds.is_empty()
+            && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
         manifest
-            .admit_data_actor(
-                resident.is_none()
-                    && !own.is_shared_host()
-                    && selected_canvas.is_none()
-                    && app_worlds.is_empty()
-                    && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only),
-                development,
-            )
+            .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor().map(str::to_owned);
         let bytes = compiled.0.encode();
@@ -352,8 +353,8 @@ fn build_at(
             )
             .map_err(|why| Failure::finding(why, &fix))?;
         }
-        if !compile_only && resident.is_none() {
-            publication::check_extensions(&manifest.json)?;
+        if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
+            publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>
@@ -414,15 +415,9 @@ fn build_at(
         )
         .map_err(|message| Failure::finding(message.to_string(), &fix))?;
         if resident.is_none() {
-            let mut gaps = Vec::new();
-            if let Err(reason) =
-                origin::admit_engine_with_sites(&compiled.0, origin.as_ref(), &mut gaps)
-            {
-                let failure = crate::admit::paint_failure(&compiled.0, &compiled.1, &gaps, &reason);
-                return Err(failure.unwrap_or_else(|| {
-                    Failure::finding(format!("iOS core engine cannot admit plan: {reason}"), &fix)
-                }));
-            }
+            origin::admit_mapped(&compiled, origin.as_ref(), |reason| {
+                Failure::finding(format!("iOS core engine cannot admit plan: {reason}"), &fix)
+            })?;
         }
         let vector_data = own.vector_data(&compiled.0, resident.is_some(), has_canvas)?;
         Some((compiled, bytes, vector_data))
@@ -571,7 +566,7 @@ fn build_at(
         hooks.appearance_acceptance = (development || simulator) && app == "apple-appearance";
         let accessibility_fixture = matches!(
             app,
-            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints"
+            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints" | "editor-hints"
         );
         hooks.notes_acceptance = development && app == "notes" && !is_resident;
         hooks.captured_input_acceptance = simulator
@@ -677,11 +672,16 @@ fn build_at(
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
         let textarea = hooks.field && enabled(selection::textarea);
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
+        sources.swift(
+            textarea && enabled(selection::textarea_dismissal),
+            "swift/TextAreaDismissal",
+        );
         hooks.field_selection = hooks.field && enabled(selection::field_selection);
         own.config.selection_events = hooks.field_selection;
         own.config.composition = hooks.field
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
-        flags.field_policy = enabled(selection::field_policy);
+        own.config.field_length = origin.is_none() && enabled(selection::field_length);
+        flags.field_policy = own.config.field_length || enabled(selection::field_policy);
         let resident_submit = is_resident && !canvas;
         let field_submit;
         if let Some(canvas) = canvas_config {
@@ -703,7 +703,8 @@ fn build_at(
             hooks.field_keys = is_resident || selection::window_keys(&plan);
             hooks.hover = is_resident || selection::listens(&plan, EventKind::Hover);
         }
-        let field_input = reloadable || selection::field_handles(&plan, EventKind::Input);
+        let limited = reloadable || own.config.field_length;
+        let field_input = limited || selection::field_handles(&plan, EventKind::Input);
         flags.field_input = field_input || flags.field_change || own.config.composition;
         hooks.select_gestures(&plan, &own, resident);
         own.config.gestures = hooks.gestures;
@@ -799,15 +800,11 @@ fn build_at(
             return Err(message.into());
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
-        let appearance = canvas
-            || own.config.hatches
-            || dynamic_core
-            || hooks.colour_scopes
-            || hooks.hover
-            || hooks.material
-            || main_thread_paint
-            || hooks.transform
-            || selection::appearance(&plan);
+        let appearance = hooks.select_appearance(
+            &plan,
+            canvas || own.config.hatches || dynamic_core || main_thread_paint,
+            &mut sources,
+        );
         let plan_paints = selection::emits_paint(&plan);
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;
         flags.routed_paint = navigation && (reloadable || plan_paints);
@@ -898,7 +895,6 @@ fn build_at(
             ibex_carrier,
             app_http,
             account_view: account,
-            tier2_text: own.is_tier2(),
             ..hooks
         };
         hooks.configure_window_hosts(
@@ -1127,6 +1123,7 @@ fn build_at(
             &mut registry,
         );
         if hooks.field {
+            sources.swift(own.config.field_length, "controls/FieldLength");
             if field_submit {
                 crate::swift_sources! { registry;
                     enabled(selection::next_on_pad) => [include_str!("../../swift/FieldNext.swift")]
@@ -1176,7 +1173,6 @@ fn build_at(
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
-        sources.swift(appearance, "swift/Style");
         hooks.group_opacity = is_resident || selection::group_opacity(&plan);
         sources.swift(hooks.group_opacity, "swift/GroupOpacity");
         sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
@@ -1319,6 +1315,7 @@ fn build_at(
             simulator_checks,
         );
         if let Some(target) = app_target {
+            share_target::link(&target.json, &identifier, &mut registry, &mut sources);
             if let Some(entry) = crate::admit::fresh_entry(&plan, &target.json)? {
                 registry += &format!(
                     "func freshWindowLocation(_: ScreenController) -> String {{ {entry:?} }}\n"

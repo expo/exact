@@ -222,6 +222,29 @@ pub(crate) fn form(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a page that nothing else makes live has an action beyond the small script, such as one
+/// that takes several values or those of an event, writes in a branch or changes a list. The page
+/// then runs each action as a turn, like the pages with regions.
+pub(crate) fn refuses_action(plan: &Plan) -> bool {
+    use TypeKind::{Bool, Number, String};
+    *plan.facts.refused_action.get_or_init(|| {
+        if plan.router.is_some()
+            || crate::resource::independent_live(plan)
+            || crate::height_drag::releases(plan)
+        {
+            return false;
+        }
+        let mut probe = Active::default();
+        // A scalar that does not start from a constant is refused for itself, not for its actions.
+        for (id, slot) in plan.slots.iter().enumerate() {
+            if matches!(plan.type_(slot.ty).kind, Number | String | Bool) {
+                probe.slots.insert(id as u32, Expr::Unit);
+            }
+        }
+        crate::regions::emitted_handlers(plan).any(|id| probe.handler(plan, id).is_err())
+    })
+}
+
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
     for id in plan.node(NodesId(node)).bindings.iter() {
         let binding = plan.binding(id);
@@ -247,7 +270,7 @@ impl Active {
         let is_text_input = node.node_type == NodeType::TextInput as u8;
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
-            if crate::projection::props::fixed_markup(plan, &binding) {
+            if crate::projection::props::fixed_markup(plan, &node, &binding) {
                 census.record(format!("binding {}", id.0), "markup");
                 continue;
             }
@@ -908,20 +931,17 @@ pub(crate) fn reads_mutation(op: Opcode) -> bool {
     )
 }
 
+// A resource index is the instruction's sole operand, including on the three requests.
+pub(crate) fn uses_resource(op: Opcode) -> bool {
+    op.operands() == [Operand::Idx("resources")]
+}
+
 pub(crate) fn reads_resource(op: Opcode) -> bool {
-    matches!(
-        op,
-        Opcode::LoadResource
-            | Opcode::PendingResource
-            | Opcode::FailedResource
-            | Opcode::FailureResource
-            | Opcode::CurrentResource
-            | Opcode::HasMoreResource
-            | Opcode::CappedResource
-            | Opcode::PendingMoreResource
-            | Opcode::FailedMoreResource
-            | Opcode::FailureMoreResource
-    )
+    uses_resource(op)
+        && !matches!(
+            op,
+            Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource
+        )
 }
 
 pub(crate) fn reads_host(f: Stdlib) -> bool {
@@ -954,7 +974,11 @@ pub(crate) struct Bodies {
     decoded: std::collections::HashMap<Code, (u64, Box<[Instruction]>, Box<[Code]>)>,
 }
 
-fn visit(plan: &Plan, pending: Vec<Code>, mut emit: impl FnMut(&[Instruction], &mut Vec<Code>)) {
+pub(crate) fn visit(
+    plan: &Plan,
+    pending: Vec<Code>,
+    mut emit: impl FnMut(&[Instruction], &mut Vec<Code>),
+) {
     visit_bodies(plan, pending, |ops, inputs, pending| {
         pending.extend_from_slice(inputs);
         emit(ops, pending);
@@ -980,10 +1004,8 @@ fn visit_bodies(
                 if i.op == Opcode::LoadDerive {
                     inputs.push(plan.derives[i.args[0] as usize].body);
                 }
-                for (operand, id) in i.op.operands().iter().zip(i.args) {
-                    if matches!(operand, Operand::Idx("resources")) {
-                        inputs.extend(resource_inputs(plan, &plan.resources[id as usize]));
-                    }
+                if uses_resource(i.op) {
+                    inputs.extend(resource_inputs(plan, &plan.resources[i.args[0] as usize]));
                 }
             }
             (0, ops, inputs.into_boxed_slice())
@@ -1231,16 +1253,7 @@ fn reach(plan: &Plan) -> Reached {
             codes.push(d.body);
         }
     }
-    for r in &plan.resources {
-        codes.extend(resource_inputs(plan, r));
-    }
-    codes.extend(
-        plan.mutations
-            .iter()
-            .filter_map(|m| m.then)
-            .map(|id| plan.action(id).body),
-    );
-    codes.extend(plan.all_timer_codes());
+    extend_async_inputs(plan, &mut codes);
     codes.extend(plan.route_guards.iter().map(|g| g.predicate));
     // Follow initializers only for reached slots. A slot already seeded by a
     // write, mutation or component frame still needs its initializer visited.
@@ -1277,6 +1290,15 @@ fn reach(plan: &Plan) -> Reached {
     result
 }
 
+/// Inputs driven by requests, mutation replies and timers outside the view.
+pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
+    for r in &plan.resources {
+        codes.extend(resource_inputs(plan, r));
+    }
+    codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+    codes.extend(plan.all_timer_codes());
+}
+
 pub(crate) fn resource_inputs<'a>(
     plan: &'a Plan,
     r: &'a exact_plan::ResourcesRow,
@@ -1296,15 +1318,23 @@ pub(crate) fn resource_inputs<'a>(
                 .flat_map(|row| [row.query_key_expr, row.next_expr]),
         )
 }
+
+pub(crate) fn handler_roots(plan: &Plan, include: impl Fn(EventKind) -> bool) -> Vec<Code> {
+    plan.view_handlers()
+        .filter(|h| include(h.event))
+        .map(|h| h.action)
+        .chain(plan.component_use_actions.iter().map(|a| a.target))
+        .map(|id| plan.action(id).body)
+        .collect()
+}
+
 pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
-        let bodies = plan
-            .view_handlers()
-            .map(|h| h.action)
-            .chain(plan.component_use_actions.iter().map(|ua| ua.target))
-            .chain(plan.facts.replies.actions())
-            .map(|action| plan.action(action).body)
-            .collect();
+        let mut bodies = handler_roots(plan, |_| true);
+        bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
+        if !plan.mutation_failures.is_empty() {
+            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        }
         stores(plan, bodies, false)
     })
 }
@@ -1318,7 +1348,10 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
             } else if mutations && i.op == Opcode::Send {
                 let row = &plan.mutations[i.args[0] as usize];
                 slots.insert(row.slot.0);
-                pending.extend(row.then.map(|id| plan.action(id).body));
+                pending.extend(
+                    plan.mutation_arms(i.args[0] as usize)
+                        .map(|id| plan.action(id).body),
+                );
             }
         }
     });
@@ -1386,12 +1419,31 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
     if plan.regions.is_empty() || !can_hold_focus(plan) {
         return false;
     }
-    let inputs = plan
-        .regions
+    let mut changes = false;
+    view_inputs(plan, placement(plan), false, |op, id| match op {
+        Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
+        op => changes |= reads_request_state(op),
+    });
+    changes
+}
+
+pub(crate) fn placement(plan: &Plan) -> Vec<Code> {
+    plan.regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
         .flat_map(|r| [r.subject, r.key])
-        .collect();
+        .collect()
+}
+
+pub(crate) fn view_inputs(
+    plan: &Plan,
+    inputs: Vec<Code>,
+    initializers: bool,
+    mut read: impl FnMut(Opcode, u32),
+) {
+    if inputs.is_empty() {
+        return;
+    }
     // A shared component's prop reads the corresponding argument at each call.
     let mut args = BTreeMap::<_, Vec<_>>::new();
     for site in &plan.component_uses {
@@ -1402,18 +1454,19 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
             }
         }
     }
-    let mut changes = false;
     visit(plan, inputs, |ops, pending| {
         for op in ops {
             let id = op.args[0] as u32;
             match op.op {
                 Opcode::LoadDerive => pending.extend(args.remove(&id).unwrap_or_default()),
-                Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
-                op => changes |= reads_request_state(op),
+                Opcode::LoadSlot if initializers => {
+                    read(op.op, id);
+                    pending.push(plan.slots[id as usize].init);
+                }
+                op => read(op, id),
             }
         }
     });
-    changes
 }
 
 // A static document settles its own route. Live navigation has a separate runtime.

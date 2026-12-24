@@ -157,13 +157,6 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
         }
     }
 
-    /// A paragraph can draw its descendants' glyphs. Only an independent label
-    /// can suppress its drawing and accessibility rows at its own site.
-    pub fn hidden_label(&self, node: &NodesRow) -> bool {
-        crate::visibility::passive_hidden_text(self.mounts.plan, node)
-            && self.mounts.independent(node)
-    }
-
     /// `Some(true)` means the host already honours the opt-out. For `Some(false)`,
     /// admission must find a presenter or refuse the value. Unselected and
     /// unrelated rows return `None`.
@@ -523,7 +516,7 @@ pub fn measures_typography(plan: &Plan) -> bool {
         .any(|binding| typography_style(&binding))
 }
 
-pub(super) fn typography_style(b: &BindingsRow) -> bool {
+pub fn typography_style(b: &BindingsRow) -> bool {
     use StyleId::*;
     matches!(
         b.style_id(),
@@ -675,6 +668,46 @@ fn root_view(root: &NodesRow) -> bool {
         && root.node_type == NodeType::View as u8
 }
 
+/// A component body can have callers with different heights. Only a document
+/// root can resolve a percentage against the viewport at build time.
+pub(super) fn definite_image_height(p: &Plan, mut node: NodesRow) -> bool {
+    use exact_core::style_ir::StylePropId;
+    loop {
+        let mut height = None;
+        let mut in_flow = true;
+        for b in node_bindings(p, &node) {
+            if b.is_prop(PropId::Popover)
+                || b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("dialog")
+            {
+                return false;
+            }
+            match b.style_id() {
+                Some(StyleId::Height) if height.is_none() => height = Some(b),
+                Some(StyleId::Height) => return false,
+                Some(StyleId::PositionType) => {
+                    in_flow &= unthemed_literal(p, &b).is_some_and(|v| {
+                        matches!(v.as_str(), Some("static" | "relative" | "sticky"))
+                    });
+                }
+                _ => {}
+            }
+        }
+        let Some(height) = height
+            .and_then(|b| unthemed_literal(p, &b))
+            .and_then(|v| crate::baked::scalar(StylePropId::HEIGHT, &v, None))
+        else {
+            return false;
+        };
+        if let Some(definite) = height.definite_image_height(in_flow) {
+            return definite;
+        }
+        let Some(parent) = crate::sites::enclosing_row(p, &node) else {
+            return node.arm.is_none() && node.surface.is_none();
+        };
+        node = p.node(parent);
+    }
+}
+
 /// Only block flow is proven here. A grid item resolves against its grid area.
 fn definite_root_height(p: &Plan, parent: NodesId, parse: StyleLink, terminal: bool) -> bool {
     let root = p.node(parent);
@@ -750,7 +783,7 @@ fn is_terminal_dialog(p: &Plan, links: Links, declaration: NodesId) -> bool {
 
 pub const POSITIONED_VIEWPORT_GEOMETRY: &str = "layout.positioned-viewport-geometry";
 
-fn unthemed_literal(p: &Plan, b: &BindingsRow) -> Option<Value> {
+pub(super) fn unthemed_literal(p: &Plan, b: &BindingsRow) -> Option<Value> {
     crate::literal_value(p, b).filter(|v| {
         v.as_str()
             .is_none_or(|s| crate::theme::any_token(p, s).is_none())

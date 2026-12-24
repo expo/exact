@@ -125,11 +125,15 @@ pub(super) fn open_collecting(
     size: (u32, u32),
     links: exact_core_plan::Links,
     launch: exact_origin_start::Launched,
+    #[cfg(test)] inspect: impl FnOnce(&text::Measurer),
 ) -> Result<Collecting, String> {
+    let measure = font.for_plan(selection.plan().plan());
+    #[cfg(test)]
+    inspect(&measure);
     Collecting::from_styled_selection(
         selection,
         1,
-        Box::new(font.measurer()),
+        Box::new(measure),
         viewport(size),
         links,
         Origin {
@@ -444,8 +448,7 @@ impl Display {
                     *media = engine.engine().image_and_vector_rows()?;
                 }
                 let core = engine.engine();
-                let selected = core.selected_tab_orders();
-                let nav = Navigation::read(&self.scene, &companion, selected, Default::default());
+                let nav = Navigation::read(&self.scene, &companion, Default::default());
                 let previous = std::mem::replace(&mut self.nav, nav);
                 if let Some(visit) = core.back_top_visit() {
                     // The app can read top(nav) without mounting a scene entry for that visit.

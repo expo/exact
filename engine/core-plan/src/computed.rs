@@ -246,14 +246,21 @@ pub fn bind_guarded_style(
 }
 
 pub fn needs_guard_calls(p: &Plan, b: &BindingsRow) -> bool {
+    if b.is_style(crate::vocab::StyleId::Filter) {
+        return crate::paint::filter_calls(p, b)
+            && guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_some();
+    }
+    inline_guard_calls(p, b)
+}
+
+pub(crate) fn inline_guard_calls(p: &Plan, b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style
         && crate::code::closed_values(p, b, |_| Some(())).is_none()
         && guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_some()
 }
 
-/// [`GUARD_CALLS`] where a style binding of the plan chooses between two closed
-/// values by a guard that makes a call of the table's `guards` block, and nothing
-/// otherwise: what the product generator selects the block by.
+/// Select the guard reader for calls in closed style choices. A filter
+/// can also read the result of a call made by one of its inputs.
 pub fn guard_calls(p: &Plan) -> u32 {
     if p.bindings.iter().any(|b| needs_guard_calls(p, &b)) {
         GUARD_CALLS
@@ -544,6 +551,11 @@ fn css_wide(raw: &str, also: &[&str]) -> bool {
             .any(|kw| raw.eq_ignore_ascii_case(kw))
 }
 
+/// A written family reset keeps the parent’s face across a native control boundary.
+pub fn inherits_family(b: &BindingsRow, raw: &str) -> bool {
+    b.written && css_wide(raw.trim(), &[])
+}
+
 /// Leave functions such as `light-dark(…)` intact when splitting shadow layers and tokens.
 fn split_top<'a>(raw: &'a str, sep: impl Fn(char) -> bool + 'a) -> impl Iterator<Item = &'a str> {
     let mut depth = 0usize;
@@ -793,6 +805,9 @@ fn parse_scalar(
                 .then_some(n as u16)
         } else {
             let raw = value.as_str()?;
+            if inherits_family(b, raw) {
+                return Some(Set(StyleValue::Auto));
+            }
             if css_wide(raw.trim(), &["initial", "revert", "revert-layer"]) {
                 return Some(Clear);
             }

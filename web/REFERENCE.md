@@ -353,6 +353,24 @@ creates no replacement DOM and does not rewrite initial text.
 
 ## Routes and URLs
 
+### Loading client routes
+
+Keep the default route documents when each link should show its own markup
+before JavaScript arrives. With `"web_routes": {"client_shell": true}` in
+`app.json`, client routes share the root page's initial markup. A URL with
+its own document for a page head or a `web_entries` entry keeps that document.
+
+On eligible release builds, the shell requests the linked view and the
+shared runtime together. A stack can also load views for earlier visits.
+Other large views load on first use, so opening an unvisited screen can
+require a connection. A failed download can be retried on the next press.
+Direct comparisons such as `if top(nav).name == "item":` let the build
+identify a route's view without rendering it. A derived condition can
+leave that view in the shared script. Shells with extra documents, route
+guards, declared tabs or no qualifying views keep their cached scripts.
+To see which modules a build produced, inspect
+`result.regions` in the output of `exact --static-web build APP --out dist --json`.
+
 ### Escaped paths and redirects
 
 The default `location` reader requires each literal to be an identifier.
@@ -411,6 +429,19 @@ reject `path("item", code)` because `code` could be `"new"`. If any two
 patterns with captures overlap, the app checks dynamic values when it builds
 the path, even for fully literal reservations.
 
+### Request rendering
+
+A Rust server can send an anonymous `render=request` page with its HTTP data already visible.
+Use [the request fixture](tests/route-requests/app.contract) for a detail page with two reads
+and a link back to the list. Publish the static files as usual. Call
+`exact_static_web::request::prepare` once with the app directory. Pass that server, the encoded
+path and query, `Limits` and a fetch function to `request::render_compiled` for each page request.
+
+- The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
+- For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
+- Request documents contain no activation script. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
+- Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
+
 ### URL snapshots
 
 `apps/web-fixture/products` keeps the product list and filters, excluding cart
@@ -454,6 +485,48 @@ A browser reload opens the current URL in a fresh app session because the new
 document initializes transient app state and starts its resource requests.
 Compatible visit history comes from the browser's entries, including visit
 slots on scalar routes.
+
+### Slide between pages in one document
+
+For a web app with a single stack, set `web_routes` in the web app’s `app.json`.
+
+```json
+{
+  "app": {"id": "dev.exact.pages", "name": "Pages"},
+  "web_routes": {"client_shell": true, "transition": "slide"}
+}
+```
+
+Serve the generated `index.html` at every route and serve the files under `assets/` at their own paths. Bind the button’s `press` directly to an action on `App` that only writes the router. Pass the current router to `push` or `back`. A shared component’s action prop can have different effects at each use, so the publisher cannot always select a slide for it.
+
+This example slides Detail in from the right and slides its snapshot out on Back. The browser can show the snapshot even after the app releases the visit.
+
+```contract
+routes nav:
+  home "/":
+    detail "/detail"
+
+component App:
+  action showDetail(url: string):
+    nav = push(nav, url)
+  action returnHome:
+    nav = back(nav)
+  view:
+    main navigationKey=top(nav).id.toString() width="100%" height="100%":
+      for entry in stack(nav) key=entry.id:
+        if entry.name == "home":
+          column navigationKey=entry.id.toString() position="absolute" inset=0 background-color="light-dark(#114488, #113355)":
+            h1 "Home"
+            button "Open" press=showDetail("/detail")
+        if entry.name == "detail":
+          column navigationKey=entry.id.toString() position="absolute" inset=0 background-color="light-dark(#ffaa33, #774400)" testId="detail":
+            h1 "Detail"
+            button "Return" press=returnHome
+```
+
+Browser Back and Forward play the same 280 ms slide when they remove or add one visit. A new navigation can interrupt it. The browser suspends pointer hits on the captured page during the slide. Turning on reduced motion ends a running slide and skips new ones. Browsers without typed view transitions change pages immediately.
+
+Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Omit `transition` for native targets or to publish without the slide script and CSS.
 
 ## Elements and input
 
@@ -665,6 +738,15 @@ build. When a turn rolls back, Exact prints `exact: refused turn, changes undone
 followed by the error. For example, `path("item", id)` reports `PathParameter`
 when `id` is empty. Exact skips this message if the length check already
 reports the error.
+
+Exact evaluates a link's `href` when the view opens, before anyone presses
+the link. If a reply supplies the item ID, wait for it before building the
+path. Keep the controls that request the item outside the guard.
+
+```contract
+if id != "":
+  link "Open item" href=path("item", id)
+```
 
 ## Viewport
 

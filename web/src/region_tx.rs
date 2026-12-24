@@ -124,7 +124,7 @@ impl TxDoc {
 /// Whether `plan` qualifies for single-session transactional route-template splitting.
 ///
 /// Refuses plans with guards, redirects, tabbed/split/windowed/drawn/visit-state routers,
-/// or any non-link action (button, timer, `mutation.then`, module event, tool, sequence)
+/// or any non-link action (button, timer, mutation handler, module event, tool, sequence)
 /// that writes the router slot or invokes a router navigation verb, guaranteeing that every
 /// route transition enters exclusively through the async-aware `<a href>` or History handler.
 pub(crate) fn check_eligible(
@@ -175,7 +175,7 @@ pub(crate) fn check_eligible(
         }
     }
     actions.extend(plan.timers.iter().map(|t| t.action));
-    actions.extend(plan.mutations.iter().filter_map(|m| m.then));
+    actions.extend(plan.mutation_actions());
     actions.extend(plan.module_events.iter().map(|e| e.action));
     actions.extend(plan.tools.iter().map(|t| t.action));
     actions.extend(plan.sequences.iter().filter_map(|s| s.ended));
@@ -418,7 +418,7 @@ fn split_tx(
         selected_plan.facts.route_arms = Some(arms);
         selected_plan.facts.tx_split = true;
         selected_plan.facts.release_single_session = true;
-        selected_plan.facts.authored_tab_keys = tabs.authored.clone();
+        selected_plan.facts.authored_tab_keys = tabs.marks(all_tabs.script);
         crate::bindings::share_graph(plan, &selected_plan);
         selected_plan.facts.flat_view.set(flat);
         selected_plan.facts.tx_constant_derives = constant_derives(&selected_plan, &runner);
@@ -541,6 +541,7 @@ fn split_tx(
         "regionRegisterMutations",
         "act",
         "routeHref",
+        "routeLink",
         "routeMove",
         "routePaint",
         "routeRevision",
