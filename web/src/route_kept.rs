@@ -38,11 +38,9 @@ fn callers(plan: &Plan) -> Callers {
     for frame in &plan.component_use_frames {
         if let Some(arm) = frame.slot_arm {
             let site = plan.component_use(frame.use_id);
-            // State in a fill that shows more than once belongs to each place, not to the visit.
-            let once = !plan.keyed_fills().contains(&site.def);
             callers
                 .entry(plan.arm(arm).region)
-                .or_insert_with(|| vec![once.then(|| plan.caller_arm(site)).flatten()]);
+                .or_insert_with(|| vec![plan.single_fill_arm(site)]);
         }
     }
     callers
