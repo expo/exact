@@ -1231,7 +1231,9 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                         return false;
                     }
                 }
-                if !moved && w.next > now {
+                // A deferred reply can finish the last call without committing a turn.
+                let data_ready = quiet && matches!(w.until, api::Until::TestData);
+                if !moved && !data_ready && w.next > now {
                     return true;
                 }
                 // Native wakes have no socket notification. Poll only while a
