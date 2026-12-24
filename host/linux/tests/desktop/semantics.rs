@@ -186,6 +186,46 @@ fn seeded_desktop_roles_reuse_clears_stale_semantics() {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_scroll_content_follows_the_document_allocation() {
+    let (tx, _) = mpsc::channel();
+    let target = Target {
+        visit: 1,
+        node: 2,
+        generation: 1,
+    };
+    let port = scroll::Scroll::new(target, tx);
+    let document = port.content.parent().unwrap();
+    let row = Button::new();
+    row.set_size_request(510, 41);
+    port.content.put(&row, 0., 590.);
+    let window = gtk4::Window::builder().child(&port.window).build();
+    window.present();
+    for (width, height) in [(320, 600), (640, 960), (299, 620)] {
+        port.apply(&Port {
+            extent: (width, height),
+            hide_bars: true,
+            joins_press: false,
+            quiet: None,
+            rows: None,
+            program: None,
+            snap: Default::default(),
+        });
+        document.allocate(width, height, -1, None);
+        assert_eq!(
+            (port.content.width(), port.content.height()),
+            (width, height)
+        );
+        let bounds = row.compute_bounds(&document).unwrap();
+        assert_eq!((bounds.x(), bounds.y()), (0., 590.));
+        assert_eq!((bounds.width(), bounds.height()), (510., 41.));
+        let hit = document.pick(40., 597., gtk4::PickFlags::DEFAULT);
+        assert_eq!(hit.as_ref(), Some(row.upcast_ref::<Widget>()));
+    }
+    window.destroy();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() {
     let owner = directory()[0].target;
     let (tx, _) = mpsc::channel();
