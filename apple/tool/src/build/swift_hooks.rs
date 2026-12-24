@@ -1240,7 +1240,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         if self.alerts {
             if self.alert_default {
-                out.push_str(include_str!("../../../swift/AlertReturn.swift"));
+                out.push_str(include_str!("../../../controls/AlertReturn.swift"));
             }
             if self.menu_commands {
                 out.push_str("@MainActor func dialogMenuChanged(_: DialogHost) { if usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() } }\n");

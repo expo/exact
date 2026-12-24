@@ -403,10 +403,10 @@ pub(super) fn emit_field_entries(
     let capture = (fields.secure && fields.shown).then(|| format!("{post}text_with_capture"));
     emit_field_capture(header, swift, fields.shown, capture, fields.submit);
     let completion = fields.completion && !fields.canvas && !fields.companion;
-    sources.swift(fields.prompt_return, "swift/PromptReturn");
+    sources.swift(fields.prompt_return, "controls/PromptReturn");
     sources.swift(
         !fields.submit && (completion || fields.prompt_return),
-        "swift/FieldCompletionReturn",
+        "controls/FieldCompletionReturn",
     );
     if completion {
         assert!(fields.shown);
