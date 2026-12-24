@@ -26,6 +26,7 @@ pub enum Declaration {
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     KeyframeAnims(crate::paint::AnimList),
+    Timeline(crate::paint::Timeline),
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
     Invalid(String),
@@ -517,12 +518,11 @@ pub(crate) fn parse_translate_parts_open(text: &str) -> Option<([f32; 2], [f32; 
 }
 
 /// Read one px term between the exact delimiters linked for this declaration.
-pub fn math_px(value: &Value, prefix: &str, suffix: &str, subtract: bool) -> Option<[u8; 8]> {
+pub fn math_px(value: &Value, prefix: &str, suffix: &str) -> Option<[u8; 8]> {
     let word = value.as_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?;
     let px = parse_css_number_open(word)?;
-    let offset = if subtract { -px } else { px };
     // Both spellings of zero must compare equal in the retained style.
-    Some((offset + 0.).to_le_bytes())
+    Some((px + 0.).to_le_bytes())
 }
 
 // Keep the kernel and the wide-colour machinery out of generated products.
@@ -933,6 +933,18 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                             .baked_style(None, P::LINE_HEIGHT, self.binding.written, word)
                             .map(Declaration::Set)
                     })
+                })
+                .or_else(|| {
+                    #[cfg(exact_android_canvas)]
+                    if self.binding.is_style(crate::vocab::StyleId::TextColor)
+                        && value.as_str().is_some()
+                        && write.turn.read(write.site).is_none()
+                    {
+                        return Some(Declaration::Invalid(
+                            "invalid color value, using inherited ink".into(),
+                        ));
+                    }
+                    None
                 })
                 .ok_or(CoreFault::MalformedStyle)?
         };

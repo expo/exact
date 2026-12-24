@@ -65,6 +65,50 @@ On Android, `filled` and `bordered-prominent` use the accent with a contrasting 
 
 The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 
+## Text fields
+
+An `input` or `textarea` uses the host's default appearance until you give it a background, a border or a corner radius. The web, macOS, Android, Linux and Windows draw a box or a fill. iOS draws nothing around the text, like a new [`UITextField`](https://developer.apple.com/documentation/uikit/uitextfield/borderstyle-swift.property), so an empty field needs a `placeholder` or something that shows where it is.
+
+```contract
+component App:
+  state name = ""
+  state code = ""
+  action typeName(v: string):
+    name = v
+  action typeCode(v: string):
+    code = v
+  view:
+    column gap=12 padding=16:
+      input value=name input=typeName placeholder="Name" aria-label="Name"
+      input value=code input=typeCode aria-label="Code" border="1px solid -exact-separator" border-radius=8 padding=12
+```
+
+`exact check ios` warns [`lower-field-invisible`](../../@main/diag/REFERENCE.md#lower-field-invisible) about a field that starts empty with neither. A field in a grouped list, a card or a bar gets no warning.
+
+## Edit a record field
+
+Use `bind=draft.front` on an input to edit one field of a record in the current component's state. For a reusable control, declare which prop supplies its value and which action accepts an edit. Both inputs below update the same draft.
+
+```contract
+type Draft = { front: string, back: string }
+
+component App:
+  state draft = Draft(front="cat", back="猫")
+  view:
+    column:
+      WordField(bind=draft.front)
+      input bind=draft.back aria-label="Back"
+
+component WordField(value: string, edit: action(string)):
+  bind value = edit
+  view:
+    input value=value input=edit aria-label="Front"
+```
+
+`bind value = edit` pairs a prop of type `T` with an `action(T)`. The caller owns the state. Editing the front runs the equivalent of `draft = draft with { front: s }` in the caller, so an earlier edit to the back survives.
+
+A component can declare one pair. To validate an edit or handle an optional record, pass the value and setter explicitly, as in `WordField(value=draft.front, edit=editFront)`.
+
 ## Switches, pickers and radio buttons
 
 Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS and Linux refuse `input type="radio"`. Android accepts it but does not draw it yet.

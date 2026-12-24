@@ -86,6 +86,8 @@ pub use host_commands::{
     EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest,
     TextRange, TextReplacement,
 };
+#[cfg(exact_live_reads)]
+mod feeds;
 mod input;
 mod journal;
 #[cfg(not(exact_core_no_std))]
@@ -133,7 +135,7 @@ use state::*;
 pub use viewport::KeyboardPolicy;
 use viewport::{after, layout_refusal, release_room, sample};
 mod routing;
-pub use routing::checked as session_routes;
+pub use routing::{checked as session_routes, link as link_routes};
 #[cfg(not(exact_core_no_std))]
 mod sites;
 #[cfg(not(exact_core_no_std))]
@@ -419,7 +421,8 @@ where
         Self::with_admission(|| admit(shared, links), id, host)
     }
 
-    fn with_admission(
+    /// Open an engine for a plan and links that were admitted before.
+    pub fn with_admission(
         admit: impl FnOnce() -> Result<Admitted<DATA, SELECT>, String>,
         id: u64,
         host: HostInputs,
@@ -734,7 +737,7 @@ where
                     reason: Reason::UnknownRoute,
                     detail: url.into(),
                     fix: "open / for a plan without routes",
-                })
+                });
             }
         };
         if self.session.is_some() {
@@ -853,6 +856,8 @@ where
         self.wake.open();
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.orientation.open();
+        #[cfg(exact_live_reads)]
+        session.hide_feeds(self.window_page().hidden);
         self.session = Some(session);
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
@@ -1034,12 +1039,19 @@ where
                 #[cfg(exact_native)]
                 Event::Native {
                     target,
-                    kind: exact_scene::NativeEvent::Submit,
+                    kind,
+                    ref value,
                     ..
-                } => Some(ContentOwnerId {
-                    node: target.node,
-                    generation: target.generation,
-                }),
+                } if kind == exact_scene::NativeEvent::Submit
+                    || cfg!(exact_press_detail)
+                        && kind == exact_scene::NativeEvent::Activate
+                        && !value.is_empty() =>
+                {
+                    Some(ContentOwnerId {
+                        node: target.node,
+                        generation: target.generation,
+                    })
+                }
                 _ => None,
             }
         } else {
@@ -1433,6 +1445,8 @@ mod fuzz_tests;
 mod kept_answers_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(all(test, exact_live_reads))]
+mod live_read_tests;
 #[cfg(test)]
 mod routing_tests;
 #[cfg(all(test, exact_native))]

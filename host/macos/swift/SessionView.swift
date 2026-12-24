@@ -56,8 +56,11 @@ final class SessionView: SessionViewBase {
   var routeOwners = AppRouteOwners()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
+  var swipePresentation = MacSwipe.Presentation()
   let routeSheets = AppRouteSheets()
   var windowUpdates = AppWindowUpdates()
+  var pendingCompletions = MacPendingCompletions()
+  let protocolOpens = AppProtocolOpens()
   var openingKeys = AppOpeningKeys()
   var shortcutInput = AppShortcutInput()
   let readerPreparation = AppReaderPreparation()
@@ -100,7 +103,7 @@ final class SessionView: SessionViewBase {
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
   private let planData: Data
-  private let startURL: String
+  let startURL: String
 
   init(
     planData: Data, startURL: String, frame: NSRect,
@@ -403,8 +406,10 @@ final class SessionView: SessionViewBase {
     pumpMacCalls(self)
     defer {
       syncMacWakelock(self)
+      protocolOpens.finish(self)
       if macCoreOffMain {
         if !retired, self.session == session {
+          pendingCompletions.retry(self)
           routeOwners.retry(self)
           routeSheets.retry(self)
           scrollGeometry.retry(self)
@@ -420,7 +425,7 @@ final class SessionView: SessionViewBase {
     drainMacWorldCommands(self)
     drainAppWindowIntents(self)
     guard !retired else { return }
-    guard let raw = exact_session_take(session) else {
+    guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
       let err = sessionError()

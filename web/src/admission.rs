@@ -326,7 +326,7 @@ pub(crate) fn admit(
     map: &contract::SourceMap,
     app: &Path,
     snapshot: bool,
-    style_candidate: bool,
+    turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
     if let Some(input) = plan
@@ -356,7 +356,7 @@ pub(crate) fn admit(
         return Err(diagnostic.into());
     }
     let live = crate::resource::live(plan, snapshot);
-    if !live && (snapshot || !style_candidate) {
+    if !live && (snapshot || !turn_candidate) {
         admit_static(plan, map, app, census)?;
     }
     let unsupported_surface = plan.view_nodes().find_map(|(id, n)| {
@@ -461,9 +461,11 @@ pub(crate) fn admit(
     }
 }
 
-/// A clock tick, login or language change can update a route without navigation.
+/// These features can update a route without navigation.
 pub(crate) fn live(plan: &Plan) -> bool {
     clock::enabled(plan)
+        || crate::live_reads::enabled(plan)
+        || !plan.conditional_mutations().is_empty()
         || auth::declared(plan)
         || crate::texts::enabled(plan)
         || crate::commands::selected(plan).locale
@@ -533,6 +535,9 @@ pub(crate) fn admit_static(
 ) -> Result<(), Box<Diagnostic>> {
     let routed = plan.router.map(|_| plan.unselected());
     for (site, node) in plan.view_nodes() {
+        if plan.facts.route_arms.is_some() && !crate::regions::emitted_node(plan, &node) {
+            continue;
+        }
         if let Some(probe) = &routed {
             crate::bindings::styles::static_route_lengths(probe, &node, census);
         }
