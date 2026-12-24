@@ -440,9 +440,18 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
         )]);
     }
 
+    let source_simulator = cfg!(target_os = "macos")
+        && sdk == SdkTarget::Simulator
+        && request.string("host-pack").is_none()
+        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let (host_pack_dir, expected_commit, resolved_pin) =
         match resolve_host_pack_for_stamp(request, sdk) {
             Ok(v) => v,
+            Err(mut e) if source_simulator => {
+                e.push_str(". In a source clone, use `exact dev ios` for the Simulator");
+                let fix = "Build and open the app in the Simulator";
+                return refuse(e, fix, &["exact", "dev", "ios"]);
+            }
             Err(e) => return refuse(e, pack_help, &help),
         };
 
