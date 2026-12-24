@@ -24,8 +24,10 @@ extension ExactMacAppDelegate {
         charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
     }
     func hover(_ view: NSView) {
-      let point = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
-      host.updatePointerTarget(windowPoint: view.convert(point, to: nil))
+      let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+      let point = view.convert(center, to: nil)
+      precondition(host.contentHit(at: point)?.isDescendant(of: view) == true)
+      host.updatePointerTarget(windowPoint: point)
     }
     func shown(_ label: String, at anchor: NSView) {
       let id = find("tip" + label)
@@ -60,14 +62,10 @@ extension ExactMacAppDelegate {
     guard host.views[row] == nil, host.hoveredNode == row else {
       fatalError("button missed its layout group or the group acquired a view")
     }
-    let armed = host.interest.timer != nil
-    let changed = host.currentCursor != .arrow
-    let missed = ["noteb", "flagb", "previewb"].filter { name in
+    precondition(host.interest.timer == nil && host.currentCursor == .arrow)
+    for name in ["noteb", "flagb", "previewb"] {
       hover(host.views[find(name)]!)
-      return host.hoveredNode != row
-    }
-    guard !armed, !changed, missed.isEmpty else {
-      fatalError("down armed hint \(armed), changed cursor \(changed), row lost over \(missed)")
+      precondition(host.hoveredNode == row, "row lost over \(name)")
     }
     hover(link)
     host.leavePointer()
