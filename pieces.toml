@@ -538,6 +538,7 @@ grow = [
   [2, "A web player can show its own element full screen and reset its controls when that ends."],
   [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
+  [11, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
 ]
 
 [[piece]]
@@ -1501,6 +1502,7 @@ grow = [
   [16, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [125, "UIKit asks about an edit before it makes it and reports a composition only afterwards, so the host keeps the extents outside the edit, settles marked text that ends without a callback, and trims to the limit without splitting a character."],
   [70, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
+  [32, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
 ]
 
 [[piece]]
@@ -2358,6 +2360,7 @@ grow = [
   [21, "The scene, plan and wire carry an optional limit, so a plan without one links and sends nothing."],
   [227, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
   [6, "Move the terminal links out of core-link's crate root. The crate root passed 1,500 lines when two landings met."],
+  [51, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
 ]
 
 [[piece]]
@@ -4001,7 +4004,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 978
+ceiling = 984
 
 [[piece]]
 path = "host/windows/app"
@@ -4547,6 +4550,7 @@ grow = [
   [50, "Expand checked opaque PNGs into native pixels and preserve RGBA for catalogue callers (LLP 1231.000 D3)."],
   [2, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
   [3, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
+  [15, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
 ]
 
 [[piece]]
@@ -4947,6 +4951,7 @@ grow = [
   [1, "Keep Mac draft text visible across appearance changes. AppKit can refresh the session while the editor still reports its previous appearance."],
   [1, "The table of selected features names each one, also those that macOS does not have."],
   [24, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
+  [1, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
 ]
 
 [[piece]]
