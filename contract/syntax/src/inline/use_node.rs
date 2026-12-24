@@ -909,13 +909,10 @@ fn prepare_use<'a>(
         });
         child_subst.insert(derive.name.clone(), expr);
     }
-    // A timer runs outside every arm's frame. Resource arguments and
-    // state initializers must agree on which slots it can reach.
-    let state_owner = if c.tasks.is_empty() {
-        owner
-    } else {
-        Owner::Instance
-    };
+    // A keyed mount runs its tasks in the frame that owns this state.
+    // Only lifted timers need slots that the root can reach.
+    let lift_tasks = !c.tasks.is_empty() && !owned::keyed_mount(ctx);
+    let state_owner = if lift_tasks { Owner::Instance } else { owner };
     if !owned.is_empty() {
         let thens = super::owned::lift(
             c,
@@ -936,10 +933,20 @@ fn prepare_use<'a>(
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
         .with_resources(&lifted_resources);
-    if !c.tasks.is_empty() {
+    if lift_tasks {
         let wrappers = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx)?;
         ctx.extra_actions
             .extend(wrappers.into_iter().map(|a| (a, instance)));
+    } else {
+        for t in &c.tasks {
+            if t.gate.is_some() || t.key.is_some() {
+                let mut task = t.clone();
+                task.gate = t.gate.as_ref().map(|e| subst_expr(e, &mut child));
+                task.key = t.key.as_ref().map(|e| subst_expr(e, &mut child));
+                task.timer.0 = subst_expr(&t.timer.0, &mut child);
+                ctx.framed_tasks.push(task);
+            }
+        }
     }
     for st in &c.states {
         let expr = subst_expr(&st.expr, &mut child);
@@ -1271,23 +1278,30 @@ impl File {
     }
 }
 
-// A cycle of components passing children to each other draws nothing unless
-// another path reaches a placeholder. Start from the components that draw one
-// directly, then follow forwarding through uses.
 fn renderers(file: &File, children_only: bool) -> BTreeSet<&str> {
-    let mut rendered = BTreeSet::new();
+    slot_components(file, |view, rendered| {
+        renders_fill(view, rendered, children_only)
+    })
+}
+
+/// The slot components whose views pass `includes`, which reads the set found so far.
+///
+/// A cycle of components passing children to each other passes only if another path does.
+/// Start from the components that pass directly, then follow forwarding through uses.
+pub(super) fn slot_components(
+    file: &File,
+    includes: impl Fn(&[Node], &BTreeSet<&str>) -> bool,
+) -> BTreeSet<&str> {
+    let mut found = BTreeSet::new();
     loop {
-        let before = rendered.len();
-        for c in &file.components {
-            if c.slot
-                && !rendered.contains(c.name.as_str())
-                && renders_fill(&c.view, &rendered, children_only)
-            {
-                rendered.insert(c.name.as_str());
+        let before = found.len();
+        for c in file.components.iter().filter(|c| c.slot) {
+            if !found.contains(c.name.as_str()) && includes(&c.view, &found) {
+                found.insert(c.name.as_str());
             }
         }
-        if rendered.len() == before {
-            return rendered;
+        if found.len() == before {
+            return found;
         }
     }
 }

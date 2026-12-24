@@ -122,6 +122,11 @@ pub fn plan_uses_window_links(plan: &Plan) -> bool {
     window_links(plan, true)
 }
 
+/// Android sends a press, so Core resolves the window target before root navigation.
+pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
+    window_links(plan, false)
+}
+
 /// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
 /// the navigation root. Core gives that handler every followed link before the link's target,
 /// also in a shared component, whose declaration has no parent chain back to the root.
@@ -130,7 +135,7 @@ pub fn plan_uses_scene_links(plan: &Plan) -> bool {
         && window_links(plan, false)
 }
 
-// Only internal links send Navigate to Core. A computed href or target can
+// Only internal links open app windows. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
 fn window_links(plan: &Plan, appkit: bool) -> bool {
     plan.nodes.iter().any(|node| {
@@ -272,9 +277,12 @@ pub fn invocation_scope(
 
 #[cfg(exact_invokers)]
 pub fn uses_invokers(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| b.is_prop(PropId::Commandfor) || b.is_prop(PropId::Popovertarget))
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::Commandfor)
+            || b.is_prop(PropId::Popovertarget)
+            || (cfg!(any(not(exact_core_product), exact_interest))
+                && b.is_prop(PropId::Interestfor))
+    })
 }
 
 /// Single source of truth for UIKit popover presentation semantics (`P11`), shared
@@ -1028,14 +1036,14 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
 
 /// A rectangular workspace page (LLP 1115.002). A scroll keeps the button-list
 /// projection. A table has a fixed header and one keyed row template.
-#[cfg(any(not(exact_core_product), exact_mac_table))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 #[derive(Default)]
 pub struct WorkspaceTable {
     pub columns: alloc::vec::Vec<alloc::string::String>,
     button: Option<NodesId>,
 }
 
-#[cfg(any(not(exact_core_product), exact_mac_table))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 impl WorkspaceTable {
     pub fn unsupported_type_select(&self, p: &Plan, enabled: bool) -> Option<NodesId> {
         p.nodes.iter().enumerate().find_map(|(i, node)| {
@@ -1053,7 +1061,7 @@ impl WorkspaceTable {
     }
 }
 
-#[cfg(any(not(exact_core_product), exact_mac_table))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub fn workspace_table(
     p: &Plan,
     table: NodesId,
