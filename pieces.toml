@@ -1490,6 +1490,7 @@ grow = [
   [34, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
   [28, "Move a docked field and its list with the iOS keyboard, in routed pages and after a focus action, by taking the new layout inside the keyboard's animation (LLP 1172.012 E10)."],
   [25, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
+  [11, "These lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
 ]
 
 [[piece]]
@@ -1564,6 +1565,7 @@ grow = [
   [255, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
   [212, "Design checks can compare text lines with nearby elements in one presented browser frame without drawing the text again."],
   [137, "Hostless tests can keep a mutation pending while the app handles a second press and then deliver the original reply."],
+  [162, "Apple: these lines run an app on the simulator's own clock from its first frame, so its timers and time readings are real while a tool drives it. session: these lines keep each iOS host on the clock it was opened with, check waits while the app runs by itself, and refuse the commands that need a replay."],
 ]
 
 [[piece]]
