@@ -140,11 +140,12 @@ import MapKit
     func badgeCenter() -> CGPoint {
       badge.convert(NSPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: nil)
     }
-    // MapKit updates the annotation frame before the displayed layer catches up.
+    // MapKit can finish drawing the marker before it accepts clicks at the new position.
     wait {
       window.displayIfNeeded()
       CATransaction.flush()
       guard abs(badgeCenter().x - point.x) < 1,
+        map.view.hitTest(badgeCenter())?.isDescendant(of: badge) == true,
         let layer = badge.layer, let drawn = layer.presentation(),
         let root = camera.layer, let surface = root.presentation()
       else { return false }
