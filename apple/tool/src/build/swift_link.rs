@@ -60,6 +60,22 @@ impl swift_hooks::SwiftHooks {
         }
     }
 
+    pub(super) fn select_appearance(
+        &self,
+        plan: &Plan,
+        required: bool,
+        sources: &mut Vec<PathBuf>,
+    ) -> bool {
+        let enabled = required
+            || self.colour_scopes
+            || self.hover
+            || self.material
+            || self.transform
+            || selection::appearance(plan);
+        sources.swift(enabled, "swift/Style");
+        enabled
+    }
+
     pub(super) fn select_foreground_blur(
         &self,
         plan: &Plan,
@@ -213,6 +229,7 @@ pub(super) fn select_opt_in_hosts(
     let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
+        tier2_text: own.is_tier2(),
         video,
         button,
         app_accent,
@@ -220,6 +237,7 @@ pub(super) fn select_opt_in_hosts(
         native_views: own.packages.views,
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
+        live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
@@ -254,6 +272,9 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
+    let progressive = link::plan_uses_progressive_blur(plan);
+    hooks.progressive_blur = host(progressive, "progressive-blur")?;
+    sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
     let motion = link::plan_uses_animations(plan) || link::plan_uses_press_feedback(plan);
     reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
@@ -438,6 +459,9 @@ pub(super) fn compile_and_link(
         reference,
     } = ctx.options;
     let mut bridge = String::new();
+    if ctx.own.links.is_some() && !ctx.own.config.field_length {
+        bridge += "#define EXACT_NO_FIELD_LENGTH\n";
+    }
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
@@ -801,6 +825,7 @@ pub fn compile_macos_release(
     unsigned: bool,
     work: &Path,
     mut args: Vec<String>,
+    package_links: &[String],
 ) -> Result<Vec<String>> {
     let app_swift = has_app_swift(packages, has_launch_parts);
     let obj_dir = work.join("obj");
@@ -809,6 +834,12 @@ pub fn compile_macos_release(
     }
     fs::create_dir_all(&obj_dir)?;
     let object = obj_dir.join("host_swift.o");
+    // The separate object build must resolve each provider's imported SDKs.
+    for pair in package_links.windows(2) {
+        if matches!(pair[0].as_str(), "-I" | "-F" | "-Xcc") {
+            args.extend_from_slice(pair);
+        }
+    }
     args.extend(macos_release_swift_flags(app_swift));
     args.extend(["-o".into(), object.display().to_string()]);
     run_swift(&args, work)?;
@@ -937,7 +968,7 @@ fn link_and_finalize(
         development,
         reference,
     } = ctx.options;
-    let mut bodies = None;
+    let mut delivery_links = None;
     if let Some(canvas) = ctx.canvas_product {
         args.push(canvas.archive.display().to_string());
     } else if ctx.resident.is_some() {
@@ -971,7 +1002,7 @@ fn link_and_finalize(
             origin_product::link(&mut args, ctx.bundle, origin)?;
             archive
         } else {
-            bodies = ctx.own.bodies.as_deref();
+            delivery_links = ctx.own.delivery.as_ref();
             ctx.own.archive(
                 ctx.out,
                 ctx.options,
@@ -1117,6 +1148,7 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
+        ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
@@ -1128,6 +1160,7 @@ fn link_and_finalize(
         hooks.images || hooks.video || ctx.own.config.audio, "images, video or audio", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost", "UIGlassEffect", "UIGlassContainerEffect"];
+        hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
         hooks.box_shadow, "box-shadow", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
@@ -1162,7 +1195,6 @@ fn link_and_finalize(
     let mut opts = publication::plist_options(
         ctx.identifier,
         &names.product,
-        ctx.hooks.images,
         !ctx.app_worlds.is_empty(),
         ctx.multiple_scenes,
         ctx.hooks.app_fonts.clone(),
@@ -1185,6 +1217,9 @@ fn link_and_finalize(
     let plist = ctx
         .own
         .named(exact_apple_stamp::plist::render_info_plist(&opts));
+    if !entitlements.application_groups.is_empty() {
+        share_target::package(ctx, &opts, &entitlements)?;
+    }
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
@@ -1194,7 +1229,7 @@ fn link_and_finalize(
         (!simulator).then_some(entitlements),
         exported_hooks,
     )?;
-    delivery::record_expressions(&product, ctx.delivery_json, bodies)?;
+    delivery::record_links(&product, ctx.delivery_json, delivery_links)?;
     Ok(Some(product))
 }
 
@@ -1238,7 +1273,8 @@ pub(super) fn entitle_simulator(
 ) -> Result<SimulatorEntitlements> {
     if simulator
         && (!entitlements.keychain_access_groups.is_empty()
-            || !entitlements.associated_domains.is_empty())
+            || !entitlements.associated_domains.is_empty()
+            || !entitlements.application_groups.is_empty())
     {
         account_origin::entitle(args, bundle, entitlements)?;
         let dir = bundle
@@ -1249,6 +1285,10 @@ pub(super) fn entitle_simulator(
     }
     Ok(SimulatorEntitlements { dir: None })
 }
+
+#[cfg(test)]
+#[path = "progressive_blur_tests.rs"]
+mod progressive_blur_tests;
 
 #[cfg(test)]
 #[path = "swift_link_tests.rs"]

@@ -433,14 +433,12 @@ impl Paragraph {
             let lm = logical::LogicalMargins::from_physical(parent_writing, m);
             if !logical::is_orthogonal(parent_writing, child_style.writing) {
                 let offer = match space.available[0] {
-                    Available::Definite(w) => w - lm.inline_low - lm.inline_high,
-                    Available::MinContent => intr.min_content,
-                    Available::MaxContent => intr.max_content,
+                    Available::Definite(w) => {
+                        Available::Definite(w - lm.inline_low - lm.inline_high)
+                    }
+                    offer => offer,
                 };
-                space.fixed[0] = Some((
-                    intr.max_content.min(offer).max(intr.min_content),
-                    Definite(false),
-                ));
+                space.fixed[0] = Some((intr.fit(offer), Definite(false)));
             }
             self.atomic = Some((n, style));
             return Ok(Some(f.ask_box(ctx, n, space)));
@@ -608,7 +606,7 @@ impl Paragraph {
             }
             let basis = f.inline_basis();
             let calc = ctx.tree.calc_table();
-            let p = sides(s.padding, basis, calc)?;
+            let p = paddings(s, basis, calc)?;
             let m = sides(s.margin, basis, calc)?;
             let start = |sides: LayoutSides| match s.writing.direction {
                 Direction::Ltr => sides.left,
@@ -678,7 +676,7 @@ impl Paragraph {
             self.push(
                 ItemKind::InlineBoxEnd {
                     node: top.node,
-                    padding_end: end(sides(s.padding, basis, calc)?),
+                    padding_end: end(paddings(s, basis, calc)?),
                     border_end: end(s.border),
                     margin_end: end(sides(s.margin, basis, calc)?),
                 },

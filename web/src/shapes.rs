@@ -288,7 +288,8 @@ fn column(plan: &Plan, proof: &Plan, census: &Census, id: usize) -> Option<Colum
     let dialogs = &plan.facts.dialog_row_handlers;
     (!dialogs.borrow().contains(&handler_id.0)).then_some(())?;
     let handler = plan.handler(handler_id);
-    (handler.event == EventKind::Press).then_some(())?;
+    (handler.event == EventKind::Press && !crate::routes::slide::press(plan, &handler))
+        .then_some(())?;
     let action = plan.action(handler.action);
     (handler.args.len == action.params.len).then_some(())?;
     let body = action.body;
@@ -618,29 +619,24 @@ pub(crate) fn kept(
         let (_, rollback) = region
             .split_once("\nfunction cacheRefuse(")
             .ok_or("Expected cache rollback after region")?;
-        let kept = crate::active::events::replace_once(&kept, ",regionCache=new Map()", "")?;
+        kept.patch(",regionCache=new Map()", "")?;
         let rollback = crate::active::events::replace_once(rollback, "regionCache.clear();", "")?;
         return Ok(format!(
             "{SHAPE_SAME_INPUTS}{kept}\nfunction cacheRefuse({rollback}"
         ));
     }
-    let region = if plan.facts.flat_view.get() {
-        let mut region = crate::bindings::hooks(
-            region,
-            &[
-                ("compute,members){", "compute,members,site){"),
-                SAME_INPUTS,
-                ("version()", "version(site,key)"),
-                compute,
-            ],
-        )?;
+    let mut region = region.to_owned();
+    if plan.facts.flat_view.get() {
+        region.patch_all(&[
+            ("compute,members){", "compute,members,site){"),
+            SAME_INPUTS,
+            ("version()", "version(site,key)"),
+            compute,
+        ])?;
         if scoped {
             region.patch_all(crate::bindings::FLAT_MEMBER_HOOKS)?;
         }
-        region
-    } else {
-        region.into()
-    };
+    }
     Ok(format!("{SHAPE_SAME_INPUTS}{kept}{REGION}{region}"))
 }
 

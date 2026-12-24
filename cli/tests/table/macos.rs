@@ -135,6 +135,54 @@ component App:
 }
 
 #[test]
+fn frame_sizing_is_specific_to_web_previews() {
+    let source = r#"component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.detail
+  view:
+    column:
+      iframe src="https://preview.example/message" sandbox="" frame-sizing="content-height"
+      iframe src="https://preview.example/message" sandbox="" frame-sizing="auto"
+      dialog aria-label="Message":
+        ::backdrop:
+          background-color="red"
+        button "Open" press=pick
+"#;
+    let files: Files = &[
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    let (web, _) = run("exact check web --strict", files);
+    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
+    for host in ["macos", "ios", "android", "linux"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let mut lines = Vec::new();
+        for error in &out.findings {
+            if error.message.contains("Omit `frame-sizing` or target web") {
+                assert_eq!(error.actual.as_deref(), Some("[lower-attr-tag]"));
+                let range = error.range.as_ref().unwrap();
+                assert_eq!(&source[range.start..range.end], "frame-sizing");
+                lines.push(range.line);
+            }
+        }
+        assert_eq!(lines, [7, 8], "{host} {:?}", out.findings);
+        assert!(out
+            .findings
+            .iter()
+            .any(|e| e.message.contains("::backdrop")));
+        assert_eq!(
+            finding(&out, "[mouse-detail-target]").is_some(),
+            host != "macos"
+        );
+    }
+}
+
+#[test]
 fn press_detail_requires_a_host_that_counts_clicks() {
     let app = br#"component App:
   state count = 0
@@ -401,6 +449,71 @@ fn macos_workspace_refusals_locate_the_authored_declaration() {
             }
             assert_eq!(expected.get_or_insert(span.clone()), span);
             assert!(!dir.0.join(".exact/build/macos").exists());
+        }
+    }
+}
+
+#[test]
+fn workspace_type_selection_refusals_name_the_attribute_and_remedy() {
+    let files: Files = &[
+        (
+            "app.json",
+            br#"{"name":"Words","app":{"name":"Words","id":"org.example.words"}}"#,
+        ),
+        (
+            "app.contract",
+            b"component App:\n  view:\n    button \"Word\" -exact-type-select=\"kyou\"\n",
+        ),
+    ];
+    for host in ["macos", "ios", "android", "linux", "web"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 1, "{host}: {:?}", out.findings);
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("-exact-type-select")
+                    && (d.message.contains("visible search text")
+                        || d.expected
+                            .as_deref()
+                            .is_some_and(|s| s.contains("visible search text")))),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn macos_helper_plans_require_a_signed_direct_release() {
+    let files: Files = &[
+        ("app.json", br#"{"app":{"id":"org.example.client","name":"Client"},"host":{"macos":{"resources":[{"from":"speech","to":"Helpers/speech"}]}}}"#),
+        ("app.contract", br#"component App:
+  view:
+    column height=40 overflow-y="auto":
+      view height=80
+"#),
+    ];
+    let refusal = "host.macos.resources with a helper requires exact build macos --release --profile direct without --unsigned";
+    for flags in ["", "--release --unsigned", "--release --profile app-store"] {
+        let (plan, _) = run(&format!("exact build macos --plan {flags}"), files);
+        assert_eq!(plan.result["state"], "blocked", "{plan:?}");
+        assert_eq!(plan.result["blockers"][0], refusal);
+    }
+    let (plan, _) = run("exact build macos --plan --release --profile direct", files);
+    assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+    for (command, prefix) in [("exact check macos", ""), ("exact check", "[macos] ")] {
+        for flags in [
+            "--unsigned",
+            "--profile app-store",
+            "--release --profile app-store",
+        ] {
+            let (check, _) = run(&format!("{command} {flags}"), files);
+            let messages: Vec<_> = check.findings.iter().map(|d| d.message.as_str()).collect();
+            assert_eq!(
+                messages,
+                [format!("{prefix}{refusal}")],
+                "{command} {flags}"
+            );
+            assert_eq!(check.result["errors"], 1);
         }
     }
 }

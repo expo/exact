@@ -112,6 +112,77 @@ fn plain_toggle_button_passes_web_admission() {
 }
 
 #[test]
+fn one_picture_in_picture_listener_publishes_media_without_commands() {
+    for (event, argument, value) in [
+        ("enterpictureinpicture", "", "\"entered\""),
+        ("leavepictureinpicture", "", "\"left\""),
+        ("pictureinpictureerror", "(reason: string)", "reason"),
+    ] {
+        let html = published_html(&format!(
+            r#"component App:
+  state status = ""
+  action update{argument}:
+    status = {value}
+  view:
+    column:
+      video "/clip.webm" {event}=update
+      text status
+"#
+        ));
+        assert!(html.contains(event), "{event}");
+        assert!(html.contains("mediaSync("), "{event}");
+        assert!(html.contains("closePicture("), "{event}");
+        assert!(!html.contains("requestPictureInPicture("), "{event}");
+    }
+}
+
+#[test]
+fn seeded_picture_in_picture_requires_a_video_and_no_window_options() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = r#"component App:
+  state status = "Inline"
+  action start:
+    requestPictureInPicture("clip")
+  action entered:
+    status = "Floating"
+  view:
+    column:
+      video "/clip.webm" id="clip" enterpictureinpicture=entered
+      button "Start" press=start
+      text status
+"#;
+    let findings = exact_static_web::check_source(&entry, source);
+    assert!(findings.is_empty(), "{findings:?}");
+    let audio = source.replace("video ", "audio ");
+    let player = audio.replace(" enterpictureinpicture=entered", "");
+    let exit = player.replace(
+        r#"requestPictureInPicture("clip")"#,
+        "exitPictureInPicture()",
+    );
+    for (invalid, detail) in [
+        (audio, "enterpictureinpicture"),
+        (player, "requestPictureInPicture"),
+        (exit, "exitPictureInPicture() on a page with a video"),
+        (
+            source.replace("video ", "for id in [\"a\", \"b\"] key=id:\n        video "),
+            "ambiguous",
+        ),
+        (
+            source.replace("\"clip\")", "\"clip\", presentation=\"window\", width=400)"),
+            "window",
+        ),
+    ] {
+        let findings = exact_static_web::check_source(&entry, &invalid);
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.message.contains(detail) && d.range.is_some()),
+            "{findings:?}"
+        );
+    }
+}
+
+#[test]
 fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
     let source = r#"component App:
   state count = 0
@@ -203,10 +274,10 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
     let runtime = include_str!("../src/resource.js");
     let anchor = "node.onclick=row.press||null;";
     let multi = plan.nodes.iter().any(|node| node.handlers.len > 1);
-    assert!(events::wire(&plan, multi, runtime, anchor).is_ok());
+    assert!(events::wire(&plan, multi, runtime, anchor, String::new()).is_ok());
     for replacement in [String::new(), anchor.repeat(2)] {
         let seeded = events::replace_once(runtime, anchor, &replacement).unwrap();
-        assert!(events::wire(&plan, multi, &seeded, anchor).is_err());
+        assert!(events::wire(&plan, multi, &seeded, anchor, String::new()).is_err());
     }
 }
 
@@ -937,7 +1008,7 @@ fn check_mechanism_costs(html: &str, plan: &exact_plan::Plan) {
         let mut single = plan.clone();
         single.handlers.retain(|h| h.event == kind);
         let multi = single.nodes.iter().any(|node| node.handlers.len > 1);
-        let helper = events::runtime_for_plan(&single, multi, input);
+        let helper = events::runtime_for_plan(&single, multi, input, String::new());
         let (raw, brotli) = bytes(helper.as_bytes());
         assert!(
             raw as i64 <= limits[name]["raw"].as_integer().unwrap(),

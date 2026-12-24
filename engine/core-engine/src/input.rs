@@ -58,6 +58,8 @@ fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'s
 pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
     match event {
         Event::Text { text, .. } | Event::Paste { text, .. } => text.clear(),
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        Event::Key { key, .. } => key.clear(),
         Event::Shown { input, .. } => mask(input, &mut []),
         Event::Observed { record, value } => {
             record.value_offset = 0;
@@ -77,6 +79,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// The canvas must project even changes that may leave the revision unchanged.
+    #[cfg(exact_android_image_events)]
+    pub fn image_scene_pending(&self) -> bool {
+        #[cfg(exact_dialogs)]
+        if self.has_pending_dialog_commands() {
+            return true;
+        }
+        self.session
+            .as_ref()
+            .is_some_and(|session| self.view.status.has_scene(session.core()))
+    }
+
     pub(super) fn refused_at_posting(&self, event: &Event) -> Option<Verdict> {
         match event {
             Event::MousePress {
@@ -163,6 +177,8 @@ where
         use exact_scene::NativeEvent as E;
         let node = match event {
             Event::Text { node, .. } | Event::Paste { node, .. } => *node,
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            Event::Key { node, .. } => *node,
             Event::Shown { input, .. } => return self.secure(input),
             Event::Native {
                 kind: E::MarkedInput | E::CompositionEnd,
@@ -196,6 +212,11 @@ where
             }
             _ => return false,
         };
+        self.secure_node(node)
+    }
+
+    #[cfg(any(exact_native, exact_engine_development))]
+    pub(super) fn secure_node(&self, node: u32) -> bool {
         let Some((session, id)) = self.mounted_node(node) else {
             return false;
         };
@@ -428,13 +449,15 @@ where
             #[cfg(exact_engine_development)]
             Event::Pick { node, wire } => self.authored_pick(*node, wire.as_deref(), writes),
             #[cfg(exact_engine_development)]
+            Event::Key { node, key } => self.authored_key(*node, key, writes),
+            #[cfg(exact_engine_development)]
             Event::Reveal { node } => self.authored_reveal(*node, writes),
             #[cfg(exact_engine_development)]
             Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
             #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
-            Event::Reveal { .. } | Event::Touch(_) => Verdict::AppRefused,
+            Event::Key { .. } | Event::Reveal { .. } | Event::Touch(_) => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
@@ -630,6 +653,30 @@ where
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
                 };
+                #[cfg(exact_reader_links)]
+                if matches!(
+                    self.view.sites.site(session.core(), id),
+                    Some((Kind::WebView, _))
+                ) {
+                    let scene = self.view.scene.snapshot();
+                    let Some((_, source)) = scene.row::<exact_scene::WebViewSource>(target.node)
+                    else {
+                        return Verdict::Dropped;
+                    };
+                    if session.handler(id, event_kind).is_none()
+                        || !self.webview_source_matches(scene.header.session, target, source)
+                    {
+                        return Verdict::Dropped;
+                    }
+                    // The sandbox already cancelled this request. Spend only this action's veto.
+                    let prior = self.session.as_mut().unwrap().drain_commands();
+                    let record = kinds::reader_link(request, value);
+                    let result = self.deliver_action(id, event_kind, Some(record), writes);
+                    let session = self.session.as_mut().unwrap();
+                    session.drain_named_commands("preventDefault");
+                    session.restore_commands(prior);
+                    return result;
+                }
                 let reader = session.reader();
                 let link_target = reader
                     .get(id)
@@ -716,6 +763,14 @@ where
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
                 };
+                // An earlier timer can change the source or close a dialog in this turn.
+                #[cfg(exact_android_image_events)]
+                if image
+                    && matches!(kind, NativeEvent::Load | NativeEvent::ImageError)
+                    && self.image_scene_pending()
+                {
+                    return Verdict::Dropped;
+                }
                 if (kind == NativeEvent::ImageError && !image)
                     || node == Some(Kind::Field)
                     || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
@@ -800,7 +855,7 @@ where
             }
             #[cfg(exact_host_appkit)]
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
-            #[cfg(exact_host_appkit)]
+            #[cfg(exact_mac_paste)]
             NativeEvent::Paste => {
                 let Some(record) = controls::clipboard_event(value).filter(|_| request == 0) else {
                     return Verdict::AppRefused;
@@ -845,7 +900,7 @@ where
         self.timing.clock.as_mut().map(|clock| clock())
     }
 
-    #[cfg(exact_native)]
+    #[cfg(any(exact_native, exact_engine_development))]
     pub(super) fn deliver_key(
         &mut self,
         id: SlotId,
@@ -1268,49 +1323,6 @@ where
         }
         #[cfg(all(exact_native, not(exact_core_no_std)))]
         self.collect_dialog_commands();
-    }
-
-    /// Read the retained host offset after a refused scroll without sending another input.
-    #[cfg(debug_assertions)]
-    #[doc(hidden)]
-    pub fn probe_window_position(&self, node: u32) -> Option<ScrollPosition> {
-        let (session, id) = self.mounted_node(node)?;
-        let (offset, maximum) = session.observed_window_position(id)?;
-        Some(ScrollPosition { offset, maximum })
-    }
-
-    /// A desktop host with no pending input can move a buffered list in place.
-    #[cfg(not(exact_core_no_std))]
-    pub fn move_quiet_window(&mut self, node: u32, offset: f64) -> bool {
-        if const { SELECT & WINDOWS == 0 } {
-            return false;
-        }
-        let Some((session, id)) = self.mounted_node(node) else {
-            return false;
-        };
-        let within = |(_, max)| (0.0..=max).contains(&offset);
-        if self.covers(id, node) || !session.window_position(id).is_some_and(within) {
-            return false;
-        }
-        let moved = self.session.as_mut().unwrap().move_quiet_window(id, offset);
-        if moved {
-            self.view.forget_frames();
-        }
-        moved
-    }
-
-    /// Safe scroll-offset interval over which active drag/deceleration frames
-    /// need not wake the engine.
-    pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
-        let (session, id) = self.mounted_node(node)?;
-        let (kind, _) = self.view.sites.site(session.core(), id)?;
-        if kind != Kind::Scroll || session.handler(id, EventKind::Scroll).is_some() {
-            return None;
-        }
-        if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
-            return session.window_quiet_interval(id);
-        }
-        Some((f64::NEG_INFINITY, f64::INFINITY))
     }
 
     /// Live views renewed in place by row rebinding since the previous read.

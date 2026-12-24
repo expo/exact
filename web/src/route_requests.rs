@@ -551,6 +551,7 @@ pub(crate) fn startup_activation(
     scroll: bool,
     restore_controls: bool,
     cold_press: bool,
+    shared_media: bool,
     guards: bool,
     cold_patch: bool,
     keep_hydration: bool,
@@ -583,7 +584,13 @@ pub(crate) fn startup_activation(
             .replace("/*control.wait*/", wait),
     );
     js.push_if(scroll, "let startupScroll;");
-    js.push_str("function activate(){try{if(routeOpen())return;");
+    js.push_str("function activate(){");
+    // Run adoption and replay together, even when startup waits for a navigation.
+    js.push_if(
+        shared_media,
+        "/*media.log{*/if(r._boot?.start)return r._boot.start(activate);/*}media.log*/",
+    );
+    js.push_str("try{if(routeOpen())return;");
     js.push_if(guards, "routeGuardEnforce();");
     js.push_if(scroll, "startupScroll=startupScroll?.();");
     // The browser owns links until the view has been prepared. The cold patch
@@ -775,7 +782,7 @@ pub(crate) fn wire_transport(
         (carrier.as_str(), "", "entry.controller.abort();")
     };
     let mut source = source.to_owned();
-    for (anchor, content) in [
+    source.patch_all(&[
         ("/*request.factory*/", prepare.as_str()),
         ("/*request.encode*/", encode),
         ("/*request.transport*/", direct),
@@ -783,9 +790,7 @@ pub(crate) fn wire_transport(
         ("/*request.grant*/", grant),
         ("/*request.send*/", &send),
         ("/*request.decode*/", decode.as_str()),
-    ] {
-        source.patch(anchor, content)?;
-    }
+    ])?;
     const RETIRE: &str = "entry.controller/*request.retire*/.abort();";
     if source.matches(RETIRE).count() != 2 {
         return Err("Restore both request retirement hooks".into());

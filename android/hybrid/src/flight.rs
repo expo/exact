@@ -98,6 +98,15 @@ impl Session {
 
     /// A flight, queued refresh or unsuccessful take still needs delivery.
     pub fn has_pending_revision(&self) -> bool {
+        #[cfg(all(
+            exact_native,
+            exact_android_canvas,
+            exact_canvas_images,
+            any(exact_android_image_events, not(exact_core_product))
+        ))]
+        if self.engine.image_scene_pending() {
+            return true;
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         if self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty() {
             return true;
@@ -133,6 +142,8 @@ impl Session {
         self.live_transforms.clear();
         #[cfg(all(exact_native, exact_gradients))]
         self.gradient_schemes.clear();
+        #[cfg(all(exact_native, exact_backdrop_blur))]
+        self.sent_backdrops.clear();
         #[cfg(all(exact_native, exact_dialogs))]
         self.dialogs.clear_cache();
         #[cfg(all(exact_native, exact_scene_admission))]

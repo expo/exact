@@ -9,6 +9,22 @@ pub(crate) fn choose<'a>(enabled: bool, yes: &'a str, no: &'a str) -> &'a str {
     }
 }
 
+pub(crate) fn select_template(mut rest: &str, choice: &str, selected: bool) -> String {
+    let start = format!("/*{choice}{{*/");
+    let end = format!("/*}}{choice}*/");
+    let mut out = String::with_capacity(rest.len());
+    // contains can rule out the long suffix after the last marker with a vectorized search.
+    while rest.contains(&start) {
+        let (head, tail) = rest.split_once(&start).unwrap();
+        out.push_str(head);
+        let (yes, tail) = tail.split_once("/*}else{*/").expect("route alternative");
+        let (no, tail) = tail.split_once(&end).expect("route alternative end");
+        out.push_str(if selected { yes } else { no });
+        rest = tail;
+    }
+    out + rest
+}
+
 pub(crate) fn pick<T: Default>(enabled: bool, fragment: T) -> T {
     if enabled {
         fragment
@@ -104,7 +120,10 @@ row_hooks! {
     modal_keys: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
+    /// Delivers the document's early media events, where no log of early presses does.
+    early_media: String = String::new(),
     layout_pan: bool = false,
+    source_selection: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,
     window_rows: bool = false,
@@ -217,8 +236,11 @@ pub(crate) fn row_runtime() -> String {
         .unwrap()
 }
 
-pub(crate) fn parts(template: &str, values: &[(&str, &str)]) -> Result<String, String> {
-    let mut text = template.to_owned();
+pub(crate) fn parts(
+    template: impl Into<String>,
+    values: &[(&str, &str)],
+) -> Result<String, String> {
+    let mut text = template.into();
     for (name, body) in values {
         text.patch(&format!("/*control.{name}*/"), body)?;
     }
