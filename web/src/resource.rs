@@ -119,7 +119,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::projection::nodes::controlled(plan)
             && (!plan.resources.is_empty()
                 || (!plan.handlers.is_empty() || !plan.timers.is_empty())
-                    && !crate::active::admits_text_plan(plan))
+                    && !crate::control::admits_text_plan(plan))
         || crate::commands::enabled(plan)
         || plan
             .view_handlers()
@@ -161,7 +161,7 @@ fn transactional_fact(plan: &Plan) -> bool {
     // Components, mutations and page requests need turns without scanning command roots.
     independent_turns(plan)
         || crate::height_drag::releases(plan)
-        || plan.facts.local_style_turn()
+        || plan.facts.local_turn()
         || crate::window_mode::enabled(plan)
         || extended_events(plan)
         // A live page without turns gets the resource script, which has no writer for a control.
@@ -926,13 +926,7 @@ impl<'a> NodeContext<'a> {
             action_scope.gesture = matches!(h.event, EventKind::Press | EventKind::Submit)
                 && !crate::control::gesture_values::slots(plan).is_empty();
             let (mut body, captures_row) =
-                if let Some((_def_id, action_idx)) = plan.component_action_prop(h.action) {
-                    let count = plan.action(h.action).params.len;
-                    let pass = comma((0..count).map(|i| format!("p{i}")));
-                    (format!("$f[{action_idx}]({pass});"), false)
-                } else {
-                    crate::commands::handler_body(plan, census, &action_scope, &h, node_id, &site)
-                };
+                crate::commands::handler_body(plan, census, &action_scope, id, node_id, &site);
             let in_window = match h.event {
                 EventKind::Reachstart => window.is_some(),
                 EventKind::Intersect => crate::list_window::owns_intersection(plan, &node),
