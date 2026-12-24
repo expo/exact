@@ -114,6 +114,38 @@ component Notes:
         text "Deleted" role="status"
 ```
 
+On iOS and macOS, add one input to turn the alert into a rename prompt. Call `selectText("name")` when the field first gets focus. At that point the native editor is ready. Typing replaces the name, and placing the caret between letters lets you edit it.
+
+```contract
+component Rename:
+  state saved = "Practice"
+  state draft = "Practice"
+  state selected = false
+
+  action selectOnce:
+    if !selected:
+      selected = true
+      selectText("name")
+
+  action save:
+    saved = draft
+
+  action reset:
+    draft = saved
+    selected = false
+
+  view:
+    column:
+      text saved
+      button "Rename" command="show-modal" commandfor="rename"
+      dialog id="rename" role="alertdialog" aria-label="Rename deck" close=reset:
+        input id="name" bind=draft focus=selectOnce aria-label="Deck name"
+        button "Save" press=save command="close" commandfor="rename"
+        button "Cancel" command="close" commandfor="rename"
+```
+
+The `selected` flag keeps a later focus in the same prompt from selecting the name again. Save copies the draft before `close` runs. Both Save and Cancel reset the flag and restore the draft from the saved name, ready for the next opening.
+
 A menu is a `column popover="auto" role="menu"` of buttons, which a button's `popovertarget` opens. Each item closes it with `popovertarget` and `popovertargetaction="hide"`.
 
 ```contract
@@ -208,6 +240,11 @@ If there is no room on the web, `position-try-fallbacks="flip-block"` opens the 
 
 ## Scrolling
 
+On iOS, `scroll-behavior="smooth"` on a `scroll` animates changes to
+`scrollLeft` and `scrollTop`. The initial position, `"auto"` and Reduce
+Motion apply the offset immediately. To reveal a mounted date by its id,
+call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
+
 A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops. `scrollIntoView("id")` scrolls an element into view.
 
 ```contract
@@ -283,6 +320,19 @@ component Groceries:
 - A web list can use a `link`, `image` or `button` as the whole row. Each starts a new line by default. Give images a width and height to reserve their space while they load. If every image fails and the rows collapse, they stay mounted. You can retry with new image addresses and keep the same row keys.
 - The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
 - To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
+
+To keep a title and a source line above the card, put a column of text
+labels in the section header. Each label can have its own font and colour.
+
+```contract
+section:
+  header:
+    column:
+      text "Title"
+      text "Source" font-weight=400 font-size="0.875rem"
+  row:
+    text "Amount"
+```
 
 ### Confirm before removing a row
 
@@ -427,6 +477,10 @@ component Talk:
 
 Call `haptic(kind)` in an action to request feedback after the action commits. Use `"selection"`, an impact such as `"impact-light"`, or an outcome such as `"success"`, `"warning"` or `"error"`.
 
-On iOS the command plays a haptic. On the web it uses `navigator.vibrate` when available. Selection and impacts request one pulse, success and warning request two, and error requests three. The browser and device decide whether to vibrate.
+On iOS the command plays a haptic.
+
+On Android the active view requests [touch feedback](https://developer.android.com/develop/ui/views/haptics/haptic-feedback) without the `VIBRATE` permission. The device and the user's touch feedback settings determine what plays.
+
+On the web the command uses `navigator.vibrate` when available. Selection and impacts request one pulse, success and warning request two, and error requests three. The browser and device decide whether to vibrate.
 
 To replace an iOS cue with your own pattern, see [Core Haptics patterns on iOS](ios-haptics.md).

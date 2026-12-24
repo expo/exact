@@ -53,6 +53,8 @@ pub(crate) fn allows_nearby_images(p: &Plan, region: u32) -> bool {
 
 pub(crate) const JUMP_THRESHOLD: f64 = 0.45;
 pub(crate) const QUIET_MARGIN: f64 = 0.65;
+const RAMP_LIMIT: f64 = 1.5;
+const FAST_LEAD: f64 = 1.35;
 
 pub(crate) fn jumps_window(step: f64, height: f64) -> bool {
     step.abs() > height * 3.
@@ -65,9 +67,17 @@ pub(crate) fn directional_lead(step: f64, height: f64) -> Option<[f64; 2]> {
     if step.abs() < threshold {
         return None;
     }
-    let ramp = (step.abs() / threshold).min(1.5);
-    let lead = (step.abs() / height * 1.35).clamp(ramp, 3.2);
+    let ramp = (step.abs() / threshold).min(RAMP_LIMIT);
+    let lead = (step.abs() / height * FAST_LEAD).clamp(ramp, 3.2);
     Some(if step > 0. { [1., lead] } else { [lead, 1.] })
+}
+
+// Limit the next step so a coast can shed its fling lead. For a large
+// buffer, wait until the usual refill can reach its far edge again.
+// A fast step d covers d + max(RAMP_LIMIT, FAST_LEAD * d) viewports.
+pub(crate) fn quiet_fling_travel(lead: f64) -> f64 {
+    let to_edge = (lead - RAMP_LIMIT).min(lead / (1. + FAST_LEAD));
+    (lead * (1. - QUIET_MARGIN)).max(to_edge)
 }
 
 /// Predict the next refill interval for uniform rows without insets,
@@ -1217,7 +1227,7 @@ pub(super) fn inspect<const SELECT: u32>(
     }
 }
 
-pub(super) fn repair<const SELECT: u32>(missing: &crate::Counts, reason: &mut String) {
+pub fn repair<const SELECT: u32>(missing: &crate::Counts, reason: &mut String) {
     if SELECT & crate::WINDOWS != 0
         && SELECT & crate::COMPONENTS != 0
         && missing.contains_key("list.window-slot")
@@ -1240,6 +1250,8 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
 
 fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
+        #[cfg(not(exact_core_product))]
+        ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
         ("list.window-content", "Give the virtualized list one keyed loop as its only content"),
         ("list.row-root", "Give each windowed row one flow root and put its conditional content inside it"),

@@ -223,8 +223,10 @@ mutation accepts, with `e` bound to that send's `Failure`. Late replies to
 cancelled or superseded sends and replies to a retired component do not run
 the handler. It cannot send the same mutation, even through an action it calls.
 
-Static web publication refuses `on failed(e):`. For a mutation named `saved`,
-use `if failed(saved):` in the view to show a retry button.
+The handler runs on a later turn, even if Exact detects the failure while
+preparing the request. For a mutation named `saved`, writing `saved = none`
+in its handler acknowledges only that failure. It preserves the last answer
+and any newer send.
 
 Finite string parameters are written `enum<"draft", "published">`. Members must be
 quoted, distinct strings, with at least one member. A literal call argument must be a
@@ -359,7 +361,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. It accepts only a leading `at`, plain `tap "<id>"`, `type "<id>" "<text>"`, `back` and `expect text`. Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. It accepts only a leading `at`, plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -392,6 +394,24 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 
 ### Input, time and device steps
 
+Use `burst` when the next input must reach the app before a reply. Indent one or
+more plain taps, edits or key presses. Each runs in its own turn and sees the
+previous turn’s writes and focus changes. The test holds replies, including
+fixture failures, until the last input commits. It then waits for data once.
+A request assertion after the block sees requests from the whole block.
+
+```contract-test
+test "The first key after leaving search moves the selection"
+  type "search" "abc"
+  burst
+    type "search" key "Escape"
+    type "list" key "j"
+  expect state selected == 1
+```
+
+Here the search field starts with focus. Its Escape handler moves focus to the
+list. If the list still lacks focus when `j` arrives, the key step fails.
+
 | Form | Rule | Example |
 | --- | --- | --- |
 | `tap "<id>" [contextmenu] [expect refusal]` | Presses the control, or opens its context menu. With no such `testId`, a press takes the one control with that accessible name. A disabled control or a refused action fails the step, or passes it with `expect refusal`. | `tap "save" expect refusal` |
@@ -399,6 +419,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
 | `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. | `type "draft" " and bread" append expect refusal` |
+| `type "<id>" key "<key>"` | Runs the focused control’s own `keydown` handler once. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
@@ -451,9 +472,32 @@ field is present, and cannot compare or print the value.
 
 ### Steps that need a host
 
-These forms parse, but none of the three commands runs them. `exact test` reports a
-test as `unknown` before launch if it has an `on` list, a gesture listed below or a key
-step other than a single `key "Enter"`. The other forms below fail when the test reaches
+Use `exact test web` to compare two regions of the presented page in one test.
+Here the stage stays mounted while a drawing replaces the input.
+
+```contract-test
+test "The label stays in place" on web:
+  expect text "words" == "Hi"
+  remember screenshot "stage" at 96 88 size 120 40 as typed
+  type "words" key "Enter"
+  expect tree missing "words"
+  expect screenshot "stage" at 96 88 size 120 40 matches typed within 2
+```
+
+`at X Y` gives nonnegative offsets from the top left of the target’s bounding box.
+`size WIDTH HEIGHT` gives positive dimensions. Use whole CSS pixels. The browser
+runs at 1× and rounds the crop’s origin to the nearest pixel. Keep both the
+requested and rounded regions inside the visible part of the target. For a box
+at a fractional position, leave a pixel of space at each edge.
+Give the first crop a unique name with `as NAME`.
+`matches NAME` compares an equally sized crop with that earlier one pixel by pixel.
+Optional `within N` permits a difference of up to N in each 8-bit channel, from 0
+(the default) through 255. It never shifts the images to improve the match.
+The hostless commands report the test as `unknown`.
+
+The remaining forms parse, but none of the three commands runs them. `exact test` reports a
+test as `unknown` before launch if it has an `on` list, a gesture listed below or a
+held key or key phase. The other forms below fail when the test reaches
 them. Both `exact verify` and `exact test web` report unsupported steps as `unknown`.
 
 Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `expect refusal`.
@@ -474,7 +518,7 @@ Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `exp
 | `tap "<id>" dragenter OFFER…`, `tap "<id>" drop OFFER… [refused]` | Holds an offer over the node, or drops it there. An offer is `text "<text>"`, `url "<url>"`, `file "<path>"` or `item "<type>" "<data>"`. | `tap "inbox" drop file "note.txt" text "Soup"` |
 | `tap "<id>" drag DX DY [OPTION]… [then DX DY [OPTION]…]…` | A drag of two to eight moves, or one with `mouse`, `into keyboard` or `during`. | `tap "card" drag 0 120 press 500 over 300 then 40 0 hold 100` |
 | `tap "<id>" drag to "<id>" [at X Y] [OPTION]…` | Drags to the middle of another node, or to a point from its top left. | `tap "card" drag to "bin" at 10 10 mouse` |
-| `type "<id>" key "<key>" [down]`, `type "<id>" key "<key>" up`, `type "<id>" key "<key>" for MS` | Presses a key by its web name, only one half of the press, or holds it. | `type "game" key "ArrowLeft" for 200` |
+| `type "<id>" key "<key>" down`, `type "<id>" key "<key>" up`, `type "<id>" key "<key>" for MS` | Sends one half of a key press or holds the key. | `type "game" key "ArrowLeft" for 200` |
 | `type "<id>" copy`, `type "<id>" cut` | Copies or cuts at the node. | `type "draft" copy` |
 | `clock MS` | Moves the clock to this reading. | `clock 5000` |
 | `clock held [RESOURCE]… [BOUND]` | Waits in real time for the replies to held requests, 20 s unless a bound in `s` or `ms` follows. | `clock held meals 5s` |

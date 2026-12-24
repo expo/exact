@@ -42,29 +42,14 @@ class ExactCanvasView(
     internal fun hiddenReorderRowId(): Int = gestures.hiddenReorderRowId
     private var nativeTransformListener: (() -> Unit)? = null
     private var videoTransformListener: (() -> Unit)? = null
-    private fun refreshTransformListener() {
-        val nv = nativeTransformListener
-        val vid = videoTransformListener
-        gestures.onTransformUpdated = when {
-            nv == null -> vid
-            vid == null -> nv
-            else -> {
-                {
-                    nv()
-                    vid()
-                }
-            }
-        }
-    }
+    internal var fieldHost: ExactFieldHost? = null
 
     internal fun setNativeViewTransformListener(listener: (() -> Unit)?) {
         nativeTransformListener = listener
-        refreshTransformListener()
     }
 
     internal fun setVideoTransformListener(listener: (() -> Unit)?) {
         videoTransformListener = listener
-        refreshTransformListener()
     }
     private var hardwareLayerRefs: Int = 0
     internal fun acquireHardwareLayer() {
@@ -163,6 +148,13 @@ class ExactCanvasView(
     private var rippleNodeGen = 0
 
     init {
+        if (GESTURE_TRANSFORMS || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED) {
+            gestures.onTransformUpdated = {
+                nativeTransformListener?.invoke()
+                videoTransformListener?.invoke()
+                if (GESTURE_TRANSFORMS && scene.editableIds.isNotEmpty()) fieldHost?.syncTransforms()
+            }
+        }
         if (MATERIAL_BACKDROPS) primitives.observeMaterialBackdrop(this, scene)
         if (CANVAS_SCROLL || EXACT_NATIVE_VIEWS_ENABLED) setOnGenericMotionListener { _, event -> handleGenericMotion(event) }
         if (NATIVE_CONTROLS) mountButtons(scene)
@@ -292,12 +284,9 @@ class ExactCanvasView(
         val pb = predictiveBack
         val outId = if (renderRootOverride == 0 && pb != null && pb.isActive) pb.outgoingNodeId else 0
         val frame = if (outId != 0) currentPredictiveBackFrame() else null
-        if (frame != null) {
-            val origin = ExactPredictiveBack.absOriginPx(scene, outId, density)
-            listener(frame, outId, ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
-        } else {
-            listener(null, 0, 0f, 0f)
-        }
+        if (frame == null) return listener(null, 0, 0f, 0f)
+        val origin = ExactPredictiveBack.absOriginPx(scene, outId, density)
+        listener(frame, outId, ExactPredictiveBack.unpackOriginX(origin), ExactPredictiveBack.unpackOriginY(origin))
     }
 
     private fun nodeHasRenderOverlay(id: Int): Boolean {
@@ -687,6 +676,9 @@ class ExactCanvasView(
         onMotion?.invoke()
         if (gestures.isAnimating()) ax.markGeometryStale()
         val onlyRoot = renderRootOverride
+        if (PROGRESS && isShown && windowVisibility == VISIBLE &&
+            scene.prepareRings(width / density, height / density, onlyRoot, android.animation.ValueAnimator.areAnimatorsEnabled())
+        ) postInvalidateOnAnimation()
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && onlyRoot == 0 && pb?.inProgress != true) scene.applyStatus(this, primitives)
         drawPbFrame = when {
@@ -796,12 +788,12 @@ class ExactCanvasView(
         val isIncomingPreview = ExactPredictiveBack.ENABLED && pb != null && pb.isIncomingNode(node.id)
         val allowCovered = ExactPredictiveBack.ENABLED && isIncomingPreview && pb.phase != ExactPredictiveBack.Phase.SETTLING_COMMIT
         val isOutgoingPreview = ExactPredictiveBack.ENABLED && pb != null && node.id == pb.outgoingNodeId
-        if (!allowCovered) {
-            if (node.isCovered || (node.isDialogRoot && !allowDialogRoot) || (NATIVE_CONTROLS && node.nativeControl) || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
-        } else if ((NATIVE_CONTROLS && node.nativeControl) || (node.isDialogRoot && !allowDialogRoot) || node.opacity <= 0f || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) {
-            return
-        }
         val gt = gestures.transformFor(node.id)
+        val opacity = gt.opacityOr(node.opacity)
+        // A mounted overlay needs its hole even during a fade-in delay.
+        if (opacity <= 0f && (node.opacity <= 0f || !nodeHasRenderOverlay(node.id))) return
+        if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot) ||
+            (NATIVE_CONTROLS && node.nativeControl) || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
         val xPx = (node.shownX + scene.transforms.dx(node)) * density + colOffsetXPx
@@ -820,9 +812,10 @@ class ExactCanvasView(
         val isOverlayLeaf = node.kind == KIND_VIDEO || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
         if (nativeViewsEnabled && gt != null && (gt.opacity <= 0f || gt.scale <= 0f) && (isOverlayLeaf || hasNativeViewDescendant)) return
 
-        if (MATERIAL_BACKDROPS) node.updateBackdropLayer(scene, gt?.opacity ?: 1f)
+        if (MATERIAL_BACKDROPS) node.updateBackdropLayer(scene, minOf(opacity, gt?.opacity ?: 1f))
         val shouldCache = canCache &&
             canvas.isHardwareAccelerated &&
+            opacity == node.opacity &&
             !node.isScrollable &&
             (scene.scrollAncestors.isEmpty() || !scene.scrollAncestors.contains(node.id)) &&
             (scene.gestureAncestors.isEmpty() || !scene.gestureAncestors.contains(node.id)) &&
@@ -942,8 +935,7 @@ class ExactCanvasView(
             if (s >= 0) canvas.restoreToCount(s)
             return
         }
-        if (EXACT_NATIVE_VIEWS_ENABLED && node.kind == KIND_VIDEO && videoVisibleCheck?.invoke(node.id) == false) return
-        primitives.punchClearShape(canvas, node, wPx, hPx)
+        if (videoVisibleCheck?.invoke(node.id) == true) primitives.punchClearShape(canvas, node, wPx, hPx)
     }
 
     private fun drawNodeBody(
@@ -960,18 +952,18 @@ class ExactCanvasView(
         hasVideoDescendant: Boolean = videoAncestorCheck?.invoke(node.id) == true,
         suppressVideoPunch: Boolean = false,
     ) {
-        // Avoid isolating KIND_VIDEO inside saveLayerAlpha; TextureView applies effective opacity
-        // directly. When an ancestor opens saveLayerAlpha around a video descendant, punch the
-        // video hole on the enclosing canvas first so restoring the alpha layer does not leave
-        // opaque root pixels hiding the TextureView underneath.
+        // Overlays apply their own opacity. Clear the enclosing canvas before the alpha
+        // layer so opaque pixels behind the layer cannot hide a mounted overlay.
         val isOverlayLeaf = node.kind == KIND_VIDEO || (nativeViewsEnabled && node.kind == KIND_NATIVE_VIEW)
         val hasNativeViewDescendant = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true
-        val alphaSave = if (node.opacity < 0.999f && !isOverlayLeaf && !scene.backdrops.holds(scene, node.id)) {
+        val opacity = if (GESTURE_TRANSFORMS) gestures.transformFor(node.id).opacityOr(node.opacity) else node.opacity
+        val alphaSave = if (opacity < 0.999f && !isOverlayLeaf && !scene.backdrops.holds(scene, node.id)) {
             if (!suppressVideoPunch) {
                 if (hasVideoDescendant) invokePreLayerPunch(videoPreLayerPunch, canvas, node, wPx, hPx)
                 if (hasNativeViewDescendant) invokePreLayerPunch(nativeViewPreLayerPunch, canvas, node, wPx, hPx)
             }
-            primitives.saveLayer(canvas, scene, node, wPx, hPx, node.opacity)
+            if (opacity <= 0f) return
+            primitives.saveLayer(canvas, scene, node, wPx, hPx, opacity)
         } else {
             -1
         }
@@ -988,7 +980,10 @@ class ExactCanvasView(
             primitives.drawBackground(canvas, scene, node, wPx, hPx, hasRadius)
         }
 
-        if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty() && wPx > 0f && hPx > 0f) {
+        if (PROGRESS && node.kind == KIND_PROGRESS && wPx > 0f && hPx > 0f) {
+            val spin = !node.isAxValued && android.animation.ValueAnimator.areAnimatorsEnabled()
+            canvas.drawProgress(node, wPx, hPx, density, primitives.fillPaint, if (spin) SystemClock.uptimeMillis() else 0L)
+        } else if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty() && wPx > 0f && hPx > 0f) {
             if (node.imageUrl.startsWith("exact-vec:")) {
                 primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
             } else {

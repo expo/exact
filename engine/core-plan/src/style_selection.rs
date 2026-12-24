@@ -157,13 +157,6 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
         }
     }
 
-    /// A paragraph can draw its descendants' glyphs. Only an independent label
-    /// can suppress its drawing and accessibility rows at its own site.
-    pub fn hidden_label(&self, node: &NodesRow) -> bool {
-        crate::visibility::passive_hidden_text(self.mounts.plan, node)
-            && self.mounts.independent(node)
-    }
-
     /// `Some(true)` means the host already honours the opt-out. For `Some(false)`,
     /// admission must find a presenter or refuse the value. Unselected and
     /// unrelated rows return `None`.
@@ -523,7 +516,7 @@ pub fn measures_typography(plan: &Plan) -> bool {
         .any(|binding| typography_style(&binding))
 }
 
-pub(super) fn typography_style(b: &BindingsRow) -> bool {
+pub fn typography_style(b: &BindingsRow) -> bool {
     use StyleId::*;
     matches!(
         b.style_id(),
