@@ -64,6 +64,7 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -360,6 +361,26 @@ class BidiProbeInstrumentation : Instrumentation() {
             expectEnd(12, converted + "終終!", "終")
             val batchOrder = await(::order) { it?.endsWith("submit") == true }
             if (batchOrder != "input end submit") errors.add("batched submit order: $batchOrder")
+            // These edits remove the span without calling commitText or finishComposingText.
+            val submitted = converted + "終終!"
+            onUi {
+                val conn = keyboard()
+                edit.setSelection(edit.length())
+                check(conn.setComposingText("か", 1))
+                check(conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)))
+                check(conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL)))
+            }
+            expectEnd(13, submitted, "")
+            expectEdit(submitted, 11, "deleting the candidate repeated input")
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                onUi {
+                    val conn = keyboard()
+                    check(conn.setComposingText("か", 1))
+                    check(conn.replaceText(submitted.length, edit.length(), "字", 1, null))
+                }
+                expectEnd(14, submitted + "字", "字")
+                expectEdit(submitted + "字", 12, "replacement must flush once")
+            }
             if (errors.isNotEmpty()) return reportErrors()
             results.putString("final_state", finalState)
             results.putString("status", "ok")

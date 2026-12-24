@@ -762,6 +762,11 @@ internal class ExactFieldHost(
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 if (binding.suppressWatch) return
+                // Backspace and replacement can remove the span without a connection callback.
+                if (FIELD_COMPOSITION && binding.hasMark && !isComposing(edit)) {
+                    binding.sampleComposition()
+                    edit.onCompositionChanged?.invoke()
+                }
                 val value = s ?: ""
                 if (binding.changeOnlyMode) {
                     binding.changeDraftDirty = !android.text.TextUtils.equals(value, binding.changeDraftOriginal)
