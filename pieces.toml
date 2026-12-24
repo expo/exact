@@ -503,6 +503,7 @@ grow = [
   [13, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [52, "The web publisher follows pane keys through conditions and component props so covered pages stay inert and browser history restores focus inside the active page."],
   [289, "The web publisher shares repeated component arguments, loop keys and parsed paths while keeping row state independent and refusing invalid edits after reload."],
+  [76, "The web publisher names each module, gesture and preview script by its contents, so that apps on one origin keep their own."],
 ]
 
 [[piece]]
