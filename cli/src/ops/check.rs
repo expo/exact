@@ -24,10 +24,9 @@ fn check_standalone(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<(), String> {
-    let Some((manifest, _)) = map
-        .admitted_manifest()
-        .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
-    else {
+    let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
+        m.data_actor().is_some() || m.frame_health_core() || m.json.get("share_target").is_some()
+    }) else {
         return Ok(());
     };
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
@@ -39,6 +38,14 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = arg("profile").unwrap_or("direct") == "direct";
+    if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
+        if host != "ios" {
+            return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
+        }
+        if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
+            return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
+        }
+    }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
         host == "ios" && standalone && direct && arg("sign-identity").is_none(),
@@ -607,6 +614,10 @@ pub(super) fn check_source(
                             activities = Some((activity::summary(&app), activity::report(&app)));
                         }
                         regions = app.regions;
+                    }
+                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
+                        let hint = "Omit the player and its controls from the Linux entry.".into();
+                        refuse(message, Some("node.video".into()), Some(hint), [].into());
                     }
                     Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
                     Err(message) => refuse(message, None, None, Default::default()),
