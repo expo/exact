@@ -46,14 +46,14 @@ private final class Server {
       }
     }
     listener.start(queue: .main)
-    until { self.listener.port != nil }
+    until { (self.listener.port?.rawValue ?? 0) > 0 }
   }
 
-  func begin(type: String, line: UInt = #line) {
+  func begin(type: String, status: String = "200 OK", line: UInt = #line) {
     started += 1
     until({ clients.count >= started }, line: line)
     precondition(clients.count == started)
-    send(Data("HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nConnection: close\r\n\r\n".utf8))
+    send(Data("HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nConnection: close\r\n\r\n".utf8))
   }
 
   func send(_ data: Data) {
@@ -155,7 +155,18 @@ private func avcc(_ width: Int, _ height: Int) -> Data {
 @main
 @MainActor
 struct Playback {
+  private static func expectMalformed(_ check: () throws -> Void, line: UInt = #line) throws {
+    do {
+      try check()
+      preconditionFailure("Accepted malformed input at line \(line)")
+    } catch VideoFailure.malformed {}
+  }
+
   static func checkFraming() throws {
+    precondition(VideoSource("http://[::1]:8090/frames", format: "mjpeg") != nil)
+    precondition(VideoSource("http://[::2]/frames", format: "mjpeg") == nil)
+    precondition(VideoSource("HTTP://127.0.0.1/frames", format: "avcc") != nil)
+    precondition(VideoSource("HTTPS://example.org/frames", format: "mjpeg") != nil)
     precondition(VideoSource("http://example.org", format: "avcc") == nil)
     precondition(VideoSource("https://example.org", format: "unknown") == nil)
     // A comment precedes an APP1 thumbnail with its own end marker.
@@ -170,12 +181,44 @@ struct Playback {
       try reader.append(pair.dropFirst(split)) { images.append($0.bytes) }
       precondition(images == [image, image], "Truncated JPEG at split \(split)")
     }
-    for invalid in [Data([0, 0, 0, 0]), Data([0xff, 0xff, 0xff, 0xff]), record(3, Data([1]))] {
-      var reader = FrameReader(jpeg: false)
-      do {
+    let limit = 8 << 20
+    let truncated = image.dropLast(2) + Data([0xff, 0xd8, 0xff, 0xe0])
+    let oversized = Data([0xff, 0xd8]) + Data(count: limit - 3) + Data([0xff, 0xd9])
+    for (jpeg, invalid) in [
+      (true, truncated), (true, oversized), (false, Data([0, 0, 0, 0])),
+      (false, Data([0xff, 0xff, 0xff, 0xff])), (false, Data([0, 128, 0, 1])),
+      (false, record(1, Data(count: 65536))), (false, record(3, Data([1]))),
+    ] {
+      var reader = FrameReader(jpeg: jpeg)
+      try expectMalformed {
         try reader.append(invalid) { _ in preconditionFailure("accepted invalid unit") }
-        preconditionFailure("accepted invalid record")
-      } catch VideoFailure.malformed {}
+      }
+    }
+  }
+
+  private static func checkDimensions() throws {
+    // Change only the JPEG frame header so the test need not allocate a large image.
+    var image = jpeg(32, 32)
+    let start = image.range(of: Data([0xff, 0xc0]))!.upperBound + 3
+    for (width, height) in [(8193, 16), (4097, 4096)] {
+      let dimensions = [height >> 8, height & 255, width >> 8, width & 255]
+      image.replaceSubrange(start..<(start + 4), with: dimensions.map(UInt8.init))
+      let unit = AccessUnit(bytes: image, configuration: nil, key: true, sequence: 1)
+      try expectMalformed { try FrameDecoder().decode(unit) { _ in preconditionFailure() } }
+    }
+    // Baseline H.264 parameter sets for 8208 × 16 and 4112 × 4096.
+    for config in [
+      Data([
+        1, 66, 0, 62, 255, 225, 0, 9, 103, 66, 0, 62, 244, 0, 64, 60, 128, 1, 0, 4, 104, 206, 60,
+        128,
+      ]),
+      Data([
+        1, 66, 0, 62, 255, 225, 0, 10, 103, 66, 0, 62, 244, 0, 128, 128, 64, 50, 1, 0, 4, 104, 206,
+        60, 128,
+      ]),
+    ] {
+      let unit = AccessUnit(bytes: Data(), configuration: config, key: true, sequence: 1)
+      try expectMalformed { try FrameDecoder().decode(unit) { _ in preconditionFailure() } }
     }
   }
 
@@ -193,6 +236,24 @@ struct Playback {
       try decoder.decode(unit) { _ in decoded.withLock { $0.append(unit.sequence) } }
     }
     precondition(decoded.withLock { $0 } == [1, 2, 5, 6])
+  }
+
+  private static func checkFailures(_ server: Server) {
+    for status in ["302 Found\r\nLocation: /frames", "404 Not Found", "200 OK"] {
+      let stream = VideoStream(VideoSource(server.url, format: "mjpeg")!)
+      server.begin(type: "application/octet-stream", status: status)
+      if status == "200 OK" { server.send(Data([0xff, 0xd8, 0xff, 0xd9])) }
+      // Send enough bytes for URLSession to deliver the body before EOF.
+      server.send(Data(count: 4096))
+      var done = false
+      Task {
+        await stream.decode.value
+        done = true
+      }
+      until { done }
+      // The producer must close the connection even if the view has not drained its frames.
+      withExtendedLifetime(stream) { server.expectDisconnect() }
+    }
   }
 
   // Hold the consumer until the producer has finished. Only the final picture may survive.
@@ -219,11 +280,13 @@ struct Playback {
     weak var screen: VideoSurface?
     try autoreleasepool {
       try checkFraming()
+      try checkDimensions()
       let landscape = avcc(320, 192)
       let portrait = avcc(192, 320)
       try checkLoss(landscape)
       let server = try Server()
       defer { server.stop() }
+      checkFailures(server)
       let window = PlaybackWindow(
         contentRect: NSRect(x: 50, y: 50, width: 480, height: 320),
         styleMask: [.borderless], backing: .buffered, defer: false)
@@ -253,6 +316,16 @@ struct Playback {
         module: module, props: props, events: events)
       screen = player!.view as? VideoSurface
       precondition(screen!.accessibilityLabel() == "Test pattern")
+      for (key, value) in [
+        ("source", "http://example.org"), ("format", "other"), ("rotation", "45"),
+      ] {
+        var invalid = props
+        invalid[key] = value
+        try player!.setProps(invalid)
+        precondition(stalls.count == 1 && !stalls[0].isEmpty)
+        stalls.removeAll()
+      }
+      try player!.setProps(props)
       window.contentView = screen
       let mime = "multipart/x-mixed-replace; boundary=frame"
       server.begin(type: mime)

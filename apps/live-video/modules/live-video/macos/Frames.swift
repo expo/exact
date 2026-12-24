@@ -77,6 +77,7 @@ struct FrameReader {
         scan = start.distance(to: marker)
         guard scan + 1 < bytes.count else { return nil }
         switch bytes[scan + 1] {
+        case 0xd8: throw VideoFailure.malformed
         case 0xd9: return scan + 2
         case 0xff: scan += 1
         case 0x00, 0x01, 0xd0...0xd7: scan += 2

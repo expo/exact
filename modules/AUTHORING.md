@@ -1628,8 +1628,9 @@ and import `live-video` and `VideoSize` as in the viewer. Rebuild the app
 after changing the provider. Other hosts refuse this import.
 
 Point `source` at a trusted HTTPS endpoint. The view makes a GET
-request without shared credentials or cookies and refuses redirects. Only
-literal loopback addresses can use plain HTTP.
+request without shared credentials or cookies. The server must return
+`200 OK` without a redirect. For local testing, plain HTTP works with
+`127.0.0.1` and `[::1]`.
 
 Choose the response body with `format`.
 
