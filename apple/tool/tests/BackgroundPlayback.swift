@@ -206,6 +206,21 @@ extension SceneAudioView {
 }
 
 extension AudioPlayer {
+  fileprivate func checkPausedSeek() {
+    let commands = MPRemoteCommandCenter.shared()
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    seek(to: 3600)
+    let deadline = Date(timeIntervalSinceNow: 10)
+    while goal != nil {
+      precondition(Date() < deadline)
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+    precondition(ended)
+    precondition(
+      MPNowPlayingInfoCenter.default().nowPlayingInfo == nil, "finished audio kept its title")
+    precondition(story.performCommand(commands.playCommand) == .noActionableNowPlayingItem)
+  }
+
   fileprivate func checkCommands() {
     let commands = MPRemoteCommandCenter.shared()
     suspend(playingOn: true)
@@ -255,6 +270,9 @@ struct BackgroundPlayback {
     SceneVideoView(frame: .zero).checkVideo()
     let audio = SceneAudioView()
     audio.checkAudio()
+    audio.startStory()
+    audio.audio.checkPausedSeek()
+    audio.stop()
     let targets = Activations()
     autoreleasepool {
       let view = SceneAudioView()

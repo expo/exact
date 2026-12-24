@@ -192,7 +192,10 @@ import AVFoundation
     // The end reports the time itself, unless the player goes on from the beginning.
     if atEnd && player.rate != 0 && !looping { return reachedEnd() }
     reportTime()
-    if atEnd { if player.rate != 0 { reachedEnd() } else { ended = true } }
+    guard atEnd else { return }
+    if player.rate != 0 { return reachedEnd() }
+    ended = true
+    story.follow(nil)
   }
 
   private func reportTime() {

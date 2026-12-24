@@ -72,7 +72,7 @@ fn foreground_audio_symbols_are_absent_from_hello() {
 fn only_audible_players_continue_and_a_system_pause_survives_foregrounding() {
     let policy = exact_apple_tool::admit::Playback {
         audio: true,
-        audio_reports: false,
+        audio_reports: true,
         audio_ticks: false,
         video_policy: true,
         background: true,
