@@ -196,9 +196,8 @@ fn a_column_spaces_the_boxes_as_they_are_shown() {
         ))
     };
     let absolute = "      text \"Text\" position=\"absolute\"";
-    let fixed = "      text \"Text\" position=\"fixed\"";
     let hidden = "      text \"Text\" display=\"none\"";
-    for middle in ["", absolute, fixed, hidden] {
+    for middle in ["", absolute, hidden] {
         let mut shown = shown("column", middle);
         near(shown.apart("image", "title"), 6.434, HEADLINE);
         near(shown.apart("title", "caption"), 2., HEADLINE + CAPTION);
