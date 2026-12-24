@@ -23,7 +23,9 @@ mod parse;
 mod release;
 #[cfg(test)]
 use release::release_for;
-pub use release::{check_ios_calls, inspect, protocol_routes, release, release_record, Release};
+pub use release::{
+    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record, Release,
+};
 
 /// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
 pub fn valid_scheme(scheme: &str) -> bool {
@@ -310,14 +312,14 @@ fn provider_files(
         let pick = match target {
             Target::Web => matches!(name.as_str(), "index.js" | "index.mjs" | "index.ts"),
             Target::Android => name.ends_with(".kt"),
-            Target::Linux if name == "lib.rs" => true,
-            Target::Linux => {
+            Target::Linux | Target::Windows if name == "lib.rs" => true,
+            Target::Linux | Target::Windows => {
                 return Err(format!(
-                    "{}: Linux providers take only lib.rs, found {name:?}",
+                    "{}: a provider written in Rust is one lib.rs, found {name:?}",
                     dir.display()
                 ));
             }
-            Target::Windows | Target::Tvos => false,
+            Target::Tvos => false,
             _ => name.ends_with(".swift"),
         };
         if (folder != "apple"
@@ -387,8 +389,12 @@ fn add_sources(
             binding,
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
+                    let file = match target {
+                        Target::Linux | Target::Windows => "lib.rs",
+                        _ => "",
+                    };
                     format!(
-                        "{} needs a {} implementation under modules/{}/{}/",
+                        "{} needs a {} implementation under modules/{}/{}/{file}",
                         schema.package_id,
                         target.as_str(),
                         &schema.package_id[6..],
@@ -661,6 +667,47 @@ pub fn load(app: &Path, package_id: &str, target: Target) -> Result<ModuleSchema
     Ok(unit.schema)
 }
 
+/// A stored resource must never restart a provider operation declared as a send.
+pub fn check_operation_modes(plan: &exact_plan::Plan, schema: &ModuleSchema) -> Result<(), String> {
+    let package = &schema.package_id;
+    for row in plan
+        .modules
+        .iter()
+        .filter(|m| plan.str(m.package) == package)
+    {
+        let name = plan.str(row.declared);
+        let matches = if row.live {
+            schema.streams.iter().any(|s| s.name == name)
+        } else if row.send {
+            if name.contains('.') {
+                continue; // View commands have their own binding.
+            }
+            schema
+                .operations
+                .iter()
+                .any(|op| op.name == name && !op.read_only)
+        } else {
+            // Published values and one-shot reads both use non-live source rows.
+            let metadata: Value = serde_json::from_str(plan.str(row.substitute))
+                .map_err(|e| format!("{package}.{name}: {e}"))?;
+            if metadata["publishedValue"] == true {
+                schema.published_values.iter().any(|v| v.name == name)
+            } else {
+                schema
+                    .operations
+                    .iter()
+                    .any(|op| op.name == name && op.read_only)
+            }
+        };
+        if !matches {
+            return Err(format!(
+                "{package}.{name} is missing or has a different call mode. Recompile the app with its current module.contract"
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub const WEB_VAPID: &str = "web.vapidPublicKey";
 pub const VAPID_FORMAT: &str =
     "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
@@ -748,7 +795,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
                 matches!(target, "ios" | "macos" | "android")
             }
             (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
-            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos"),
+            (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
         };

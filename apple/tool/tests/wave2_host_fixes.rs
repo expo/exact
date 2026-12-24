@@ -196,7 +196,8 @@ const ACCESS_OBS_HARNESS: &str = include_str!("accessibility/LiveRegion.swift");
 #[test]
 fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     let obs_src = fs::read_to_string(repo_root().join("apple/swift/Observation.swift")).unwrap();
-    let acc_src = fs::read_to_string(repo_root().join("apple/swift/Accessibility.swift")).unwrap();
+    let acc_src =
+        fs::read_to_string(repo_root().join("apple/accessibility/Accessibility.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let obs_path = tmp.path().join("Observation.swift");
     let acc_path = tmp.path().join("Accessibility.swift");
@@ -517,7 +518,11 @@ struct TextMeasureMain {
 
 #[test]
 fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
-    let tm_src = fs::read_to_string(repo_root().join("apple/swift/TextMeasurement.swift")).unwrap();
+    let tm_src = ["TextMeasurement", "FittingWidth"]
+        .map(|name| {
+            fs::read_to_string(repo_root().join(format!("apple/swift/{name}.swift"))).unwrap()
+        })
+        .join("\n");
     let tmt_src =
         fs::read_to_string(repo_root().join("apple/swift/TextMeasureTypography.swift")).unwrap();
     let typo_src = fs::read_to_string(repo_root().join("apple/swift/Typography.swift")).unwrap();
@@ -596,42 +601,7 @@ fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
     fs::write(&tml_path, &tml_src).unwrap();
     fs::write(
         &label_harness_path,
-        r#"
-import CoreText
-import UIKit
-struct ExactSceneMetrics { var width: Float = 0; var height: Float = 0; var baseline: Float = 0 }
-struct ExactSceneResolvedStyle {
-  var size: Float = 17; var weight: UInt32 = 400; var slant: UInt32 = 0
-  var stretch: Float = 100; var optical: UInt32 = 0; var family: UInt32 = 0
-  var line_height_set: UInt32 = 0; var line_height: Float = 0; var spacing: Float = 0
-  var numeric: UInt32 = 0; var ligatures: UInt32 = 0; var bold: UInt32 = 0
-  var variations_offset: UInt32 = 0; var variations_count: UInt32 = 0
-  var features_offset: UInt32 = 0; var features_count: UInt32 = 0
-}
-struct ExactSceneMeasureRun { var style = ExactSceneResolvedStyle(); var text_offset: UInt32 = 0; var text_count: UInt32 = 0 }
-struct ExactSceneMeasureParagraph {
-  var strut = ExactSceneResolvedStyle(); var markup: UInt32 = 0; var direction: UInt32 = 0
-  var alignment: UInt32 = 0; var clamp: UInt32 = 0; var overflow: UInt32 = 0; var wrap: UInt32 = 0
-  var whitespace: UInt32 = 0; var wrap_style: UInt32 = 0; var indent: Float = 0
-  var hyphens: UInt32 = 0; var trim: UInt32 = 0; var edge: UInt32 = 0
-}
-enum SceneKernelDirection: UInt32 { case ltr = 0, rtl = 1 }
-enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
-enum SceneTable { case textstyle }
-struct ExactSceneTextStyle { var weight: UInt32 = 0; var alignment: UInt32 = 0 }
-final class Snapshot {
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? { nil }
-  func text(_ id: UInt32) -> String { "" }
-}
-final class SessionView: UIView {
-  var snapshot: Snapshot? = Snapshot()
-  func platformFont(_ id: UInt32) -> UIFont { .systemFont(ofSize: 17) }
-}
-func textAlignment(_ raw: UInt32) -> NSTextAlignment { .natural }
-func clampBaseline(_ baseline: CGFloat, height: Float) -> Float { Float(baseline) }
-func measureSingleLineCoreText(_ raw: UnsafeBufferPointer<UInt8>, _ font: UIFont, _ width: Float) -> ExactSceneMetrics? { nil }
-@main struct LabelMain { static func main() {} }
-"#,
+        include_str!("typography/LabelWidths.swift"),
     )
     .unwrap();
     compile_swift(
@@ -639,6 +609,9 @@ func measureSingleLineCoreText(_ raw: UnsafeBufferPointer<UInt8>, _ font: UIFont
         &[],
         &label_bin,
     );
+    let widths = run_on_sim(&sim, &label_bin);
+    let widths = String::from_utf8_lossy(&widths.stdout);
+    assert!(widths.contains("LABEL_WIDTHS PASSED"), "{widths}");
 }
 
 #[test]
@@ -692,13 +665,14 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     fs::write(&harness_path, STYLE_CORNER_CLIP_HARNESS).unwrap();
     let modes = &["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"];
     let visibility = repo_root().join("apple/development/Visibility.swift");
+    let label = repo_root().join("apple/controls/ControlLabel.swift");
     let snap = tmp.path().join("Snap.swift");
     let reveal = tmp.path().join("Reveal.swift");
     fs::write(&snap, include_str!("../../swift/Snap.swift")).unwrap();
     fs::write(&reveal, include_str!("../../swift/Reveal.swift")).unwrap();
     let compile = |style: &Path, out: &Path| {
         compile_swift(
-            &[style, &visibility, &harness_path, &snap, &reveal],
+            &[style, &visibility, &label, &harness_path, &snap, &reveal],
             modes,
             out,
         );
@@ -912,7 +886,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let navigation = fs::read_to_string(swift.join("Navigation.swift")).unwrap();
     let start = navigation.find("  func layoutEntries(").unwrap();
     let end = start + navigation[start..].find("\n  }").unwrap() + 4;
-    let commands = include_str!("../../swift/Shortcuts.swift").replace(
+    let commands = include_str!("../../keyboard/Shortcuts.swift").replace(
         "UIDevice.current.userInterfaceIdiom",
         "UIUserInterfaceIdiom.pad",
     );
@@ -936,7 +910,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&harness_path, &harness).unwrap();
     let badge_path = swift.join("ChromeBadge.swift");
     let support = [
-        "ArrangementBar.swift",
+        "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",
         "LeadingTitle.swift",
         "Control.swift",
@@ -1015,11 +989,11 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
 #[test]
 fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let root = repo_root();
-    let source = root.join("apple/swift/SearchResults.swift");
+    let source = root.join("apple/search/SearchResults.swift");
     let probe = root.join("apple/tool/tests/navigation/DetailSearch.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("detail_search");
-    let header = root.join("apple/swift/HeaderSearch.swift");
+    let header = root.join("apple/search/HeaderSearch.swift");
     let controls = root.join("apple/controls/SearchControls.swift");
     let options = root.join("apple/scene/SearchOptions.swift");
     let segments = root.join("apple/controls/SearchSegments.swift");
@@ -1062,10 +1036,10 @@ extension SessionView {{
         &applier[search..after]
     );
     // Exercise the mounted child without requiring the arrangement container SDK.
-    let arrangement = include_str!("../../swift/ArrangementHost.swift");
+    let arrangement = include_str!("../../panes/ArrangementHost.swift");
     let pane = arrangement.find("func reportArrangedOwners(").unwrap();
     let end = arrangement[pane..].find("@available(iOS 27.1, *)").unwrap() + pane;
-    let sidebar = include_str!("../../swift/TabSidebar.swift");
+    let sidebar = include_str!("../../panes/TabSidebar.swift");
     let report = sidebar.find("@MainActor func reportTabOwners(").unwrap();
     let text = format!(
         r#"{text}
@@ -1084,7 +1058,7 @@ extension SessionView {{
 }}
 {}
 "#,
-        include_str!("../../swift/ContentPane.swift"),
+        include_str!("../../panes/ContentPane.swift"),
         &arrangement[pane..end],
         &sidebar[report..]
     );
@@ -1302,7 +1276,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     let harness = repo_root().join("apple/tool/tests/appearance/GroupedLineProbe.swift");
     let source = source
         + "\n"
-        + &fs::read_to_string(repo_root().join("apple/swift/SidebarList.swift")).unwrap();
+        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap();
     let file = tmp.path().join("Lines.swift");
     let sim = acquire_simulator();
     for (name, before, after) in [
@@ -1379,7 +1353,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
 #[test]
 fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let root = repo_root();
-    let source = root.join("apple/swift/ArrangementBar.swift");
+    let source = root.join("apple/panes/ArrangementBar.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("arrangement");

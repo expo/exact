@@ -555,6 +555,16 @@ pub(crate) fn guard_opening(foreign: bool) -> &'static str {
     }
 }
 
+/// The adoption of a published view, which a refused page has lost (`guard_opening`).
+pub(crate) fn unless_refused(adoption: &str, development: bool) -> String {
+    let served = if development {
+        "if(r._refused)hostAdoptionAgrees=false;else"
+    } else {
+        "if(!r._refused)"
+    };
+    format!("{served}{{{adoption}}}")
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn startup_activation(
     js: &mut String,

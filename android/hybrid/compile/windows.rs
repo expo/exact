@@ -35,9 +35,11 @@ pub(crate) struct Features {
     material_backdrop: bool,
     child_order: bool,
     select: bool,
+    hit_slop: bool,
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
+    set_scheme: bool,
     material: Option<String>,
     pub link_flags: Vec<&'static str>,
 }
@@ -103,6 +105,7 @@ impl Features {
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
+            hit_slop: link::plan_uses_hit_slop(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
@@ -110,6 +113,7 @@ impl Features {
             decoration,
             colours,
             viewport_scheme: crate::reads_viewport_scheme(plan),
+            set_scheme: link::plan_uses_set_scheme(plan),
             material,
             link_flags: flags,
         }
@@ -122,6 +126,9 @@ impl Features {
         }
         if self.viewport_scheme {
             map.push_str(" Java_exact_android_WindowScheme_setDark;");
+        }
+        if self.set_scheme {
+            map.push_str(" Java_exact_android_SchemeNative_take;");
         }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
@@ -163,12 +170,14 @@ impl Features {
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
             (self.select, "pickers", "SelectMenu"),
+            (self.hit_slop, "geometry", "HitSlop"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.viewport_scheme, "scheme", "WindowScheme"),
+            (self.set_scheme, "scheme", "AppScheme"),
             (self.paragraphs, "paragraph", "Paragraph"),
             (self.inline_controls, "paragraph", "InlineControls"),
             (self.link_role, "links", "LinkRole"),
@@ -394,6 +403,7 @@ pub(crate) fn compile_rust(
         (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
         (features.colours, "--cfg=exact_dynamic_colours"),
         (features.viewport_scheme, "--cfg=exact_viewport_scheme"),
+        (features.set_scheme, "--cfg=exact_app_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
         (features.select, "--cfg=exact_select_control"),
         (features.gradients, "--cfg=exact_gradients"),
@@ -421,6 +431,7 @@ pub(crate) fn compile_rust(
             .args(features.paragraphs.then_some("--features=inline-text"))
             .args(features.tier2.then_some("--features=tier2-text"))
             .args(features.select.then_some("--features=select"))
+            .args(features.hit_slop.then_some("--features=hit-slop"))
             .args(["--target", RUST_TARGET])
             .args(["--config", "profile.host-dev.strip=false"])
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)

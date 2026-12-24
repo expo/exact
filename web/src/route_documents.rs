@@ -160,7 +160,7 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(&accent.css, HtmlCss::StyleElement).as_ref());
     if insets != 0 {
         let selector = census.fragment.as_ref().map_or(":root", |_| ":scope");
-        local_insets(&mut layout_css, selector, insets, sheet);
+        census.css_sheet.inline_direction |= local_insets(&mut layout_css, selector, insets, sheet);
     }
     let cover = page.covered || census.embed.is_some() && routes::joined(plan);
     let route_css = if cover && page.split_style.is_empty() {
@@ -169,7 +169,11 @@ pub(crate) fn sheets(
         &page.split_style
     };
     let ground = &page.ground.css;
-    let mut root_css = format!("{root_css}{ground}{layout_css}{route_css}{}", fonts);
+    let page_css = crate::page_scroll::css(plan);
+    let mut root_css = format!(
+        "{root_css}{page_css}{ground}{layout_css}{route_css}{}",
+        fonts
+    );
     if plan.facts.route_options.slide {
         root_css.extend(include_str!("route-slide.css").lines());
     }
@@ -274,6 +278,7 @@ pub(crate) fn project(
                     && (!options.development || all_tabs.script.is_some())
                     && snapshot.is_none()
                     && !window_mode::enabled(plan)
+                    && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
                 let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
@@ -557,6 +562,7 @@ pub(crate) fn project(
                 page.activation.clone_from(tag);
             }
         }
+        page.boot.widget_press = out.tabs_by_document.get(file).is_some_and(|s| s.press);
         let html = if let Some(embed) = &census.embed {
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
                 .map_err(projection::unsupported)?
@@ -816,8 +822,7 @@ pub(crate) fn project_parallel(
         let handles = shared
             .routes
             .chunks(chunk)
-            .enumerate()
-            .map(|(thread, docs)| {
+            .map(|docs| {
                 let (routing, checked_locations) = (&routing, &checked_locations);
                 let worker = std::thread::Builder::new().stack_size(stack);
                 let run = move || {
@@ -834,7 +839,7 @@ pub(crate) fn project_parallel(
                     plan.facts.snapshot_index = routing.index();
                     let locations = routes::CheckedLocations::checked(checked_locations.clone());
                     plan.locations = Some(&locations);
-                    let mut census = worker_census(thread);
+                    let mut census = worker_census();
                     #[cfg(test)]
                     {
                         census.publication_work = plan.facts.publication_work.clone();

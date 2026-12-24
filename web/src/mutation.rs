@@ -1,5 +1,5 @@
 //! Transactional mutation lowering, compared with the runner (LLP 1172.011 E10).
-use crate::control_emission::{optional, pick};
+use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::{
@@ -312,6 +312,7 @@ pub(crate) fn script(
             plan,
             &persisted_slots,
             census.settings.as_ref(),
+            census.app_id.as_deref(),
         )?);
     }
     let adoption_inputs =
@@ -364,7 +365,8 @@ pub(crate) fn script(
         js.push(']');
     }
     js.push(';');
-    let preparation_failures = !plan.mutation_failures.is_empty()
+    let handlers = !plan.mutation_failures.is_empty();
+    let preparation_failures = (handlers || sources::queued(plan))
         && plan.fetches.iter().any(|f| {
             !f.headers.is_empty() || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
         });
@@ -497,12 +499,12 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
-        if delivery && !plan.mutation_failures.is_empty() {
-            host::failure_actions(
-                &mut template,
-                preparation_failures,
-                !plan.resources.is_empty(),
-            )?;
+        if delivery && (handlers || preparation_failures) {
+            let refresh = !plan.resources.is_empty();
+            host::failure_actions(&mut template, handlers, preparation_failures, refresh)?;
+        }
+        if !plan.conditional_mutations().is_empty() {
+            host::mutation_owners(&mut template, preparation_failures)?;
         }
         if development && !crate::admission::auth::declared(plan) {
             template.patch("crypto.randomUUID()", PREVIEW_ID)?;
@@ -553,8 +555,13 @@ pub(crate) fn script(
     }
     let offsets = crate::projection::props::offsets(plan);
     if offsets {
-        js.push_str(crate::projection::props::SCROLL_OFFSETS);
-        adopt_site.push_str("scrollOffsets(node,row.attrs);");
+        js.push_str(&crate::projection::props::scroll_offsets(plan));
+        let page = crate::page_scroll::selected(plan);
+        adopt_site.push_str(choose(
+            page,
+            "scrollOffsets(node,row.attrs,true);",
+            "scrollOffsets(node,row.attrs);",
+        ));
     }
     adopt_site.push_if(focus, "rememberFocusRow(node,row);");
     crate::media::push_adopt_hooks(plan, &mut adopt_site);
@@ -755,6 +762,7 @@ pub(crate) fn script(
     runtime = crate::number_rows::wire(plan, runtime, true)?;
     if delivery {
         runtime = sources::wire(plan, runtime, &instance_slots, late, development)?;
+        runtime = crate::live_reads::wire(plan, runtime)?;
         if has_kept {
             runtime = crate::web_keep::template(plan, runtime)?;
         }
@@ -999,11 +1007,15 @@ pub(crate) fn script(
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
+    row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));
+    row_hooks.press_keys = crate::press_keys::selected(cap_plan);
+    row_hooks.focus_path = plan.shared_focus_path();
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
+    row_hooks.character = plan.names_character();
     row_hooks.route_blur = route_blur;
     row_hooks.early_media = page.cold.sent();
     // A lone input handler normally uses the control writer, which skips files.
@@ -1282,12 +1294,7 @@ pub(crate) fn script(
         }
     }
     if guards {
-        let served = if development {
-            "if(r._refused)hostAdoptionAgrees=false;else"
-        } else {
-            "if(!r._refused)"
-        };
-        adoption = format!("{served}{{{adoption}}}");
+        adoption = crate::routes::requests::unless_refused(&adoption, development);
     }
     if startup {
         page.boot.startup = Some(crate::routes::requests::startup_activation(

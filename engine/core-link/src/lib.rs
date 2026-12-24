@@ -16,7 +16,9 @@ mod android_url;
 mod android_url_tests;
 pub use android_url::android_open_url;
 mod appkit;
-pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_workspace_refusal};
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+pub use appkit::appkit_workspace_refusal;
+pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -294,6 +296,9 @@ fn link_product<const EMIT: bool>(
     if has_components {
         rows |= COMPONENTS;
     }
+    if !p.component_def_timers.is_empty() {
+        rows |= exact_core_plan::TIMERS;
+    }
     // The decoder and row matcher must agree on which fetched lists can report
     // changed positions. Select each eligible keyed region with its resource.
     let delivered = exact_core_plan::delivered_regions(p);
@@ -404,7 +409,8 @@ fn link_product<const EMIT: bool>(
         {
             selectors.push_str(".with_host_facts()");
         }
-        if has("resource.exactPage") {
+        // The window's page also tells a live read when nothing is on screen.
+        if has("resource.exactPage") || host == AdmissionHost::AppKit && p.has_live_sources() {
             selectors.push_str(".with_page()");
         }
         data = if !selectors.is_empty() {
@@ -449,7 +455,7 @@ fn link_product<const EMIT: bool>(
         ),
     };
     let selection = has("style.user_select");
-    let paragraphs = selection && exact_core_plan::uses_selectable_paragraph(p);
+    let paragraphs = selection && exact_core_plan::uses_selectable_paragraph(p, host);
     let groups = selection && exact_core_plan::uses_selection_group(p);
     let native = if native_mask == 0 && !paragraphs && !groups && !sheet_headers {
         "None".to_owned()
@@ -514,6 +520,7 @@ fn link_product<const EMIT: bool>(
         plan_uses_host_commands(p)
             || (android || apple) && (plan_uses_element_scroll(p) || has("command.openURL"))
             || apple && has("command.share")
+            || host == AdmissionHost::UIKit && has("command.fastSeek")
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
@@ -738,6 +745,7 @@ fn style_entries<const EMIT: bool>(
                         (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
                         (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),
                         (F::ForegroundBlur, V::Points(bits)) => format!("foreground_blur({bits})"),
+                        (F::PositionArea, V::Fit(n)) => format!("popover_side({n})"),
                         (F::PressHaptic, V::Fit(n)) => format!("press_haptic({n})"),
                         (F::Scale, V::Points(n)) => format!("scale({n})"),
                         (F::Rotate, V::None) => "clear_rotation()".into(),
@@ -792,6 +800,13 @@ fn style_entries<const EMIT: bool>(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0
                 ),
                 Declaration::EmptyShadow => "EmptyShadow".into(),
+                Declaration::Timeline(t) => {
+                    let expr = match t {
+                        paint::Timeline::Scope(ids) => format!("Scope(Box::new({ids:?}))"),
+                        t => format!("{t:?}"),
+                    };
+                    format!("Timeline(exact_core_plan::paint::Timeline::{expr})")
+                }
                 Declaration::KeyframeAnims(a) if host == AdmissionHost::AndroidCanvas => {
                     format!("EmptyAnim({})", a.is_exit())
                 }
@@ -803,6 +818,13 @@ fn style_entries<const EMIT: bool>(
             };
             Some(expr)
         };
+        if id == StyleId::PositionArea
+            && !(host == AdmissionHost::AppKit
+                || host == AdmissionHost::UIKit
+                    && exact_core_plan::native_tables::uikit_popover_side(p))
+        {
+            continue;
+        }
         if exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)

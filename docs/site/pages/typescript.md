@@ -151,7 +151,7 @@ An answer that does not have the declared type fails the call too. In ibex the c
 
 ## Wait for a promise
 
-An `async` function works on every host. On the web, iOS, macOS and Android, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Linux, an app cannot combine Linux modules with an `app.ts` worker.
+An `async` function works on every host. On the web, iOS, macOS and Android, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, call a module from an action in Contract. On Linux, an app cannot combine Linux modules with an `app.ts` worker.
 
 No host gives `app.ts` a timer or a `fetch` request to wait for. In ibex, any promise other than an app-owned module call must settle before the call returns, from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
 
@@ -323,7 +323,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 
 The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects both global `fetch` and the `exact:http` import.
 
-For HTTP reads, use a Contract source with a `url`. In a standalone iOS or macOS app with neither a collection nor `dataActor`, you can use `import { fetch } from "exact:http"` for a mutation. Android rejects this import at check time.
+For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, or a standalone iOS or macOS app, with neither a collection nor `dataActor`, you can use `import { fetch } from "exact:http"` for a mutation. Android rejects this import at check time.
 
 `exact:http` is the only `exact:` import that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`. On Android, run the build to catch unsupported imports because `exact check android` skips TypeScript compilation.
 
@@ -396,7 +396,7 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 `exact check ios` compiles `app.ts` for named sources with the same compiler as a standalone iOS build. If the compiler refuses a dynamic index such as `rows[i]`, use `rows.at(i)` for a nonnegative integer index. Negative indices count from the end with `.at()`. Plain `exact check` includes the iOS check when `app.json` declares `host.ios`.
 
-`exact check web`, `exact check macos` and `exact check linux` also compile `app.ts`. `exact check android` and the preview check in `exact check --strict` validate the `grants` export and flag `sqlite.open` without compiling TypeScript.
+`exact check web`, `exact check macos`, `exact check linux` and `exact check windows` also compile `app.ts`. `exact check android` and the preview check in `exact check --strict` validate the `grants` export and flag `sqlite.open` without compiling TypeScript.
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there for esbuild and TypeScript. Android then needs `bin/exact-ts-build` in the same directory.
 

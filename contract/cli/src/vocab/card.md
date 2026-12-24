@@ -15,7 +15,7 @@ are checked against cli/tables/operations.toml.
 -->
 
 ## intro
-Look up: `contract vocab <name> …`; list: `--all`.
+`contract vocab <name> … | --all`
 
 ## functions
 at: xs.at(i) -> T?  (-1 is last)
@@ -31,7 +31,7 @@ formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|di
 formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 frame: (action)
 includes: s.includes(x) -> bool  (text or list)
-indexOf: s.indexOf(x) -> number
+indexOf: s.indexOf(x) -> number  (-1 for none)
 isEmpty: s.isEmpty() -> bool
 join: xs.join(sep) -> string
 length: s.length -> number  (text or list)
@@ -43,7 +43,7 @@ rangeFrame: (action)
 reset: reset(r, url) -> Router
 round: (half up)
 slice: s.slice(start, end?) -> text|list
-sortBy: sortBy(xs, x => key, "desc"?) -> T[]
+sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
 t: t("key", name=value) -> string  (localized)
 toFixed: (literal digits)
 toString: x.toString() -> string
@@ -89,7 +89,7 @@ component App:
 
 ## how
 ### a second screen, a sheet
-Use routes. Sheets use `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
+Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
 ```contract
 routes nav:
   home "/":

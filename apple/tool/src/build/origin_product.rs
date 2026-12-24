@@ -9,7 +9,11 @@ pub(super) const START: &str = "_exact_apple_origin_start";
 
 /// Both the registry reader and the nested account reader use this archive's code storage.
 pub(super) fn select_code(cargo: &mut std::process::Command, archive: OriginArchive) {
-    let code = exact_plan::code_links::archive(archive.paged_code, archive.field_defaults);
+    let mut code =
+        exact_plan::code_links::archive(archive.paged_code, archive.field_defaults).to_owned();
+    if archive.live_reads {
+        code.push_str(exact_plan::code_links::LIVE_SUFFIX);
+    }
     cargo.env("EXACT_ORIGIN_CODE", code);
 }
 
@@ -54,6 +58,10 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.literal_colours, "exact_no_scene_colours"),
         (plan.appkit_host, "exact_host_appkit"),
         (
+            plan.appkit_host && plan.mac_paragraph_menus,
+            "exact_mac_paragraph_menus",
+        ),
+        (
             plan.appkit_host && plan.mac_type_select,
             "exact_mac_type_select",
         ),
@@ -64,6 +72,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.localized, "exact_localized"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_interest"),
+        (plan.popover_side, "exact_popover_side"),
         (plan.interest, "exact_invokers"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (plan.button_hints, "exact_advisory"),
@@ -91,10 +100,15 @@ pub fn build_target_origin_archive_with_options(
             (plan.images, "-img"),
             (plan.literal_colours, "-lit"),
             (plan.appkit_host, "-mac"),
+            (
+                flags.contains(&"exact_mac_paragraph_menus"),
+                "-paragraph-menus",
+            ),
             (flags.contains(&"exact_mac_type_select"), "-type-select"),
             (flags.contains(&"exact_list_selection"), "-list-selection"),
             (plan.localized, "-localized"),
             (plan.interest, "-interest"),
+            (plan.popover_side, "-popover-side"),
             (plan.geometry_observers, "-geometry"),
             (plan.button_hints, "-advisory"),
             (plan.press_detail, "-press-detail"),
@@ -167,6 +181,7 @@ pub(super) fn product_archive(
                 origin,
                 button_hints: hooks.button_hints,
                 press_detail: hooks.press_detail,
+                popover_side: hooks.popover_side,
                 live_options: hooks.live_options,
             }),
             development,

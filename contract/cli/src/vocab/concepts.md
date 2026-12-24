@@ -580,10 +580,10 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- Each child use gets its own timer. A new key in `Card() key=x` restarts the child's
-  state and timers. An `if` or view `match` arm stops an unkeyed child's timer while
-  hidden and keeps its state. In a `for` row, an optional `match` arm, a tab panel or
-  a route screen, keep the task in the root.
+- A new key in `Card() key=x` restarts state and timers. A keyed `for` row keeps
+  a stateful child's timers when it moves. Omit scheduling options in rows.
+  Hiding an unkeyed child with `if` or view `match` stops its timer but keeps
+  its state. Keep tasks outside option arms, tabs and routes.
 
 More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 
@@ -650,7 +650,7 @@ component App
 More: docs/recipes/fetch-loading-error.md
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
-names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal
+names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal, live
 
 `source name(param: type) -> T` (or inside an `api` block) at the top of `app.contract` declares
 an HTTP read or write directly in Contract: `url` (required; `{param}` puts the argument in,
@@ -681,6 +681,9 @@ component App
   `code` and `reason`. Add `refusal "error"` to try `error` second. An `api` sets a default
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
+- `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
+  second, unseen unless the answer differs. The source only reads, and its resource has no `for`
+  or `pages`.
 - For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
   then `extensions.errorCode`. The first nonempty string supplies both `code` and
   `reason`. The same defaults apply if neither qualifies.
@@ -824,7 +827,7 @@ component App
 ```
 
 - A constructor, JSON data file or source answer can omit a field with a literal default such as `done: bool = false`.
-  Use a matching boolean, finite number or string. A supplied `null` requires `T?` and stays `none`.
+  Use a matching boolean, finite number, string or enum member, `[]` for a list or `none` for `T?`. A supplied `null` requires `T?` and stays `none`.
 - A settled record has every field. Use `T?` for a field whose value can be absent.
 
 ## props: a component's inputs, and its children

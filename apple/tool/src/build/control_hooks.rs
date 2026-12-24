@@ -91,6 +91,20 @@ impl SwiftHooks {
 }
 "#];
         }
+        if self.file_picker {
+            out.when(self.picked_files, "@_spi(Picker) import ExactAppModules\n");
+            out.method(
+                "@MainActor @inline(__always) ",
+                "registerPickedFiles(_ picker: SceneFilePicker, _ files: PickedFiles, _ count: Int)",
+                swift(self.picked_files, r"
+    guard let view = picker.host else { return }
+    let host = AppModuleHost.owned(by: view)
+    let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
+    host.services = services
+    services.registerPickedFiles(files.directory, count: count)
+", ""),
+            );
+        }
         let scopes = self.select_control && (self.owner.search_controls || self.owner.reloadable);
         if self.select_control {
             let reset = if scopes {
@@ -157,6 +171,9 @@ impl SwiftHooks {
                 View => continue,
             };
             let _ = writeln!(faces, "{case} {call}");
+        }
+        if self.control_label {
+            types.push_str("  case SceneKind.box.rawValue: return (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?) == nil ? nil : SceneControlLabel.self\n");
         }
         if self.text_controls {
             types.push_str("  case SceneKind.text.rawValue: return node.flags & SceneFlag.pressable != 0 ? TextControl.self : nil\n");
