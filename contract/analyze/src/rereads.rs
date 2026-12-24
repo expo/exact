@@ -17,27 +17,21 @@ struct Write<'a> {
     guard: Guard,
     calls: Vec<(&'a str, Span)>,
     fields: Option<BTreeSet<&'a str>>,
+    block: &'a [Stmt],
 }
 type Written<'a> = BTreeMap<&'a str, Vec<Write<'a>>>;
 
-/// The fields a record update replaces. Other fields retain their value.
-fn copied<'a>(target: &str, expr: &'a Expr, bound: &[&str]) -> Option<BTreeSet<&'a str>> {
+/// The base and overrides in `slot = slot with { … }` when the base names the assigned slot.
+pub fn self_update<'a>(
+    target: &str,
+    expr: &'a Expr,
+    is_slot: impl FnOnce(&str) -> bool,
+) -> Option<(&'a Expr, &'a [Expr])> {
     let Expr::RecordUpdate { base, fields, .. } = expr else {
         return None;
     };
-    let Expr::Ident(from, _) = base.as_ref() else {
-        return None;
-    };
-    if from != target || bound.contains(&from.as_str()) {
-        return None;
-    }
-    fields
-        .iter()
-        .map(|a| match a {
-            Expr::NamedArg(field, _, _) => Some(field.as_str()),
-            _ => None,
-        })
-        .collect()
+    matches!(base.as_ref(), Expr::Ident(n, _) if n == target && is_slot(n))
+        .then_some((base, fields))
 }
 
 struct Walk<'a> {
@@ -83,9 +77,42 @@ impl<'a> Walk<'a> {
                             guard: guard.clone(),
                             calls: self.calls.clone(),
                             fields: None,
+                            block: stmts,
                         });
                     }
-                    self.reads(expr, guard, written, bound, None, &[], None);
+                    let fields = if let Some((base, args)) = self_update(target, expr, |n| {
+                        self.slots.contains(n) && !bound.contains(&n)
+                    }) {
+                        let names = args
+                            .iter()
+                            .map(|arg| {
+                                let Expr::NamedArg(name, ..) = arg else {
+                                    unreachable!()
+                                };
+                                name.as_str()
+                            })
+                            .collect();
+                        // The implicit copy is shared only within one straight-line block.
+                        // Authored values still read the snapshot at their own sites.
+                        let conflict = |w: &&Write<'_>| {
+                            let disjoint = std::ptr::eq(w.block, stmts)
+                                && w.fields.as_ref().is_some_and(|fs| fs.is_disjoint(&names));
+                            !disjoint && !exclusive(&w.guard, guard)
+                        };
+                        if let Some(w) = written
+                            .get(target.as_str())
+                            .and_then(|ws| ws.iter().rev().find(conflict))
+                        {
+                            self.report(target, base.span(), w, &[]);
+                        }
+                        for arg in args {
+                            self.reads(arg, guard, written, bound, None, &[], None);
+                        }
+                        Some(names)
+                    } else {
+                        self.reads(expr, guard, written, bound, None, &[], None);
+                        None
+                    };
                     // Assigning the snapshot value to itself cannot change any read.
                     if matches!(expr, Expr::Ident(n, _) if n == target && !bound.contains(&n.as_str()))
                     {
@@ -101,7 +128,8 @@ impl<'a> Walk<'a> {
                         span: *span,
                         guard: guard.clone(),
                         calls: self.calls.clone(),
-                        fields: copied(target, expr, bound),
+                        fields,
+                        block: stmts,
                     });
                 }
                 Stmt::Command { args, .. } | Stmt::Send { args, .. } => {

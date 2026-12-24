@@ -693,7 +693,10 @@ impl Emitter<'_> {
                 "{{ name := {}, params := [{}], body := {} }}",
                 string(&a.name),
                 ps.join(", "),
-                self.stmts(&a.body)?
+                self.stmts(
+                    &a.body,
+                    &a.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>()
+                )?
             ));
         }
         Ok(format!("[{}]", out.join(",\n    ")))
@@ -1133,11 +1136,14 @@ impl Emitter<'_> {
         })
     }
 
-    fn stmts(&self, body: &[Stmt]) -> Result<String, CompileError> {
-        list(body, |s| self.stmt(s))
+    fn stmts(&self, body: &[Stmt], bound: &[&str]) -> Result<String, CompileError> {
+        let body = contract_lower::expr::merge_updates(body, &self.checked.types.shapes, |name| {
+            !bound.contains(&name)
+        });
+        list(&body, |s| self.stmt(s, bound))
     }
 
-    fn stmt(&self, s: &Stmt) -> Result<String, CompileError> {
+    fn stmt(&self, s: &Stmt, bound: &[&str]) -> Result<String, CompileError> {
         Ok(match s {
             Stmt::Let { name, expr, .. } => {
                 format!("(.letS {} {})", string(name), self.expr(expr)?)
@@ -1190,8 +1196,8 @@ impl Emitter<'_> {
             } => format!(
                 "(.ifS {} {} {})",
                 self.expr(cond)?,
-                self.stmts(then)?,
-                self.stmts(otherwise)?
+                self.stmts(then, bound)?,
+                self.stmts(otherwise, bound)?
             ),
             Stmt::Match {
                 subject,
@@ -1202,8 +1208,8 @@ impl Emitter<'_> {
                 "(.matchS {} {} {} {})",
                 self.expr(subject)?,
                 string(&some.0),
-                self.stmts(&some.1)?,
-                self.stmts(none)?
+                self.stmts(&some.1, &[bound, &[some.0.as_str()]].concat())?,
+                self.stmts(none, bound)?
             ),
             Stmt::MatchArms { span, .. } => {
                 return Err(refuse(

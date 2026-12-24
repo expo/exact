@@ -64,6 +64,9 @@ impl Lowerer<'_> {
         locals: &mut u16,
         param_count: usize,
     ) -> Result<(), LowerError> {
+        let stmts = expr::merge_updates(stmts, &self.types.shapes, |name| {
+            matches!(scope.lookup(name), Some((Ref::Slot(_), _)))
+        });
         let mut scope = scope.clone();
         let mut bound = 0;
         for (i, stmt) in stmts.iter().enumerate() {

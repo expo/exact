@@ -102,6 +102,19 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
    - Zero changes to `semantics/Contract/*.lean` or `vm-extract`; every existing Lean proof (`EvalR.recordBase`, `StepSound`, `LowerProof`) covers `with { ... }` automatically (`0 sorry`).
    - Add `records/build-copy.contract` (migrated to `with { ... }`) to `PROGRAMS` in `semantics/difftest/src/gate.rs` and refresh `semantics/gate/expectations.json` with fresh Lean observations so the fixed gate actively verifies `lean.rs` emission of `base with { ... }` on every run.
 
+3. **Assignments in one action (LLP 1172.013 §6 Q9).** In a straight-line block,
+   `draft = draft with { front: f }` and `draft = draft with { back: b }`
+   share the implicit copy when both bases resolve to the assigned state.
+   Check each value against earlier writes before merging. Refuse overlapping
+   fields, whole-record rereads and reads of a field already changed on the path.
+   A base that names another binding still copies that binding and replaces the
+   entire state.
+
+   Evaluate the values once in source order. Use locals when statements
+   intervene or the fields are out of declaration order. Both Plan and Lean
+   construct one record at the final assignment, taking omitted fields from
+   the starting snapshot. A complete set of fields needs no base read.
+
 ### D4. Verification & Performance Ratchets (`W1`, `P9`)
 
 1. **Bit-identical Plan & Web JS equivalence test:** Verify on active record-update fixtures (chained updates, nested updates, and `map` callbacks) that:
