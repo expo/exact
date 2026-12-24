@@ -1137,16 +1137,17 @@ pub fn uikit_node_style<'p, 'plan>(
         let id = binding.id.into();
         let (name, carried, heading_only, _) =
             exact_scene_images::uikit_style(id).expect("plan style row");
-        let eligible = if presentation::rotates(binding) {
+        let presented = if presentation::rotates(binding) {
             *rotation.get_or_insert_with(|| presentation::rotation_on_node::<true>(plan, &node))
         } else {
-            binding.id != StyleId::LayoutTransition as u16
-                || !presentation::may_have_gesture(plan, &node)
+            (binding.id != StyleId::LayoutTransition as u16
+                || !presentation::may_have_gesture(plan, &node))
+                && presentation::carries(plan, binding)
         };
         let carried = carried
             // UIKit chooses the side for menus and panels anchored to their invoker.
             || (id == StyleId::PositionArea as u32 && anchored(site))
-            || (eligible && presentation::carries(plan, binding))
+            || presented
             || presentation::scale_origin(plan, &node, binding)
             || exact_scene::uikit_style(id).is_some_and(|r| r.1)
             || row_default(mounts, &node, binding, glyph_conflict)

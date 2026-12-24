@@ -1138,7 +1138,8 @@ fn style_entries(
                     bound_paint = true;
                     open_paint = true;
                     root_paint |= matches!(field, Some(F::Corner(_)));
-                    open_scalar = true;
+                    // Numeric degrees go straight to the mounted transform.
+                    open_scalar |= id != StyleId::Rotate;
                 } else if paint {
                     paint_gaps.push((COMPUTED, AdmissionSite::Binding(binding)));
                 } else if operand.is_some_and(exact_core_plan::open_style_supported) {
@@ -1224,7 +1225,7 @@ fn style_entries(
         return None;
     }
     let borders = selected(borders, "Some(exact_core_plan::read_border)");
-    let scalar = arms.is_empty() && metrics.is_empty() && !open_scalar;
+    let scalar = arms.is_empty() && metrics.is_empty() && !open_scalar && !paints;
     let named = match (named, lengths, body) {
         (true, true, _) => "named: Some(exact_core::style_ir::named::WITH_LENGTHS), ",
         (false, true, _) => "named: Some(exact_core::style_ir::named::LENGTHS_ONLY), ",
