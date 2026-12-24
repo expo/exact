@@ -165,7 +165,7 @@ fn block_ios(plan: &mut Outcome) {
     plan.text.push_str(&text);
 }
 
-fn windows_ios_refusal() -> Outcome {
+pub(super) fn windows_ios_refusal() -> Outcome {
     host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS))
 }
 
@@ -648,10 +648,17 @@ fn build_target(request: &Request) -> Outcome {
     }
     let ios_development = host_str == "ios" && !request.flag("release");
     if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
-        let needs_mac =
-            cfg!(windows) && ios_development && direct_profile(request.string("profile"));
-        if needs_mac && !request.flag("plan") {
-            return windows_ios_refusal();
+        if cfg!(windows)
+            && ios_development
+            && direct_profile(request.string("profile"))
+            && super::check::standalone_host(request, host_str)
+        {
+            if let Err(why) = exact_apple_stamp::classify::standalone_plan(request) {
+                return exact_apple_tool::Failure::check(why).outcome();
+            }
+            if !request.flag("plan") {
+                return windows_ios_refusal();
+            }
         }
         let mut target = request.clone();
         target.host = Some(host_str);
@@ -659,11 +666,6 @@ fn build_target(request: &Request) -> Outcome {
         if exact_op::Verdict::of(&checked.findings, request.flag("strict"))
             != exact_op::Verdict::Pass
         {
-            if needs_mac {
-                let mut refusal = windows_ios_refusal();
-                refusal.findings.extend(checked.findings);
-                return refusal;
-            }
             return Outcome::refused(checked.findings);
         }
         if host_str == "ios" {

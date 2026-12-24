@@ -18,11 +18,20 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
 
+pub(super) fn standalone_host(request: &Request, host: &str) -> bool {
+    matches!(host, "ios" | "macos" | "preview")
+        && request.args.get("host-pack").is_none_or(Option::is_none)
+        && request.flags.get("export-host-pack") != Some(&true)
+        && request.flags.get("allow-unpinned-host-pack") != Some(&true)
+        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
+}
+
 fn check_standalone(
     request: &Request,
     host: &str,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
+    findings: &mut Vec<Diagnostic>,
 ) -> Result<(), String> {
     let Some((manifest, _)) = map
         .admitted_manifest()
@@ -32,11 +41,7 @@ fn check_standalone(
     };
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     let flag = |name| request.flags.get(name) == Some(&true);
-    let standalone = matches!(host, "ios" | "macos" | "preview")
-        && arg("host-pack").is_none()
-        && !flag("export-host-pack")
-        && !flag("allow-unpinned-host-pack")
-        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+    let standalone = standalone_host(request, host);
     let release = flag("release");
     let direct = super::release::direct_profile(arg("profile"));
     manifest.admit_data_actor(standalone, !release && direct)?;
@@ -46,7 +51,12 @@ fn check_standalone(
     if host == "ios" && !release {
         exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         if manifest.data_actor().is_some() {
-            exact_apple_tool::build::actor::check(plan, map)?;
+            if let Err(why) = exact_apple_tool::build::actor::check(plan, map) {
+                if cfg!(windows) && flag("plan") && exact_js_ts_build::Tools::resolve().is_err() {
+                    findings.extend(super::release::windows_ios_refusal().findings);
+                }
+                return Err(why);
+            }
         }
     }
     Ok(())
@@ -473,7 +483,7 @@ pub(super) fn check_source(
                 }
             }
         }
-        if let Err(why) = check_standalone(request, host, &plan, map) {
+        if let Err(why) = check_standalone(request, host, &plan, map, &mut findings) {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }
         let ctx = admit::AdmissionContext {

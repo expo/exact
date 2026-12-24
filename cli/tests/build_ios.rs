@@ -1353,22 +1353,47 @@ fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;
 
-#[test]
-fn frame_health_selects_a_standalone_link_only_for_core() {
-    let app = TempDir::new().unwrap();
-    let dir = app.path();
+fn frame_health_app(dir: &Path, mode: &str) {
     fs::write(
         dir.join("app.contract"),
         "component App:\n  view:\n    text \"Hello\"\n",
     )
     .unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.health", "name": "Health"},
+        "host": {"ios": {"minimumOS": "18.0"}},
+        "frame_health": {"mode": mode}
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_frame_health_requires_a_mac_for_the_build_only() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    frame_health_app(dir, "core");
+    let build = mobile(dir, "build ios --profile Direct", false);
+    assert_eq!(build["findings"][0]["id"], "build.host-unavailable");
+    let plan = mobile(dir, "build ios --profile Direct --plan", false);
+    assert_eq!(plan["exit_code"], 0, "{plan}");
+    assert_eq!(plan["result"]["state"], "blocked");
+    assert_eq!(
+        plan["result"]["blockers"][0],
+        build["findings"][0]["message"]
+    );
+
+    fs::write(dir.join("app.contract"), "component").unwrap();
+    let invalid = mobile(dir, "build ios --plan", false);
+    assert_eq!(invalid["exit_code"], 1, "{invalid}");
+}
+
+#[test]
+fn frame_health_selects_a_standalone_link_only_for_core() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
     for mode in ["core", "off"] {
-        let manifest = serde_json::json!({
-            "app": {"id": "org.example.health", "name": "Health"},
-            "host": {"ios": {"minimumOS": "18.0"}},
-            "frame_health": {"mode": mode}
-        });
-        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+        frame_health_app(dir, mode);
         let build = exact_cli::run(
             &["build", "ios", "--plan", "--sdk", "simulator"].map(String::from),
             dir,

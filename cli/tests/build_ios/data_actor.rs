@@ -69,6 +69,28 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
     let tools = findings[1]["message"].as_str().unwrap();
     assert!(host.contains("macOS with Xcode"), "{plan}");
     assert!(tools.contains("EXACT_TS_TOOLS_DIR"), "{plan}");
+    assert_eq!(plan["exit_code"], 3, "{plan}");
+
+    for (options, reason) in [
+        ("--host-pack pack", "standalone development"),
+        ("--export-host-pack", "standalone development"),
+        ("--allow-unpinned-host-pack", "standalone development"),
+        ("--sdk device", "--unsigned"),
+        ("--sdk invalid", "simulator"),
+        ("--dmg", "app.json identity"),
+    ] {
+        for mode in ["--plan", "--profile Direct"] {
+            let out = mobile(dir, &format!("build ios {options} {mode}"), false);
+            assert_eq!(out["exit_code"], 1, "{options} {mode} {out}");
+            let message = out["findings"][0]["message"].as_str().unwrap();
+            assert!(message.contains(reason), "{out}");
+        }
+    }
+
+    fs::write(dir.join("app.contract"), "component").unwrap();
+    let invalid = mobile(dir, "build ios --plan", false);
+    assert_eq!(invalid["exit_code"], 1, "{invalid}");
+    assert_eq!(invalid["findings"][0]["id"], "check.finding", "{invalid}");
 }
 
 #[test]
