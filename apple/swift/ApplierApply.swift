@@ -1423,9 +1423,6 @@ private func applyRadioGroups(
 func refreshGradient(_: some UIView) {}
 private func makeControlView(_: some UIView, _: UIView.Type) -> UIView? { nil }
 private func bindPressFeedback(_: some UIView, _: UInt32) {}
-@inline(__always) func syncBoxShadowTransformHook<T: UIView>(
-  _: T, _: UInt32, _: CATransform3D
-) {}
 private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64, _: Bool) -> Bool {
   false
 }
