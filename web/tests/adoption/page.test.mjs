@@ -159,6 +159,16 @@ const savedProp = pages.savedChoice.replace('for name in (!ready ? ["blue"] : ["
 pages.coldProp = savedProp.replace('  state picked', '  resource page = exactPage() as shape Page\n  state picked')
   .replace('      text picked', '      text picked\n      text page.navigationType');
 pages.savedProp = savedProp.replace('      text picked', '      text picked\n      if picked == "":\n        text "Waiting"\n      input aria-label="Tail"');
+// A large routed view with a pending read defers activation until after parsing.
+pages.startup = `routes nav:
+  tab start "/" render=build
+  tab other "/other"
+  notfound
+source read(id: number) -> number[]:
+  url "https://rows.example/list/{id}"
+` + savedProp.replace('  state ready', '  resource rows = read(0) as shape number[] else empty()\n  state ready')
+  .replace('    column:', '    main navigationKey=`${top(nav).id}`:')
+  .replace('      text picked', '      text picked\n      text rows.length.toString()\n' + '      text ""\n'.repeat(600));
 pages.windowRetry = pages.retry.replace('  state allowed', '  state ready = false persist\n  state allowed')
   .replace('      Badge(ready=page.navigationType != "")', `      Badge(ready=ready)
       list listStyle="none" virtualized=true height=200 estimated-item-height=100:
@@ -167,6 +177,9 @@ pages.windowRetry = pages.retry.replace('  state allowed', '  state ready = fals
             if ready:
               text "Ready"
             input aria-label=\`Note \${i + 1}\``);
+pages.windowRows = pages.windowRetry.split('\ncomponent Badge:')[0].replace('      Badge(ready=ready)\n', '')
+  .replace('range(40)', '(ready ? [1,0,2,3] : [0,1,2,3])');
+pages.windowPlatform = pages.windowRows.replace('  state ready = false persist', '  derive ready = page.navigationType != ""');
 pages.counted = pages.badge.replace('  view:', `  state count = 0
   action add:
     count = count + 1
@@ -256,15 +269,19 @@ for (const mode of ['release', 'development']) {
     try {
       const retry = ['resizeRetry', 'retryLocals', 'blurRetry'].includes(kind);
       const writeCase = ['localWrite', 'visitWrite'].includes(kind);
-      const saved = ['savedChoice', 'savedProp'].includes(kind);
+      const saved = ['savedChoice', 'savedProp', 'startup'].includes(kind);
+      const retryList = ['windowRetry', 'windowRows', 'windowPlatform'].includes(kind);
       const presses = ['keptChoice', 'routed'].includes(kind) ? 2 :
         saved || ['choice', 'viewportChoice', 'clockChoice'].includes(kind) ? 1 : 0;
       const refused = ['retry', 'rangeRetry'].includes(kind);
       if (kind === 'viewport' || retry || kind === 'viewportChoice') await page.setViewportSize({width:1280, height:800});
       const loaded = page.goto(server.url);
       await page.waitForSelector('input, button');
-      if (['persist', 'restored', 'windowRetry', 'coldProp'].includes(kind) || saved) {
-        const [prefix] = html.match(/exact:persist:v1:\w+:/);
+      if (['persist', 'restored', 'windowRetry', 'windowRows', 'coldProp'].includes(kind) || saved) {
+        const {src} = activationScript(html);
+        const script = src ? readFileSync(join(dir, src), 'utf8') : html;
+        if (kind === 'startup') expect(script).toContain('function startupBoundary(');
+        const [prefix] = script.match(/exact:persist:v1:\w+:/);
         await page.evaluate(key => localStorage.setItem(key, 'true'), prefix + 'ready');
       }
       if (kind === 'coldProp') {
@@ -319,7 +336,8 @@ for (const mode of ['release', 'development']) {
         return expect(await text()).toBe('blue');
       }
       if (presses) {
-        const output = value => kind === 'routed' ? value + '\ngreen' : 'green\n' + value;
+        if (kind === 'startup') await page.getByText('2', {exact:true}).waitFor();
+        const output = value => kind === 'routed' ? value + '\ngreen' : 'green\n' + value + (kind === 'startup' ? '\n2' : '');
         const picked = 'blue'.repeat(presses);
         expect(await text()).toBe(output(picked));
         await page.getByRole('button').click();
@@ -336,13 +354,14 @@ for (const mode of ['release', 'development']) {
         expect(await text()).toBe('Add\n1\nYes\nYes');
         expect(await page.evaluate(() => window.starts)).toBe(2);
       }
-      if (kind === 'windowRetry') {
+      if (retryList) {
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-        expect(await page.locator('input').count()).toBe(3);
-        expect(await text()).toBe('Accept\n10\nNo');
+        expect(await page.locator('input').evaluateAll(nodes => nodes.map(n => notes.indexOf(n)))).toEqual([0,1,2]);
+        const badge = kind === 'windowRetry';
+        expect(await text()).toBe('Accept\n10' + (badge ? '\nNo' : ''));
         await page.getByRole('button').evaluate(node => node.click());
         await page.getByText('Ready', {exact:true}).nth(3).waitFor();
-        expect(await text()).toBe('Accept\n10\nYes' + '\nReady'.repeat(4));
+        expect(await text()).toBe('Accept\n10' + (badge ? '\nYes' : '') + '\nReady'.repeat(4));
       }
       if (kind === 'retryRows') {
         expect(await text()).toBe('Accept\n10');
@@ -373,7 +392,8 @@ for (const mode of ['release', 'development']) {
       if (kind === 'badge') expect(await text()).toBe('Yes\nYes');
       if (kind === 'window') expect(await text()).toBe('Online\nOnline');
       const reverse = ['reverse', 'viewport', 'persist', 'nested', 'retryRows'].includes(kind);
-      const order = kind === 'windowRetry' ? [0, 1, 2, -1] : kind === 'triple' ? [2, 1, 0, 3] :
+      const order = retryList ? (kind === 'windowRetry' ? [0, 1, 2, -1] : [1, 0, 2, -1]) :
+        kind === 'triple' ? [2, 1, 0, 3] :
         reverse ? [1, 0, 2] : [0, 1];
       expect(await page.evaluate(() => {
         const note = selected;

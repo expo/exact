@@ -1024,6 +1024,7 @@ component App:
       input aria-label="Tail"
 `,
 };
+lists.prepend = lists.window.replace('[2,0.0000001,2]', '[9,0.0000001,2,2]');
 const fixed = lists.nested.replace('(vp.width > 1000 ? [40,20,30] : [30,10,20])', '[30,10,20]')
   .replace('text "Note"', 'text (vp.width > 1000 ? "Wide" : "Narrow")');
 
@@ -1037,9 +1038,10 @@ for (const mode of ['release','development']) {
     test(`${engine} ${kind} puts surviving rows before the tail in ${mode}`, async () => {
       const dir = publication(kind, 'lists', mode, source);
       const browser = await observedBrowser(engine);
-      const windowed = kind === 'window';
+      const windowed = kind !== 'nested';
+      const prepend = kind === 'prepend';
       try {
-        for (const focus of [windowed ? 1 : 2, 3]) {
+        for (const focus of prepend ? [2] : [windowed ? 1 : 2, 3]) {
           const origin = site(dir, 'script');
           const page = await browser.newPage({viewport:{width:1280, height:800}});
           try {
@@ -1063,9 +1065,9 @@ for (const mode of ['release','development']) {
               ['Note 30.1','Note 10.1','Note 20.1','Tail']);
             origin.release();
             await page.waitForLoadState();
-            if (windowed) await page.getByText('Ready', {exact:true}).nth(2).waitFor();
-            const order = windowed ? [1,0,2,3] : [-1,2,0,3];
-            const expected = order.map(i => i === -1 ? ['Note 40.1', -1, ''] : [labels[i], i, 'draft ' + i]);
+            if (windowed) await page.getByText('Ready', {exact:true}).nth(prepend ? 3 : 2).waitFor();
+            const order = prepend ? [-1,0,1,2,3] : windowed ? [1,0,2,3] : [-1,2,0,3];
+            const expected = order.map(i => i === -1 ? [prepend ? 'Note 9' : 'Note 40.1', -1, ''] : [labels[i], i, 'draft ' + i]);
             expect(await page.evaluate(() => readEditors()), 'focus ' + focus).toEqual([expected, true, 1, 4, 'backward']);
           } finally { origin.close(); await page.close(); }
         }

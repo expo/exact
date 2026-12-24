@@ -414,7 +414,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         .facts
         .adoption
         .get()
-        .filter(|a| a.initialize && !plan.facts.route_blur.get());
+        .filter(|a| (a.initialize || a.window) && !plan.facts.route_blur.get());
     if first_paint.is_some() {
         runtime.push_str("let awaitingSample=true;");
         runtime.after("commitView();", "awaitingSample=false;")?;

@@ -720,6 +720,7 @@ pub(crate) fn runtime(
     let (template, lazy_runtime) = lazy::parts(
         development,
         selection,
+        staged,
         mixed_items,
         mixed_recycle,
         retained,

@@ -683,7 +683,6 @@ pub(crate) fn script(
     let locals = instances
         && !cold_patch
         && (page.cold.actions() || page.cold.reader)
-        && adoption_inputs.initialize
         && adoption_inputs.locals;
     if locals {
         crate::viewport_list::undo_early(&mut runtime)?;
@@ -1232,7 +1231,8 @@ pub(crate) fn script(
     }
     let adopt = js.len();
     let projection = adoption_inputs.projection(plan, published);
-    let isolated = !cold_patch && (!projection.is_empty() || adoption_inputs.initialize);
+    let isolated = !cold_patch
+        && (!projection.is_empty() || adoption_inputs.initialize || adoption_inputs.restore_window);
     let defer = isolated
         && platform
         && !adoption_inputs.structural
@@ -1263,6 +1263,7 @@ pub(crate) fn script(
             !plan.route_guards.is_empty(),
             cold_patch,
             has_kept,
+            locals,
             &controls,
         ));
     } else {

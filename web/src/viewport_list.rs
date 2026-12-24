@@ -36,6 +36,8 @@ pub(crate) fn undo_early(runtime: &mut String) -> Result<(), String> {
 pub(crate) fn select<'a>(plan: &'a Plan, persisted: bool, baked: bool) -> &'a Adoption {
     plan.facts.adoption.get_or_init(|| {
         let mut a = Adoption::default();
+        // Account settings first load when a login confirms their owner.
+        let persisted = persisted && !crate::admission::auth::declared(plan);
         let platforms = crate::resource::sources::platforms(plan);
         if !platforms && !persisted {
             return a;
@@ -88,8 +90,9 @@ pub(crate) fn select<'a>(plan: &'a Plan, persisted: bool, baked: bool) -> &'a Ad
                 }
             }
         }
+        a.locals &= a.initialize;
         a.window = baked && a.structural;
-        a.restore_window = a.window && a.initialize && platforms && !plan.facts.route_blur.get();
+        a.restore_window = a.window && platforms && !plan.facts.route_blur.get();
         a
     })
 }
