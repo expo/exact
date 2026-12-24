@@ -101,13 +101,13 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Sqrt => Lowered("Math.sqrt({0})"),
         F::Map | F::Filter => Refused("never a call: the compiler writes the Map and Filter operations"),
         F::Push | F::Replace | F::Go | F::Open | F::Reset | F::Stack | F::Top | F::Depth | F::SearchParam | F::EncodeRouteSegment
-        | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
-        F::Params => Refused("the route shell does not collect parameter values across visits"),
+        | F::Params | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
         F::UtcOffsetAt => Lowered("$utcOffsetAt({0},{1})"),
         F::FormatTime => Lowered("$time({0},{1},{2})"),
         F::FormatDate => Lowered("$date({0},{1},{2})"),
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
         F::FormatNumber => Lowered("$decimal({0})"),
+        F::CalendarAdd => Lowered("$calendarAdd({0},{1},{2})"),
         F::CalendarDiff => Lowered("$calendarDiff({0},{1},{2})"),
         F::FormatDecimal => Refused(INTL),
         F::T => Lowered("$t({0},{1},{2})"),
@@ -146,8 +146,8 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
         | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth
         | Params | SearchParam | Trim | First | At | FormatDate | StartsWith | EndsWith
-        | ParseNumber | Ceil | Round | CalendarDiff | UtcOffsetAt | FormatDay | Sin | Cos
-        | Sqrt | Fragment => Total,
+        | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt | FormatDay
+        | Sin | Cos | Sqrt | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase

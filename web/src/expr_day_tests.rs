@@ -124,6 +124,24 @@ fn day_labels_match_the_runner() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+pub(crate) const CALENDAR_ADD: &str =
+    include_str!("../../semantics/corpus/text/calendar-add.contract");
+
+#[test]
+fn calendar_add_ships_only_for_live_additions() {
+    let fixed = build(
+        r#"component App:
+  view:
+    text (calendarAdd("2028-02-28", 1, "days") ?? "")
+"#,
+    )
+    .unwrap();
+    assert!(fixed.contains(">2028-02-29<") && !fixed.contains("<script"));
+    let helper = crate::expr::Helper::CalendarAdd.source();
+    assert!(!build(&calendar().0).unwrap().contains(helper));
+    assert_eq!(build(CALENDAR_ADD).unwrap().matches(helper).count(), 1);
+}
+
 pub(super) fn offsets() -> String {
     row_fixture()
         + r#"        text `${utcOffsetAt(1772953200000 + r.n, "America/New_York") ?? 1} ${utcOffsetAt(r.n, "UTC") ?? 2} ${utcOffsetAt(r.n, "Mars/Olympus") ?? 3}` testId=r.id

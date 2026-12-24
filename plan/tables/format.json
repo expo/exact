@@ -2224,6 +2224,12 @@
       "_comment": "@ref LLP 1263.003 D1: escape data for HTML text and quoted attribute values."
     },
     {
+      "name": "calendarAdd",
+      "params": ["string", "number", "\"days\" | \"months\" | \"years\""],
+      "returns": "option<string>",
+      "_comment": "Shift a Gregorian YYYY-MM-DD key by a signed whole count. Use the last day of the target month if it lacks the original day. Invalid dates, non-finite or fractional counts and results outside years 0000 through 9999 give none."
+    },
+    {
       "name": "utcOffsetAt",
       "params": ["number", "string"],
       "returns": "option<number>",
