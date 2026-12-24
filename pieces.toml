@@ -663,6 +663,7 @@ grow = [
   [21, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
   [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
+  [13, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
 ]
 
 [[piece]]
@@ -804,6 +805,7 @@ grow = [
   [7, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
   [25, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
   [11, "The iOS development host accepts `overflow-wrap=\"anywhere\"` on the text that owns a paragraph and refuses it where a run would need its own wrapping."],
+  [135, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
 ]
 
 [[piece]]
@@ -1712,6 +1714,7 @@ grow = [
   [67, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [181, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [5, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
+  [51, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
 ]
 
 [[piece]]
