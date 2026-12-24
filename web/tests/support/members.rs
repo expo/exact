@@ -130,6 +130,8 @@ fn inputs(page: &str, code: &str) -> BTreeSet<String> {
     while let Some(code) = pending.pop() {
         let mut words = code.split(|c: char| !c.is_ascii_alphanumeric() && !"_$.".contains(c));
         while let Some(word) = words.next() {
+            // A route module reads what a turn changes through its context.
+            let word = word.strip_prefix("$c.").unwrap_or(word);
             if word == "resources" {
                 found.insert(format!("resources[{}]", words.next().unwrap()));
             } else if matches!(word, "routeLocal" | "bindingVersions") {
@@ -225,6 +227,27 @@ fn seeded_member_readers_on_the_wrong_page_are_refused() {
             }
         });
     }
+}
+
+#[test]
+fn seeded_member_readers_of_a_route_module_are_refused() {
+    let source = include_str!("../fixtures/covered-request.contract");
+    publish_with("seeded-member-request", source, false, |out| {
+        let name = "member-request-release";
+        assert_eq!(member_reader_failure(name, out), None);
+        // The version of the `detail` and `home` arms names the state of their gates.
+        let input = "?m?[$c.s0,";
+        let modules = std::fs::read_dir(out.join("regions")).unwrap();
+        let (module, code) = modules
+            .map(|module| module.unwrap().path())
+            .map(|module| (module.clone(), std::fs::read_to_string(module).unwrap()))
+            .find(|(_, code)| code.contains(input))
+            .unwrap();
+        std::fs::write(module, code.replace(input, "?m?[")).unwrap();
+        assert!(member_reader_failure(name, out)
+            .unwrap()
+            .contains("the version and members of a pane"));
+    });
 }
 
 pub fn member_selector(arms: usize, distinct: bool) -> String {

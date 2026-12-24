@@ -14,7 +14,7 @@ pub fn observations() -> Vec<Value> {
         };
         if let Some(record) = record.filter(|_| r.exit_code == 0) {
             let limits: Vec<Value> = serde_json::from_value(recorded::json(record)).unwrap();
-            let growth = byte_failures(&without_digests(&dir.path().join("site"), &r.result["files"]), &limits);
+            let growth = byte_failures(&without_digests(&dir.path().join("site"), &r.result), &limits);
             assert!(growth.is_empty(), "{}", growth.join("\n"));
         }
         if subject == generate::FIXTURE && r.exit_code == 0 {
@@ -35,17 +35,21 @@ pub fn observations() -> Vec<Value> {
 }
 /// Writes the same letters for the name of each module, and zeros for the plan digest in the key of
 /// saved replies. Both are digests, whose letters alone move the Brotli size of a page. Every change
-/// of the shared runtime renames the modules, so they are listed by size: `regions/1.js` has the
-/// largest raw and the largest Brotli size.
-fn without_digests(site: &std::path::Path, files: &Value) -> Vec<Value> {
-    let files = files.as_array().unwrap().iter();
+/// of the shared runtime renames the modules, so each is listed by the route it draws, and the one
+/// they share as `continuation`.
+fn without_digests(site: &std::path::Path, publication: &Value) -> Vec<Value> {
+    let files = publication["files"].as_array().unwrap().iter();
     let files = files.map(|row| row["file"].as_str().unwrap());
+    let regions = &publication["regions"];
+    let mut roles: Vec<_> = regions["templates"].as_object().unwrap().iter().collect();
+    let shared = "continuation".to_owned();
+    roles.push((&shared, &regions[&shared]));
     let modules = files.clone().filter(|file| file.starts_with("regions/"));
     let modules: Vec<_> = modules
         .map(|file| &file["regions/".len()..file.len() - ".js".len()])
         .collect();
     let key = "KEPT_PRE='exact:kept:v1:";
-    let (mut scripts, mut rows): (Vec<_>, Vec<_>) = files
+    files
         .map(|file| {
             let mut text = std::fs::read_to_string(site.join(file)).unwrap();
             for module in &modules {
@@ -54,19 +58,12 @@ fn without_digests(site: &std::path::Path, files: &Value) -> Vec<Value> {
             if let Some(at) = text.find(key).map(|at| at + key.len()) {
                 text.replace_range(at..at + 12, "000000000000");
             }
-            json!({"file":file,"raw":text.len(),"brotli":super::script_brotli(&text)})
+            let named = |(_, path): &&(&String, &Value)| path.as_str().unwrap()[1..] == *file;
+            let name = roles.iter().find(named);
+            let name = name.map_or(file.to_owned(), |(role, _)| format!("regions/{role}.js"));
+            json!({"file":name,"raw":text.len(),"brotli":super::script_brotli(&text)})
         })
-        .partition(|row| row["file"].as_str().unwrap().starts_with("regions/"));
-    for size in ["raw", "brotli"] {
-        let mut sizes: Vec<_> = scripts.iter().map(|row| row[size].as_u64()).collect();
-        sizes.sort_by(|a, b| b.cmp(a));
-        for (index, (row, value)) in scripts.iter_mut().zip(sizes).enumerate() {
-            row["file"] = json!(format!("regions/{}.js", index + 1));
-            row[size] = json!(value);
-        }
-    }
-    rows.extend(scripts);
-    rows
+        .collect()
 }
 pub fn validate(rows: &[Value], results: &[Value]) -> Vec<String> {
     let mut failures = vec![];
@@ -147,16 +144,27 @@ fn seeded_routes_awaited_stale_missing_and_wrong_reason() {
 fn seeded_routes_growth_shows_without_the_digests() {
     let site = tempfile::tempdir().unwrap();
     std::fs::create_dir(site.path().join("regions")).unwrap();
-    let measure = |module: &str, digest: &str, more: &str| {
-        let file = format!("regions/{module}.js");
-        let script = format!("const KEPT_PRE='exact:kept:v1:{digest}:';{more}");
-        std::fs::write(site.path().join(&file), script).unwrap();
-        std::fs::write(site.path().join("index.html"), &file).unwrap();
-        without_digests(site.path(), &json!([{"file":file},{"file":"index.html"}]))
+    let measure = |[page, shared]: [&str; 2], digest: &str, more: &str| {
+        let [page, shared] = [page, shared].map(|module| format!("regions/{module}.js"));
+        let kept = format!("const KEPT_PRE='exact:kept:v1:{digest}:';");
+        for (file, text) in [
+            (&page, more),
+            (&shared, &kept),
+            (&"index.html".to_owned(), &page),
+        ] {
+            std::fs::write(site.path().join(file), text).unwrap();
+        }
+        let publication = json!({
+            "files":[{"file":page},{"file":shared},{"file":"index.html"}],
+            "regions":{"templates":{"note":format!("/{page}")},"continuation":format!("/{shared}")}
+        });
+        without_digests(site.path(), &publication)
     };
-    let limits = measure("Qx7", "0123456789ab", "");
-    assert_eq!(measure("fJ2", "ba9876543210", ""), limits);
-    assert!(!byte_failures(&measure("fJ2", "ba9876543210", ";"), &limits).is_empty());
+    let limits = measure(["Qx7", "wP4"], "0123456789ab", "");
+    assert_eq!(measure(["fJ2", "aZ9"], "ba9876543210", ""), limits);
+    // The route's module stays smaller than the shared one.
+    let grown = measure(["fJ2", "aZ9"], "ba9876543210", ";");
+    assert_eq!(byte_failures(&grown, &limits).len(), 2);
 }
 #[test]
 fn seeded_routes_document_byte_growth_is_refused() {
