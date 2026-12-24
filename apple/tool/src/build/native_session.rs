@@ -7,9 +7,10 @@
 //! `controlPress(_:value:)`), registry and transport.
 //!
 //! Declare the presenters that you link. The emitter refuses a plan that needs one you
-//! did not declare. It binds no selects, sliders, switches, pickers, video, motion or
-//! other presenters that [Host] has no method for. Your host admits the plan, observes
-//! wall-clock changes if it reads the time, and checks the final link.
+//! did not declare. It neither binds nor refuses a presenter that [Host] has no method
+//! for, such as a select, slider, switch, picker, video or motion. Your host admits only
+//! plans without them, observes wall-clock changes if a plan reads the time, and checks
+//! the final link.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
 //! [Bindings::required_flags].
