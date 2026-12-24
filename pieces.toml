@@ -492,6 +492,7 @@ grow = [
   [7, "params(nav, name) lists a path parameter over the navigation stack on the web, as on the native hosts."],
   [65, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [181, "A form keeps its own properties beside a field whose id is one of them: the publisher follows each field's id through the source, publishes a clashing one with an ending, and gives the app the authored id."],
+  [9, "A published button is as wide as the longest title it can show before any script runs."],
 ]
 
 [[piece]]
@@ -1729,6 +1730,7 @@ grow = [
   [21, "UIKit charts use the original series for accessibility and the displayed positions for scrubbing while leaving vertical drags to the scroll view."],
   [2, "The AppKit window report passes on whether a screen reader runs."],
   [46, "A label in a list measured off the main thread wraps at the longest piece of text that cannot break, as on the main thread, with the break hints that UIKit draws in pre-wrapped text."],
+  [16, "A sized button captures the metrics of every title it can show, and only an app that names titles links their layout."],
 ]
 
 [[piece]]
@@ -2680,6 +2682,7 @@ grow = [
   [1, "Read a popover's side only in builds that can hold it. `PaintOp::popover_side` exists only when an app selects the side of a popover, but the row reader in `core-link` always called it."],
   [4, "The viewport keeps the last report of a screen reader."],
   [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [94, "A button keeps the width of the longest title it can show when its title or its language changes."],
 ]
 
 [[piece]]
@@ -3801,6 +3804,7 @@ grow = [
   [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
   [24, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [10, "A button hands the titles it can show to the layout."],
 ]
 
 [[piece]]
@@ -4042,6 +4046,7 @@ grow = [
   [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
   [11, "Android panels and cards play layout transitions with their children inside."],
   [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
+  [2, "Only an app that names a button's titles links their layout."],
 ]
 
 [[piece]]
@@ -4383,7 +4388,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1089
+ceiling = 1090
 
 [[piece]]
 path = "host/windows/app"
@@ -5391,6 +5396,7 @@ grow = [
   [168, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
   [13, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [9, "A label on macOS wraps between words when its column gives it the narrowest width, instead of breaking inside them."],
+  [1, "A Mac app links the layout of a button's other titles only when it names some."],
 ]
 
 [[piece]]
