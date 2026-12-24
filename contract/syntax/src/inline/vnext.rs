@@ -43,20 +43,14 @@ pub(super) fn root_defaults(
         action.body = super::subst_stmts(&action.body, &mut subst, &BTreeMap::new());
     }
     for r in &mut root.resources {
+        r.gate.iter_mut().for_each(replace);
         let mut subst = Subst::values(&defaults, ctx.records);
-        // A paged request's gate sees no row; a list request's does.
-        if r.pages.is_some() {
-            r.gate.iter_mut().for_each(replace);
-        }
         if let Some(each) = &mut r.each {
             replace(&mut each.list);
             subst.shadow(&each.item);
             if let Some(key) = &mut each.key {
                 *key = subst_expr(key, &mut subst);
             }
-        }
-        if let Some(gate) = r.gate.as_mut().filter(|_| r.pages.is_none()) {
-            *gate = subst_expr(gate, &mut subst);
         }
         (r.args, r.pages) = super::subst::subst_request(r, &mut subst);
     }
