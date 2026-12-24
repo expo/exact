@@ -389,6 +389,7 @@ grow = [
   [41, "A menu shown as an automatic popover takes the keyboard focus from its button and closes when Tab leaves it, so that Enter never presses a control the menu covers."],
   [24, "Keep a web context menu open through the release of its press. WebKit and Firefox hide an automatic popover on the release of the right button that opened it, just before they send `pointerup`."],
   [79, "Size sandboxed web previews to the guest document. A message reader can set frame-sizing=\"content-height\" without letting the guest run scripts."],
+  [98, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
 ]
 
 [[piece]]
@@ -526,6 +527,7 @@ grow = [
   [169, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
   [273, "Check, develop, build and archive an app for Windows by stamping an installed program (LLP 1271.001)."],
   [20, "Share the development loop between the Linux and Windows hosts (LLP 1271.001 D5)."],
+  [22, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
 ]
 
 [[piece]]
