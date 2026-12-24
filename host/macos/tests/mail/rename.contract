@@ -14,6 +14,13 @@ component App:
     atClose = suppress
     suppress = preference
     closes = closes + 1
+  state selected = false
+  state focuses = 0
+  action selectOnce:
+    focuses = focuses + 1
+    if !selected:
+      selected = true
+      selectText("name")
   action edit(value: string):
     draft = value
     remember = true
@@ -21,15 +28,18 @@ component App:
     saved = draft
   action reset:
     draft = saved
+    selected = false
+    focuses = 0
   view:
     column:
       text saved testId="saved"
+      text `${focuses}|${selected}` testId="focus"
       text draft testId="draft"
       text (remember ? "Yes" : "No") testId="remember"
       button "Rename" testId="open" command="show-modal" commandfor="rename"
       dialog id="rename" role="alertdialog" aria-label="Rename deck" close=reset:
         if draft != "":
-          input bind=draft testId="name" aria-label="Deck name"
+          input id="name" bind=draft focus=selectOnce testId="name" aria-label="Deck name"
         input type="checkbox" bind=remember aria-label="Remember" disabled=(draft == "Locked") inert=(draft == "Read only")
         button "Save" press=save command="close" commandfor="rename"
         button "Cancel" command="close" commandfor="rename"
