@@ -777,7 +777,7 @@ where
                 let (name, args) = match cmd {
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
-                    #[cfg(exact_android_frames)]
+                    #[cfg(all(exact_native, exact_android_frames))]
                     ReloadFrame(_) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
