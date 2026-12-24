@@ -681,19 +681,28 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 }
 
-// A popover has its own window. Forward keys that bubbled past its controls
-// to the session that owns this opening.
-private final class MacPopoverController: NSViewController {
-  var handleKey: ((NSEvent) -> Bool)?
+// AppKit chains a popover's window to the one it was shown from, which for a status item
+// belongs to the menu bar. Take the keys that this popover's own chain declined.
+private final class MacPopoverKeys: NSResponder {
+  weak var host: SessionView?
 
   override func keyDown(with event: NSEvent) {
-    if handleKey?(event) != true { super.keyDown(with: event) }
+    guard let host, !host.retired, host.dispatchMacKeyEvent(event) else {
+      return super.keyDown(with: event)
+    }
+  }
+
+  override func keyUp(with event: NSEvent) {
+    guard let host, !host.retired, forwardMacWorldKey(host, event: event, down: false) else {
+      return super.keyUp(with: event)
+    }
   }
 }
 
 /// Only the current native popover may report a transient dismissal.
 final class MacPopoverHost: NSObject, NSPopoverDelegate {
-  private var active: [UInt32: (popover: NSPopover, onClose: (UInt32) -> Void)] = [:]
+  private var active: [UInt32: (popover: NSPopover, keys: NSResponder, onClose: (UInt32) -> Void)] =
+    [:]
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
@@ -705,21 +714,19 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
   {
     close(id)
     content.removeFromSuperview()
-    let vc = MacPopoverController()
+    let vc = NSViewController()
     vc.view = content
     let pop = NSPopover()
-    vc.handleKey = { [weak self, weak pop, weak host] event in
-      guard let pop, self?.active[id]?.popover === pop, let host, !host.retired else {
-        return false
-      }
-      return host.dispatchMacKeyEvent(event)
-    }
     pop.behavior = transient ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
     pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
     guard pop.isShown else { return false }
-    active[id] = (pop, onClose)
+    let keys = MacPopoverKeys()
+    keys.host = host
+    keys.nextResponder = content.window?.nextResponder
+    content.window?.nextResponder = keys
+    active[id] = (pop, keys, onClose)
     return true
   }
 

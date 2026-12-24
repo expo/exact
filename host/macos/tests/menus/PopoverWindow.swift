@@ -60,9 +60,11 @@ extension ExactMacAppDelegate {
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: owner.windowNumber,
         context: nil, characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}",
         isARepeat: false, keyCode: 125)!
-      content.keyDown(with: key)
+      owner.sendEvent(key)
       until("popover arrow") { host.snapshot?.text(find("keys")) == String(count) }
     }
+    // Nothing in the popover has focus, so its window is the first responder.
+    guard panel.makeFirstResponder(nil) else { fatalError("popover kept its responder") }
     sendArrow(1)
     let presentations = dialogs.presentedCount
     // Measure AppKit's border and arrow once, independent of the host's theme.
