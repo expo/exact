@@ -545,24 +545,21 @@ fn voice_copy(app: &Path) -> Dir {
 fn seeded_local_view_fixtures_skip_first_party_providers() {
     use std::fs;
     let dir = Dir::fresh().unwrap();
-    let module = dir.0.join("modules/@exact/maps");
+    let places =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/maps/tests/places");
+    fs::copy(places.join("app.json"), dir.0.join("app.json")).unwrap();
+    fs::copy(places.join("camera.contract"), dir.0.join("app.contract")).unwrap();
+    let mode = CompileMode::Authored;
+    let compiled = mode.compiled(&dir.0).unwrap();
+    let plan = compiled.plan();
+    let package = plan.str(plan.views[0].package);
+    let module = dir
+        .0
+        .join("modules")
+        .join(package.strip_prefix("local/").unwrap());
     fs::create_dir_all(&module).unwrap();
     fs::write(module.join("views.test.json"), "invalid").unwrap();
-    fs::write(
-        dir.0.join("app.json"),
-        r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"]}"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.0.join("app.contract"),
-        r#"use Map, MapCenter from "@exact/maps"
-component App:
-  view:
-    map center=MapCenter(latitude=0, longitude=0) zoom=12 width=180 height=180
-"#,
-    )
-    .unwrap();
-    CompileMode::Authored.engine(&dir.0).unwrap();
+    mode.start(&compiled, 1).unwrap();
 }
 
 #[test]
