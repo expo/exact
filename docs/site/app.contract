@@ -10,6 +10,7 @@ routes nav:
   home "/" render=build
   startHere "/docs/start" render=build
   startHereSite "/docs/start-site" render=build
+  editors "/docs/editors" render=build
   migration "/docs/migrate" render=build
   porting "/docs/learn/porting-from-mobile" render=build
   contractForHumans "/docs/learn/contract-for-humans" render=build
@@ -111,6 +112,7 @@ routes nav:
   docsLearnGames3dDrawACableBetweenTwoAnimatedCharacters "/docs/learn/games-3d/draw-a-cable-between-two-animated-characters" render=build
   docsLearnGames3dTraceBothHandsThroughASwing "/docs/learn/games-3d/trace-both-hands-through-a-swing" render=build
   docsLearnGames3dCheckTheDeliveredPixels "/docs/learn/games-3d/check-the-delivered-pixels" render=build
+  docsLearnGames3dTimeGpuPassesInAHeldRun "/docs/learn/games-3d/time-gpu-passes-in-a-held-run" render=build
   docsLearnGames3dShipAMacGame "/docs/learn/games-3d/ship-a-mac-game" render=build
   aseprite "/docs/learn/aseprite" render=build
   twoFinger "/docs/learn/two-finger-input" render=build

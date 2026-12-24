@@ -59,6 +59,12 @@ export const sections: NavSection[] = [
         description: 'Create pages, define routes and choose which parts of a website need JavaScript.',
       },
       {
+        route: 'editors',
+        path: '/docs/editors',
+        source: 'site/pages/editors.md',
+        description: 'Set up Zed, Neovim, Helix or VS Code to check unsaved Contract files and navigate between declarations and uses.',
+      },
+      {
         route: 'migration',
         path: '/docs/migrate',
         source: 'site/pages/migrate.md',
@@ -365,6 +371,7 @@ export const sections: NavSection[] = [
           'draw-a-cable-between-two-animated-characters': 'Follow a hand joint on each of two characters every frame, so both cable ends keep to the arcs the hands make.',
           'trace-both-hands-through-a-swing': 'Sample a few joints at many times between ticks, with each shared parent sampled once, and leave the drawn pose alone.',
           'check-the-delivered-pixels': 'Read colours back from a held native run, test regions of the picture and set up a software adapter on Linux.',
+          'time-gpu-passes-in-a-held-run': 'Capture per-pass GPU timings in a native game report and interpret overlapping intervals and missing samples.',
           'ship-a-mac-game': 'Verify the Metal shaders, preview the signed Mac app and package the game as a zip file for local testing.',
         },
       },
