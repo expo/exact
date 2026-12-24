@@ -678,11 +678,8 @@ pub(crate) fn script(
         ),
         ("/*route.prepare*/", ""),
     ];
-    pairs.extend(
-        guarded_turn
-            .iter()
-            .map(|(hook, code)| (*hook, code.as_str())),
-    );
+    let hooks = guarded_turn.iter();
+    pairs.extend(hooks.map(|(hook, code)| (*hook, code.as_str())));
     let mut runtime = host::replace_many(&runtime, &pairs, false).unwrap_or(runtime);
     let locals = instances
         && !cold_patch
@@ -1268,11 +1265,8 @@ pub(crate) fn script(
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
     js.push_if(platform && (controls.ordinary || !remove_script), remove);
     // A guard may read a derive, so the caches and the scopes above must exist.
-    let opening = if guards {
-        crate::routes::requests::guard_opening(plan.facts.embed_non_doc.get())
-    } else {
-        ""
-    };
+    let foreign = plan.facts.embed_non_doc.get();
+    let opening = pick(guards, crate::routes::requests::guard_opening(foreign));
     let asks = js.len();
     js.push_if(!startup, opening);
     if plan.facts.tx_split {
@@ -1352,13 +1346,8 @@ pub(crate) fn script(
             js.push(')');
         }
         if cold_patch {
-            crate::tx_opt::emit_cold_boot(
-                &mut js,
-                &controls,
-                page.cold.actions(),
-                has_kept,
-                guards,
-            );
+            let actions = page.cold.actions();
+            crate::tx_opt::emit_cold_boot(&mut js, &controls, actions, has_kept, guards);
         } else {
             if fast_adopt {
                 js.push_str("const coldMatch=!location.search&&!location.hash");
