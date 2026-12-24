@@ -102,7 +102,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - Borrow the children when their paint ranks are nondecreasing. A missing rank is zero. On an inversion, sort a copy stably so ties keep source order. Check the fill sequence with and without an inversion.
   - Text below the clip needs no line breaking. Wrapped text can overflow the box above the clip. Each extra line consumes at least one byte. Skip wrapping when even one line per byte plus the first line, at the scaled cell height, cannot reach the clip. Stop breaking words and paragraphs once the next line starts at or below the clip’s bottom edge. Measurement still visits every line. If all 16 scaled columns of a glyph lie left of the clip, advance the pen without painting its dots. Stop looking up glyphs once the pen reaches the clip's right edge. Partially visible lines keep the same pixels as a full draw cropped to the clip.
   - For opaque text at scale one, a glyph cell that fits wholly inside a rectangular clip writes its ink bits directly. Compare the result with single-dot fills, including the fallback at clipped edges, rounded corners, and partial alpha.
-  - Each edge of a box is moved to the nearest pixel boundary, so boxes that share an edge in layout share it on the display. A pixel is in a shape when its centre is, except at the rim of a circular picture.
+  - Each edge of a box is moved to the nearest pixel boundary, so boxes that share an edge in layout share it on the display. A pixel is in a shape when its centre is, except at the rim of a circular picture with `smooth-pictures`.
     Round edges, corner radii and border widths to whole layout pixels,
     with ties away from zero. Form each edge in layout precision before
     widening to add the signed half pixel. The next smaller value than
@@ -115,8 +115,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
     then costs bounded work per visible row and the products fit.
   - For opaque fills with four equal corners under a rectangular clip, fit the radii once. Each row has equal insets on both sides. Write the intersection of that span and the visible rectangle. The filled pixels must match those selected by inversion, including a clipped or oversized corner.
   - A presenter can collect opaque fills with equal circular corners under rectangular clips. Keep the fitted radius, unclipped box and visible edges in paint order. Cap the list at 65,536 and the longest box edge at 16,384 pixels so doubled distances fit the shader's integer arithmetic. At the first unsupported draw or exceeded bound, replay the prefix into the frame and finish there in the same walk. Input and scroll records are collected on either path.
-  - Blend the rim of an unbordered circular picture over one pixel centred
-    on the edge. Four equal circular radii must reach half the square before
+  - With `smooth-pictures`, blend the rim of an unbordered circular picture
+    over one pixel centred on the edge. The default painter keeps whole
+    pixels at the rim. Four equal circular radii must reach half the square before
     fitting. A rounded square with a straight segment keeps its original edges.
     Composite the picture over its background before applying coverage once
     so an opaque photo hides its placeholder. A circular clip with the same

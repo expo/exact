@@ -231,8 +231,13 @@ fn the_same_picture_fits_each_box_and_stays_inside_it() {
     assert_eq!(row(16), [grey, black, white, white]);
     // The square clips the middle of the wide picture. The parent cuts off
     // the last column without moving the circle or its samples.
-    assert_eq!(row(17), [0x9e_9e9e, 0x15_1515, 0x15_1515, white]);
-    assert_eq!(row(18), [0x15_1515, black, black, white]);
+    if cfg!(feature = "smooth-pictures") {
+        assert_eq!(row(17), [0x9e_9e9e, 0x15_1515, 0x15_1515, white]);
+        assert_eq!(row(18), [0x15_1515, black, black, white]);
+    } else {
+        assert_eq!(row(17), [white, black, black, white]);
+        assert_eq!(row(18), [black, black, black, white]);
+    }
     assert_eq!(row(23), [0xff0000, grey, black, black]);
 }
 
@@ -442,6 +447,7 @@ fn clipped_picture_keeps_its_source_coordinates() {
     assert_eq!(actual, expected);
 }
 
+#[cfg(feature = "smooth-pictures")]
 #[test]
 fn seeded_opaque_circle_hides_its_placeholder_even_at_the_rim() {
     let (mut host, drawn) = boot(
@@ -469,6 +475,7 @@ fn seeded_opaque_circle_hides_its_placeholder_even_at_the_rim() {
     assert_eq!(at(&mut host, 2, 8), 0xa74f4f);
 }
 
+#[cfg(feature = "smooth-pictures")]
 #[test]
 fn seeded_odd_rounded_squares_keep_their_straight_edges() {
     let (mut host, drawn) = boot(

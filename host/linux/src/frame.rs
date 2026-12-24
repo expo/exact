@@ -1,4 +1,4 @@
-//! A frame of whole pixels. Pictures under a circular clip blend the rim into the frame.
+//! A frame of whole pixels. With `smooth-pictures`, circular photos blend at the rim.
 
 use crate::font;
 
@@ -321,6 +321,7 @@ impl Clip {
 }
 
 // Only the one-pixel band at the rim needs a square root.
+#[cfg(feature = "smooth-pictures")]
 fn circle_alpha(circle: Rect, x: i32, y: i32, alpha: u32) -> u32 {
     let radius = f64::from(circle.w) * 0.5;
     let x = f64::from(x - circle.x) + 0.5 - radius;
@@ -376,6 +377,7 @@ fn taps(size: u32, dest: i32, i: usize) -> [usize; 8] {
     })
 }
 
+#[cfg(feature = "smooth-pictures")]
 fn filtered<const N: usize>(pixels: [u32; N], weights: [u32; N], scale: u32) -> u32 {
     if N == 4 && pixels == [pixels[0]; N] {
         return pixels[0];
@@ -676,68 +678,74 @@ impl Frame {
         dest: Rect,
         mask: &Mask,
         clip: Clip,
-        (alpha, background): (u32, u32),
+        layer: (u32, u32),
         sampling: Sampling,
     ) {
         let (w, h) = (src.width as usize, src.height as usize);
-        let valid = w != 0 && h != 0 && w.checked_mul(h) == Some(src.pixels.len());
-        // A cover image can extend past its circular box.
-        // Crop to that box, but keep sampling relative to the full picture.
-        let bounds = match mask {
-            [(rect, _)] => *rect,
-            _ => dest,
-        };
-        // A second mask is the padding edge of a border already painted with its background.
-        let circle = |&(r, corners): &(Rect, Radii)| {
-            let radius = corners[0].0;
-            mask.len() <= 1
-                && r == bounds
-                && r.w == r.h
-                && r.w >= 2
-                && radius.saturating_mul(2) >= r.w
-                && corners == [(radius, radius); 4]
-        };
-        let round = clip.round.as_ref().is_some_and(circle);
-        let own = mask.first().is_some_and(circle);
-        let circular = round || own;
-        if let [(rect, corners)] = mask {
-            if background & 255 != 0 && (!valid || !circular) {
-                self.fill(*rect, *corners, clip, faded(background, alpha));
+        let invalid = w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len());
+        let alpha = layer.0;
+        #[cfg(feature = "smooth-pictures")]
+        let (mask, clip, draw) = {
+            let background = layer.1;
+            // A cover image can extend past its circular box.
+            // Crop to that box, but keep sampling relative to the full picture.
+            let bounds = match mask {
+                [(rect, _)] => *rect,
+                _ => dest,
+            };
+            // A second mask is the padding edge of a border already painted with its background.
+            let circle = |&(r, corners): &(Rect, Radii)| {
+                let radius = corners[0].0;
+                mask.len() <= 1
+                    && r == bounds
+                    && r.w == r.h
+                    && r.w >= 2
+                    && radius.saturating_mul(2) >= r.w
+                    && corners == [(radius, radius); 4]
+            };
+            let round = clip.round.as_ref().is_some_and(circle);
+            let own = mask.first().is_some_and(circle);
+            let circular = round || own;
+            if let [(rect, corners)] = mask {
+                if background & 255 != 0 && (invalid || !circular) {
+                    self.fill(*rect, *corners, clip, faded(background, alpha));
+                }
             }
-        }
-        if !valid {
+            let clip = if round { Clip::to(clip.rect) } else { clip };
+            let (mask, clip) = if own {
+                (&mask[1..], clip.within(bounds))
+            } else {
+                (mask, clip)
+            };
+            // A letterboxed picture leaves part of the background uncovered.
+            if !invalid && circular && background & 255 != 0 && dest.intersect(bounds) != bounds {
+                self.rows(mask, clip.within(bounds), |left, y, row| {
+                    for (x, pixel) in (left..).zip(row) {
+                        if !dest.contains(x, y) {
+                            blend(pixel, faded(background, circle_alpha(bounds, x, y, alpha)));
+                        }
+                    }
+                });
+            }
+            let draw = move |pixel: &mut u32, rgba, x, y| {
+                if circular {
+                    let opacity = circle_alpha(bounds, dest.x + x as i32, dest.y + y as i32, alpha);
+                    // Cover the background with the sample before applying the rim once.
+                    let rgba = if background & 255 != 0 && rgba & 255 != 255 {
+                        filtered([rgba, background], [255, 255 - (rgba & 255)], 255)
+                    } else {
+                        rgba
+                    };
+                    blend(pixel, faded(rgba, opacity));
+                } else {
+                    blend(pixel, faded(rgba, alpha));
+                }
+            };
+            (mask, clip, draw)
+        };
+        if invalid {
             return;
         }
-        let clip = if round { Clip::to(clip.rect) } else { clip };
-        let (mask, clip) = if own {
-            (&mask[1..], clip.within(bounds))
-        } else {
-            (mask, clip)
-        };
-        // A letterboxed picture leaves part of the background uncovered.
-        if circular && background & 255 != 0 && dest.intersect(bounds) != bounds {
-            self.rows(mask, clip.within(bounds), |left, y, row| {
-                for (x, pixel) in (left..).zip(row) {
-                    if !dest.contains(x, y) {
-                        blend(pixel, faded(background, circle_alpha(bounds, x, y, alpha)));
-                    }
-                }
-            });
-        }
-        let draw = |pixel: &mut u32, rgba, x, y| {
-            if circular {
-                let opacity = circle_alpha(bounds, dest.x + x as i32, dest.y + y as i32, alpha);
-                // Cover the background with the sample before applying the rim once.
-                let rgba = if background & 255 != 0 && rgba & 255 != 255 {
-                    filtered([rgba, background], [255, 255 - (rgba & 255)], 255)
-                } else {
-                    rgba
-                };
-                blend(pixel, faded(rgba, opacity));
-            } else {
-                blend(pixel, faded(rgba, alpha));
-            }
-        };
         let width = dest.w as usize;
         match sampling {
             #[cfg(feature = "smooth-pictures")]
@@ -754,7 +762,10 @@ impl Frame {
             let samples = &src.pixels[src_y * w..][..w];
             for (dx, pixel) in ((x - dest.x) as usize..).zip(row) {
                 let src_x = if w == width { dx } else { dx * w / width };
+                #[cfg(feature = "smooth-pictures")]
                 draw(pixel, samples[src_x], dx, (y - dest.y) as usize);
+                #[cfg(not(feature = "smooth-pictures"))]
+                blend(pixel, faded(samples[src_x], alpha));
             }
         });
     }

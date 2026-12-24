@@ -686,7 +686,7 @@ fn node<'scene, const HARDWARE: bool>(
         radii = corners(&paint);
         paint.background_light = change.background.unwrap_or(paint.background_light);
         widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
-        if picture.is_some() && widths == [0; 4] {
+        if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
             background = paint.background_light;
         } else {
             boxed::<HARDWARE>(

@@ -204,7 +204,11 @@ fn circular_picture_blends_the_rim_without_painting_outside_the_clip() {
     frame.picture(&white, bounds, clip);
     let level = |x, y| frame.pixel(x, y).unwrap() as u8;
     assert_eq!(level(0, 0), 0);
-    assert!((1..255).contains(&level(1, 0)));
+    if cfg!(feature = "smooth-pictures") {
+        assert!((1..255).contains(&level(1, 0)));
+    } else {
+        assert_eq!(level(1, 0), 0);
+    }
     assert_eq!(level(1, 0), level(6, 0));
     assert_eq!(level(4, 4), 255);
     assert_eq!(level(4, 7), 0);
