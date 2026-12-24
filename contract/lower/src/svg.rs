@@ -448,7 +448,7 @@ impl Lowerer<'_> {
                         Property::from_author_name(n)
                             .is_some_and(|p| p.is_color() || p == Property::BoxShadow)
                     });
-                    if a.name == "scale" && value.split_ascii_whitespace().nth(1).is_some() {
+                    if a.name == "scale" && Keyframes::is_scale_pair(&value) {
                         pair.get_or_insert(a.span);
                     }
                     // A design token is the colour it stands for (LLP 1121 D3).

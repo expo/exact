@@ -1169,7 +1169,10 @@ pub(crate) fn script(
             "function patch(parent,rows){"
         };
         dom.after(start, "if(parent._exits?.size)playExits(parent,rows);")?;
-        js.push_str(&plan.facts.motion.exit_script(crate::mode::retained(plan)));
+        // A static color-scheme can also read a theme color from outside the copy.
+        let modes = crate::mode::retained(plan)
+            || matches!(f.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
+        js.push_str(&f.motion.exit_script(modes));
     }
     if patch_guard {
         dom = events::guard_patch(&dom)?;

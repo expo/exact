@@ -69,7 +69,7 @@ pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<
             && plan.router.is_none()
             && crate::resource::transactional(plan)
     }) else {
-        return Err("A web `-exact-exit-animation` with two-factor `scale` needs a box directly under a live `if` on a single page. Use `animation` for a mounted box.".into());
+        return Err("For a two-factor `scale` exit, put the box directly under an outer `if` that changes with local state on a standalone page without a router. Use `animation` for a mounted box.".into());
     };
     if !list
         .properties()
@@ -83,8 +83,15 @@ pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<
     while let Some(id) = next {
         let n = plan.node(id);
         next = if id == root { region.parent } else { n.parent };
+        if id != root && NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default)
+        {
+            return Err("Move the box with the two-factor `scale` exit outside `scroll` and `list`. Its copy would escape the scroll area.".into());
+        }
         if crate::plan::bindings(plan, &n).any(|b| {
             use StyleId::*;
+            if crate::grouped::is_prop(&b, exact_kernel_style::PropId::BackgroundMaterial) {
+                return id != root && crate::plan::literal_string(plan, b.expr) != Some("none");
+            }
             b.kind == BindingKind::Style
                 && match StyleId::from_bit(b.id.into()) {
                     Some(Scale | Rotate | Translate | Animation) => true,
@@ -95,7 +102,7 @@ pub(crate) fn check_exit(plan: &Plan, site: usize, list: &Animations) -> Result<
                     _ => false,
                 }
         }) {
-            return Err("Use a two-factor `scale` exit on an untransformed box outside animated, translucent, clipped, masked or filtered containers.".into());
+            return Err("Use a two-factor `scale` exit on an untransformed box outside animated, translucent, clipped, masked or filtered containers, including parents with `backgroundMaterial`.".into());
         }
     }
     let mut fields = false;

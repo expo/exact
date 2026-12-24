@@ -63,29 +63,60 @@ const fields = shrink + `component App:
             text "Send"
 `;
 
-async function checkFields(page) {
-  await page.locator('textarea').fill('One\nTwo\nThree\nFour\nFive');
-  await page.locator('input').fill('A long note that scrolls horizontally');
-  const [before, after] = await page.getByTestId('composer').evaluate(row => {
+const paint = shrink + `component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column color="draft.text" color-scheme="light":
+      button "Call" testId="call" press=hide
+      if shown:
+        row backgroundMaterial="regular" testId="composer" -exact-exit-animation="shrink 200ms linear both":
+          box backgroundMaterial="progressive-blur" progressiveBlurRadius=17 color-scheme="dark":
+            text "Draft"
+          button "Delete" destructive=true press=hide
+          button "Discard" destructive=true color="#112233" press=hide
+`;
+
+async function checkCopy(page, hasFields) {
+  if (hasFields) {
+    await page.locator('textarea').fill('One\nTwo\nThree\nFour\nFive');
+    await page.locator('input').fill('A long note that scrolls horizontally');
+  }
+  const [before, after] = await page.getByTestId('composer').evaluate((row, hasFields) => {
     const read = node => {
+      if (!hasFields) {
+        const [draft, remove, discard] = node.children;
+        return [getComputedStyle(node).backdropFilter, getComputedStyle(draft, '::after').backdropFilter,
+          getComputedStyle(draft).color, getComputedStyle(remove).color, getComputedStyle(discard).color];
+      }
       const style = getComputedStyle(node), send = node.querySelector('button');
       const area = node.querySelector('textarea'), input = node.querySelector('input');
       return [area.scrollTop, input.scrollLeft, area.value, input.value, send.offsetWidth,
         send.offsetHeight, getComputedStyle(input, '::placeholder').color,
         style.letterSpacing, style.textAlign, style.backgroundColor];
     };
-    row.querySelector('textarea').scrollTop = 500;
-    row.querySelector('input').scrollLeft = 500;
+    if (hasFields) {
+      row.querySelector('textarea').scrollTop = 500;
+      row.querySelector('input').scrollLeft = 500;
+    }
     const live = read(row);
     document.querySelector('[data-testid=call]').click();
     const [exit] = document.getAnimations();
     exit.pause();
     exit.currentTime = 0;
     return [live, read(exit.effect.target)];
-  });
-  expect(before[0]).toBeGreaterThan(0);
-  expect(before[1]).toBeGreaterThan(0);
-  expect(before.at(-1)).toBe('rgb(153, 51, 17)');
+  }, hasFields);
+  if (hasFields) {
+    expect(before[0]).toBeGreaterThan(0);
+    expect(before[1]).toBeGreaterThan(0);
+    expect(before.at(-1)).toBe('rgb(153, 51, 17)');
+  } else {
+    expect(before[0]).toContain('blur(');
+    expect(before[1]).toBe('blur(17px)');
+    expect(before[2]).toBe('rgb(238, 238, 238)');
+    expect(before[3]).not.toBe(before[4]);
+  }
   expect(after).toEqual(before);
 }
 
@@ -123,6 +154,20 @@ async function checkSwap(page) {
     await exit.finished;
   });
   expect(await page.getByText('Draft', {exact:true}).count()).toBe(1);
+  for (const reason of ['cancel', 'pagehide']) {
+    const retired = await call.evaluate(async (button, reason) => {
+      button.click();
+      const [exit] = document.getAnimations();
+      exit.pause();
+      const copy = exit.effect.target;
+      if (reason === 'cancel') exit.cancel();
+      else dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return !copy.isConnected;
+    }, reason);
+    expect(retired, reason).toBe(true);
+    await page.getByTestId('pill').click();
+  }
   await call.evaluate(button => {
     button.click();
     document.getAnimations()[0].pause();
@@ -210,11 +255,12 @@ test('the browser runs the document’s selected keyframes and changes animation
     const live = readFileSync(resolve(root, 'contract/corpus/keyframes.contract'), 'utf8');
     const cli = webPublisher(process.env.EXACT_BIN);
     for (const [name, source] of [['live', live], ['still', still], ['swap', swap], ['passive', passive],
-      ['scroll', scroll], ['view', view], ['fields', fields]]) {
-      if (name === 'fields') writeFileSync(resolve(app, 'app.forma'), `forma composer
+      ['scroll', scroll], ['view', view], ['fields', fields], ['paint', paint]]) {
+      if (name === 'fields' || name === 'paint') writeFileSync(resolve(app, 'app.forma'), `forma composer
 axes
   tone = cool | warm
 theme
+  draft.text = light-dark(#111111, #eeeeee)
   draft.ink = #225577
     when tone=warm: #993311
 `);
@@ -231,8 +277,8 @@ theme
           const names = await page.evaluate(() => Array.from(document.styleSheets)
             .flatMap(sheet => Array.from(sheet.cssRules))
             .filter(rule => rule instanceof CSSKeyframesRule).map(rule => rule.name));
-          if (name === 'fields') {
-            await checkFields(page);
+          if (name === 'fields' || name === 'paint') {
+            await checkCopy(page, name === 'fields');
           } else if (name === 'swap' || name === 'passive') {
             expect(names).toEqual(['shrink']);
             await checkSwap(page);

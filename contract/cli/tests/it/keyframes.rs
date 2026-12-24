@@ -615,8 +615,7 @@ fn translate_takes_percentages_of_the_box_everywhere_it_takes_lengths() {
 
 /// A design token in a colour keyframe is the colour it stands for, a
 /// `light-dark()` pair whole (sample's chip relight, `c.chipDim`), as a row's
-/// colour is; one that varies by an app axis, and a two-value `scale`, are
-/// refused by name.
+/// colour is. A token that varies by an app axis is refused by name.
 #[test]
 fn a_colour_keyframe_takes_the_designs_tokens() {
     let source = "theme\n  chipDim=\"light-dark(#cfced4, #45454b)\"\n  glow=\"#ff000080\"\nkeyframes relight\n  from background-color=\"chipDim\" box-shadow=\"0 0 6px glow\"\n  to background-color=\"transparent\" box-shadow=\"none\"\ncomponent App\n  view\n    text \"a\" testId=\"a\" animation=\"relight 1s\"\n";
@@ -684,7 +683,8 @@ fn a_colour_keyframe_takes_the_designs_tokens() {
 #[test]
 fn two_scale_factors_need_a_presenter_for_both_axes() {
     let source = r#"keyframes fill:
-  from scale="0 1"
+  from scale="1 100%"
+  to scale="0 1"
 component App:
   view:
     box animation="fill 1s"
@@ -700,7 +700,7 @@ component App:
             let errors = result.err().expect(target);
             assert_eq!(errors[0].id, "lower-keyframes");
             assert!(errors[0].message.contains("one factor for both axes"));
-            assert_eq!(errors[0].span.line, 2);
+            assert_eq!(errors[0].span.line, 3);
         }
     }
 }

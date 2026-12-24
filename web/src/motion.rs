@@ -24,13 +24,14 @@ pub(crate) fn check(
     let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
     let mut ignored_exit = false;
     for (site, node) in plan.nodes.iter().enumerate() {
-        for id in node.bindings.iter() {
-            let b = plan.binding(id);
-            let name = match (b.kind, StyleId::from_bit(b.id.into())) {
-                (BindingKind::Style, Some(StyleId::ExitAnimation)) => exit,
-                (BindingKind::Style, Some(StyleId::LayoutTransition)) => layout,
-                _ => continue,
+        for (style, name) in [
+            (StyleId::ExitAnimation, exit),
+            (StyleId::LayoutTransition, layout),
+        ] {
+            let Some(id) = crate::mode::style_binding(plan, &node, style) else {
+                continue;
             };
+            let b = plan.binding(id);
             let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
             scope.string_choices = true;
             scope.optional_style = true;
@@ -50,10 +51,7 @@ pub(crate) fn check(
                         if census.embed.is_some() {
                             return Err("A two-factor `scale` exit needs a standalone page. Omit `--embed` or use `animation` on a mounted box.".into());
                         }
-                        if crate::plan::literal_string(plan, b.expr).is_none()
-                            || crate::mode::style_binding(plan, &node, StyleId::ExitAnimation)
-                                != Some(id)
-                        {
+                        if crate::plan::literal_string(plan, b.expr).is_none() {
                             return Err("For a two-factor `scale` exit, use one literal `-exact-exit-animation` on the box.".into());
                         }
                         census.motion.exit_fields |=

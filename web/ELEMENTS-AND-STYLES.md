@@ -10,7 +10,9 @@ To animate a sibling as a card scrolls into view, set `timeline-scope="--card"` 
 
 A `scale` keyframe can give separate horizontal and vertical factors, as in `scale="0.4 0.55"`. A single factor applies to both axes. With `animation`, the browser runs the rule as CSS.
 
-To shrink a departing box and its contents together, give it a literal `-exact-exit-animation` with unequal scale factors and optional opacity. Put the box directly inside an outer `if` on a standalone interactive page without a router. Keep the box and its parents free of other animations and transforms. Avoid parents that clip, mask, filter or set opacity. Its children can include plain boxes, text, buttons and text fields. A passive copy plays at the box’s last position while the replacement takes input. Reduced motion skips the exit.
+To shrink a departing box and its contents together, give it a literal `-exact-exit-animation` with unequal scale factors and optional opacity. Put the box directly inside an outer `if` that changes with local state on a standalone page without a router. A page that only reads a GET resource cannot play the exit.
+
+Keep the box and its parents free of other animations and transforms. Place it outside `scroll` and `list` containers and parents that clip, mask, filter, set opacity or use `backgroundMaterial`. Its children can include plain boxes, text, buttons and text fields. A passive copy plays at the box’s last position while the replacement takes input. Reduced motion skips the exit.
 
 Other exits and `-exact-layout-transition` take effect immediately. The declarations keep their layout consequences as on every host. A node with either effect is a containing block for absolutely positioned descendants. For example, a default button with a layout transition or a color-changing exit is drawn by Exact instead of by the platform. Only the motion is missing.
 

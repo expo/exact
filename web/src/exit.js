@@ -18,7 +18,7 @@ function playExits(parent,rows){
     copy.setAttribute('aria-hidden','true');
     for(const element of [copy,...copy.querySelectorAll('*')]){
       for(const attr of element.getAttributeNames()){
-        if(['data-exact-layout','data-exact-control','data-exact-mode','data-exact-ink'].includes(attr))continue;
+        if(/^data-(destructive|exact-(layout|control|mode|ink|material|blur|own-ink))$/.test(attr))continue;
         if(attr.startsWith('data-')||['id','name','form','autofocus'].includes(attr))element.removeAttribute(attr);
       }
     }

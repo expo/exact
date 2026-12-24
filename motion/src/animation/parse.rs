@@ -237,6 +237,11 @@ impl Animation {
 }
 
 impl Keyframes {
+    /// Does this scale declaration need separate tracks after resolving percentages?
+    pub fn is_scale_pair(value: &str) -> bool {
+        keyframe_value(Property::Scale, value).is_ok_and(|v| v.x != v.y)
+    }
+
     /// Parse a keyframes body: `<selectors>{<property>:<value>;…}…`. Keyframes
     /// sharing an offset and timing function merge (a later value wins); the
     /// result is in offset order, stable for equal offsets.
