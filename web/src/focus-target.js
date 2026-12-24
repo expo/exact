@@ -84,5 +84,5 @@ function focusById(id,key/*control.target-arg*/){
     if(/*control.check-aria*/parent.getAttribute('aria-hidden')==='true'){/*control.focus-hidden*/}
     if(parent===r)break;
   }
-  /*control.target-action*/node.focus?.();
+  /*control.target-action*//*control.focus-placed*/node.focus?.();
 }

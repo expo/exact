@@ -126,13 +126,16 @@ pub(crate) fn wire_mount(hooks: &mut crate::control_emission::RowHooks) {
 // Task placement leaves the frame epoch and retry state alone. Each pass captures
 // the covered pane before it places or queues the reset. The frame pass
 // keeps the pane selected by the accepted turn.
+// A command that can scroll runs the placement still queued for the next frame, so the
+// page is placed before the app moves it. A reveal also ends the wait for a saved position.
+// Focus leaves it, because it scrolls only to a field out of view.
 // If a task fails midway, undo its writes immediately, even on smooth scrollers.
 // CSS can see a resize before the published media-query object does.
 // A fresh visit uses bound offsets to avoid a spurious scrollend at zero.
 // Only the in-memory capture can distinguish a private row's position
 // from an omitted dialog or popover at the origin (LLP 1172.007.000 D5).
 pub(crate) const SCROLL_RUNTIME: &str = r#"
-/*scroll-peers{*/let movedPanes;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
+/*scroll-peers{*/let movedPanes;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null/*scroll-command{*/,routeScrollPending/*}else{*//*}scroll-command*/;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
 const scrollWait=()=>routeScrollWaiting&&routeScrollWaiting===historyEntry().key;
 function retryScroll(){if(scrollWait())routeScrollRestore(true);}
 /*split-top{*/function routeScrollFinishList(pane){
@@ -179,7 +182,7 @@ function placeNow(apply){
  /*scroll-task{*/if(task){const x=p.scrollLeft,y=p.scrollTop;if(x!==left||y!==top)(undo??=[]).push([p,x,y]);}/*}else{*//*}scroll-task*/
  if(/*scroll-task{*/task||/*}else{*/!restore&&node!==window||/*}scroll-task*/move(p.scrollLeft,left,p.scrollWidth-p.clientWidth)||move(p.scrollTop,top,p.scrollHeight-p.clientHeight))node.scrollTo({left,top,behavior:'instant'});
 }
-/*scroll-task{*/(task?placeNow:requestAnimationFrame)/*}else{*/requestAnimationFrame/*}scroll-task*/(()=>{if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
+/*scroll-task{*/(task?placeNow:/*scroll-command{*/routeScrollFrame/*}else{*/requestAnimationFrame/*}scroll-command*/)/*}else{*//*scroll-command{*/routeScrollFrame/*}else{*/requestAnimationFrame/*}scroll-command*//*}scroll-task*/(()=>{if(/*scroll-task{*/!task&&(/*}else{*//*}scroll-task*/epoch!==routeScrollEpoch||/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/!==historyEntry().key||!r.isConnected/*scroll-task{*/)/*}else{*//*}scroll-task*/)return;/*scroll-command{*//*scroll-task{*/if(!task)/*}else{*//*}scroll-task*/routeScrollPending=null;/*}else{*//*}scroll-command*/let waiting/*scroll-task{*//*}else{*/=false/*}scroll-task*//*split-top{*/,outside=false;
 const listPath=saved?.nodes?.length&&routeSplitShown?routePath(routeSplitPane):null;
 const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((key,i)=>key===path[i]);};
 /*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*/if(saved||!restore)place(window,left,top);/*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(scrollX!==/*control.window-reached*/))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
@@ -194,7 +197,9 @@ function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/
    }
  }
 /*}else{*//*}scroll-peers*/routeScrollWaiting=null;/*split-top{*/routeScrollPreserved=undefined;scrollOutside=false;/*}else{*//*}split-top*/routeScrollEpoch++;routeScrollObserver.disconnect();}
-for(const type of ['wheel','touchmove','pointerdown','keydown'])
+/*scroll-command{*/function routeScrollFrame(place){requestAnimationFrame(routeScrollPending=place);}
+/*scroll-settle{*/function routeScrollSettle(){routeScrollPending?.();/*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/();}
+/*}else{*//*}scroll-settle*//*}else{*//*}scroll-command*/for(const type of ['wheel','touchmove','pointerdown','keydown'])
   addEventListener(type,/*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/,{capture:true,passive:true});
 r.addEventListener('load',retryScroll,true);
 "#;
@@ -464,6 +469,9 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let shared = shared_paths(plan, kinds);
     let indexed = retained && (split || kinds.len() > 1) || shared;
     let source = select_template(&source, "scroll-peers", kinds.len() > 1 || shared);
+    let commands = crate::commands::selected(plan);
+    let source = select_template(&source, "scroll-settle", commands.scrolls());
+    let source = select_template(&source, "scroll-command", commands.can_scroll());
     Ok(select_template(&source, "scroll-index", indexed))
 }
 
