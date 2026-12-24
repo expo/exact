@@ -668,7 +668,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         || (app.world.is_none() && !drawing && !p.surfaces.is_empty())
         || !p.sounds.is_empty()
         || !p.keyframes.is_empty()
-        || !p.looks.is_empty()
     {
         return Err("Linux alpha supports static controls without tools, embedded surfaces, sounds or animations".into());
     }
@@ -679,7 +678,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut grips = std::collections::BTreeSet::new();
     let mut photo_scales = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
-    let mut checked_bindings = std::collections::BTreeSet::new();
+    // Linux shows the resting style, so it draws no row of a hover or focus look.
+    let looks = p.looks.iter().flat_map(|l| l.bindings.iter());
+    let mut checked_bindings: std::collections::BTreeSet<_> = looks.map(|id| id.0).collect();
     for (site, n) in p.nodes.iter().enumerate() {
         let kind = NodeType::from_wire(n.node_type).ok_or("unknown node kind")?;
         let mut control = None;

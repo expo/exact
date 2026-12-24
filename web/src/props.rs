@@ -370,6 +370,7 @@ const DATA_MARKERS: &[&str] = &[
     "route-traverse",
     "route-width",
     "route-window",
+    "section-pos",
     "selection",
     "sheet-width",
     "submit",
