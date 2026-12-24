@@ -16,15 +16,16 @@ final class Observe: XCTestCase {
     let target = sender.cells["League"].firstMatch
     let score = league.staticTexts["Puzzle 0:39 + 5% & #place café"].firstMatch
     sender.launch()
-    for (button, line) in [
-      ("Share invalid", "That isn't a puzzle result."),
-      ("Share practice", "Practice time: 39 seconds"),
+    for (button, title, line) in [
+      ("Share invalid", "Can't accept share", "That isn't a puzzle result."),
+      ("Share practice", "✓", "Practice time: 39 seconds"),
     ] {
       let source = sender.buttons[button].firstMatch
       expect(source)
       source.tap()
       expect(target)
       target.tap()
+      expect(sender.staticTexts[title].firstMatch)
       expect(sender.staticTexts[line].firstMatch)
       sender.buttons["OK"].firstMatch.tap()
       expect(target, present: false)

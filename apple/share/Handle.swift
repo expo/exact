@@ -22,7 +22,7 @@ extension Controller {
             self?.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
           }
         })
-      present(alert, animated: true)
+      present(alert, animated: false)
     }
     let timeout = Task {
       do {
