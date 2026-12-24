@@ -1,6 +1,7 @@
 package android.graphics;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /** Recording Canvas stub for JVM compositing and layer-order verification. */
@@ -12,6 +13,7 @@ public class Canvas {
         public final int alpha;
         public final boolean isClear;
         public final boolean isStroke;
+        public float[] radii;
 
         public DrawOp(String op, float l, float t, float r, float b, int color, int alpha, boolean isClear, boolean isStroke) {
             this.op = op;
@@ -29,10 +31,12 @@ public class Canvas {
         public String toString() {
             return op + "(" + l + "," + t + "," + r + "," + b + ",color=0x" +
                 Integer.toHexString(color) + ",alpha=" + alpha +
-                (isClear ? ",CLEAR" : "") + (isStroke ? ",STROKE" : "") + ")";
+                (isClear ? ",CLEAR" : "") + (isStroke ? ",STROKE" : "") +
+                (radii != null ? ",radii=" + Arrays.toString(radii) : "") + ")";
         }
     }
 
+    public boolean isHardwareAccelerated() { return true; }
     public final List<DrawOp> ops = new ArrayList<>();
     private int saveCount = 1;
 
@@ -41,6 +45,8 @@ public class Canvas {
         Xfermode x = p.getXfermode();
         return (x instanceof PorterDuffXfermode) && ((PorterDuffXfermode) x).mode == PorterDuff.Mode.CLEAR;
     }
+
+    public void drawRenderNode(RenderNode node) {}
 
     public int save() {
         int id = saveCount++;
@@ -97,6 +103,10 @@ public class Canvas {
         ops.add(new DrawOp("translate", dx, dy, 0, 0, 0, 255, false, false));
     }
 
+    public void rotate(float degrees) {
+        rotate(degrees, 0, 0);
+    }
+
     public void rotate(float degrees, float px, float py) {
         ops.add(new DrawOp("rotate", degrees, px, py, 0, 0, 255, false, false));
     }
@@ -121,9 +131,11 @@ public class Canvas {
 
     public void drawPath(Path path, Paint p) {
         RectF rr = path != null ? path.lastRoundRect : null;
-        ops.add(new DrawOp("drawPath", rr != null ? rr.left : 0, rr != null ? rr.top : 0,
+        DrawOp op = new DrawOp("drawPath", rr != null ? rr.left : 0, rr != null ? rr.top : 0,
             rr != null ? rr.right : 0, rr != null ? rr.bottom : 0,
             p != null ? p.getColor() : 0, 255,
-            isClearPaint(p), p != null && p.getStyle() == Paint.Style.STROKE));
+            isClearPaint(p), p != null && p.getStyle() == Paint.Style.STROKE);
+        op.radii = path != null ? path.lastRadii : null;
+        ops.add(op);
     }
 }

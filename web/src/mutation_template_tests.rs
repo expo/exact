@@ -1,31 +1,16 @@
 use super::*;
 
 fn transaction_template(source: &str, local: bool) -> Checked<String> {
-    test_transaction(source, local, true)
+    reference_transaction(source, local, true)
 }
 
 pub(crate) fn plan_transaction(plan: &Plan) -> String {
-    test_transaction(
+    reference_transaction(
         include_str!("mutation.js"),
         false,
         !crate::resource::sources::read_only(plan),
     )
     .unwrap()
-}
-
-fn test_transaction(source: &str, local: bool, writes: bool) -> Checked<String> {
-    transaction_with_requests(
-        &reply_recovery(&request_template(source, writes, true), true, false)?,
-        local,
-        false,
-        crate::routes::requests::Transport {
-            mutations: writes,
-            ..Default::default()
-        },
-        false,
-        false,
-        None,
-    )
 }
 
 pub(crate) fn full_transaction() -> String {
@@ -265,6 +250,57 @@ fn seeded_resource_delivery_keeps_replies_without_a_mutation_queue() {
 }
 
 #[test]
+fn seeded_failure_handlers_need_unique_delivery_and_landing_hooks() {
+    let source = request_template(include_str!("mutation.js"), true, true);
+    assert!(!source.contains("recordReply("));
+    for hook in [
+        "if(success&&mutation.then)mutation.due=sample();",
+        "result=turn(m.then);",
+        "if(hidden)return verdict='Accepted';",
+        "if(mutation.mode==='queue'",
+        "mutation.active.length>=64",
+        "head.request=requestFor(source,args);",
+    ] {
+        for replacement in [String::new(), hook.repeat(2)] {
+            let mut seeded = source.replace(hook, &replacement);
+            assert!(
+                failure_actions(&mut seeded, true, true, true).is_err(),
+                "{hook}"
+            );
+        }
+    }
+}
+
+#[test]
+fn seeded_conditional_saves_need_unique_observer_hooks() {
+    for preparation in [false, true] {
+        let mut source = request_template(include_str!("mutation.js"), true, true);
+        failure_actions(&mut source, true, preparation, true).unwrap();
+        mutation_owners(&mut source.clone(), preparation).unwrap();
+        let mut hooks = vec![
+            "m.pending=!!(m.active.length||m.waiting.length);",
+            "if(mutation.active.length)ended.add(index);mutation.active=[];",
+            "if(conclude(mutation,entry.number))",
+            "if(success){for(const r of mutation.refresh)forced.add(r);}",
+        ];
+        if preparation {
+            hooks.extend([
+                "if (conclude(m, head.number))",
+                "m.failure = null;m.active.push(head);",
+            ]);
+        } else {
+            hooks.push("m.active.some(e=>!e.capability)");
+        }
+        for hook in hooks {
+            for replacement in [String::new(), hook.repeat(2)] {
+                let mut seeded = source.replacen(hook, &replacement, 1);
+                assert!(mutation_owners(&mut seeded, preparation).is_err(), "{hook}");
+            }
+        }
+    }
+}
+
+#[test]
 fn seeded_local_control_selection_requires_the_declared_delivery_alternatives() {
     let source = include_str!("mutation.js");
     let local = transaction_template(source, true).unwrap();
@@ -335,11 +371,13 @@ fn seeded_host_reply_requires_one_template_point() {
 fn seeded_routed_turn_disallows_absent_and_duplicate_template_points() {
     let plan = contract::compile("component App\n  view\n    text \"Gate\"\n").unwrap();
     let runtime = transaction_template(include_str!("mutation.js"), false).unwrap();
-    let plan = crate::plan::Plan::new(&plan);
+    let mut plan = crate::plan::Plan::new(&plan);
+    plan.facts.route_options.slide = true;
     for blur in [false, true] {
         plan.facts.route_blur.set(blur);
         assert!(route_turn(&plan, runtime.clone(), false, false).is_ok());
         for anchor in [
+            "const saved=snapshot();",
             "gates();",
             "commitView();",
             "function commitView(){patch(r,prepared);}",
@@ -392,6 +430,41 @@ fn seeded_window_turn_requires_the_draft_and_acceptance_points() {
             let seed = runtime.replacen(anchor, &replacement, 1);
             let reason = wire(seed).unwrap_err();
             assert!(reason.contains(anchor), "{reason}");
+        }
+    }
+}
+
+mod admission {
+    use crate::regressions_tests::{fixture, refused};
+
+    #[test]
+    fn mutation_assignments_only_conflict_with_sends_to_the_same_slot() {
+        let source = r#"source save(id: string) -> string:
+  url "https://requests.example/save/{id}"
+  method "POST"
+component App:
+  state id = "draft"
+  mutation first as shape string
+  mutation second as shape string
+  action submit:
+    first = none
+    send second = save(id)
+  view:
+    button "Submit" press=submit
+"#;
+        let conflict = source.replace("first = none", "second = none");
+        for development in [false, true] {
+            let (_app, mut request) = fixture(source);
+            request.development = development;
+            let result = crate::build(&request);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+
+            let (_app, mut request) = fixture(&conflict);
+            request.development = development;
+            refused(
+                &request,
+                "cannot send and assign the same mutation (`second`)",
+            );
         }
     }
 }

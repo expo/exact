@@ -21,17 +21,41 @@ fn press_records_require_four_modifier_bits_and_a_positive_click_count() {
 #[test]
 #[cfg(exact_host_appkit)]
 fn pointer_records_refuse_invalid_edges_and_coordinates() {
-    use NativeEvent::{PointerDown, PointerMove, PointerUp};
+    use NativeEvent::{Contextmenu, PointerDown, PointerMove, PointerUp};
     for (kind, payload) in [
         (PointerDown, "3,4,5,6,0,0,0"),
         (PointerUp, "3,4,5,6,0,1,0"),
         (PointerMove, "NaN,4,5,6,0,1,0"),
         (PointerMove, "3,4,5,6,1.5,1,0"),
         (PointerMove, "3,4,5,6,0,1,16"),
+        (PointerMove, "3,4,5,6,0,2,0"),
+        (Contextmenu, "3,4,5,6,0,0,0"),
+        (Contextmenu, "3,4,5,6"),
     ] {
         assert!(parse_core_gesture_commit(kind, payload).is_none());
     }
     assert!(parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3").is_some());
+    let click = |button, buttons, flags| {
+        super::super::pointer_record(
+            "mouse",
+            [3., 4.],
+            [5., 6.],
+            button,
+            buttons,
+            0.,
+            flags,
+            None,
+        )
+    };
+    for (payload, record) in [
+        ("3,4,5,6,0,2,1", click(2., 2., 1)),
+        ("3,4,5,6,0,1,2", click(0., 1., 2)),
+    ] {
+        assert_eq!(
+            parse_core_gesture_commit(Contextmenu, payload),
+            Some(vec![record])
+        );
+    }
 }
 
 #[test]
@@ -47,6 +71,7 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
             &[320., 480., 600., 800.][..],
         ),
         (SwipeRight, "", E::Swiperight, &[]),
+        (DoubleTap, "", E::Dblclick, &[]),
         (
             DetentRelease,
             "-220,-12.5",
@@ -64,7 +89,18 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
         let expected = args.iter().copied().map(Value::Number).collect();
         assert_eq!(parse_core_gesture_commit(kind, payload), Some(expected));
     }
+    assert_eq!(
+        parse_core_gesture_commit(DoubleTap, "100.5,-7"),
+        Some(vec![Value::record(vec![
+            Value::Number(100.5),
+            Value::Number(-7.)
+        ])])
+    );
     for (kind, payload) in [
+        (DoubleTap, "1"),
+        (DoubleTap, "1,2,3"),
+        (DoubleTap, "NaN,2"),
+        (DoubleTap, "3,1e80"),
         (TransformGeometry, "0,-1,2,3"),
         (TransformGeometry, "1,2,3"),
         (TransformGeometry, "1,2,3,4,5"),
@@ -76,6 +112,48 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
         assert!(
             parse_core_gesture_commit(kind, payload).is_none(),
             "{kind:?} {payload}"
+        );
+    }
+}
+
+#[test]
+fn a_positionless_double_tap_runs_only_a_fully_bound_action() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state result = 0
+  action edit(id: number):
+    result = id
+  action zoom(e: TapEvent):
+    result = e.offsetX
+  view:
+    column:
+      button "Edit" testId="row" dblclick=edit(7)
+      view testId="photo" height=80 gesture="tap(taps=2)" dblclick=zoom
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    for (name, value, verdict, result) in [
+        ("row", "", Verdict::Accepted, 7.),
+        ("photo", "", Verdict::CommitRefused, 7.),
+        ("photo", "100,75", Verdict::Accepted, 100.),
+    ] {
+        let node = host.node(name);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind: NativeEvent::DoubleTap,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), verdict, "{name} {value}");
+        assert_eq!(
+            host.engine.slot_by_name("result"),
+            Some(&Value::Number(result))
         );
     }
 }

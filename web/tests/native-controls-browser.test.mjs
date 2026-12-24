@@ -2,7 +2,7 @@ import {beforeAll,afterAll,test as browserTest,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
+import {cdpBrowser,suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady,selectByTyping} from './support/browser.mjs';
 let browser,server,temp,html,site,publicationMode;
 const seedFailures=[];
@@ -32,6 +32,18 @@ async function ax(send,selector){
  const {nodes}=await send('Accessibility.getPartialAXTree',{backendNodeId:node.backendNodeId,fetchRelatives:false});
  return nodes.map(n=>({role:n.role?.value,name:n.name?.value,value:n.value?.value,states:Object.fromEntries((n.properties||[]).filter(p=>['disabled','checked','required','multiline','readonly','valuemin','valuemax','selected'].includes(p.name)).map(p=>[p.name,p.value.value]))}));
 }
+test('a native select recovers its implicit role after a menu', async () => {
+  await page('select-roles', async (e, send) => {
+    const roles = () => e(`[...document.querySelectorAll('select,input')].map(n => n.getAttribute('role'))`);
+    expect(await roles()).toEqual([null, null, 'combobox']);
+    await selectByTyping(e, send, 'i', 'image');
+    expect(await roles()).toEqual(['menu', null, 'combobox']);
+    await e("document.querySelector('select').blur()");
+    await selectByTyping(e, send, 't', 'text');
+    expect(await roles()).toEqual([null, null, 'combobox']);
+    expect((await ax(send, 'select[aria-label="Format"]'))[0].role).toBe('combobox');
+  });
+});
 async function select(e,send){
  const read=async()=>({dom:await e(`(()=>{const n=document.querySelector('select');return [n.value,n.selectedIndex,[...n.options].filter(o=>!o.hasAttribute('data-control-blank')).map(o=>[o.text,o.disabled,getComputedStyle(o).display]),document.querySelector('[data-testid=accepted]').textContent,pageErrors]})()`),ax:await ax(send,'select')});
  const rows=[await read()];
@@ -178,6 +190,29 @@ test('press feedback is delivered on the primary down before the action', async 
     expect(await state()).toEqual([[5,12,12],'2']);
   });
 });
+test('haptic commands request vibration in order after the action commits', async () => {
+  await page('haptic-command', async (evaluate, send) => {
+    await evaluate(`
+      window.cues = [];
+      window.readCount = () => document.querySelector('[data-testid=count]').textContent;
+      navigator.vibrate = pattern => {
+        cues.push([pattern, readCount()]);
+        return true;
+      };
+    `);
+    const press = async (id, count, patterns) => {
+      await pointer(evaluate, send, `[data-testid=${id}]`);
+      expect(await evaluate("readCount()")).toBe(count);
+      expect(await evaluate("cues.splice(0)")).toEqual(patterns.map(pattern => [pattern, count]));
+    };
+    await press('refuse', '0', []);
+    await press('preview', '0', [5, 12, 12, [12, 60, 12]]);
+    await press('save', '1', [[12, 60, 12]]);
+    await press('save', '2', [[12, 60, 12, 60, 12]]);
+    await evaluate("navigator.vibrate = undefined");
+    await press('save', '3', []);
+  });
+});
 test('time uses local dates and updates an inline age at its next minute',async()=>{
   await page('time',async(e,send)=>{
     await e(`globalThis.epochNow=59980;Date.now=()=>epochNow;
@@ -238,4 +273,58 @@ for (const other of ['menu','text','local']) {
       expect(await e("document.querySelector('[data-testid=report]').textContent")).toEndWith('2025-01-01T23:15');
     }
   }));
+}
+for (const engine of ['chromium', 'webkit', 'firefox']) {
+  browserTest(`${engine} keeps a button at the width of the longest title it names`, async () => {
+    const host = await suiteBrowser(engine);
+    try {
+      const open = async (fixture, options) => {
+        const page = await host.newPage(options);
+        await page.setContent(readFileSync(resolve(temp, fixture + '.html'), 'utf8'));
+        const button = page.getByTestId('middle'), next = page.getByTestId('next');
+        const read = async () => ({
+          title: await button.innerText(),
+          width: (await button.boundingBox()).width,
+          height: (await button.boundingBox()).height,
+          next: (await next.boundingBox()).x,
+        });
+        return { page, button, next, read };
+      };
+      const visit = async (fixture, options) => {
+        const { page, button, next, read } = await open(fixture, options);
+        const rows = [await read()];
+        for (const target of [button, next, button]) {
+          await target.click();
+          rows.push(await read());
+        }
+        expect(rows.map((row) => row.title.replace(/ +/g, ' '))).toEqual(['Reveal character', 'Hide', 'Ausblenden', 'Zeichen anzeigen']);
+        return { page, height: rows[0].height, places: rows.map(({ width, next }) => [width, next].map(Math.round)) };
+      };
+      const { page, height, places: [reveal, hide, ausblenden, zeichen] } = await visit('sizing-titles-release');
+      expect(hide).toEqual(reveal);
+      expect(ausblenden).toEqual(zeichen);
+      expect(await page.locator('body').ariaSnapshot()).toBe('- button "Zeichen anzeigen"\n- button "Next"');
+      const [copied, ...found] = await page.evaluate(() => {
+        getSelection().selectAllChildren(document.body);
+        const text = String(getSelection());
+        getSelection().removeAllRanges();
+        return [text, window.find('Ausblenden'), window.find('Next')];
+      });
+      expect(copied).not.toContain('Ausblenden');
+      expect(found).toEqual([false, true]);
+      const styled = (await visit('sizing-titles-styled')).places;
+      expect([styled[1], styled[2]]).toEqual([styled[0], styled[3]]);
+      expect(styled[0][0]).toBeGreaterThan(reveal[0] * 1.5);
+      // A caption that may not wrap keeps its width where there is no room for it.
+      const narrow = await visit('sizing-titles-styled', { viewport: { width: 120, height: 600 } });
+      expect(narrow.places.map(([width]) => width)).toEqual(styled.map(([width]) => width));
+      const { height: ordinary, places: plain } = await visit('no-sizing-titles');
+      expect(height).toBe(ordinary);
+      expect(plain[1][0]).toBeLessThan(plain[0][0]);
+      expect([plain[0], plain[3]]).toEqual([reveal, zeichen]);
+      // The first paint has the final width before any script runs.
+      const painted = await (await open('sizing-titles-hidden', { javaScriptEnabled: false })).read();
+      expect([painted.title, Math.round(painted.width)]).toEqual(['Hide', reveal[0]]);
+    } finally { await host.close(); }
+  }, 60000);
 }

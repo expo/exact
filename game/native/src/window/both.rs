@@ -43,7 +43,7 @@ impl<G: Game<Args: Send>> Both<G> {
         let (_, pixels) = sized(&window, &self.command, &options)?;
         let bundle = options.start.shared_bundle();
         #[cfg(target_os = "macos")]
-        let (here, layer) = (Here, || WindowLayer::from_window(&*window));
+        let (here, layer) = (Here::default(), || WindowLayer::from_window(&*window));
         #[cfg(target_os = "linux")]
         let (here, layer) = (Here::window(&window), || Ok(window.clone()));
         let early = crate::chosen::window(&here, bundle, pixels, layer);
@@ -94,6 +94,10 @@ impl<G: Game<Args: Send>> ApplicationHandler<Note> for Both<G> {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         chosen!(self, app => app.about_to_wait(el))
+    }
+
+    fn exiting(&mut self, el: &ActiveEventLoop) {
+        chosen!(self, app => app.exiting(el))
     }
 }
 

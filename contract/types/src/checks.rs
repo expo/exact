@@ -2,10 +2,12 @@
 
 use super::{err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError, Types};
 use contract_syntax::{
-    Attr, Component, Expr, File, Node, Owner, Span, TypeExpr, UnOp, HOST_COMMANDS,
+    class, Attr, Component, Expr, File, Node, Owner, Span, TypeExpr, UnOp, HOST_COMMANDS,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
+mod commands;
+use commands::{into_view_args, picker_args, root_font_size_args, save_file_args, share_args};
 mod midi;
 mod observe;
 mod open_url;
@@ -118,7 +120,7 @@ fn calls_in(e: &Expr, indices: &BTreeMap<&str, usize>, out: &mut Vec<usize>) {
 pub(super) use super::enums::accepts_expr;
 
 /// Check compatibility without constructing a discarded merged type.
-pub(super) fn can_unify(a: &Ty, b: &Ty) -> bool {
+pub fn can_unify(a: &Ty, b: &Ty) -> bool {
     match (a, b) {
         (Ty::String, Ty::Enum(_)) => true,
         (
@@ -178,56 +180,6 @@ pub(super) fn call_arity<P: std::fmt::Display>(
     )
 }
 
-/// Describe unknown props and declared choices after the first unknown is found.
-pub(super) fn unknown_props(component: &Component, args: &[Attr], span: Span) -> TypeError {
-    let mut seen = BTreeSet::new();
-    let unknown = args
-        .iter()
-        .filter(|arg| !component.props.iter().any(|prop| prop.name == arg.name))
-        .filter(|arg| seen.insert(arg.name.as_str()))
-        .map(|arg| format!("`{}`", arg.name))
-        .collect::<Vec<_>>();
-    let noun = if unknown.len() == 1 { "prop" } else { "props" };
-    let choices = if component.props.is_empty() {
-        "this component declares no props".to_owned()
-    } else {
-        let names = component
-            .props
-            .iter()
-            .map(|prop| format!("`{}`", prop.name))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("available props: {names}")
-    };
-    // One misspelling of one prop the call leaves out is named outright.
-    let hint = match unknown.as_slice() {
-        [_] => {
-            let given = args
-                .iter()
-                .find(|a| !component.props.iter().any(|p| p.name == a.name));
-            let missing = component
-                .props
-                .iter()
-                .filter(|p| !args.iter().any(|a| a.name == p.name))
-                .map(|p| p.name.as_str());
-            given
-                .and_then(|a| contract_syntax::suggestion(&a.name, missing))
-                .map(|name| format!("; did you mean `{name}`?"))
-                .unwrap_or_default()
-        }
-        _ => String::new(),
-    };
-    TypeError::new(
-        "type-unknown-prop",
-        format!(
-            "`{}` has no {noun} {}; {choices}{hint}",
-            component.name,
-            unknown.join(", ")
-        ),
-        span,
-    )
-}
-
 impl Shapes {
     pub(super) fn unknown_type(&self, name: &str, span: Span) -> TypeError {
         let primitives = ["number", "string", "bool", "unit", "action"];
@@ -242,10 +194,15 @@ impl Shapes {
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        let message = if name == "boolean" {
-            format!("unknown type `boolean`: write `bool` instead; known named types: {names}")
-        } else {
-            format!("unknown type `{name}`; known named types: {names}")
+        let message = match name {
+            "boolean" => {
+                format!("unknown type `boolean`: write `bool` instead; known named types: {names}")
+            }
+            "sizing" => {
+                "`sizing` is the type of one prop, `style: sizing?`, which lets a call size the component"
+                    .into()
+            }
+            _ => format!("unknown type `{name}`; known named types: {names}"),
         };
         TypeError::new("type-unknown", message, span)
     }
@@ -257,7 +214,10 @@ impl Shapes {
             .map(|(name, _)| format!("`{name}`"))
             .collect::<Vec<_>>()
             .join(", ");
-        let hint = if fields.is_empty() {
+        let hint = if crate::selection::is_character(shape, field) {
+            "its type is the built-in `CharacterRange`: rename the app's type of that name"
+                .to_owned()
+        } else if fields.is_empty() {
             "this shape declares no fields".to_owned()
         } else {
             format!("available fields: {names}")
@@ -395,18 +355,16 @@ pub(super) fn infer_owned_state_initializers(
         return Ok(());
     }
     let (scopes, complete) = owner_scopes(c, ct, types);
-    let mut names: Vec<(String, Ref, Ty)> = c
-        .props
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()))
-        .collect();
+    let mut names = Vec::with_capacity(c.props.len() + c.injects.len());
+    for (i, p) in c.props.iter().enumerate() {
+        names.push((p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()));
+    }
     for (j, p) in c.injects.iter().enumerate() {
         let i = c.props.len() + j;
         names.push((p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()));
     }
     // What settled before any instance renders: derives and resources.
-    let mut settled = Vec::new();
+    let mut settled = Vec::with_capacity(c.derives.len() + c.resources.len() + c.mutations.len());
     for (i, d) in c.derives.iter().enumerate() {
         settled.push((d.name.clone(), Ref::Derive(i as u32), ct.derives[i].clone()));
     }
@@ -572,317 +530,6 @@ fn collect_owner_scopes(
     complete
 }
 
-/// The three pickers' positional arguments (LLP 1069.010 D2): an element
-/// id, then `multiple` (a bool) for `showOpenFilePicker` or
-/// `suggestedName` (a string) for `showSaveFilePicker`.
-fn picker_args(
-    name: &str,
-    args: &[Expr],
-    scope: &Scope,
-    shapes: &Shapes,
-    span: Span,
-) -> Result<(), TypeError> {
-    let (usage, second) = match name {
-        "showOpenFilePicker" => (
-            "showOpenFilePicker(id) or showOpenFilePicker(id, multiple)",
-            Some((Ty::Bool, false)),
-        ),
-        "showSaveFilePicker" => (
-            "showSaveFilePicker(id, suggestedName)",
-            Some((Ty::String, true)),
-        ),
-        _ => ("showDirectoryPicker(id)", None),
-    };
-    let wrong = |at| {
-        err(
-            "type-file-picker-argument",
-            format!("`{name}` takes `{usage}`"),
-            at,
-        )
-    };
-    let most = if second.is_some() { 2 } else { 1 };
-    let least = match second {
-        Some((_, true)) => 2,
-        _ => 1,
-    };
-    if args.len() < least
-        || args.len() > most
-        || args.iter().any(|a| matches!(a, Expr::NamedArg(..)))
-    {
-        return wrong(span);
-    }
-    for (i, arg) in args.iter().enumerate() {
-        let want = if i == 0 {
-            Ty::String
-        } else {
-            second.as_ref().map_or(Ty::String, |(t, _)| t.clone())
-        };
-        let t = infer(arg, scope, shapes)?;
-        if want.unify(&t).is_none() {
-            return wrong(arg.span());
-        }
-    }
-    Ok(())
-}
-
-/// `saveFile(id, from, suggestedName)` (LLP 1069.010 D3): three strings,
-/// positional. Whether `from` is granted is the host's to refuse. Or the
-/// file's text itself, `saveFile(id, text=…, suggestedName=…)`, so
-/// exporting what is on screen is one press: the names
-/// are `share`'s `text` and `showSaveFilePicker`'s `suggestedName`.
-fn save_file_args(
-    args: &[Expr],
-    scope: &Scope,
-    shapes: &Shapes,
-    span: Span,
-) -> Result<(), TypeError> {
-    let named = |want: &str| {
-        args.iter()
-            .filter(|a| matches!(a, Expr::NamedArg(n, ..) if n == want))
-            .count()
-    };
-    let positional = args
-        .iter()
-        .filter(|a| !matches!(a, Expr::NamedArg(..)))
-        .count();
-    let file = args.len() == 3 && positional == 3;
-    let text = args.len() == 3
-        && positional == 1
-        && named("text") == 1
-        && named("suggestedName") == 1
-        && !matches!(args[0], Expr::NamedArg(..));
-    if !file && !text {
-        return err(
-            "type-save-file-argument",
-            "`saveFile` takes three strings, `saveFile(\"export-file\", \"app:/data/export.json\", \"export.json\")`, or the text to save, `saveFile(\"export-file\", text=body, suggestedName=\"note.md\")`",
-            span,
-        );
-    }
-    for arg in args {
-        let arg = match arg {
-            Expr::NamedArg(_, value, _) => value.as_ref(),
-            arg => arg,
-        };
-        let t = infer(arg, scope, shapes)?;
-        if Ty::String.unify(&t).is_none() {
-            return err(
-                "type-save-file-argument",
-                format!("`saveFile`'s arguments are strings, not `{t}`"),
-                arg.span(),
-            );
-        }
-    }
-    Ok(())
-}
-
-/// `share(title=, text=, url=, files=)` (LLP 1069.003 D1; LLP 1125 D12):
-/// the Web Share API's member names, named only, at least one of `text`,
-/// `url` and `files`; each a string but `files`, a list of strings. A
-/// literal file is an `app:/` path or an element's `"#id"`. Whether `url`
-/// is absolute and whether the grants cover a path are the host's to
-/// refuse: a value is not known here.
-fn share_args(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(), TypeError> {
-    const NAMES: [&str; 4] = ["title", "text", "url", "files"];
-    let mut seen = BTreeSet::new();
-    for arg in args {
-        let Expr::NamedArg(name, value, at) = arg else {
-            return err(
-                "type-share-argument",
-                "`share` takes named arguments: `share(title=…, text=…, url=…)`",
-                arg.span(),
-            );
-        };
-        if !NAMES.contains(&name.as_str()) {
-            return err(
-                "type-share-argument",
-                format!(
-                    "`share` has no argument `{name}`; it takes title=, text=, url= and files="
-                ),
-                *at,
-            );
-        }
-        if !seen.insert(name.as_str()) {
-            return err(
-                "type-share-argument",
-                format!("`{name}=` is given twice"),
-                *at,
-            );
-        }
-        let t = infer(value, scope, shapes)?;
-        if name == "files" {
-            share_files(value, &t)?;
-            continue;
-        }
-        if Ty::String.unify(&t).is_none() {
-            return err(
-                "type-share-argument",
-                format!("`{name}=` is a string, not `{t}`"),
-                value.span(),
-            );
-        }
-    }
-    if !seen.contains("text") && !seen.contains("url") && !seen.contains("files") {
-        return err(
-            "type-share-argument",
-            "`share` needs `text=`, `url=` or `files=`",
-            span,
-        );
-    }
-    Ok(())
-}
-
-/// `files=`: a list of strings; a literal list shares something, and each
-/// literal entry is an `app:/` path or an `"#id"` (LLP 1125 D12).
-fn share_files(value: &Expr, t: &Ty) -> Result<(), TypeError> {
-    if Ty::List(Box::new(Ty::String)).unify(t).is_none() {
-        return err(
-            "type-share-argument",
-            format!(
-                "`files=` is a list of strings, `app:/` paths and `\"#id\"` entries, not `{t}`"
-            ),
-            value.span(),
-        );
-    }
-    let Expr::List(items, at) = value else {
-        return Ok(());
-    };
-    if items.is_empty() {
-        return err("type-share-argument", "`files=[]` shares nothing", *at);
-    }
-    for item in items {
-        let Expr::Str(s, at) = item else { continue };
-        let id = s.strip_prefix('#');
-        if id.is_some_and(str::is_empty) || (id.is_none() && !s.starts_with("app:/")) {
-            return err(
-                "type-share-argument",
-                format!("`files=` takes `app:/` paths and an element's `\"#id\"`, not \"{s}\""),
-                *at,
-            );
-        }
-    }
-    Ok(())
-}
-
-/// `scrollIntoView("list-id", key, block=, inline=, behavior=, row=)` (LLP
-/// 1070.000 §1): a virtualized list's `id` as a literal, a row key, and the
-/// web's `ScrollIntoViewOptions` by name with literal values; `row=` names an
-/// inner list's outer row. Lowering checks literal targets in the expanded view.
-/// With one positional argument, `scrollIntoView("element-id", block=,
-/// inline=, behavior=)` is `Element.scrollIntoView()` on any element by its
-/// HTML `id`, as `focus("id")` names one: its scroll
-/// containers, innermost first, then the page; the host finds it.
-fn into_view_args(
-    args: &[Expr],
-    scope: &Scope,
-    shapes: &Shapes,
-    span: Span,
-) -> Result<(), TypeError> {
-    const USAGE: &str = "`scrollIntoView(\"element-id\", block=\"start\", inline=\"nearest\", behavior=\"auto\")`, or a virtualized list's row by key: `scrollIntoView(\"list-id\", key, …, row=outerKey)`";
-    let positional: Vec<_> = args
-        .iter()
-        .filter(|a| !matches!(a, Expr::NamedArg(..)))
-        .collect();
-    let (list, key) = match positional.as_slice() {
-        [element] => (element, None),
-        [list, key] => (list, Some(key)),
-        _ => {
-            return err(
-                "type-scroll-into-view",
-                format!("{USAGE}: an element's `id`, or a list's `id` and a row's key, then options by name"),
-                span,
-            )
-        }
-    };
-    let Some(key) = key else {
-        // Any string names the element, as `focus` takes one.
-        if !infer(list, scope, shapes)?.is_string() {
-            return err(
-                "type-scroll-into-view",
-                format!("the element is named by its `id`, a string: {USAGE}"),
-                list.span(),
-            );
-        }
-        if let Some(Expr::NamedArg(_, _, at)) = args
-            .iter()
-            .find(|a| matches!(a, Expr::NamedArg(name, ..) if name == "row" || name == "offset"))
-        {
-            return err(
-                "type-scroll-into-view",
-                "`row=` and `offset=` go with a list's `id` and a row's key",
-                *at,
-            );
-        }
-        return into_view_options(args, scope, shapes, USAGE);
-    };
-    if !matches!(list, Expr::Str(..)) {
-        return err(
-            "type-scroll-into-view",
-            format!("the list is named by its literal `id`: {USAGE}"),
-            list.span(),
-        );
-    }
-    infer(key, scope, shapes)?;
-    into_view_options(args, scope, shapes, USAGE)
-}
-
-/// The web's `ScrollIntoViewOptions` by name, literal values, each once.
-fn into_view_options(
-    args: &[Expr],
-    scope: &Scope,
-    shapes: &Shapes,
-    usage: &str,
-) -> Result<(), TypeError> {
-    let mut seen = BTreeSet::new();
-    for arg in args {
-        let Expr::NamedArg(name, value, at) = arg else {
-            continue;
-        };
-        if !seen.insert(name.as_str()) {
-            return err(
-                "type-scroll-into-view",
-                format!("`{name}` is given twice"),
-                *at,
-            );
-        }
-        let allowed: &[&str] = match name.as_str() {
-            "block" | "inline" => &["start", "center", "end", "nearest"],
-            "behavior" => &["auto", "instant", "smooth"],
-            "offset" => {
-                if infer(value, scope, shapes)? != Ty::Number {
-                    return err(
-                        "type-scroll-into-view",
-                        "`offset` is a number of CSS pixels into the row",
-                        *at,
-                    );
-                }
-                continue;
-            }
-            "row" => {
-                infer(value, scope, shapes)?;
-                continue;
-            }
-            _ => {
-                return err(
-                    "type-scroll-into-view",
-                    format!("`scrollIntoView` has no option `{name}`: {usage}"),
-                    *at,
-                )
-            }
-        };
-        match value.as_ref() {
-            Expr::Str(s, _) if allowed.contains(&s.as_str()) => {}
-            _ => {
-                return err(
-                    "type-scroll-into-view",
-                    format!("`{name}` is one of {}", allowed.join(", ")),
-                    *at,
-                )
-            }
-        }
-    }
-    Ok(())
-}
-
 /// A host command's name and arguments (`name(args)` in an action body).
 pub(super) fn check_command(
     name: &str,
@@ -1019,6 +666,7 @@ pub(super) fn check_command(
     if [
         "fastSeek",
         "load",
+        "requestFullscreen",
         "requestPictureInPicture",
         "exitPictureInPicture",
     ]
@@ -1069,7 +717,7 @@ pub(super) fn check_command(
             return err("type-set-mode", "`setMode(axis, value)` takes an axis of the app's design and one of its values: `setMode(\"dark-style\", \"dim\")`", span);
         };
         for a in [axis, value] {
-            if !matches!(infer(a, scope, shapes)?, Ty::String) {
+            if !infer(a, scope, shapes)?.is_string() {
                 return err(
                     "type-set-mode",
                     "`setMode(axis, value)` takes two strings: `setMode(\"dark-style\", \"dim\")`",
@@ -1122,33 +770,6 @@ pub(super) fn check_command(
         infer(arg, scope, shapes)?;
     }
     Ok(())
-}
-
-/// `setRootFontSize(px)`, a number of CSS pixels, `setRootFontSize("125%")`,
-/// a percentage of the host's size that follows it (LLP 1121 D6), or
-/// `setRootFontSize("medium")`, CSS's keyword for the host's own size (LLP
-/// 1069.000 D3). A size the source spells as zero or less, or a string that
-/// is neither, is refused here; a computed one, when it runs.
-fn root_font_size_args(
-    args: &[Expr],
-    scope: &Scope,
-    shapes: &Shapes,
-    span: Span,
-) -> Result<(), TypeError> {
-    let fits = match args {
-        [Expr::Str(s, _)] => s == "medium" || exact_num::css_percent(s).is_some(),
-        [Expr::Number(n, _)] => *n > 0.0,
-        [arg] => matches!(infer(arg, scope, shapes)?, Ty::Number | Ty::String),
-        _ => false,
-    };
-    if fits {
-        return Ok(());
-    }
-    err(
-        "type-root-font-size",
-        "`setRootFontSize(px)` takes the root font size in px, above 0 (`rem` follows it, as `:root { font-size }`), `setRootFontSize(\"125%\")` a percentage of the host's size above 0, which keeps following it, or `setRootFontSize(\"medium\")` for the host's own size",
-        span,
-    )
 }
 
 #[inline(never)]
@@ -1342,6 +963,11 @@ fn check_surface(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<Vec<Ty>, Ty
 
 /// One element attribute's value.
 pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+    if matches!(a.name.as_str(), "swipeLeading" | "swipeTrailing")
+        && matches!(&a.value, Expr::Call(name, ..) if name == "SwipeActions")
+    {
+        return Ok(());
+    }
     if let ("dataTransfer", Expr::Call(name, args, _)) = (a.name.as_str(), &a.value) {
         if name == "DataTransfer" {
             for field in args {
@@ -1353,29 +979,27 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         }
     }
     if a.name == "class" {
-        // `class=Name` names a `style`, resolved at lowering; `class=(cond ?
-        // A : B)` chooses between two, and only its condition is typed here.
-        return match &a.value {
-            Expr::Ident(..) => Ok(()),
-            Expr::Ternary(cond, yes, no, _)
-                if matches!((&**yes, &**no), (Expr::Ident(..), Expr::Ident(..))) =>
-            {
-                let tc = infer(cond, scope, shapes)?;
-                if tc != Ty::Bool {
-                    return crate::err_for_type(&tc,
-                        "type-condition",
-                        format!("a condition must be a bool, given `{tc}`"),
-                        cond.span(),
-                    );
-                }
-                Ok(())
+        if let Err(error) = class::validate(&a.value) {
+            let id = match error {
+                class::ClassError::Invalid(_) => "type-class-name",
+                class::ClassError::TooManyLeaves(..) => "type-class-limit",
+            };
+            return err(id, error.message(), error.span());
+        }
+        let mut conds = Vec::new();
+        class::for_each_cond(&a.value, &mut |cond| conds.push(cond));
+        for cond in conds {
+            let tc = infer(cond, scope, shapes)?;
+            if tc != Ty::Bool {
+                return crate::err_for_type(
+                    &tc,
+                    "type-condition",
+                    format!("a condition must be a bool, given `{tc}`"),
+                    cond.span(),
+                );
             }
-            _ => err(
-                "type-class-name",
-                "`class=` names a style declared with `style Name`, or chooses between two: `class=(cond ? A : B)`",
-                a.span,
-            ),
-        };
+        }
+        return Ok(());
     }
     if shapes.style_attr.is_some_and(|style| style(&a.name)) {
         return style_value(&a.value, scope, shapes).map(|_| ());
@@ -1450,7 +1074,8 @@ fn handler_action(
 
 #[path = "checks/values.rs"]
 mod values;
-use values::{glass_group_value, style_value};
+use values::glass_group_value;
+pub use values::style_value;
 
 #[cfg(test)]
 #[path = "checks/list_maximum_tests.rs"]
@@ -1465,7 +1090,7 @@ pub(crate) fn option_field_error(
 ) -> TypeError {
     let fix = match inner {
         Ty::Record(shape) if shapes.field(shape, field).is_some() => format!(
-            "; unwrap the optional value first with `match <expr>:` / `case some(v): v.{field}` / `case none:` (or `match` on a mutation reply)"
+            "; read it with `<expr>?.{field}`, which gives an option, or unwrap the optional value first with `match <expr>:` / `case some(v): v.{field}` / `case none:` (or `match` on a mutation reply)"
         ),
         _ => String::new(),
     };

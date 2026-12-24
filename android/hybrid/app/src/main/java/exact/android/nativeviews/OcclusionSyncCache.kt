@@ -85,7 +85,7 @@ internal class OcclusionSyncCache {
         val n = scene.nodes[id] ?: return true
         val skipInert = (forAccessibility || requirePointerOpaque) && n.inert
         if (skipInert && !hasActiveModal) return true
-        if (n.isCovered || n.isDialogRoot || n.opacity <= 0f) return true
+        if (n.isCovered || n.isDialogRoot || gt.occlusionAlpha(n, forAccessibility) <= 0f) return true
         val hasArea = n.shownWidth > 0f && n.shownHeight > 0f
         val x0 = baseX + (n.shownX + scene.transforms.dx(n))
         val y0 = baseY + (n.shownY + scene.transforms.dy(n))
@@ -125,11 +125,11 @@ internal class OcclusionSyncCache {
             if (x1 < nextClipR) nextClipR = x1
             if (y1 < nextClipB) nextClipB = y1
         } else if (n.clipEnabled) {
-            if (n.clipW <= 0f || n.clipH <= 0f) return true
+            if (n.shownClipW <= 0f || n.shownClipH <= 0f) return true
             val cx0 = x0 + n.clipX
             val cy0 = y0 + n.clipY
-            val cx1 = cx0 + n.clipW
-            val cy1 = cy0 + n.clipH
+            val cx1 = cx0 + n.shownClipW
+            val cy1 = cy0 + n.shownClipH
             if (cx0 > nextClipL) nextClipL = cx0
             if (cy0 > nextClipT) nextClipT = cy0
             if (cx1 < nextClipR) nextClipR = cx1
@@ -137,7 +137,7 @@ internal class OcclusionSyncCache {
         }
         if (nextClipR < nextClipL || nextClipB < nextClipT) return true
         val childBaseX = if (n.isScrollable) x0 - n.scrollX else x0
-        val childBaseY = if (n.isScrollable) y0 - n.scrollY else y0
+        val childBaseY = if (n.isScrollable) y0 - scene.shownScrollY(n) else y0
         val nextNonInertDepth = if (skipInert) nonInertDepth else nonInertDepth + 1
         for (c in n.children) {
             if (!collectSubtreeSolidBounds(
@@ -350,7 +350,7 @@ internal class OcclusionSyncCache {
             return false
         }
         val n = scene.nodes[id] ?: return true
-        val effAlpha = n.opacity * (gt?.opacity ?: 1f)
+        val effAlpha = gt.occlusionAlpha(n, forAccessibility = false)
         if (n.isCovered || n.isDialogRoot || effAlpha <= 0f) return true
         val x0 = baseX + (n.shownX + scene.transforms.dx(n))
         val y0 = baseY + (n.shownY + scene.transforms.dy(n))
@@ -389,8 +389,8 @@ internal class OcclusionSyncCache {
         } else if (n.clipEnabled) {
             val cx0 = x0 + n.clipX
             val cy0 = y0 + n.clipY
-            val cx1 = cx0 + n.clipW
-            val cy1 = cy0 + n.clipH
+            val cx1 = cx0 + n.shownClipW
+            val cy1 = cy0 + n.shownClipH
             if (cx0 > nextClipL) nextClipL = cx0
             if (cy0 > nextClipT) nextClipT = cy0
             if (cx1 < nextClipR) nextClipR = cx1
@@ -398,7 +398,7 @@ internal class OcclusionSyncCache {
         }
         if (nextClipR <= nextClipL || nextClipB <= nextClipT) return true
         val childBaseX = if (n.isScrollable) x0 - n.scrollX else x0
-        val childBaseY = if (n.isScrollable) y0 - n.scrollY else y0
+        val childBaseY = if (n.isScrollable) y0 - scene.shownScrollY(n) else y0
         val nextOpaque = parentOpaque && effAlpha >= 0.999f
         for (c in n.children) {
             if (!collectBackdropSubtreeBounds(

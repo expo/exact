@@ -124,7 +124,7 @@ impl Transitions {
             let mut timing = None;
             let mut times = 0;
             for &part in &parts[..nparts] {
-                if let Ok(t) = time(part) {
+                if let Some(t) = word::time(part) {
                     match times {
                         0 => duration = t,
                         1 => delay = t,
@@ -173,6 +173,9 @@ impl Transitions {
             t.validate().map_err(ParseError::Invalid)?;
             if disabled {
                 return Ok(Transitions::NONE);
+            }
+            if !multiple_declarations {
+                return Ok(Transitions(vec![t]));
             }
             out.push(t);
         }
@@ -279,6 +282,9 @@ fn transition_property_ascii_ci(part: &str) -> Option<TransitionProperty> {
     if bytes.len() > 32 || !bytes.is_ascii() {
         return None;
     }
+    if !bytes.iter().any(u8::is_ascii_uppercase) {
+        return TransitionProperty::from_name(part);
+    }
     let mut lower = [0u8; 32];
     for (dst, &src) in lower.iter_mut().zip(bytes) {
         *dst = src.to_ascii_lowercase();
@@ -297,21 +303,28 @@ fn linear_stops(inner: &str) -> Option<Vec<LinearStop>> {
     let mut raw_args = 0usize;
     for raw in split_top_level(inner, ',') {
         raw_args += 1;
-        let arg = raw.trim();
-        let mut fields = arg.split_whitespace();
+        // CSS white space is ASCII's: a no-break space separates nothing.
+        let mut fields = raw.split_ascii_whitespace();
         let first = fields.next()?;
-        let output = word::number(first)?;
-        let Some(p1) = fields.next() else {
+        let (second, third) = (fields.next(), fields.next());
+        if fields.next().is_some() {
+            return None;
+        }
+        // `<number> && <percentage>{0,2}` (CSS Easing 2 §2.1): the number
+        // comes before the positions or after them, not between two of them.
+        let (output, p1, p2) = match (word::number(first), second, third) {
+            (Some(output), p1, p2) => (output, p1, p2),
+            (None, Some(last), None) => (word::number(last)?, Some(first), None),
+            (None, Some(p2), Some(last)) => (word::number(last)?, Some(first), Some(p2)),
+            (None, None, _) => return None,
+        };
+        let Some(p1) = p1 else {
             stops.push(LinearStop {
                 input: f64::NAN,
                 output,
             });
             continue;
         };
-        let p2 = fields.next();
-        if fields.next().is_some() {
-            return None;
-        }
         for field in std::iter::once(p1).chain(p2) {
             let input = field
                 .strip_suffix('%')
@@ -391,6 +404,48 @@ fn fixed_numbers<const N: usize>(inner: &str) -> Option<[f64; N]> {
 mod tests {
     use super::*;
     use crate::property::Property;
+
+    /// A `linear()` stop is `<number> && <percentage>{0,2}` (CSS Easing 2
+    /// §2.1): its positions may come before its number, as in Chrome, but a
+    /// number between two positions is no stop.
+    #[test]
+    fn a_linear_stops_positions_may_come_before_its_number() {
+        let curve = |text: &str| {
+            let parsed = Transitions::parse(&format!("opacity 1s {text}")).unwrap();
+            let TimingFunction::Easing(Easing::PiecewiseLinear(stops)) = &parsed.0[0].timing else {
+                panic!("{text}")
+            };
+            stops
+                .iter()
+                .map(|stop| (stop.input, stop.output))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            curve("linear(0, 25% 0.5, 1)"),
+            [(0.0, 0.0), (0.25, 0.5), (1.0, 1.0)]
+        );
+        assert_eq!(
+            curve("linear(0, 25% 75% 0.5, 1)"),
+            curve("linear(0, 0.5 25% 75%, 1)")
+        );
+        assert_eq!(curve("linear(25% 0, 1)"), curve("linear(0 25%, 1)"));
+        assert_eq!(
+            curve("LINEAR(0, 25% 0.5, 1)"),
+            curve("linear(0, 0.5 25%, 1)")
+        );
+        for text in [
+            "opacity 1s linear(0, 25% 0.5 75%, 1)",
+            "opacity 1s linear(25%, 1)",
+            "opacity 1s linear(0, 25% 50%, 1)",
+            "opacity 1s linear(0, 25% 50% 75% 0.5, 1)",
+            "opacity 1s linear(0, 0.5 0.7, 1)",
+            "opacity 1s linear(0, 25%\u{a0}0.5, 1)",
+            "opacity 1s linear(0, 0.5\u{a0}25%, 1)",
+        ] {
+            assert!(Transitions::parse(text).is_err(), "{text}");
+        }
+        assert!(crate::Animations::parse("fade 1s linear(0, 25% 0.5, 1)").is_ok());
+    }
 
     #[test]
     fn spring_shorthand_refuses_non_finite_derived_coefficients() {

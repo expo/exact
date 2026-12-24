@@ -1,5 +1,6 @@
 //! Local documents (LLP 1253.002 D1 and D4 and LLP 1231.000 D20).
 use exact_core_plan::vocab::{NodeType, PropId};
+use exact_plan::EventKind::{Close, Load, Message, Navigate};
 use exact_plan::{BindingKind, EventKind, Opcode, Plan, StrId};
 use std::{fs, path::Path};
 
@@ -32,6 +33,11 @@ pub fn documents(
     if root.join("delivery.json").is_file() {
         return Err(format!("{host} iframe documents must ship with their plan. Remove delivery.json and distribute a new app bundle when the document changes."));
     }
+    let handlers: &[_] = if interactive {
+        &[Load, Message, Close, Navigate]
+    } else {
+        &[Load]
+    };
     for (index, node) in plan.nodes.iter().enumerate() {
         if node.node_type != NodeType::WebView as u8 {
             continue;
@@ -41,7 +47,7 @@ pub fn documents(
             closes,
             sandbox,
             src,
-        } = frame(plan, node, interactive, &refuse)?;
+        } = frame(plan, node, handlers, &refuse)?;
         match sandbox {
             Some("") if !messages && !closes => {}
             Some("allow-scripts") if messages => {}
@@ -57,13 +63,11 @@ pub fn documents(
             continue;
         };
         if let Some((header, _)) = src.split_once(',') {
-            if matches!(
-                header.to_ascii_lowercase().as_str(),
-                "data:text/html"
-                    | "data:text/html;charset=utf-8"
-                    | "data:text/html;base64"
-                    | "data:text/html;charset=utf-8;base64"
-            ) {
+            if header.eq_ignore_ascii_case("data:text/html")
+                || header.eq_ignore_ascii_case("data:text/html;charset=utf-8")
+                || header.eq_ignore_ascii_case("data:text/html;base64")
+                || header.eq_ignore_ascii_case("data:text/html;charset=utf-8;base64")
+            {
                 continue;
             }
         }
@@ -107,7 +111,7 @@ struct Frame<'a> {
 fn frame<'a>(
     plan: &'a Plan,
     node: exact_plan::NodesRow,
-    interactive: bool,
+    handlers: &[EventKind],
     refuse: impl Fn(&str) -> String,
 ) -> Result<Frame<'a>, String> {
     let literal = |expr| {
@@ -116,18 +120,18 @@ fn frame<'a>(
     };
     let mut messages = false;
     let mut closes = false;
+    let mut navigate = false;
     for id in node.handlers.iter() {
-        match plan.handler(id).event {
-            EventKind::Load => {}
-            EventKind::Message if interactive => messages = true,
-            EventKind::Close if interactive => closes = true,
-            event => {
-                return Err(refuse(&format!(
-                    "does not support the `{}=` handler. Remove it from the iframe",
-                    event.name()
-                )))
-            }
+        let event = plan.handler(id).event;
+        if !handlers.contains(&event) {
+            return Err(refuse(&format!(
+                "does not support the `{}=` handler. Remove it from the iframe",
+                event.name()
+            )));
         }
+        navigate |= event == Navigate;
+        messages |= event == Message;
+        closes |= event == Close;
     }
     let mut src = None;
     let mut sandbox = None;
@@ -154,6 +158,11 @@ fn frame<'a>(
             }
             _ => {}
         }
+    }
+    if navigate && (sandbox != Some("") || messages || closes) {
+        return Err(refuse(
+            r#"supports `navigate=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `navigate=` and use sandbox="allow-scripts" with `message=`"#,
+        ));
     }
     Ok(Frame {
         messages,
@@ -183,20 +192,16 @@ pub fn bundled_entry(plan: &Plan) -> Result<(Vec<usize>, &str), String> {
 }
 
 fn bundled_source(plan: &Plan, node: exact_plan::NodesRow) -> Result<&str, String> {
-    let page = frame(plan, node, true, |reason| {
+    let page = frame(plan, node, &[Load, Message], |reason| {
         format!("Bundled iframe {reason}.")
     })?;
-    let tokens = page
-        .sandbox
-        .unwrap_or_default()
-        .split_ascii_whitespace()
-        .collect::<Vec<_>>();
-    if !page.messages
-        || page.closes
-        || tokens.len() != 2
-        || !tokens.contains(&"allow-scripts")
-        || !tokens.contains(&"allow-same-origin")
-    {
+    let mut tokens = page.sandbox.unwrap_or_default().split_ascii_whitespace();
+    let ok_sandbox = matches!(
+        (tokens.next(), tokens.next(), tokens.next()),
+        (Some("allow-scripts"), Some("allow-same-origin"), None)
+            | (Some("allow-same-origin"), Some("allow-scripts"), None)
+    );
+    if !page.messages || !ok_sandbox {
         return Err(r#"A bundled page needs sandbox="allow-scripts allow-same-origin", a message handler and no close handler."#.into());
     }
     page.src

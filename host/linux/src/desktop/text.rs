@@ -21,7 +21,40 @@ pub(super) struct Run {
 }
 
 impl Run {
-    fn apply(&self, attrs: &pango::AttrList, from: u32) {
+    #[cfg(feature = "wayland-desktop")]
+    pub(super) fn plain_ink(self) -> Option<u32> {
+        let ink = self.ink.unwrap_or(0x202020ff);
+        (self.face.spacing == 0. && self.decoration == 0 && ink & 255 == 255).then_some(ink)
+    }
+
+    /// How far a glyph of this size can extend beyond its line.
+    #[cfg(feature = "wayland-desktop")]
+    pub(super) fn reach(&self) -> i32 {
+        self.face.size.ceil() as i32
+    }
+
+    #[cfg(feature = "wayland-desktop")]
+    pub(super) fn opening(size: u32, ink: u32) -> Self {
+        let mut run = Self {
+            ink: Some(ink),
+            ..Self::default()
+        };
+        run.face.size = size as f32;
+        run.whole()
+    }
+
+    pub(super) fn whole(mut self) -> Self {
+        self.end = u32::MAX;
+        self
+    }
+
+    pub(super) fn attributes(self) -> pango::AttrList {
+        let attrs = pango::AttrList::new();
+        self.apply(&attrs, 0);
+        attrs
+    }
+
+    pub(super) fn apply(&self, attrs: &pango::AttrList, from: u32) {
         let add = |mut attr: pango::Attribute| {
             attr.set_start_index(from);
             attr.set_end_index(self.end);
@@ -83,7 +116,7 @@ impl Run {
 pub(super) struct Font {
     pub row: f32,
     pub round: bool,
-    pub description: String,
+    pub theme: Option<pango::FontDescription>,
 }
 
 type LabelKey = (u32, u32, Paragraph, ResolvedStyle);
@@ -129,23 +162,30 @@ impl Font {
                 )
             })
             .then(|| {
-                let mut measure = self.measurer();
-                if exact_core_plan::lists::uses_window(plan) {
-                    measure.labels = Some(Box::default());
-                }
-                if let Some(face) = measure.context.font_description() {
-                    let _ = measure.context.load_font(&face);
+                let measure = self.for_plan(plan);
+                if let Some(face) = &self.theme {
+                    let _ = measure.context.load_font(face);
                 }
                 measure
             })
     }
 
+    pub(super) fn for_plan(&self, plan: &exact_plan::Plan) -> Measurer {
+        let mut measure = self.measurer();
+        if exact_core_plan::lists::uses_window(plan) {
+            measure.labels = Some(Box::default());
+        }
+        measure
+    }
+
     pub fn measurer(&self) -> Measurer {
         let context = pangocairo::FontMap::new().create_context();
         context.set_round_glyph_positions(self.round);
-        context.set_font_description(Some(&pango::FontDescription::from_string(
-            &self.description,
-        )));
+        let face = self
+            .theme
+            .clone()
+            .unwrap_or_else(|| pango::FontDescription::from_string("Sans 10"));
+        context.set_font_description(Some(&face));
         Measurer {
             labels: None,
             context,
@@ -316,20 +356,6 @@ impl Measurer {
     }
 }
 
-fn append(text: &mut String, raw: &str, space: u8) {
-    if matches!(space, 2 | 3) {
-        text.push_str(raw);
-        return;
-    }
-    for ch in raw.chars() {
-        if !ch.is_ascii_whitespace() || (ch == '\n' && space == 4) {
-            text.push(ch);
-        } else if !text.is_empty() && !text.ends_with([' ', '\n']) {
-            text.push(' ');
-        }
-    }
-}
-
 pub(super) fn runs(
     scene: &exact_scene::Snapshot,
     companion: &exact_core_engine::TerminalCompanion,
@@ -342,6 +368,9 @@ pub(super) fn runs(
     let mut stack = Vec::new();
     while let Some((id, inherited)) = first.take().or_else(|| stack.pop()) {
         let Some(item) = scene.item(id) else { continue };
+        if id != node && scene.display_none(id) {
+            continue;
+        }
         let palette = inherited.enter(companion, id);
         stack.extend(item.children.iter().rev().map(|&id| (id, palette)));
         let Some((_, raw)) = scene.row::<Text>(id) else {
@@ -354,7 +383,7 @@ pub(super) fn runs(
             title.reserve(raw.len());
             runs.reserve_exact(1);
         }
-        append(title, raw, m.white_space);
+        exact_core_plan::presentation::append_caption(title, raw, m.white_space);
         runs.push(from_meta(
             m,
             title.len() as u32,
@@ -401,6 +430,32 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
         attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
     }
     attrs
+}
+
+/// Break a presenter's own layout exactly where the measurement did, and
+/// return how far across its width the text sits.
+#[cfg(feature = "wayland-desktop")]
+pub(super) fn fit(layout: &pango::Layout, c: &Control, width: f32) -> (f32, ParagraphFacts) {
+    let face = c
+        .meta
+        .paragraph
+        .or_else(|| c.runs.first().map(|r| r.face))
+        .unwrap_or_default();
+    let wrap = !matches!(c.meta.white_space, 1 | 2);
+    layout.set_wrap(pango::WrapMode::WordChar);
+    layout.set_width(units(width));
+    if face.clamp != 0 || !wrap {
+        layout.set_ellipsize(pango::EllipsizeMode::End);
+    }
+    if face.clamp != 0 {
+        layout.set_height(-(face.clamp.min(i32::MAX as u32) as i32));
+    }
+    if face.balance && wrap {
+        balanced(layout, width.ceil() as i32);
+    }
+    let alignment = c.style.map_or(0, |s| s.alignment);
+    let align = crate::font::xalign(alignment, face.rtl == Some(true));
+    (align, face)
 }
 
 pub(super) fn draw_caption(

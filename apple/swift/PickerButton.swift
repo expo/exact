@@ -4,11 +4,15 @@ import UIKit
 class ScenePickerButton: UIButton {
   weak var host: SessionView?
 
+  func stillOwns(_ input: NativeTarget, in view: SessionView, at id: UInt32) -> Bool {
+    guard host === view, input.target.node == id, let snapshot = view.snapshot else { return false }
+    return !snapshot.inert(id) && snapshot.acceptsTarget(id, generation: input.target.generation)
+  }
+
   func presentation() -> (UIViewController, NativeTarget)? {
     guard let host, let id = UInt32(exactly: tag), host.views[id] === self,
-      isEnabled, let snapshot = host.snapshot, !snapshot.inert(id),
-      let target = snapshot.nativeTarget(id),
-      snapshot.acceptsTarget(id, generation: target.target.generation),
+      isEnabled, let target = host.snapshot?.nativeTarget(id),
+      stillOwns(target, in: host, at: id),
       let owner = sequence(first: next, next: { $0?.next }).compactMap({ $0 as? UIViewController })
         .first,
       owner.presentedViewController == nil, owner.view.window != nil
@@ -22,16 +26,16 @@ class ScenePickerButton: UIButton {
     owner.present(panel, animated: true)
   }
 
-  @discardableResult func deliver(_ target: NativeTarget, _ payload: String) -> Bool {
+  @discardableResult func deliver(
+    _ target: NativeTarget, _ payload: String,
+    events: [SceneNativeEvent] = [.controlinput, .controlchange]
+  ) -> Bool {
     let id = target.target.node
     guard let host, host.views[id] === self, isEnabled, window != nil,
-      let snapshot = host.snapshot, !snapshot.inert(id),
-      snapshot.acceptsTarget(id, generation: target.target.generation)
+      stillOwns(target, in: host, at: id)
     else { return false }
-    // Queue both events against the same selection before either action can redraw.
-    let runs = [SceneNativeEvent.controlinput, .controlchange].filter {
-      host.postNativeInput(target, $0, value: payload)
-    }.count
+    // Queue the entire selection before either action can redraw.
+    let runs = events.count { host.postNativeInput(target, $0, value: payload) }
     for _ in 0..<runs { host.runPosted(shown: true) }
     return runs > 0
   }

@@ -12,9 +12,7 @@ final class AppRouteSheets {
   private var takeAgain = false
   private var retryAfterDrain = false
 
-  @MainActor func retry(_ host: SessionView) {
-    if retryAfterDrain { settle(host) }
-  }
+  @MainActor func retry(_ host: SessionView) { if retryAfterDrain { settle(host) } }
 
   func retryAttachment() { retryAfterDrain = true }
 
@@ -43,12 +41,11 @@ final class AppRouteSheets {
         pending = []
         return nil
       }
-      switch presentation {
-      case .sheet, .modaloncompact, .inspector:
+      if presentation == .sheet || presentation == .modaloncompact || presentation == .inspector {
         stacks.append(pages)
-      case .fullscreen:
+      } else if presentation == .fullscreen {
         if !stacks.isEmpty { stacks[stacks.count - 1].append(contentsOf: pages) }
-      default:
+      } else {
         pending = []
         return nil
       }
@@ -111,10 +108,12 @@ final class AppRouteSheets {
         if index == windows.count {
           let parent = front ?? document
           let available = parent.contentView?.frame.size ?? host.frame.size
+          var width = MacFormWidth()
           var height = MacRouteHeight()
           let initial = height.open(root.route, CGFloat(node.height), parent)
+          let defaultWidth = min(available.width, max(1, CGFloat(node.width)))
           let size = CGSize(
-            width: min(available.width, max(1, CGFloat(node.width))),
+            width: width.open(root.route, defaultWidth, parent),
             height: min(available.height, max(1, initial)))
           // AppKit constrains resizable sheets to the available screen.
           var style: NSWindow.StyleMask = [.titled]
@@ -128,6 +127,7 @@ final class AppRouteSheets {
           host.shortcutInput.cancel()
           windows.append(sheet)
           sheet.sizing = height
+          sheet.widthRequest = width
           sheet.start(host, root, parent)
           host.movePointerTracking(from: previous)
         }
@@ -136,7 +136,10 @@ final class AppRouteSheets {
       host.keyViewLoopDirty = true
     }
     chromeChanged = false
-    if !windows.isEmpty { syncRouteToolbars(host, snapshot) }
+    if !windows.isEmpty {
+      syncRouteToolbars(host, snapshot)
+      syncMacSubtitles(host, snapshot)
+    }
   }
 
   @MainActor func ended(_ sheet: MacRouteSheet, _ host: SessionView) {
@@ -169,6 +172,7 @@ final class MacRouteSheet: NSWindow {
   weak var host: SessionView?
   var toolbarStorage: AnyObject?
   fileprivate var sizing = MacRouteHeight()
+  fileprivate var widthRequest = MacFormWidth()
   private let pane = AppRoutePane()
   private(set) var visit: UInt64 = 0
   private var pages: [ExactContentOwnerId] = []
@@ -205,17 +209,26 @@ final class MacRouteSheet: NSWindow {
 
   func showPages(_ entries: [ExactSceneEntry], _ snapshot: Snapshot) {
     guard let host else { return }
-    let next = entries.compactMap { entry -> ExactContentOwnerId? in
-      guard let node = snapshot.node(entry.node) else { return nil }
-      return ExactContentOwnerId(node: entry.node, generation: node.generation)
+    let next = entries.compactMap { entry in
+      snapshot.node(entry.node).map {
+        ExactContentOwnerId(node: entry.node, generation: $0.generation)
+      }
     }
     if let top = pages.last, next.last?.node != top.node || next.last?.generation != top.generation
     {
       host.routeOwners.stopMeasuring(top)
     }
-    let retained = Dictionary(uniqueKeysWithValues: next.map { ($0.node, $0.generation) })
-    for id in pages where retained[id.node] != id.generation {
-      releasePage(host, id)
+    let common = min(pages.count, next.count)
+    let firstChange =
+      (0..<common).first {
+        pages[$0].node != next[$0].node || pages[$0].generation != next[$0].generation
+      } ?? common
+    if firstChange < pages.count {
+      let retained = Dictionary(
+        uniqueKeysWithValues: next.dropFirst(firstChange).lazy.map { ($0.node, $0.generation) })
+      for id in pages.dropFirst(firstChange) where retained[id.node] != id.generation {
+        releasePage(host, id)
+      }
     }
     // A fullscreen root shares the pane but starts a new Back history.
     pushed =
@@ -240,27 +253,31 @@ final class MacRouteSheet: NSWindow {
       guard let host = self.host, !host.retired, let id = self.pages.last,
         host.routeOwners.pane(id.node, id.generation) === self.pane
       else { return }
-      if self.pages.count == 1 { self.sizing.fit(self, self.pane, id) }
+      var size = self.pane.bounds.size
+      self.widthRequest.fit(self, self.pane, &size)
+      if self.pages.count == 1 { self.sizing.fit(self, self.pane, id, &size) }
+      if size != self.pane.bounds.size { self.setContentSize(size) }
       host.reportRoute(id, content: self.pane)
     }
   }
 
   private func releasePage(_ host: SessionView, _ id: ExactContentOwnerId) {
-    if host.detachRoute(id, from: pane) {
-      host.reportRoute(id, content: nil)
-    }
+    if host.detachRoute(id, from: pane) { host.reportRoute(id, content: nil) }
   }
 
   func end(live: Bool) {
     host?.shortcutInput.cancel()
     if let host, host.pointerRoot === pane { host.pointerInput.cancel() }
     sizing = MacRouteHeight()
+    widthRequest = MacFormWidth()
     appearanceObservation = nil
     observation = nil
     pane.onLayout = nil
     if let host, live {
       for id in pages { releasePage(host, id) }
     }
+    pages.removeAll()
+    toolbarStorage = nil
     host = nil
     presenter?.endSheet(self)
     if !live { orderOut(nil) }
@@ -295,14 +312,16 @@ final class MacRouteSheet: NSWindow {
   override func keyDown(with event: NSEvent) {
     guard let host = inputHost, event.window == nil || event.window === self else { return }
     if event.keyCode == 53 && appOpenDialogsCount(host) == 0 {
-      cancelOperation(nil)
+      if !host.interest.dismiss(host) { cancelOperation(nil) }
       return
     }
     if !host.dispatchMacKeyEvent(event) { super.keyDown(with: event) }
   }
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-    !macVideoBlocksFocus(responder) && super.makeFirstResponder(responder)
+    guard !macVideoBlocksFocus(responder), super.makeFirstResponder(responder) else { return false }
+    if macFocusEvents { inputHost?.responderChanged(in: self) }
+    return true
   }
 
   override func selectKeyView(following view: NSView) {
@@ -331,21 +350,17 @@ final class MacRouteSheet: NSWindow {
     super.selectPreviousKeyView(sender)
   }
 
-  override func cancelOperation(_ sender: Any?) {
-    _ = inputHost?.performNavigationBack()
-  }
+  override func cancelOperation(_ sender: Any?) { _ = inputHost?.performNavigationBack() }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-      let host = inputHost
+      let host = inputHost, let key = event.charactersIgnoringModifiers
     {
-      if event.charactersIgnoringModifiers == "." {
+      if key == "." {
         cancelOperation(nil)
         return true
       }
-      if event.charactersIgnoringModifiers == "[", appMenuAllowsBack(host) {
-        return host.performNavigationBack()
-      }
+      if key == "[", appMenuAllowsBack(host) { return host.performNavigationBack() }
     }
     return super.performKeyEquivalent(with: event)
   }

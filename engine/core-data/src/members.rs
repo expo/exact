@@ -1,8 +1,5 @@
 //! Member identities belong to the resource, independent of list order or request lifetime.
 use super::*;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use alloc::rc::Rc;
 use core::cell::{OnceCell, RefCell};
 mod sweeps;
@@ -65,8 +62,11 @@ impl Positions {
     }
 }
 
+const WRITE_BLOCK: usize = 16;
+
 pub(super) struct Family {
     pub dependent_join: bool,
+    pub visit_inputs: bool,
     pub list: Vec<Step>,
     pub key: Vec<Step>,
     pub initial: Value,
@@ -304,6 +304,75 @@ impl Live {
     }
 }
 
+/// Only books with keyed app calls keep encodings, indexed by resource.
+pub(super) struct Writes<const W: usize>([BTreeMap<usize, Box<[String]>>; W]);
+
+impl<const W: usize> Default for Writes<W> {
+    fn default() -> Self {
+        Self(core::array::from_fn(|_| BTreeMap::new()))
+    }
+}
+
+impl<const W: usize> Writes<W> {
+    pub(super) fn install(
+        &mut self,
+        index: usize,
+        live: &mut Live,
+        payload: Box<dyn core::any::Any>,
+    ) {
+        if let Some(writes) = self.0.first_mut() {
+            match payload.downcast_ref::<Land>() {
+                Some(reply) if reply.failed == 0 => {
+                    if let Some(blocks) = writes.get_mut(&index) {
+                        reply.invalidate(live, blocks);
+                    }
+                }
+                _ => {
+                    writes.remove(&index);
+                }
+            }
+        }
+        install(live, payload);
+    }
+
+    /// A small list or a lone answer uses the VM aggregate. Between answers
+    /// the blocks let the log reuse unchanged positions without building it.
+    pub(super) fn call_write(&mut self, index: usize, live: &Live, out: &mut String) -> bool {
+        if live.failed() {
+            return false;
+        }
+        let writes = &mut self.0[0];
+        let order = &live.order;
+        if order.len() <= WRITE_BLOCK || live.pending == 0 && !writes.contains_key(&index) {
+            out.clear();
+            exact_core_eval::untyped(live.aggregate(), out);
+            return true;
+        }
+        let blocks = writes
+            .entry(index)
+            .or_insert_with(|| vec![String::new(); order.len().div_ceil(WRITE_BLOCK)].into());
+        for (i, block) in blocks.iter_mut().enumerate() {
+            if !block.is_empty() {
+                continue;
+            }
+            let start = i * WRITE_BLOCK;
+            let end = (start + WRITE_BLOCK).min(order.len());
+            for pos in start..end {
+                block.push(if pos == 0 { '[' } else { ',' });
+                exact_core_eval::untyped(live.value(order[pos]), block);
+            }
+            if end == order.len() {
+                block.push(']');
+            }
+        }
+        *out = blocks.concat();
+        if live.pending == 0 {
+            writes.remove(&index);
+        }
+        true
+    }
+}
+
 impl Family {
     fn join_reads<'a>(&self, scope: &'a mut dyn Scope) -> Option<&'a mut BTreeSet<usize>> {
         self.dependent_join.then(|| scope.reads()).flatten()
@@ -327,7 +396,30 @@ impl Family {
         };
         let key_pc = self.key.last().map_or(0, |step| step.pc);
         let mut same_order = prior.is_none() && items.len() == self.live.order.len();
+        let mut cancel = Vec::new();
         let mut live = (!same_order).then(|| {
+            if items.is_empty() {
+                // A settled reply no longer needs cancellation. Preserve ordinals across remounts.
+                cancel.extend(
+                    self.live
+                        .by_id
+                        .iter()
+                        .enumerate()
+                        .filter(|(id, _)| prior.is_none_or(|p| !p.updates.contains_key(id)))
+                        .filter_map(|(_, slot)| slot.as_deref()?.asked.active),
+                );
+                return Live {
+                    join_reads: Rc::clone(&self.live.join_reads),
+                    ordinals: Rc::clone(&self.live.ordinals),
+                    #[cfg(test)]
+                    visited: self.live.visited.clone(),
+                    #[cfg(any(test, debug_assertions))]
+                    writes: self.live.writes.clone(),
+                    #[cfg(debug_assertions)]
+                    reads: self.live.reads.clone(),
+                    ..Live::default()
+                };
+            }
             let mut draft = self.live.clone_draft();
             if let Some(reply) = prior {
                 draft.install_reply(reply.clone());
@@ -337,11 +429,11 @@ impl Family {
         // Only holes from the previous turn can be reused, in ascending order.
         let mut free = (0..self.live.by_id.len()).filter(|&i| self.live.by_id[i].is_none());
         let (mut positions, mut order) = (Vec::new(), Vec::new());
-        if !same_order {
-            positions.resize(self.live.by_id.len(), Positions::Empty);
+        if let Some(draft) = &live {
+            positions.resize(draft.by_id.len(), Positions::Empty);
             order.reserve(items.len());
         }
-        let (mut calls, mut cancel, mut changed) = (BTreeMap::new(), Vec::new(), false);
+        let (mut calls, mut changed) = (BTreeMap::new(), false);
         let (mut argument_reads, mut unique_seen) = (BTreeSet::new(), 0usize);
         for (i, item) in items.iter().enumerate() {
             let keyed = run(
@@ -398,6 +490,9 @@ impl Family {
                 unique_seen += 1;
                 id
             };
+            if self.visit_inputs && !scope.enter_visit(item)? {
+                continue;
+            }
             // Keep the list and keys' reads apart until every element has its key.
             if let Some(reads) = self.join_reads(scope) {
                 core::mem::swap(reads, &mut argument_reads);
@@ -467,7 +562,7 @@ impl Family {
             }
             if unique_seen < live.keys.len() {
                 let mut dropped = Vec::new();
-                Rc::make_mut(&mut live.keys).retain(|_, &mut id| {
+                let mut keep = |id: usize| {
                     if !positions[id].as_slice().is_empty() {
                         return true;
                     }
@@ -475,7 +570,20 @@ impl Family {
                         dropped.push((id, cap));
                     }
                     false
-                });
+                };
+                if unique_seen < live.keys.len() - unique_seen {
+                    let mut compact = FastMap::default();
+                    #[cfg(not(exact_core_no_std))]
+                    compact.reserve(unique_seen);
+                    compact.extend(
+                        live.keys
+                            .iter()
+                            .filter_map(|(k, &id)| keep(id).then(|| (k.clone(), id))),
+                    );
+                    live.keys = Rc::new(compact);
+                } else {
+                    Rc::make_mut(&mut live.keys).retain(|_, &mut id| keep(id));
+                }
                 dropped.sort_unstable_by_key(|(id, _)| *id);
                 cancel.extend(dropped.into_iter().map(|(_, cap)| cap));
             }
@@ -532,8 +640,10 @@ impl Edit {
         const MEMBERS: bool,
         const PAGINATED: bool,
         const F: usize,
+        const W: usize,
+        const OWNERS: usize,
     >(
-        data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F>,
+        data: &Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>,
         plan: &Plan,
         changes: Vec<(usize, Box<dyn core::any::Any>)>,
         turn: &mut Turn<'_>,
@@ -605,6 +715,16 @@ pub(super) fn indexed_family(plan: &Plan, region: u32) -> Option<usize> {
 }
 
 impl Land {
+    fn invalidate(&self, live: &Live, blocks: &mut [String]) {
+        for (&id, update) in &self.updates {
+            if update.value.is_some() {
+                for &pos in live.positions[id].as_slice() {
+                    blocks[pos / WRITE_BLOCK].clear();
+                }
+            }
+        }
+    }
+
     pub(super) fn positions(&self, live: &Live) -> BTreeMap<usize, Value> {
         let mut items = BTreeMap::new();
         for (&id, update) in &self.updates {
@@ -703,34 +823,8 @@ impl Scope for Parameters<'_> {
             .cloned()
             .ok_or(Trap::BadParam { pc, index })
     }
-    fn slot(&mut self, id: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap> {
-        self.0.slot(id, pc)
-    }
-    fn derive(&mut self, id: u32, pc: usize) -> Result<Value, Trap> {
-        self.0.derive(id, pc)
-    }
-    fn resource(&mut self, id: u32, part: ResourcePart, pc: usize) -> Result<Value, Trap> {
-        self.0.resource(id, part, pc)
-    }
-    fn mutation(&mut self, id: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
-        self.0.mutation(id, failed, pc)
-    }
-    fn resource_failure(&mut self, id: usize, pc: usize) -> Result<Value, Trap> {
-        self.0.resource_failure(id, pc)
-    }
-    fn mutation_failure(&mut self, id: usize, pc: usize) -> Result<Value, Trap> {
-        self.0.mutation_failure(id, pc)
-    }
-    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
-        self.0.executable(id)
-    }
-    fn cut(&self, region: Option<u32>) -> Option<u16> {
-        self.0.cut(region)
-    }
-    fn clock(&mut self) -> Option<f64> {
-        self.0.clock()
-    }
-    fn routes(&self) -> Option<&exact_core_eval::routes::Routes> {
-        self.0.routes()
-    }
+    exact_core_eval::forward_scope!(0;
+        slot, derive, resource, mutation, resource_failure, mutation_failure,
+        executable, cut, clock, routes,
+    );
 }

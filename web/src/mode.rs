@@ -82,7 +82,7 @@ fn chain(plan: &Plan, site: NodesId) -> Vec<Pin> {
     let mut pins = Vec::new();
     for site in ancestry(plan, Some(site)) {
         let node = plan.node(site);
-        let bindings = node.bindings.iter().map(|id| plan.binding(id));
+        let bindings = crate::plan::bindings(plan, &node);
         pins.extend(bindings.filter(pin).map(|b| (node.arm, b.expr)));
     }
     pins.reverse();
@@ -338,7 +338,6 @@ pub(crate) fn ink_reach(plan: &Plan) -> Lowered<Vec<Ink>> {
         return Ok(reach);
     }
     let mut colors = vec![None; plan.nodes.len()];
-    let scope = |arm: Option<ArmsId>| arm.map_or_else(Scope::default, |id| Scope::at_arm(plan, id));
     for (site, node) in plan.nodes.iter().enumerate() {
         let pin = style(plan, &node, StyleId::Mode).is_some();
         let scheme = style(plan, &node, StyleId::ColorScheme).is_some();
@@ -350,8 +349,9 @@ pub(crate) fn ink_reach(plan: &Plan) -> Lowered<Vec<Ink>> {
                 let ancestor = plan.node(id);
                 let binding = style(plan, &ancestor, StyleId::TextColor)?;
                 let index = id.0 as usize;
-                let token = colors[index]
-                    .get_or_insert_with(|| ink_token(plan, &binding, &scope(ancestor.arm)));
+                let token = colors[index].get_or_insert_with(|| {
+                    ink_token(plan, &binding, &Scope::at_arm(plan, ancestor.arm))
+                });
                 Some((index, *token))
             })
             .collect();
@@ -361,7 +361,7 @@ pub(crate) fn ink_reach(plan: &Plan) -> Lowered<Vec<Ink>> {
         }
         let mut themed = false;
         let tuples = varies
-            .then(|| compose(plan, NodesId(site as u32), &scope(node.arm)))
+            .then(|| compose(plan, NodesId(site as u32), &Scope::at_arm(plan, node.arm)))
             .transpose()?
             .map_or_else(Tuples::new, |(_, set)| set);
         for (ancestor, token) in path.into_iter().rev() {
@@ -442,6 +442,7 @@ pub(crate) fn boundary_ink(
 pub(crate) struct Declaration {
     pub text: String,
     pub root_height: bool,
+    pub opaque_background: bool,
     pub paired: bool,
 }
 
@@ -456,12 +457,14 @@ pub(crate) fn leaf(
     let (style, names) = read(plan, b, value, first_tuple)?;
     let id = StyleId::from_bit(b.id as u32).expect("validated style");
     let mut first = Declaration {
-        text: styles::declaration(&style, id, plan)?,
+        text: styles::own_declaration(&style, id, plan)?,
         root_height: styles::root_value(&style),
+        opaque_background: id == StyleId::BackgroundColor && crate::ground::opaque(&style),
         paired: styles::paired_value(style.get(id)),
     };
     census.local_insets |= plan.facts.local_insets.get();
     let Some(name) = names.first().filter(|_| tuples.len() > 1) else {
+        crate::tint::apply(plan, id, &mut first.text);
         return Ok((first, !names.is_empty()));
     };
     let refuse = || {
@@ -481,13 +484,19 @@ pub(crate) fn leaf(
         first.paired |= styles::paired_value(other.get(id));
         arms.push((
             tuple,
-            styles::declaration(&other, id, plan).map_err(|_| refuse())?,
+            styles::own_declaration(&other, id, plan).map_err(|_| refuse())?,
         ));
     }
     census.local_insets |= plan.facts.local_insets.get();
     if arms.iter().all(|(_, css)| *css == first.text) {
+        crate::tint::apply(plan, id, &mut first.text);
         return Ok((first, true));
     }
+    // A role can color controls without defining its own input. Give fills a
+    // separate variable that falls back to inheritance in those modes.
+    let mixed = id == StyleId::AccentColor
+        && crate::tint::enabled(plan)
+        && arms.iter().any(|(_, css)| css.contains("--exact-accent"));
     let token = token_index(plan, name).ok_or_else(refuse)?;
     let row = &plan.theme[token];
     let property = styles::css_name(id);
@@ -502,13 +511,12 @@ pub(crate) fn leaf(
             "-{property}-{}",
             crate::chunk_api::digest(value.text().as_bytes())
         )
-    } else if Kind::of(row.kind) == Some(Kind::Type) {
+    } else if mixed || Kind::of(row.kind) == Some(Kind::Type) {
         format!("-{property}")
     } else {
         String::new()
     };
     let prefix = format!("{property}:");
-    let keywords = ["inherit", "initial", "unset", "revert", "revert-layer"];
     let (mut axes, mut stride) = (Vec::new(), 1);
     let slice = |t: usize| plan.theme_slices[row.slices.start as usize + t].value;
     for (i, axis) in plan.axes.iter().enumerate().rev() {
@@ -522,7 +530,7 @@ pub(crate) fn leaf(
         stride *= count;
     }
     let namespace = census.fragment_mode.as_deref().unwrap_or("--exact-mode-");
-    let literal_window = census.literal_window.is_some();
+    let literal_window = census.literal_window.is_some() && !mixed;
     let var = if literal_window && token == 0 {
         format!("{namespace}{suffix}")
     } else {
@@ -532,7 +540,7 @@ pub(crate) fn leaf(
     for (tuple, css) in arms {
         let css = css.strip_prefix(&prefix).ok_or_else(refuse)?;
         let value = css.strip_suffix(';').ok_or_else(refuse)?;
-        if value.contains(';') || keywords.contains(&value) {
+        if value.contains(';') || styles::CSS_WIDE_KEYWORDS.contains(&value) {
             return Err(refuse());
         }
         if literal_window && tuple == first_tuple {
@@ -551,7 +559,13 @@ pub(crate) fn leaf(
         } else {
             selector
         };
-        let rule = format!("{selector}{{{var}:{value}}}");
+        let rule = if mixed {
+            let fill =
+                crate::control_emission::choose(value.contains("--exact-accent"), "initial", value);
+            format!("{selector}{{{var}:{value};{var}-fill:{fill}}}")
+        } else {
+            format!("{selector}{{{var}:{value}}}")
+        };
         let old = census
             .mode_css
             .insert((format!("{selector}{suffix}"), token), rule.clone());
@@ -560,5 +574,10 @@ pub(crate) fn leaf(
         }
     }
     first.text = format!("{property}:var({var}{fallback});");
+    if mixed {
+        first.text += &crate::tint::fill(&format!("var({var}-fill,inherit)"));
+    } else {
+        crate::tint::apply(plan, id, &mut first.text);
+    }
     Ok((first, true))
 }

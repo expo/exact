@@ -1,6 +1,6 @@
 # Web emitter internals
 
-The [web emitter reference](README.md) describes what a build publishes.
+The [web emitter reference](REFERENCE.md) describes what a build publishes.
 This guide covers the emitter and its checks. The byte measurements below
 describe individual comparisons. See [the ratchets](ratchets/) for the
 current ceilings.
@@ -29,7 +29,7 @@ and window 22. Tests measure the same files with the `brotli` dev dependency.
 
 The input hash includes length-delimited source names and contents.
 The compiler's node map supplies each declaration's source range for the
-[development build](README.md#results-and-provenance). For example,
+[development build](REFERENCE.md#results-and-provenance). For example,
 `why(site, "/#0")` returns the range of hello's text declaration.
 
 ## Diagnostic records
@@ -359,8 +359,11 @@ title, and saving a loaded, unedited note sends the title the server returned.
 
 `web/tests/notes-refusals.json` records the build refusals encountered in order.
 `web/tests/notes-bytes/` bounds each production document in raw and Brotli
-bytes. The authored not-found document answers 404 (LLP 1172.011 E3) and opens the
-runner's state for its location, the not-found visit beneath the root.
+bytes. This check and `routes-bytes/` write the same letters for each module
+name, and zeros for the plan digest in the saved-reply key. Other letters there
+move the Brotli size of an equal page. The module with that key is listed as
+`kept`. The authored not-found document answers 404 (LLP 1172.011 E3) and opens
+the runner's state for its location, the not-found visit beneath the root.
 Hello, counter, products, draft, feed, saves and routes retain byte-identical
 production and development publications. This join adds no runtime module.
 
@@ -371,7 +374,7 @@ seeds (hourly).
 
 ## Route histories
 
-The route-history product (23 operations, words up to length four) runs against
+The route-history product (24 operations, words up to length four) runs against
 the emitted publication through the one comparison, described in
 `apps/web-fixture/routes/README.md`.
 

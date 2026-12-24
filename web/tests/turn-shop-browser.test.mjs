@@ -7,16 +7,18 @@ import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {shopSizes,shopActions,shopFailures} from './turn-shop-laws.mjs';
 const once=(s,a,b)=>{if(s.split(a).length!==2)throw Error('shop probe requires one hook: '+a);return s.replace(a,b)};
-const cardMapping='resources[0].value.map((a0,a1)=>[a0[0],(($parsed(a0,1)!==null)?$fixed($parsed(a0,1),2):"-")])';
+const cardMapping='resources[0].value.map((a0,a1)=>[a0[0],(m0=>((m0!==null)?$fixed(m0,2):"-"))($parsed(a0,1))])';
 const countedCard=cardMapping.slice(0,-1).replace('=>[','=>($work.calls++,[')+'))';
 describe('routed source turn costs',()=>{
  const modules=new Map();
- let temp,browser,server,html,release,served,n,invalidRow=false,requests=0;
+ let temp,browser,server,html,releaseDir,release,served,n,invalidRow=false,requests=0;
  beforeAll(async()=>{
   temp=mkdtempSync(resolve(tmpdir(),'exact-shop-turn-'));
   const run=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','turn','turn_fixture_publications'],{env:{...process.env,EXACT_TURN_OUTPUT:temp},stdout:'inherit',stderr:'inherit'});
   expect(await run.exited).toBe(0);
-  html=readFileSync(resolve(temp,'dev/turn-shop/index.html'),'utf8');release=readFileSync(resolve(temp,'release/turn-shop/index.html'),'utf8');
+  html=readFileSync(resolve(temp,'dev/turn-shop/index.html'),'utf8');
+  releaseDir=resolve(temp,'release/turn-shop');
+  release=readFileSync(resolve(releaseDir,'index.html'),'utf8');
   server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(req){
    const path=new URL(req.url).pathname;
    if(modules.has(path))return new Response(modules.get(path),{headers:{'content-type':'text/javascript'}});
@@ -29,7 +31,7 @@ describe('routed source turn costs',()=>{
  afterAll(async()=>{await browser?.close();server?.stop(true);if(temp)rmSync(temp,{recursive:true,force:true})});
  function instrument(s){
   if(s.includes('function $retain(old,next){'))s=once(s,'function $retain(old,next){','function $retain(old,next){$work.replyVisits++;');
-  s=once(s,'let cursor=parent.firstElementChild;for(const row of rows){','let cursor=parent.firstElementChild;for(const row of rows){$work.patchRows++;');
+  s=once(s,'let cursor=parent.firstElementChild,focus;for(const row of rows){','let cursor=parent.firstElementChild,focus;for(const row of rows){$work.patchRows++;');
   s=once(s,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){$work.cacheVisits++;');
   s=once(s,'const scopeNew=()=>({','const scopeNew=()=>($work.scopeOps++,{');
   s=once(s,'function scopeUse(kind,identity){','function scopeUse(kind,identity){$work.scopeOps++;');
@@ -62,7 +64,7 @@ describe('routed source turn costs',()=>{
  async function run(size,action,{seed=s=>s,releasing=false,hide=false,retry=false,invalid=false,releaseSource=release}={}){
   n=size;invalidRow=invalid;served=seed(releasing?releaseSource:instrument(html));
   // Time only app script, including every turn caused by a reply.
-  served=measured(served,releaseSource===release?resolve(temp,'release/turn-shop'):resolve(process.env.EXACT_SHOP_RELEASE_BEFORE,'..'));
+  served=measured(served,releaseSource===release?releaseDir:resolve(process.env.EXACT_SHOP_RELEASE_BEFORE,'..'));
   const {targetId,sessionId}=await browser.page(),send=(m,p={})=>browser.cdp.send(m,p,sessionId);
   const evaluate=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value};
   try{

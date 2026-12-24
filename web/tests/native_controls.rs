@@ -86,6 +86,56 @@ component App:
 }
 
 #[test]
+fn a_button_carries_its_other_titles_only_when_it_names_them() {
+    let button = |titles: &str, caption: &str| {
+        format!(
+            r#"component App:
+  state shown = false
+  state german = false
+  derive titles = german ? ["Ausblenden", "Zeichen anzeigen"] : ["Hide", "Reveal character"]
+  action toggle:
+    shown = !shown
+  action translate:
+    german = !german
+  view:
+    row align-items="baseline":
+      button testId="middle" press=toggle{titles}:
+        text (german ? (shown ? "Ausblenden" : "Zeichen anzeigen") : (shown ? "Hide" : "Reveal character")){caption}
+      button "Next" testId="next" press=translate
+"#
+        )
+    };
+    let html = publish(
+        "sizing-titles",
+        &button(" -exact-sizing-titles=titles", ""),
+        false,
+    );
+    assert!(
+        html.contains("data-exact-titles=\"\nHide\nReveal character\""),
+        "{html}"
+    );
+    // The titles take the caption's own font and spaces, and no gap of the button's.
+    let styled = button(
+        r#" -exact-sizing-titles=titles flex-direction="row" gap=20"#,
+        r#" font-size=32 white-space="pre""#,
+    )
+    .replace("Reveal character", "Reveal    character");
+    publish_one("sizing-titles-styled", &styled, false);
+    let hidden = button(r#" -exact-sizing-titles=["Hide", "Reveal character"]"#, "")
+        .replace("shown = false", "shown = true");
+    let html = publish_one("sizing-titles-hidden", &hidden, false);
+    assert!(html.contains("data-exact-titles"), "{html}");
+    for none in [
+        r#" -exact-sizing-titles=["", ` `]"#,
+        " -exact-sizing-titles=[]",
+        "",
+    ] {
+        let html = publish_one("no-sizing-titles", &button(none, ""), false);
+        assert!(!html.contains("data-exact-titles"), "{html}");
+    }
+}
+
+#[test]
 fn a_press_cue_selects_feedback_only_when_a_control_can_play_it() {
     let source = r#"component App:
   state count = 0
@@ -102,6 +152,7 @@ fn a_press_cue_selects_feedback_only_when_a_control_can_play_it() {
 "#;
     let html = publish("press-haptic", source, false);
     assert!(html.contains("navigator.vibrate"));
+    assert!(!html.contains("hapticCue"));
     let late = r#"component App:
   state shown = false
   action show:
@@ -151,6 +202,35 @@ fn a_press_cue_selects_feedback_only_when_a_control_can_play_it() {
 }
 
 #[test]
+fn a_haptic_command_publishes_without_a_press_listener() {
+    let source = r#"component App:
+  state count = 0
+  state unknown = "impact-unknown"
+  action save:
+    haptic(count > 0 ? "error" : "success")
+    count = count + 1
+  action refuse:
+    haptic("error")
+    count = 1 / count
+  action preview:
+    haptic("selection")
+    haptic("impact")
+    haptic(unknown)
+    haptic("impact-rigid")
+    haptic("warning")
+  view:
+    column:
+      button "Save" testId="save" press=save
+      button "Refuse" testId="refuse" press=refuse
+      button "Preview" testId="preview" press=preview
+      text `${count}` testId="count"
+"#;
+    let html = publish("haptic-command", source, false);
+    assert!(html.contains("navigator.vibrate"));
+    assert!(!html.contains("data-exact-press-haptic"));
+}
+
+#[test]
 fn select_native_element_and_options_publish() {
     for development in [false, true] {
         let html = publish(
@@ -161,7 +241,42 @@ fn select_native_element_and_options_publish() {
         assert!(html.contains("<select"));
         assert!(html.contains("<option"));
         assert!(!html.contains("type=\"select\""));
+        assert!(!html.contains("combobox"));
     }
+}
+
+#[test]
+fn select_uses_its_native_role_without_changing_a_sibling_input() {
+    let html = publish(
+        "select-roles",
+        r#"routes nav:
+  home "/" render=build
+  other "/other" render=build
+
+component App:
+  state format = "text"
+  action pick(value: string):
+    format = value
+  view:
+    column:
+      select aria-label="Format" role=(format == "text" ? "combobox" : "menu") value=format change=pick:
+        option "Text" value="text"
+        option "Image" value="image"
+      select aria-label="Extension" role="combobox":
+        option ".com"
+      input role="combobox" aria-label="Search" aria-expanded=false
+      link href="/other":
+        text top(nav).url
+"#,
+        false,
+    );
+    let (markup, _) = html.split_once("<script").unwrap();
+    assert_eq!(markup.matches("<select ").count(), 2);
+    for tag in markup.split("<select ").skip(1) {
+        let (attrs, _) = tag.split_once('>').unwrap();
+        assert!(!attrs.contains("role="), "{attrs}");
+    }
+    assert!(markup.contains(r#"role="combobox""#));
 }
 
 #[test]

@@ -118,17 +118,284 @@ fn session_rows_take_the_hosts_they_list() {
 #[test]
 fn help_and_input_schemas_explain_each_optional_host() {
     for (verb, action) in [
-        ("check", "checks Contract and skips target admission"),
+        ("check", "checks Contract and configured hosts"),
         ("build", "builds for the web"),
         ("dev", "serves the app interactively"),
+        ("test", "runs hostless"),
     ] {
         let op = exact_cli::operation(verb).unwrap();
         let help = exact_cli::help::verb(op);
         let host = &exact_cli::schema::input(op)["properties"]["host"];
-        assert!(help.contains(action), "{verb}: {help}");
         assert!(
-            host["description"].as_str().unwrap().contains(action),
+            help.contains(&format!("optional (with none, {action}).")),
+            "{verb}: {help}"
+        );
+        assert_eq!(
+            host["description"],
+            format!("When the host is null, the command {action}."),
             "{verb}: {host}"
         );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn live_ios_open_keeps_input_and_reads_out_of_replay() {
+    use exact_session_host::{About, Answer, Answered, Host, Record, Revisions, Through, Verdict};
+    use std::sync::Arc;
+
+    struct Device {
+        about: About,
+        dir: std::path::PathBuf,
+        reads: usize,
+        states: usize,
+        revisions: usize,
+        live: bool,
+        url: String,
+    }
+    impl Host for Device {
+        fn about(&self) -> &About {
+            &self.about
+        }
+
+        fn send(&mut self, record: Record) -> Answer {
+            // A refused answer keeps the last revisions that the host presented.
+            let refused = |message: &str| Answer {
+                at: Revisions {
+                    applied: 1,
+                    presented: 1,
+                },
+                result: Err(Box::new(exact_diag::Diagnostic::new(
+                    exact_diag::ids::SESSION_REFUSED,
+                    message,
+                ))),
+            };
+            let slow = || std::thread::sleep(std::time::Duration::from_millis(400));
+            let result = match record {
+                Record::Requests => Answered::Requests(vec![]),
+                Record::Cancelled if self.url == "/uncancelled" => {
+                    return refused("The host stopped after its first frame.");
+                }
+                Record::Revisions if self.url == "/stopped" => {
+                    return refused("The host stopped.");
+                }
+                Record::State(_) => {
+                    self.states += 1;
+                    if self.states > 2 {
+                        slow();
+                    }
+                    Answered::State(Ok(vec![(self.states != 2).to_string()]))
+                }
+                Record::Revisions => {
+                    self.revisions += 1;
+                    if self.revisions > 1 {
+                        slow();
+                    }
+                    Answered::Revisions
+                }
+                Record::Cancelled => Answered::Cancelled(vec![]),
+                Record::Url => Answered::Url("/".into()),
+                Record::OpenLive(url) => {
+                    self.live = true;
+                    self.url.clone_from(&url);
+                    if url == "/bad" {
+                        return refused("The first frame failed after clock setup.");
+                    }
+                    match exact_session_host::stage::read(&self.dir) {
+                        Ok(stage) if stage.name != "first scene" => {
+                            return refused(&format!("opened in the stage {}", stage.name));
+                        }
+                        _ => {}
+                    }
+                    Answered::Opened(Ok(url))
+                }
+                Record::Open(url) if !self.live => Answered::Opened(Ok(url)),
+                Record::Press(_) if self.live => Answered::Input {
+                    verdict: Verdict::Accepted,
+                    through: Through::Platform,
+                },
+                Record::Texts(id) => {
+                    self.reads += 1;
+                    if id == "slow" {
+                        slow();
+                    }
+                    Answered::Texts(vec![self.reads.to_string()])
+                }
+                Record::Clock { .. } if !self.live => Answered::Clocked { now_ms: 1. },
+                Record::Close => Answered::Closed,
+                Record::Build => Answered::Url("no build record".into()),
+                other => panic!("unexpected {other:?}"),
+            };
+            Answer {
+                at: Revisions::default(),
+                result: Ok(result),
+            }
+        }
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    std::fs::write(
+        app.join("app.contract"),
+        "component App\n  state on = true\n  view\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    let dir = exact_session::default_dir(app).unwrap();
+    let hosts = exact_session::Hosts::default().carrier(
+        "ios",
+        Arc::new(|_, dir| {
+            match exact_session_host::stage::read(dir) {
+                Ok(stage) if stage.name != "launch" => {
+                    return Err(format!("launched in the stage {}", stage.name))
+                }
+                _ => {}
+            }
+            let block = dir.with_file_name("block-stage");
+            if block.exists() {
+                let stage = dir.with_file_name("ios.open-stage.json");
+                std::fs::remove_file(&stage).unwrap();
+                std::fs::rename(block, stage).unwrap();
+            }
+            Ok(Box::new(Device {
+                dir: dir.to_owned(),
+                reads: 0,
+                states: 0,
+                revisions: 0,
+                live: false,
+                url: String::new(),
+                about: About {
+                    host: "ios".into(),
+                    platform: Some("ios".into()),
+                    refuses: vec![],
+                    design: String::new(),
+                },
+            }))
+        }),
+    );
+    let engine = exact_session::core_engine_for(app, &dir);
+    let server = exact_session::start_with(&dir, engine, hosts).unwrap();
+    let run = |line: &str| {
+        let args = line
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        exact_cli::run(&args, app)
+    };
+    // The launch leaves a directory where the next stage must be written.
+    std::fs::create_dir_all(dir.join("block-stage")).unwrap();
+    let failed = run("open ios / --live");
+    assert_ne!(failed.exit_code, 0, "{failed:?}");
+    assert_eq!(failed.result["checkpoint"], "", "{failed:?}");
+    std::fs::rename(dir.join("ios.open-stage.json"), dir.join("blocked-stage")).unwrap();
+    // An ordinary open after each failure proves that no live host remains.
+    for url in ["/bad", "/uncancelled"] {
+        let failed = run(&format!("open ios {url} --live"));
+        assert_ne!(failed.exit_code, 0, "{failed:?}");
+        assert_eq!(failed.result["checkpoint"], "", "{failed:?}");
+        let held = run("open ios /");
+        assert_ne!(held.result["checkpoint"], "live", "{held:?}");
+        assert_eq!(held.exit_code, 0, "{held:?}");
+        assert_eq!(run("close ios").exit_code, 0);
+    }
+    let open_handle = |line: &str, before: &str| {
+        let start = run(line);
+        assert_eq!(start.result["checkpoint"], before, "{start:?}");
+        let handle = start.result["handle"]["handle"].as_str().unwrap();
+        let done = run(&format!("wait {handle} --within 2000"));
+        assert_eq!(done.result["checkpoint"], "live", "{done:?}");
+    };
+    open_handle("open ios / --live --handle", "");
+    let press = run("press ios start");
+    assert_eq!(press.result["through"], "platform", "{press:?}");
+    assert_eq!(press.result["checkpoint"], "live");
+    // Three observations require the wait to notice changes without another input.
+    let wait = run("wait ios reading --shows 3 --within 2000");
+    assert_eq!(wait.exit_code, 0, "{wait:?}");
+    assert_eq!(run("show ios reading").result["texts"][0], "4");
+    // The reading ends after the bound, so nothing shows that the value was there in time.
+    let late = run("wait ios slow --shows 5 --within 100");
+    let missed = late.findings.first().map(|f| f.id.as_str());
+    assert_eq!(missed, Some("session.wait-missed"), "{late:?}");
+    assert_eq!(run("wait ios slow --shows 6 --within 0").exit_code, 0);
+    // The first reading decides: a later one is slow, and by then the app has changed.
+    for line in ["--state on --within 200", "--presented --within 200"] {
+        let first = run(&format!("wait ios {line}"));
+        assert_eq!(first.exit_code, 0, "{first:?}");
+    }
+    let once = run("wait ios --state on --within 0");
+    let missed = once.findings.first().map(|f| f.id.as_str());
+    assert_eq!(missed, Some("session.wait-missed"), "{once:?}");
+    // A later live open that fails keeps the live host and its app.
+    let failed = run("open ios /uncancelled --live");
+    assert_ne!(failed.exit_code, 0, "{failed:?}");
+    assert_eq!(failed.result["checkpoint"], "live", "{failed:?}");
+    assert_eq!(run("show ios reading").result["texts"][0], "7");
+    for line in [
+        "clock ios +1",
+        "clock ios settle",
+        "reopen ios live",
+        "set-token ios ink --value red",
+        "set-style ios reading --property gap --value 12",
+    ] {
+        let refused = run(line);
+        assert!(
+            refused.findings[0].message.contains("close ios"),
+            "{refused:?}"
+        );
+        assert_eq!(refused.result["checkpoint"], "live");
+    }
+    open_handle("open ios / --live --handle", "live");
+    open_handle("open ios / --handle", "live");
+    open_handle("open ios /stopped --handle", "live");
+    let stopped = run("wait ios 1 --presented --within 0");
+    let missed = stopped.findings.first().map(|f| f.id.as_str());
+    assert_eq!(missed, Some("session.wait-missed"), "{stopped:?}");
+    assert_eq!(run("close ios").exit_code, 0);
+    let read = run("requests ios");
+    assert!(read.result["checkpoint"]
+        .as_str()
+        .unwrap()
+        .starts_with("0."));
+    for url in ["/bad", "/"] {
+        let refused = run(&format!("open ios {url} --live"));
+        assert!(
+            refused.findings[0].message.contains("close ios"),
+            "{refused:?}"
+        );
+        assert_eq!(refused.result["checkpoint"], read.result["checkpoint"]);
+    }
+    let held = run("open ios /");
+    assert!(held.result["checkpoint"]
+        .as_str()
+        .unwrap()
+        .starts_with("1."));
+    assert_eq!(run("open ios / --live").findings[0].id, "session.refused");
+    for line in ["open / --live", "open web / --live"] {
+        assert_eq!(run(line).findings[0].id, "session.conflicting-arguments");
+    }
+    let client = exact_session::client::Client::connect(&dir).unwrap();
+    client
+        .call(exact_session::api::Op::Host {
+            host: "ios#2".into(),
+            record: serde_json::json!({"open_live": "/"}),
+        })
+        .unwrap();
+    assert_eq!(client.checkpoint(), "live");
+    let held = client.call(exact_session::api::Op::Host {
+        host: "ios#2".into(),
+        record: serde_json::json!({"clock": {"by_ms": 1.0}}),
+    });
+    let held = held.unwrap_err().message;
+    assert!(held.contains("close ios#2"), "{held}");
+    let asking = exact_session::client::Client::connect(&dir).unwrap();
+    let why = exact_session::api::Op::Why("ios#2/publication".into());
+    asking.call(why).unwrap();
+    assert_eq!(asking.checkpoint(), "live");
+    drop(asking);
+    assert_eq!(run("clock ios +1").result["now_ms"], 1.);
+    drop(client);
+    exact_session::close(&dir).unwrap();
+    if let exact_session::Started::New(handle) = server {
+        handle.join();
     }
 }

@@ -3,6 +3,8 @@
 mod action_duplicates;
 #[path = "navigation/applier_helpers.rs"]
 mod applier_helpers;
+#[path = "navigation_forms/observer.rs"]
+mod observer;
 #[path = "../../../tools/browser/cargo.rs"]
 mod tools;
 use exact_apple_tool::{
@@ -14,13 +16,100 @@ use exact_apple_tool::{
 use std::fs;
 #[test]
 fn alert_fixture_selects_native_presentation() {
-    let plan = contract::compile_path(&root().join("apps/apple-alerts/app.contract")).unwrap();
-    assert!(exact_apple_tool::selection::alerts(&plan));
-    let nested =
-        contract::compile_path(&root().join("apple/tool/tests/alerts/nested_sheet.contract"))
-            .unwrap();
-    assert!(exact_apple_tool::selection::alerts(&nested));
+    for source in [
+        "apps/apple-alerts/app.contract",
+        "apple/tool/tests/alerts/nested_sheet.contract",
+        "apple/tool/tests/alerts/rename.contract",
+    ] {
+        let plan = contract::compile_path(&root().join(source)).unwrap();
+        assert!(exact_apple_tool::selection::alerts(&plan), "{source}");
+        assert!(
+            !exact_apple_tool::selection::alert_default(&plan),
+            "{source}"
+        );
+    }
 }
+#[test]
+#[ignore = "sends hardware Return to a presented UIKit alert through XCTest"]
+fn return_uses_the_enabled_default_alert_action() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = tmp.path().join("app.contract");
+    // The Linux and Windows checks also build the base fixture.
+    let fixture = root().join("apps/apple-alerts");
+    let mut app = fs::read_to_string(fixture.join("app.contract")).map_err(|e| e.to_string())?;
+    app.push_str(r#"      button "Discard" commandfor="discard" command="show-modal" testId="discard"
+      dialog id="discard" role="alertdialog" aria-label="Discard edits?" close=closed:
+        text "Unsaved edits will be lost."
+        button "Delete" press=remove destructive=true commandfor="discard" command="close"
+        button "Weiter bearbeiten" commandfor="discard" command="close" -exact-return-presses="default" disabled=actionDisabled
+      button "Enable action" press=enableAction
+      button "Rename" commandfor="rename" command="show-modal" testId="rename"
+      dialog id="rename" role="alertdialog" aria-label="Rename":
+        input value=draft change=edit aria-label="Name"
+        button "Cancel" commandfor="rename" command="close"
+        button "Save" press=save commandfor="rename" command="close" -exact-return-presses="default" disabled=(draft == "A1")
+      button "Live" commandfor="live" command="show-modal" testId="live"
+      dialog id="live" role="alertdialog" aria-label="Rename while typing":
+        input bind=draft aria-label="Name"
+        button "Cancel" commandfor="live" command="close"
+        button "Save" press=save commandfor="live" command="close" -exact-return-presses="default" disabled=(draft == "A1")
+      button "Submit" commandfor="submit" command="show-modal" testId="submit"
+      dialog id="submit" role="alertdialog" aria-label="Submit a name":
+        input bind=draft submit=save aria-label="Name"
+        button "Cancel" commandfor="submit" command="close"
+        button "Done" press=keep commandfor="submit" command="close" -exact-return-presses="default" disabled=(saved != draft)
+      text saved testId="saved"
+  state draft = "A"
+  state saved = "old"
+  action edit(value: string):
+    draft = value
+  action save:
+    saved = draft
+  action enableAction:
+    actionDisabled = false
+"#);
+    fs::write(&source, app).map_err(|e| e.to_string())?;
+    fs::copy(fixture.join("app.json"), tmp.path().join("app.json")).map_err(|e| e.to_string())?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "apple-alerts",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alert-keys-{}", std::process::id()))?;
+    device.install(&product)?;
+    for seed in [false, true] {
+        let report = device.documents(&product)?.join("alerts.json");
+        let _ = fs::remove_file(&report);
+        let mut args = vec!["--alerts-suite", "--alert-default"];
+        if seed {
+            args.push("--first-button");
+        }
+        let pid = device.start(&product, &args)?;
+        let row = device.tree(&product, "alerts.json", pid)?;
+        device.stop(pid)?;
+        let failures = row["failures"].as_array().unwrap();
+        assert_eq!(failures.is_empty(), !seed, "{row}");
+        if seed {
+            assert!(
+                failures.iter().any(|v| v == "stage 1 preferred cancel"),
+                "{row}"
+            );
+        }
+    }
+    observer::observe(
+        &device.id,
+        tmp.path(),
+        include_str!("alerts/DefaultAction.swift"),
+        "Return",
+    )?;
+    device.delete()
+}
+
 #[test]
 #[ignore = "presents native alerts and sheets on a dedicated simulator"]
 fn alerts_equal_independent_controllers_and_actions_return_through_the_door() -> Result<()> {
@@ -29,14 +118,12 @@ fn alerts_equal_independent_controllers_and_actions_return_through_the_door() ->
     run(false)
 }
 fn run(development: bool) -> Result<()> {
-    let product = build::build_app(
-        Options {
-            simulator: true,
-            development,
-            reference: false,
-        },
-        "apple-alerts",
-    )?;
+    let options = Options {
+        simulator: true,
+        development,
+        reference: false,
+    };
+    let product = build::build_app(options, "apple-alerts")?;
     let mut device = Simulator::named(&format!("native-alerts-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
         device.install(&product)?;
@@ -112,23 +199,24 @@ fn run(development: bool) -> Result<()> {
                 failures.len()
             );
         }
-        let nested = build::build_app_core_from(
-            Options {
-                simulator: true,
-                development,
-                reference: false,
-            },
-            "apple-alerts",
-            &root().join("apple/tool/tests/alerts/nested_sheet.contract"),
-        )?;
-        device.install(&nested)?;
-        let _ = fs::remove_file(device.documents(&nested)?.join("alerts.json"));
-        let pid = device.start(&nested, &["--alerts-suite", "--nested-sheet"])?;
-        let row = device.tree(&nested, "alerts.json", pid);
-        device.stop(pid)?;
-        let row = row?;
-        assert_eq!(row["failures"], serde_json::json!([]), "{row}");
-        assert_eq!(row["comparisons"], 33, "{row}");
+        for (fixture, mode, comparisons) in [
+            ("nested_sheet", "--nested-sheet", 33),
+            ("rename", "--rename", 15),
+        ] {
+            let product = build::build_app_core_from(
+                options,
+                "apple-alerts",
+                &root().join(format!("apple/tool/tests/alerts/{fixture}.contract")),
+            )?;
+            device.install(&product)?;
+            let _ = fs::remove_file(device.documents(&product)?.join("alerts.json"));
+            let pid = device.start(&product, &["--alerts-suite", mode])?;
+            let row = device.tree(&product, "alerts.json", pid);
+            device.stop(pid)?;
+            let row = row?;
+            assert_eq!(row["failures"], serde_json::json!([]), "{fixture}: {row}");
+            assert_eq!(row["comparisons"], comparisons, "{fixture}: {row}");
+        }
         Ok(())
     })();
     let deleted = device.delete();
@@ -395,6 +483,7 @@ final class Snapshot {
 
 final class SceneContent: UIView { weak var host: SessionView? }
 extension DialogHost {
+    func installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController) {}
     func allowsRetiredAlertHandler() -> Bool { false }
     func auditDialogDetached(_ host: SessionView) {}
     func auditDialogInnerCover(_ content: SceneContent) {}
@@ -404,9 +493,9 @@ extension DialogHost {
 var reportedStacks: [[UInt32]] = []
 var queuedDialogCommands: [(UInt32, Bool)] = []
 #if DIALOG_COMMANDS
-func takeDialogCommands(_ s: UnsafeMutableRawPointer, _ ack: UnsafePointer<ExactSceneAcknowledgement>, _ ctx: UnsafeMutableRawPointer?, _ recv: @convention(c) (UnsafeMutableRawPointer?, UInt32, Bool) -> Void) -> Bool {
+func takeDialogCommands(_ s: UnsafeMutableRawPointer, _ ack: UnsafePointer<ExactSceneAcknowledgement>, _ ctx: UnsafeMutableRawPointer?, _ recv: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void) -> Bool {
     let pending = queuedDialogCommands; queuedDialogCommands.removeAll()
-    for (node, opens) in pending { recv(ctx, node, opens) }
+    for (node, opens) in pending { recv(ctx, node, opens ? 1 : 2, 0, 0, 0) }
     return true
 }
 func publishDialogStack(_ s: UnsafeMutableRawPointer, _ ptr: UnsafePointer<UInt32>?, _ count: Int) {
@@ -772,4 +861,267 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let _ = fs::remove_dir_all(&dir);
     outcome?;
     deleted
+}
+
+#[test]
+fn shared_component_body_slot_mounts_twice_in_renderer_and_is_refused() {
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_engine_api::{Engine, Metrics, StyledPlatform, Viewport};
+    use exact_plan::asm::Asm;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::{
+        ActionsRange, ArgsRange, BindingKind, BindingsRow, ComponentSlotsRow, ComponentUsesRow,
+        DerivesRange, EventKind, Opcode, Plan, RegionKind, SlotsRange, TypeKind, Value,
+    };
+    use exact_scene::{Kind, Snapshot};
+    use exact_schema::{NodeType, PropId};
+
+    struct FixedText;
+    impl StyledPlatform for FixedText {
+        fn measure(&self, _: &exact_scene::text::Measurement<'_>) -> Metrics {
+            Metrics::new(40., 20., 16.)
+        }
+    }
+
+    fn build(share_body: bool) -> (Plan, exact_plan::NodesId) {
+        let mut b = PlanBuilder::new(exact_schema::SCHEMA_DIGEST, 1);
+        let bool_ty = b.primitive(TypeKind::Bool);
+        let str_ty = b.primitive(TypeKind::String);
+        let init_tab = b.constant(&Value::str("status"));
+        let tab = b.slot("tab", str_ty, init_tab);
+        let mut dismiss_asm = Asm::new();
+        let done = b.str("done");
+        dismiss_asm.str(done).store_slot(tab);
+        let dismiss_code = b.code(dismiss_asm);
+        let dismiss = b.action("dismiss", &[], &[tab], dismiss_code);
+        let bool_code = |b: &mut PlanBuilder, v: bool| {
+            let mut a = Asm::new();
+            a.bool(v);
+            b.code(a)
+        };
+        let str_prop = |b: &mut PlanBuilder, id: PropId, text: &str| {
+            let s = b.str(text);
+            let mut a = Asm::new();
+            a.str(s);
+            BindingsRow {
+                kind: BindingKind::Prop,
+                id: id as u16,
+                expr: b.code(a),
+                written: true,
+            }
+        };
+        let mut unit_asm = Asm::new();
+        unit_asm.simple(Opcode::Unit);
+        let no_code = b.code(unit_asm);
+        let true_code = bool_code(&mut b, true);
+        let false_code = bool_code(&mut b, false);
+
+        let main = b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+        let mut row_asm = Asm::new();
+        let row_prefix = b.str("row-");
+        row_asm
+            .str(row_prefix)
+            .load_slot(tab)
+            .simple(Opcode::Concat);
+        let row_id = BindingsRow {
+            kind: BindingKind::Prop,
+            id: PropId::Id as u16,
+            expr: b.code(row_asm),
+            written: true,
+        };
+        b.node(
+            NodeType::View as u8,
+            Some(main),
+            None,
+            0,
+            &[row_id],
+            &[],
+            None,
+        );
+
+        let (_, k_arms) = b.region(RegionKind::When, None, None, 0, true_code, no_code, 2);
+        let k_arm = k_arms[0];
+        let p_a = b.derive("recurse", bool_ty, false_code);
+        b.set_derive_unsettled(p_a, Some(k_arm));
+        let def_b = if share_body {
+            b.component_def(
+                "B",
+                k_arm,
+                DerivesRange {
+                    start: p_a.0,
+                    len: 1,
+                },
+            )
+        } else {
+            let (_, kb_arms) = b.region(RegionKind::When, None, None, 0, true_code, no_code, 2);
+            let kb_arm = kb_arms[0];
+            let p_b = b.derive("recurse_b", bool_ty, false_code);
+            b.set_derive_unsettled(p_b, Some(kb_arm));
+            b.component_def(
+                "B",
+                kb_arm,
+                DerivesRange {
+                    start: p_b.0,
+                    len: 1,
+                },
+            )
+        };
+        let def_a = b.component_def(
+            "A",
+            k_arm,
+            DerivesRange {
+                start: p_a.0,
+                len: 1,
+            },
+        );
+        b.component_def_frame(
+            def_a,
+            SlotsRange { start: 0, len: 0 },
+            ActionsRange { start: 0, len: 0 },
+        );
+        let k_col = b.node(NodeType::View as u8, None, Some(k_arm), 0, &[], &[], None);
+        b.component_slot(ComponentSlotsRow {
+            def: def_a,
+            parent: Some(k_col),
+            arm: Some(k_arm),
+            order: 0,
+        });
+        let mut load_pa = Asm::new();
+        load_pa.load_derive(p_a);
+        let pa_code = b.code(load_pa);
+        let (_, when_arms) = b.region(
+            RegionKind::When,
+            Some(k_col),
+            Some(k_arm),
+            1,
+            pa_code,
+            no_code,
+            2,
+        );
+        b.component_use(
+            ComponentUsesRow {
+                def: def_b,
+                parent: None,
+                arm: Some(when_arms[0]),
+                order: 0,
+                args: ArgsRange { start: 0, len: 0 },
+            },
+            &[false_code],
+        );
+        let (_, f_arms) = b.region(RegionKind::When, None, None, 0, true_code, no_code, 2);
+        let f_arm = f_arms[0];
+        let warn_bindings = [
+            str_prop(&mut b, PropId::Id, "warn"),
+            str_prop(&mut b, PropId::Popover, "auto"),
+            str_prop(&mut b, PropId::AccessibilityRole, "alertdialog"),
+        ];
+        let warn = b.node(
+            NodeType::View as u8,
+            None,
+            Some(f_arm),
+            0,
+            &warn_bindings,
+            &[],
+            None,
+        );
+        let hide_bindings = [
+            str_prop(&mut b, PropId::Type, "button"),
+            str_prop(&mut b, PropId::Popovertarget, "warn"),
+            str_prop(&mut b, PropId::Popovertargetaction, "hide"),
+        ];
+        let hide = b.node(
+            NodeType::Control as u8,
+            Some(warn),
+            Some(f_arm),
+            0,
+            &hide_bindings,
+            &[(EventKind::Press, dismiss, &[])],
+            None,
+        );
+        b.component_use(
+            ComponentUsesRow {
+                def: def_b,
+                parent: Some(main),
+                arm: None,
+                order: 1,
+                args: ArgsRange { start: 0, len: 0 },
+            },
+            &[false_code],
+        );
+        let use_a = b.component_use(
+            ComponentUsesRow {
+                def: def_a,
+                parent: Some(main),
+                arm: None,
+                order: 2,
+                args: ArgsRange { start: 0, len: 0 },
+            },
+            &[true_code],
+        );
+        b.component_use_frame(use_a, &[], Some(f_arm));
+        let plan = b.finish().expect("valid framed plan");
+        (
+            Plan::decode(&plan.encode()).expect("decoded framed plan"),
+            hide,
+        )
+    }
+
+    fn mounted_alert_count(plan: &Plan) -> usize {
+        let mut engine = CoreEngine::new(
+            plan,
+            1,
+            HostInputs {
+                viewport: Viewport {
+                    width: 390.,
+                    height: 844.,
+                    font: 17.,
+                },
+                platform: Box::new(FixedText),
+                column: exact_kernel_style::style::metrics::column(),
+            },
+        )
+        .expect("engine");
+        engine.open("/").expect("open");
+        let mut snap = Snapshot::default();
+        while let Some(rev) = engine.take_revision().expect("revision") {
+            snap.apply(&rev).expect("apply");
+        }
+        let mut stack: Vec<u32> = snap.roots().to_vec();
+        let mut warn_parents = std::collections::BTreeSet::new();
+        while let Some(id) = stack.pop() {
+            if let Some(item) = snap.item(id) {
+                if item.node.kind == Kind::Button as u32 {
+                    warn_parents.insert(snap.parent(id).expect("hide button parent"));
+                }
+                stack.extend_from_slice(&item.children);
+            }
+        }
+        warn_parents.len()
+    }
+
+    let (shared, shared_hide) = build(true);
+    assert_eq!(
+        mounted_alert_count(&shared),
+        2,
+        "shared body arm must mount two live alertdialog occurrences for the single fill"
+    );
+    let shared_admit = exact_apple_stamp::popovers::inspect(&shared, |_, _| false);
+    assert!(
+        shared_admit.refused.contains(&shared_hide),
+        "admission must refuse hide target when shared body mounts alert twice: {:?}",
+        shared_admit.refused
+    );
+
+    let (unique, _unique_hide) = build(false);
+    assert_eq!(
+        mounted_alert_count(&unique),
+        1,
+        "separate body arm must mount exactly one alertdialog occurrence"
+    );
+    let unique_admit = exact_apple_stamp::popovers::inspect(&unique, |_, _| false);
+    assert!(
+        unique_admit.refused.is_empty() && !unique_admit.invalid_command,
+        "admission must accept single-mount control: {:?}",
+        unique_admit.refused
+    );
 }

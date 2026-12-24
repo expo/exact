@@ -1,14 +1,29 @@
-//! AppKit measures and displays the same resolved Markdown runs (LLP 1186.005 D1).
+//! Native hosts and the inline solver lay out the reader’s Markdown runs (LLP 1186.005 D1).
 use exact_core::layout_seam::{font_size, run_decorations, LayoutKind, OwnedTextRun};
 use exact_core::style_ir::ComputedStyle;
 
 pub(crate) fn runs(text: &str, style: &ComputedStyle) -> Vec<OwnedTextRun> {
+    let mut runs = styled(exact_markdown::pieces(text), style);
+    // Clearing the runs restores the source. A lone opening fence displays nothing.
+    if runs.is_empty() {
+        let font = font_size(LayoutKind::Text, style);
+        runs.push(OwnedTextRun {
+            size: font.points().max(1.0),
+            weight: font.weight,
+            leading: font.leading(),
+            ..Default::default()
+        });
+    }
+    runs
+}
+
+fn styled(pieces: Vec<exact_markdown::Piece>, style: &ComputedStyle) -> Vec<OwnedTextRun> {
     let font = font_size(LayoutKind::Text, style);
     let typography = style.typography();
     let authored = exact_schema::WhiteSpace::from_wire(typography.whitespace).unwrap_or_default();
     let whitespace = crate::viewport::text_white_space(false, true, authored) as u8;
     let decorations = run_decorations(style);
-    exact_markdown::pieces(text)
+    pieces
         .into_iter()
         .map(|piece| {
             let mut face = font.face;
@@ -31,6 +46,7 @@ pub(crate) fn runs(text: &str, style: &ComputedStyle) -> Vec<OwnedTextRun> {
                 leading: font.leading(),
                 whitespace,
                 letter_spacing: f32::from_bits(typography.spacing),
+                overflow_wrap: typography.overflow_wrap,
                 decorations: decorations | if piece.strike { 2 } else { 0 },
                 color_rgba: 0,
             }
@@ -38,8 +54,9 @@ pub(crate) fn runs(text: &str, style: &ComputedStyle) -> Vec<OwnedTextRun> {
         .collect()
 }
 
+#[cfg(exact_markdown_labels)]
 pub(crate) fn publish(
-    source: &str,
+    pieces: Vec<exact_markdown::Piece>,
     core: &exact_core::CoreSession,
     id: exact_core::SlotId,
     node: u32,
@@ -52,7 +69,7 @@ pub(crate) fn publish(
     let hyphens = crate::viewport::paragraph_hyphens(style.typography().hyphens);
     let mut text = String::new();
     let mut wire = Vec::new();
-    for run in runs(source, &style) {
+    for run in styled(pieces, &style) {
         let shown = hyphens.shown(run.text.into());
         if shown.is_empty() {
             continue;

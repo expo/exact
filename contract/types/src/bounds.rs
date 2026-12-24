@@ -87,6 +87,7 @@ impl Shapes {
     /// How deep a value of `t` can nest: 0 for a scalar, one more than what
     /// it holds for an option, list or record. `?` and an action are 0. A
     /// shape not yet measured counts 1, the least it can be.
+    #[inline]
     pub fn depth(&self, mut t: &Ty) -> u32 {
         let mut wrappers = 0;
         while let Ty::Option(inner) | Ty::List(inner) | Ty::BoundedList(inner, _) = t {
@@ -160,11 +161,42 @@ impl Shapes {
     }
 
     /// Refuse `t` if no target could hold a value of it as the runner does.
+    #[inline]
     pub fn bounded(&self, t: &Ty, span: Span) -> Result<(), TypeError> {
+        if !matches!(
+            t,
+            Ty::Option(_) | Ty::List(_) | Ty::BoundedList(_, _) | Ty::Record(_) | Ty::TaggedEnum(_)
+        ) {
+            return Ok(());
+        }
+        self.bounded_slow(t, span)
+    }
+
+    /// Whether no shape or enum has the name.
+    pub(crate) fn is_free(&self, name: &str) -> bool {
+        !self.map.contains_key(name) && !self.tagged_enums.contains_key(name)
+    }
+
+    /// `name`, or the first of `name2`, `name3`, … that no shape or enum has.
+    pub(crate) fn free_name(&self, name: &str) -> String {
+        std::iter::once(name.to_owned())
+            .chain((2..).map(|i| format!("{name}{i}")))
+            .find(|n| self.is_free(n))
+            .expect("more names than declarations")
+    }
+
+    fn bounded_slow(&self, t: &Ty, span: Span) -> Result<(), TypeError> {
         if let Some(inner) = option_in_option(t) {
+            // `some(none)` alone leaves a `?`, which no declaration can write.
+            let declared = if inner.is_complete() {
+                let name = self.free_name("Maybe");
+                format!("; declare `type {name} = {{ value: option<{inner}> }}` and write `{name}` for the inner `option<{inner}>`")
+            } else {
+                String::new()
+            };
             return err(
                 "type-option-option",
-                format!("`{t}` holds `option<{inner}>` directly inside an option, and `some(none)` would be `none` on the web: hold the inner option in a record field instead (`shape Maybe` with a field `value: option<{inner}>`)"),
+                format!("`{t}` holds `option<{inner}>` directly inside an option, and `some(none)` would be `none` on the web: hold the inner option in a record field instead{declared}"),
                 span,
             );
         }
@@ -182,16 +214,20 @@ impl Shapes {
     }
 }
 
-/// What the first option directly inside an option in `t` holds.
+/// What the innermost option directly inside an option in `t` holds, so that a
+/// record holding that option is itself allowed.
 fn option_in_option(mut t: &Ty) -> Option<&Ty> {
+    let mut found = None;
     loop {
         match t {
-            Ty::Option(inner) => match &**inner {
-                Ty::Option(held) => return Some(held),
-                next => t = next,
-            },
+            Ty::Option(inner) => {
+                if let Ty::Option(held) = &**inner {
+                    found = Some(&**held);
+                }
+                t = inner;
+            }
             Ty::List(inner) | Ty::BoundedList(inner, _) => t = inner,
-            _ => return None,
+            _ => return found,
         }
     }
 }

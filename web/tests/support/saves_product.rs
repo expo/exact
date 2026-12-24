@@ -91,8 +91,8 @@ pub fn product() -> Vec<Scenario> {
         .map(|(_, s)| s)
         .collect()
 }
-pub fn candidates() -> Vec<Scenario> {
-    let base = Scenario {
+pub fn base() -> Scenario {
+    Scenario {
         name: String::new(),
         mode: "queue".into(),
         count: 1,
@@ -111,7 +111,11 @@ pub fn candidates() -> Vec<Scenario> {
         continuation: true,
         automatic: false,
         case: String::new(),
-    };
+    }
+}
+
+pub fn candidates() -> Vec<Scenario> {
+    let base = base();
     let mut engine = vec![];
     for mode in ["newest", "queue", "parallel"] {
         for (count, sends) in [(1, 1), (1, 2), (2, 1)] {
@@ -410,7 +414,7 @@ pub fn refusal(s: &Scenario) -> Option<&'static str> {
     {
         Some("`option<option<?>>` holds")
     } else if s.case.is_empty() && s.assign && s.count * s.sends > 1 {
-        Some("mutation actions cannot mix sends and mutation assignments;")
+        Some("An action cannot send and assign the same mutation (`saved0`)")
     } else {
         None
     }

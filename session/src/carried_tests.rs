@@ -42,6 +42,32 @@ printf '%s\n' 'exact-carrier {"key":1,"reply":{"Called":{"Ok":[1]}}}' \
 }
 
 #[test]
+fn cancelling_queued_replies_preserves_order_and_releases_burst_capacity() {
+    let inbox = Inbox::default();
+    for key in 0..512 {
+        inbox.lock().slots.insert(key, None);
+        inbox.put(
+            0,
+            Heard::Answered(Answered {
+                key,
+                reply: Reply::Called(Ok(vec![])),
+            }),
+        );
+    }
+    for key in 128..384 {
+        inbox.cancel(key);
+    }
+    for expected in (0..128).chain(384..512) {
+        let Some(Heard::Answered(reply)) = inbox.next(Duration::ZERO) else {
+            panic!("missing answer {expected}")
+        };
+        assert_eq!(reply.key, expected);
+    }
+    assert!(inbox.next(Duration::ZERO).is_none());
+    assert!(inbox.lock().slots.capacity() <= 256);
+}
+
+#[test]
 fn process_loss_fails_only_pending_calls_and_the_next_ask_restarts() {
     let started = Cell::new(false);
     let mut channel = CarrierChannel::new(Box::new(move || {
@@ -243,6 +269,31 @@ fn retired_notices_cannot_answer_a_ticket_reused_by_the_next_process() {
     );
     channel.arm(false);
     assert!(woke.try_recv().is_err());
+}
+
+#[test]
+fn a_released_call_wakes_the_owner_once_no_pump_runs() {
+    let mut channel = CarrierChannel::waking(Box::new(|| shell("")), CarrierStarts::default());
+    let release = channel.release_notice();
+    let (wake, woke) = mpsc::channel();
+    let woken = || woke.try_iter().count();
+    // The app can release a call while the open handle still holds the host.
+    release();
+    channel.set_wake(Some(Arc::new(move || wake.send(()).unwrap())));
+    assert_eq!(woken(), 0);
+    channel.arm(false);
+    release();
+    assert_eq!(woken(), 1, "two releases need one turn");
+
+    assert!(channel.begin_pump(true));
+    release();
+    assert_eq!(woken(), 0, "the owner is still in its turn");
+    channel.arm(false);
+    assert_eq!(woken(), 1);
+    assert!(channel.begin_pump(true));
+    channel.arm(false);
+    assert_eq!(woken(), 0, "a taken release needs no more turns");
+    assert!(!channel.begin_pump(true));
 }
 
 fn repeated_answers(pending: u64, seed: bool) -> Result<(), String> {

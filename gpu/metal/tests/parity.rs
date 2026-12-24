@@ -24,7 +24,10 @@ fn parity_acceptance_100_instanced_quads() {
         ([255, 0, 0, 255], 9600),
         ([0, 255, 0, 255], 3200),
     ] {
-        assert_eq!(p.chunks_exact(4).filter(|x| *x == color).count(), count);
+        assert_eq!(
+            p.as_chunks::<4>().0.iter().filter(|x| **x == color).count(),
+            count
+        );
     }
 }
 #[test]
@@ -120,8 +123,10 @@ fn parity_repeated_bind_then_changed_bind() {
     let pixels = assert_byte_equal_with_wgpu(&[rebind_scene()]);
     assert_eq!(
         pixels[0]
-            .chunks_exact(4)
-            .filter(|x| *x == [0, 255, 0, 255])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|x| **x == [0, 255, 0, 255])
             .count(),
         3200
     );
@@ -181,8 +186,10 @@ fn parity_rebind_same_handle_in_different_slot() {
     let pixels = assert_byte_equal_with_wgpu(&[rebind_slot_scene()]);
     assert_eq!(
         pixels[0]
-            .chunks_exact(4)
-            .filter(|p| *p == [0, 255, 0, 255])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| **p == [0, 255, 0, 255])
             .count(),
         3200
     );
@@ -242,8 +249,10 @@ fn parity_repeated_pipeline_then_changed_pipeline() {
     let pixels = assert_byte_equal_with_wgpu(&[pipeline_change_scene()]);
     assert_eq!(
         pixels[0]
-            .chunks_exact(4)
-            .filter(|p| *p == [0, 255, 0, 255])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| **p == [0, 255, 0, 255])
             .count(),
         3200
     );
@@ -338,6 +347,39 @@ fn parity_texture_arrays_mips_and_samplers() {
     }
     let images = assert_byte_equal_with_wgpu(&[linear]);
     assert_eq!(images[0], [128, 128, 0, 255].repeat(16));
+}
+#[cfg(debug_assertions)]
+#[test]
+fn empty_direct_draws_skip_the_native_encoder() {
+    use Command::{Draw, DrawIndexed};
+    for indexed in [true, false] {
+        let mut frame = modes::frame(SampleCount::One, false, indexed);
+        let draw = frame
+            .commands
+            .iter()
+            .position(|c| matches!(c, DrawIndexed(..) | Draw(..)))
+            .unwrap();
+        let command = |span, instances| {
+            if indexed {
+                DrawIndexed(span, 0, instances)
+            } else {
+                Draw(span, instances)
+            }
+        };
+        let span = |start, end| Span { start, end };
+        frame.commands.splice(
+            draw..draw,
+            [
+                command(span(u32::MAX, u32::MAX), span(0, 1)),
+                command(span(0, u32::MAX), span(0, 0)),
+            ],
+        );
+        let recording = bake(&[frame]);
+        let mut device = exact_gpu_metal::MetalDevice::new(Default::default()).unwrap();
+        device.register_shaders(recording.metal_variants).unwrap();
+        replay(&mut device, &recording.frames);
+        assert_eq!(device.frame_record().calls.draws, 1);
+    }
 }
 #[test]
 fn parity_indexed_and_strip_draws() {
@@ -710,8 +752,13 @@ fn texture_upload_spans_two_staging_runs_with_padding() {
     let pitch = 4096;
     let mut bytes = vec![0xA5; (pitch * height) as usize];
     for (y, row) in bytes.chunks_exact_mut(pitch as usize).enumerate() {
-        for (x, pixel) in row[..(width * 4) as usize].chunks_exact_mut(4).enumerate() {
-            pixel.copy_from_slice(&[x as u8, y as u8, (y >> 8) as u8, 255]);
+        for (x, pixel) in row[..(width * 4) as usize]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            *pixel = [x as u8, y as u8, (y >> 8) as u8, 255];
         }
     }
     let texture = Handle::new(0, 1);

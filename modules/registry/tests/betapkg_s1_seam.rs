@@ -1,5 +1,6 @@
 //! The Apple adapters' seams, run in macOS executables:
 //!
+//! - the host and auth-session package receive browser results off the main queue;
 //! - `ExactClipboard.swift`'s `exactClipboardSanitize`, over the C ABI of the Rust sanitizer
 //!   linked as a static library, answers every shared vector
 //!   (`modules/packages/clipboard/vectors/sanitize.json`) as the Rust sanitizer does
@@ -141,11 +142,22 @@ fn reported_archive(messages: &str, name: &str) -> Option<PathBuf> {
 
 /// Emits the `ExactModules` runtime as a static library and module into `out`.
 fn runtime_module(out: &Path) -> PathBuf {
+    runtime_for(out, "macosx", MAC_TARGET)
+}
+
+fn runtime_for(out: &Path, sdk: &str, target: &str) -> PathBuf {
     let lib = out.join("libExactModules.a");
     run(Command::new("xcrun")
-        .args(["swiftc", "-emit-library", "-static", "-emit-module"])
+        .args([
+            "--sdk",
+            sdk,
+            "swiftc",
+            "-emit-library",
+            "-static",
+            "-emit-module",
+        ])
         .args(["-parse-as-library", "-module-name", "ExactModules"])
-        .args(["-swift-version", "6", "-target", MAC_TARGET, "-o"])
+        .args(["-swift-version", "6", "-target", target, "-o"])
         .arg(&lib)
         .arg("-emit-module-path")
         .arg(out.join("ExactModules.swiftmodule"))
@@ -222,6 +234,27 @@ fn run_driver(driver: &Path, lines: &[String], name: &str) -> Output {
 }
 
 #[test]
+#[ignore = "needs xcrun"]
+fn authentication_distinguishes_rejected_callbacks() {
+    let out = scratch().join("authorization-response");
+    std::fs::create_dir_all(&out).unwrap();
+    let runtime = runtime_module(&out);
+    let sdk = modules_root().join("apple-runtime");
+    let probe = out.join("probe");
+    run(Command::new("xcrun")
+        .args(["swiftc", "-swift-version", "6", "-target", MAC_TARGET, "-I"])
+        .arg(&out)
+        .arg(runtime)
+        .arg(sdk.join("ExactAppModules.swift"))
+        .arg(sdk.join("ExactSDK.swift"))
+        .arg(sdk.join("ExactAuthentication.swift"))
+        .arg(modules_root().join("registry/tests/betapkg_s1_authorization.swift"))
+        .arg("-o")
+        .arg(&probe));
+    run(&mut Command::new(probe));
+}
+
+#[test]
 #[ignore = "needs xcrun and builds a static library with cargo"]
 fn swift_clipboard_seam_answers_every_shared_vector() {
     let driver = CLIPBOARD.build(&[rust_static_library()]);
@@ -274,4 +307,126 @@ fn swift_keyboard_overlap_is_the_end_frame_inside_the_window() {
             && stdout.contains("ran 6 mismatches 4"),
         "{stdout}"
     );
+}
+
+#[test]
+#[ignore = "needs xcrun"]
+fn authentication_accepts_background_completions() {
+    let fixture = modules_root().join("registry/tests/authentication");
+    let out = scratch().join("authentication");
+    std::fs::create_dir_all(&out).unwrap();
+    let runtime = runtime_module(&out);
+    let stub = generate_swift6(&exact_pkg_auth_session::schema(), "core", "ExactModules").unwrap();
+    let stub_path = out.join("auth.swift");
+    std::fs::write(&stub_path, stub.content).unwrap();
+    let plist = out.join("Info.plist");
+    std::fs::write(
+        &plist,
+        r#"<plist version="1.0"><dict>
+        <key>ExactAuthenticationSchemes</key><array><string>org.example.auth</string></array>
+    </dict></plist>"#,
+    )
+    .unwrap();
+
+    // Keep the Objective-C completion type. A Swift stand-in can hide the actor check.
+    let session = out.join("Session.o");
+    run(Command::new("xcrun")
+        .args(["clang", "-fobjc-arc", "-target", MAC_TARGET, "-c"])
+        .arg(fixture.join("Session.m"))
+        .arg("-o")
+        .arg(&session));
+    let executable = out.join("probe");
+    run(Command::new("xcrun")
+        .args(["swiftc", "-swift-version", "6", "-target", MAC_TARGET])
+        .args(["-Osize", "-whole-module-optimization", "-I"])
+        .arg(&out)
+        .args(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT"])
+        .args(["-Xlinker", "__info_plist", "-Xlinker"])
+        .arg(plist)
+        .arg("-import-objc-header")
+        .arg(fixture.join("Session.h"))
+        .arg(session)
+        .arg(runtime)
+        .arg(fixture.join("Probe.swift"))
+        .arg(stub_path)
+        .arg(modules_root().join("packages/auth-session/swift/ExactAuthSession.swift"))
+        .arg(modules_root().join("apple-runtime/ExactAuthentication.swift"))
+        .arg("-o")
+        .arg(&executable));
+    run(&mut Command::new(executable));
+}
+
+#[test]
+#[ignore = "needs the macOS and iOS simulator SDKs with Translation"]
+fn translation_checks_the_sdk_and_requires_a_press_for_setup() {
+    use exact_module_schema::Target;
+    for (host, sdk_name, triple) in [
+        (
+            Target::Ios,
+            "iphonesimulator",
+            "arm64-apple-ios17.0-simulator",
+        ),
+        (Target::Macos, "macosx", MAC_TARGET),
+    ] {
+        let out = scratch().join("translation").join(sdk_name);
+        std::fs::create_dir_all(&out).unwrap();
+        let runtime = runtime_for(&out, sdk_name, triple);
+        let swift = || {
+            let mut command = Command::new("xcrun");
+            command
+                .args([
+                    "--sdk",
+                    sdk_name,
+                    "swiftc",
+                    "-swift-version",
+                    "6",
+                    "-target",
+                    triple,
+                    "-I",
+                ])
+                .arg(&out);
+            command
+        };
+        let sdk = modules_root().join("apple-runtime");
+        let app = out.join("libExactAppModules.a");
+        run(swift()
+            .args([
+                "-parse-as-library",
+                "-emit-library",
+                "-static",
+                "-emit-module",
+            ])
+            .args(["-module-name", "ExactAppModules", "-emit-module-path"])
+            .arg(out.join("ExactAppModules.swiftmodule"))
+            .arg(sdk.join("ExactAppModules.swift"))
+            .arg(sdk.join("ExactSDK.swift"))
+            .arg("-o")
+            .arg(&app));
+        let schema = exact_module_schema::local::translation::schema();
+        let package = modules_root().join("packages/translation");
+        let mut sources = std::collections::BTreeSet::new();
+        for slice in &schema.slices {
+            let file = out.join(format!("{}Bindings.swift", slice.name));
+            let stub = generate_swift6(&schema, &slice.name, "ExactModules").unwrap();
+            std::fs::write(&file, stub.content).unwrap();
+            sources.insert(file);
+            for source in slice.adapter_sources(host).unwrap() {
+                sources.insert(package.join(source));
+            }
+        }
+        // Check the Apple signatures before the offline probe supplies its own language assets.
+        run(swift().arg("-typecheck").args(&sources));
+        if host == Target::Ios {
+            continue;
+        }
+        let probe = out.join("offline");
+        run(swift()
+            .args(sources)
+            .arg(package.join("tests/Offline.swift"))
+            .arg(app)
+            .arg(runtime)
+            .arg("-o")
+            .arg(&probe));
+        run(&mut Command::new(probe));
+    }
 }

@@ -1,5 +1,6 @@
 //! CSS shorthands project literal choices into existing longhand bindings.
 use super::*;
+use crate::values::style_input;
 use contract_syntax::TemplatePart;
 use exact_kernel_style::style::sides as box_sides;
 
@@ -49,78 +50,82 @@ pub(crate) fn rows(name: &str) -> &'static [StyleId] {
 }
 
 pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, LowerError> {
-    let mut out = value.clone();
+    let value = style_input(value);
     // A longhand whose keywords the row does not hold: a literal keyword
     // becomes its number, anything else is the row's own value.
     let longhand = matches!(name, "column-count" | "column-rule-width");
-    match &mut out {
+    match value {
         // An unset arm of a conditional class clears each expanded longhand.
-        Expr::None(_) => {}
-        Expr::Str(text, span) if longhand => out = columns_longhand(name, text, *span)?,
+        Expr::None(_) => Ok(value.clone()),
+        Expr::Str(text, span) if longhand => columns_longhand(name, text, *span),
         Expr::Str(text, span) if name == "vertical-align" => {
-            out = vertical_align(text, *span)?[index].clone()
+            Ok(vertical_align(text, *span)?[index].clone())
         }
-        Expr::Number(n, span) if name == "vertical-align" => {
-            out = if index == 0 {
-                Expr::Str("baseline".into(), *span)
-            } else {
-                Expr::Number(*n, *span)
-            };
-        }
-        Expr::Str(text, span) if name == "font" => out = font(text, *span)?[index].clone(),
-        Expr::Str(text, span) if name.ends_with("-timeline") => {
-            out = Expr::Str(timeline(name, text, *span)?[index].clone(), *span);
-        }
-        Expr::Number(_, span) if name == "font" => return font("", *span).map(|_| out),
-        Expr::Number(n, span) if name == "column-count" && *n < 1.0 => {
-            return err(
-                "lower-attr-value",
-                "`column-count` is a positive integer or `auto`",
-                *span,
-            );
-        }
+        Expr::Number(n, span) if name == "vertical-align" => Ok(if index == 0 {
+            Expr::Str("baseline".into(), *span)
+        } else {
+            Expr::Number(*n, *span)
+        }),
+        Expr::Str(text, span) if name == "font" => Ok(font(text, *span)?[index].clone()),
+        Expr::Str(text, span) if name.ends_with("-timeline") => Ok(Expr::Str(
+            timeline(name, text, *span)?[index].clone(),
+            *span,
+        )),
+        Expr::Number(_, span) if name == "font" => font("", *span).map(|_| value.clone()),
+        Expr::Number(n, span) if name == "column-count" && *n < 1.0 => err(
+            "lower-attr-value",
+            "`column-count` is a positive integer or `auto`",
+            *span,
+        ),
         _ if longhand
             && !matches!(
                 value,
                 Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }
-            ) => {}
-        Expr::Str(text, span) if name == "columns" => {
-            out = columns(text, *span)?[index].clone();
+            ) =>
+        {
+            Ok(value.clone())
         }
+        Expr::Str(text, span) if name == "columns" => Ok(columns(text, *span)?[index].clone()),
         Expr::Str(text, span) if name == "text-box-edge" || name == "text-box" => {
             // `text-box-edge`'s one row is the shorthand's second.
             let i = if name == "text-box-edge" { 1 } else { index };
-            out = Expr::Str(text_box(name, text, *span)?[i].clone(), *span);
+            Ok(Expr::Str(text_box(name, text, *span)?[i].clone(), *span))
         }
-        Expr::Ternary(_, yes, no, _) => {
-            **yes = component(yes, name, index)?;
-            **no = component(no, name, index)?;
-        }
-        Expr::Match { some, none, .. } => {
-            **some = component(some, name, index)?;
-            **none = component(none, name, index)?;
-        }
-        Expr::Let { body, .. } => **body = component(body, name, index)?,
+        Expr::Ternary(cond, yes, no, span) => Ok(Expr::Ternary(
+            cond.clone(),
+            Box::new(component(yes, name, index)?),
+            Box::new(component(no, name, index)?),
+            *span,
+        )),
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            span,
+        } => Ok(Expr::Match {
+            subject: subject.clone(),
+            var: var.clone(),
+            some: Box::new(component(some, name, index)?),
+            none: Box::new(component(none, name, index)?),
+            span: *span,
+        }),
+        Expr::Let {
+            name: var,
+            value: init,
+            body,
+            span,
+        } => Ok(Expr::Let {
+            name: var.clone(),
+            value: init.clone(),
+            body: Box::new(component(body, name, index)?),
+            span: *span,
+        }),
         Expr::Str(text, span) => {
             if name == "text-decoration" {
-                out = Expr::Str(decoration(text, *span)?, *span);
+                Ok(Expr::Str(decoration(text, *span)?, *span))
             } else {
-                let part = border(name, text, *span)?[index % 3].clone();
-                // A named width (`-exact-hairline`) stays its name: the kernel resolves it.
-                out = if index.is_multiple_of(3)
-                    && exact_kernel_style::style::relative::named_length(&part).is_none()
-                {
-                    let pt = part.ends_with("pt");
-                    let value: f64 = part
-                        .strip_suffix("px")
-                        .or_else(|| part.strip_suffix("pt"))
-                        .unwrap_or(&part)
-                        .parse()
-                        .unwrap();
-                    Expr::Number(value * if pt { 4.0 / 3.0 } else { 1.0 }, *span)
-                } else {
-                    Expr::Str(part, *span)
-                };
+                Ok(border(name, text, *span)?[index % 3].clone())
             }
         }
         // A number where CSS writes a shorthand string (for example, `border=0`).
@@ -132,11 +137,11 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
                 (true, false) => format!(", as CSS writes it: `\"{n}px solid -exact-separator\"`"),
                 _ => ", as CSS writes it".to_string(),
             };
-            return err(
+            err(
                 "lower-css-shorthand",
                 format!("`{name}`: `{n}` is a number, and a CSS shorthand is a string{like}"),
                 *span,
-            );
+            )
         }
         _ => {
             let hint = match name {
@@ -147,14 +152,13 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
                 "column-rule" => r#"; write `column-rule-width=... column-rule-style="solid" column-rule-color=...` or an inline literal choice"#.to_string(),
                 _ => String::new(),
             };
-            return err(
+            err(
                 "lower-css-shorthand",
                 format!("`{name}` takes a literal CSS shorthand or a choice of literals; computed strings cannot be split into longhands{hint}"),
                 value.span(),
-            );
+            )
         }
     }
-    Ok(out)
 }
 
 /// `scroll-timeline: <name> <axis>?` and `view-timeline: <name> [<axis> ||
@@ -254,7 +258,7 @@ fn words(text: &str) -> Vec<&str> {
     .collect()
 }
 
-fn border(name: &str, text: &str, span: Span) -> Result<[String; 3], LowerError> {
+fn border(name: &str, text: &str, span: Span) -> Result<[Expr; 3], LowerError> {
     let mut width = None;
     let mut style = None;
     let mut color = None;
@@ -346,10 +350,29 @@ fn border(name: &str, text: &str, span: Span) -> Result<[String; 3], LowerError>
             span,
         );
     }
+    let width: String = width.unwrap_or_else(|| "3px".into());
+    let width = if exact_kernel_style::style::relative::named_length(&width).is_some() {
+        Expr::Str(width, span)
+    } else {
+        let value: f64 = width
+            .strip_suffix("px")
+            .or_else(|| width.strip_suffix("pt"))
+            .unwrap_or(&width)
+            .parse()
+            .unwrap();
+        Expr::Number(
+            if width.ends_with("pt") {
+                value * (4.0 / 3.0)
+            } else {
+                value
+            },
+            span,
+        )
+    };
     Ok([
-        width.unwrap_or("3px".into()),
-        style.unwrap_or("none".into()),
-        color.unwrap_or("currentcolor".into()),
+        width,
+        Expr::Str(style.unwrap_or_else(|| "none".into()), span),
+        Expr::Str(color.unwrap_or_else(|| "currentcolor".into()), span),
     ])
 }
 
@@ -600,22 +623,15 @@ impl Lowerer<'_> {
         font: &[FontUse],
         bindings: &mut Vec<BindingsRow>,
     ) -> Result<(), LowerError> {
-        if let (true, Expr::Str(text, span)) = (a.name == "font", &a.value) {
+        let input = style_input(&a.value);
+        if let (true, Expr::Str(text, span)) = (a.name == "font", input) {
             if let Some(keyword) = font_clear(text) {
                 let clear = Attr {
                     value: Expr::Str(keyword.into(), *span),
                     ..a.clone()
                 };
                 let (code, ty) = self.typed_code(&clear.value, scope, locals)?;
-                values::check_style_value(
-                    &self.cx,
-                    &clear,
-                    FONT_LONGHANDS,
-                    &ty,
-                    font,
-                    scope,
-                    &self.types.shapes,
-                )?;
+                self.check_style(&clear, FONT_LONGHANDS, &ty, font, scope)?;
                 for row in FONT_LONGHANDS {
                     bindings.push(crate::style_row(*row, code, a.written));
                 }
@@ -626,19 +642,47 @@ impl Lowerer<'_> {
         if a.name == "font" && self.type_font(a, scope, locals, font, bindings)? {
             return Ok(());
         }
+        if matches!(
+            a.name.as_str(),
+            "border"
+                | "border-top"
+                | "border-right"
+                | "border-bottom"
+                | "border-left"
+                | "column-rule"
+                | "outline"
+        ) {
+            if let Expr::Str(text, span) = input {
+                let parts = border(&a.name, text, *span)?;
+                let mut compiled = Vec::with_capacity(3);
+                for value in parts {
+                    let comp = Attr {
+                        name: a.name.clone(),
+                        value,
+                        span: a.span,
+                        written: a.written,
+                    };
+                    let (code, ty) = self.typed_code(&comp.value, scope, locals)?;
+                    compiled.push((comp, code, ty));
+                }
+                for (index, row) in rows(&a.name).iter().copied().enumerate() {
+                    let (comp, code, ty) = &compiled[index % 3];
+                    self.check_style(comp, &[row], ty, font, scope)?;
+                    bindings.push(crate::style_row(row, *code, a.written));
+                }
+                return Ok(());
+            }
+        }
         for (index, row) in rows(&a.name).iter().copied().enumerate() {
             let value = component(&a.value, &a.name, index)?;
-            let component = Attr { value, ..a.clone() };
+            let component = Attr {
+                name: a.name.clone(),
+                value,
+                span: a.span,
+                written: a.written,
+            };
             let (code, ty) = self.typed_code(&component.value, scope, locals)?;
-            values::check_style_value(
-                &self.cx,
-                &component,
-                &[row],
-                &ty,
-                font,
-                scope,
-                &self.types.shapes,
-            )?;
+            self.check_style(&component, &[row], &ty, font, scope)?;
             bindings.push(crate::style_row(row, code, a.written));
         }
         if a.name == "font" {
@@ -655,12 +699,90 @@ impl Lowerer<'_> {
 
 /// Native interaction limits must also cover computed expressions, not only literals.
 pub(crate) fn portable_literal(value: &Expr, name: &str) -> Result<(), LowerError> {
-    match value {
+    match style_input(value) {
         Expr::Str(_, _) => Ok(()),
         Expr::Ternary(_, yes, no, _) | Expr::Match { some: yes, none: no, .. } => { portable_literal(yes, name)?; portable_literal(no, name) },
         Expr::Let { body, .. } => portable_literal(body, name),
         _ => err("lower-css-interaction", format!("`{name}` takes a CSS keyword literal or a choice of literals so native support can be checked; computed strings cannot be checked"), value.span()),
     }
+}
+
+pub(crate) fn check_writing_mode(
+    attrs: &[Attr],
+    block_text: bool,
+) -> Result<Option<&Attr>, LowerError> {
+    let Some(mode) = attrs.iter().rfind(|a| a.name == "writing-mode") else {
+        return Ok(None);
+    };
+    if !block_text {
+        return err(
+            "lower-attr-tag",
+            "Write `writing-mode` on the `text` block. Surrounding boxes flow horizontally and inline runs follow the paragraph.",
+            mode.span,
+        );
+    }
+    let Some(values) = literals(&mode.value).filter(|words| {
+        words.iter().all(|(word, _)| {
+            exact_kernel_style::StyleValue::text_unsets(word, StyleId::WritingMode)
+                || exact_kernel_style::WritingMode::from_name(word.trim()).is_some()
+        })
+    }) else {
+        return err(
+            "lower-attr-value",
+            "Choose `horizontal-tb` or `vertical-rl` for `writing-mode`, including in each branch of a computed value.",
+            mode.span,
+        );
+    };
+    Ok(values
+        .iter()
+        .any(|(word, _)| word.trim() == "vertical-rl")
+        .then_some(mode))
+}
+
+pub(crate) fn check_vertical_spacing(attrs: &[Attr]) -> Result<(), LowerError> {
+    for a in attrs {
+        let mut parts = a.name.splitn(3, '-');
+        let (Some(property @ ("padding" | "margin")), Some(axis @ ("inline" | "block"))) =
+            (parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let (start, end) = if axis == "inline" {
+            ("top", "bottom")
+        } else {
+            ("right", "left")
+        };
+        let join = if parts.next().is_some() { "or" } else { "and" };
+        return err(
+            "lower-attr-value",
+            format!("For vertical `writing-mode`, replace `{}` with `{property}-{start}` {join} `{property}-{end}`.", a.name),
+            a.span,
+        );
+    }
+    Ok(())
+}
+
+fn may_clamp(value: &Expr) -> bool {
+    let mut leaves = Vec::new();
+    crate::theme::leaves(style_input(value), &mut Vec::new(), &mut leaves);
+    leaves.into_iter().any(|v| match v {
+        Expr::None(_) => false,
+        Expr::Str(s, _) => {
+            s.trim() != "0" && !exact_kernel_style::StyleValue::text_unsets(s, StyleId::LineClamp)
+        }
+        _ => crate::values::numeric_literal(v) != Some(0.),
+    })
+}
+
+fn mode_conflict<T>(a: &Attr) -> Result<T, LowerError> {
+    err(
+        "lower-attr-value",
+        format!(
+            "Remove `{}` or `writing-mode` from this `text`. They cannot be combined.",
+            a.name
+        ),
+        a.span,
+    )
 }
 
 /// CSS `text-box-trim` on a block cuts its first and last formatted lines,
@@ -684,12 +806,15 @@ pub(crate) fn check_text_box(
     tag: &str,
     parent_tag: Option<&str>,
     attrs: &[Attr],
+    vertical: bool,
 ) -> Result<(), LowerError> {
     // The effective trim, columns and display, as the declarations in order leave them: a literal, or each
     // literal a choice may take, is read for what it projects; any other bound value may trim, make columns or
     // lay the text out as flex or grid. Any column count or width other than `auto` makes a multi-column
     // container, a count of one included (its overflow makes more columns).
     let (mut trim, mut count, mut width, mut display) = (None, None, None, None);
+    let (mut markup, mut hyphens, mut balance, mut overflow, mut clamp) =
+        (None, None, None, None, None);
     for a in attrs {
         let values = literals(&a.value);
         // `unset` clears a row to its initial value, as a choice that declares nothing does
@@ -705,6 +830,13 @@ pub(crate) fn check_text_box(
                 .any(|w| w != "auto" && number(w) == count)
         };
         match a.name.as_str() {
+            "markup" => markup = may(&|s, _| s.trim() == "markdown").then_some(a),
+            "hyphens" => hyphens = may(&|s, _| s.trim() == "auto").then_some(a),
+            "text-wrap" | "text-wrap-style" => {
+                balance = may(&|s, _| s.trim() == "balance").then_some(a)
+            }
+            "text-overflow" => overflow = may(&|s, _| s.trim() != "clip").then_some(a),
+            "line-clamp" if vertical => clamp = may_clamp(&a.value).then_some(a),
             "text-box" => {
                 trim =
                     may(&|s, span| text_box("text-box", s, span).map_or(true, |[t, _]| t != "none"))
@@ -718,11 +850,30 @@ pub(crate) fn check_text_box(
             "column-count" => count = may(&|s, _| s.trim() != "auto").then_some(a),
             "column-width" => width = may(&|s, _| s.trim() != "auto").then_some(a),
             "display" => {
-                display =
-                    may(&|s, _| matches!(s.trim(), "flex" | "grid" | "inline-flex" | "inline-grid"))
-                        .then_some(a)
+                display = may(&|s, _| {
+                    if vertical {
+                        !matches!(s.trim(), "block" | "none" | "")
+                    } else {
+                        matches!(s.trim(), "flex" | "grid" | "inline-flex" | "inline-grid")
+                    }
+                })
+                .then_some(a)
             }
             _ => {}
+        }
+    }
+    if vertical {
+        if let Some(a) = trim
+            .or(count)
+            .or(width)
+            .or(markup)
+            .or(hyphens)
+            .or(balance)
+            .or(overflow)
+            .or(clamp)
+            .or(display)
+        {
+            return mode_conflict(a);
         }
     }
     let text = |tag: &str| {
@@ -768,7 +919,7 @@ pub(crate) fn check_text_box(
 /// conditional class's absent row) takes the row's initial value, which
 /// trims nothing, makes no columns and lays nothing out as flex or grid.
 pub(super) fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
-    match e {
+    match style_input(e) {
         Expr::Str(s, span) => Some(vec![(s.as_str(), *span)]),
         Expr::None(_) => Some(Vec::new()),
         Expr::Ternary(_, yes, no, _)
@@ -790,18 +941,11 @@ pub(crate) const PAIRS: [[StyleId; 2]; 7] = [
     [StyleId::RowGap, StyleId::ColumnGap],
     [StyleId::OverflowX, StyleId::OverflowY],
     [StyleId::OverscrollBehaviorX, StyleId::OverscrollBehaviorY],
-    [StyleId::PaddingLeft, StyleId::PaddingRight],
+    [StyleId::PaddingInlineStart, StyleId::PaddingInlineEnd],
     [StyleId::PaddingTop, StyleId::PaddingBottom],
-    [StyleId::MarginLeft, StyleId::MarginRight],
+    [StyleId::MarginInlineStart, StyleId::MarginInlineEnd],
     [StyleId::MarginTop, StyleId::MarginBottom],
 ];
-
-fn is_symmetric_logical(name: &str) -> bool {
-    matches!(
-        name,
-        "padding-inline" | "padding-block" | "margin-inline" | "margin-block"
-    )
-}
 
 /// The longhands a shorthand's values go to, as an author writes them.
 pub(crate) fn longhands(name: &str) -> Vec<String> {
@@ -813,9 +957,8 @@ pub(crate) fn longhands(name: &str) -> Vec<String> {
         "inset" => sides.map(String::from).to_vec(),
         "gap" => vec!["row-gap".into(), "column-gap".into()],
         "overflow" | "overscroll-behavior" => vec![format!("{name}-x"), format!("{name}-y")],
-        "padding-inline" => vec!["padding-left".into(), "padding-right".into()],
+        "padding-inline" | "margin-inline" => vec![format!("{name}-start"), format!("{name}-end")],
         "padding-block" => vec!["padding-top".into(), "padding-bottom".into()],
-        "margin-inline" => vec!["margin-left".into(), "margin-right".into()],
         "margin-block" => vec!["margin-top".into(), "margin-bottom".into()],
         n => match n.strip_prefix("border-") {
             Some(part) => sides.map(|s| format!("border-{s}-{part}")).to_vec(),
@@ -893,7 +1036,7 @@ pub(crate) fn computed_list<'e>(
             a.extend(b);
             (a.len() <= MOST).then_some(a)
         };
-        Some(match e {
+        Some(match style_input(e) {
             Expr::Str(s, _) => vec![s.clone()],
             Expr::Template(parts, _) => {
                 let mut out = vec![String::new()];
@@ -959,7 +1102,7 @@ pub(crate) fn computed_list<'e>(
         body: &dyn Fn(&str) -> Option<&'e Expr>,
         env: &mut Env<'e>,
     ) -> Option<Span> {
-        match e {
+        match style_input(e) {
             Expr::Str(..) => None,
             // Refused only where an interpolation adds a value: its white
             // space outside the template's parentheses.
@@ -1009,7 +1152,7 @@ pub(crate) fn computed_list<'e>(
 pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, LowerError> {
     let rows = longhands(name).len();
     fn widest(name: &str, rows: usize, e: &Expr) -> Result<usize, LowerError> {
-        Ok(match e {
+        Ok(match style_input(e) {
             Expr::Str(s, span) => {
                 let n = box_sides::values(s).len();
                 if name == "border-radius" && box_sides::elliptical(s) {
@@ -1019,12 +1162,12 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                         *span,
                     );
                 }
-                if is_symmetric_logical(name) && n > 1 {
+                if matches!(name, "padding-block" | "margin-block") && n > 1 {
                     let pair = longhands(name).join("` and `");
                     return err(
                         "lower-css-shorthand",
                         format!(
-                            "`{name}` only admits a single symmetric value (asymmetric start/end values depend on text direction); write `{pair}` instead"
+                            "`{name}` takes one value. To set different sides, write `{pair}` instead"
                         ),
                         *span,
                     );
@@ -1033,6 +1176,7 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                     let (count, order) = match name {
                         "border-radius" => ("one to four", "top-left, top-right, bottom-right, bottom-left; no `/` elliptical radii"),
                         "gap" => ("one or two", "row, column"),
+                        "padding-inline" | "margin-inline" => ("one or two", "start, end"),
                         _ if rows == 2 => ("one or two", "x, y"),
                         _ => ("one to four", "top, right, bottom, left"),
                     };
@@ -1064,7 +1208,7 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
         })
     }
     fn side(e: &Expr, i: usize) -> Expr {
-        match e {
+        match style_input(e) {
             Expr::Str(s, span) => {
                 let v = box_sides::values(s);
                 if v.is_empty() {

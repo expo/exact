@@ -173,6 +173,7 @@ pub struct Contrast {
 
 pub struct Line {
     contrast: Cell<Option<Contrast>>,
+    own_hint: Cell<bool>,
     clip: Cell<Option<(i32, i32)>>,
     #[cfg(feature = "gpu-fields")]
     device: Option<FieldDevice>,
@@ -223,6 +224,11 @@ impl Line {
             // The layout and caret stay valid. No pixel from the old palette does.
             self.rendered.take();
         }
+    }
+
+    /// Keep the placeholder's own colour beside the colours of `set_contrast`.
+    pub fn keep_hint_color(&self) {
+        self.own_hint.set(true);
     }
 
     pub fn new() -> Result<Self> {
@@ -297,6 +303,7 @@ impl Line {
             let ink = target.CreateSolidColorBrush(&color(0), None)?;
             Ok(Self {
                 contrast: Cell::default(),
+                own_hint: Cell::default(),
                 clip: Cell::default(),
                 #[cfg(feature = "gpu-fields")]
                 device: None,
@@ -383,7 +390,8 @@ impl Line {
         let contrast = self.contrast();
         let foreground = contrast.map_or(COLORREF(0), |c| c.text);
         if let Some((text, brush)) = placeholder {
-            let brush = if contrast.is_some() && brush.GetColor().a > 0. {
+            let recolor = contrast.is_some() && !self.own_hint.get();
+            let brush = if recolor && brush.GetColor().a > 0. {
                 self.ink.SetColor(&color(foreground.0));
                 &self.ink
             } else {
@@ -760,10 +768,7 @@ impl Line {
             let mut restored = false;
             let empty = [RECT::default(); 2];
             let all = [field, RECT::default()];
-            let current = |old| {
-                let layout = store.layout.borrow();
-                layout.as_ref().is_some_and(|l| Rc::ptr_eq(l, old))
-            };
+            let current = store.layout.borrow().as_ref().map(Rc::as_ptr);
             let areas = match old {
                 Some((old, ink)) if view.same_ink(&old) => {
                     frame.color_ink = ink.color_ink;
@@ -781,13 +786,19 @@ impl Line {
                 }
                 Some((old, ink))
                     if self.prepare.is_some()
-                        && ink.selected.is_none()
+                        && (ink.selected.is_none()
+                            || matches!(ink.reuse, Some(Reuse::Layers { .. })))
                         && frame.selected.is_none()
                         && frame.marked.is_none()
-                        && current(&old) =>
+                        && current == Some(ink.layout.as_ptr()) =>
                 {
                     frame.saved = ink.saved;
                     save = ink.color_ink != Plain && matches!(ink.reuse, Some(Reuse::Plain));
+                    // A queued edit may replace less than the last painted selection.
+                    // Start with the complete unselected field before retaining any ink.
+                    if let Some(Reuse::Layers { normal, .. }) = ink.reuse {
+                        self.bitmap.replace(normal);
+                    }
                     frame.color_ink = ink.color_ink;
                     if let Some(color) = self.revisit(store, &old, &view, &mut frame, save) {
                         restored = true;

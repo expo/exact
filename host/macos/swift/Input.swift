@@ -106,6 +106,7 @@ extension SessionView {
     // A list moving under a resting pointer hands hover to its row once it settles.
     if resting, appDefersRestingPointer(hit) { return }
     if let motion { pointerInput.moved(self, motion, hit) }
+    interest.update(self, hit, keyboard: false)
     updateHover(hit)
     if let cursor = pointerInput.cursor(hit) {
       currentCursor = cursor
@@ -129,7 +130,7 @@ extension SessionView {
   }
 
   private func tracksPointer(_ event: NSEvent) -> Bool {
-    if let sheet = routeSheets.front {
+    if let sheet = interest.sheet?.window ?? routeSheets.front {
       return (event.window == nil || event.window === sheet)
         && macInputWindow(self) === sheet && !routeSheets.transitioning
     }
@@ -142,6 +143,7 @@ extension SessionView {
   }
 
   func leavePointer() {
+    interest.update(self, nil, keyboard: false)
     updateHover(nil)
     currentCursor = pointerInput.cursor(nil) ?? .arrow
   }
@@ -164,7 +166,7 @@ extension SessionView {
     while let hit = view {
       if let id = (hit as? SceneBoxView)?.nodeId ?? macFieldNodeId(hit) ?? macFormControlNodeId(hit)
       {
-        if triggerContextMenu(for: id, at: convert(point, from: nil)) { return }
+        if triggerContextMenu(for: id, at: convert(point, from: nil), event) { return }
         break
       }
       view = hit.superview
@@ -173,8 +175,10 @@ extension SessionView {
   }
 
   @discardableResult
-  func triggerContextMenu(for nodeId: UInt32, at localPoint: NSPoint) -> Bool {
-    requestAppContextMenu(self, nodeId, localPoint)
+  func triggerContextMenu(
+    for nodeId: UInt32, at localPoint: NSPoint, _ event: NSEvent? = nil
+  ) -> Bool {
+    requestAppContextMenu(self, nodeId, localPoint, event)
   }
 
   override func keyDown(with event: NSEvent) {
@@ -215,6 +219,7 @@ extension SessionView {
     if editorData.delivered === event { return true }
     flushPendingFocusOut()
     guard let session, let snapshot else { return false }
+    if event.keyCode == 53, interest.dismiss(self) { return true }
     let modalOpen = macosHasDialogs && appOpenDialogsCount(self) > 0
     if modalOpen && (event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1B}") {
       requestCloseTopmostAppDialog(self)
@@ -244,6 +249,7 @@ extension SessionView {
     stillEligible: () -> Bool = { true }
   ) -> Bool {
     flushPendingFocusOut()
+    interest.dismiss(self)
     guard let session, let snapshot else { return false }
     // The toolbar owns Back while it covers the header button.
     if !shortcut, queuedGeneration == nil, appToolbarBack(self)?.id == id {
@@ -253,7 +259,7 @@ extension SessionView {
       guard let node = snapshot.node(id), snapshot.acceptsTarget(id, generation: node.generation),
         node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
       else { return nil }
-      if hasCommandLayout(node, in: snapshot) { return node }
+      if hasCommandLayout(node, in: snapshot) || macTableHeaderAction(self, id) { return node }
       guard MacInlineRuns.enabled, macosHasHrefs, let link = views[id] as? SceneLinkTextView
       else { return nil }
       if let mouse { return contentHit(at: mouse.locationInWindow) === link ? node : nil }
@@ -263,14 +269,14 @@ extension SessionView {
     guard let node = pressTarget() else { return queuedGeneration != nil }
     if let queuedGeneration, queuedGeneration != node.generation { return true }
     // The edit can remove or disable the command before the press is posted.
-    let ready = prepareAppFieldPress(self) {
+    let ready = prepareAppFieldPress(self, action: id) {
       self.session == session && self.snapshot === snapshot
         && pressTarget()?.generation == node.generation
     }
     guard ready else { return shortcut }
     guard stillEligible() else { return false }
     var mouseValue = ""
-    if macMouseActivation != nil, let mouse {
+    if macMouseValues, let mouse {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
       mouseValue = "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount)"
     }
@@ -278,72 +284,77 @@ extension SessionView {
     if macosHasHrefs && followAppHref(self, id, snapshot) { return true }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
-    if shortcut {
-      guard shortcutInput.post(session, target, snapshot) else { return false }
-    } else if let kind = macMouseActivation, !mouseValue.isEmpty {
-      guard postAppNativeEvent(session, target, kind, mouseValue, snapshot) else { return false }
+    let activation = editorData.textExport.activation(self)
+    if shortcut && (activation == 0 || macOrderedKeys) {
+      guard shortcutInput.post(session, target, snapshot, activation) else { return false }
+    } else if let kind = macMouseActivation, !mouseValue.isEmpty || activation != 0 {
+      guard postAppNativeEventWithRequest(session, target, kind, activation, mouseValue, snapshot)
+      else { return false }
     } else if !postAppPress(session, target, snapshot) {
       return false
     }
     activateNativeModules(self)
     take()
+    activateMacListRow(self, target, mouse)
     return true
   }
 }
 
 func macMouseModifiers(_ event: NSEvent) -> Int {
-  let flags = event.modifierFlags
-  var modifiers = 0
-  if flags.contains(.shift) { modifiers |= 1 }
-  if flags.contains(.control) { modifiers |= 2 }
-  if flags.contains(.option) { modifiers |= 4 }
-  if flags.contains(.command) { modifiers |= 8 }
-  return modifiers
+  let f = event.modifierFlags
+  return (f.contains(.shift) ? 1 : 0) | (f.contains(.control) ? 2 : 0)
+    | (f.contains(.option) ? 4 : 0) | (f.contains(.command) ? 8 : 0)
 }
 
-// Keep the four keyboard fields in the same order as apple/swift/FieldKeys.swift.
+// Keep the four keyboard fields in the same order as apple/keyboard/FieldKeys.swift.
 func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String {
   let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-  var chord = ""
-  if mods.contains(.shift) { chord += "Shift+" }
-  if mods.contains(.control) { chord += "Control+" }
-  if mods.contains(.option) { chord += "Alt+" }
-  if mods.contains(.command) { chord += "Meta+" }
   let (specialName, code) = macKeyCodeToW3C(event.keyCode)
-  let typed: String
-  if mods.intersection([.command, .control]).isEmpty, let c = event.characters, !c.isEmpty {
-    typed = c
-  } else {
-    typed = event.charactersIgnoringModifiers ?? ""
-  }
+  let c = mods.intersection([.command, .control]).isEmpty ? event.characters : nil
+  let typed = (c?.isEmpty == false ? c : event.charactersIgnoringModifiers) ?? ""
   let name = specialName ?? (typed.isEmpty ? "Unidentified" : typed)
-  return "\(chord)\(name)\n\(code)\n\(event.isARepeat)\n\(composing)"
+  var out = String()
+  out.reserveCapacity(48)
+  if mods.contains(.shift) { out.append("Shift+") }
+  if mods.contains(.control) { out.append("Control+") }
+  if mods.contains(.option) { out.append("Alt+") }
+  if mods.contains(.command) { out.append("Meta+") }
+  out.append(name)
+  out.append("\n")
+  out.append(code)
+  out.append(event.isARepeat ? "\ntrue\n" : "\nfalse\n")
+  out.append(composing ? "true" : "false")
+  return out
 }
 
-private let macKeyCodes: [UInt16: (String?, String)] = [
-  0: (nil, "KeyA"), 1: (nil, "KeyS"), 2: (nil, "KeyD"), 3: (nil, "KeyF"), 4: (nil, "KeyH"),
-  5: (nil, "KeyG"), 6: (nil, "KeyZ"), 7: (nil, "KeyX"), 8: (nil, "KeyC"), 9: (nil, "KeyV"),
-  11: (nil, "KeyB"), 12: (nil, "KeyQ"), 13: (nil, "KeyW"), 14: (nil, "KeyE"), 15: (nil, "KeyR"),
-  16: (nil, "KeyY"), 17: (nil, "KeyT"), 18: (nil, "Digit1"), 19: (nil, "Digit2"),
-  20: (nil, "Digit3"), 21: (nil, "Digit4"), 22: (nil, "Digit6"), 23: (nil, "Digit5"),
-  24: (nil, "Equal"), 25: (nil, "Digit9"), 26: (nil, "Digit7"), 27: (nil, "Minus"),
-  28: (nil, "Digit8"), 29: (nil, "Digit0"), 30: (nil, "BracketRight"), 31: (nil, "KeyO"),
-  32: (nil, "KeyU"), 33: (nil, "BracketLeft"), 34: (nil, "KeyI"), 35: (nil, "KeyP"),
-  36: ("Enter", "Enter"), 37: (nil, "KeyL"), 38: (nil, "KeyJ"), 39: (nil, "Quote"),
-  40: (nil, "KeyK"), 41: (nil, "Semicolon"), 42: (nil, "Backslash"), 43: (nil, "Comma"),
-  44: (nil, "Slash"), 45: (nil, "KeyN"), 46: (nil, "KeyM"), 47: (nil, "Period"),
-  48: ("Tab", "Tab"), 49: (" ", "Space"), 50: (nil, "Backquote"), 51: ("Backspace", "Backspace"),
-  53: ("Escape", "Escape"), 76: ("Enter", "NumpadEnter"), 115: ("Home", "Home"),
-  116: ("PageUp", "PageUp"), 117: ("Delete", "Delete"), 119: ("End", "End"),
-  121: ("PageDown", "PageDown"), 123: ("ArrowLeft", "ArrowLeft"), 124: ("ArrowRight", "ArrowRight"),
-  125: ("ArrowDown", "ArrowDown"), 126: ("ArrowUp", "ArrowUp"), 122: ("F1", "F1"),
-  120: ("F2", "F2"), 99: ("F3", "F3"), 118: ("F4", "F4"), 96: ("F5", "F5"), 97: ("F6", "F6"),
-  98: ("F7", "F7"), 100: ("F8", "F8"), 101: ("F9", "F9"), 109: ("F10", "F10"),
-  103: ("F11", "F11"), 111: ("F12", "F12"), 105: ("F13", "F13"),
-]
+private let macKeyCodeTable: [(String?, String)] = {
+  var table = [(String?, String)](repeating: (nil, ""), count: 127)
+  for (c, n, w) in [
+    (0, nil, "KeyA"), (1, nil, "KeyS"), (2, nil, "KeyD"), (3, nil, "KeyF"), (4, nil, "KeyH"),
+    (5, nil, "KeyG"), (6, nil, "KeyZ"), (7, nil, "KeyX"), (8, nil, "KeyC"), (9, nil, "KeyV"),
+    (11, nil, "KeyB"), (12, nil, "KeyQ"), (13, nil, "KeyW"), (14, nil, "KeyE"), (15, nil, "KeyR"),
+    (16, nil, "KeyY"), (17, nil, "KeyT"), (18, nil, "Digit1"), (19, nil, "Digit2"),
+    (20, nil, "Digit3"), (21, nil, "Digit4"), (22, nil, "Digit6"), (23, nil, "Digit5"),
+    (24, nil, "Equal"), (25, nil, "Digit9"), (26, nil, "Digit7"), (27, nil, "Minus"),
+    (28, nil, "Digit8"), (29, nil, "Digit0"), (30, nil, "BracketRight"), (31, nil, "KeyO"),
+    (32, nil, "KeyU"), (33, nil, "BracketLeft"), (34, nil, "KeyI"), (35, nil, "KeyP"),
+    (36, "Enter", "Enter"), (37, nil, "KeyL"), (38, nil, "KeyJ"), (39, nil, "Quote"),
+    (40, nil, "KeyK"), (41, nil, "Semicolon"), (42, nil, "Backslash"), (43, nil, "Comma"),
+    (44, nil, "Slash"), (45, nil, "KeyN"), (46, nil, "KeyM"), (47, nil, "Period"),
+    (48, "Tab", "Tab"), (49, " ", "Space"), (50, nil, "Backquote"), (51, "Backspace", "Backspace"),
+    (53, "Escape", "Escape"), (76, "Enter", "NumpadEnter"), (96, "F5", "F5"), (97, "F6", "F6"),
+    (98, "F7", "F7"), (99, "F3", "F3"), (100, "F8", "F8"), (101, "F9", "F9"), (103, "F11", "F11"),
+    (105, "F13", "F13"), (109, "F10", "F10"), (111, "F12", "F12"), (115, "Home", "Home"),
+    (116, "PageUp", "PageUp"), (117, "Delete", "Delete"), (118, "F4", "F4"), (119, "End", "End"),
+    (120, "F2", "F2"), (121, "PageDown", "PageDown"), (122, "F1", "F1"),
+    (123, "ArrowLeft", "ArrowLeft"), (124, "ArrowRight", "ArrowRight"),
+    (125, "ArrowDown", "ArrowDown"), (126, "ArrowUp", "ArrowUp"),
+  ] as [(Int, String?, String)] { table[c] = (n, w) }
+  return table
+}()
 
 func macKeyCodeToW3C(_ keyCode: UInt16) -> (String?, String) {
-  macKeyCodes[keyCode] ?? (nil, "")
+  keyCode < 127 ? macKeyCodeTable[Int(keyCode)] : (nil, "")
 }
 
 extension NSWindow {
@@ -373,6 +384,7 @@ final class ExactWindow: NSWindow {
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     if macVideoBlocksFocus(responder) { return false }
     let accepted = super.makeFirstResponder(responder)
+    if accepted && macFocusEvents { sessionView?.responderChanged(in: self) }
     syncAppEditorKeys(self)
     return accepted
   }

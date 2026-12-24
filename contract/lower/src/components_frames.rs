@@ -3,11 +3,12 @@
 //! Extends compiled-once components beyond pure display when `ComponentTier::Frames` is active:
 //! - local `state` slots owned by `def.arm` (`component_def_frames.slots`)
 //! - local `action` bodies writing local slots
-//! - typed `action(...)` props (`component_def_frames.action_props` + `component_use_actions`)
+//! - action props with a known signature (`component_def_frames.action_props` + `component_use_actions`)
 //! - nested `Node::Use` DAGs up to depth 16
 //! - `slot` / `Node::Children` (`component_slots` + `component_use_frames.slot_arm`)
 //! - interactive controls (`button`, `link`, `input`, `scroll`) and inline `Node::WithStyle`
 
+use crate::components::component_inputs;
 use contract_syntax::{Attr, Component, Expanded, Expr, Node, Span, Stmt};
 use contract_types::{ComponentTypes, Ty};
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,7 +40,6 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
-    "role",
     "surface",
     "swipeLeading",
     "swipeTrailing",
@@ -47,37 +47,122 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "wrap-flow",
 ];
 
+/// Lowering reads these roles only on the element itself. A tab, for example,
+/// needs its enclosing tablist.
+const FRAMED_ROLES: &[&str] = &[
+    "img",
+    "log",
+    "none",
+    "presentation",
+    "progressbar",
+    "region",
+    "separator",
+];
+
 fn framed_placed(a: &Attr) -> bool {
+    if a.name == "role" {
+        return !matches!(&a.value, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str()));
+    }
     FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
 }
 
-/// Check the closed interface before pruning nested uses. The result records
-/// whether the body needs a frame or why it must stay inline.
-pub(crate) fn framed_candidate(
-    c: &Component,
-    ct: &ComponentTypes,
-    classes: bool,
-) -> Result<bool, &'static str> {
-    // Disallow constructs that require root-lifted host infrastructure or ambient context.
-    let own = c.resources.is_empty()
-        && c.mutations.is_empty()
-        && c.tasks.is_empty()
-        && c.sequences.is_empty()
-        && c.tools.is_empty()
-        && c.provides.is_empty()
-        && c.injects.is_empty()
-        && c.params.list.is_empty()
-        && c.anatomy.is_empty();
-    if !own {
-        return Err("has-host-or-ambient-decls");
+pub(crate) fn native_look(a: &Attr) -> bool {
+    a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
+}
+
+/// Refuse an element whose lowering reads what surrounds the component. `classes` names the
+/// classes that give a button the native look, or is `None` when no class can be shared.
+/// `keyed` admits the tags of modules.
+fn framed_element(
+    tag: &str,
+    attrs: &[Attr],
+    (in_svg, classes, keyed): (bool, Option<&BTreeSet<&str>>, bool),
+) -> Result<(), &'static str> {
+    // Native buttons require the caller's popover or dialog context.
+    let native = |a: &Attr| {
+        native_look(a)
+            || a.name == "class"
+                && (a.value.walk()).any(|e| {
+                    matches!(e, Expr::Ident(name, _)
+                        if classes.is_some_and(|native| native.contains(name.as_str())))
+                })
+    };
+    if tag == "button" && attrs.iter().any(native) {
+        return Err("native-button");
     }
-    // Check that all value props, action prop parameters, local states, derives, and local
-    // action parameters have complete types.
-    let props_ok = ct.props.iter().all(|t| match t {
-        Ty::Action(Some(params)) => params.iter().all(Ty::is_complete),
-        Ty::Action(None) => false,
-        other => other.is_complete(),
-    });
+    if !(FRAMED_BODY_TAGS.contains(&tag) || (keyed && crate::is_module_tag(tag)))
+        || (!in_svg && SVG_INNER_TAGS.contains(&tag))
+        || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag))
+    {
+        return Err("disallowed-body-tag");
+    }
+    if attrs.iter().any(|a| {
+        framed_placed(a)
+            || (classes.is_none() && a.name == "class")
+            || a.value.walk().any(
+                |e| matches!(e, Expr::Ident(id, _) if id == contract_syntax::EXACT_RM_RESOURCE),
+            )
+    }) {
+        return Err("placed-or-ambient-attr");
+    }
+    Ok(())
+}
+
+/// Whether a shared body can hold a copy of `c`: each element could be in a shared body of
+/// its own, apart from a literal role other than `tabpanel`, whose element waits for its tab.
+/// A `strong` or `em` run reads only its parent's tag, which the body holds.
+pub(crate) fn copyable(c: &Component, classes: Option<&BTreeSet<&str>>) -> bool {
+    let in_svg = root_element_tag(&c.view) == Some("svg");
+    Node::walk(&c.view).all(|n| match n {
+        Node::Element { tag, attrs, .. } => {
+            let role = |a: &&Attr| {
+                a.name == "role" && matches!(&a.value, Expr::Str(r, _) if r != "tabpanel")
+            };
+            let attrs: Vec<Attr> = attrs.iter().filter(|a| !role(a)).cloned().collect();
+            let tag = match tag.as_str() {
+                "strong" | "em" => "text",
+                tag => tag,
+            };
+            framed_element(tag, &attrs, (in_svg, classes, false)).is_ok()
+        }
+        Node::MatchArms { .. }
+        | Node::Empty(_)
+        | Node::Section { .. }
+        | Node::Slot { .. }
+        | Node::Hole(_) => false,
+        _ => true,
+    })
+}
+
+/// Return whether the body needs a frame and which action props need a
+/// zero-argument binding at each retained use.
+pub(crate) fn framed_candidate<'a>(
+    c: &'a Component,
+    ct: &ComponentTypes,
+    classes: Option<&BTreeSet<&str>>,
+    (keyed, strict): (bool, bool),
+) -> Result<(bool, BTreeSet<&'a str>), &'static str> {
+    if ct.actions.iter().any(|params| Ty::list_action(params))
+        || ct
+            .props
+            .iter()
+            .filter_map(action_prop_params)
+            .any(Ty::list_action)
+    {
+        return Err("needs-list-row");
+    }
+    let mut untyped = BTreeSet::new();
+    let mut action_props = BTreeMap::new();
+    for (p, ty) in component_inputs(c).zip(&ct.props) {
+        if matches!(ty, Ty::Action(None)) {
+            untyped.insert(p.name.as_str());
+        }
+        if let Some(params) = action_prop_params(ty) {
+            action_props.insert(p.name.as_str(), params.len());
+        }
+    }
+    let props_ok = ct.props.iter().all(Ty::is_complete)
+        && (untyped.is_empty() || called_without_arguments(c, &untyped));
     let states_ok =
         ct.slots.iter().all(Ty::is_complete) && c.states.iter().all(|s| !c.persists(&s.name));
     let derives_ok = ct.derives.iter().all(Ty::is_complete);
@@ -89,7 +174,7 @@ pub(crate) fn framed_candidate(
             a.effects()
                 .iter()
                 .all(|e| c.states.iter().any(|s| s.name == e.target))
-                && stmts_pure_local(&a.body)
+                && framed_statements(&a.body, &action_props)
         });
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
@@ -99,9 +184,8 @@ pub(crate) fn framed_candidate(
         return Err("disallowed-view-root");
     };
     let in_svg = root_tag == "svg";
-    let mut saw_framed_feature = !c.states.is_empty()
-        || !c.actions.is_empty()
-        || ct.props.iter().any(|t| matches!(t, Ty::Action(_)));
+    let mut saw_framed_feature =
+        !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
 
     for n in Node::walk(&c.view) {
         match n {
@@ -110,29 +194,18 @@ pub(crate) fn framed_candidate(
             }
             Node::Element { tag, attrs, .. } => {
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
-                // Native buttons require the caller's popover or dialog context.
-                if tag == "button"
-                    && attrs.iter().any(|a| {
-                        a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
-                    })
-                {
-                    return Err("native-button");
-                }
-                if !FRAMED_BODY_TAGS.contains(&tag.as_str())
-                    || (!in_svg && SVG_INNER_TAGS.contains(&tag.as_str()))
-                    || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag.as_str()))
-                {
-                    return Err("disallowed-body-tag");
-                }
-                if attrs.iter().any(|a| {
-                    framed_placed(a)
-                        || (!classes && a.name == "class")
-                        || a.value.walk().any(|e| {
-                            matches!(e, Expr::Ident(id, _) if id == contract_syntax::EXACT_RM_RESOURCE)
-                        })
-                }) {
-                    return Err("placed-or-ambient-attr");
-                }
+                framed_element(tag, attrs, (in_svg, classes, keyed))?;
+            }
+            // The caller lowers `children` without the body's `with style`.
+            Node::WithStyle { body, .. }
+                if strict
+                    && Node::walk(body)
+                        .any(|n| matches!(n, Node::Children { .. } | Node::Slot { .. })) =>
+            {
+                return Err("styled-children")
+            }
+            Node::Use { children, .. } if Node::has_local_id_calls(children) => {
+                return Err("slot-local-id")
             }
             Node::Use { .. } | Node::Children { .. } | Node::WithStyle { .. } => {
                 saw_framed_feature = true;
@@ -145,7 +218,7 @@ pub(crate) fn framed_candidate(
             _ => {}
         }
     }
-    Ok(saw_framed_feature)
+    Ok((saw_framed_feature, untyped))
 }
 
 fn root_element_tag(view: &[Node]) -> Option<&str> {
@@ -153,22 +226,83 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
         return None;
     }
     match &view[0] {
-        Node::Element { tag, .. } if FRAMED_ROOTS.contains(&tag.as_str()) => Some(tag.as_str()),
+        Node::Element { tag, .. }
+            if FRAMED_ROOTS.contains(&tag.as_str()) || crate::is_module_tag(tag) =>
+        {
+            Some(tag.as_str())
+        }
         Node::WithStyle { body, .. } => root_element_tag(body),
         _ => None,
     }
 }
 
-/// Restrict local actions in Slice B to pure local state writes/control flow (no host commands,
-/// sends, navigation, origin writes, or timers).
-fn stmts_pure_local(stmts: &[Stmt]) -> bool {
+/// A bare `action` can share the signature of `action()` only after
+/// admission checks both the body and the caller's bound arguments.
+pub(crate) fn action_prop_params(ty: &Ty) -> Option<&[Ty]> {
+    match ty {
+        Ty::Action(Some(params)) => Some(params),
+        Ty::Action(None) => Some(&[]),
+        _ => None,
+    }
+}
+
+/// Statement calls already have their arity checked by `framed_statements`.
+/// Elsewhere a bare action may only name a handler that can take no arguments.
+fn called_without_arguments(c: &Component, untyped: &BTreeSet<&str>) -> bool {
+    let mut reads = BTreeSet::new();
+    for s in &c.states {
+        collect_expr_idents(&s.expr, &mut reads);
+    }
+    for d in &c.derives {
+        collect_expr_idents(&d.expr, &mut reads);
+    }
+    for a in &c.actions {
+        collect_stmt_idents(&a.body, &mut reads);
+    }
+    for node in Node::walk(&c.view) {
+        if let Node::Element {
+            positional, attrs, ..
+        } = node
+        {
+            for e in positional {
+                collect_expr_idents(e, &mut reads);
+            }
+            for attr in attrs {
+                if contract_analyze::is_handler(&attr.name, &attr.value)
+                    && contract_analyze::handler_accepts(&attr.name, 0, &[])
+                    && matches!(split_action_arg(&attr.value), Some((_, [])))
+                {
+                    continue;
+                }
+                collect_expr_idents(&attr.value, &mut reads);
+            }
+        } else {
+            for e in node.exprs() {
+                collect_expr_idents(e, &mut reads);
+            }
+        }
+    }
+    reads.is_disjoint(untyped)
+}
+
+fn framed_statements(stmts: &[Stmt], action_props: &BTreeMap<&str, usize>) -> bool {
+    let allowed = |s: &[Stmt]| framed_statements(s, action_props);
     stmts.iter().all(|s| match s {
         Stmt::Assign { .. } | Stmt::Let { .. } => true,
+        Stmt::Command { name, args, .. } => match name.as_str() {
+            // Bare focus() brings a window forward and blur() acts on the active field.
+            "blur" | "focus" | "selectText" => args.len() == 1,
+            "setSelectionRange" => matches!(args.len(), 3 | 4),
+            name => {
+                !contract_syntax::HOST_COMMANDS.contains(&name)
+                    && action_props.get(name) == Some(&args.len())
+            }
+        },
         Stmt::If {
             then, otherwise, ..
-        } => stmts_pure_local(then) && stmts_pure_local(otherwise),
-        Stmt::Match { some, none, .. } => stmts_pure_local(&some.1) && stmts_pure_local(none),
-        Stmt::MatchArms { arms, .. } => arms.iter().all(|a| stmts_pure_local(&a.body)),
+        } => allowed(then) && allowed(otherwise),
+        Stmt::Match { some, none, .. } => allowed(&some.1) && allowed(none),
+        Stmt::MatchArms { arms, .. } => arms.iter().all(|a| allowed(&a.body)),
         _ => false,
     })
 }
@@ -189,14 +323,81 @@ pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
     out
 }
 
+/// A shared body passes the enclosing condition on to its own calls.
+pub(crate) fn grouped_calls<'a>(
+    root: &'a Component,
+    components: &BTreeMap<&'a str, (usize, &'a Component)>,
+    native: bool,
+) -> BTreeSet<&'a str> {
+    use crate::fieldset;
+
+    // Shared definitions form an acyclic graph of depth at most 16. Visit
+    // every nested call even when the caller itself already needs the input.
+    fn visit<'a>(
+        nodes: &'a [Node],
+        components: &BTreeMap<&'a str, (usize, &'a Component)>,
+        native: bool,
+        reads: &mut BTreeMap<&'a str, bool>,
+    ) -> bool {
+        let mut needed = false;
+        for n in Node::walk(nodes) {
+            match n {
+                Node::Element { .. } => needed |= fieldset::may_read_group(n, native),
+                Node::Use { name, .. } => {
+                    let Some((_, c)) = components.get(name.as_str()) else {
+                        continue;
+                    };
+                    let needs = reads.get(name.as_str()).copied().unwrap_or_else(|| {
+                        let child = visit(&c.view, components, native, reads);
+                        reads.insert(name, child);
+                        child
+                    });
+                    needed |= needs;
+                }
+                _ => {}
+            }
+        }
+        needed
+    }
+
+    let mut reads = BTreeMap::new();
+    for n in Node::walk(&root.view) {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = n
+        else {
+            continue;
+        };
+        if tag == "fieldset" && attrs.iter().any(|a| a.name == "disabled") {
+            for (child, grouped) in fieldset::grouped(children, true) {
+                if grouped {
+                    visit(std::slice::from_ref(child), components, native, &mut reads);
+                }
+            }
+        }
+    }
+    reads
+        .into_iter()
+        .filter_map(|(name, used)| used.then_some(name))
+        .collect()
+}
+
 /// Filter `keep` to a valid acyclic DAG of depth <= 16.
 ///
 /// A kept component may reference either:
-/// - another component in `keep` (compiled as a nested `component_use`), or
+/// - another component in `keep` with no injects to resolve at the caller, or
 /// - a stateless, pure-display, slot-free component NOT in `keep` (e.g., a conditional `<svg>`
 ///   icon like `Icon`), which `expand_selective_sites` selectively inlines into the kept
 ///   component's body before lowering.
-pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet<String>) {
+///   `copied` names the ones whose inputs and elements lower alike there.
+pub(crate) fn prune_nested_dag(
+    file: &contract_syntax::File,
+    keep: &mut BTreeSet<String>,
+    copied: &BTreeSet<&str>,
+) {
     let by_name: BTreeMap<&str, &Component> = file
         .components
         .iter()
@@ -215,15 +416,13 @@ pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet
             && c.sequences.is_empty()
             && c.tools.is_empty()
             && c.provides.is_empty()
+            && c.exposes.is_empty()
             && c.injects.is_empty()
             && c.params.list.is_empty()
             && c.anatomy.is_empty()
             && direct_use_targets(c).is_empty()
             && !has_children_slot(c)
-            // A wheel veto depends on the caller's action, even through a wrapper.
-            && !Node::walk(&c.view).any(|n| {
-                matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "wheel"))
-            })
+            && copied.contains(name)
     };
     // 1. Fixpoint: drop any component whose body contains a `Node::Use` that is neither in `keep`
     //    nor a self-contained stateless helper safe to inline into the def body.
@@ -238,14 +437,17 @@ pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet
                 Node::Use {
                     name: target, args, ..
                 } => {
-                    !keep.contains(target)
-                        && (has_children_slot(c)
-                            || !inlineable_pure_child(target)
-                            || by_name.get(target.as_str()).is_some_and(|child| {
-                                crate::components_svg_tint::has_inline_unproved_svg_tint(
-                                    child, args,
-                                )
-                            }))
+                    // Only expansion at the caller can bind the child's nearest provider.
+                    if keep.contains(target) {
+                        return by_name
+                            .get(target.as_str())
+                            .is_some_and(|child| !child.injects.is_empty());
+                    }
+                    has_children_slot(c)
+                        || !inlineable_pure_child(target)
+                        || by_name.get(target.as_str()).is_some_and(|child| {
+                            crate::components_svg_tint::has_inline_unproved_svg_tint(child, args)
+                        })
                 }
                 _ => false,
             });
@@ -317,39 +519,8 @@ pub(crate) fn prune_nested_dag(file: &contract_syntax::File, keep: &mut BTreeSet
             keep.remove(&name);
         }
         // Re-prune dependents of dropped nodes.
-        prune_nested_dag(file, keep);
+        prune_nested_dag(file, keep, copied);
     }
-}
-
-/// A shared body needs a definition for each nested call. Drop parents
-/// with uncovered sites, then prune any parents that depend on them.
-pub(crate) fn drop_uncovered_nested_parents(
-    file: &contract_syntax::File,
-    next_keep: &mut BTreeSet<String>,
-    body_sites: &BTreeMap<(&str, Span), BTreeSet<&str>>,
-    site_contexts: &BTreeMap<(String, Span), crate::components::ContextKey>,
-) -> Vec<(String, &'static str)> {
-    let mut bad_parents = BTreeSet::new();
-    for (&(name, span), owners) in body_sites {
-        if !next_keep.contains(name) || site_contexts.contains_key(&(name.to_owned(), span)) {
-            continue;
-        }
-        bad_parents.extend(owners.iter().copied());
-    }
-    if bad_parents.is_empty() {
-        return Vec::new();
-    }
-    let mut dropped = Vec::with_capacity(bad_parents.len());
-    for parent in bad_parents {
-        next_keep.remove(parent);
-        dropped.push((parent.to_owned(), "nested-parent-uncovered-body-site"));
-    }
-    let after_parents = next_keep.clone();
-    prune_nested_dag(file, next_keep);
-    for extra in after_parents.difference(next_keep) {
-        dropped.push((extra.clone(), "nested-dag-pruned"));
-    }
-    dropped
 }
 
 /// Resolve an action-prop argument expression (`actionName` or `actionName(arg0, arg1, ...)`)
@@ -370,6 +541,15 @@ pub(crate) fn extra_framed_reads<'a>(c: &'a Component, names: &mut BTreeSet<&'a 
     }
     for a in &c.actions {
         collect_stmt_idents(&a.body, names);
+    }
+    // A task's gate, key and delay run in the instance's frame (`component_def_timers`).
+    for t in &c.tasks {
+        for e in [t.gate.as_ref(), t.key.as_ref(), Some(&t.timer.0)]
+            .into_iter()
+            .flatten()
+        {
+            collect_expr_idents(e, names);
+        }
     }
     // Handler attributes on elements (e.g. `press=open(card.handle)`) and `Node::Use` args.
     // Use `attribute_values` so style-name references like `class=unused` are never misread
@@ -403,6 +583,16 @@ pub(crate) fn extra_framed_reads<'a>(c: &'a Component, names: &mut BTreeSet<&'a 
     }
 }
 
+/// Whether an expression of `c` has the identifier `name`.
+pub(crate) fn mentions(c: &Component, name: &str) -> bool {
+    let mut names = BTreeSet::new();
+    extra_framed_reads(c, &mut names);
+    let view = Node::walk(&c.view).flat_map(Node::exprs);
+    (view.chain(c.derives.iter().map(|d| &d.expr)))
+        .for_each(|e| collect_expr_idents(e, &mut names));
+    names.contains(name)
+}
+
 fn collect_expr_idents<'a>(e: &'a Expr, names: &mut BTreeSet<&'a str>) {
     for node in e.walk() {
         match node {
@@ -422,6 +612,11 @@ fn collect_stmt_idents<'a>(stmts: &'a [Stmt], names: &mut BTreeSet<&'a str>) {
         match s {
             Stmt::Assign { expr, .. } | Stmt::Let { expr, .. } => {
                 collect_expr_idents(expr, names);
+            }
+            Stmt::Command { args, .. } => {
+                for arg in args {
+                    collect_expr_idents(arg, names);
+                }
             }
             Stmt::If {
                 cond,
@@ -454,13 +649,11 @@ fn collect_stmt_idents<'a>(stmts: &'a [Stmt], names: &mut BTreeSet<&'a str>) {
     }
 }
 
-/// Count total static use occurrences of each component in `file` across the root and all
-/// components reachable from it — without needing exponential full inlining first!
-/// Used for `ComponentTier::Frames` so even a depth-12 binary-branch `slot` wrapper gets
-/// admitted before full expansion blows up.
-pub(crate) fn reachable_component_use_counts<'a>(
-    file: &'a contract_syntax::File,
-) -> BTreeMap<&'a str, usize> {
+/// Count reachable calls without expanding slot fills. A keyed call and its
+/// descendants can need frames even when the file contains only one call.
+pub(crate) fn reachable_component_uses(
+    file: &contract_syntax::File,
+) -> (BTreeMap<&str, usize>, BTreeSet<&str>) {
     let by_name: BTreeMap<&str, &Component> = file
         .components
         .iter()
@@ -472,7 +665,11 @@ pub(crate) fn reachable_component_use_counts<'a>(
         .first()
         .map(|c| vec![c.name.as_str()])
         .unwrap_or_default();
+    if let Some(routes) = &file.routes {
+        stack.extend(routes.components().map(|(name, _)| name));
+    }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut pending = Vec::new();
     while let Some(name) = stack.pop() {
         if !visited.insert(name) {
             continue;
@@ -484,8 +681,23 @@ pub(crate) fn reachable_component_use_counts<'a>(
             *counts.entry(target).or_default() += 1;
             stack.push(target);
         }
+        for node in Node::walk(&c.view).filter(|n| n.is_keyed_use()) {
+            for child in Node::walk(std::slice::from_ref(node)) {
+                if let Node::Use { name, .. } = child {
+                    pending.push(name.as_str());
+                }
+            }
+        }
     }
-    counts
+    let mut keyed = BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        if keyed.insert(name) {
+            if let Some(c) = by_name.get(name) {
+                pending.extend(direct_use_targets(c));
+            }
+        }
+    }
+    (counts, keyed)
 }
 
 /// Link each selectively inlined use to the same child of the same checked
@@ -527,6 +739,13 @@ fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Option<usize>>
     corresponding
 }
 
+pub(crate) fn has_lifted(ex: &Expanded) -> bool {
+    ex.state_instances.last().is_some_and(|&i| i != 0)
+        || ex.action_instances.last().is_some_and(|&i| i != 0)
+        || !ex.requests.is_empty()
+        || ex.root.resources.iter().any(|r| r.name.contains('#'))
+}
+
 /// A lifted declaration's numeric suffix belongs to one expansion. Its
 /// checked type belongs to the declaring instance and the written name.
 pub(crate) fn project_types(
@@ -534,12 +753,6 @@ pub(crate) fn project_types(
     types: &contract_types::Types,
     selected: &Expanded,
 ) -> Result<Option<contract_types::Types>, ()> {
-    let has_lifted = |ex: &Expanded| {
-        ex.state_instances.last().is_some_and(|&i| i != 0)
-            || ex.action_instances.last().is_some_and(|&i| i != 0)
-            || !ex.requests.is_empty()
-            || ex.root.resources.iter().any(|r| r.name.contains('#'))
-    };
     if !has_lifted(full) && !has_lifted(selected) {
         return Ok(None);
     }
@@ -685,21 +898,32 @@ pub(crate) fn is_numeric_only_sides_expr(
 }
 
 pub(crate) fn style_results(value: &Expr) -> impl Iterator<Item = &Expr> {
-    let mut pending = vec![value];
+    scoped_style_results(value).map(|(result, _)| result)
+}
+
+/// Only the result arms supply a style value. Keep their local bindings
+/// separate from props and derives with the same name.
+fn scoped_style_results(value: &Expr) -> impl Iterator<Item = (&Expr, Vec<&str>)> {
+    let mut pending = vec![(value, Vec::new())];
     std::iter::from_fn(move || {
-        while let Some(value) = pending.pop() {
+        while let Some((value, mut bound)) = pending.pop() {
             match value {
-                Expr::Ternary(_, yes, no, _)
-                | Expr::Match {
-                    some: yes,
-                    none: no,
-                    ..
-                } => {
-                    pending.push(no);
-                    pending.push(yes);
+                Expr::Ternary(_, yes, no, _) => {
+                    pending.push((no, bound.clone()));
+                    pending.push((yes, bound));
                 }
-                Expr::Let { body, .. } => pending.push(body),
-                _ => return Some(value),
+                Expr::Match {
+                    var, some, none, ..
+                } => {
+                    pending.push((none, bound.clone()));
+                    bound.push(var.as_str());
+                    pending.push((some, bound));
+                }
+                Expr::Let { name, body, .. } => {
+                    bound.push(name.as_str());
+                    pending.push((body, bound));
+                }
+                _ => return Some((value, bound)),
             }
         }
         None
@@ -709,16 +933,21 @@ pub(crate) fn style_results(value: &Expr) -> impl Iterator<Item = &Expr> {
 pub(crate) fn style_prop_reads<'a>(
     value: &'a Expr,
     derives: &BTreeMap<&str, &'a Expr>,
-) -> BTreeSet<&'a str> {
+) -> Option<BTreeSet<&'a str>> {
     let mut names = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut pending = vec![value];
     while let Some(value) = pending.pop() {
-        for result in style_results(value) {
+        for (result, bound) in scoped_style_results(value) {
             for operand in result.walk() {
                 let Expr::Ident(name, _) = operand else {
                     continue;
                 };
+                // A matched payload can carry a caller's string. Web publication
+                // needs the call to resolve its possible colors.
+                if bound.contains(&name.as_str()) {
+                    return None;
+                }
                 if let Some(&derive) = derives.get(name.as_str()) {
                     if seen.insert(name.as_str()) {
                         pending.push(derive);
@@ -729,7 +958,7 @@ pub(crate) fn style_prop_reads<'a>(
             }
         }
     }
-    names
+    Some(names)
 }
 
 pub(crate) fn bundled_family(

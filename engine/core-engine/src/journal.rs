@@ -1,13 +1,13 @@
 use super::*;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
-use exact_plan::{SlotsId, Value};
 
 pub(super) fn initial_writes<const DATA: bool, const SELECT: u32>(
     plan: &Plan,
     session: &Session<DATA, SELECT>,
 ) -> Vec<Write> {
+    // Fixed text admission excludes the slots table.
+    if cfg!(exact_text_root) {
+        return Vec::new();
+    }
     plan.slots
         .iter()
         .enumerate()
@@ -43,14 +43,13 @@ where
                 slot,
                 session.slot(slot).expect("committed slot"),
             );
-            #[cfg(all(
-                feature = "development",
-                not(exact_core_no_std),
-                not(exact_core_product)
-            ))]
+            #[cfg(exact_engine_development)]
             let row = self.inspect.locate_write(row, session.last_write_pc(slot));
             row
         }));
+        // The next handler can move or clear a password this one just set.
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.sample_passwords();
     }
 
     pub(super) fn record_with_arrival(
@@ -76,16 +75,16 @@ where
         writes: Vec<Write>,
         arrival: Option<Arrival>,
     ) -> Verdict {
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
-        let (verdict, writes) = {
-            let mut writes = writes;
-            let verdict = self.present_authored(verdict, &mut writes);
-            (verdict, writes)
-        };
+        #[cfg(any(exact_native, exact_engine_development))]
+        let mut writes = writes;
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.start_password_turn();
+        #[cfg(exact_mac_focus)]
+        let verdict = self.flush_removed_focus(verdict, &mut writes);
+        #[cfg(exact_engine_development)]
+        let verdict = self.present_authored(verdict, &mut writes);
+        #[cfg(any(exact_native, exact_engine_development))]
+        self.mask_passwords(&mut writes);
         // Observe every committed interval, even if a later turn undoes it before the host reads.
         #[cfg(any(exact_orientationlock, feature = "development"))]
         if verdict == Verdict::Accepted {
@@ -104,11 +103,7 @@ where
             url: self.url.clone(),
             arrival,
         });
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
+        #[cfg(exact_engine_development)]
         self.record_dev_detail();
         verdict
     }

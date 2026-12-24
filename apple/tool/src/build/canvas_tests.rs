@@ -2,6 +2,45 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn unreadable_caltrain_fixture_is_internal() {
+    let fixture = tempfile::tempdir().unwrap();
+    fs::write(
+        fixture.path().join("app.contract"),
+        "data items: string[] from \"./missing.json\"\ncomponent App\n  view\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    let error = typecheck_caltrain(fixture.path(), &fixture.path().join("out")).unwrap_err();
+    assert_eq!(error.class(), exact_diag::Class::Internal);
+    assert!(error.to_string().contains("[data-unreadable]"), "{error}");
+}
+
+#[test]
+fn canvas_button_hints_follow_the_plan_or_reload_capability() {
+    for (attribute, hints) in [("", false), (r#"aria-description="Sends a copy""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    button \"Share\" {attribute}\n"
+        ))
+        .unwrap();
+        let config = Configuration::for_plan(&plan, false);
+        for (ibex_carrier, app_http) in [(false, false), (true, false), (true, true)] {
+            let fixed = Host::Standalone {
+                ibex_carrier,
+                app_http,
+            };
+            let flags = config.rust_flags(fixed, false);
+            assert_eq!(flags.contains("exact_advisory"), hints);
+            assert!(!flags.contains("exact_popover_side"));
+            assert_eq!(flags.contains("exact_app_http"), app_http);
+        }
+        let flags = Configuration::for_plan(&plan, true)
+            .rust_flags(Host::Resident(ResidentKind::Canvas), true);
+        assert!(flags.contains("exact_advisory"));
+        assert!(flags.contains("exact_popover_side"));
+        assert!(!flags.contains("exact_app_http"));
+    }
+}
+
+#[test]
 fn canvas_shim_selects_the_call_provider_for_each_host() {
     let app = root().join("apple/tool/tests/canvas/resident");
     let out = tempfile::tempdir().unwrap();
@@ -10,10 +49,18 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
     let remote: &[_] = &["canvas-draw", "app-calls"];
     let resident = Host::Resident(ResidentKind::CanvasCalls);
     for (host, session, development) in [
-        (Host::Standalone { ibex_carrier: true }, bundled, canvas),
+        (
+            Host::Standalone {
+                ibex_carrier: true,
+                app_http: false,
+            },
+            bundled,
+            canvas,
+        ),
         (
             Host::Standalone {
                 ibex_carrier: false,
+                app_http: false,
             },
             canvas,
             canvas,
@@ -36,6 +83,30 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
 }
 
 #[test]
+fn canvas_catalogs_select_the_reader_and_device_languages() {
+    let source = include_str!("../../tests/canvas/resident/app.contract");
+    let file = root().join("semantics/corpus/localized/texts.contract");
+    let plain = contract::compile(source).unwrap();
+    let translated = source.replace("text \"Change\"", "text t(\"plain\")");
+    let translated = contract::compile_path_source(&file, &translated).unwrap();
+    for (plan, localized) in [(plain, false), (translated, true)] {
+        assert_eq!(plan.locale.is_some(), localized);
+        for host in [
+            Host::Standalone {
+                ibex_carrier: false,
+                app_http: false,
+            },
+            Host::Resident(ResidentKind::Canvas),
+        ] {
+            let resident = matches!(host, Host::Resident(_));
+            let flags = Configuration::for_plan(&plan, resident).rust_flags(host, false);
+            assert_eq!(flags.contains("exact_localized"), localized, "{flags}");
+            assert_eq!(flags.contains("exact_wall_clock"), localized, "{flags}");
+        }
+    }
+}
+
+#[test]
 fn canvas_clock_follows_the_plan_without_adding_an_archive() {
     for (source, clock) in [
         (
@@ -48,9 +119,9 @@ fn canvas_clock_follows_the_plan_without_adding_an_archive() {
         ),
     ] {
         let plan = contract::compile(source).unwrap();
-        let selected = Configuration::for_plan(&plan);
+        let selected = Configuration::for_plan(&plan, false);
         assert!(!selected.field_events);
-        assert_eq!(selected.seek_clock, clock);
+        assert_eq!(selected.clock, clock);
     }
     for simulator in [false, true] {
         assert_eq!(super::super::archive_recipes(simulator).len(), 50);
@@ -75,7 +146,7 @@ fn canvas_input_only_registry_matches_the_product_capture_entries() {
     )
     .unwrap();
     assert!(crate::selection::native(&plan, "Canvas"));
-    let selected = Configuration::for_plan(&plan);
+    let selected = Configuration::for_plan(&plan, false);
     assert!(selected.secure_field && !selected.field_events);
     let (mut product_header, mut product_swift) = (String::new(), String::new());
     emit_field_entries(
@@ -91,6 +162,7 @@ fn canvas_input_only_registry_matches_the_product_capture_entries() {
             completion: true,
             commands: true,
             autofocus: true,
+            prompt_return: false,
             image_queue_probe: false,
             secure: selected.secure_field,
             shown: selected.field_events,
@@ -182,33 +254,14 @@ fn canvas_resident_defines_follow_plan_status_and_inert() {
         ),
     ] {
         let plan = contract::compile(source).unwrap();
-        let config = Configuration::for_plan(&plan);
+        let config = Configuration::for_plan(&plan, true);
         assert_eq!(config.status_announcements, want_status, "{name}");
         assert_eq!(config.authored_inert, want_inert, "{name}");
-        let product = CanvasProduct {
-            archive: PathBuf::new(),
-            rust_flags: String::new(),
-            rust_features: String::new(),
-            drawers: vec!["tile".into()],
-            fixture: false,
-            images: config.images,
-            clock: config.seek_clock,
-            field_events: config.field_events,
-            secure_field: config.secure_field,
-            field_change: config.field_change,
-            field_submit: config.field_submit,
-            field_keys: config.field_keys,
-            hover: config.hover,
-            accessibility_hidden: config.accessibility_hidden,
-            status_announcements: config.status_announcements,
-            authored_inert: config.authored_inert,
-            prompt_fields: config.prompt_fields,
-        };
         for (label, kind) in [
             ("canvas", ResidentKind::Canvas),
             ("canvas-calls", ResidentKind::CanvasCalls),
         ] {
-            let defines = product.resident_swift_defines(kind);
+            let defines = config.resident_swift_defines(kind);
             let has = |flag: &str| defines.windows(2).any(|pair| pair == ["-D", flag]);
             assert_eq!(has("STATUS_ANNOUNCEMENTS"), want_status, "{name} {label}");
             assert_eq!(has("AUTHORED_INERT"), want_inert, "{name} {label}");
@@ -271,6 +324,7 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
     let original = fs::read(&wrapper).unwrap();
     let configuration = Configuration::for_plan(
         &contract::compile("component App\n  view\n    text \"Canvas\"\n").unwrap(),
+        true,
     );
     for kind in [ResidentKind::Canvas, ResidentKind::CanvasCalls] {
         fs::write(&wrapper, &original).unwrap();
@@ -280,7 +334,7 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
             host,
             &target,
             &manifest,
-            &configuration.rust_flags(kind, true),
+            &configuration.rust_flags(Host::Resident(kind), true),
         )
         .unwrap();
         if !kind.calls() {
@@ -306,4 +360,75 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
             .windows(remapped.len())
             .any(|window| window == remapped));
     }
+}
+
+#[test]
+fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
+    let plan = contract::compile(include_str!("../../tests/canvas/resident/app.contract")).unwrap();
+    let standalone = Host::Standalone {
+        ibex_carrier: false,
+        app_http: false,
+    };
+    for host in [
+        standalone,
+        Host::Resident(ResidentKind::Canvas),
+        Host::Resident(ResidentKind::CanvasCalls),
+    ] {
+        let resident = matches!(host, Host::Resident(_));
+        let config = Configuration::for_plan(&plan, resident);
+        let rust = config.rust_flags(host, true);
+        let swift = config
+            .swift_input_flags()
+            .any(|flag| flag == "CANVAS_FIELD_EVENTS");
+        assert_eq!(rust.contains("exact_press_detail"), resident);
+        assert_eq!(rust.contains("exact_canvas_field_events"), resident);
+        assert_eq!(swift, resident);
+    }
+}
+
+#[test]
+fn canvas_composition_uses_the_shown_native_entry() {
+    for handler in ["input=edit", "compositionend=finish"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state text = ""
+  action edit(value: string, e: InputEvent):
+    text = value
+  action finish(value: string):
+    text = value
+  view:
+    column:
+      canvas surface=rectangle(2) width=12 height=12
+      input value=text {handler} aria-label="Word"
+"#
+        ))
+        .unwrap();
+        let config = Configuration::for_plan(&plan, false);
+        assert!(
+            config
+                .swift_input_flags()
+                .any(|f| f.contains("CANVAS_FIELD_EVENTS")),
+            "{handler}"
+        );
+        assert!(config
+            .rust_flags(
+                Host::Standalone {
+                    ibex_carrier: false,
+                    app_http: false
+                },
+                false
+            )
+            .contains("exact_canvas_field_events"));
+    }
+}
+
+#[test]
+fn popover_side_matches_the_resident_and_canvas_archive() {
+    let plan = crate::build::scene_headers::panel(r#"position-area="right""#);
+    let fixed = Host::Standalone {
+        ibex_carrier: false,
+        app_http: false,
+    };
+    let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
+    assert!(flags.contains("exact_popover_side"), "{flags}");
 }

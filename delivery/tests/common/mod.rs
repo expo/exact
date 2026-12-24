@@ -15,6 +15,8 @@ pub struct Fixture {
     pub key: Ed25519KeyPair,
     pub envelope: BinaryEnvelope,
     pub embedded: EmbeddedBundle,
+    /// The last sequence whose content the binary already has.
+    pub targets_floor: u64,
 }
 
 pub struct Signed {
@@ -81,24 +83,12 @@ impl Fixture {
                 schema: schema(),
                 assets: std::sync::Arc::new(BTreeMap::new()),
             },
+            targets_floor: 0,
         }
     }
 
     pub fn sign(&self, payload: &str) -> Vec<u8> {
-        let public_key = self.key.public_key().as_ref().try_into().unwrap();
-        encode_envelope(
-            payload,
-            &[SignatureEntry {
-                key_id: key_id(&public_key),
-                signature: self
-                    .key
-                    .sign(payload.as_bytes())
-                    .as_ref()
-                    .try_into()
-                    .unwrap(),
-            }],
-        )
-        .into_bytes()
+        sign_with(&self.key, payload)
     }
 
     pub fn open(&self) -> Delivery {
@@ -132,7 +122,7 @@ impl Fixture {
             timestamp_seq_floor: 0,
             timestamp_sha256: None,
             timestamp_floor_keys: None,
-            targets_seq_floor: 0,
+            targets_seq_floor: self.targets_floor,
             targets_sha256: [0; 32],
             time_floor: 0,
         }
@@ -247,6 +237,16 @@ impl Fixture {
     pub fn blob_path(&self, data: &[u8]) -> PathBuf {
         self.dir.path().join("blobs").join(sha256_hex(data))
     }
+}
+
+/// `payload` in an envelope that carries the signature of `key` alone.
+pub fn sign_with(key: &Ed25519KeyPair, payload: &str) -> Vec<u8> {
+    let public_key = key.public_key().as_ref().try_into().unwrap();
+    let signature = SignatureEntry {
+        key_id: key_id(&public_key),
+        signature: key.sign(payload.as_bytes()).as_ref().try_into().unwrap(),
+    };
+    encode_envelope(payload, &[signature]).into_bytes()
 }
 
 pub fn schema() -> Schema {

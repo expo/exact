@@ -26,3 +26,31 @@
     }
   }
 }
+
+extension MacToolbarHost {
+  // The native header covers the authored button. Only its own cover
+  // is expected. Keep the disabled and inert checks on the route to it.
+  func bindBack(_ chrome: ExactSceneChrome, in snapshot: Snapshot, dialogOpen: Bool) {
+    let id = chrome.back
+    var at = Int64(id)
+    var enabled = !dialogOpen
+    while let key = UInt32(exactly: at), let node = snapshot.node(key) {
+      if node.flags & SceneFlag.authoredInert != 0 { enabled = false }
+      if key == id {
+        let flags = SceneFlag.pressable | SceneFlag.disabled
+        enabled = enabled && node.flags & flags == SceneFlag.pressable
+      }
+      if key == chrome.header {
+        let parent = UInt32(exactly: snapshot.parent(key))
+        let explicit: ExactSceneLabel? = snapshot.row(id, .label)
+        let label = explicit == nil ? "" : snapshot.name(id)
+        backLabel = label.allSatisfy(\.isWhitespace) ? nil : label
+        back = (id, enabled && parent.map { !snapshot.inert($0) } == true)
+        return
+      }
+      if key == chrome.node { break }
+      at = snapshot.parent(key)
+    }
+    back = nil
+  }
+}

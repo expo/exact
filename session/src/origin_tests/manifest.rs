@@ -35,14 +35,15 @@ fn a_manifest_changed_after_the_compile_is_refused() {
     let data = data.path().join("rows");
     let compiled = contract::compile_path_collection_mapped(&app.join("app.contract")).unwrap();
     std::fs::write(app.join("app.json"), manifest("dev.exact.b")).unwrap();
-    let (tell, inbox) = mpsc::channel();
+    let (tell, _inbox) = mpsc::channel();
     let shared = Shared::default();
     let door = |w| Counting(w, shared);
-    let started =
-        PreparedCollection::validate(app, compiled, Some(data.clone())).and_then(|prepared| {
+    let started = PreparedCollection::validate(app, compiled.into(), Some(data.clone())).and_then(
+        |prepared| {
             let prepare = || Ok(());
-            launch_prepared(&inbox, tell, app, prepared, prepare, door)
-        });
+            launch_prepared(tell, app, prepared, prepare, door)
+        },
+    );
     let refusal = format!(
         "the collection `notes` is kept under the app's id, and app.json states \
          `dev.exact.b` where the compile read `dev.exact.a` from `{}`: make both state \
@@ -192,7 +193,7 @@ fn restoring_the_app_id_in_both_manifests_opens_its_rows() {
     drop(restored);
     state("dev.exact.a");
     let opened = launched_at(app, &data, Counting).unwrap();
-    let titles: Vec<_> = opened.window().into_iter().map(|(_, t)| t).collect();
+    let titles: Vec<_> = opened.titles();
     assert_eq!(titles, ["under a"]);
 }
 

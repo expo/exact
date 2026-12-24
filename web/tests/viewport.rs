@@ -55,6 +55,49 @@ fn publish(
     (temp, result)
 }
 #[test]
+fn inactive_storage_needs_no_adoption() {
+    let source = r#"component App:
+  state ready = false persist
+  view:
+    column:
+      Badge(ready=ready)
+      list listStyle="none" virtualized=true height=200 estimated-item-height=100:
+        for i in (ready ? [2,1] : [1,2]) key=i:
+          column height=100:
+            input aria-label=`Note ${i}`
+
+component Badge:
+  props:
+    ready: bool
+  state initial = ready
+  view:
+    text (initial ? "Yes" : "No")
+"#;
+    let (temp, fragment) = publish("fragment", source, true, false);
+    assert_eq!(fragment.exit_code, 0, "{:?}", fragment.findings);
+    let options = exact_static_web::Build {
+        app: temp.path().join("app"),
+        out: temp.path().join("embed"),
+        development: false,
+        fragment: None,
+    };
+    let embed = exact_static_web::build_embed(&options, &Default::default());
+    assert_eq!(embed.exit_code, 0, "{:?}", embed.findings);
+    for path in ["fragment/index.html", "embed/index.js"] {
+        let bytes = std::fs::read_to_string(temp.path().join(path)).unwrap();
+        assert!(bytes.contains("windowAdopt"), "{path}");
+        for helper in [
+            "persistHydrate",
+            "publishedView",
+            "filter(n=>n.dataset.k",
+            "_bakedSlots",
+        ] {
+            assert!(!bytes.contains(helper), "{path} contains {helper}");
+        }
+    }
+}
+
+#[test]
 fn screen_reader_status_is_unknown_in_browser_documents() {
     let source = r#"type Window = { screenReader: string }
 component App:
@@ -329,6 +372,7 @@ fn viewport_free_publication_matches_control_in_both_modes() {
 #[test]
 fn viewport_publication() {
     for name in [
+        "autofocus",
         "presence",
         "style",
         "motion",
@@ -379,6 +423,11 @@ component App:
     emit("ratio", ratio, false);
     emit("ratio-dev", ratio, true);
     let header = "type Window = {\n  width: number,\n  height: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n";
+    let fields = format!(
+        "{header}  view:\n    column:\n      text `Width ${{viewport.width}}`\n      text `Height ${{viewport.height}}` testId=\"height\"\n{}",
+        "      text \"Row\"\n".repeat(45)
+    );
+    emit("field-readers", &fields, false);
     let cases = [
         ("paint-fields", format!("{header}  view:\n    column testId=\"content\":\n      text `${{viewport.height}}`\n      text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n")),
         ("paint-document", format!("{header}  state count = 0\n  action add:\n    count = count + 1\n  view:\n    column testId=\"content\":\n      if top(nav).name == \"home\":\n        text (viewport.width >= 640 ? \"Wide\" : \"Narrow\")\n      else:\n        text `${{viewport.width}}`\n      button press=add:\n        text \"Add\"\n")),
@@ -406,15 +455,32 @@ component App:
         emit(&format!("adopt-nested-{size}"), &nested, false);
         emit(&format!("adopt-nested-{size}-dev"), &nested, true);
 
-        let source=include_str!("fixtures/viewport/data.contract").replace("      text `${viewport.width},${viewport.height}` testId=\"size\"\n", "")
-            .replace("      button press=add:", &format!("      text (viewport.width >= 800 ? \"Large\" : \"Small\") testId=\"second\"\n      for i in range({size}) key=i:\n        text `${{count}}` testId=\"retained\"\n      button press=add:"));
+        let insert = |source: &str, button: &str, rows: &str| {
+            let (before, after) = source.split_once(button).expect("missing viewport button");
+            format!("{before}{rows}{button}{after}")
+        };
+        let add = "      button press=add";
+        let source = include_str!("fixtures/viewport/data.contract").replace(
+            "      text `${viewport.width},${viewport.height}` testId=\"size\"\n",
+            "",
+        );
+        let source = insert(&source, add, &format!("      text (viewport.width >= 800 ? \"Large\" : \"Small\") testId=\"second\"\n      for i in range({size}) key=i:\n        text `${{count}}` testId=\"retained\"\n"));
         emit(&format!("work-{size}"), &source, true);
         emit(&format!("work-{size}-release"), &source, false);
-        let leaf=source.replace("text `${count}` testId=\"retained\"", "text label testId=\"retained\"").replace("  state count", "  state label = \"Before\"\n  action edit:\n    label = \"After\"\n  state count")
-            .replace("      button press=add:", "      text label testId=\"label\"\n      button press=edit testId=\"edit\":\n        text \"Edit\"\n      button press=add:");
+        let leaf = source
+            .replace(
+                "text `${count}` testId=\"retained\"",
+                "text label testId=\"retained\"",
+            )
+            .replace(
+                "  state count",
+                "  state label = \"Before\"\n  action edit:\n    label = \"After\"\n  state count",
+            );
+        let leaf = insert(&leaf, add, "      text label testId=\"label\"\n      button press=edit testId=\"edit\":\n        text \"Edit\"\n");
         emit(&format!("leaf-{size}"), &leaf, false);
         emit(&format!("leaf-{size}-dev"), &leaf, true);
-        let refused=include_str!("fixtures/viewport/refused.contract").replace("      button press=fix:", &format!("      for i in range({size}) key=i:\n        text \"Stable\" testId=\"retained\"\n      button press=fix:"));
+        let refused = insert(include_str!("fixtures/viewport/refused.contract"), "      button press=fix",
+            &format!("      for i in range({size}) key=i:\n        text \"Stable\" testId=\"retained\"\n"));
         emit(&format!("refused-list-{size}"), &refused, true);
         emit(&format!("refused-list-{size}-release"), &refused, false);
         let repair = refused
@@ -747,6 +813,30 @@ fn gated_topology_source(gate: &str, through_derive: bool) -> String {
 }
 
 #[test]
+fn only_painted_uses_of_a_viewport_derive_need_the_guard() {
+    let source = r#"type Device = { width: number, pointer: string }
+component App:
+  resource device = exactViewport() as shape Device
+  state submitted = false
+  derive enterSubmits = device.pointer == "coarse" || device.width < 640
+  action onKey:
+    if enterSubmits:
+      submitted = true
+  view:
+    column:
+      button "Submit" press=onKey
+      text (submitted ? "Submitted" : "Idle")
+"#;
+    let painted = source.replace("submitted ?", "submitted || enterSubmits ?");
+    for (source, guarded) in [(source, false), (painted.as_str(), true)] {
+        let (temp, result) = publish("site", source, false, false);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+        assert_eq!(html.contains("exactViewportPending"), guarded);
+    }
+}
+
+#[test]
 fn viewport_gate_without_facts_keeps_the_guard_bytes() {
     let sources = ["", " when rowLabel == \"Row\""].map(|gate| gated_topology_source(gate, false));
     for development in [false, true] {
@@ -1025,4 +1115,32 @@ component App
     }
     assert!(!html.contains("min-height:unset;"));
     assert!(!html.contains("text-align:unset;"));
+}
+
+#[test]
+fn web_platform_selects_the_same_arm_before_activation_and_in_url_snapshots() {
+    let source = r#"enum Host = *"ios" | "web"
+type Page = { platform: Host }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "web":
+        text "Web arm"
+      else:
+        text "Other arm"
+"#;
+    for (name, routes) in [
+        ("ordinary", ""),
+        ("snapshot-page", "routes nav:\n  home \"/\" render=build\n"),
+    ] {
+        for dev in [false, true] {
+            let (tmp, result) = publish(name, &format!("{routes}{source}"), false, dev);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let html = std::fs::read_to_string(tmp.path().join(name).join("index.html")).unwrap();
+            let markup = html.split("<script").next().unwrap();
+            assert!(markup.contains(">Web arm<"));
+            assert!(!markup.contains(">Other arm<"));
+        }
+    }
 }

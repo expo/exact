@@ -4,14 +4,22 @@
 use crate::ast::*;
 use crate::parser::SyntaxError;
 use crate::Span;
+use exact_motion::word::split_top_level;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod calls;
+pub(crate) mod local_ids;
 mod motion;
+mod styles;
 mod summary;
-use motion::{literal_roles, split_top, Part};
-pub use summary::{summary, FileRefSummary};
+pub(crate) use calls::fill_shape_field_defaults;
+pub use calls::record_call;
+use motion::{literal_roles, Part};
+pub use summary::{
+    component_sources, component_sources_with_commands, sources, summary, FileRefSummary,
+};
 
 /// Status intrinsics resolve their target before looking up a function.
 pub const STATUS_CALLS: &[&str] = &[
@@ -131,6 +139,8 @@ pub struct Scope {
     /// The program-unique names that are build-time `data` bindings (`LLP 1234`):
     /// value identifiers that live in `Kind::Call` and are rescoped across `use`.
     pub data_bindings: Arc<HashSet<String>>,
+    /// The program-unique names of components that take `style: sizing?`.
+    pub sized: Arc<HashSet<String>>,
 }
 
 impl Scope {
@@ -211,52 +221,43 @@ impl Scope {
 /// [`resolve_clock_timelines_in`](crate::clock::resolve_clock_timelines_in),
 /// which knows the bindings that shadow it.
 pub fn rescope(file: &mut File, scope: &Scope) -> Result<(), SyntaxError> {
-    walk(file, scope, None)
+    walk(file, Rewriter::new(scope, None))
+}
+
+fn collect(file: &mut File) -> Seen {
+    let mut seen = Seen::default();
+    walk(file, Rewriter::new(&Scope::default(), Some(&mut seen)))
+        .expect("an empty scope refuses nothing");
+    seen
 }
 
 /// Every name `file` binds locally: component members, parameters, and
 /// `for`, `match`, arrow and `let` binders. The loader renames another
 /// file's `fn` or shape of one of these names, so the type checker, which
 /// calls a `fn` before a binding, never reaches past the binding to it.
-pub fn bindings(file: &mut File) -> std::collections::HashSet<String> {
-    let mut seen = Seen::default();
-    walk(file, &Scope::default(), Some(&mut seen)).expect("an empty scope refuses nothing");
-    seen.bound
+pub fn bindings(file: &mut File) -> HashSet<String> {
+    collect(file).bound
 }
 
 /// Every name `file` calls as `name(…)`.
-pub fn calls(file: &mut File) -> std::collections::HashSet<String> {
-    let mut seen = Seen::default();
-    walk(file, &Scope::default(), Some(&mut seen)).expect("an empty scope refuses nothing");
-    seen.called
+pub fn calls(file: &mut File) -> HashSet<String> {
+    collect(file).called
 }
 
-/// Every source named by a resource, send, command, placeholder or route.
-pub fn sources(file: &mut File) -> std::collections::HashSet<String> {
-    let mut seen = Seen::default();
-    walk(file, &Scope::default(), Some(&mut seen)).expect("an empty scope refuses nothing");
-    seen.sources
+/// Each source and the first construct that uses it in the scope walk.
+pub fn source_sites(file: &mut File) -> HashMap<String, Span> {
+    collect(file).sources
 }
 
-/// Collect module calls inside one component using the same scope walk as a file.
-pub fn component_sources(component: &mut Component) -> std::collections::HashSet<String> {
-    component_sources_with_commands(component, |_| {})
-}
-
-/// Visit command statements while collecting the component's source names.
-pub fn component_sources_with_commands(
+/// Visit commands and retain the first use of each source in this component.
+pub fn component_source_sites(
     component: &mut Component,
     mut command: impl FnMut(&str),
-) -> std::collections::HashSet<String> {
+) -> HashMap<String, Span> {
     let mut seen = Seen::default();
-    let mut rewriter = Rewriter {
-        scope: &Scope::default(),
-        locals: Vec::new(),
-        bound: HashMap::new(),
-        callable: Vec::new(),
-        seen: Some(&mut seen),
-        command: Some(&mut command),
-    };
+    let scope = Scope::default();
+    let mut rewriter = Rewriter::new(&scope, Some(&mut seen));
+    rewriter.command = Some(&mut command);
     rewriter
         .component(component, true, None, "")
         .expect("an empty scope refuses nothing");
@@ -264,30 +265,20 @@ pub fn component_sources_with_commands(
 }
 
 /// Every named type referenced by annotations in `file`.
-pub fn type_names(file: &mut File) -> std::collections::HashSet<String> {
-    let mut seen = Seen::default();
-    walk(file, &Scope::default(), Some(&mut seen)).expect("an empty scope refuses nothing");
-    seen.typed
+pub fn type_names(file: &mut File) -> HashSet<String> {
+    collect(file).typed
 }
 
 /// What a collecting walk records.
 #[derive(Default)]
 struct Seen {
-    bound: std::collections::HashSet<String>,
-    called: std::collections::HashSet<String>,
-    typed: std::collections::HashSet<String>,
-    sources: std::collections::HashSet<String>,
+    bound: HashSet<String>,
+    called: HashSet<String>,
+    typed: HashSet<String>,
+    sources: HashMap<String, Span>,
 }
 
-fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), SyntaxError> {
-    let mut r = Rewriter {
-        scope,
-        locals: Vec::new(),
-        bound: HashMap::new(),
-        callable: Vec::new(),
-        seen,
-        command: None,
-    };
+fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
     let File {
         names,
         routes,
@@ -316,7 +307,8 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         sources,
         modules,
         view_events: _,
-        tests,
+        // Test operands are literals or paths in the running app.
+        tests: _,
         properties,
         launch: _,
         components,
@@ -370,7 +362,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         r.params(&mut style.params)?;
         let mark = r.bind(style.params.iter().map(|p| p.name.clone()));
         r.attrs(&mut style.attrs)?;
-        r.attrs(&mut style.reduced_motion)?;
+        r.attrs(&mut style.media)?;
         r.unbind(mark);
     }
     for decoration in decorations {
@@ -404,13 +396,16 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
             if let Some(comp) = &mut row.component {
                 r.scope.rename(Kind::Component, comp, row.span)?;
             }
+            if let Some(guard) = row.guard.as_mut().filter(|_| r.defaults.is_some()) {
+                r.expr(&mut guard.condition)?;
+            }
             for field in &mut row.fields {
                 // `pages=source(args)` names an external data source ONLY when `source`
                 // is not declared or imported in this file's `Kind::Call` scope and not
                 // a roster function (`LLP 1235` D1). A `fn` in another file that this file
                 // did not `use` never captures an external data source name (`scope_review.rs`).
                 match (&*field.name, &mut field.value) {
-                    ("pages", Expr::Call(source, args, _))
+                    ("pages", Expr::Call(source, args, span))
                         if !r.scope.names.contains_key(&(Kind::Call, source.clone()))
                             && !r.scope.roster.is_some_and(|f| f(source))
                             && !(r.seen.is_some()
@@ -418,18 +413,11 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
                                     || shapes.iter().any(|s| s.name == *source)
                                     || enums.iter().any(|e| e.name == *source))) =>
                     {
-                        r.source(source);
+                        r.source(source, *span);
                         r.exprs(args)?;
                     }
                     _ => r.expr(&mut field.value)?,
                 }
-            }
-        }
-    }
-    for test in tests {
-        for step in &mut test.steps {
-            if let Step::ExpectState { value, .. } = step {
-                r.expr(value)?;
             }
         }
     }
@@ -466,7 +454,9 @@ struct Rewriter<'a> {
     callable: Vec<bool>,
     /// Every binding seen, when collecting them.
     seen: Option<&'a mut Seen>,
+    defaults: Option<&'a calls::Defaults>,
     command: Option<&'a mut dyn FnMut(&str)>,
+    targets: Option<local_ids::Targets<'a>>,
 }
 
 /// The written types no declaration can be (`types` reads them first).
@@ -474,7 +464,20 @@ const PRIMITIVES: [&str; 4] = ["number", "string", "bool", "unit"];
 
 type R = Result<(), SyntaxError>;
 
-impl Rewriter<'_> {
+impl<'a> Rewriter<'a> {
+    fn new(scope: &'a Scope, seen: Option<&'a mut Seen>) -> Self {
+        Self {
+            scope,
+            locals: Vec::new(),
+            bound: HashMap::new(),
+            callable: Vec::new(),
+            seen,
+            defaults: None,
+            command: None,
+            targets: None,
+        }
+    }
+
     fn component(
         &mut self,
         c: &mut Component,
@@ -485,9 +488,12 @@ impl Rewriter<'_> {
         let Component {
             name,
             props,
+            binding: _,
             injects,
             provides,
+            exposes,
             slot: _,
+            unnamed_slot: _,
             states,
             persist: _,
             derives,
@@ -508,22 +514,23 @@ impl Rewriter<'_> {
         if declared {
             self.scope.rename(Kind::Component, name, *span)?;
         }
-        // In the order the type checker brings them into scope: props and
-        // injects (a members block's are its component's); each state, seen
-        // by those after it; the members the component's other files
-        // declare (LLP 1091.002 D5); then the rest.
         let mark = self.locals.len();
         self.bind_callable(members.props.iter().cloned());
         self.bind_callable(props.iter().chain(injects.iter()).map(|p| p.name.clone()));
         self.params(props)?;
         self.params(injects)?;
-        for b in states.iter_mut() {
+        // A local state shadows file data even before its declaration or
+        // across a members line. An initializer cannot call an action.
+        self.bind(
+            states
+                .iter()
+                .map(|b| b.name.clone())
+                .chain(members.outer_names(false)),
+        );
+        for b in states {
             self.expr(&mut b.expr)?;
-            self.bind([b.name.clone()]);
         }
-        for (name, callable) in &members.outer {
-            self.bind_as([name.clone()], *callable);
-        }
+        self.bind_callable(members.outer_names(true));
         self.bind(
             derives
                 .iter()
@@ -532,11 +539,11 @@ impl Rewriter<'_> {
                 .chain(mutations.iter().map(|m| m.name.clone())),
         );
         self.bind_callable(actions.iter().map(|a| a.name.clone()));
-        for b in provides.iter_mut().chain(derives) {
+        for b in provides.iter_mut().chain(exposes).chain(derives) {
             self.expr(&mut b.expr)?;
         }
         for res in resources {
-            self.source(&res.source);
+            self.source(&res.source, res.span);
             self.scope.rename_source(&mut res.source);
             // Over a list, the arguments and the key read the element.
             let inner = match &mut res.each {
@@ -570,7 +577,7 @@ impl Rewriter<'_> {
             }
             self.ty(&mut res.shape)?;
             if let Some(p) = &mut res.placeholder {
-                self.source(&p.source);
+                self.source(&p.source, p.span);
                 self.exprs(&mut p.args)?;
             }
         }
@@ -605,6 +612,11 @@ impl Rewriter<'_> {
         }
         for t in tasks {
             self.expr(&mut t.timer.0)?;
+            if self.defaults.is_some() {
+                for (_, value, _) in &mut t.options {
+                    self.expr(value)?;
+                }
+            }
             for e in t.gate.iter_mut().chain(t.key.iter_mut()) {
                 self.expr(e)?;
             }
@@ -652,32 +664,31 @@ impl Rewriter<'_> {
             self.scope
                 .rename(Kind::Component, &mut app.root, app.span)?;
         }
-        let vocabs = std::mem::take(&mut vn.enum_vocabs);
-        for (mut name, v) in vocabs {
+        for (mut name, v) in std::mem::take(&mut vn.enum_vocabs) {
             self.scope.rename(Kind::Call, &mut name, v.span)?;
             vn.enum_vocabs.insert(name, v);
         }
-        let defaults = std::mem::take(&mut vn.prop_defaults);
-        for ((mut comp, prop), mut expr) in defaults {
-            let sp = expr.span();
-            self.scope.rename(Kind::Component, &mut comp, sp)?;
+        for ((mut owner, prop), mut expr) in std::mem::take(&mut vn.prop_defaults) {
+            self.scope
+                .rename(Kind::Component, &mut owner, expr.span())?;
             self.expr(&mut expr)?;
-            vn.prop_defaults.insert((comp, prop), expr);
+            vn.prop_defaults.insert((owner, prop), expr);
         }
-        let frags = std::mem::take(&mut vn.fragments);
-        for ((mut comp, fname), frag) in frags {
+        for ((mut owner, field), value) in std::mem::take(&mut vn.field_defaults) {
+            self.scope.rename(Kind::Call, &mut owner, value.span)?;
+            vn.field_defaults.insert((owner, field), value);
+        }
+        for ((mut comp, fname), frag) in std::mem::take(&mut vn.fragments) {
             self.scope.rename(Kind::Component, &mut comp, frag.span)?;
             vn.fragments.insert((comp, fname), frag);
         }
-        let slots = std::mem::take(&mut vn.named_slots);
-        for (mut comp, list) in slots {
+        for (mut comp, list) in std::mem::take(&mut vn.named_slots) {
             if let Some(to) = self.scope.get(Kind::Component, &comp) {
                 comp = to.to_owned();
             }
             vn.named_slots.insert(comp, list);
         }
-        let chromes = std::mem::take(&mut vn.chrome);
-        for (mut comp, ch) in chromes {
+        for (mut comp, ch) in std::mem::take(&mut vn.chrome) {
             self.scope.rename(Kind::Component, &mut comp, ch.span)?;
             vn.chrome.insert(comp, ch);
         }
@@ -890,9 +901,9 @@ impl Rewriter<'_> {
         }
     }
 
-    fn source(&mut self, name: &str) {
+    fn source(&mut self, name: &str, span: Span) {
         if let Some(seen) = &mut self.seen {
-            seen.sources.insert(name.to_owned());
+            seen.sources.entry(name.to_owned()).or_insert(span);
         }
     }
 
@@ -906,16 +917,31 @@ impl Rewriter<'_> {
                 }
                 Stmt::Assign { expr, .. } => self.expr(expr)?,
                 // A send that answers nothing is a statement (LLP 1133.004 D5).
-                Stmt::Command { name, args, .. } => {
+                Stmt::Command { name, args, span } => {
                     if let Some(visit) = &mut self.command {
                         visit(name);
                     }
-                    self.source(name);
+                    self.source(name, *span);
                     self.scope.rename_source(name);
-                    self.exprs(args)?
+                    if self.targets.is_some()
+                        && name == "focus"
+                        && args.len() == 1
+                        && self.private_target(&args[0], false)?
+                    {
+                        continue;
+                    }
+                    for arg in args {
+                        if let Expr::Call(name, fields, at) = arg {
+                            self.call(name, fields, *at, Some(*span))?;
+                        } else {
+                            self.expr(arg)?;
+                        }
+                    }
                 }
-                Stmt::Send { source, args, .. } => {
-                    self.source(source);
+                Stmt::Send {
+                    source, args, span, ..
+                } => {
+                    self.source(source, *span);
                     self.scope.rename_source(source);
                     self.exprs(args)?
                 }
@@ -994,7 +1020,7 @@ impl Rewriter<'_> {
                         *tag = to.to_owned();
                     }
                     self.exprs(positional)?;
-                    self.element_attrs(tag == "canvas", attrs)?;
+                    self.element_attrs(Some(tag), attrs)?;
                     self.nodes(children)?;
                 }
                 Node::Use {
@@ -1005,11 +1031,16 @@ impl Rewriter<'_> {
                 } => {
                     self.scope.rename(Kind::Component, name, *span)?;
                     // A component's argument is a value: `class`, `animation`
-                    // and the like are the child's props, not its style rows.
+                    // and the like are the child's props. A size names styles.
+                    let sized = self.scope.sized.contains(name);
                     for arg in args.iter_mut() {
-                        self.expr(&mut arg.value)?;
+                        if sized && arg.name == "style" {
+                            self.style_list(&mut arg.value)?;
+                        } else {
+                            self.expr(&mut arg.value)?;
+                        }
                     }
-                    self.nodes(children)?;
+                    self.region_nodes(Some(name), children)?;
                 }
                 Node::Children { .. } => {}
                 Node::When {
@@ -1033,7 +1064,7 @@ impl Rewriter<'_> {
                     self.expr(list)?;
                     let mark = self.bind(std::iter::once(var.clone()).chain(index.clone()));
                     self.expr(key)?;
-                    self.nodes(body)?;
+                    self.region_nodes(None, body)?;
                     self.unbind(mark);
                 }
                 Node::Match {
@@ -1102,15 +1133,25 @@ impl Rewriter<'_> {
     }
 
     fn attrs(&mut self, attrs: &mut [Attr]) -> R {
-        self.element_attrs(false, attrs)
+        self.element_attrs(None, attrs)
     }
 
     /// `canvas` owns `surface` (lower/src/lib.rs): only there is a
     /// `surface=name(args)` head the drawing module's; on any other element
     /// or component argument it is a call like any other.
-    fn element_attrs(&mut self, canvas: bool, attrs: &mut [Attr]) -> R {
+    fn element_attrs(&mut self, tag: Option<&str>, attrs: &mut [Attr]) -> R {
         for a in attrs {
-            match a.name.as_str() {
+            let name = a
+                .name
+                .strip_prefix(crate::normalize_vnext::WIDTH_PREFIX)
+                .unwrap_or(&a.name);
+            match name {
+                "id" if tag.is_some()
+                    && self.targets.is_some()
+                    && self.private_target(&a.value, true)? =>
+                {
+                    continue
+                }
                 "class" => self.class(&mut a.value)?,
                 STYLE_LIST_ATTR => {
                     self.style_list(&mut a.value)?;
@@ -1121,7 +1162,7 @@ impl Rewriter<'_> {
                 "animation-timeline" | "animationTimeline" => self.timeline(&mut a.value)?,
                 // `surface=name(args)`: the name is the drawing module's, not
                 // a function (types/checks.rs); only its arguments are Contract.
-                "surface" if canvas => {
+                "surface" if tag == Some("canvas") => {
                     if let Expr::Call(_, args, _) = &mut a.value {
                         self.exprs(args)?;
                         continue;
@@ -1132,42 +1173,6 @@ impl Rewriter<'_> {
             self.expr(&mut a.value)?;
         }
         Ok(())
-    }
-
-    /// `class=Name` and `class=(c ? A : B)` name styles (LLP 1017 P6).
-    fn class(&mut self, value: &mut Expr) -> R {
-        match value {
-            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
-            Expr::Ternary(_, yes, no, _) => {
-                self.class(yes)?;
-                self.class(no)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// `style=[Base, cond ? Mod : none, chip(active)]` renames referenced styles across files.
-    fn style_list(&mut self, value: &mut Expr) -> R {
-        match value {
-            Expr::List(items, _) => {
-                for item in items {
-                    self.style_list(item)?;
-                }
-                Ok(())
-            }
-            Expr::Ident(name, span) => self.scope.rename(Kind::Style, name, *span),
-            Expr::Call(name, args, span) => {
-                self.scope.rename(Kind::Style, name, *span)?;
-                self.exprs(args)
-            }
-            Expr::Ternary(cond, yes, no, _) => {
-                self.expr(cond)?;
-                self.style_list(yes)?;
-                self.style_list(no)
-            }
-            Expr::None(_) => Ok(()),
-            other => self.expr(other),
-        }
     }
 
     /// The keyframes an `animation` literal names, where it is written (D5).
@@ -1207,12 +1212,8 @@ impl Rewriter<'_> {
     }
 
     /// Resolve and rename the keyframes names in a literal's text parts,
-    /// read with `motion`'s own [`Slots`], as its grammar reads the
-    /// shorthand: split at top-level commas and spaces, each animation's
-    /// parts taking, in turn, a time, an easing, a count, a direction, a fill
-    /// mode, a play state, and then the name — so a keyword whose slot is
-    /// full is the name, and a keyword in any case is the keyword. A computed
-    /// part's role is unknown until it runs; it fills no slot.
+    /// using the motion parser's rules for commas, CSS whitespace and
+    /// keywords. A keyword can be the name when its slot is already full.
     fn keyframes_in(&self, parts: &mut [Part<'_>], shorthand: bool, span: Span) -> R {
         const HOLE: char = '\u{1}';
         let combined: String = parts
@@ -1222,14 +1223,10 @@ impl Rewriter<'_> {
                 Part::Computed => "\u{1}",
             })
             .collect();
-        let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
-        for (at, decl) in split_top(&combined, ',', 0) {
-            // As `motion` reads it: each animation trimmed, then split at
-            // spaces alone.
-            let lead = decl.len() - decl.trim_start().len();
-            let tokens: Vec<(usize, &str)> = split_top(decl.trim(), ' ', at + lead)
-                .into_iter()
-                .filter(|(_, t)| !t.is_empty())
+        let mut edits = Vec::new();
+        for decl in split_top_level(&combined, ',') {
+            let tokens: Vec<_> = split_top_level(decl.trim(), ' ')
+                .filter(|t| !t.is_empty())
                 .collect();
             // A computed part's slot is known when its text says it
             // (`steps(${n}, …)`, `${d}ms`); otherwise it may be any. Every
@@ -1238,21 +1235,18 @@ impl Rewriter<'_> {
             // none, and where it is the name in some but not others and also
             // renamed keyframes, no rename is right, so the compile is
             // refused (LLP 1091 §20).
-            let names: Vec<(usize, &str)> = if shorthand {
+            let names = if shorthand {
                 let roles = literal_roles(&tokens, HOLE);
                 // A computed comma may make more than one animation here, each
                 // with its name: every literal that is always a name.
                 let mut names = Vec::new();
-                for (i, &(at, t)) in tokens.iter().enumerate() {
-                    if t.contains(HOLE) {
+                for (t, (can_name, can_other)) in tokens.into_iter().zip(roles) {
+                    if !can_name || t.contains(HOLE) {
                         continue;
                     }
-                    let (can_name, can_other) = roles[i];
-                    let all = can_name && !can_other;
-                    let some = can_name && can_other;
-                    if all {
-                        names.push((at, t));
-                    } else if some {
+                    if !can_other {
+                        names.push(t);
+                    } else {
                         let bare = t.trim_matches(|c| c == '"' || c == '\'');
                         if self
                             .scope
@@ -1273,19 +1267,16 @@ impl Rewriter<'_> {
             } else {
                 // In `animation-name` each item is one name; a computed comma
                 // may separate literals, so every literal is a name.
-                tokens
-                    .into_iter()
-                    .filter(|(_, t)| !t.contains(HOLE))
-                    .collect()
+                tokens.into_iter().filter(|t| !t.contains(HOLE)).collect()
             };
-            for (start, token) in names {
+            for token in names {
                 let quoted = token.len() >= 2
                     && ((token.starts_with('"') && token.ends_with('"'))
                         || (token.starts_with('\'') && token.ends_with('\'')));
-                let (name, start) = if quoted {
-                    (&token[1..token.len() - 1], start + 1)
+                let name = if quoted {
+                    &token[1..token.len() - 1]
                 } else {
-                    (token, start)
+                    token
                 };
                 // `none` is no name, in any case unquoted (`motion` drops it).
                 if name == "none" || (!quoted && name.eq_ignore_ascii_case("none")) {
@@ -1293,7 +1284,10 @@ impl Rewriter<'_> {
                 }
                 if let Some(to) = self.scope.resolve(Kind::Keyframes, name, span)? {
                     if to != name {
-                        edits.push((start..start + name.len(), to.to_owned()));
+                        let range = combined
+                            .substr_range(name)
+                            .expect("keyframes names borrow the animation text");
+                        edits.push((range, to.to_owned()));
                     }
                 }
             }
@@ -1382,6 +1376,9 @@ impl Rewriter<'_> {
     }
 
     fn expr(&mut self, e: &mut Expr) -> R {
+        if self.targets.is_some() && self.private_target(e, false)? {
+            return Err(local_ids::escape(e.span()));
+        }
         match e {
             Expr::Ident(name, span) => {
                 if !self.local(name) {
@@ -1399,33 +1396,7 @@ impl Rewriter<'_> {
                 }
                 Ok(())
             }
-            Expr::Call(name, args, span) => {
-                if let Some(seen) = self.seen.as_deref_mut() {
-                    seen.called.insert(name.clone());
-                }
-                // As the type checker reads a call: this file's `fn` or
-                // shape first, then a binding, then the roster.
-                let declared = self.scope.names.contains_key(&(Kind::Call, name.clone()));
-                let roster = self.scope.roster.is_some_and(|f| f(name));
-                // `pending` and `failed` are read before any `fn`, and `t`
-                // before any but an action or prop of its name.
-                let routing = name == "path"
-                    && self
-                        .scope
-                        .get(Kind::Call, name)
-                        .is_none_or(|to| self.scope.shapes.contains(to));
-                // `t` is the strings intrinsic unless a `fn t` is in the
-                // program (this file's, renamed with it) or an action, prop or
-                // inject of the name is the innermost binding.
-                let intrinsic = routing
-                    || name == "formatId"
-                    || STATUS_CALLS.contains(&name.as_str())
-                    || (name == "t" && !declared && !self.callable_t());
-                if !intrinsic && (declared || !(self.local(name) || roster)) {
-                    self.scope.rename(Kind::Call, name, *span)?;
-                }
-                self.exprs(args)
-            }
+            Expr::Call(name, args, span) => self.call(name, args, *span, None),
             Expr::Typed(inner, ty, _) => {
                 self.expr(inner)?;
                 self.ty(ty)

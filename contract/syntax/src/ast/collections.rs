@@ -74,13 +74,13 @@ pub enum SourceWord {
 }
 impl SourceWord {
     /// Join a literal or resolved API base to a relative endpoint.
-    pub fn api_url(base: &str, path: Option<&str>) -> Self {
+    pub fn api_url(base: &str, path: Option<&str>) -> String {
         let base = base.trim_end_matches('/');
-        Self::Quoted(match path {
+        match path {
             None => base.to_owned(),
             Some(path) if base.is_empty() || path.starts_with('/') => format!("{base}{path}"),
             Some(path) => format!("{base}/{path}"),
-        })
+        }
     }
 }
 
@@ -92,11 +92,33 @@ impl crate::spans::VisitSpans for SourceWord {
     }
 }
 
-/// Optional forms declared by a collection's source.
+impl super::SourceLine {
+    /// Check API defaults before merging so an override cannot hide a bad declaration.
+    pub fn refusal_field(&self, api: bool) -> Result<Option<&str>, &'static str> {
+        match self.words.as_slice() {
+            [SourceWord::Bare(word)] if !api && word == "none" => Ok(None),
+            [SourceWord::Quoted(name)] => match name.as_str() {
+                "reason" => Err("Remove `refusal \"reason\"`. Exact checks `reason` first. Use `refusal none` on a source to clear a default."),
+                "constructor" | "__proto__" | "prototype" => Err("This member is reserved. Choose another refusal field."),
+                _ if name.trim().is_empty() || name.len() > 128 || name.bytes().any(|b| b.is_ascii_control()) =>
+                    Err("Use a nonblank refusal field of at most 128 UTF-8 bytes without control characters."),
+                _ if name.contains(['/', '.']) => Err("Use a top-level refusal field without dots or slashes. A JSON Pointer selects successful replies only."),
+                _ => Ok(Some(name)),
+            },
+            _ => Err("Use one quoted top-level member name, such as `refusal \"error\"`."),
+        }
+    }
+}
+
+/// Optional forms of a declared HTTP source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceForm {
     /// `next` selects a cursor pointer or a Link header.
     Paged,
+    /// The fallback member of an HTTP error body.
+    Refusal,
+    /// `live` keeps the answer on screen up to date (LLP 1016.004).
+    Live,
 }
 
 impl SourceForm {
@@ -104,12 +126,18 @@ impl SourceForm {
     pub const fn word(self) -> &'static str {
         match self {
             Self::Paged => "next",
+            Self::Refusal => "refusal",
+            Self::Live => "live",
         }
     }
 
     /// A declaration that uses this form.
     pub const fn example(self) -> &'static str {
         match self {
+            Self::Refusal => {
+                "source get() -> string:\n  url \"https://example.com/item\"\n  refusal \"error\"\n"
+            }
+            Self::Live => "source get() -> string:\n  url \"https://example.com/item\"\n  live\n",
             Self::Paged => {
                 "source get() -> Item[]:\n  url \"https://example.com/items\"\n  next link\n"
             }

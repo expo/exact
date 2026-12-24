@@ -4,8 +4,7 @@
 //! Zero process-wide mutable state (`P12`, `LLP 1172.017` E11): each host/app owns its
 //! own `Arc<ExactApp>` instance; two `ExactApp` handles in the same process share nothing.
 
-use exact_plan::Plan;
-use std::collections::BTreeMap;
+use exact_core_plan::{IntoPlan, PlanInput, PlanRef};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -57,27 +56,31 @@ struct WindowRegistration {
 /// Instance-owned application handle shared across windows of one Exact app (`LLP 1172.017` E11,
 /// `LLP 1212.000` D1). `Send + Sync`, zero globals, never nests `fence` and `windows` locks.
 pub struct ExactApp {
-    plan: Arc<Plan>,
+    input: PlanInput,
     auth_epoch: AtomicU64,
     /// Shared app-level color-scheme preference (`0 = system`, `1 = light`, `2 = dark`) owned once
     /// across all windows of this `ExactApp` (`LLP 1258.001` D3, `P12`).
     app_scheme: AtomicU8,
     fence: Mutex<AuthFence>,
-    windows: Mutex<BTreeMap<u64, WindowRegistration>>,
+    windows: Mutex<std::collections::BTreeMap<u64, WindowRegistration>>,
+    #[cfg(any(not(exact_core_product), exact_shared_settings))]
+    pub(crate) saves: crate::shared_settings::Saves,
 }
 
 impl ExactApp {
     /// Create a fresh app handle owning `plan` at `auth_epoch == 0`.
-    pub fn new(plan: impl Into<Arc<Plan>>) -> Arc<Self> {
+    pub fn new(plan: impl IntoPlan) -> Arc<Self> {
         Arc::new(Self {
-            plan: plan.into(),
+            input: plan.into_input(),
             auth_epoch: AtomicU64::new(0),
             app_scheme: AtomicU8::new(0),
             fence: Mutex::new(AuthFence {
                 epoch: 0,
                 url: "/".into(),
             }),
-            windows: Mutex::new(BTreeMap::new()),
+            windows: Mutex::default(),
+            #[cfg(any(not(exact_core_product), exact_shared_settings))]
+            saves: Default::default(),
         })
     }
 
@@ -90,6 +93,11 @@ impl ExactApp {
     /// and wake all sibling windows using collect-unlock-wake (`LLP 1258.001` D3, `P12`).
     pub fn set_app_scheme(&self, origin_session: u64, scheme: u8) {
         self.app_scheme.store(scheme, Ordering::Release);
+        self.wake_siblings(origin_session);
+    }
+
+    // Collect, unlock, then wake: no callback runs under the `windows` lock.
+    pub(crate) fn wake_siblings(&self, origin_session: u64) {
         let siblings: Vec<Arc<WindowWaker>> = {
             let windows = self.windows.lock().expect("ExactApp windows lock poisoned");
             windows
@@ -104,8 +112,13 @@ impl ExactApp {
     }
 
     /// The read-only shared plan owned by this app handle (`LLP 1172.017` E4).
-    pub fn plan(&self) -> &Arc<Plan> {
-        &self.plan
+    pub fn plan(&self) -> &PlanRef {
+        self.input.plan()
+    }
+
+    /// The plan a window submits for admission under its own links.
+    pub fn plan_input(&self) -> PlanInput {
+        self.input.clone()
     }
 
     /// Fast-path acquire load of the monotonic auth-fence generation.
@@ -127,14 +140,12 @@ impl ExactApp {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Arc<WindowWaker> {
         let waker = WindowWaker::new(wake);
+        let registration = WindowRegistration {
+            target_id,
+            waker: waker.clone(),
+        };
         let mut windows = self.windows.lock().expect("ExactApp windows lock poisoned");
-        if let Some(old) = windows.insert(
-            session_id,
-            WindowRegistration {
-                target_id,
-                waker: waker.clone(),
-            },
-        ) {
+        if let Some(old) = windows.insert(session_id, registration) {
             old.waker.close();
         }
         waker
@@ -164,6 +175,48 @@ impl ExactApp {
         })
     }
 
+    /// Choose from live windows in presentation order. Before the first scene
+    /// the host reserves the launch URL, even if the worker has yet to register.
+    /// A valid destination without a recipient needs a new rooted window.
+    pub fn inbound_window<'a>(
+        &self,
+        url: &str,
+        candidates: impl IntoIterator<Item = (u64, Option<&'a str>)>,
+    ) -> Result<Option<u64>, String> {
+        use exact_location::WindowPolicy;
+        let routes = exact_core_route::Routes::new(self.plan())?;
+        let (policy, target) = routes.window_target(url)?;
+        if policy == WindowPolicy::New {
+            return Ok(None);
+        }
+        // Resolve the reservations outside the registry lock. Take one
+        // snapshot of live targets even if another worker is navigating.
+        let current = policy == WindowPolicy::Current;
+        let ordered: Vec<_> = candidates
+            .into_iter()
+            .map(|(id, opening)| {
+                let reserved = opening.map(|start| {
+                    current
+                        || routes
+                            .entity_key(start, None, None)
+                            .is_ok_and(|key| key == target)
+                });
+                (id, reserved)
+            })
+            .collect();
+        let windows = self.windows.lock().expect("ExactApp windows lock poisoned");
+        Ok(ordered.into_iter().find_map(|(id, reserved)| {
+            let registered = windows.get(&id);
+            if registered.is_some_and(|reg| reg.waker.is_closed()) {
+                return None;
+            }
+            let matches = reserved.unwrap_or_else(|| {
+                registered.is_some_and(|reg| current || reg.target_id == target)
+            });
+            matches.then_some(id)
+        }))
+    }
+
     /// Number of currently registered windows.
     pub fn window_count(&self) -> usize {
         self.windows
@@ -183,17 +236,7 @@ impl ExactApp {
             self.auth_epoch.store(fence.epoch, Ordering::Release);
             fence.epoch
         };
-        let siblings: Vec<Arc<WindowWaker>> = {
-            let windows = self.windows.lock().expect("ExactApp windows lock poisoned");
-            windows
-                .iter()
-                .filter(|(&sid, reg)| sid != origin_session && !reg.waker.is_closed())
-                .map(|(_, reg)| reg.waker.clone())
-                .collect()
-        };
-        for waker in siblings {
-            waker.wake();
-        }
+        self.wake_siblings(origin_session);
         next_epoch
     }
 }
@@ -209,7 +252,7 @@ pub struct NavSnapshot {
 
 impl NavSnapshot {
     /// Stable FNV-1a digest of the plan's route table, presentations, splits, windows, and guards.
-    pub fn route_table_digest(plan: &Plan) -> u64 {
+    pub fn route_table_digest(plan: &exact_plan::Plan) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut mix = |bytes: &[u8]| {
             for &b in bytes {
@@ -438,50 +481,28 @@ where
     /// derive symmetric fallback segments so no host ever produces a zero-width column.
     pub fn set_fold_geometry(&mut self, dual_screen: bool, hinge_x: u32, hinge_w: u32) {
         let mut next = self.viewport_sample();
-        let vp_w = next.width;
-        let vp_h = next.height;
-        next.fold = if dual_screen {
-            let hx = hinge_x as f32;
-            let hw = hinge_w as f32;
-            if hinge_w > 0 && hinge_x > 0 && hx + hw < vp_w {
-                let left = exact_engine_api::SegmentRect::new(0.0, 0.0, hx, vp_h);
-                let right_x = hx + hw;
-                let right = exact_engine_api::SegmentRect::new(right_x, 0.0, vp_w - right_x, vp_h);
-                exact_engine_api::ViewportFold {
-                    posture: 1,
-                    cols: 2,
-                    rows: 1,
-                    separating: true,
-                    hinge_x: hx,
-                    hinge_w: hw,
-                    hinge_y: 0.0,
-                    hinge_h: 0.0,
-                    segment_count: 2,
-                    segments: [left, right, Default::default(), Default::default()],
-                }
+        let mut fold = exact_engine_api::ViewportFold::continuous();
+        if dual_screen {
+            let x = hinge_x as f32;
+            let width = hinge_w as f32;
+            let (left, right) = if hinge_w > 0 && hinge_x > 0 && x + width < next.width {
+                fold.separating = true;
+                fold.hinge_x = x;
+                fold.hinge_w = width;
+                (x, x + width)
             } else {
-                // Degenerate `(true, 0, 0)` or out-of-range vertical hinge: still dual-screen
-                // for `split.is_open` (`cols = 2`) with `separating = false` so route split
-                // projection normalizes to `hinge: None` (authored split widths, never 0-px col).
-                let half = (vp_w * 0.5).max(0.0);
-                let left = exact_engine_api::SegmentRect::new(0.0, 0.0, half, vp_h);
-                let right = exact_engine_api::SegmentRect::new(half, 0.0, vp_w - half, vp_h);
-                exact_engine_api::ViewportFold {
-                    posture: 1,
-                    cols: 2,
-                    rows: 1,
-                    separating: false,
-                    hinge_x: 0.0,
-                    hinge_w: 0.0,
-                    hinge_y: 0.0,
-                    hinge_h: 0.0,
-                    segment_count: 2,
-                    segments: [left, right, Default::default(), Default::default()],
-                }
-            }
-        } else {
-            exact_engine_api::ViewportFold::continuous()
-        };
+                // Without a usable hinge, split stays open with authored column widths.
+                let half = (next.width * 0.5).max(0.0);
+                (half, half)
+            };
+            fold.posture = 1;
+            fold.cols = 2;
+            fold.segment_count = 2;
+            fold.segments[0] = exact_engine_api::SegmentRect::new(0.0, 0.0, left, next.height);
+            fold.segments[1] =
+                exact_engine_api::SegmentRect::new(right, 0.0, next.width - right, next.height);
+        }
+        next.fold = fold;
         let _ = self.resize_with_sample(next);
     }
 
@@ -566,6 +587,8 @@ where
         let target = self.target_content_identifier();
         app.register_window(self.view.scene.session(), target, wake);
         self.window.app = Some(app);
+        #[cfg(any(not(exact_core_product), exact_shared_settings))]
+        self.share_root_settings();
     }
 
     /// Drain commit-scoped outbound [`exact_engine_api::WindowIntent`]s (`LLP 1212.000` D3).
@@ -577,11 +600,8 @@ where
     /// Pop the next commit-scoped outbound [`exact_engine_api::WindowIntent`] in FIFO order.
     pub fn pop_window_intent(&mut self) -> Option<exact_engine_api::WindowIntent> {
         self.sync_auth_fence();
-        if self.window.intents.is_empty() {
-            None
-        } else {
-            Some(self.window.intents.remove(0))
-        }
+        let intents = &mut self.window.intents;
+        (!intents.is_empty()).then(|| intents.remove(0))
     }
 
     /// Compute canonical `targetContentIdentifier` for the currently committed URL
@@ -590,8 +610,7 @@ where
         if !ROUTES || self.url.is_empty() {
             return None;
         }
-        let session = self.session.as_ref()?;
-        let (routes, _) = session.route()?;
+        let (routes, _) = self.session.as_ref()?.route()?;
         routes
             .entity_key(&self.url, None, self.window.webpage_origin.as_deref())
             .ok()
@@ -604,26 +623,30 @@ where
         }
     }
 
-    // A window can cross the fence before collection, behind an older
-    // publication or while the host applies this one. Keep other commands.
-    pub(super) fn discard_android_urls(
-        session: Option<&mut exact_core_plan::Session<DATA, SELECT>>,
-        window: &mut crate::WindowState,
-    ) {
-        fn kept<Id, Target>(command: &crate::HostCommand<Id, Target>) -> bool {
-            !matches!(command, crate::HostCommand::OpenUrl(_))
+    /// Keep the acknowledged batch here until JNI takes it. A dialog handler
+    /// can sign out after acknowledgement even in a window without an app.
+    #[cfg(exact_android_open_url)]
+    pub fn android_launches(&mut self) -> &mut Vec<String> {
+        &mut self.window.android_launches
+    }
+
+    pub(super) fn discard_window_launches(&mut self) {
+        use exact_core_plan::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
+        fn keep<I, T>(command: &crate::HostCommand<I, T>) -> bool {
+            use crate::HostCommand::{OpenUrl, Share};
+            !matches!(command, OpenUrl(_)) && !(NATIVE_SHARE && matches!(command, Share(_)))
         }
-        if const { !exact_core_plan::ANDROID_URL_BRIDGE } {
+        if const { SELECT & HOST_COMMANDS == 0 || !(ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
             return;
         }
-        if let Some(session) = session {
-            session.drain_command_overloads(|name, n| name == "openURL" && n == 1);
-        }
-        window.pending_host_commands.retain(kept);
-        window.resolved_host_commands.retain(kept);
+        let window = &mut self.window;
+        window.pending_host_commands.retain(keep);
+        window.resolved_host_commands.retain(keep);
         if let Some((_, commands)) = &mut window.in_flight_host_commands {
-            commands.retain(kept);
+            commands.retain(keep);
         }
+        #[cfg(exact_android_open_url)]
+        window.android_launches.clear();
     }
 
     pub(crate) fn broadcast_auth_fence_if_attached(&mut self) {
@@ -637,6 +660,13 @@ where
     /// input or landing any async reply (`LLP 1212.000` D4, P14). Returns `true` if a
     /// sibling auth-fence was applied.
     pub fn sync_auth_fence(&mut self) -> bool {
+        let fenced = self.apply_sibling_fence();
+        #[cfg(any(not(exact_core_product), exact_shared_settings))]
+        self.adopt_saved_settings();
+        fenced
+    }
+
+    fn apply_sibling_fence(&mut self) -> bool {
         let Some(app) = self.window.app.as_ref() else {
             return false;
         };
@@ -648,15 +678,23 @@ where
             return false;
         }
         self.window.seen_auth_epoch = epoch;
-        Self::discard_android_urls(self.session.as_mut(), &mut self.window);
+        self.discard_window_launches();
+        if let Some(session) = &mut self.session {
+            session.discard_launches();
+        }
         // Drop all pre-fence queued inputs and rotate async reply authority (`P14`).
         // `self.view.generation` stays bound to `self.view.scene`'s immutable consumer generation;
         // `apply_local_fence_reset` mints disjoint VisitIds and fresh mounted node ids.
         self.queue.clear();
-        #[cfg(exact_back_fence_active)]
+        #[cfg(all(exact_native, exact_canvas_pans))]
         {
-            self.back_fences.1.clear();
-            self.back_fences.2 = exact_engine_api::Verdict::Idle;
+            self.receiver.pan = None;
+        }
+        #[cfg(exact_back_fence_active)]
+        self.back_fences.1.clear();
+        #[cfg(exact_dispatch_receipt)]
+        {
+            self.receiver.dispatched = exact_engine_api::Verdict::Idle;
         }
         if let Some(reply_epoch) = self.reply_epoch.as_mut() {
             reply_epoch.rotate();
@@ -685,23 +723,25 @@ where
         self.window.seen_auth_epoch
     }
 
+    /// A reset is local unless the app broadcasts an authentication fence.
+    #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
+    pub fn navigation_epoch(&self) -> u64 {
+        self.window.navigation_epoch + self.window.app.as_ref().map_or(0, |app| app.auth_epoch())
+    }
+
+    fn snapshot_epoch(&self) -> u64 {
+        let app = self.window.app.as_deref();
+        app.map_or(self.window.seen_auth_epoch, ExactApp::auth_epoch)
+    }
+
     /// Export a fenced per-window [`NavSnapshot`] for OS window state restoration (`LLP 1212.000` D4).
     pub fn export_nav_snapshot(&self) -> Option<Vec<u8>> {
-        if !ROUTES {
-            return None;
-        }
-        let session = self.session.as_ref()?;
-        let (routes, value) = session.route()?;
+        let (routes, value) = ROUTES.then(|| self.session.as_ref()?.route())??;
         let router = routes.router(value)?;
-        let auth_epoch = self
-            .window
-            .app
-            .as_ref()
-            .map_or(self.window.seen_auth_epoch, |app| app.auth_epoch());
         let snap = NavSnapshot {
             schema_version: NAV_SNAPSHOT_SCHEMA,
             plan_route_digest: NavSnapshot::route_table_digest(&self.plan),
-            auth_epoch,
+            auth_epoch: self.snapshot_epoch(),
             router,
         };
         snap.encode().ok()
@@ -723,16 +763,10 @@ where
                 snap.schema_version
             ));
         }
-        let expected_digest = NavSnapshot::route_table_digest(&self.plan);
-        if snap.plan_route_digest != expected_digest {
+        if snap.plan_route_digest != NavSnapshot::route_table_digest(&self.plan) {
             return Err("nav snapshot route table digest mismatch".into());
         }
-        let current_epoch = self
-            .window
-            .app
-            .as_ref()
-            .map_or(self.window.seen_auth_epoch, |app| app.auth_epoch());
-        if snap.auth_epoch != current_epoch {
+        if snap.auth_epoch != self.snapshot_epoch() {
             return Err("nav snapshot auth_epoch mismatch".into());
         }
         let session = self.session.as_ref().ok_or("session is not open")?;

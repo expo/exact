@@ -58,15 +58,15 @@ fn projected_header_keeps_the_authored_weight_and_first_subtitle() {
 component App:
   state phase = 0
   action advance:
-    phase = phase + 1
+    phase = (phase == 2 ? 0 : phase + 1)
   view:
     main navigationBack="back" width="100%" height="100%":
       column navigationKey="1" navigationBar="auto":
-        header font-weight=800:
+        header font-weight=800 text-align="start":
           button press=advance:
             text "Before"
           if phase < 2:
-            text "Build" role="heading" aria-level=2 font-weight=(phase == 0 ? 500 : 700)
+            text "Build" role="heading" aria-level=2 text-align=(phase == 0 ? "start" : "center") font-weight=(phase == 0 ? 500 : 700)
           else:
             text "Build" role="heading" aria-level=2
           button press=advance:
@@ -75,9 +75,15 @@ component App:
           text "Hidden" display="none"
           if phase < 2:
             column:
-              text (phase == 0 ? "Running" : "Ready")
+              Reserved()
+              text "Notice" role="alert"
+              Reserved()
+              text (phase == 0 ? "Running" : "Ready") href=""
               text "Extra"
         button "Advance" testId="next" press=advance
+component Reserved:
+  view:
+    text "Space" visibility="hidden"
 "#;
     let plan = contract::compile(source).unwrap();
     let (mut h, _) = host(&plan);
@@ -85,6 +91,7 @@ component App:
         (0, 500, Some("Running")),
         (1, 700, Some("Ready")),
         (2, 0, None),
+        (3, 500, Some("Running")),
     ] {
         if step != 0 {
             h.apply(&Op::Press("next"));
@@ -99,12 +106,53 @@ component App:
             .expect("header");
         assert_eq!(title, "Build");
         assert_eq!(chrome.title_weight, weight);
+        assert_eq!(chrome.title_mode, if step % 3 == 0 { 2 } else { 0 });
         assert_eq!(chrome.subtitle == 0, subtitle.is_none());
         assert_eq!(
             h.scene
                 .row::<exact_scene::Text>(chrome.subtitle)
                 .map(|(_, value)| value.as_str()),
             subtitle
+        );
+    }
+    assert_eq!(plan.component_uses.len(), 2);
+}
+
+#[test]
+fn a_linked_row_keeps_its_text_out_of_the_subtitle() {
+    for (attr, subtitle) in [
+        (r#"href="/""#, "Running"),
+        (r#"role="link""#, "Running"),
+        (r#"href="""#, "Details"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      column navigationKey="1" navigationBar="auto":
+        header:
+          h2 "Build"
+          row {attr}:
+            text "Space" visibility="hidden"
+            text "Details"
+          text "Running"
+"#
+        ))
+        .unwrap();
+        let (h, _) = host(&plan);
+        let (chrome, title) = h
+            .scene
+            .all_reading_order()
+            .into_iter()
+            .find_map(|id| h.scene.row::<exact_scene::Chrome>(id))
+            .unwrap();
+        assert_eq!(title, "Build");
+        assert_eq!(
+            h.scene.row::<exact_scene::Text>(chrome.subtitle).unwrap().1,
+            subtitle,
+            "{attr}"
         );
     }
 }
@@ -142,7 +190,7 @@ component App:
         assert_eq!(chrome.header != 0, projects, "{before}");
         if projects {
             assert_eq!(title, "Sections");
-            assert_eq!(chrome.large, 1);
+            assert_eq!(chrome.title_mode, 1);
             assert!(h.scene.row::<exact_scene::Covered>(chrome.header).is_some());
         }
     }
@@ -185,5 +233,40 @@ component App:
             let covered = h.scene.row::<exact_scene::Covered>(node).is_some();
             assert_eq!(covered, !drawn, "{name} with drawn bars {drawn}");
         }
+    }
+}
+
+#[test]
+fn leading_title_requires_the_heading_to_supply_its_own_alignment() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+component App:
+  state own = false
+  action toggle:
+    own = !own
+  view:
+    main:
+      column navigationKey="1":
+        header text-align="start":
+          h2 "Build" text-align=(own ? "start" : none)
+        button "Change" press=toggle testId="toggle"
+"#,
+    )
+    .unwrap();
+    let (mut h, _) = host(&plan);
+    for (step, mode) in [0, 2, 0].into_iter().enumerate() {
+        if step > 0 {
+            h.apply(&Op::Press("toggle"));
+            h.apply(&Op::Take);
+            h.apply(&Op::Present);
+        }
+        let (chrome, _) = h
+            .scene
+            .all_reading_order()
+            .into_iter()
+            .find_map(|id| h.scene.row::<exact_scene::Chrome>(id))
+            .unwrap();
+        assert_eq!(chrome.title_mode, mode, "step {step}");
     }
 }

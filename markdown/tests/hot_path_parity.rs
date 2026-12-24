@@ -1,8 +1,12 @@
 //! Parity and edge-case tests for inline fast paths, scratch reuse, footnote
 //! scan caching, in-place hidden merging, wire serialization, and atom matching.
 
+#[path = "../../layout/api/tests/support/allocations.rs"]
+mod allocations;
+
 use exact_markdown::{
-    style, style_with, wire, Atoms, ParagraphKind, Range, BOLD, CODE, ITALIC, LINK, MARKER, STRIKE,
+    pieces, style, style_with, wire, Atoms, ParagraphKind, Range, BOLD, CODE, IMAGE, ITALIC, LINK,
+    MARKER, STRIKE,
 };
 
 #[test]
@@ -83,6 +87,26 @@ fn reused_scratch_buffers_do_not_leak_across_mixed_blocks() {
 }
 
 #[test]
+fn every_form_of_blank_line_puts_a_gap_between_list_items() {
+    for (source, gaps) in [
+        ("- a\n- b", 0),
+        ("- a\r\n- b", 0),
+        ("> - a\n> - b", 0),
+        ("- a\n  more\n- b", 0),
+        ("- a\n\n- b", 1),
+        ("- a\r\n\r\n- b", 1),
+        ("- a\n \t\n- b", 1),
+        ("> - a\n>\n> - b", 1),
+    ] {
+        let found = pieces(source)
+            .iter()
+            .filter(|p| p.text == "\n" && p.scale < 1.0)
+            .count();
+        assert_eq!(found, gaps, "{source:?}");
+    }
+}
+
+#[test]
 fn wire_styled_and_json_string_escape_control_chars_and_unicode() {
     let mut out = String::new();
     wire::json_string(&mut out, "a\"b\\c\nd\x00e\x1ff\t\r🚀");
@@ -138,4 +162,116 @@ fn colons_without_slashes_do_not_rescan_the_line() {
         }
     }
     panic!("a line of colons repeatedly took over 16 times as long as plain text");
+}
+
+#[test]
+fn nested_emphasis_costs_no_more_than_the_same_marks_in_a_row() {
+    use std::time::{Duration, Instant};
+
+    const MARKS: usize = 20_000;
+    let time = |source: &str| {
+        let start = Instant::now();
+        let styled = style(source, None);
+        let elapsed = start.elapsed();
+        assert_eq!(styled.delimiters.len(), MARKS);
+        assert!(styled.spans.iter().all(|s| s.style == ITALIC));
+        elapsed
+    };
+    let row = "*a* ".repeat(MARKS);
+    let nested = "*a ".repeat(MARKS) + &"b* ".repeat(MARKS);
+    // Allow for scheduling delays on shared machines.
+    for _ in 0..3 {
+        let limit = time(&row).max(Duration::from_millis(1)) * 8;
+        if time(&nested) <= limit {
+            return;
+        }
+    }
+    panic!("nested emphasis repeatedly took over 8 times as long as the same marks in a row");
+}
+
+#[test]
+fn a_closing_mark_leaves_the_styles_and_link_of_the_marks_around_it() {
+    let source = "*a **b *c* d** [e ![f](g.png) h](https://i) j*";
+    let styled = style(source, None);
+    let spans: Vec<_> = styled
+        .spans
+        .iter()
+        .map(|s| {
+            let text = &source[s.range.start as usize..s.range.end as usize];
+            (text, s.style, s.href.as_str())
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            ("a ", ITALIC, ""),
+            ("b ", ITALIC | BOLD, ""),
+            ("c", ITALIC | BOLD, ""),
+            (" d", ITALIC | BOLD, ""),
+            (" ", ITALIC, ""),
+            ("e ", ITALIC | LINK, "https://i"),
+            ("f", ITALIC | LINK | IMAGE, "g.png"),
+            (" h", ITALIC | LINK, "https://i"),
+            (" j", ITALIC, ""),
+        ]
+    );
+}
+
+#[test]
+fn escaped_atom_labels_use_space_proportional_to_the_line() {
+    let atoms = Atoms::parse(
+        r#"[{"name":"mention","prefix":"@"}]"#,
+        r#"[{"source":"@\"a\\\"b\""}]"#,
+    );
+    let allocated = |n| {
+        let line = r#"@"a\"b" "#.repeat(n);
+        let (styled, _, bytes, _) = allocations::measure(|| style_with(&line, None, &atoms));
+        assert_eq!(styled.atoms.len(), n);
+        assert!(styled.atoms.iter().all(|a| a.label == "a\"b"));
+        bytes
+    };
+    let small = allocated(256);
+    let large = allocated(1024);
+    assert!(
+        large <= 5 * small,
+        "{small} to {large} bytes for four times the text"
+    );
+}
+
+#[test]
+fn spoken_allocates_only_the_result_and_reads_atom_names() {
+    let atoms = Atoms::parse(
+        r#"[{"name":"mention","prefix":"@"}]"#,
+        r#"[{"source":"@team","ariaLabel":"the team"}]"#,
+    );
+    let runs = exact_markdown::pieces_with("**Ask** @team about [this](topic)", &atoms);
+    let (text, count, _, _) = allocations::measure(|| exact_markdown::spoken(&runs));
+    assert_eq!(text, "Ask the team about this");
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn a_caret_skips_allocations_for_unrelated_blocks() {
+    let calls = |n| {
+        let side = "- [ ] item\n\n".repeat(n);
+        let source = format!("{side}**here**\n\n{side}");
+        let caret = Range::caret(side.len() as u32 + 3);
+        let (state, count, _, _) =
+            allocations::measure(|| exact_markdown::selection(&source, caret));
+        assert_eq!(state.formats, "bold");
+        count
+    };
+    assert_eq!(calls(1024), calls(1));
+}
+
+#[test]
+fn a_unicode_edit_builds_only_one_document_offset_table() {
+    let source = "猫🌱".repeat(1024);
+    let (edit, _, bytes, _) = allocations::measure(|| {
+        exact_markdown::edit(&source, Range::caret(3), exact_markdown::Command::Indent)
+    });
+    assert_eq!(edit.selection, Range::caret(5));
+    assert_eq!(edit.apply(&source), format!("  {source}"));
+    // One u32 per source byte plus the short edit and its ranges.
+    assert!(bytes <= 4 * source.len() + 1024, "{bytes} bytes");
 }

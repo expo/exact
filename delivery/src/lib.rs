@@ -4,7 +4,7 @@
 #[cfg(test)]
 extern crate self as exact_delivery;
 
-use exact_trust::{sha256_bytes, TargetsMetadata, TrustError};
+use exact_trust::{sha256_bytes, TrustError};
 pub use exact_trust::{verify_release, verify_root_chain, VerifiedOutcome, VerifiedRoot};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,18 +12,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 
 mod evolution;
-mod faults;
 pub use evolution::{
-    check_beta_ota_evolution, check_ga_ota_evolution, check_plan_format_contract,
-    CollectionEvolutionEntry, EvolutionManifest, EvolutionRefusal, OtaEvolutionVerdict,
-    PlanFormatContract, PlanTableRequirements, RollbackEvent, RollbackReason, SafeModeRefusal,
-    VersionRange,
+    check_beta_ota_evolution, check_plan_format_contract, CollectionEvolutionEntry,
+    EvolutionManifest, EvolutionRefusal, OtaEvolutionVerdict, PlanFormatContract,
+    PlanTableRequirements, VersionRange,
 };
+
+// Only the desktop tools prepare releases and symbolicate faults. Even
+// stripped functions can change the layout of the app's delivery archive.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use evolution::check_ga_ota_evolution;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod faults;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use faults::{
     symbolicate, validate_telemetry_tag_key, FaultKind, FaultRecord, FaultSinkQueue,
-    ReleaseIdentity, SymbolArchive, SymbolLocation, SymbolicatedFault, SymbolicationError,
-    TelemetryRing, TelemetrySample,
+    ReleaseIdentity, RollbackEvent, RollbackReason, SafeModeRefusal, SymbolArchive, SymbolLocation,
+    SymbolicatedFault, SymbolicationError, TelemetryRing, TelemetrySample,
 };
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod prepare;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod boot;
@@ -31,8 +39,6 @@ mod boot;
 mod directory;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod prepare;
 #[cfg(not(target_arch = "wasm32"))]
 mod record;
 #[cfg(not(target_arch = "wasm32"))]
@@ -128,50 +134,59 @@ pub struct ReleaseId {
     pub manifest_sha256: BlobDigest,
 }
 
-pub fn encode_hex(digest: BlobDigest) -> String {
-    digest_hex::encode(digest)
-}
-
-pub fn decode_hex(text: &str) -> Option<BlobDigest> {
-    digest_hex::decode(text)
-}
+pub use digest_hex::{decode as decode_hex, encode as encode_hex};
 
 mod digest_hex {
     use super::BlobDigest;
-    use serde::{de::Error, Deserialize, Deserializer, Serializer};
-    use std::fmt::Write as _;
+    use serde::{de, Deserializer, Serializer};
 
-    pub fn encode(digest: BlobDigest) -> String {
-        let mut name = String::with_capacity(64);
-        for byte in digest {
-            write!(name, "{byte:02x}").expect("writing to a string");
+    pub(crate) fn with_hex<R>(digest: BlobDigest, f: impl FnOnce(&str) -> R) -> R {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut buf = [0u8; 64];
+        for (i, &b) in digest.iter().enumerate() {
+            buf[i * 2] = HEX[(b >> 4) as usize];
+            buf[i * 2 + 1] = HEX[(b & 0xf) as usize];
         }
-        name
+        f(std::str::from_utf8(&buf).expect("ascii hex"))
     }
 
-    pub fn serialize<S: Serializer>(
-        digest: &BlobDigest,
-        out: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        out.serialize_str(&encode(*digest))
+    pub fn encode(digest: BlobDigest) -> String {
+        with_hex(digest, str::to_owned)
+    }
+
+    pub fn serialize<S: Serializer>(digest: &BlobDigest, out: S) -> Result<S::Ok, S::Error> {
+        with_hex(*digest, |s| out.serialize_str(s))
     }
 
     pub fn decode(text: &str) -> Option<BlobDigest> {
-        if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        let bytes = text.as_bytes();
+        if bytes.len() != 64 {
             return None;
         }
-        let mut digest = [0; 32];
-        for (index, byte) in digest.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
+        let nib = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            _ => None,
+        };
+        let mut digest = [0u8; 32];
+        for (slot, p) in digest.iter_mut().zip(bytes.chunks_exact(2)) {
+            *slot = (nib(p[0])? << 4) | nib(p[1])?;
         }
         Some(digest)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        input: D,
-    ) -> std::result::Result<BlobDigest, D::Error> {
-        decode(&String::deserialize(input)?)
-            .ok_or_else(|| D::Error::custom("expected a hexadecimal SHA-256 digest"))
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<BlobDigest, D::Error> {
+        struct Visitor;
+        impl de::Visitor<'_> for Visitor {
+            type Value = BlobDigest;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a 64-character lowercase hexadecimal SHA-256 digest")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<BlobDigest, E> {
+                decode(v).ok_or_else(|| E::custom("expected a hexadecimal SHA-256 digest"))
+            }
+        }
+        input.deserialize_str(Visitor)
     }
 }
 
@@ -296,6 +311,7 @@ pub fn validate_origin_url(origin: &str) -> bool {
 impl DeliveryBootstrap {
     /// Parses `delivery.json` and verifies its origin URL, root self-signature,
     /// expiry/clock bounds at `now_secs`, and domain/channel/version alignment.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub fn parse_and_validate_at(
         bytes: &[u8],
         now_secs: u64,
@@ -303,10 +319,10 @@ impl DeliveryBootstrap {
         Self::parse_checked(bytes, Some(now_secs))
     }
 
-    /// Parses `delivery.json` for a launch: every check of [`Self::parse_and_validate_at`]
-    /// except the device clock. A launch never refuses an embedded root for having expired,
-    /// or for a device clock behind its `issued_at`: the embedded release runs offline, and
-    /// an online read rotates past an expired root (LLP 1172.014 E5; LLP 1193 D1).
+    /// Applies every check of `parse_and_validate_at` except the device clock.
+    /// The embedded release must launch offline even if its root has expired
+    /// or the clock predates issuance. An online update can rotate an expired
+    /// root only with a valid successor (LLP 1172.014 E5, LLP 1193 D1).
     pub fn parse_for_launch(bytes: &[u8]) -> Result<(Self, exact_trust::RootMetadata)> {
         Self::parse_checked(bytes, None)
     }
@@ -327,23 +343,18 @@ impl DeliveryBootstrap {
                 "origin must be an HTTPS URL (or literal loopback HTTP for local testing) without credentials, query, or fragment".into(),
             ));
         }
-        // Without a device clock the root is judged at its own issue time: that checks the
-        // self-signature threshold and that the root was issued before it expires.
-        let at = match now_secs {
-            Some(now) => (now > 0).then_some(now),
-            None => Some(
-                exact_trust::parse_root(cfg.root_text.as_bytes())
-                    .map_err(Error::Trust)?
-                    .1
-                    .issued_at,
+        let text = cfg.root_text.as_bytes();
+        let verifier = &exact_trust::RingEd25519Verifier;
+        let policy = exact_trust::VerifierPolicy::default();
+        let root = match now_secs {
+            Some(now) => exact_trust::verify_root_self_signature(
+                text,
+                (now > 0).then_some(now),
+                verifier,
+                policy,
             ),
-        };
-        let root = exact_trust::verify_root_self_signature(
-            cfg.root_text.as_bytes(),
-            at,
-            &exact_trust::RingEd25519Verifier,
-            exact_trust::VerifierPolicy::default(),
-        )
+            None => exact_trust::verify_embedded_root(text, verifier, policy),
+        }
         .map_err(Error::Trust)?;
         if root.domain != cfg.domain
             || root.channel != cfg.channel
@@ -357,6 +368,7 @@ impl DeliveryBootstrap {
     }
 
     /// Parses and validates `delivery.json` against the current wall clock.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub fn parse_and_validate(bytes: &[u8]) -> Result<(Self, exact_trust::RootMetadata)> {
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -386,7 +398,7 @@ impl DeliveryBootstrap {
                 embedded_bundle_id: self
                     .embedded_bundle_id
                     .clone()
-                    .unwrap_or_else(|| format!("{}:{}", self.domain, self.channel)),
+                    .unwrap_or_else(|| [&*self.domain, ":", &self.channel].concat()),
                 plan_format_contract: None,
             },
             embedded_schema,
@@ -407,21 +419,17 @@ impl DeliveryBootstrap {
 /// Verifies content after the caller has persisted the root and release results.
 pub fn verify_head(
     verified: &VerifiedOutcome,
-    manifest: &[u8],
-    envelope: &BinaryEnvelope,
-) -> Result<(ReleaseId, BundleManifest)> {
-    verify_manifest(&verified.targets, manifest, envelope)
-}
-
-fn verify_manifest(
-    targets: &TargetsMetadata,
     bytes: &[u8],
     envelope: &BinaryEnvelope,
 ) -> Result<(ReleaseId, BundleManifest)> {
+    let targets = &verified.targets;
     if u64::try_from(bytes.len()) != Ok(targets.manifest_bytes) {
         return Err(Error::ManifestLength);
     }
-    let manifest = read_manifest(bytes, targets.manifest_sha256)?;
+    if sha256_bytes(bytes) != targets.manifest_sha256 {
+        return Err(Error::ManifestDigest);
+    }
+    let manifest: BundleManifest = serde_json::from_slice(bytes)?;
     if targets.target != envelope.target {
         return Err(Error::Envelope(format!(
             "signed target {:?}",
@@ -429,7 +437,7 @@ fn verify_manifest(
         )));
     }
     check_envelope(&manifest, envelope)?;
-    blob_index(manifest.assets.entries())?;
+    validated_blobs(&manifest.assets)?;
     Ok((
         ReleaseId {
             sequence: targets.sequence,
@@ -439,14 +447,31 @@ fn verify_manifest(
     ))
 }
 
-fn read_manifest(bytes: &[u8], digest: BlobDigest) -> Result<BundleManifest> {
-    if sha256_bytes(bytes) != digest {
-        return Err(Error::ManifestDigest);
-    }
-    Ok(serde_json::from_slice(bytes)?)
+fn feature_host(envelope: &BinaryEnvelope) -> Option<&'static FeatureHost> {
+    let mut hosts = FEATURE_HOSTS.iter();
+    hosts.find(|host| envelope.linked_capabilities.contains(host.name))
 }
 
+/// Checks a manifest with its assets, which the receipt of an installed release leaves out.
 fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
+    check_needs(manifest, envelope)?;
+    let host = feature_host(envelope);
+    let lacks = |file: &&HostFile| {
+        let kept = file.kept && envelope.linked_capabilities.contains(file.feature);
+        let needs = kept || manifest.linked_capabilities.contains(file.feature);
+        needs && !manifest.assets.contains_key(file.asset)
+    };
+    if let Some(file) = host.and_then(|host| host.files.iter().find(lacks)) {
+        return Err(Error::Envelope(format!(
+            "capability {} without {}",
+            file.feature, file.asset
+        )));
+    }
+    Ok(())
+}
+
+fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
+    let host = feature_host(envelope);
     if manifest.target != envelope.target {
         return Err(Error::Envelope(format!(
             "manifest target {:?}",
@@ -468,10 +493,13 @@ fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Resul
     if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
         return Err(Error::Envelope(format!("grant {grant}")));
     }
+    let unlisted = host.filter(|host| !manifest.linked_capabilities.contains(host.name));
     if let Some(cap) = manifest
         .linked_capabilities
         .difference(&envelope.linked_capabilities)
-        .next()
+        .map(String::as_str)
+        .find(|cap| !host.is_some_and(|host| cap.starts_with(host.plan)))
+        .or(unlisted.map(|host| host.name))
     {
         return Err(Error::Envelope(format!("capability {cap}")));
     }
@@ -558,3 +586,98 @@ pub(crate) fn transfer_blob(
     }
     Ok(())
 }
+
+fn validated_blobs(assets: &BTreeMap<String, Blob>) -> Result<Vec<&Blob>> {
+    // An earlier length conflict takes precedence over a later invalid path.
+    let mut seen = Vec::with_capacity(assets.len());
+    let paths: Result<()> = assets.iter().try_for_each(|(name, blob)| {
+        check_asset_path(name)?;
+        seen.push(blob);
+        Ok(())
+    });
+    seen.sort_unstable_by(|a, b| a.sha256.cmp(&b.sha256));
+    seen.dedup();
+    if seen.windows(2).any(|w| w[0].sha256 == w[1].sha256) {
+        return Err(Error::ConflictingBlobLength);
+    }
+    paths?;
+    Ok(seen)
+}
+
+/// A host whose build lists the features it linked. Its updates carry the list too, and the
+/// signer checks that the list describes the plan they bring.
+pub struct FeatureHost {
+    /// Marks a list, and begins each feature in it.
+    pub name: &'static str,
+    /// Begins the entry with the digest of the plan the list describes.
+    pub plan: &'static str,
+    /// The asset with that plan.
+    pub asset: &'static str,
+    /// The assets an update must bring.
+    pub files: &'static [HostFile],
+    /// Whether a new binary starts with the release it embeds, and not with an update that the
+    /// binary before it selected.
+    pub starts_embedded: bool,
+}
+
+impl FeatureHost {
+    /// The capabilities that bind a build's list to the files it made from its plan: the digest
+    /// of the plan, and the name and digest of each other file. They are never a need.
+    pub fn plan_files(&self, assets: &BTreeMap<String, Blob>) -> BTreeSet<String> {
+        let names = self.files.iter().map(|file| file.asset);
+        let names = names.chain([self.asset]);
+        let digest = |name| Some((name, encode_hex(assets.get(name)?.sha256)));
+        let files = names.filter_map(digest);
+        let name = |(name, digest)| match name == self.asset {
+            true => format!("{}{digest}", self.plan),
+            false => format!("{}{name}#{digest}", self.plan),
+        };
+        files.map(name).collect()
+    }
+}
+
+/// An asset that the updates of a [`FeatureHost`] need for one of its features.
+pub struct HostFile {
+    pub feature: &'static str,
+    pub asset: &'static str,
+    /// Whether every update needs it once the installed binary has the feature.
+    pub kept: bool,
+}
+
+pub const MAC_HOST: &str = "host.macos.v1";
+pub const MAC_PLAN: &str = "host.macos.v1.plan:";
+pub const ANDROID_HOST: &str = "host.android.v1";
+pub const ANDROID_PLAN: &str = "host.android.v1.plan:";
+pub const FEATURE_HOSTS: [FeatureHost; 2] = [
+    FeatureHost {
+        name: MAC_HOST,
+        plan: MAC_PLAN,
+        asset: "plan.bin",
+        files: &[],
+        starts_embedded: false,
+    },
+    FeatureHost {
+        name: ANDROID_HOST,
+        plan: ANDROID_PLAN,
+        asset: "app.plan",
+        files: &[
+            HostFile {
+                feature: ANDROID_HOST,
+                asset: "app.plan",
+                kept: true,
+            },
+            // The installed host opens the bytecode whether or not a plan calls it.
+            HostFile {
+                feature: "host.android.v1.app-sources",
+                asset: "app.ibc",
+                kept: true,
+            },
+            HostFile {
+                feature: "host.android.v1.vectors",
+                asset: "vectors.bin",
+                kept: false,
+            },
+        ],
+        starts_embedded: true,
+    },
+];

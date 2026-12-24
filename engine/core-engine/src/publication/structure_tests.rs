@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn removals_follow_the_entire_generated_side_catalogue() {
+    struct SidesInOrder(Vec<Removal>);
+    impl exact_scene::Visit for SidesInOrder {
+        fn side<R: exact_scene::Side>(&mut self) {
+            for key in [1, 2] {
+                self.0.push(Removal::new(key, R::TABLE as u32));
+            }
+        }
+    }
+    let mut expected = SidesInOrder(Vec::new());
+    exact_scene::each_side(&mut expected);
+    let mut removals = expected.0.clone();
+    removals.reverse();
+    helpers::sort_removals(&mut removals);
+    assert_eq!(removals, expected.0);
+}
+
+#[test]
 fn structural_rows_do_not_reserve_side_tables_per_node() {
     use core::mem::size_of;
     let payload = size_of::<(SlotId, Item)>();
@@ -58,7 +76,7 @@ fn structural_rows_move_whole_tables_into_empty_destinations() {
     };
     let original = addresses(&rows);
     assert_ne!(addresses(&rows.clone()), original);
-    crate::carried::merge_sides(&mut held, rows);
+    held.merge(rows);
     assert_eq!(held.labels[&1].1, "Unread");
     assert_eq!(held.labels[&2].1, "Draft");
     assert_eq!(addresses(&held), original, "rebuilt the text table");
@@ -120,6 +138,35 @@ fn splice_regions_preserve_moves_and_visit_only_displaced_rows() {
     assert!(placed.is_empty());
     assert_eq!(visits.collect::<Vec<_>>(), [1]);
     assert_eq!(held, [0, 9].map(item));
+}
+
+#[test]
+fn sliding_a_window_in_either_direction_leaves_the_tail_in_place() {
+    for forward in [true, false] {
+        let item = |node| Item {
+            node: Node {
+                node,
+                ..Node::default()
+            },
+            ..Item::default()
+        };
+        let mut held: Vec<_> = (0..8).map(item).collect();
+        let mut fresh = [8, 9].map(|n| Fresh {
+            id: SlotId::initial(n),
+            item: item(n),
+        });
+        let insert = |at| Splice::new(at, at, 1, vec![Slot::Fresh(0..2)]);
+        let remove = |at| Splice::new(at, at + 2, 1, Vec::new());
+        let (splices, expected) = if forward {
+            ([remove(1), insert(6)], [0, 3, 4, 5, 8, 9, 6, 7])
+        } else {
+            ([insert(1), remove(4)], [0, 8, 9, 1, 2, 3, 6, 7])
+        };
+        let (placed, visits) = install_splices(&mut held, &mut fresh, &splices);
+        assert_eq!(held, expected.map(item));
+        assert_eq!(placed, [8, 9].map(SlotId::initial));
+        assert!(visits.eq(1..6));
+    }
 }
 
 #[test]
@@ -535,6 +582,9 @@ routes nav
   notfound
 component App
   state unread = 2
+  state label = ""
+  action nameTab
+    label = "Settings"
   action pick(name: string)
     nav = select(nav, name)
   action bumpUnread
@@ -559,14 +609,29 @@ component App
         button role="tab" aria-selected=(nav.tab == "feed") press=pick("feed") testId="tab-feed"
           image "symbol:sf/tray" width=18 height=18
           text "Feed"
-          text `${unread}` role="status"
+          row
+            text `${unread}` role="status"
         button role="tab" aria-selected=(nav.tab == "settings") press=pick("settings") testId="tab-settings"
           image "symbol:sf/gear" width=18 height=18
-          text "Settings"
+          text label
       button press=bumpUnread testId="bump-unread"
         text "+1"
+      button press=nameTab testId="name-tab"
+        text "Name"
 "##;
         let (mut fast, mut s_fast, mut oracle, mut s_oracle) = boot_pair(src);
+        // Every tab needs a title. No bar stands yet, and the row that completes one is outside
+        // every page.
+        assert!(s_fast.tables().sides.tab_bars.is_empty());
+        step_press(
+            &mut fast,
+            &mut s_fast,
+            &mut oracle,
+            &mut s_oracle,
+            "name-tab",
+            "tab title",
+        );
+        assert!(!s_fast.tables().sides.tab_bars.is_empty());
         for offset in [140., 280., 420., 560., 140., 0.] {
             step_scroll(
                 &mut fast,
@@ -578,6 +643,7 @@ component App
             );
         }
         // Mutating tab badge outside route content must fall back and stay bit-for-bit identical.
+        let tabs = s_fast.tables().sides.tab_bar_items.clone();
         step_press(
             &mut fast,
             &mut s_fast,
@@ -586,6 +652,7 @@ component App
             "bump-unread",
             "tab badge",
         );
+        assert_ne!(s_fast.tables().sides.tab_bar_items, tabs);
         step_scroll(
             &mut fast,
             &mut s_fast,

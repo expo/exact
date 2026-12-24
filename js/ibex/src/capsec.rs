@@ -13,6 +13,7 @@ use crate::capsec_carriers::{
     ExactEnvCarrier, ExactFsCarrier, ExactHttpCarrier, ExactNativeModuleCarrier, FsBackend,
     HttpTransport, NativeModuleDispatcher,
 };
+use crate::host::borrow_vm_str;
 use exact_grants::policy::{
     ApprovedDeployRecord, CarrierBudgetSpec, ResolvedPolicy, APP_PRINCIPAL,
 };
@@ -22,11 +23,65 @@ use ibex_value::Value as JsValue;
 use ibex_vm::cap_table::RevocationEpoch;
 use ibex_vm::descriptor::freeze_object;
 use ibex_vm::modules_rt::CapabilityResolver;
-use ibex_vm::object::{alloc_object_with_proto, put_own_prop_unchecked};
-use ibex_vm::string::heap_string_to_rust;
+use ibex_vm::object::{alloc_object_with_proto, get_prop_result, put_own_prop_unchecked};
 use ibex_vm::Vm;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+
+macro_rules! budget_families {
+    ($($variant:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy)]
+        enum CapFamily {
+            $($variant),+
+        }
+
+        impl CapFamily {
+            const COUNT: usize = [$($name),+].len();
+
+            fn from_name(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+
+            fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)+
+                }
+            }
+        }
+    };
+}
+
+budget_families! {
+    NetFetch => "net.fetch",
+    NetWebSocket => "net.websocket",
+    FsRead => "fs.read",
+    FsWrite => "fs.write",
+    EnvRead => "env.read",
+    SqliteOpen => "sqlite.open",
+    SecretKeep => "secret.keep",
+    StorageKv => "storage.kv",
+    NativeModule => "native.module",
+}
+
+impl CapFamily {
+    fn from_op(op: &Operation) -> Self {
+        match op {
+            Operation::Fetch { .. } | Operation::FetchMethod { .. } => Self::NetFetch,
+            Operation::WebSocket { .. } => Self::NetWebSocket,
+            Operation::FsRead { .. } => Self::FsRead,
+            Operation::FsWrite { .. } => Self::FsWrite,
+            Operation::EnvRead { .. } => Self::EnvRead,
+            Operation::SqliteOpen { .. } => Self::SqliteOpen,
+            Operation::SecretKeep { .. } => Self::SecretKeep,
+            Operation::StorageKv { .. } => Self::StorageKv,
+            Operation::NativeModule { .. } => Self::NativeModule,
+        }
+    }
+}
 
 /// Machine-readable denial reason matching frozen JS `err.reason` (`Ibex design record 0013` §3.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +150,7 @@ impl BudgetDebit {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct BudgetUsage {
     calls: u64,
     request_bytes: u64,
@@ -160,8 +215,47 @@ struct LiveSessionState {
     session_epoch: u64,
     turn_id: u64,
     revoked: bool,
-    app_accounts: BTreeMap<String, BudgetUsage>,
-    pkg_accounts: BTreeMap<(String, String), BudgetUsage>,
+    app_accounts: [BudgetUsage; CapFamily::COUNT],
+    pkg_accounts: BTreeMap<Arc<str>, [BudgetUsage; CapFamily::COUNT]>,
+}
+
+impl LiveSessionState {
+    // Check both budgets before changing either account. The lease shares
+    // the package key so later calls and drops need no new strings.
+    fn debit(
+        &mut self,
+        principal: &str,
+        family: CapFamily,
+        debit: BudgetDebit,
+        app_limit: Option<&CarrierBudgetSpec>,
+        package_limit: Option<&CarrierBudgetSpec>,
+    ) -> Result<(), DenialReason> {
+        let index = family as usize;
+        let app = &mut self.app_accounts[index];
+        if app_limit.is_some_and(|limit| !app.can_admit(limit, debit)) {
+            return Err(DenialReason::BudgetExhausted);
+        }
+        if principal == APP_PRINCIPAL {
+            app.apply(debit);
+            return Ok(());
+        }
+        if let Some(accounts) = self.pkg_accounts.get_mut(principal) {
+            if package_limit.is_some_and(|limit| !accounts[index].can_admit(limit, debit)) {
+                return Err(DenialReason::BudgetExhausted);
+            }
+            app.apply(debit);
+            accounts[index].apply(debit);
+            return Ok(());
+        }
+        if package_limit.is_some_and(|limit| !BudgetUsage::default().can_admit(limit, debit)) {
+            return Err(DenialReason::BudgetExhausted);
+        }
+        app.apply(debit);
+        let mut accounts = [BudgetUsage::default(); CapFamily::COUNT];
+        accounts[index].apply(debit);
+        self.pkg_accounts.insert(Arc::from(principal), accounts);
+        Ok(())
+    }
 }
 
 /// RAII concurrency lease tagged with `session_epoch` (`Ibex design record 0013.000` §3.4).
@@ -172,8 +266,9 @@ struct LiveSessionState {
 pub struct BudgetLease {
     live: Arc<Mutex<LiveSessionState>>,
     session_epoch: u64,
-    principal: String,
-    family: String,
+    /// `None` represents [`APP_PRINCIPAL`]; `Some` shares the package key stored in `pkg_accounts`.
+    pkg_principal: Option<Arc<str>>,
+    family: CapFamily,
     holding_concurrency: bool,
 }
 
@@ -181,6 +276,11 @@ impl BudgetLease {
     /// Epoch under which this lease was minted.
     pub fn session_epoch(&self) -> u64 {
         self.session_epoch
+    }
+
+    #[inline]
+    fn principal(&self) -> &str {
+        self.pkg_principal.as_deref().unwrap_or(APP_PRINCIPAL)
     }
 }
 
@@ -193,15 +293,11 @@ impl Drop for BudgetLease {
         if state.session_epoch != self.session_epoch {
             return;
         }
-        if let Some(acc) = state.app_accounts.get_mut(&self.family) {
-            acc.in_flight = acc.in_flight.saturating_sub(1);
-        }
-        if self.principal != APP_PRINCIPAL {
-            if let Some(acc) = state
-                .pkg_accounts
-                .get_mut(&(self.principal.clone(), self.family.clone()))
-            {
-                acc.in_flight = acc.in_flight.saturating_sub(1);
+        let f = self.family as usize;
+        state.app_accounts[f].in_flight = state.app_accounts[f].in_flight.saturating_sub(1);
+        if let Some(pkg) = self.pkg_principal.as_deref() {
+            if let Some(accounts) = state.pkg_accounts.get_mut(pkg) {
+                accounts[f].in_flight = accounts[f].in_flight.saturating_sub(1);
             }
         }
     }
@@ -236,7 +332,7 @@ impl CapSecSession {
                 session_epoch: 1,
                 turn_id: 1,
                 revoked: false,
-                app_accounts: BTreeMap::new(),
+                app_accounts: [BudgetUsage::default(); CapFamily::COUNT],
                 pkg_accounts: BTreeMap::new(),
             })),
             denial_sink: None,
@@ -279,17 +375,17 @@ impl CapSecSession {
 
     /// Snapshot of currently active `in_flight` count for `(principal, family)`.
     pub fn in_flight_count(&self, principal: &str, family: &str) -> u32 {
+        let Some(fam) = CapFamily::from_name(family) else {
+            return 0;
+        };
         let state = self.live.lock().unwrap_or_else(|e| e.into_inner());
         if principal == APP_PRINCIPAL {
-            state
-                .app_accounts
-                .get(family)
-                .map_or(0, |acc| acc.in_flight)
+            state.app_accounts[fam as usize].in_flight
         } else {
             state
                 .pkg_accounts
-                .get(&(principal.to_string(), family.to_string()))
-                .map_or(0, |acc| acc.in_flight)
+                .get(principal)
+                .map_or(0, |accounts| accounts[fam as usize].in_flight)
         }
     }
 
@@ -318,11 +414,13 @@ impl CapSecSession {
     pub fn reset_turn(&self) {
         let mut state = self.live.lock().unwrap_or_else(|e| e.into_inner());
         state.turn_id = state.turn_id.saturating_add(1);
-        for acc in state.app_accounts.values_mut() {
+        for acc in &mut state.app_accounts {
             acc.reset_cumulative();
         }
-        for acc in state.pkg_accounts.values_mut() {
-            acc.reset_cumulative();
+        for accounts in state.pkg_accounts.values_mut() {
+            for acc in accounts {
+                acc.reset_cumulative();
+            }
         }
     }
 
@@ -335,7 +433,7 @@ impl CapSecSession {
         state.turn_id = 1;
         state.revoked = false;
         state.session_grant = self.policy.policy().app.clone();
-        state.app_accounts.clear();
+        state.app_accounts = [BudgetUsage::default(); CapFamily::COUNT];
         state.pkg_accounts.clear();
         state.session_epoch
     }
@@ -361,7 +459,8 @@ impl CapSecSession {
         debit: BudgetDebit,
         expected: Option<u64>,
     ) -> Result<BudgetLease, DenialRecord> {
-        let family = operation_family(op);
+        let fam = CapFamily::from_op(op);
+        let family = fam.as_str();
         let app_grants = &self.policy.policy().app;
         let pkg_grants = self.policy.grants_for_principal(principal);
         let app_budget = self.policy.app_budget(family);
@@ -385,54 +484,19 @@ impl CapSecSession {
                     classify_grant_denial(op, app_grants, pkg_grants, &state.session_grant);
                 Err(build_denial(state.turn_id, principal, family, op, reason))
             } else {
-                // Two-phase check-then-commit so a failed parent budget never mutates child counters.
-                let app_ok = match app_budget {
-                    None => true,
-                    Some(spec) => state
-                        .app_accounts
-                        .get(family)
-                        .cloned()
-                        .unwrap_or_default()
-                        .can_admit(spec, debit),
-                };
-                let pkg_ok = match pkg_budget {
-                    None => true,
-                    Some(spec) => state
-                        .pkg_accounts
-                        .get(&(principal.to_string(), family.to_string()))
-                        .cloned()
-                        .unwrap_or_default()
-                        .can_admit(spec, debit),
-                };
-                if !app_ok || !pkg_ok {
-                    Err(build_denial(
-                        state.turn_id,
-                        principal,
-                        family,
-                        op,
-                        DenialReason::BudgetExhausted,
-                    ))
-                } else {
-                    state
-                        .app_accounts
-                        .entry(family.to_string())
-                        .or_default()
-                        .apply(debit);
-                    if principal != APP_PRINCIPAL {
-                        state
-                            .pkg_accounts
-                            .entry((principal.to_string(), family.to_string()))
-                            .or_default()
-                            .apply(debit);
-                    }
-                    Ok(BudgetLease {
+                state
+                    .debit(principal, fam, debit, app_budget, pkg_budget)
+                    .map(|()| BudgetLease {
                         live: self.live.clone(),
                         session_epoch: state.session_epoch,
-                        principal: principal.to_string(),
-                        family: family.to_string(),
+                        pkg_principal: (principal != APP_PRINCIPAL).then(|| {
+                            let (key, _) = state.pkg_accounts.get_key_value(principal).unwrap();
+                            Arc::clone(key)
+                        }),
+                        family: fam,
                         holding_concurrency: debit.hold_concurrency,
                     })
-                }
+                    .map_err(|reason| build_denial(state.turn_id, principal, family, op, reason))
             }
         };
 
@@ -450,71 +514,37 @@ impl CapSecSession {
         lease: &BudgetLease,
         bytes: u64,
     ) -> Result<(), DenialRecord> {
-        let principal = lease.principal.as_str();
-        let family = lease.family.as_str();
-        let debit = BudgetDebit {
-            response_bytes: bytes,
-            ..BudgetDebit::default()
-        };
-        let app_budget = self.policy.app_budget(family);
-        let pkg_budget = self.policy.package_budget(principal, family);
+        let fam = lease.family;
+        let family = fam.as_str();
+        let principal = lease.principal();
         let res = {
             let mut state = self.live.lock().unwrap_or_else(|e| e.into_inner());
-            if state.revoked || state.session_epoch != lease.session_epoch {
-                Err(DenialRecord {
-                    turn_id: state.turn_id,
-                    principal: principal.to_string(),
-                    cap: family.to_string(),
-                    operation_summary: family.to_string(),
-                    reason: DenialReason::Revoked,
-                    untrusted: true,
-                    suggested_minimal_grant: None,
-                })
+            let result = if state.revoked || state.session_epoch != lease.session_epoch {
+                Err(DenialReason::Revoked)
+            } else if bytes == 0 {
+                Ok(())
             } else {
-                let app_ok = match app_budget {
-                    None => true,
-                    Some(spec) => state
-                        .app_accounts
-                        .get(family)
-                        .cloned()
-                        .unwrap_or_default()
-                        .can_admit(spec, debit),
+                let debit = BudgetDebit {
+                    response_bytes: bytes,
+                    ..BudgetDebit::default()
                 };
-                let pkg_ok = match pkg_budget {
-                    None => true,
-                    Some(spec) => state
-                        .pkg_accounts
-                        .get(&(principal.to_string(), family.to_string()))
-                        .cloned()
-                        .unwrap_or_default()
-                        .can_admit(spec, debit),
-                };
-                if !app_ok || !pkg_ok {
-                    Err(DenialRecord {
-                        turn_id: state.turn_id,
-                        principal: principal.to_string(),
-                        cap: family.to_string(),
-                        operation_summary: family.to_string(),
-                        reason: DenialReason::BudgetExhausted,
-                        untrusted: true,
-                        suggested_minimal_grant: None,
-                    })
-                } else {
-                    state
-                        .app_accounts
-                        .entry(family.to_string())
-                        .or_default()
-                        .apply(debit);
-                    if principal != APP_PRINCIPAL {
-                        state
-                            .pkg_accounts
-                            .entry((principal.to_string(), family.to_string()))
-                            .or_default()
-                            .apply(debit);
-                    }
-                    Ok(())
-                }
-            }
+                state.debit(
+                    principal,
+                    fam,
+                    debit,
+                    self.policy.app_budget(family),
+                    self.policy.package_budget(principal, family),
+                )
+            };
+            result.map_err(|reason| DenialRecord {
+                turn_id: state.turn_id,
+                principal: principal.to_owned(),
+                cap: family.to_owned(),
+                operation_summary: family.to_owned(),
+                reason,
+                untrusted: true,
+                suggested_minimal_grant: None,
+            })
         };
         if let Err(ref record) = res {
             self.emit_denial(record);
@@ -541,7 +571,7 @@ impl CapSecSession {
             let mut state = self.live.lock().unwrap_or_else(|e| e.into_inner());
             state.revoked = true;
             state.session_epoch = state.session_epoch.saturating_add(1);
-            state.app_accounts.clear();
+            state.app_accounts = [BudgetUsage::default(); CapFamily::COUNT];
             state.pkg_accounts.clear();
             state.session_epoch
         };
@@ -598,6 +628,20 @@ impl CapSecResolver {
         self
     }
 
+    /// Like [`Self::with_http`], but a request leaves only while `armed` is set. The host sets
+    /// it for the duration of a declared operation, so evaluating the module or calling any
+    /// other export sends nothing.
+    pub fn with_gated_http(
+        mut self,
+        backend: Arc<dyn HttpTransport>,
+        armed: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.http = Some(Arc::new(
+            ExactHttpCarrier::new(self.session.clone(), backend).gated(armed),
+        ));
+        self
+    }
+
     pub fn with_native_modules(mut self, backend: Arc<dyn NativeModuleDispatcher>) -> Self {
         self.native_modules = Some(Arc::new(ExactNativeModuleCarrier::new(
             self.session.clone(),
@@ -625,7 +669,9 @@ impl CapSecResolver {
                     let Some(name) = js_str(vm, name_val) else {
                         return Err(vm.make_type_error("env.get(name) requires a string key"));
                     };
-                    match carrier.get(&pkg, &name) {
+                    let got = carrier.get(&pkg, &name);
+                    drop(name);
+                    match got {
                         Ok(Some(v)) => {
                             let sp = vm
                                 .alloc_str(&v)
@@ -662,7 +708,9 @@ impl CapSecResolver {
                         .heap
                         .max_heap_bytes
                         .saturating_sub(vm.heap.charged_bytes());
-                    match read_carrier.read_text(&pkg_r, &path, heap_headroom) {
+                    let read_res = read_carrier.read_text(&pkg_r, &path, heap_headroom);
+                    drop(path);
+                    match read_res {
                         Ok(text) => {
                             let sp = vm
                                 .alloc_str(&text)
@@ -687,7 +735,10 @@ impl CapSecResolver {
                 let Some(text) = args.get(1).copied().and_then(|v| js_str(vm, v)) else {
                     return Err(vm.make_type_error("fs.writeText(path, text) requires strings"));
                 };
-                match write_carrier.write_text(&pkg_w, &path, &text) {
+                let write_res = write_carrier.write_text(&pkg_w, &path, &text);
+                drop(text);
+                drop(path);
+                match write_res {
                     Ok(()) => Ok(JsValue::UNDEFINED),
                     Err(err) => Err(err.into_js_error(vm)),
                 }
@@ -716,27 +767,42 @@ impl CapSecResolver {
                     let Some(url) = args.first().copied().and_then(|v| js_str(vm, v)) else {
                         return Err(vm.make_type_error("http.fetch(url, method?) requires a URL"));
                     };
+                    if let Some(options) = args.get(1).copied().filter(|v| v.is_object()) {
+                        let url = url.into_owned();
+                        let (method, headers, body) = http_options(vm, options)?;
+                        return match carrier.fetch(
+                            &pkg,
+                            &url,
+                            &method,
+                            headers,
+                            body,
+                            http_headroom(vm),
+                        ) {
+                            Ok(resp) => http_response_js(vm, resp),
+                            Err(err) => Err(err.into_js_error(vm)),
+                        };
+                    }
                     let method = args
                         .get(1)
                         .copied()
                         .and_then(|v| js_str(vm, v))
-                        .unwrap_or_else(|| "GET".to_string());
+                        .unwrap_or(Cow::Borrowed("GET"));
                     let body = args
                         .get(2)
                         .copied()
                         .and_then(|v| js_str(vm, v))
+                        .map(Cow::into_owned)
                         .unwrap_or_default();
-                    let heap_headroom = vm
-                        .heap
-                        .max_heap_bytes
-                        .saturating_sub(vm.heap.charged_bytes());
-                    match carrier.fetch_simple(
+                    let fetch_res = carrier.fetch_simple(
                         &pkg,
                         &url,
                         &method,
                         body.into_bytes(),
-                        heap_headroom,
-                    ) {
+                        http_headroom(vm),
+                    );
+                    drop(method);
+                    drop(url);
+                    match fetch_res {
                         Ok(resp) => {
                             let text = String::from_utf8_lossy(&resp.body);
                             let sp = vm
@@ -779,12 +845,15 @@ impl CapSecResolver {
                         .get(1)
                         .copied()
                         .and_then(|v| js_str(vm, v))
-                        .unwrap_or_default();
+                        .unwrap_or(Cow::Borrowed(""));
                     let headroom = vm
                         .heap
                         .max_heap_bytes
                         .saturating_sub(vm.heap.charged_bytes());
-                    match carrier.invoke(&pkg, &module, &op, &payload, headroom) {
+                    let invoke_res = carrier.invoke(&pkg, &module, &op, &payload, headroom);
+                    drop(payload);
+                    drop(op);
+                    match invoke_res {
                         Ok(out) => {
                             let sp = vm
                                 .alloc_str(&out)
@@ -865,12 +934,200 @@ pub(crate) fn cap_denied_js(vm: &mut Vm, denial: &DenialRecord) -> JsValue {
     vm.make_cap_denied_error(denial.reason.as_str(), &denial.cap, "capability denied")
 }
 
-fn js_str(vm: &Vm, val: JsValue) -> Option<String> {
+fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
     if !val.is_string() {
         return None;
     }
     let ptr = val.as_ptr()?;
-    Some(unsafe { heap_string_to_rust(&vm.heap, ptr) })
+    Some(borrow_vm_str(vm, ptr))
+}
+
+type HttpOptions = (String, Vec<(String, String)>, Vec<u8>);
+
+fn http_headroom(vm: &Vm) -> usize {
+    vm.heap
+        .max_heap_bytes
+        .saturating_sub(vm.heap.charged_bytes())
+}
+
+fn http_bytes(vm: &Vm, body: JsValue) -> Option<&[u8]> {
+    use ibex_heap::{ArrayBufferCell, CellHeader, CellKind, TypedArrayCell};
+    let view = ibex_vm::dataview::try_dataview_parts(vm, body);
+    let source = view.map_or(body, |(buffer, _, _)| JsValue::from_object(buffer));
+    let bytes = ibex_seam::views::as_bytes(vm, source)?;
+    if bytes.is_empty() {
+        // as_bytes also returns an empty slice after transfer. Only an attached
+        // buffer can mean an intentionally empty upload.
+        let raw = vm.heap.ptr_to_raw(source.as_ptr()?);
+        // SAFETY: as_bytes verified the cell kind and the borrow prevents GC.
+        let handle = unsafe {
+            match (*raw.cast::<CellHeader>()).kind()? {
+                CellKind::ArrayBuffer => (*raw.cast::<ArrayBufferCell>()).ept_handle,
+                CellKind::TypedArray => (*raw.cast::<TypedArrayCell>()).ept_handle,
+                _ => return None,
+            }
+        };
+        if !vm.heap.ept.is_buffer_attached(handle) {
+            return None;
+        }
+    }
+    match view {
+        Some((_, start, len)) => bytes.get(start..start.checked_add(len)?),
+        None => Some(bytes),
+    }
+}
+
+fn http_body(vm: &mut Vm, body: JsValue) -> Result<Vec<u8>, JsValue> {
+    use ibex_seam::views::{as_latin1_bytes, as_utf16_bytes};
+    fn encode(chars: impl Iterator<Item = char> + Clone, limit: usize) -> Option<Vec<u8>> {
+        let len = chars.clone().map(char::len_utf8).sum::<usize>();
+        (len <= limit).then(|| {
+            let mut text = String::with_capacity(len);
+            text.extend(chars);
+            text.into_bytes()
+        })
+    }
+    if body.is_undefined() {
+        return Ok(Vec::new());
+    }
+    let limit = http_headroom(vm);
+    let copy = |bytes: &[u8]| (bytes.len() <= limit).then(|| bytes.to_vec());
+    let bytes = if let Some(raw) = as_latin1_bytes(vm, body) {
+        if raw.is_ascii() {
+            copy(raw)
+        } else {
+            encode(raw.iter().copied().map(char::from), limit)
+        }
+    } else if let Some(raw) = as_utf16_bytes(vm, body) {
+        let units = raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes);
+        encode(
+            char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+            limit,
+        )
+    } else if let Some(bytes) = http_bytes(vm, body) {
+        copy(bytes)
+    } else {
+        return Err(vm.make_type_error(
+            "fetch: body must be a string, an attached ArrayBuffer or an in-bounds view",
+        ));
+    };
+    bytes.ok_or_else(|| vm.make_range_error("request exceeds VM heap headroom"))
+}
+
+fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
+    use ibex_seam::views::ArrayView;
+    let mut scope = vm.root_scope();
+    let options = scope.root(options);
+    let vm = scope.vm();
+    let field = |vm: &mut Vm, name: &str| {
+        let atom = vm.roots.atoms.intern(name);
+        get_prop_result(vm, vm.root_at(options.index()), atom, None)
+    };
+    let method = field(vm, "method")?;
+    let method = if method.is_undefined() {
+        "GET".to_owned()
+    } else {
+        match js_str(vm, method) {
+            Some(text) => text.into_owned(),
+            None => return Err(vm.make_type_error("fetch: method must be a string")),
+        }
+    };
+    let body = field(vm, "body")?;
+    let body = http_body(vm, body)?;
+    let headers = field(vm, "headers")?;
+    if headers.is_undefined() {
+        return Ok((method, Vec::new(), body));
+    }
+    if !headers.is_object() {
+        return Err(vm.make_type_error("fetch: headers must be an object"));
+    }
+    let entries = ibex_vm::descriptor::builtin_object_keys_values_entries(vm, headers, 2)?;
+    let Some(list) = ArrayView::new(vm, entries) else {
+        return Err(vm.make_type_error("fetch: expected header entries"));
+    };
+    // Many fields can reference one string. Bound their combined size before
+    // expanding those references into separate native copies.
+    let Some(mut remaining) = http_headroom(vm).checked_sub(body.len()) else {
+        return Err(vm.make_range_error("request exceeds VM heap headroom"));
+    };
+    let mut pairs = Vec::new();
+    for entry in list {
+        let pair = ArrayView::new(vm, entry);
+        let text = |i| js_str(vm, pair?.get(i)?);
+        let (Some(name), Some(value)) = (text(0), text(1)) else {
+            return Err(vm.make_type_error("fetch: each header value must be a string"));
+        };
+        let Some(left) = remaining.checked_sub(name.len() + value.len()) else {
+            return Err(vm.make_range_error("request exceeds VM heap headroom"));
+        };
+        remaining = left;
+        pairs.push((name.into_owned(), value.into_owned()));
+    }
+    Ok((method, pairs, body))
+}
+
+#[test]
+fn an_oversized_body_is_refused_before_reading_headers() {
+    for binary in [false, true] {
+        let mut vm = Vm::new(ibex_vm::VmConfig::default()).unwrap();
+        let body = if binary {
+            JsValue::from_object(ibex_vm::typed_array::alloc_array_buffer(&mut vm, 8193).unwrap())
+        } else {
+            JsValue::from_string(vm.alloc_str(&"語".repeat(3000)).unwrap())
+        };
+        // Reading the invalid headers first would give a TypeError.
+        let options =
+            wrap_frozen_binding(&mut vm, &[("body", body), ("headers", JsValue::FALSE)]).unwrap();
+        vm.heap.max_heap_bytes = vm.heap.charged_bytes() + 8192;
+        let exception = http_options(&mut vm, options).unwrap_err();
+        let name = vm.roots.atoms.intern("name");
+        let kind = get_prop_result(&mut vm, exception, name, None).unwrap();
+        assert_eq!(js_str(&vm, kind).as_deref(), Some("RangeError"));
+    }
+}
+
+fn http_response_js(
+    vm: &mut Vm,
+    resp: crate::capsec_carriers::HttpResponse,
+) -> Result<JsValue, JsValue> {
+    let mut joined = BTreeMap::<String, String>::new();
+    for (name, value) in resp.headers {
+        joined
+            .entry(name.to_ascii_lowercase())
+            .and_modify(|all| {
+                all.push_str(", ");
+                all.push_str(&value);
+            })
+            .or_insert(value);
+    }
+    let mut scope = vm.root_scope();
+    let vm = scope.vm();
+    let oom = |vm: &mut Vm| vm.make_range_error("out of memory");
+    let object =
+        alloc_object_with_proto(vm, ibex_value::HeapPtr32::NULL, 8).map_err(|_| oom(vm))?;
+    let r_headers = vm.push_root(JsValue::from_object(object));
+    for (name, value) in &joined {
+        let text = vm.alloc_str(value).map_err(|_| oom(vm))?;
+        let atom = vm.roots.atoms.intern(name);
+        let live = vm.root_at(r_headers).as_ptr().unwrap();
+        put_own_prop_unchecked(vm, live, atom, JsValue::from_string(text)).map_err(|_| oom(vm))?;
+    }
+    freeze_object(vm, vm.root_at(r_headers).as_ptr().unwrap());
+    let buffer =
+        ibex_vm::typed_array::alloc_array_buffer_from_box(vm, resp.body.into_boxed_slice())
+            .map_err(|_| oom(vm))?;
+    let status = JsValue::from_f64(f64::from(resp.status));
+    let headers = vm.root_at(r_headers);
+    let body = JsValue::from_object(buffer);
+    wrap_frozen_binding(
+        vm,
+        &[("status", status), ("headers", headers), ("body", body)],
+    )
 }
 
 fn wrap_frozen_binding(vm: &mut Vm, entries: &[(&str, JsValue)]) -> Result<JsValue, JsValue> {
@@ -902,20 +1159,6 @@ fn wrap_frozen_binding(vm: &mut Vm, entries: &[(&str, JsValue)]) -> Result<JsVal
     let out = JsValue::from_object(final_ptr);
     vm.pop_roots(saved);
     Ok(out)
-}
-
-pub(crate) fn operation_family(op: &Operation) -> &'static str {
-    match op {
-        Operation::Fetch { .. } | Operation::FetchMethod { .. } => "net.fetch",
-        Operation::WebSocket { .. } => "net.websocket",
-        Operation::FsRead { .. } => "fs.read",
-        Operation::FsWrite { .. } => "fs.write",
-        Operation::EnvRead { .. } => "env.read",
-        Operation::SqliteOpen { .. } => "sqlite.open",
-        Operation::SecretKeep { .. } => "secret.keep",
-        Operation::StorageKv { .. } => "storage.kv",
-        Operation::NativeModule { .. } => "native.module",
-    }
 }
 
 fn classify_grant_denial(

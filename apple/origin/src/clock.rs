@@ -24,18 +24,22 @@ fn seed_wall(
     launch: &mut Launch,
     sample: impl FnOnce() -> (SystemTime, f64),
 ) -> Result<(), String> {
-    if launch.time.is_some() {
-        return Ok(());
+    if launch.time.is_none() {
+        let (date, elapsed) = sample();
+        launch.time = Some(wall_time(date, launch.clock.unwrap_or(0.) + elapsed)?);
     }
-    let (date, elapsed) = sample();
-    launch.time = Some(wall_time(date, launch.clock.unwrap_or(0.) + elapsed)?);
     #[cfg(target_os = "macos")]
-    launch
-        .place
-        .get_or_insert_with(|| exact_origin_state::time::Place {
-            time_zone: exact_apple_session::device_place().0,
+    launch.place.get_or_insert_with(|| {
+        let (time_zone, locales) = exact_apple_session::collection_place();
+        let mut place = exact_origin_state::time::Place {
+            time_zone,
             ..Default::default()
-        });
+        };
+        if let Some(pair) = locales {
+            (place.locale, place.format_locale, place.preferred_languages) = pair;
+        }
+        place
+    });
     Ok(())
 }
 
@@ -44,12 +48,13 @@ pub(super) fn refresh_wall(
     engine: &mut Collecting,
     mut date: impl FnMut() -> SystemTime,
     zone: String,
+    locales: Option<(String, String, Vec<String>)>,
 ) -> Result<(), String> {
     let (date, elapsed) = bracket_wall(&mut || engine.sample_elapsed(), &mut date);
     let time = wall_time(date, elapsed)?;
     time.validate().map_err(|_| "invalid wall time")?;
     let sample = exact_origin_state::time::WallSample { time, zone };
-    if engine.refresh_wall_clock(&sample) != Verdict::Accepted {
+    if engine.refresh_wall_and_locale(&sample, locales) != Verdict::Accepted {
         return Err("could not refresh the collection clock".into());
     }
     Ok(())
@@ -133,37 +138,13 @@ pub(super) enum Seed {
     IntervalClock,
 }
 
-pub(super) fn open_clocked(
-    engine: &mut Collecting,
-    url: &str,
-    elapsed: impl FnMut() -> f64 + 'static,
-    mut wall: impl FnMut() -> SystemTime,
-    #[cfg(test)] seed: Option<Seed>,
-) -> Opened {
-    open_live(
-        engine,
-        url,
-        elapsed,
-        |launch, elapsed| seed_wall(launch, || bracket_wall(elapsed, &mut wall)),
-        #[cfg(test)]
-        seed,
-    )
+// Keep the clock choice in the sampler's type so a monotonic open links no wall clock.
+pub(super) fn with_wall<W: FnMut() -> SystemTime>(sample: W) -> impl FnOnce() -> Option<W> {
+    move || Some(sample)
 }
 
-pub(super) fn open_monotonic(
-    engine: &mut Collecting,
-    url: &str,
-    elapsed: impl FnMut() -> f64 + 'static,
-    #[cfg(test)] seed: Option<Seed>,
-) -> Opened {
-    open_live(
-        engine,
-        url,
-        elapsed,
-        |_, _| Ok(()),
-        #[cfg(test)]
-        seed,
-    )
+pub(super) fn no_wall() -> Option<fn() -> SystemTime> {
+    None
 }
 
 /// The boot clock `offset + elapsed`, refused past the runner's clock range: the boot would
@@ -182,11 +163,11 @@ fn boot_clock(offset: f64, elapsed: f64) -> Result<f64, String> {
 /// so what the boot arms (`after(ms)`) is due `ms` from then however long the open ran
 /// before it. A clock the host already supplied reads `offset` where `elapsed` reads zero.
 #[inline(never)]
-fn open_live<S: FnMut() -> f64 + 'static>(
+pub(super) fn open_live<W: FnMut() -> SystemTime>(
     engine: &mut Collecting,
     url: &str,
-    mut elapsed: S,
-    facts: impl FnOnce(&mut Launch, &mut S) -> Result<(), String>,
+    mut elapsed: impl FnMut() -> f64 + 'static,
+    wall: impl FnOnce() -> Option<W>,
     #[cfg(test)] seed: Option<Seed>,
 ) -> Opened {
     if engine.is_open() {
@@ -198,7 +179,9 @@ fn open_live<S: FnMut() -> f64 + 'static>(
     let opened = extending_launch(
         |launch| {
             offset = launch.clock.unwrap_or(0.);
-            facts(launch, &mut elapsed)?;
+            if let Some(mut wall) = wall() {
+                seed_wall(launch, || bracket_wall(&mut elapsed, &mut wall))?;
+            }
             let reading = elapsed();
             #[cfg(test)]
             if seed == Some(Seed::UncheckedRange) {

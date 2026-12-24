@@ -232,11 +232,15 @@ fn a_kind_or_role_uikit_does_not_present_is_refused_by_name() {
 }
 
 fn measure_scroll_extent(r: &Revision) -> (f32, f32) {
+    inset_scroll_extent(r, 0.)
+}
+
+fn inset_scroll_extent(r: &Revision, inset: f32) -> (f32, f32) {
     unsafe {
         let raw = exact_snapshot_create();
         assert!(exact_snapshot_apply(raw, (r as *const Revision).cast()));
         let (mut w, mut h) = (-1.0f32, -1.0f32);
-        exact_snapshot_scroll_extent(raw, 1, &mut w, &mut h);
+        exact_snapshot_scroll_extent_inset(raw, 1, inset, &mut w, &mut h);
         exact_snapshot_free(raw);
         (w, h)
     }
@@ -320,7 +324,17 @@ fn inferred_scroll_extent_stops_at_clipped_content() {
         .sides
         .clips
         .insert(2, (ClipRect::new(2, 0., 0., 302.5, 140.), String::new()));
-    assert_eq!(extent(tables), (317.5, 180.));
+    assert_eq!(extent(tables.clone()), (317.5, 180.));
+    for (height, expected) in [(0., (305.5, 174.)), (300., (305.5, 288.))] {
+        let row = exact_scene::ScrollExtent::new(1, 317.5, height, 0, 0);
+        tables.sides.scroll_extents.insert(1, (row, String::new()));
+        let rev = Producer::new(1, 1)
+            .unwrap()
+            .walked(tables.clone())
+            .unwrap()
+            .unwrap();
+        assert_eq!(inset_scroll_extent(&rev, 6.), expected);
+    }
 }
 
 #[test]
@@ -381,6 +395,8 @@ fn scroll_extent_accounts_for_negative_and_rtl_origins() {
             },
         ],
     );
+    assert_eq!(inset_scroll_extent(&build(false, vec![]), 6.), (0., 0.));
+    assert_eq!(inset_scroll_extent(&rtl_rev, 6.), (350., 50.));
     let (w, h) = measure_scroll_extent(&rtl_rev);
     assert!(
         (w - 350.0).abs() < 0.01 && (h - 50.0).abs() < 0.01,
@@ -402,6 +418,7 @@ fn scroll_extent_accounts_for_negative_and_rtl_origins() {
             ..Default::default()
         }],
     );
+    assert_eq!(inset_scroll_extent(&rev_y, 6.), (200., 300.));
     let (w, h) = measure_scroll_extent(&rev_y);
     assert!(
         (w - 200.0).abs() < 0.01 && (h - 300.0).abs() < 0.01,
@@ -422,6 +439,7 @@ fn scroll_extent_accounts_for_negative_and_rtl_origins() {
             ..Default::default()
         }],
     );
+    assert_eq!(inset_scroll_extent(&pos_rev, 6.), (194., 344.));
     let (w, h) = measure_scroll_extent(&pos_rev);
     assert!(
         (w - 200.0).abs() < 0.01 && (h - 350.0).abs() < 0.01,
@@ -443,6 +461,7 @@ fn scroll_extent_accounts_for_negative_and_rtl_origins() {
             ..Default::default()
         }],
     );
+    assert_eq!(inset_scroll_extent(&all_neg, 6.), (306., 126.));
     let (w, h) = measure_scroll_extent(&all_neg);
     assert!(
         (w - 300.0).abs() < 0.01 && (h - 120.0).abs() < 0.01,
@@ -818,6 +837,49 @@ fn session_snapshot_visit_reorders_syncs_empty_and_populated_scenes() {
 }
 
 #[test]
+fn a_reused_node_keeps_the_new_generations_modal_role() {
+    use exact_scene::*;
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut held = Held::default();
+    for (generation, modal) in [(1, true), (2, true), (2, false)] {
+        let mut tables = Tables::default();
+        tables.roots.push(1);
+        tables.items.push(Item {
+            node: Node {
+                node: 1,
+                generation,
+                ..Default::default()
+            },
+            children: vec![],
+        });
+        if modal {
+            let role = Authored {
+                node: 1,
+                role: Role::Alertdialog as u32,
+                ..Default::default()
+            };
+            tables.sides.roles.insert(1, (role, String::new()));
+        }
+        let mut change = producer.next(tables).unwrap().unwrap();
+        if !modal {
+            change.header.tables = 0;
+        }
+        let raw = ptr::from_mut(&mut held).cast();
+        unsafe {
+            assert!(exact_snapshot_apply(raw, ptr::from_ref(&change).cast()));
+            assert_eq!(
+                exact_snapshot_has_modal(raw),
+                modal,
+                "generation {generation}"
+            );
+        }
+        producer
+            .acknowledge(&Acknowledgement::new(1, change.header.revision, 1))
+            .unwrap();
+    }
+}
+
+#[test]
 fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
     use exact_scene::*;
 
@@ -948,11 +1010,13 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         assert_eq!(delta_entries, burst_entries.as_slice());
 
         // 3. Delta removing entries updates cached entries immediately.
-        let delta_fewer_entries = producer
+        let mut delta_fewer_entries = producer
             .next(make_tables(150, 2, 1024, 8.))
             .unwrap()
             .unwrap();
         assert_eq!(delta_fewer_entries.header.whole, 0);
+        // The scene accepts removals with an incomplete table hint.
+        delta_fewer_entries.header.tables = 0;
         assert!(exact_snapshot_apply(
             snap,
             ptr::from_ref(&delta_fewer_entries).cast()
@@ -967,7 +1031,22 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         let _ = exact_snapshot_entries(snap, &mut ent_len);
         assert_eq!(ent_len, 2);
 
-        // 4. Whole reset to a small scene reclaims Held's burst capacities.
+        // A shrinking delta releases the traversal buffers before the next read.
+        let shrink = producer.next(make_tables(2, 1, 8, 0.)).unwrap().unwrap();
+        assert_eq!(shrink.header.whole, 0);
+        assert!(exact_snapshot_apply(snap, ptr::from_ref(&shrink).cast()));
+        (*snap.cast::<Held>()).assert_compact();
+
+        // Refill the buffers before checking a whole reset.
+        producer.refused();
+        let refill = producer
+            .next(make_tables(150, 90, 1024, 0.))
+            .unwrap()
+            .unwrap();
+        assert!(exact_snapshot_apply(snap, ptr::from_ref(&refill).cast()));
+        exact_snapshot_all(snap, &mut all_len);
+        exact_snapshot_order(snap, &mut ord_len);
+        assert_eq!((all_len, ord_len), (301, 301));
         producer.refused();
         let small = producer.next(make_tables(2, 1, 8, 0.)).unwrap().unwrap();
         assert_eq!(small.header.whole, 1);
@@ -1030,4 +1109,126 @@ fn structural_order_handles_a_deep_scene_on_a_small_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[cfg(exact_native)]
+#[test]
+fn grouped_reorder_reads_the_current_card_in_list_coordinates() {
+    use crate::tests::{presented, Measured};
+    use exact_scene::{NativeEvent, Reorder};
+
+    unsafe extern "C" fn collect(
+        ctx: *mut c_void,
+        row: *const ExactReorderRow,
+        _: *const u8,
+        _: usize,
+    ) {
+        (*ctx.cast::<Vec<ExactReorderRow>>()).push(*row);
+    }
+
+    let source = r#"component App:
+  state rows = ["a:/é", "b", "c"]
+  state result = ""
+  action drop(item: string, before: string?, e: ReorderEvent):
+    result = item + "/" + (match before { case some(b) => b, case none => "end" }) + "/" + e.from + "/" + e.to
+    rows = ["c", "a:/é"]
+  view:
+    column:
+      text result
+      list id="items" height=460 listStyle="inset-grouped" reorderdrop=drop:
+        section:
+          row:
+            text "Top"
+        section:
+          header:
+            text "Agents"
+          for item in rows key=item:
+            row height=60:
+              box reorderFor="items" width=44 height=44 touch-action="none" aria-label=(item == "b" ? " " : item) aria-disabled=(item == "b")
+              text item
+        section:
+          row:
+            text "Bottom"
+"#;
+    let boot = |source: &str| {
+        let bytes = contract::compile(source).unwrap().encode();
+        Session::boot::<true>(&bytes, 1, 390., 700., 17., Box::new(Measured)).unwrap()
+    };
+    let mut duplicate = boot(&source.replace(r#""b", "c""#, r#""b", "b""#));
+    assert!(presented(&mut duplicate).reorders.is_empty());
+    let mut session = boot(source);
+    let mut held = Held::default();
+    let sync = |session: &mut Session, held: &mut Held, expected: &[&str]| {
+        held.scene.apply(&presented(session)).unwrap();
+        let scene = &held.scene;
+        let mut rows = Vec::<ExactReorderRow>::new();
+        unsafe {
+            exact_snapshot_visit_reorders(
+                (held as *const Held).cast(),
+                (&raw mut rows).cast(),
+                Some(collect),
+            );
+        }
+        let list = rows.iter().find(|r| r.role == 0).unwrap();
+        assert_eq!(list.index as usize, expected.len());
+        assert_eq!(rows.len(), 1 + 2 * expected.len());
+        for r in rows.iter().filter(|r| r.role == 1) {
+            let key = &scene.row::<Reorder>(r.node).unwrap().1;
+            assert_eq!(key, expected[r.index as usize]);
+            let grip = rows
+                .iter()
+                .find(|g| g.role == 2 && g.row_node == r.node)
+                .unwrap();
+            assert_eq!(grip.flags != 0, key == "b");
+            assert_eq!(scene.role(grip.node), Some(exact_scene::Role::Button));
+            let name = &scene.row::<exact_scene::Label>(grip.node).unwrap().1;
+            assert_eq!(name, if key == "b" { "Reorder b" } else { key });
+            let y = |node| scene.window_frame(node).unwrap().1;
+            assert_eq!(r.row_y, y(r.node) - y(list.node));
+        }
+        Target::new(
+            scene.header.revision,
+            list.node,
+            scene.item(list.node).unwrap().node.generation,
+        )
+    };
+    let send = |session: &mut Session, target, payload: &str| {
+        assert!(session.post(Event::Native {
+            target,
+            kind: NativeEvent::ReorderDrop,
+            request: 0,
+            value: payload.into()
+        }));
+        session.engine().unwrap().run()
+    };
+    let list = sync(&mut session, &mut held, &["a:/é", "b", "c"]);
+    for bad in [
+        r#"["a:/é","Bottom","items","items"]"#,
+        r#"["a:/é","b","items","items"]"#,
+        r#"["a:/é",null,"other","items"]"#,
+        r#"["b",null,"items","items"]"#,
+        r#"["c",null,"items","items"]"#,
+    ] {
+        assert_eq!(send(&mut session, list, bad), Verdict::Dropped, "{bad}");
+    }
+    assert_eq!(
+        send(&mut session, list, r#"["a:/é",null,"items","items"]"#),
+        Verdict::Accepted
+    );
+    let list = sync(&mut session, &mut held, &["c", "a:/é"]);
+    assert!(held
+        .scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, s)| s == "a:/é/end/items/items"));
+    assert_eq!(
+        send(&mut session, list, r#"["a:/é","b","items","items"]"#),
+        Verdict::Dropped
+    );
+    assert_eq!(
+        send(&mut session, list, r#"["a:/é","c","items","items"]"#),
+        Verdict::Accepted
+    );
 }

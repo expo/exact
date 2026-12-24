@@ -18,30 +18,191 @@ use std::fs;
 mod inline_observer;
 
 #[test]
+#[ignore = "checks the ink and touch target of a standalone text button on the simulator"]
+fn text_buttons_draw_and_press_with_and_without_inline_links() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = out.path().join("app.contract");
+    let mut observe = include_str!("accessibility/TextButton.swift").to_owned();
+    let mut device =
+        Simulator::named_for_automation(&format!("text-button-{}", std::process::id()))?;
+    let body = r##"component App:
+  state count = 0
+  action increment:
+    count = count + 1
+  view:
+    column padding=32 gap=24 background-color="#FFFFFF" font-size=20:
+      text `Press ${count}` role="button" press=increment color="#C2185B" testId="action"
+"##;
+    let linked = r#"      text:
+        text "Or "
+        text "read" href="https://example.com/""#;
+    for (app, sentence) in [("plain-text-button", ""), ("linked-text-button", linked)] {
+        fs::write(&source, format!("{body}{sentence}\n")).map_err(|e| e.to_string())?;
+        let product = build::build_app_core_from(
+            Options {
+                simulator: true,
+                development: false,
+                reference: false,
+            },
+            app,
+            &source,
+        )?;
+        inline_observer::install(&device.id, &product.bundle)?;
+        observe = observe.replace(app, &product.identifier);
+    }
+    inline_observer::observe(&device.id, out.path(), &observe, "TextButton")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "toggles button titles in two languages and text sizes on a simulator"]
+fn a_button_keeps_the_width_of_the_longest_title_it_names() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/sizing-titles.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "sizing-titles", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("sizing-titles-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/SizingTitles.swift")
+        .replace("sizing-titles", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "SizingTitles")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "samples UIKit controls in light and dark appearances on a simulator"]
+fn forma_accent_tints_native_controls() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "control-tint",
+        &root().join("apple/tool/tests/accessibility/tint/app.contract"),
+    )?;
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("control-tint-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe =
+        include_str!("accessibility/tint/Observe.swift").replace("BUNDLE_ID", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "Tint")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "taps a grouped setting through its label and its UIKit control"]
+fn setting_labels_activate_native_controls() -> Result<()> {
+    observe_controls(
+        "setting-labels",
+        "apps/navigation-forms/app.contract",
+        false,
+        include_str!("accessibility/SettingLabels.swift"),
+        "Settings",
+    )
+}
+
+#[test]
+#[ignore = "focuses an unstyled field from its title through XCTest"]
+fn a_plain_label_focuses_its_field() -> Result<()> {
+    observe_controls(
+        "plain-label",
+        "apple/tool/tests/accessibility/plain-label.contract",
+        false,
+        include_str!("accessibility/PlainLabel.swift"),
+        "PlainLabel",
+    )
+}
+
+#[test]
+#[ignore = "scrolls from the title of a grouped control through XCTest"]
+fn scrolling_a_label_cancels_its_press() -> Result<()> {
+    observe_controls(
+        "label-scroll",
+        "apple/tool/tests/accessibility/label-scroll.contract",
+        false,
+        include_str!("accessibility/LabelScroll.swift"),
+        "LabelScroll",
+    )
+}
+
+#[test]
 #[ignore = "drags a UIKit radio group and reads its buttons through XCTest"]
 fn radio_segments_follow_their_buttons_across_rotation_and_remount() -> Result<()> {
+    observe_controls(
+        "radio-access",
+        "apple/tool/tests/accessibility/radio.contract",
+        true,
+        include_str!("accessibility/RadioSnapshot.swift"),
+        "Radio",
+    )
+}
+
+fn observe_controls(
+    name: &str,
+    entry: &str,
+    development: bool,
+    observer: &str,
+    prefix: &str,
+) -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development,
+            reference: false,
+        },
+        name,
+        &root().join(entry),
+    )?;
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let result = (|| -> Result<()> {
+        inline_observer::install(&device.id, &product.bundle)?;
+        let observe = observer.replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, prefix)?;
+        Ok(())
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "reads the fields owned by a search bar and an alert on a simulator"]
+fn native_editors_keep_their_descriptions() -> Result<()> {
     let product = build::build_app_core_from(
         Options {
             simulator: true,
             development: true,
             reference: false,
         },
-        "radio-access",
-        &root().join("apple/tool/tests/accessibility/radio.contract"),
+        "editor-hints",
+        &root().join("apple/tool/tests/accessibility/editor-hints.contract"),
     )?;
-    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut device =
-        Simulator::named_for_automation(&format!("radio-access-{}", std::process::id()))?;
-    let result = (|| -> Result<()> {
-        inline_observer::install(&device.id, &product.bundle)?;
-        let observe = include_str!("accessibility/RadioSnapshot.swift")
-            .replace("BUNDLE_ID", &product.identifier);
-        inline_observer::observe(&device.id, out.path(), &observe, "Radio")?;
-        Ok(())
-    })();
-    let deleted = device.delete();
-    result?;
-    deleted
+        Simulator::named_for_automation(&format!("editor-hints-{}", std::process::id()))?;
+    device.install(&product)?;
+    let report = device.launch_once(
+        &product,
+        "accessibility.json",
+        &["--accessibility-suite", "--editor-hints"],
+    )?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+    assert_eq!(
+        report["steps"],
+        serde_json::json!([
+            {"text": "Bags", "hint": "Find products"},
+            {"text": "Blue", "hint": "Enter a color"}
+        ])
+    );
+    device.delete()
 }
 
 #[test]
@@ -70,7 +231,7 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
         let report = report?;
         eprintln!("{report}");
         assert_eq!(report["failures"], serde_json::json!([]), "{report}");
-        assert_eq!(report["steps"].as_array().unwrap().len(), 2, "{report}");
+        assert_eq!(report["steps"].as_array().unwrap().len(), 3, "{report}");
         let observe = include_str!("accessibility/InlineSnapshot.swift")
             .replace("BUNDLE_ID", &product.identifier);
         inline_observer::observe(&device.id, out.path(), &observe, "Inline")?;
@@ -270,7 +431,6 @@ fn open_resident(_pid: i32, fixture: &str) -> Result<std::os::unix::net::UnixStr
 #[test]
 #[ignore = "presents an image inside a tab panel in release and in the shared development host"]
 fn images_and_accessibility_share_the_published_state() -> Result<()> {
-    hourly::catalogue(true)?;
     let source = mixed_source()?;
     let release = build::build_app_from(
         Options {
@@ -909,8 +1069,18 @@ func runChecks(_ rootView: UIView) -> [String] {
                 let footer = UIButton(type: .system); footer.accessibilityLabel = "Footer"; footer.isAccessibilityElement = true
                 host.views = [2: header, 4: insideBefore, 6: msg, 7: cancel, 8: insideAfter, 9: footer]
                 if containerHasView {
+                    _ = host.accessibleTree(nil)
+                    _ = host.accessibleTree(nil, forAutomation: true)
+                    guard let old = host.accessObjects[3]?.1 else {
+                        failures.append("\(tag): missing viewless container")
+                        continue
+                    }
                     let cv = UIView(); cv.accessibilityLabel = "Section"
                     host.views[3] = cv; host.presentAccess(cv, 3)
+                    check(host.accessObjects[3] == nil && !host.containerAccess.contains(ObjectIdentifier(old)),
+                          "\(tag): retained viewless container after mounting a view")
+                    check(old.accessibilityElements == nil, "\(tag): retired container retained children")
+                    checkAutomation(old, [], "\(tag): retired container")
                 }
                 if dialogHasView {
                     let dv = UIView(); dv.accessibilityLabel = "Delete item?"
@@ -1153,14 +1323,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             dir.join("Scene.swift").display().to_string(),
             dir.join("SceneAccessibility.swift").display().to_string(),
             build::seed_patches::stage_file(
-                &root().join("apple/swift/Accessibility.swift"),
+                &root().join("apple/accessibility/Accessibility.swift"),
                 &dir.join("seeded_swift"),
                 build::seed_patches::SeedSelection::All,
             )?
             .display()
             .to_string(),
             root()
-                .join("apple/swift/TestIdentifiers.swift")
+                .join("apple/accessibility/TestIdentifiers.swift")
                 .display()
                 .to_string(),
             dir.join("ProbeApp.swift").display().to_string(),

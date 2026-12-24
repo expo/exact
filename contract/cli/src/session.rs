@@ -1,8 +1,8 @@
-//! Explicit session-owned Contract compiler context (`LLP 1243.003` D1–D3, `P12`).
+//! Explicit session-owned Contract compiler context (`LLP 1243.003` D1–D4, `P12`).
 //!
 //! Owns overlays (`contract_overlays`, `design_overlay`), optional [`WorkspacePolicy`],
-//! Forma design-server retention state ([`crate::Kept`]), and the Layer 1 content-addressed
-//! [`SessionCache`] (parsed files, `FileRefSummary`, parsed designs, and static data).
+//! Forma design-server retention state ([`crate::Kept`]), and a [`SessionCache`] for parsed
+//! files, reference summaries, designs, static data and the last ordinary plan.
 //!
 //! Multiple [`CompileSession`] instances may run concurrently on separate threads with
 //! conflicting overlays and policies without cross-talk or process-wide/thread-local state.
@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Explicit session-owned compiler state (`LLP 1243.003` D1–D3, `P12`).
+/// Explicit session-owned compiler state (`LLP 1243.003` D1–D4, `P12`).
 #[derive(Default)]
 pub struct CompileSession {
     observed_paths: Option<Vec<PathBuf>>,
@@ -142,17 +142,17 @@ impl CompileSession {
         self.cache.parse_design(text)
     }
 
-    /// Layer 1 cache statistics for this session.
+    /// Cache statistics for this session.
     pub fn cache_stats(&self) -> CacheStats {
         self.cache.stats()
     }
 
-    /// Reset Layer 1 cache counters (keeps cached entries intact).
+    /// Reset cache counters (keeps cached entries intact).
     pub fn reset_cache_stats(&mut self) {
         self.cache.reset_stats();
     }
 
-    /// Clear all cached Layer 1 entries.
+    /// Clear the front-end caches and the last lowered plan.
     pub fn clear_cache(&mut self) {
         self.cache.clear();
     }
@@ -178,7 +178,9 @@ impl CompileSession {
                 .map(ActivePolicy::from_policy),
             cache: Some(&mut self.cache),
             retention: None,
+            authored_test: false,
             verification_entry: None,
+            page_target: None,
             diagnostic_sources: None,
             observed_paths: self.observed_paths.as_mut(),
         };
@@ -187,7 +189,7 @@ impl CompileSession {
         result
     }
 
-    /// Compile the Contract program at `path` inside this session, reusing Layer 1 caches.
+    /// Compile the Contract program at `path` inside this session, reusing cached inputs and plans.
     pub fn compile_path(&mut self, path: &Path) -> Result<Plan, CompileError> {
         self.with_cx(|cx| crate::compile_path_in(cx, path))
     }
@@ -206,8 +208,7 @@ impl CompileSession {
         self.with_cx(|cx| crate::compile_path_mapped_in(cx, path))
     }
 
-    /// Compile for web publication inside this session, reusing Layer 1 parse/design/data caches
-    /// (`LLP 1243.003` D2/D3).
+    /// Compile for web publication inside this session, reusing cached inputs and plans.
     pub fn compile_path_mapped_with_omissions(
         &mut self,
         path: &Path,
@@ -228,22 +229,36 @@ impl CompileSession {
     ) -> Result<PortCompiled, Vec<CompileError>> {
         self.with_cx(|cx| {
             cx.diagnostic_sources = Some(BTreeMap::new());
-            let compiled = crate::collection::compile_in(
+            let mut compiled = crate::collection::compile_in(
                 cx,
                 path,
                 contract_lower::CaptureSites::Admission,
                 target != Some("android"),
                 target,
             );
+            if target.is_none() {
+                compiled = compiled.and_then(crate::collection::check_preview);
+            }
             if let Err(errors) = &compiled {
-                let sources = cx.diagnostic_sources.take().unwrap();
-                for path in errors.iter().filter_map(|error| error.file.as_deref()) {
-                    if let Some(text) = sources.get(path) {
+                let mut sources = cx.diagnostic_sources.take().unwrap();
+                let paths = errors.iter().flat_map(|error| {
+                    let related = error.related.iter().filter_map(|r| r.file.as_deref());
+                    error.file.as_deref().into_iter().chain(related)
+                });
+                for path in paths {
+                    if let Some(text) = sources.remove(path) {
                         files.insert(path.to_string_lossy().into_owned(), text.to_string());
                     }
                 }
             }
-            compiled
+            // Presenter checks need every authored control and its own locations.
+            compiled.map(|app| match app {
+                PortCompiled::Ordinary(plan, map) => {
+                    let (plan, map) = map.into_admission(plan);
+                    PortCompiled::Ordinary(plan, map)
+                }
+                _ => app,
+            })
         })
     }
 
@@ -321,7 +336,24 @@ impl CompileSession {
         value: &str,
         publish: impl FnOnce(Plan, SourceMap) -> Result<(), String>,
     ) -> Result<exact_forma::FileEdit, String> {
-        self.with_cx(|cx| crate::forma_params::edit_design_token_in(cx, app, name, value, publish))
+        self.edit_design_token_for_target(app, name, value, None, false, publish)
+    }
+
+    /// Recompile with the platform used for the current design.
+    pub fn edit_design_token_for_target(
+        &mut self,
+        app: &Path,
+        name: &str,
+        value: &str,
+        target: Option<&str>,
+        verification: bool,
+        publish: impl FnOnce(Plan, SourceMap) -> Result<(), String>,
+    ) -> Result<exact_forma::FileEdit, String> {
+        self.with_cx(|cx| {
+            cx.page_target = target.map(str::to_owned);
+            cx.verification_entry = verification.then(|| app.to_owned());
+            crate::forma_params::edit_design_token_in(cx, app, name, value, publish)
+        })
     }
 
     /// Run a design-server retention build inside this session.
@@ -365,7 +397,20 @@ impl CompileSession {
     /// Check `src` at `path` under this session's workspace policy, overlays, and Layer 1 cache
     /// (`LLP 1238.001`, `LLP 1243.003` D3).
     pub fn check_path_source(&mut self, path: &Path, src: &str) -> CheckReport {
-        self.with_cx(|cx| crate::edits::check_path_source_in(cx, path, src))
+        self.check_path_source_for_target(path, src, None)
+    }
+
+    /// Check the same page answers as the target's subsequent admission.
+    pub fn check_path_source_for_target(
+        &mut self,
+        path: &Path,
+        src: &str,
+        host: Option<&str>,
+    ) -> CheckReport {
+        self.with_cx(|cx| {
+            cx.page_target = host.map(str::to_owned);
+            crate::edits::check_path_source_in(cx, path, src)
+        })
     }
 
     /// Run `check_path_source` with a temporary per-call overlay map merged on top of the

@@ -7,7 +7,7 @@
 
 use crate::{COLUMN, ROW};
 use exact_engine_api::Metrics;
-use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
+use exact_scene::text::{AxisOffer, Measurement, OverflowWrap, StyledPlatform};
 use smol_str::SmolStr;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -45,13 +45,14 @@ pub fn columns(px: f32) -> usize {
 
 /// Display width of a single grapheme cluster in terminal columns.
 pub fn cluster_cols(g: &str) -> usize {
-    if g == "\n" || g == "\r" || g == "\r\n" {
-        return 0;
+    if g.len() == 1 {
+        return match g.as_bytes()[0] {
+            0x20..=0x7E => 1,
+            b'\t' => 4,
+            _ => 0,
+        };
     }
-    if g == "\t" {
-        return 4;
-    }
-    if g.chars().any(|c| c.is_control()) {
+    if g.chars().any(char::is_control) {
         return 0;
     }
     let w = UnicodeWidthStr::width(g);
@@ -108,14 +109,14 @@ pub(crate) fn rows(
             let mut cols = 0;
             let mut ink = (start, 0);
             let mut space = None;
-            let mut clusters = raw[start..].graphemes(true);
+            let mut clusters = (!ascii).then(|| raw[start..].graphemes(true));
             let mut end = start;
             while end < raw.len() {
                 let pos = end;
                 let g = if ascii {
                     &raw[pos..pos + 1]
                 } else {
-                    clusters.next().unwrap()
+                    clusters.as_mut().unwrap().next().unwrap()
                 };
                 end += g.len();
                 let width = cluster_cols(g);
@@ -145,15 +146,44 @@ pub(crate) fn rows(
     })
 }
 
+/// The columns of the widest piece of `text` that a line should not break: a word, or a wide
+/// cluster, since a line can end on either side of an ideograph (CSS Text 3 §5.1).
+fn longest_piece(text: &str, preserve_ws: bool) -> usize {
+    let mut widest = 0;
+    for word in text.split('\n').flat_map(|line| line.split_inclusive(' ')) {
+        // A kept space takes its column at the end of the line.
+        let word = if preserve_ws {
+            word
+        } else {
+            word.trim_end_matches(' ')
+        };
+        let (mut cols, mut last) = (0, 0);
+        for width in word.graphemes(true).map(cluster_cols).filter(|w| *w != 0) {
+            if width == 2 || last == 2 {
+                cols = 0;
+            }
+            cols += width;
+            widest = widest.max(cols);
+            last = width;
+        }
+    }
+    widest
+}
+
 /// [`StyledPlatform`] implementation for `CoreEngine` on a fixed `8×16` cell grid.
 pub struct CellPlatform;
 
 impl StyledPlatform for CellPlatform {
     fn measure(&self, request: &Measurement<'_>) -> Metrics {
-        let mut joined = String::new();
-        for run in request.runs {
-            joined.push_str(run.text.as_ref());
-        }
+        let text: std::borrow::Cow<'_, str> = match request.runs {
+            [] => "".into(),
+            [only] => only.text.as_ref().into(),
+            many => many
+                .iter()
+                .map(|r| r.text.as_ref())
+                .collect::<String>()
+                .into(),
+        };
         let preserve_ws = matches!(
             request.paragraph.white_space,
             exact_scene::text::WhiteSpace::Pre | exact_scene::text::WhiteSpace::PreWrap
@@ -167,14 +197,19 @@ impl StyledPlatform for CellPlatform {
         } else {
             match request.width {
                 AxisOffer::Definite(w) => Some(columns(w).max(1)),
-                AxisOffer::MinContent => Some(1),
+                AxisOffer::MinContent
+                    if request.paragraph.overflow_wrap == OverflowWrap::Anywhere =>
+                {
+                    Some(1)
+                }
+                AxisOffer::MinContent => Some(longest_piece(&text, preserve_ws)),
                 AxisOffer::MaxContent => None,
             }
         };
 
         let mut max_w_cols = 0;
         let mut count = 0usize;
-        for (_, _, cols) in rows(&joined, max_cols, preserve_ws) {
+        for (_, _, cols) in rows(&text, max_cols, preserve_ws) {
             max_w_cols = max_w_cols.max(cols);
             count += 1;
         }
@@ -192,6 +227,42 @@ mod tests {
         let spans = rows(text, Some(3), false).collect::<Vec<_>>();
         assert_eq!(&spans[..2], &[(0, "ab", 2), (5, "界", 2)]);
         assert_eq!(&spans[2..], &[(10, "\t", 4), (11, "X", 1), (13, "", 0)]);
+    }
+
+    #[test]
+    fn min_content_is_the_longest_word() {
+        use exact_scene::text::{Paragraph, ResolvedStyle, TextRun, WhiteSpace};
+        use OverflowWrap::{Anywhere, BreakWord, Normal};
+        let style = ResolvedStyle::initial();
+        let cells = |text: &str, overflow_wrap, white_space| {
+            let metrics = CellPlatform.measure(&Measurement {
+                runs: &[TextRun::new(text, style)],
+                paragraph: Paragraph {
+                    overflow_wrap,
+                    white_space,
+                    ..Paragraph::initial(style)
+                },
+                width: AxisOffer::MinContent,
+                height: AxisOffer::MaxContent,
+                exclusions: &[],
+                atoms: Default::default(),
+            });
+            [metrics.width / COLUMN, metrics.height / ROW]
+        };
+        let text = "Several long words";
+        assert_eq!(cells(text, Normal, WhiteSpace::Normal), [7., 3.]);
+        assert_eq!(cells(text, BreakWord, WhiteSpace::Normal), [7., 3.]);
+        assert_eq!(cells(text, Anywhere, WhiteSpace::Normal), [1., 16.]);
+        assert_eq!(cells(text, Normal, WhiteSpace::PreWrap), [8., 3.]);
+        assert_eq!(cells("日本語", Normal, WhiteSpace::Normal), [2., 3.]);
+        assert_eq!(cells("日本語", Anywhere, WhiteSpace::Normal), [2., 3.]);
+        assert_eq!(cells("", Normal, WhiteSpace::Normal), [0., 1.]);
+        for unwrapped in [WhiteSpace::Nowrap, WhiteSpace::Pre] {
+            assert_eq!(
+                cells("one line\nthe longer", Anywhere, unwrapped),
+                [10., 2.]
+            );
+        }
     }
 
     #[test]

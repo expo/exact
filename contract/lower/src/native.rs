@@ -34,15 +34,22 @@ const RESERVED: [&str; 8] = [
 /// and not reserved. The same string is the source spelling, the DOM tag
 /// and the module table's key; the hosts check it again on plan bytes.
 pub fn is_module_tag(name: &str) -> bool {
-    let word = |w: &str| {
-        let mut chars = w.chars();
-        chars.next().is_some_and(|c| c.is_ascii_lowercase())
-            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-    };
-    name.contains('-')
-        && name.split('-').all(word)
-        && !RESERVED.contains(&name)
-        && tags::tag(name).is_none()
+    let mut segment_start = true;
+    let mut dashed = false;
+    for b in name.bytes() {
+        if segment_start {
+            if !b.is_ascii_lowercase() {
+                return false;
+            }
+            segment_start = false;
+        } else if b == b'-' {
+            dashed = true;
+            segment_start = true;
+        } else if !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+            return false;
+        }
+    }
+    dashed && !segment_start && !RESERVED.contains(&name) && tags::tag(name).is_none()
 }
 
 /// The tag a module name lowers to: a leaf `NativeView` that declares
@@ -88,26 +95,25 @@ pub(crate) fn declared(cx: &crate::cx::LowerCx, tag: &str, a: &Attr) -> bool {
 /// ([`declared`]) and the rest, which lower as any module tag's do; `None`
 /// when there are no declared props among them.
 pub(crate) fn split_declared(
-    cx: &crate::cx::LowerCx,
+    lower: &Lowerer<'_>,
     tag: &str,
     attrs: &[Attr],
 ) -> Option<(Vec<Attr>, Vec<Attr>)> {
+    let cx = &lower.cx;
     let view = cx.declared_views.get(tag)?;
-    let mount = view
-        .extension
-        .starts_with("local/")
-        .then(|| {
-            attrs
-                .iter()
-                .find(|a| a.name == "id" && matches!(a.value, contract_syntax::Expr::Str(..)))
-        })
-        .flatten();
+    // A literal id in the expanded view can still be a prop in a retained body.
+    let mount = attrs.iter().find(|a| {
+        a.name == "id"
+            && view.extension.starts_with("local/")
+            && (lower.components.active_def.is_some()
+                || matches!(a.value, contract_syntax::Expr::Str(..)))
+    });
     if mount.is_none() && !attrs.iter().any(|a| declared(cx, tag, a)) {
         return None;
     }
     let (mut props, rest): (Vec<_>, Vec<_>) =
         attrs.iter().cloned().partition(|a| declared(cx, tag, a));
-    // Keep the box id and send the same literal through the native prop
+    // Keep the box id and send the same value through the native prop
     // channel so hosts can resolve committed view commands.
     if let Some(id) = mount {
         props.push(Attr {
@@ -336,11 +342,22 @@ impl Lowerer<'_> {
         let mut defaults = Vec::new();
         for (name, default) in &view.defaults {
             use contract_syntax::Expr;
-            let value = match default {
-                serde_json::Value::String(v) => Expr::Str(v.clone(), at),
-                serde_json::Value::Number(v) => Expr::Number(v.as_f64().unwrap(), at),
-                serde_json::Value::Bool(v) => Expr::Bool(*v, at),
-                serde_json::Value::Null => continue,
+            use serde_json::Value;
+            let id = view
+                .props
+                .get(name)
+                .and_then(|t| contract_types::native_view::id_entity(t));
+            let value = match (default, id) {
+                (Value::String(v), Some(entity)) => Expr::ParseId {
+                    entity: entity.into(),
+                    carrier: contract_syntax::IdCarrier::String,
+                    expr: Box::new(Expr::Str(v.clone(), at)),
+                    span: at,
+                },
+                (Value::String(v), None) => Expr::Str(v.clone(), at),
+                (Value::Number(v), None) => Expr::Number(v.as_f64().unwrap(), at),
+                (Value::Bool(v), None) => Expr::Bool(*v, at),
+                (Value::Null, None) => continue,
                 _ => {
                     return err(
                         "contract-view-prop",
@@ -365,7 +382,7 @@ impl Lowerer<'_> {
             matches!(
                 t,
                 Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool | Ty::Unknown
-            )
+            ) || local && matches!(t, Ty::Id(_, contract_syntax::IdCarrier::String))
         };
         for (key, a) in &keyed {
             let ty =
@@ -503,7 +520,10 @@ pub(crate) fn check_command(
                 }
             }
             for list in node.child_lists() {
-                stack.push((list, repeated || matches!(node, Node::Each { .. })));
+                stack.push((
+                    list,
+                    repeated || (matches!(node, Node::Each { .. }) && !node.is_keyed_use()),
+                ));
             }
         }
     }

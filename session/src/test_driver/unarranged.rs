@@ -39,11 +39,7 @@ impl Unarranged {
             }
         }
 
-        let since = Range::Since(self.checkpoint.clone());
-        let Answer::Record(record) = call(client, Op::Record(since))? else {
-            return Err("the session did not return the test record".into());
-        };
-        for turn in record {
+        for turn in super::recorded(client, Range::Since(self.checkpoint.clone()))? {
             self.checkpoint = Some(turn.checkpoint);
             let refusal = matches!(
                 turn.commit,
@@ -60,9 +56,9 @@ impl Unarranged {
         Ok(())
     }
 
-    pub(super) fn report(&mut self, assertions: &mut Vec<String>) {
+    pub(super) fn report(&mut self, mut fail: impl FnMut(String)) {
         for failure in self.arrived.drain(..) {
-            assertions.push(format!("expected no failures, but {failure}"));
+            fail(format!("expected no failures, but {failure}"));
         }
     }
 }

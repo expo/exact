@@ -2,10 +2,8 @@
 //! a row of its own in the admission table is carried as a column of the schema's kind.
 //! A product names [`COLUMNS`] only when its plan sets such a property, so the table of
 //! kinds, the store, the value rules and admission's part are in no other product.
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 use crate::{catalog, panels, support, support::Lower, Admission};
+use alloc::{format, string::String, vec::Vec};
 use exact_core::scene_delta::columns::{link, Kind, Link, Value};
 use exact_plan::{BindingKind, BindingsRow, Plan};
 
@@ -29,6 +27,8 @@ pub struct ColumnLink {
     /// Write one node's column from a binding's value through the store given; `false`
     /// where the value was of another kind and the column is unset.
     pub publish: Publish,
+    #[cfg(exact_field_decorations)]
+    pub decoration: fn(&str, &str) -> Option<[u32; 5]>,
 }
 pub type Publish = fn(
     &'static Link,
@@ -43,7 +43,11 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         line: unset_line,
         ..link(exact_num::push_js)
     },
-    kind: if support::WAKE_ROWS
+    #[cfg(exact_field_decorations)]
+    decoration: |_, _| None,
+    kind: if support::FIELD_PAINT
+        || support::VIDEO_POLICY
+        || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
         || (support::WHEEL_ROWS && cfg!(exact_host_appkit))
     {
@@ -56,6 +60,42 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     admit,
     publish,
 };
+
+// Validate before JSON encoding can turn a non-finite offset into null.
+// A bad record unsets just this column and leaves the editor's value intact.
+#[cfg(any(test, exact_field_decorations))]
+fn decoration_json(record: &exact_plan::Value) -> Option<String> {
+    use core::fmt::Write;
+    use exact_plan::{value::quote_json, Value};
+    use exact_schema::decorations::offset;
+    let Value::Record(fields) = record else {
+        return None;
+    };
+    let [text, Value::List(spans)] = fields.as_slice() else {
+        return None;
+    };
+    let mut json = String::from("[");
+    quote_json(text.as_str()?, &mut json);
+    json.push_str(",[");
+    for (i, span) in spans.iter().enumerate() {
+        let Value::Record(fields) = span else {
+            return None;
+        };
+        let [name, start, end] = fields.as_slice() else {
+            return None;
+        };
+        let start = offset(start.as_number()?)?;
+        let end = offset(end.as_number()?)?;
+        if i != 0 {
+            json.push(',');
+        }
+        json.push('[');
+        quote_json(name.as_str()?, &mut json);
+        write!(json, ",{start},{end}]").unwrap();
+    }
+    json.push_str("]]");
+    Some(json)
+}
 
 /// A binding's value as the operand a column's rule reads: a boolean, a number, a
 /// string, or a value that is none of them and so of no column's kind.
@@ -74,6 +114,12 @@ fn publish(
         Some(Value::Option(None)) => None,
         other => other,
     };
+    #[cfg(exact_field_decorations)]
+    if column == crate::vocab::PropId::Decorations as u16 {
+        let json = value.and_then(decoration_json);
+        let paint = value.map(|_| json.as_deref().map_or(Operand::Other, Operand::Text));
+        return turn.set_column(store, id, column, kind, paint);
+    }
     let operand = value.map(|value| match value {
         Value::Bool(on) => Operand::Bool(*on),
         Value::Number(n) => Operand::Number(*n),
@@ -99,7 +145,6 @@ fn publish(
         operand => operand,
     };
     let ok = turn.set_column(store, id, column, kind, operand)?;
-    #[cfg(exact_button_metrics)]
     if column == crate::vocab::PropId::ButtonStyle as u16 {
         use exact_core::style_ir::{StyleOperand, StylePropId, StyleValue};
         let ordinal = value
@@ -110,6 +155,12 @@ fn publish(
             StylePropId::BUTTON_STYLE,
             ordinal.map(|i| StyleOperand::Value(StyleValue::Keyword(i as u16 + 1))),
         )?;
+    }
+    if exact_core::layout_seam::SIZING_TITLES
+        && column == crate::vocab::PropId::TextReservation as u16
+    {
+        let titles = value.and_then(Value::as_str).filter(|t| !t.is_empty());
+        turn.set_sizing_titles(id, titles)?;
     }
     if column == crate::vocab::PropId::Markup as u16 {
         let markdown = ok
@@ -270,9 +321,7 @@ pub fn needs_columns(p: &Plan) -> bool {
     crate::lists::uses_window(p)
         || authored_columns(p)
         || (crate::sites::BUTTON_METRICS && crate::needs_button_metrics(p))
-        || p.nodes.iter().any(|n| {
-            crate::sites::form_control(p, &n) == Some(exact_core::layout_seam::LayoutKind::Range)
-        })
+        || crate::range_inputs(p).next().is_some()
 }
 
 fn authored_columns(p: &Plan) -> bool {

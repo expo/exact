@@ -98,7 +98,7 @@ fn app_text_scans_mjs_and_js_helpers_while_skipping_build_dirs() {
         "export function check() { return readLegacySensor(); }\n",
     );
     dir.write("node_modules/pkg/index.mjs", "ignoredNodeModulesCall();\n");
-    dir.write("target/debug/out.js", "ignoredTargetCall();\n");
+    dir.write("target/site/out.js", "ignoredTargetCall();\n");
     dir.write("dist/bundle.mjs", "ignoredDistCall();\n");
     dir.write(".git/hook.js", "ignoredGitCall();\n");
 
@@ -438,7 +438,11 @@ component Card(title: string):
             "segments: Segment[]",
         ),
         ("Segment[][]", "  width: number", "segments: Segment[]"),
-        ("Missing[]", "  width: number", "segments: Segment[]"),
+        (
+            "Missing[]",
+            "  width: number",
+            "`type Segment = { x: number, y: number, width: number, height: number }`",
+        ),
         ("Segment[]", "  x: string", "declare it `x: number`"),
         (
             "Segment[]",

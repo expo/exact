@@ -1,7 +1,6 @@
 //! Resumable turns that return to their host at layout, unmount, preparation,
 //! commit and rollback checkpoints (`1190/bounded-turns`, LLP 1190 C4).
 use crate::{
-    demand,
     door::{CapabilityRecord, DoorVerdict},
     journal::{DedupStamp, Revision, Watermark, Write},
     keyed,
@@ -38,25 +37,39 @@ pub async fn yield_checkpoint() {
 
 struct TurnGuard<'a> {
     session: &'a mut CoreSession,
+    /// The start of the turn, until its last checkpoint.
     mark: Option<Watermark>,
-    active: bool,
+    on_drop: OnDrop,
+}
+
+/// What a dropped turn still owes the session, besides clearing its lists.
+enum OnDrop {
+    Undo,
+    /// It has its outcome, and the layout has not ended its turn.
+    Commit,
+    /// The layout has ended its turn.
+    Nothing,
 }
 
 impl Drop for TurnGuard<'_> {
     fn drop(&mut self) {
-        if self.active {
-            if let Some(mark) = self.mark {
-                let mut journal = core::mem::take(&mut self.session.scratch.journal);
-                let _ = journal.replay(mark.records, self.session);
-                self.session.scratch.journal = journal;
-                self.session
-                    .layout
-                    .rollback(&mut self.session.layout_links.driver);
-                self.session.evaluation = demand::DemandTurn::default();
-                self.session.reset_writes(mark);
+        self.session.door.writer = false;
+        let Some(mark) = self.mark else {
+            return;
+        };
+        let session = &mut *self.session;
+        match self.on_drop {
+            OnDrop::Undo => {
+                let mut journal = core::mem::take(&mut session.scratch.journal);
+                let _ = journal.replay(mark.records, session);
+                session.scratch.journal = journal;
+                session.layout.rollback(&mut session.layout_links.driver);
             }
-            self.session.door.writer = false;
+            OnDrop::Commit => session.layout.commit(&mut session.layout_links.driver),
+            OnDrop::Nothing => {}
         }
+        session.evaluation.clear();
+        session.reset_writes(mark);
     }
 }
 
@@ -94,16 +107,15 @@ impl CoreSession {
             .ok_or(CoreVerdict::ResourceExhausted)?;
         let previous = self.clocks().0;
         let stamp = self.protocol.reserve(self.limits)?;
-        self.evaluation = demand::DemandTurn::new(Revision(previous.0 + 1), stamp);
+        self.evaluation.begin(Revision(previous.0 + 1), stamp);
         self.door.writer = true;
         let mut guard = TurnGuard {
             session: self,
             mark: None,
-            active: true,
+            on_drop: OnDrop::Undo,
         };
         let result = guard.run_open(cap, action, stamp, epoch).await;
-        guard.active = false;
-        guard.session.door.writer = false;
+        guard.mark = None;
         result
     }
 
@@ -126,7 +138,6 @@ impl CoreSession {
         const NODE_CHUNK: usize = 32;
 
         let splice_count = self.scratch.splices.len();
-        let mut splice_work = 0usize;
         for i in 0..splice_count {
             let base = self.scratch.splices[i].base;
             let parent = self.scratch.splices[i].parent;
@@ -134,33 +145,20 @@ impl CoreSession {
                 return Err(CoreFault::StaleBase);
             }
             let edits_len = self.scratch.splices[i].edits.len();
-            if edits_len <= SPLICE_EDIT_CHUNK {
-                pending.splice(
-                    &self.scratch.splices[i],
+            for start in (0..edits_len.max(1)).step_by(SPLICE_EDIT_CHUNK) {
+                let end = (start + SPLICE_EDIT_CHUNK).min(edits_len);
+                pending.splice_batches(
+                    base,
+                    parent,
+                    &[&self.scratch.splices[i].edits[start..end]],
                     reader,
                     epoch,
                     #[cfg(debug_assertions)]
                     &mut self.counters,
                 )?;
-                splice_work += 1;
-                if splice_work >= SPLICE_BATCH_CHUNK {
-                    splice_work = 0;
-                    yield_checkpoint().await;
-                }
-            } else {
-                let mut offset = 0;
-                while offset < edits_len {
-                    let end = (offset + SPLICE_EDIT_CHUNK).min(edits_len);
-                    pending.splice_edits(
-                        base,
-                        parent,
-                        &self.scratch.splices[i].edits[offset..end],
-                        reader,
-                        epoch,
-                        #[cfg(debug_assertions)]
-                        &mut self.counters,
-                    )?;
-                    offset = end;
+                // Short lists of edits share a poll.
+                if edits_len > SPLICE_EDIT_CHUNK || i % SPLICE_BATCH_CHUNK == SPLICE_BATCH_CHUNK - 1
+                {
                     yield_checkpoint().await;
                 }
             }
@@ -169,6 +167,10 @@ impl CoreSession {
             yield_checkpoint().await;
         }
         let mut changed = false;
+        #[cfg(exact_positions)]
+        {
+            changed |= self.prepare_positions(reader, pending);
+        }
         let mut needs_order_recompose = false;
         for i in 0..splice_count {
             if i != 0 && i % 32 == 0 {
@@ -245,13 +247,39 @@ impl CoreSession {
         {
             self.counters.settlement_row_visits += 1;
         }
-        let (layout, extended) = match self
-            .layout
-            .output_and_extended(id, self.layout_links.borders)
-        {
-            Some((l, e)) => (Some(l), e),
-            None => (None, None),
-        };
+        let mut new = self.nodes.get(id).map(|(text, properties)| TextNode {
+            id,
+            number: self.arena.number(id),
+            mount_generation: self.arena.mount(id),
+            text: text.clone(),
+            properties: properties.clone(),
+            layout: None,
+        });
+        // Only a full layout inverse can change the published box. A text
+        // inverse alone leaves the last accepted layout and paint intact.
+        let changed = self.scratch.journal.layout_rows_len() != 0;
+        let mut extended = None;
+        if let Some(node) = new.as_mut() {
+            if changed {
+                if let Some((layout, extra)) = self
+                    .layout
+                    .output_and_extended(id, self.layout_links.borders)
+                {
+                    node.layout = Some(layout);
+                    extended = extra;
+                }
+            } else {
+                extended = self.scene.reader.extended(id);
+            }
+        }
+        let same = self.scene.reader.prior_row(id, |prior| {
+            new.as_mut().is_some_and(|node| {
+                if !changed {
+                    node.layout = prior.layout;
+                }
+                *node == *prior
+            })
+        });
         #[cfg(test)]
         let extended = extended.and_then(|mut e| {
             let seeds = &self.seeds;
@@ -263,53 +291,26 @@ impl CoreSession {
             }
             (e.bits() != 0 || e.has_extra()).then_some(e)
         });
-        let node_entry = self.nodes.get(id);
-        let extended = node_entry.and(extended);
-        let (same_row, ids) = match node_entry {
-            Some((text, properties)) => {
-                let mount_generation = self.arena.mount(id);
-                let number = self.arena.number(id);
-                (
-                    self.scene.reader.matches_row(
-                        id,
-                        mount_generation,
-                        number,
-                        text,
-                        properties,
-                        layout,
-                    ),
-                    Some((mount_generation, number)),
-                )
-            }
-            None => (self.scene.reader.row_absent(id), None),
-        };
-        if same_row && extended == self.scene.reader.extended(id) {
+        if same.unwrap_or(new.is_none()) && extended == self.scene.reader.extended(id) {
             return Ok(false);
         }
-        let new = node_entry
-            .zip(ids)
-            .map(|((text, properties), (mg, num))| TextNode {
-                properties: properties.clone(),
-                mount_generation: mg,
-                number: num,
-                id,
-                text: text.clone(),
-                layout,
-            });
         let directed = new.as_ref().and_then(|n| n.layout?.parent).is_some();
-        reader.set_directed(
-            id,
-            directed,
-            #[cfg(debug_assertions)]
-            &mut self.counters,
-        )?;
+        if changed || same.is_none() || new.is_none() {
+            reader.set_directed(
+                id,
+                directed,
+                #[cfg(debug_assertions)]
+                &mut self.counters,
+            )?;
+            reader.set_extended(id, extended);
+        }
         let new = reader.set(
             id.slot,
             new,
             #[cfg(debug_assertions)]
             &mut self.counters,
         )?;
-        reader.set_extended(id, extended);
+
         pending.compose(
             &self.scene.reader,
             id,
@@ -385,10 +386,8 @@ impl TurnGuard<'_> {
         };
         match prepared {
             Ok(value) => {
-                self.session
-                    .layout
-                    .commit_async(&mut self.session.layout_links.driver)
-                    .await;
+                // The turn has its outcome: all that a reader sees changes before a checkpoint.
+                self.on_drop = OnDrop::Commit;
                 self.session.commit_demand();
                 #[cfg(test)]
                 let changed = changed || self.session.seeds.advance_quiet;
@@ -407,7 +406,13 @@ impl TurnGuard<'_> {
                     .effects
                     .extend_from_slice(&self.session.scratch.effects[mark.effects..]);
                 self.session.timers.append(&mut self.session.scratch.timers);
-                self.session.evaluation = demand::DemandTurn::default();
+                self.session.evaluation.clear();
+                self.session.settled_records = self.session.outcomes().len();
+                self.session
+                    .layout
+                    .commit_async(&mut self.session.layout_links.driver)
+                    .await;
+                self.on_drop = OnDrop::Nothing;
                 reset_scratch_async(
                     &mut self.session.scratch,
                     &mut self.session.staged_text,
@@ -422,14 +427,16 @@ impl TurnGuard<'_> {
                         c.commit_reclaims += self.session.scene.reader.reclaims() - before
                     });
                 }
-                self.session.settled_records = self.session.outcomes().len();
                 Ok(value)
             }
             Err(fault) => {
-                let mut journal = core::mem::take(&mut self.session.scratch.journal);
                 let mut replayed = Ok(0u64);
                 loop {
-                    match journal.replay_step(mark.records, self.session, 32) {
+                    let mut journal = core::mem::take(&mut self.session.scratch.journal);
+                    let step = journal.replay_step(mark.records, self.session, 32);
+                    // A turn dropped at the checkpoint below undoes the rest from here.
+                    self.session.scratch.journal = journal;
+                    match step {
                         Ok((done, n)) => {
                             if let Ok(total) = &mut replayed {
                                 *total += n;
@@ -445,11 +452,11 @@ impl TurnGuard<'_> {
                         }
                     }
                 }
-                self.session.scratch.journal = journal;
                 self.session
                     .layout
                     .rollback_async(&mut self.session.layout_links.driver)
                     .await;
+                self.on_drop = OnDrop::Nothing;
                 let fault = match replayed {
                     Ok(_n) => {
                         #[cfg(debug_assertions)]
@@ -462,7 +469,7 @@ impl TurnGuard<'_> {
                 };
                 reader.drop_async().await;
                 pending.drop_async().await;
-                self.session.evaluation = demand::DemandTurn::default();
+                self.session.evaluation.clear();
                 reset_scratch_async(
                     &mut self.session.scratch,
                     &mut self.session.staged_text,
@@ -567,11 +574,11 @@ impl Turn<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use core::task::{Context, Poll, Waker};
 
-    fn drive<T>(fut: impl Future<Output = T>) -> (T, usize) {
+    pub(crate) fn drive<T>(fut: impl Future<Output = T>) -> (T, usize) {
         let mut fut = core::pin::pin!(fut);
         let mut cx = Context::from_waker(Waker::noop());
         let mut polls = 0usize;

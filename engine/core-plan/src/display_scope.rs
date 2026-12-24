@@ -1,38 +1,39 @@
-//! Inputs available to display choices at mount and during row replay.
-use alloc::{
-    collections::{BTreeMap, BTreeSet},
-    vec,
-    vec::Vec,
-};
-use exact_core::demand::bindings::DependencyOrder;
+//! Inputs available to style choices at mount and during row replay.
+use alloc::{boxed::Box, collections::BTreeSet, vec, vec::Vec};
+use exact_core::{demand::bindings::DependencyOrder, vm::KeyTable};
 use exact_core_regions::template::component_scopes;
-use exact_plan::{ArmsId, BindingsRow, Opcode, Plan, RegionKind};
+use exact_plan::{ArmsId, BindingsRow, Opcode, Plan, RegionKind, SlotsId, TypeKind, TypesId};
+
+fn group<T>(lists: &mut KeyTable<Vec<T>>, key: u32) -> &mut Vec<T> {
+    let (index, _) = lists.get_or_insert_with(key.into(), Vec::new);
+    lists.by_index_mut(index)
+}
 
 #[derive(Default)]
-pub(super) struct FillCallers {
-    callers: BTreeMap<ArmsId, Vec<Option<ArmsId>>>,
+struct FillCallers {
+    lists: KeyTable<Vec<Option<ArmsId>>>,
     bodies: Vec<bool>,
     regions: Vec<bool>,
 }
 
 impl FillCallers {
     fn caller(&self, id: ArmsId) -> Option<(bool, Option<ArmsId>, &[Option<ArmsId>])> {
-        let (&first, others) = self.callers.get(&id)?.split_first()?;
+        let (&first, others) = self.lists.get(id.0.into())?.split_first()?;
         Some((self.bodies[id.0 as usize], first, others))
     }
 
     fn add(&mut self, p: &Plan, fill: ArmsId, caller: Option<ArmsId>) {
-        if self.callers.is_empty() {
+        if self.lists.values().is_empty() {
             self.bodies = p.component_bodies();
         }
-        self.callers.entry(fill).or_default().push(caller);
+        group(&mut self.lists, fill.0).push(caller);
     }
 }
 
 // A shared fill can re-enter itself even when its guard reads only root state.
 // Resolve the caller paths once, including branches nested under each fill.
 fn blocked_by_fill_cycle(p: &Plan, fills: &FillCallers) -> Vec<bool> {
-    if fills.callers.is_empty() {
+    if fills.lists.values().is_empty() {
         return Vec::new();
     }
     let mut paths = DependencyOrder::new(p.arms.len());
@@ -40,10 +41,10 @@ fn blocked_by_fill_cycle(p: &Plan, fills: &FillCallers) -> Vec<bool> {
         if let Some(parent) = p.region(arm.region).arm {
             paths.reads(i, parent.0 as usize);
         }
-    }
-    for (fill, callers) in &fills.callers {
-        for caller in callers.iter().flatten() {
-            paths.reads(fill.0 as usize, caller.0 as usize);
+        if let Some(callers) = fills.lists.get(i as u128) {
+            for caller in callers.iter().flatten() {
+                paths.reads(i, caller.0 as usize);
+            }
         }
     }
     let mut blocked = vec![true; p.arms.len()];
@@ -56,13 +57,14 @@ fn blocked_by_fill_cycle(p: &Plan, fills: &FillCallers) -> Vec<bool> {
 // A fill enters its caller without adding a frame, as in core-regions' CallerScope.
 // Sibling calls share no nesting budget. Coalesce paths with the same frame
 // depth and remaining budget, and bound cycles along each path.
-fn guard_frames<const SHARED: bool>(
+fn guard_frames<const COMPONENTS: bool, const SHARED: bool>(
     p: &Plan,
     fills: Option<&FillCallers>,
     mut arm: Option<ArmsId>,
     target: impl Fn(ArmsId, usize) -> bool,
     mut accepts: impl FnMut(ArmsId, bool) -> bool,
 ) -> bool {
+    let mut local = None;
     let mut pending = Vec::new();
     let mut queued = BTreeSet::new();
     let mut depth = 0;
@@ -71,7 +73,21 @@ fn guard_frames<const SHARED: bool>(
     while steps <= exact_plan::MAX_SITE_DEPTH {
         let Some(id) = arm else { return false };
         steps += 1;
-        if let Some((body, first, others)) = fills.and_then(|f| f.caller(id)) {
+        let region = p.region(p.arm(id).region);
+        // A scalar check outside a mounted pass needs a caller index only at a fill root.
+        let callers = if COMPONENTS && !SHARED && fills.is_none() && region.arm.is_none() {
+            let index = local.get_or_insert_with(|| {
+                let mut index = FillCallers::default();
+                for (caller, fill) in exact_core_regions::template::component_fills(p) {
+                    index.add(p, fill, caller.arm);
+                }
+                index
+            });
+            index.caller(id)
+        } else {
+            fills.and_then(|f| f.caller(id))
+        };
+        if let Some((body, first, others)) = callers {
             if body || !SHARED && !others.is_empty() {
                 return false;
             }
@@ -85,7 +101,7 @@ fn guard_frames<const SHARED: bool>(
             continue;
         }
         if !target(id, depth) {
-            arm = p.region(p.arm(id).region).arm;
+            arm = region.arm;
             depth += 1;
             continue;
         }
@@ -110,132 +126,132 @@ pub(super) fn guard_in_scope(p: &Plan, arm: Option<ArmsId>, owner: ArmsId) -> bo
             fills.add(p, fill, caller.arm);
         }
     }
-    guard_frames::<false>(p, Some(&fills), arm, |id, _| id == owner, |_, _| true)
+    guard_frames::<true, false>(p, Some(&fills), arm, |id, _| id == owner, |_, _| true)
 }
 
-fn payload_region<'p, const COMPONENTS: bool>(
-    p: &'p Plan,
-    id: ArmsId,
+/// Root slots finish late initialization after the first derive pass and before mount.
+pub(super) fn guard_slot<const COMPONENTS: bool>(
+    p: &Plan,
+    arm: Option<ArmsId>,
+    id: SlotsId,
+    mounted: bool,
+) -> Option<TypesId> {
+    let slot = p.slot(id);
+    ((!slot.late || mounted && slot.owner.is_none())
+        && p.route_hold_slot() != Some(id)
+        && slot
+            .owner
+            .is_none_or(|owner| crate::grid_guard_in_scope::<COMPONENTS>(p, arm, owner)))
+    .then_some(slot.ty)
+}
+
+// Mount installs a direct alias without reading its slot. Like a view-local
+// derive, it reads the value only when the caller uses it.
+pub(super) fn reads_at_use(p: &Plan, row: &exact_plan::DerivesRow) -> bool {
+    row.unsettled || crate::direct(&p.code_at(row.body), Opcode::LoadSlot).is_some()
+}
+
+pub(super) fn input_type<const COMPONENTS: bool>(
+    p: &Plan,
+    arm: Option<ArmsId>,
     op: Opcode,
-    fills: Option<&FillCallers>,
-) -> Option<&'p exact_plan::RegionsRow> {
-    let region = p.arm(id).region;
-    let row = p.region(region);
-    if COMPONENTS
-        && row.arm.is_none()
-        && row.parent.is_none()
-        && fills.map_or_else(
-            || p.is_component_region(region),
-            |f| f.regions.get(region.0 as usize) == Some(&true),
-        )
-    {
-        return None;
+    id: u32,
+    rotation: bool,
+    mounted: bool,
+) -> Option<TypesId> {
+    match op {
+        Opcode::LoadSlot => guard_slot::<COMPONENTS>(p, arm, SlotsId(id), mounted),
+        Opcode::LoadDerive => {
+            let row = p.derives.get(id as usize)?;
+            if !row.unsettled {
+                return row.owner.is_none().then_some(row.ty);
+            }
+            // Mounted inputs have a frame check. An inlined rotation can
+            // also evaluate a Boolean derive in its own row.
+            (mounted
+                || rotation
+                    && p.type_(row.ty).kind == TypeKind::Bool
+                    && p.component_prop(id).is_none()
+                    && crate::grid_guard_in_scope::<COMPONENTS>(p, arm, row.owner?))
+            .then_some(row.ty)
+        }
+        _ => None,
     }
-    let carries = if op == Opcode::LoadBound {
-        row.kind == RegionKind::Match && row.arms.start == id.0
-    } else {
-        row.kind == RegionKind::Each
-    };
-    carries.then_some(row)
 }
 
-/// A scalar comparison needs one subject whose item or payload has a known type.
-pub(super) fn guard_source<const COMPONENTS: bool>(
+/// The subject supplying a value to a style binding in a list or match arm.
+pub fn guard_source<const COMPONENTS: bool>(
     p: &Plan,
     arm: Option<ArmsId>,
     depth: u64,
     op: Opcode,
 ) -> Option<&exact_plan::RegionsRow> {
-    // Fill arms are roots. Most scalar reads resolve before reaching one.
-    let mut current = arm;
-    for level in 0..=depth.min(exact_plan::MAX_SITE_DEPTH as u64) {
-        let id = current?;
-        let region = p.region(p.arm(id).region);
-        if COMPONENTS && region.arm.is_none() && region.parent.is_none() {
-            break;
-        }
-        if level == depth {
-            return payload_region::<false>(p, id, op, None);
-        }
-        current = region.arm;
-    }
-    if !COMPONENTS {
-        return None;
-    }
-    let mut fills = FillCallers::default();
-    for (caller, fill) in exact_core_regions::template::component_fills(p) {
-        fills.add(p, fill, caller.arm);
-    }
-    let mut source = None;
-    let found = guard_frames::<false>(
-        p,
-        Some(&fills),
-        arm,
-        |_, level| level as u64 == depth,
-        |id, _| {
-            source = payload_region::<true>(p, id, op, None);
-            source.is_some()
-        },
-    );
-    found.then_some(source).flatten()
+    guard_payload::<COMPONENTS, false>(p, None, arm, depth as usize, op)
 }
 
-pub(super) fn guard_payload<const COMPONENTS: bool>(
-    p: &Plan,
-    fills: Option<&FillCallers>,
+// A scalar comparison needs one unambiguous subject. A display guard can use
+// a shared fill when every path carries the requested kind of payload.
+pub(super) fn guard_payload<'p, const COMPONENTS: bool, const SHARED: bool>(
+    p: &'p Plan,
+    callers: Option<&Callers>,
     arm: Option<ArmsId>,
     depth: usize,
     op: Opcode,
-) -> bool {
-    guard_frames::<true>(
-        p,
-        fills,
-        arm,
-        |_, level| level == depth,
-        |id, _| payload_region::<COMPONENTS>(p, id, op, fills).is_some(),
-    )
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Readiness {
-    /// Must wait until root setup has initialized the late slots.
-    late: bool,
-    /// The owner has no captured frame for use in a slot fill.
-    caller_only: bool,
-    /// The input cannot be evaluated where it is read.
-    unavailable: bool,
-}
-
-impl Readiness {
-    fn combine(self, other: Self) -> Self {
-        Self {
-            late: self.late || other.late,
-            caller_only: self.caller_only || other.caller_only,
-            unavailable: self.unavailable || other.unavailable,
+) -> Option<&'p exact_plan::RegionsRow> {
+    let fills = callers.map(|c| &c.fills);
+    let mut source = None;
+    let inspect = |id, _| {
+        let region = p.arm(id).region;
+        let row = p.region(region);
+        if COMPONENTS
+            && row.arm.is_none()
+            && row.parent.is_none()
+            && fills.map_or_else(
+                || p.is_component_region(region),
+                |f| f.regions.get(region.0 as usize) == Some(&true),
+            )
+        {
+            return false;
         }
-    }
+        source = Some(row);
+        if op == Opcode::LoadBound {
+            row.kind == RegionKind::Match && row.arms.start == id.0
+        } else {
+            row.kind == RegionKind::Each
+        }
+    };
+    let target = |_, level| level == depth;
+    guard_frames::<COMPONENTS, SHARED>(p, fills, arm, target, inspect).then_some(())?;
+    source
 }
 
-/// Per-admission answers for derives and local initializers shared by display guards.
+/// Bit 0 = late slot read, bit 1 = caller-only (no captured frame), bit 2 = unavailable.
+type Readiness = u8;
+
+const LATE: u8 = 1;
+const CALLER_ONLY: u8 = 2;
+const UNAVAILABLE: u8 = 4;
+
+/// Per-admission answers for derives and local initializers shared by style guards.
 pub struct DisplayScope<'p> {
     pub(super) plan: &'p Plan,
-    pub(super) order: &'p [usize],
-    pub(super) inputs: Option<Inputs>,
+    order: &'p [usize],
+    ready: Option<Vec<Readiness>>,
+    // Only the component reader links the caller tables and their destructor.
+    callers: Option<Box<dyn core::borrow::Borrow<Callers>>>,
 }
 
-pub(super) struct Inputs {
-    ready: Vec<Readiness>,
+#[derive(Default)]
+pub(super) struct Callers {
     calls: Vec<BodyCalls>,
+    pub(super) arguments: KeyTable<Vec<Argument>>,
     blocked_arms: Vec<bool>,
     fills: FillCallers,
 }
 
-impl Inputs {
-    fn calls(&self, owner: ArmsId) -> BodyCalls {
-        self.calls
-            .get(owner.0 as usize)
-            .copied()
-            .unwrap_or_default()
+impl Callers {
+    fn unframed(&self, owner: ArmsId) -> bool {
+        self.calls.get(owner.0 as usize).is_some_and(|c| c.unframed)
     }
 }
 
@@ -245,49 +261,37 @@ struct BodyCalls {
     unframed: bool,
 }
 
-#[derive(Clone, Copy)]
-struct Argument {
-    arm: Option<ArmsId>,
-    expr: exact_plan::Code,
-}
+type Argument = (Option<ArmsId>, exact_plan::Code, bool);
 
 // The ordinary derive order sees prop placeholders. Here the caller's
 // arguments and local initializers can also supply a display input.
-fn caller_inputs(
-    p: &Plan,
-    calls: &mut [BodyCalls],
-    fills: &mut FillCallers,
-) -> (Vec<Vec<Argument>>, Vec<usize>) {
-    let mut inputs = vec![Vec::new(); p.derives.len()];
-    for (caller, scope) in p.component_uses.iter().zip(component_scopes(p)) {
-        if let Some(fill) = scope.slot_arm {
-            fills.add(p, fill, caller.arm);
-        }
-        let def = p.component_def(caller.def);
-        let body = &mut calls[def.arm.0 as usize];
-        body.count += 1;
-        body.unframed |= !scope.captured;
-        for (prop, argument) in def.props.iter().zip(caller.args.iter()) {
-            inputs[prop.0 as usize].push(Argument {
-                arm: caller.arm,
-                expr: p.arg(argument).expr,
-            });
+fn caller_inputs(p: &Plan) -> Callers {
+    let mut inputs = Callers::default();
+    inputs.fills.regions = p.component_regions();
+    inputs.calls.resize(p.arms.len(), BodyCalls::default());
+    for def in &p.component_defs {
+        for prop in def.props.iter() {
+            group(&mut inputs.arguments, prop.0);
         }
     }
-    // Definitions can share a body. Leave a prop unavailable if any call
-    // to that body would fall through to its placeholder.
-    let mut order = input_order(p, &inputs);
-    order.retain(|&i| {
-        i >= p.derives.len()
-            || p.derives[i].owner.is_none_or(|owner| {
-                (!inputs[i].is_empty() && inputs[i].len() == calls[owner.0 as usize].count)
-                    || p.component_prop(i as u32).is_none()
-            })
-    });
-    (inputs, order)
+    for (caller, scope) in p.component_uses.iter().zip(component_scopes(p)) {
+        if let Some(fill) = scope.slot_arm {
+            inputs.fills.add(p, fill, caller.arm);
+        }
+        let def = p.component_def(caller.def);
+        let body = &mut inputs.calls[def.arm.0 as usize];
+        body.count += 1;
+        body.unframed |= !scope.captured;
+        for (prop, arg) in def.props.iter().zip(caller.args.iter()) {
+            let args = group(&mut inputs.arguments, prop.0);
+            args.push((caller.arm, p.arg(arg).expr, scope.captured));
+        }
+    }
+    inputs.blocked_arms = blocked_by_fill_cycle(p, &inputs.fills);
+    inputs
 }
 
-fn input_order(p: &Plan, inputs: &[Vec<Argument>]) -> Vec<usize> {
+fn input_order(p: &Plan, callers: Option<&Callers>) -> Vec<usize> {
     let slot_base = p.derives.len();
     let mut order = DependencyOrder::new(slot_base + p.slots.len());
     let rank = |order: &mut DependencyOrder, i, expr| {
@@ -301,13 +305,12 @@ fn input_order(p: &Plan, inputs: &[Vec<Argument>]) -> Vec<usize> {
         });
     };
     for (i, row) in p.derives.iter().enumerate() {
-        let arguments = inputs.get(i).map_or(&[][..], Vec::as_slice);
-        if arguments.is_empty() {
-            rank(&mut order, i, row.body);
-        } else {
-            for argument in arguments {
-                rank(&mut order, i, argument.expr);
+        if let Some(args) = callers.and_then(|c| c.arguments.get(i as u128)) {
+            for &(_, expr, _) in args {
+                rank(&mut order, i, expr);
             }
+        } else {
+            rank(&mut order, i, row.body);
         }
     }
     // The renderer initializes each frame's slots in declaration order.
@@ -324,9 +327,63 @@ fn input_order(p: &Plan, inputs: &[Vec<Argument>]) -> Vec<usize> {
     order.resolvable()
 }
 
+/// Select the smallest reader that checks every filter in every frame.
+/// A component argument or a local initializer may be the only read of a row.
+#[cfg(not(exact_core_no_std))]
+pub fn filter_row_reader(plan: &Plan, filters: &BTreeSet<exact_plan::BindingsId>) -> u8 {
+    let Ok(order) = crate::derive_evaluation_order(plan) else {
+        return 2;
+    };
+    let mut scope = DisplayScope::new(plan, &order);
+    let mut seen = BTreeSet::new();
+    let mut rows = 0;
+    for node in plan.nodes.iter() {
+        for id in node.bindings.iter() {
+            if !filters.contains(&id) || !seen.insert((node.arm, id)) {
+                continue;
+            }
+            let binding = plan.binding(id);
+            if rows == 0 && style_in_scope::<true, false, 0>(&mut scope, &node, &binding) {
+                continue;
+            }
+            if !style_in_scope::<true, false, 1>(&mut scope, &node, &binding) {
+                return 2;
+            }
+            rows = 1;
+        }
+    }
+    rows
+}
+
+/// ROWS selects no row reads (0), items, payloads and direct list indices (1),
+/// or computed lists and constructed component inputs as well (2).
+pub fn style_in_scope<const COMPONENTS: bool, const DISPLAY: bool, const ROWS: u8>(
+    scope: &mut DisplayScope<'_>,
+    node: &exact_plan::NodesRow,
+    binding: &BindingsRow,
+) -> bool {
+    use crate::{vocab::StyleId, BindingKey};
+    if binding.is_style(StyleId::Filter) {
+        inputs_in_scope::<COMPONENTS>(scope, node, binding)
+            && crate::code::filter_choice::<COMPONENTS, ROWS>(scope, node.arm, binding)
+    } else {
+        DISPLAY && display_in_scope::<COMPONENTS>(scope, node, binding)
+    }
+}
+
+/// A display-only product has no filter condition reader.
+pub fn display_in_scope<const COMPONENTS: bool>(
+    scope: &mut DisplayScope<'_>,
+    node: &exact_plan::NodesRow,
+    binding: &BindingsRow,
+) -> bool {
+    binding.id == crate::vocab::StyleId::Display as u16
+        && inputs_in_scope::<COMPONENTS>(scope, node, binding)
+}
+
 /// A binding reads in its node's frame. A derive reads in its own frame, even
 /// when the node that uses it is deeper in the tree.
-pub fn display_in_scope<const COMPONENTS: bool>(
+pub fn inputs_in_scope<const COMPONENTS: bool>(
     scope: &mut DisplayScope<'_>,
     node: &exact_plan::NodesRow,
     binding: &BindingsRow,
@@ -334,184 +391,145 @@ pub fn display_in_scope<const COMPONENTS: bool>(
     if !COMPONENTS && !scope.plan.component_defs.is_empty() {
         return false;
     }
-    let check = |inputs: &Inputs| {
-        if COMPONENTS
-            && node
-                .arm
-                .is_some_and(|a| inputs.blocked_arms.get(a.0 as usize) == Some(&true))
-        {
-            return false;
+    if scope.ready.is_none() {
+        if COMPONENTS && !scope.plan.component_defs.is_empty() {
+            scope.callers = Some(Box::new(caller_inputs(scope.plan)));
         }
-        !scope
-            .reads::<COMPONENTS>(node.arm, binding.expr, inputs)
-            .unavailable
-    };
-    if let Some(inputs) = &scope.inputs {
-        return check(inputs);
+        scope.ready = Some(scope.input_readiness::<COMPONENTS>());
     }
-    let inputs = scope.input_readiness::<COMPONENTS>();
-    let valid = check(&inputs);
-    scope.inputs = Some(inputs);
-    valid
+    scope.available::<COMPONENTS>(node.arm, binding.expr)
 }
 
-impl DisplayScope<'_> {
+impl<'p> DisplayScope<'p> {
+    pub(super) fn new(plan: &'p Plan, order: &'p [usize]) -> Self {
+        Self {
+            plan,
+            order,
+            ready: None,
+            callers: None,
+        }
+    }
+
+    pub(super) fn callers<const COMPONENTS: bool>(&self) -> Option<&Callers> {
+        self.callers
+            .as_deref()
+            .filter(|_| COMPONENTS)
+            .map(|c| c.borrow())
+    }
+
+    pub(super) fn available<const COMPONENTS: bool>(
+        &self,
+        arm: Option<ArmsId>,
+        expr: exact_plan::Code,
+    ) -> bool {
+        let callers = self.callers::<COMPONENTS>();
+        let blocked = arm
+            .zip(callers)
+            .is_some_and(|(a, c)| c.blocked_arms.get(a.0 as usize) == Some(&true));
+        !blocked
+            && self.reads::<COMPONENTS>(arm, expr, self.ready.as_ref().unwrap(), callers)
+                & UNAVAILABLE
+                == 0
+    }
+
     fn reads<const COMPONENTS: bool>(
         &self,
         arm: Option<ArmsId>,
         expr: exact_plan::Code,
-        inputs: &Inputs,
+        resolved: &[Readiness],
+        callers: Option<&Callers>,
     ) -> Readiness {
+        use Opcode as Op;
         let p = self.plan;
-        let mut ready = Readiness::default();
-        let code = p.code_at(expr);
-        let mut check_flow = false;
-        crate::code::Scan::default().walk(&code, |step| {
-            let index = step.args[0] as usize;
-            let owner = match step.op {
-                Opcode::LoadSlot => {
+        let mut ready = 0u8;
+        let payload = guard_payload::<COMPONENTS, true>;
+        let available = |op, index: usize| {
+            let owner = match op {
+                Op::LoadSlot => {
                     let slot = &p.slots[index];
                     if slot.owner.is_some() {
-                        ready.unavailable |= inputs.ready[p.derives.len() + index].unavailable;
+                        ready |= resolved[p.derives.len() + index];
                     }
-                    ready.late |= slot.late;
+                    ready |= u8::from(slot.late) * LATE;
                     slot.owner
                 }
-                Opcode::LoadDerive => {
-                    ready = ready.combine(inputs.ready[index]);
+                Op::LoadDerive => {
+                    ready |= resolved[index];
                     p.derives[index].owner
                 }
-                Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
-                    if !guard_payload::<COMPONENTS>(
-                        p,
-                        COMPONENTS.then_some(&inputs.fills),
-                        arm,
-                        index,
-                        step.op,
-                    ) {
-                        ready.unavailable = true;
-                    }
-                    return;
+                Op::LoadItem | Op::LoadIndex | Op::LoadBound => {
+                    return payload(p, callers, arm, index, op).is_some();
                 }
-                Opcode::LoadLocal
-                | Opcode::BindLocal
-                | Opcode::DropLocal
-                | Opcode::Map
-                | Opcode::Filter => {
-                    check_flow = true;
-                    return;
-                }
-                Opcode::Jump | Opcode::JumpIfNone | Opcode::JumpIfFalse => {
-                    check_flow |= index == code.len();
-                    return;
-                }
-                Opcode::LoadParam => {
-                    ready.unavailable = true;
-                    return;
-                }
-                _ => return,
+                _ => return false,
             };
-            if let Some(owner) = owner {
-                let visible = if COMPONENTS {
-                    let calls = inputs.calls(owner);
-                    let derive = (step.op == Opcode::LoadDerive).then(|| inputs.ready[index]);
-                    (derive.is_some() || !calls.unframed)
-                        && guard_frames::<true>(
-                            p,
-                            Some(&inputs.fills),
-                            arm,
-                            |id, _| id == owner,
-                            |_, across_fill| !across_fill || !derive.is_some_and(|d| d.caller_only),
-                        )
-                } else {
-                    p.frame_cut(arm, Some(owner)).is_some()
-                };
-                if !visible {
-                    ready.unavailable = true;
-                }
+            if ready & UNAVAILABLE != 0 {
+                return false;
             }
-        });
-        ready.unavailable |= check_flow && !crate::code::valid_guard_flow(&code);
-        ready
+            let Some(owner) = owner else { return true };
+            if let Some(c) = callers {
+                let derive = (op == Op::LoadDerive).then(|| resolved[index]);
+                let accessible =
+                    |_, across: bool| !across || derive.is_none_or(|d| d & CALLER_ONLY == 0);
+                let owns = |id, _| id == owner;
+                (derive.is_some() || !c.unframed(owner))
+                    && guard_frames::<true, true>(p, Some(&c.fills), arm, owns, accessible)
+            } else {
+                p.frame_cut(arm, Some(owner)).is_some()
+            }
+        };
+        if exact_plan::bytecode::stack::inputs_in_scope(&p.code_at(expr), available) {
+            ready
+        } else {
+            UNAVAILABLE
+        }
     }
 
-    fn input_readiness<const COMPONENTS: bool>(&self) -> Inputs {
+    fn input_readiness<const COMPONENTS: bool>(&self) -> Vec<Readiness> {
         let p = self.plan;
-        let unavailable = Readiness {
-            unavailable: true,
-            ..Readiness::default()
-        };
-
-        let mut calls = Vec::new();
-        let mut fills = FillCallers::default();
-        let callers = (COMPONENTS && !p.component_defs.is_empty()).then(|| {
-            fills.regions = p.component_regions();
-            calls.resize(p.arms.len(), BodyCalls::default());
-            caller_inputs(p, &mut calls, &mut fills)
-        });
-        let locals = (callers.is_none() && p.slots.iter().any(|s| s.owner.is_some()))
-            .then(|| input_order(p, &[]));
-        let ordered = callers.as_ref().map(|(_, ids)| ids).or(locals.as_ref());
+        let callers = self.callers::<COMPONENTS>();
+        let ordered = (callers.is_some() || p.slots.iter().any(|s| s.owner.is_some()))
+            .then(|| input_order(p, callers));
         let slots = if ordered.is_some() { p.slots.len() } else { 0 };
-        let mut inputs = Inputs {
-            ready: vec![unavailable; p.derives.len() + slots],
-            calls,
-            blocked_arms: if COMPONENTS {
-                blocked_by_fill_cycle(p, &fills)
-            } else {
-                Vec::new()
-            },
-            fills,
-        };
-        let mut blocked = vec![false; if slots == 0 { 0 } else { p.arms.len() }];
-        for &i in ordered.map_or(self.order, Vec::as_slice) {
+        let mut ready = vec![UNAVAILABLE; p.derives.len() + slots];
+        let mut blocked = vec![0; if slots == 0 { 0 } else { p.arms.len() }];
+        for &i in ordered.as_deref().unwrap_or(self.order) {
+            let read = |arm, expr| self.reads::<COMPONENTS>(arm, expr, &ready, callers);
             let Some(row) = p.derives.get(i) else {
+                // The ordinary order also includes resources. Only the extended
+                // order contains slots, which capture their initializer's value.
                 if ordered.is_some() {
                     let slot = &p.slots[i - p.derives.len()];
-                    if let Some(arm) = slot.owner {
-                        // An unavailable initializer stops this arm before the next slot.
-                        let failed = &mut blocked[arm.0 as usize];
-                        if *failed
-                            || self
-                                .reads::<COMPONENTS>(slot.owner, slot.init, &inputs)
-                                .unavailable
-                        {
-                            *failed = true;
-                            continue;
-                        }
+                    if let Some(arm) = slot.owner.filter(|a| blocked[a.0 as usize] == 0) {
+                        ready[i] = read(slot.owner, slot.init) & UNAVAILABLE;
+                        blocked[arm.0 as usize] = ready[i];
                     }
-                    // A captured value no longer needs the initializer's frame.
-                    inputs.ready[i] = Readiness::default();
                 }
                 continue;
             };
-            let arguments = callers
-                .as_ref()
-                .map_or(&[][..], |(args, _)| args[i].as_slice());
-            if let Some(mut input) = arguments
-                .iter()
-                .map(|arg| self.reads::<COMPONENTS>(arg.arm, arg.expr, &inputs))
-                .reduce(Readiness::combine)
-            {
-                // A prop evaluates its argument in the caller. The fill reads
-                // the resulting value without entering the argument's frame.
-                input.late |= input.caller_only;
-                input.caller_only = false;
-                inputs.ready[i] = input;
+            if let Some((c, args)) = callers.and_then(|c| Some((c, c.arguments.get(i as u128)?))) {
+                // A shared body needs an argument from every caller.
+                let Some(owner) = row.owner else { continue };
+                if args.is_empty() || args.len() != c.calls[owner.0 as usize].count {
+                    continue;
+                }
+                let mut input = args
+                    .iter()
+                    .fold(0, |bits, &(arm, expr, _)| bits | read(arm, expr));
+                // A fill reads the argument's value without entering its caller's frame.
+                if input & CALLER_ONLY != 0 {
+                    input = (input | LATE) & !CALLER_ONLY;
+                }
+                ready[i] = input;
                 continue;
             }
-            let mut input = self.reads::<COMPONENTS>(row.owner, row.body, &inputs);
-            // state::mount installs a direct alias without reading the slot. Other settled
-            // derives evaluate before late slot initialization.
-            if row.unsettled
-                || input == Readiness::default()
-                || crate::direct(&p.code_at(row.body), Opcode::LoadSlot).is_some()
-            {
-                input.caller_only |=
-                    COMPONENTS && row.owner.is_some_and(|id| inputs.calls(id).unframed);
-                inputs.ready[i] = input;
+            let mut input = read(row.owner, row.body);
+            if input == 0 || reads_at_use(p, row) {
+                if callers.zip(row.owner).is_some_and(|(c, id)| c.unframed(id)) {
+                    input |= CALLER_ONLY;
+                }
+                ready[i] = input;
             }
         }
-        inputs
+        ready
     }
 }

@@ -203,6 +203,31 @@ fn web_admits_a_cookie_session_and_carries_the_account_runtime() {
     }
 }
 
+#[test]
+fn account_settings_wait_for_a_confirmed_login_before_restoring() {
+    let source = r#"type Account = { state: string, subject: string, error: string }
+component App:
+  state ready = false persist
+  resource account = exactAccount() as shape Account
+  view:
+    column:
+      text account.state
+      for i in [1] key=i:
+        Badge(ready=ready)
+component Badge:
+  props:
+    ready: bool
+  state initial = ready
+  view:
+    text (initial ? "Yes" : "No")
+"#;
+    for page in publish(source, COOKIE_MANIFEST) {
+        let page = page.unwrap();
+        assert!(page.contains("function persistOpen("));
+        assert!(!page.contains("publishedView"));
+    }
+}
+
 /// Every other page keeps its bytes: no account runtime, and requests without credentials.
 #[test]
 fn a_page_without_web_sign_in_carries_no_account_runtime() {
@@ -282,14 +307,18 @@ fn web_refuses_a_secret_header_in_a_cookie_session_app() {
     assert_ne!(source, COOKIE_SOURCE);
     for page in publish(&source, COOKIE_MANIFEST) {
         let findings = page.unwrap_err();
+        let [finding] = findings.as_slice() else {
+            panic!("{findings:?}")
+        };
+        assert_eq!(finding.id, "web.static-required");
         assert!(
-            findings
-                .iter()
-                .any(|d| d.message.contains("source secret header")
-                    && d.message.contains("auth.web")
-                    && d.message.contains("same-origin")),
-            "{findings:?}"
+            finding.message.contains("source secret header")
+                && finding.message.contains("auth.web")
+                && finding.message.contains("same-origin"),
+            "{finding:?}"
         );
+        let range = finding.range.as_ref().unwrap();
+        assert_eq!(&source[range.start..range.end], "header");
     }
 }
 
@@ -433,13 +462,25 @@ fn web_refuses_account_sign_in_in_a_snapshot_publication() {
 
 #[test]
 fn cookie_account_replies_keep_the_raw_record_with_retained_numeric_rows() {
-    let text = r#"text profile.subject testId="profile""#;
-    assert_eq!(COOKIE_SOURCE.matches(text).count(), 1);
-    let source = COOKIE_SOURCE.replacen(
-        text,
-        r#"text (match parseNumber(profile.subject) { case some(number) => number.toString(), case none => "" }) testId="profile""#,
-        1,
-    );
+    // Only an answer with rows keeps the records it repeats.
+    let mut source = COOKIE_SOURCE.to_owned();
+    for (before, added) in [
+        (
+            "source ping()",
+            "source scores() -> Profile[]:\n  url \"http://127.0.0.1:8787/api/scores\"\n\n",
+        ),
+        (
+            "  mutation signInAttempt",
+            "  resource rows = scores() as shape Profile[]\n",
+        ),
+        (
+            "      button \"Sign in\"",
+            "      for row in rows key=row.subject:\n        text (parseNumber(row.subject) ?? 0)\n",
+        ),
+    ] {
+        assert_eq!(source.matches(before).count(), 1, "{before}");
+        source = source.replacen(before, &format!("{added}{before}"), 1);
+    }
     for page in publish(&source, COOKIE_MANIFEST) {
         let page = page.unwrap();
         for hook in [
@@ -504,5 +545,35 @@ fn cookie_sessions_require_a_source_that_can_confirm_the_login() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn static_pages_can_use_one_explicit_cookie_backend() {
+    for origin in ["https://api.example.test", "http://127.0.0.1:8787"] {
+        for source in [ROUTED, COOKIE_SOURCE] {
+            for page in publish(source, &with_web("origin", origin)) {
+                let page = page.unwrap();
+                for path in ["/auth/session", "/auth/sign-in", "/auth/sign-out"] {
+                    assert!(page.contains(&format!("{origin}{path}")), "{path}");
+                }
+            }
+        }
+    }
+    for invalid in [
+        "http://api.example.test",
+        "https://user@api.example.test",
+        "https://api.example.test/path",
+        "https://api.example.test?x",
+        "//example.test",
+        "javascript:bad",
+        "https://a%2fb.test",
+        "https://*.example.test",
+    ] {
+        assert!(
+            contract::web_auth(&serde_json::from_str(&with_web("origin", invalid)).unwrap())
+                .is_err(),
+            "{invalid}"
+        );
     }
 }

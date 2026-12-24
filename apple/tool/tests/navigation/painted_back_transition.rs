@@ -4,6 +4,9 @@ use super::{
     Simulator, Value,
 };
 
+#[path = "../support/ui.rs"]
+mod ui;
+
 #[test]
 #[ignore = "reads the entering controller's backing at the start of a native Back transition"]
 fn back_starts_with_an_opaque_entering_controller() -> Result<()> {
@@ -142,7 +145,15 @@ fn one_push_and_back_visit_exactly_two_screens() -> Result<()> {
     let development = build("native-history", true, contract)?;
     let detour = build("native-history-detour", true, &extra)?;
     let steps = [json!({"press":"Show detail"}), json!({"back":"true"})];
-    let records = walk_publications("history", &steps, &release, &development, &detour)?;
+    let records = walk_publications(
+        "history",
+        &steps,
+        &release,
+        &development,
+        (&detour, ""),
+        None,
+        |index| index == 1,
+    )?;
     for (mode, record) in ["release", "development"].into_iter().zip(&records) {
         let states = visits(record);
         eprintln!("history {mode} {states:?}");
@@ -164,5 +175,15 @@ fn one_push_and_back_visit_exactly_two_screens() -> Result<()> {
         ]
     );
     eprintln!("seed refused: ios-extra-native-visit :: {}", errors[0]);
-    Ok(())
+
+    let menu = build("back-history", false, include_str!("back_history.contract"))?;
+    let test = include_str!("BackHistory.swift").replace("PRODUCT_IDENTIFIER", &menu.identifier);
+    let mut device =
+        Simulator::named_for_automation(&format!("back-history-{}", std::process::id()))?;
+    let outcome = device
+        .install(&menu)
+        .and_then(|_| ui::run_xctest(&device, "testBackHistory", &test));
+    let deleted = device.delete();
+    outcome?;
+    deleted
 }

@@ -45,7 +45,7 @@ enum SceneRole: UInt32 {
   case treeitem, tree, table, grid, cell, gridcell, columnheader, rowheader
   case checkbox, radio, link, slider, meter, toolbar, region, group, dialog
   case main, navigation, complementary, search, article, note, tooltip, application, code, tab,
-    option
+    option, tablist, radiogroup
 }
 
 enum SceneFlag {
@@ -65,7 +65,7 @@ enum SceneFlag {
   static let fieldInput: UInt32 = 1 << 13
   static let fieldChange: UInt32 = 1 << 14
   static let scrollCompletion: UInt32 = 1 << 15
-  static let suppressFocusRing: UInt32 = 1 << 27
+  static let layoutRtl: UInt32 = 1 << 18
 }
 
 struct ExactSceneHeader {
@@ -74,6 +74,7 @@ struct ExactSceneHeader {
   var generation: UInt32 = 1
   var whole: UInt32 = 1
   var roots: UInt32 = 0
+  var tables: UInt64 = 0
 }
 
 struct ExactSceneNode {
@@ -90,31 +91,6 @@ struct ExactSceneNode {
   var frame: CGRect {
     CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
   }
-}
-
-struct ExactScenePaint {
-  var background_light: UInt32 = 0
-  var background_dark: UInt32 = 0
-  var top: Float = 0
-  var right: Float = 0
-  var bottom: Float = 0
-  var left: Float = 0
-  var top_light: UInt32 = 0
-  var right_light: UInt32 = 0
-  var bottom_light: UInt32 = 0
-  var left_light: UInt32 = 0
-  var top_dark: UInt32 = 0
-  var right_dark: UInt32 = 0
-  var bottom_dark: UInt32 = 0
-  var left_dark: UInt32 = 0
-  var top_left_x: Float = 0
-  var top_left_y: Float = 0
-  var top_right_x: Float = 0
-  var top_right_y: Float = 0
-  var bottom_right_x: Float = 0
-  var bottom_right_y: Float = 0
-  var bottom_left_x: Float = 0
-  var bottom_left_y: Float = 0
 }
 
 struct ExactSceneClipRect {
@@ -161,6 +137,7 @@ struct ExactSceneTextColour {
 struct ExactSceneTextStyle {
   var alignment: UInt32 = 0
   var weight: UInt32 = 0
+  var own_weight: UInt32 = 0
 }
 
 struct ExactSceneHeading {
@@ -196,14 +173,15 @@ struct MacTextStyleExtra {
   var decoration: UInt32 = 0
   var numeric: UInt32 = 0
   var spacing: Float = 0
-  var lineHeightSet: UInt32 = 0
-  var lineHeight: Float = 0
+  var line_height_set: UInt32 = 0
+  var line_height: Float = 0
   var slant: UInt32 = 0
   var whitespace: UInt32 = 0
   var family: UInt32 = 0
 }
 
 final class Revision {
+  var tableMask: UInt64 { header.tables == 0 ? ~0 : header.tables }
   var entries: [ExactSceneEntry] = []
   var transforms: [ExactSceneTransform] = []
   var header = ExactSceneHeader()
@@ -224,6 +202,7 @@ final class Snapshot {
   var entries: [ExactSceneEntry] = []
   var transforms: [UInt32: ExactSceneTransform] = [:]
   var shadows = Set<UInt32>()
+  var accentButton: UInt32?
   var wire = shadowWire
   var header = ExactSceneHeader()
   var nodes: [UInt32: ExactSceneNode] = [:]
@@ -237,6 +216,8 @@ final class Snapshot {
   var paintorders: [UInt32: ExactScenePaintOrder] = [:]
   var inertSet: Set<UInt32> = []
   var authored: [UInt32: ExactSceneAuthored] = [:]
+  var roles: [UInt32: SceneRole] = [:]
+  var texts: [UInt32: String] = [:]
   var all: [UInt32] = []
   var hiddenRoots = Set<UInt32>()
   var hasHiddenRoots: Bool { !hiddenRoots.isEmpty }
@@ -251,6 +232,9 @@ final class Snapshot {
   func children(_ id: UInt32) -> [UInt32] {
     childrenCallCount += 1
     return childMap[id] ?? []
+  }
+  func withChildren<R>(_ id: UInt32, _ body: (UnsafeBufferPointer<UInt32>) -> R) -> R {
+    (childMap[id] ?? []).withUnsafeBufferPointer(body)
   }
   func childCount(_ id: UInt32) -> Int { childMap[id]?.count ?? 0 }
   func firstChild(_ id: UInt32, only: Bool = false) -> UInt32? {
@@ -267,14 +251,14 @@ final class Snapshot {
   }
   func hiddenByAuthor(_ id: UInt32) -> Bool { false }
   func isAccessibilityHidden(_ id: UInt32) -> Bool { inert(id) }
-  func role(_ id: UInt32) -> SceneRole { .none }
+  func role(_ id: UInt32) -> SceneRole { roles[id] ?? .none }
   func name(_ id: UInt32) -> String { "" }
-  func text(_ id: UInt32) -> String { "" }
+  func text(_ id: UInt32) -> String { texts[id] ?? "" }
   func font(_ id: UInt32) -> Float? { nil }
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
 
   func tier(_ node: ExactSceneNode) -> SceneTier {
-    if node.kind != SceneKind.box.rawValue { return .view }
+    if node.kind != SceneKind.box.rawValue || macTabContainer(self, node.node) { return .view }
     if paints[node.node] != nil || clips[node.node] != nil || paintorders[node.node] != nil {
       return .view
     }
@@ -284,7 +268,10 @@ final class Snapshot {
     return .nothing
   }
 
+  var seenTables: UInt64 = ~0
+  func hasTable(_ table: SceneTable) -> Bool { seenTables & (1 << min(table.rawValue, 63)) != 0 }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    guard hasTable(table) else { return nil }
     switch table {
     case .transform: return transforms[id] as? T
     case .boxshadow: return shadows.contains(id) ? ExactSceneBoxShadow() as? T : nil
@@ -412,14 +399,16 @@ final class Snapshot {
 let macosHasScroll = true
 let macosHasRouter = false
 let macosHasDialogs = true
-func appOpenDialogsCount(_ host: SessionView) -> Int { 0 }
+func appHasDialogSurfaces(_ host: SessionView) -> Bool { false }
 let macosHasTestIdentifiers = false
+let macosHasHeading = true
 let macosHasMaterial = false
 let macosHasNavChrome = false
 let macosHasSceneAdmission = false
 let macosHasVisualEffects = false
 let macosHasSnap = false
 let macCoreOffMain = false
+func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool { true }
 let macHasTabRanks = false
 let macGroupedLineInset: CGFloat = 10
 let macValuedMask: UInt32 = 1
@@ -454,11 +443,6 @@ struct MacTransitions {
   init(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}
   mutating func placing(_ h: SessionView, _ s: Snapshot, _ id: UInt32) {}
   func apply(_ h: SessionView, _ s: Snapshot) {}
-}
-
-struct MacFades {
-  func retire(_ h: SessionView, _ s: Snapshot, _ r: [UInt32], _ w: Bool, _ c: (UInt32) -> Bool) {}
-  func apply(_ h: SessionView, _ s: Snapshot, _ u: [UInt32]) {}
 }
 
 struct ExactSceneEntry {
@@ -502,6 +486,7 @@ func waitingForDialog(_ host: SessionView) -> Bool { false }
 @MainActor func macInputWindow(_ host: SessionView) -> NSWindow? { host.window }
 func appToolbarBack(_ host: SessionView) -> (id: UInt32, enabled: Bool)? { nil }
 func prepareAppBackEdit(_ host: SessionView) -> Bool { false }
+func saveMacFieldEdit(_ view: NSView) {}
 func finishAppFieldComposition(_ host: SessionView) -> Bool { false }
 func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }
 
@@ -513,12 +498,6 @@ struct MacRouteOwners {
   func pane(_ id: UInt32, _ gen: UInt32) -> NSView? { mount?.node == id ? mount?.pane : nil }
   func retainMounted(_ snapshot: Snapshot) {}
   func localOrigin(_ id: UInt32, _ gen: UInt32, _ o: CGPoint) -> CGPoint { o }
-}
-
-struct MacFieldMaterials {
-  subscript(_ id: UInt32) -> NSView? { nil }
-  func place(_ v: NSView, _ n: ExactSceneNode, _ s: Snapshot) {}
-  func remove(_ id: UInt32) {}
 }
 
 struct MacInlineRuns {
@@ -543,11 +522,12 @@ struct MacEditorIdle { mutating func activity() {} }
 struct MacScrollGeometry { func schedule(_ h: SessionView, node: UInt32) {} }
 final class MacRowImages { var active = false }
 
-class MacChoiceBox: SceneBoxView {}
+typealias MacInterestControl = SceneBoxView
 final class AppSceneControl: SceneControlView {}
 
 final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   struct Label { var runs = MacInlineRuns() }
+  func applyTextBox(_ row: ExactSceneTextStyle?) {}
   var label: Label?
   var configurations = 0
   var axHidden = false
@@ -555,7 +535,8 @@ final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
     alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
-    clamp: Int, ellipsis: Bool, whitespace: UInt32, paint: ExactScenePaint?, runs: MacInlineRuns
+    clamp: Int, ellipsis: Bool, whitespace: UInt32, paint: ExactScenePaint?, runs: MacInlineRuns,
+    insets: NSEdgeInsets
   ) {
     configurations += 1
   }
@@ -570,7 +551,10 @@ extension NSView {
   func acceptsPointerPress(at point: NSPoint) -> Bool { true }
 }
 
+func zoomMacPresentations(_ host: SessionView) {}
+
 final class SessionView: NSView {
+  var pageZoom = MacPageZoom()
   var geometryObservers: SessionView { self }
   func moved(_ host: SessionView, _ root: UInt32) {}
 
@@ -607,6 +591,9 @@ final class SessionView: NSView {
   var scrollReportsStorage: AnyObject?
   var deferredWrites = MacDeferredWrites()
   var retiredViews = MacRetiredViews()
+  var idleTrim: Timer?
+  var updateFonts = MacUpdateFonts()
+  var batchRecycleAllowed: Bool?
   var editorIdle = MacEditorIdle()
   var scrollGeometry = MacScrollGeometry()
 
@@ -628,6 +615,7 @@ func macRetainsFocus(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func forwardBoxWheelToScrollOwner(_ v: NSView, _ e: NSEvent) -> Bool { false }
 func removeAppMaterialFromBox(_ box: SceneBoxView, savingFor host: SessionView? = nil) {}
 func macGlassContent(_ v: NSView) -> NSView? { nil }
+func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func macGlassOwner(_ v: NSView) -> UInt32? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
@@ -641,14 +629,14 @@ func macReturnPresses(_ control: SceneControlView) -> Bool { false }
 func bindDragLink(_ view: SceneControlView, _ node: ExactSceneNode?, _ snapshot: Snapshot?) {}
 func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot: Snapshot) {}
 func syncMacChoice(_ view: SceneControlView, _ snapshot: Snapshot) {}
-func isAppBackdropSubview(_ v: NSView) -> Bool { false }
+final class TestBackdrop: NSView {}
+func isAppBackdropSubview(_ v: NSView) -> Bool { v is TestBackdrop }
 func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
-func macTabContainer(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func postAppNativeEvent(
   _ s: UnsafeMutableRawPointer, _ t: ExactSceneTarget, _ k: Int32, _ m: String, _ snap: Snapshot
 ) -> Bool { false }
-func macTabRanksChanged(_ r: Revision) -> Bool { false }
+func macTabRanksChanged(_ r: Revision, _ before: Snapshot) -> Bool { false }
 func restoreMacCovers(_ h: SessionView, _ s: Snapshot, _ r: Revision, _ i: inout [UInt32]) {}
 func refreshShownAuthority(_ s: UnsafeMutableRawPointer, _ snap: Snapshot) {}
 func syncAppDialogs(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}
@@ -666,6 +654,7 @@ func appRowRecycleContainsOld(_ plan: Int, _ id: UInt32) -> Bool { false }
 func addGlyphTextTouched(_ set: inout Set<UInt32>, _ r: Revision) {}
 func addVectorTouched(_ set: inout Set<UInt32>, _ r: Revision, _ s: Snapshot) {}
 func isAppToolbarChromeNode(_ s: Snapshot, _ id: UInt32) -> Bool { false }
+func macSuppressesFocusRing(_ flags: UInt32) -> Bool { false }
 func syncMacFocusRing(_ v: NSView, _ flags: UInt32) {}
 func macHasTitle(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacTitle(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
@@ -699,7 +688,6 @@ func applyAppColourScopes(
 ) {}
 func syncAppCaretRevision(_ h: SessionView, _ r: Revision, _ t: Bool) {}
 func syncAppCaret(_ h: SessionView) {}
-func syncMacTabs(_ h: SessionView, _ s: Snapshot, _ p: [UInt32]) {}
 func syncMacWorkspace(
   _ h: SessionView, _ s: Snapshot, _ w: Bool, _ t: Set<UInt32>, _ rm: [UInt32], _ r: Revision
 ) {}
@@ -720,7 +708,7 @@ func isMacImageView(_ v: NSView) -> Bool { false }
 func makeMacImageView(_ id: UInt32) -> NSView { NSView() }
 func isSvgSceneKind(_ k: UInt32) -> Bool { false }
 func isMacVectorView(_ v: NSView) -> Bool { false }
-func makeMacVectorView(_ id: UInt32) -> NSView { NSView() }
+func makeMacVectorView() -> NSView { NSView() }
 func macReaderView(_ k: UInt32, _ v: NSView?) -> NSView? { nil }
 func macNativeView(_ k: UInt32, _ v: NSView?) -> NSView? { nil }
 func isVideoSceneKind(_ k: UInt32) -> Bool { false }
@@ -729,12 +717,13 @@ func makeMacVideoView(_ id: UInt32) -> NSView { NSView() }
 func isWorldSceneKind(_ k: UInt32) -> Bool { false }
 func isMacWorldView(_ v: NSView) -> Bool { false }
 func makeMacWorldView() -> NSView { NSView() }
-func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32) -> NSView? { nil }
+func macFormControlView(_: UInt32, _: NSView?, _: UInt32, _: Snapshot) -> NSView? { nil }
 func hasGlyphLinesRow(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func isMacGlyphTextView(_ v: NSView) -> Bool { false }
 func makeMacGlyphTextView() -> NSView { NSView() }
 func resetRecycledMacGlyphText(_ v: NSView, _ s: Snapshot?, _ id: UInt32) {}
 func snapshotFieldHints(_ s: Snapshot, _ id: UInt32) -> Int? { nil }
+func macFieldInsets(_ s: Snapshot, _ id: UInt32) -> NSEdgeInsets { NSEdgeInsets() }
 func matchesMacFieldView(_ v: NSView, multiline: Bool, hints: Int?) -> Bool { false }
 private final class ReluctantField: NSTextField {
   var attempts = 0
@@ -877,7 +866,7 @@ private func checkBoxLayerPixelParity() {
     contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
     styleMask: [.titled], backing: .buffered, defer: false)
   win.appearance = NSAppearance(named: .aqua)
-  let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+  let root = SessionView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
   root.wantsLayer = true
   win.contentView = root
 
@@ -952,6 +941,22 @@ private func checkBoxLayerPixelParity() {
     // Unchanged redraw must remain pixel-identical.
     box.needsDisplay = true
     assertMatchesFresh(box, paint: p, clip: nil, label: "\(name) unchanged redraw")
+
+    if name == "uniform-direct" || name == "uniform-rounded" {
+      root.views[box.nodeId] = box
+      let frame = box.frame
+      let hit = box.expandedHitBounds
+      for (zoom, width) in [(0.25, 4 / win.backingScaleFactor), (2, 1), (1, 1)] {
+        applyMacPageZoom(root, 74, UInt32(truncatingIfNeeded: zoom.bitPattern))
+        applyMacPageZoom(root, 75, UInt32(zoom.bitPattern >> 32))
+        box.displayIfNeeded()
+        CATransaction.flush()
+        let stroke = name == "uniform-direct" ? box.layer : box.fillLayer
+        precondition(stroke?.borderWidth == width, "wrong \(name) border at zoom \(zoom)")
+        precondition(box.frame == frame && box.expandedHitBounds == hit)
+      }
+      root.views[box.nodeId] = nil
+    }
 
     // Width resize: unclipped uniform rounded reuses fillLayer; square per-side reuses edges.
     box.frame = NSRect(x: 10, y: 10, width: 160, height: 32)
@@ -1113,10 +1118,14 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
   precondition(scrollB.flippedDoc.frame.size == CGSize(width: 544, height: 40))
   let panes = host.views[1]!
   precondition(panes.subviews == [host.views[20]!, host.views[10]!], "initial z order")
+  let backdrop = TestBackdrop(frame: panes.bounds)
+  panes.addSubview(backdrop)
   update { rev, _ in
     rev.removals.append(ExactSceneRemoval(table: SceneTable.paintorder.rawValue, key: 10))
   }
-  precondition(panes.subviews == [host.views[10]!, host.views[20]!], "restored document order")
+  precondition(
+    panes.subviews == [backdrop, host.views[10]!, host.views[20]!], "backdrop behind both panes")
+  backdrop.removeFromSuperview()
 
   // Verify memoized placement matches uncached placement for every mounted view.
   func verifyPlacementParity(_ label: String) {
@@ -1468,6 +1477,7 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
   precondition(horizontal.frame.minX == 4 && horizontal.axHidden && vertical.axHidden)
   precondition(vertical.configurations == 3, "inertness reconfigured a stationary label")
   checkInheritedState(host, &revNum)
+  checkInertTabs(host, &revNum)
 }
 
 MainActor.assumeIsolated {
@@ -1479,5 +1489,6 @@ MainActor.assumeIsolated {
   checkBoxLayerPixelParity()
   checkKeyListenersFocusPlacementAndScrollExtent()
   checkLiveRecycleAndRetiredSubtreeLeaves()
+  checkIdleTrim()
   checkOuterShadows()
 }

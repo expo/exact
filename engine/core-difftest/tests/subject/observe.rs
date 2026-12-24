@@ -368,6 +368,7 @@ fn due_label(plan: &Plan, due: exact_core_plan::Due) -> (&'static str, exact_pla
         exact_core_plan::Due::Queue(i) => ("queue", plan.mutations[i].name),
         exact_core_plan::Due::Timer(i) => ("task", plan.action(plan.timers[i].action).name),
         exact_core_plan::Due::Poll(i) => ("poll", plan.resources[i].name),
+        exact_core_plan::Due::Feed(i) => ("feed", plan.resources[i].name),
         exact_core_plan::Due::LiveTime => unreachable!(),
     }
 }
@@ -574,7 +575,9 @@ pub fn state(
     out: &mut Vec<String>,
 ) -> Result<(), String> {
     for (i, slot) in plan.slots.iter().enumerate() {
-        if slot.owner.is_some() {
+        // The locale and format slots are host facts the reference observes nowhere.
+        let id = Some(SlotsId(i as u32));
+        if slot.owner.is_some() || plan.locale == id || plan.format == id {
             continue;
         }
         let v = session

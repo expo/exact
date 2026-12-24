@@ -41,16 +41,25 @@ impl Drop for TempDir {
     }
 }
 
-#[test]
-fn static_data_json_invalid_escape_before_utf8_returns_structured_error() {
-    let dir = TempDir::new("json-utf8-esc");
-    dir.write("bad.json", "\"\\é\"");
+fn assert_invalid_json_string(json: &str) {
+    let dir = TempDir::new("json-escape");
+    dir.write("bad.json", json);
     let entry = dir.write(
         "app.contract",
         "data s: string from \"./bad.json\"\ncomponent App:\n  view:\n    text s\n",
     );
-    let err = contract::compile_path(&entry).expect_err("invalid escape before UTF-8 must fail");
+    let err = contract::compile_path(&entry).expect_err("invalid JSON escape must fail");
     assert_eq!(err.id, "data-invalid-json", "{err}");
+}
+
+#[test]
+fn static_data_json_invalid_escape_before_utf8_returns_structured_error() {
+    assert_invalid_json_string(r#""\é""#);
+}
+
+#[test]
+fn static_data_json_unicode_escape_refuses_a_sign() {
+    assert_invalid_json_string(r#""\u+041""#);
 }
 
 #[cfg(unix)]
@@ -613,4 +622,51 @@ fn snapshot_check_inspects_match_arms_let_and_with_style() {
         errs.iter().any(|e| e.id == "snapshot-clock"),
         "expected snapshot-clock, got {errs:?}"
     );
+}
+
+#[test]
+fn file_input_filters_do_not_register_documents() {
+    let source = |list: &str| {
+        format!("component App:\n  view:\n    input type=\"file\" accept=\"{list}\" aria-label=\"Import\"\n")
+    };
+    for list in [
+        ".zip",
+        "application/zip",
+        ".zip,application/x-unknown-thing",
+        "audio/*,IMAGE/*,video/*",
+        ".tar.gz,application/vnd.example+json",
+        "*/*",
+        "",
+    ] {
+        contract::compile(&source(list)).unwrap();
+    }
+    let escaped = r#".caf\u{e9}, bad token"#;
+    let app = source(escaped);
+    let error = contract::compile(&app).unwrap_err();
+    assert_eq!(error.id, "lower-picker-accept");
+    let span = error.span;
+    let line = app.lines().nth(span.line as usize - 1).unwrap();
+    assert_eq!(
+        &line[span.col as usize - 1..span.end_col as usize - 1],
+        format!(r#""{escaped}""#)
+    );
+    for token in [
+        "zip file",
+        ".",
+        "text/",
+        "/zip",
+        "a/b/c",
+        "application/*",
+        "image/png;v=1",
+    ] {
+        let app = source(&format!(".café, {token}, .txt"));
+        let error = contract::compile(&app).unwrap_err();
+        assert_eq!(error.id, "lower-picker-accept");
+        let span = error.span;
+        let line = app.lines().nth(span.line as usize - 1).unwrap();
+        assert_eq!(
+            &line[span.col as usize - 1..span.end_col as usize - 1],
+            token
+        );
+    }
 }

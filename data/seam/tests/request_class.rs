@@ -1,6 +1,9 @@
 //! Request classification invariants (`Request::is_plain_http`, `HttpScheduling`,
 //! `PROCESS_URL`, `AUTH_URL`, and `RequestClass`) migrated from `runner/tests/request_class.rs`
 //! (LLP 1230 D8).
+#[path = "../../../layout/api/tests/support/allocations.rs"]
+mod allocations;
+
 use exact_data_seam::{auth::AUTH_URL, HttpScheduling, Request, PROCESS_URL};
 
 #[test]
@@ -135,4 +138,59 @@ fn declared_fetch_request_handles_shared_dag_and_descending_record_fields() {
     let desc_req = declared_request(&plan, "postDesc", &[desc_arg], |_| None).unwrap();
     let asc_req = declared_request(&plan, "postAsc", &[asc_arg], |_| None).unwrap();
     assert_eq!(desc_req.body, asc_req.body);
+}
+
+#[test]
+fn effect_and_surface_checks_borrow_the_request_and_scope() {
+    let post = Request::post_json("hTtP://é.example.test", "{}");
+    let mut capture = Request::capture_surface("canvas");
+    capture.grants = Some("surface.read canvas\n surface.write canvas".into());
+    let admitted = "surface.write canvas\nsurface.read canvas";
+    let ((effect, result), count, _, _) =
+        allocations::measure(|| (post.has_effects(), capture.check_surface_grant(admitted)));
+    assert!(effect);
+    assert_eq!(result, Ok(()));
+    assert_eq!(count, 0);
+    assert!(capture.check_surface_grant("surface.read canvas").is_err());
+}
+
+#[test]
+fn replacing_a_secret_moves_the_old_bytes_into_undo() {
+    let mut store =
+        exact_data_seam::Store::new("secret.keep key", [("key".into(), vec![65; 16384])]);
+    let checkpoint = store.checkpoint();
+    let (_, _, bytes, _) = allocations::measure(|| store.set("key", "new").unwrap());
+    assert!(bytes < 16384, "allocated {bytes} bytes");
+    assert_eq!(store.copied_bytes(), "key".len());
+    store.restore(checkpoint);
+    assert_eq!(store.get("key").unwrap().as_bytes(), &[65; 16384]);
+    assert!(store.writes().is_empty());
+}
+
+#[test]
+fn a_declared_body_leaves_out_a_parameter_only_a_header_names() {
+    use exact_data_seam::fetches::declared_request;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::{TypeKind, Value};
+
+    let mut b = PlanBuilder::new(0, 0);
+    let string = b.primitive(TypeKind::String);
+    let load = b.source("load", &[string, string], string);
+    b.fetch(
+        load,
+        "POST",
+        "https://api.example.test/items",
+        "https://api.example.test",
+        &["token", "id"],
+        &[("Authorization", "Bearer {token}")],
+        "json",
+        "",
+        "",
+    );
+    let plan = b.finish().expect("valid plan");
+    let args = [Value::str("t0k"), Value::str("a")];
+    let request = declared_request(&plan, "load", &args, |_| None).unwrap();
+    assert_eq!(String::from_utf8(request.body).unwrap(), r#"{"id":"a"}"#);
+    let auth = ("Authorization".to_string(), "Bearer t0k".to_string());
+    assert!(request.headers.contains(&auth));
 }

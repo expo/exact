@@ -21,10 +21,10 @@ fn an_outline_only_product_skips_selection_lookups() {
                 .map(|binding| (node, binding))
         })
         .unwrap();
-    let opt_outs = exact_core_plan::StyleOptOuts::<{ OUTLINE.selection() }>::new(
-        &plan,
-        exact_core_plan::AdmissionHost::UIKit,
-    );
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::<{ OUTLINE.selection() }>::new(&plan, &mut index);
+    let opt_outs =
+        exact_core_plan::StyleOptOuts::new(mounts, exact_core_plan::AdmissionHost::UIKit);
     let opt_out = opt_outs.for_node(node);
     assert_eq!(opt_out(&binding), Some(true));
     binding.id = StyleId::UserSelect as u16;
@@ -33,7 +33,8 @@ fn an_outline_only_product_skips_selection_lookups() {
     assert!(
         !exact_core_plan::selectable_text::<{ OUTLINE.selection() }>(
             &plan,
-            exact_plan::NodesId(u32::MAX)
+            exact_plan::NodesId(u32::MAX),
+            exact_core_plan::AdmissionHost::UIKit
         )
     );
 }

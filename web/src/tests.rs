@@ -5,13 +5,48 @@ use std::path::Path;
 #[path = "../tests/support/bun.rs"]
 pub(crate) mod bun;
 
-fn options(app: &Path, out: &Path) -> Build {
+pub(crate) fn options(app: &Path, out: &Path) -> Build {
     Build {
         app: app.into(),
         out: out.into(),
         development: false,
         fragment: None,
     }
+}
+
+#[track_caller]
+pub(crate) fn publish(app: &Path, out: &Path) -> String {
+    let result = build(&options(app, out));
+    assert_eq!(result.exit_code, 0, "{app:?}: {:?}", result.findings);
+    assert_eq!(
+        result.verdict,
+        Verdict::Pass,
+        "{app:?}: {:?}",
+        result.findings
+    );
+    std::fs::read_to_string(out.join("index.html")).unwrap()
+}
+
+pub(crate) fn app_index(name: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../apps")
+        .join(name);
+    publish(&app, &dir.path().join("site"))
+}
+
+pub(crate) fn build_app(
+    manifest: &str,
+    source: &str,
+    development: bool,
+) -> (tempfile::TempDir, Envelope) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut request = options(dir.path(), &dir.path().join("out"));
+    request.development = development;
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let result = build_unmeasured(&request);
+    (dir, result)
 }
 
 fn hello() -> PathBuf {
@@ -179,6 +214,32 @@ fn refusal_precedes_existing_output_and_invalid_mount_changes() {
 }
 
 #[test]
+fn shared_components_on_a_static_page_ship_no_script() {
+    let source = r#"component App:
+  view:
+    main:
+      Badge(label="First", open=false)
+      section:
+        Badge(label="Second", open=true)
+component Badge(label: string, open: bool):
+  view:
+    text label aria-hidden=!open aria-expanded=open aria-pressed=open
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let html = publish(&request.app, &request.out);
+    for (label, open) in [("First", false), ("Second", true)] {
+        let (before, _) = html.split_once(&format!(">{label}</div>")).unwrap();
+        let (_, tag) = before.rsplit_once('<').unwrap();
+        for (name, value) in [("hidden", !open), ("expanded", open), ("pressed", open)] {
+            let attr = format!(r#"aria-{name}="{value}""#);
+            assert!(tag.contains(&attr), "{label} needs {attr} in <{tag}>");
+            assert_eq!(html.matches(&attr).count(), 1, "{attr}");
+        }
+    }
+    assert!(!html.contains("<script"));
+}
+
+#[test]
 fn literal_static_routes_have_their_own_documents() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -197,6 +258,9 @@ fn literal_static_routes_have_their_own_documents() {
 
 #[path = "../tests/support/standalone-actions.rs"]
 mod standalone_actions;
+
+#[path = "../tests/support/standalone-values.rs"]
+mod standalone_values;
 
 #[test]
 fn an_app_name_titles_a_package_free_publication() {

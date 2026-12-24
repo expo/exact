@@ -5,9 +5,9 @@
 //! v1 animates the four CSS properties a compositor applies without relayout:
 //! the individual transform properties `translate`, `scale`, `rotate`, and
 //! `opacity`. Names, units, identity values, and interpolation are CSS's:
-//! `translate` is two lengths in points, `scale` one number, `rotate` an angle
-//! in degrees, `opacity` a number; each interpolates componentwise and
-//! linearly (CSS Transitions §4, "animation type: by computed value"). The
+//! `translate` is two lengths in points, `rotate` an angle in degrees and
+//! `opacity` a number. A style supplies one scale factor. Keyframes store a
+//! factor for each axis. Each component interpolates linearly (CSS Transitions §4). The
 //! numeric `height` trial adds a scalar in pixels, with host-owned admission
 //! and layout (LLP 1041 §8.12). Its CSS initial `auto` has no numeric value.
 //! SVG 2's `stroke-dashoffset` and `r` are scalars in user units (LLP 1055 D6),
@@ -48,7 +48,7 @@
 pub enum Property {
     /// `translate: <x> <y>`, in points.
     Translate = 0,
-    /// `scale: <n>`, uniform; one is the natural size.
+    /// `scale` is uniform in styles and can vary by axis in keyframes.
     Scale = 1,
     /// `rotate: <angle>`, in degrees.
     Rotate = 2,
@@ -110,6 +110,28 @@ pub enum Property {
     /// running transition's progress from one path to the next; the paths
     /// are [`crate::path::PathValue`]s the engine keeps beside it.
     D = 28,
+}
+
+macro_rules! property_names {
+    ($($property:ident => $name:literal,)+) => {
+        /// CSS name, or the internal name of a host or engine property.
+        pub fn name(self) -> &'static str {
+            match self {
+                $(Self::$property => $name,)+
+                Self::ShadowColor => "box-shadow-color",
+                Self::Layout => "layout",
+                Self::D => "d",
+            }
+        }
+
+        /// Names shared by transitions and keyframes. Only transitions also accept SVG `d`.
+        pub fn from_author_name(name: &str) -> Option<Self> {
+            match name {
+                $($name => Some(Self::$property),)+
+                _ => None,
+            }
+        }
+    };
 }
 
 impl Property {
@@ -180,40 +202,33 @@ impl Property {
         Property::ShadowColor,
     ];
 
-    /// The CSS property name (`box-shadow-color` is the engine's own name
-    /// for `box-shadow`'s colour half, and not CSS).
-    pub fn name(self) -> &'static str {
-        match self {
-            Property::Translate => "translate",
-            Property::Scale => "scale",
-            Property::Rotate => "rotate",
-            Property::Opacity => "opacity",
-            Property::Height => "height",
-            Property::StrokeDashoffset => "stroke-dashoffset",
-            Property::R => "r",
-            Property::Color => "color",
-            Property::BackgroundColor => "background-color",
-            Property::Fill => "fill",
-            Property::Stroke => "stroke",
-            Property::Cx => "cx",
-            Property::Cy => "cy",
-            Property::X => "x",
-            Property::Y => "y",
-            Property::Rx => "rx",
-            Property::Ry => "ry",
-            Property::BorderTopColor => "border-top-color",
-            Property::BorderRightColor => "border-right-color",
-            Property::BorderBottomColor => "border-bottom-color",
-            Property::BorderLeftColor => "border-left-color",
-            Property::TintColor => "-exact-tint-color",
-            Property::BoxShadow => "box-shadow",
-            Property::ShadowColor => "box-shadow-color",
-            Property::FontWeight => "font-weight",
-            Property::FontStretch => "font-stretch",
-            Property::FontVariationSettings => "font-variation-settings",
-            Property::Layout => "layout",
-            Property::D => "d",
-        }
+    property_names! {
+        Translate => "translate",
+        Scale => "scale",
+        Rotate => "rotate",
+        Opacity => "opacity",
+        Height => "height",
+        StrokeDashoffset => "stroke-dashoffset",
+        R => "r",
+        Color => "color",
+        BackgroundColor => "background-color",
+        Fill => "fill",
+        Stroke => "stroke",
+        Cx => "cx",
+        Cy => "cy",
+        X => "x",
+        Y => "y",
+        Rx => "rx",
+        Ry => "ry",
+        BorderTopColor => "border-top-color",
+        BorderRightColor => "border-right-color",
+        BorderBottomColor => "border-bottom-color",
+        BorderLeftColor => "border-left-color",
+        TintColor => "-exact-tint-color",
+        BoxShadow => "box-shadow",
+        FontWeight => "font-weight",
+        FontStretch => "font-stretch",
+        FontVariationSettings => "font-variation-settings",
     }
 
     /// The name a browser knows the property by: [`Property::name`], but
@@ -226,22 +241,16 @@ impl Property {
         }
     }
 
-    /// From a name an author writes; `box-shadow`'s colour half has none,
-    /// and the host's own `--exact-tint` is not one (LLP 1081 D5).
-    pub fn from_author_name(name: &str) -> Option<Property> {
-        Property::ALL
-            .into_iter()
-            .find(|p| *p != Property::ShadowColor && p.name() == name)
-    }
-
     /// From a name in stored plan text: an author name, or the
     /// [`Property::css_name`] a serialized keyframes rule carries
     /// `-exact-tint-color` by (LLP 1081 D5). Author text goes through
     /// [`Property::from_author_name`].
     pub fn from_name(name: &str) -> Option<Property> {
-        Property::ALL
-            .into_iter()
-            .find(|p| *p != Property::ShadowColor && (p.name() == name || p.css_name() == name))
+        if name == Self::TintColor.css_name() {
+            Some(Property::TintColor)
+        } else {
+            Self::from_author_name(name)
+        }
     }
 
     /// From the wire discriminant ([`Property::Layout`] is never on it).

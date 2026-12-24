@@ -1,7 +1,4 @@
 use super::*;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use exact_plan::strings::MAX_STRING;
 
 pub fn unit(f: &mut Frame<'_>, _: &Step) -> Result<(), Trap> {
@@ -50,28 +47,40 @@ pub fn bound(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
 
 pub fn field(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let top = f.top_mut(s.pc)?;
-    let Value::Record(fields) = top else {
-        return Err(s.mismatch(Opcode::Field));
+    *top = record_field(top, s.operand as u16, s.pc)?;
+    Ok(())
+}
+pub fn record_field(value: &Value, index: u16, pc: usize) -> Result<Value, Trap> {
+    let Value::Record(fields) = value else {
+        return Err(Trap::TypeMismatch {
+            pc,
+            op: Opcode::Field,
+        });
     };
-    let index = s.operand as u16;
-    let value = fields
+    fields
         .get(index as usize)
         .cloned()
-        .ok_or_else(|| Trap::BadField { pc: s.pc, index })?;
-    *top = value;
-    Ok(())
+        .ok_or(Trap::BadField { pc, index })
 }
 pub fn concat(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let b = f.pop(s.pc)?;
     let top = f.top_mut(s.pc)?;
+    join_text(top, b, s.pc)
+}
+
+/// Apply the plan's concatenation to a pair of template operands.
+pub fn join_text(top: &mut Value, b: Value, pc: usize) -> Result<(), Trap> {
     if !top.is_str() || !b.is_str() {
-        return Err(s.mismatch(Opcode::Concat));
+        return Err(Trap::TypeMismatch {
+            pc,
+            op: Opcode::Concat,
+        });
     }
     let a_len = top.text_len();
     let b_len = b.text_len();
     let total = a_len.saturating_add(b_len);
     if total > MAX_STRING {
-        return Err(Trap::StringTooLong { pc: s.pc });
+        return Err(Trap::StringTooLong { pc });
     }
     if b_len == 0 {
         return Ok(());

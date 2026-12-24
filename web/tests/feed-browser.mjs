@@ -20,7 +20,7 @@ export function feedTests({test,expect,tab,site,connection}) {
     const scenario=Array.isArray(schedule)?null:schedule;
     const saves=scenario?.kind==='saves';
     const payload=scenario?await(await fetch(`${site()}/${saves?'__saves':'__product'}?${Buffer.from(JSON.stringify(scenario)).toString('hex')}`)).json():null;
-    if(scenario){if(saves&&scenario.case.startsWith('equal-depth-')&&Number(scenario.case.split('-').at(-1))>=1){expect(payload.html).toBeNull();expect(payload.findings[0].id).toBe('web.input-invalid');expect(payload.findings[0].message).toStartWith('`option<option<?>>` holds');return;}if(saves&&(scenario.case===''&&scenario.assign&&scenario.count*scenario.sends>1)){expect(payload.html).toBeNull();expect(payload.findings[0].id).toBe('web.static-required');expect(payload.findings[0].message).toStartWith('mutation actions cannot mix sends and mutation assignments;');return;}expect(payload.findings,scenario.name).toEqual([]);schedule=payload.steps??scenario.steps;}
+    if(scenario){if(saves&&scenario.case.startsWith('equal-depth-')&&Number(scenario.case.split('-').at(-1))>=1){expect(payload.html).toBeNull();expect(payload.findings[0].id).toBe('web.input-invalid');expect(payload.findings[0].message).toStartWith('`option<option<?>>` holds');return;}if(saves&&(scenario.case===''&&scenario.assign&&scenario.count*scenario.sends>1)){expect(payload.html).toBeNull();expect(payload.findings[0].id).toBe('web.static-required');expect(payload.findings[0].message).toStartWith('An action cannot send and assign the same mutation (`saved0`)');return;}expect(payload.findings,scenario.name).toEqual([]);schedule=payload.steps??scenario.steps;}
     const expected=payload?.expected??await(await fetch(`${site()}/__feed?${Buffer.from(JSON.stringify(schedule)).toString('hex')}`)).json();
     const original=payload?.html??await(await fetch(`${site()}/${development?'feed-development':'feed'}`)).text();
     timing.program+=performance.now()-started;const prepared=performance.now();
@@ -103,6 +103,8 @@ export function feedTests({test,expect,tab,site,connection}) {
       const actual=await page.evaluate(`(()=>{const x=document.body.exact;return {verdict:${JSON.stringify(verdict)},released:x.work.splice(0),cancelled:x.cancelled.splice(0),deliveries:x.deliveries.splice(0).map(({ticket,verdict})=>({ticket,verdict})),texts:Object.fromEntries([...${JSON.stringify(textIds)}.map(id=>[id,document.querySelector('[data-testid="'+id+'"]').textContent]),...(${saves}?[...document.querySelectorAll('[data-testid^=row-]')].map(n=>[n.dataset.testid,n.textContent]):[])])}})()`);
       if(saves){const hooks=await page.evaluate('fetchFrames');equal(hooks.map(h=>({method:h.method,url:h.url.replace(origin,'https://feed.example'),body:h.body})),allWork.map(w=>({method:w.method,url:w.url,body:w.body})),'ordered fetch initiation');for(const [i,w] of allWork.entries()){if(w.method==='GET'&&i>0){const frame=expected.slice(0,at).find(f=>f.released.some(r=>r.ticket===w.ticket));equal(hooks[i]?.value,frame.texts['saved0-value'],'refresh sees committed value');equal(hooks[i]?.pending,frame.texts['saved0-pending'],'refresh sees committed status');}}}
       if(saves)Object.assign(actual,await page.evaluate(`(()=>{const n=document.querySelector('[data-testid=title]');return {input:{value:n.value,selection:[n.selectionStart,n.selectionEnd,n.selectionDirection]},focus:document.activeElement?.dataset.testid??null}})()`));
+      // A caret selects nothing, so a direction that the platform names for it means nothing.
+      if(saves){const at=actual.input.selection;if(at[0]===at[1]&&target.input.selection[2]===neutralDirection)at[2]=neutralDirection;}
       // work is a drain; keep an independent issued count in the test.
 
       if(development)actual.released=actual.released.map(({headers,...request})=>request);
@@ -260,7 +262,7 @@ export function feedTests({test,expect,tab,site,connection}) {
     const schedule=[{action:'toggle'},{action:'toggle'},{action:'toggle'}];
     await compare(schedule);
     for(const [name,mutate] of [
-      ['waking-default',s=>s.replace('ask(index,before[index]===false)','ask(index)')],
+      ['waking-default',s=>s.replace('ask(index,before===false)','ask(index)')],
       ['first-reload',s=>s.replace("cache:forced?'reload':'default'","cache:'reload'")],
     ]) {
       mutate.seed=name;

@@ -15,6 +15,7 @@ Verbs:
   ops              Print the operation table and each operation's schemas.
   explain          Explain a diagnostic id, with a failing and a repaired example.
   fix              Apply the machine-applicable fixes in a file of records.
+  cache            Inspect and prune native development products.
   governs          Print the LLPs, properties, decisions and checks that govern a path.
   open             Open a URL in the app's session, starting the session if none runs.
   press            Press the node with a test id, as one turn.
@@ -28,7 +29,7 @@ Verbs:
   wait             Wait for a condition or handle.
   provenance       Look up the compiler nodes at a source place or test id.
   lookup           List the nodes on screen a source place's declaration made.
-  inspect          Print where a node was declared and the tokens its style read.
+  inspect          Inspect a node's source, styles and layout.
   set-token        Set a Forma token or dial.
   set-style        Set or remove an authored style literal on an element.
   undo             Undo the session's last accepted source edit.
@@ -49,20 +50,23 @@ Verbs:
   checkpoint       Read the session checkpoint.
   leases           List machine leases across sessions and worktrees.
   handles          List this session's long work and its verdicts.
-  test             Run authored Contract tests in fresh hostless sessions.
+  test             Run Contract tests in fresh sessions.
   verify           Check hostless app facts and print a receipt.
   update           Move the app's toolchain pin to the qualified release.
-  dev              Serve the app locally with live reload and interactive platform launch keys.
+  dev              Preview the app with live reload and platform shortcuts.
   fmt              Format a Contract source file without changing literal spelling.
+  lsp              Serve Contract editors over standard input and output.
   check            Check Contract files and host admission or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
-  build            Build Web, Mac or Linux, stamp iOS, or export mobile packages.
+  build            Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
+  keys             Create an offline trust root and release keys.
+  sign             Sign an approved update manifest offline.
   push             Check, stage or publish local updates.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
-  migrate          Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
+  migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Create or inspect app-owned native modules.
+  module           Manage app-owned native modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -83,7 +87,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. See the [w
 
 ### Terminal apps
 
-`exact tui dev terminal.contract app.ts` runs a terminal app with live reload, and `exact tui build terminal.contract app.ts -o my-app` writes it as one executable. Follow the [terminal guide](https://exact.expo.dev/docs/platforms/terminal) to install `exact-tui-build`, the runner for `exact tui`.
+`exact tui dev terminal.contract app.ts` runs a terminal app with live reload, and `exact tui build terminal.contract app.ts -o my-app` writes it as one executable. Follow the [terminal guide](../docs/site/pages/platforms/terminal.md) to install `exact-tui-build`, the runner for `exact tui`.
 
 ### The Contract compiler
 
@@ -92,26 +96,34 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. See the [w
 | Verb | What it does |
 | --- | --- |
 | `contract build <file.contract> --json` | Compiles a file and its imports and prints the diagnostics. `[]` means there are none. |
+| `contract check <file.contract> [--fix]` | Compiles a file as `build` does and prints `ok` or the diagnostics as text. `--fix` applies the fixes that need no choice. |
 | `contract vocab [<name>]` | Prints the [Contract lookup card](../contract/reference/CARD.md), or the entry for one function, tag, style or concept. |
-| `contract migrate <file.contract>` | Rewrites the Exact 2 spellings in one file in place. See [Migrate from Exact 2](https://exact.expo.dev/docs/migrate#update-contract-files). |
-| `contract forma check <app>` | Checks the app's design tokens. See [Forma's commands](https://exact.expo.dev/docs/learn/forma#commands). |
+| `contract fmt <file.contract> [--check]` | Formats a file in place. `--check` prints the changes instead and exits with status 1 if there are any. `contract fmt --uses <file.contract>` adds the `use` lines a file is missing. |
+| `contract migrate <file.contract>` | Rewrites the Exact 2 spellings in one file in place. See [Migrate from Exact 2](../docs/site/pages/migrate.md#update-contract-files). |
+| `contract forma check <app>` | Checks the app's design tokens. See [Forma's commands](../docs/site/pages/forma.md#commands). |
 | `contract types <file.contract> [-o app.d.ts]` | Writes the TypeScript types of the file's data shapes. |
 | `contract rust <file.contract> [-o shapes.rs]` | Writes the Rust structs of the file's data shapes. |
 | `contract symbols <file.contract>` | Prints each definition and reference in the file and its imports, with its file, line and column, as JSON. |
+| `contract sources <file.contract>` | Lists the files the compiler reads, as JSON. |
+| `contract why <file.contract> <name>` | Prints what a state, derive or other name reads, what reads it and which actions write it, as JSON. |
 | `contract preflight <app-directory> [--target <host>]` | Checks offline that `app.json` lists each package the app uses, with the grants, configuration and permissions it needs. |
-| `contract verify <file.contract>` | Checks the properties in the app’s test file during tests and generated runs. See [State properties](https://exact.expo.dev/docs/learn/testing#state-properties). |
+| `contract verify <file.contract>` | Checks the properties in the app’s test file during tests and generated runs. See [State properties](../docs/site/pages/testing.md#state-properties). |
+| `contract test <file.test.contract>` | Prints a test file’s tests and steps as JSON for a tool to run. To run them, use [`exact test`](#test). |
+| `contract previews <file.contract> [--verify]` | Lists the `preview` blocks in a file and its imports as JSON. `--verify` checks each one. See [Preview a component](../docs/site/pages/testing.md#preview-a-component). |
+| `contract gallery <app> -o <directory>` | Shows components the app imports from private packages that ship a Forma design, varying one prop at a time. Writes the gallery app under `node_modules` or `target` in a directory Git ignores. |
+| `contract lean <file.contract> [-o <file.lean>]` | Writes the program as a term for the Lean model of Contract in `semantics/`. |
 
 ### Verbs by section
 
 - [Help and feedback](#help-and-feedback): [`help`](#help), [`version`](#version), [`ops`](#ops), [`explain`](#explain), [`governs`](#governs), [`feedback`](#feedback)
 - [Set up and develop](#set-up-and-develop): [`setup`](#setup), [`update`](#update), [`dev`](#dev), [`module`](#module), [`migrate`](#migrate)
-- [Check, format and fix](#check-format-and-fix): [`check`](#check), [`fmt`](#fmt), [`fix`](#fix)
+- [Check, format and fix](#check-format-and-fix): [`check`](#check), [`fmt`](#fmt), [`fix`](#fix), [`lsp`](#lsp)
 - [Drive a session](#drive-a-session): [`open`](#open), [`press`](#press), [`type`](#type), [`back`](#back), [`scroll`](#scroll), [`clock`](#clock), [`wait`](#wait), [`show`](#show), [`close`](#close)
 - [Inspect and edit](#inspect-and-edit): [`select`](#select), [`deselect`](#deselect), [`provenance`](#provenance), [`lookup`](#lookup), [`inspect`](#inspect), [`style`](#style), [`set-token`](#set-token), [`set-style`](#set-style), [`undo`](#undo)
 - [Requests, records and checkpoints](#requests-records-and-checkpoints): [`requests`](#requests), [`answer`](#answer), [`record`](#record), [`why`](#why), [`checkpoint`](#checkpoint), [`reopen`](#reopen), [`leases`](#leases), [`handles`](#handles)
 - [Studio scenarios](#studio-scenarios): [`studio declare`](#studio-declare), [`studio select`](#studio-select), [`studio deselect`](#studio-deselect), [`studio input`](#studio-input), [`studio edit`](#studio-edit), [`studio tick`](#studio-tick), [`studio show`](#studio-show)
 - [Test and verify](#test-and-verify): [`test`](#test), [`verify`](#verify)
-- [Build and release](#build-and-release): [`build`](#build), [`release`](#release), [`push`](#push), [`symbolicate`](#symbolicate)
+- [Build and release](#build-and-release): [`build`](#build), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
 
 ## Help and feedback
 
@@ -826,7 +838,7 @@ exact feedback: Capture, audit, stage, and submit Authoring Diaries v2 feedback.
 
 Usage: exact feedback [action] [--kind <string>] [--area <string>] [--capability <string>] [--status <string>] [--code <string>] [--seam <string>] [--for <string>] [--cost-min <integer>] [--expected <string>] [--observed <string>] [--workaround <string>] [--detail <string>] [--summary <string>] [--receipt <string>] [--reason <string>] [--label <string>] [--staged <string>] [--repro-url <string>] [--repro-input <string>] [--agent <string>] [--endpoint <string>] [--id <string>] [--surface] [--include-surface] [--yes]
 
-Record feedback locally and preview it before sending (LLP 1172.025 A10).
+Record feedback locally and preview it before sending.
 Actions: status, begin, note, need, checkpoint, ack, audit, preview, stage,
 send, delete, ask, local, always, never, allow-source-disclosure,
 disallow-source-disclosure, cohort, reset-id, clear.
@@ -903,7 +915,7 @@ exact setup: Check host prerequisites.
 
 Usage: exact setup [--check]
 
-Checks SDKs and installed hosts, including Linux presenters. Signing is unprobed.
+Checks SDKs and installed hosts, including Linux and Windows presenters. Signing is unprobed.
 
 Hosts: none; it takes no host.
 Target: none.
@@ -1143,27 +1155,27 @@ Its result, when it passes:
 ### `dev`
 
 ```text
-exact dev: Serve the app locally with live reload and interactive platform launch keys.
+exact dev: Preview the app with live reload and platform shortcuts.
 
-Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once]
+Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
 
-Watches the app in the current directory and rebuilds with live reload. For
-web or iOS, serves its development web build on loopback HTTP and offers
-single-key TTY shortcuts (w web, i iOS Simulator, Shift+I pick simulator,
-m macOS, r rebuild, l logs, q quit). For `macos`, stamps and launches the
-native macOS dev host without starting the web server unless `w` is pressed.
-Linux opens a native window and restarts it after a valid edit. Saved
-data uses a separate dev directory. Pass `--once` to build and return.
+Watches the app in the current directory and reloads it on edits. The web
+preview uses loopback HTTP by default. In a terminal, press w for web, i
+for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
+l for logs or q to quit. The macOS host starts the web server only when
+you press w. Linux and Windows restart the native window on valid edits
+and keep development data separate.
 
-Hosts: web, ios, macos, linux; optional (with none, serves the app interactively).
+Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
-  --port <integer>  optional. Loopback HTTP port (0 selects an ephemeral port; omitted scans 8765..=8864).
+  --port <integer>  optional. HTTP port. Use 0 for an ephemeral port or omit the flag to scan 8765..=8864.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
   --pick            Open an interactive iOS Simulator picker before launching iOS.
   --no-interactive  Disable TTY single-key controls and interactive pickers.
-  --once            Build once (and resolve the target simulator if `ios`), return the envelope, and exit.
+  --once            Build for the selected host (default web) and exit without launching.
+  --lan             Share the web preview on a trusted private IPv4 network.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
@@ -1184,6 +1196,7 @@ Its result, when it passes:
         "ios",
         "macos",
         "linux",
+        "windows",
         null
       ]
     },
@@ -1192,7 +1205,7 @@ Its result, when it passes:
       "type": "boolean"
     },
     "product_path": {
-      "description": "Movable Linux executable under --once.",
+      "description": "Movable Linux or Windows executable under --once.",
       "type": [
         "string",
         "null"
@@ -1252,25 +1265,28 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Create or inspect app-owned native modules.
+exact module: Manage app-owned native modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `exact module new barcode` adds local/barcode to app.json and writes
-module.contract and web, iOS, Android and macOS providers in modules/barcode.
-`exact module inspect ios` lists public members and grants.
-Add --receipt candidate.json to export a candidate for push.
+its schema and providers in modules/barcode.
+`exact module install NAME` adds camera, contacts, reminders, scanner,
+speech or storage on Apple, camera or maps on web, storage on Android,
+audio on standalone iOS, Android and web, or speech-synthesis on all four.
+`exact module inspect ios` lists members and grants.
+--receipt FILE exports a push candidate.
 
 Hosts: none; it takes no host.
-Target: <action>, required. Use new or inspect.
+Target: <action>, required. Use new, install or inspect.
 Arguments:
-  <name>  required. Slug for new or ios, android, macos or web for inspect.
+  <name>  required. Module name, or ios, android, macos or web for inspect.
   --receipt <string>  optional. Write the candidate to a new file.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: instant.
-Refusals: the parser's.
+Refusals: check.finding, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1318,23 +1334,23 @@ Its result, when it passes:
 ### `migrate`
 
 ```text
-exact migrate: Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
+exact migrate: Inspect an Exact 2 project or migrate one Contract file.
 
-Usage: exact migrate [path] [--from-exact2] [--stability-inventory]
+Usage: exact migrate [path] [--from-exact2] [--write] [--stability-inventory]
 
-Prints the per-store-class exact2 migration checklist (LLP 1209.008 D4), or
-with `--stability-inventory` prints the generated P15 1.0 GA stability inventory
-and OS/SDK support policy (LLP 1209.008 D1, D3).
+Use --from-exact2 to inspect a directory, --write to rewrite one file,
+or --stability-inventory for the 1.0 inventory and OS policy.
 
 Hosts: none; it takes no host.
-Target: <path>, optional. Optional project directory.
+Target: <path>, optional. Project directory or .contract file.
 Flags:
-  --from-exact2          Produce the exact2-to-exact3 migration checklist.
-  --stability-inventory  Emit the P15 1.0 GA stability inventory and OS support policy.
+  --from-exact2          Inspect the project recursively.
+  --write                Rewrite one .contract file in place.
+  --stability-inventory  Print the 1.0 inventory.
 Global flags: --json, --strict, --help.
-Side effects: none.
+Side effects: writes-files.
 Progress: none. Cancellation: instant.
-Refusals: the parser's.
+Refusals: check.finding, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1372,23 +1388,25 @@ Its result, when it passes:
 ```text
 exact check: Check Contract files and host admission or emit editor grammars.
 
-Usage: exact check [host] [path] [--stdin-as <string>] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [host] [path] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
 
-Checks a Contract entry (default `app.contract`) and its imports. Reports parse,
-type, analysis, assertion and lowering diagnostics with `exact fix` edits.
-A named host checks target admission. Without a host, `--strict` checks preview
-session admission. Both run without Cargo or a platform SDK (LLP 1258.003 D4.2).
-For one editor buffer, use `--stdin` with optional `--stdin-as <path>`.
+Checks the entry and imports. Omit the host to check configured hosts and
+add --strict for preview. Use --stdin with --stdin-as for editor buffers.
 
-Hosts: web, ios, macos, android, linux; optional (with none, checks Contract and skips target admission).
-Target: <path>, optional. Contract file to check (default app.contract).
+Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract and configured hosts).
+Target: <path>, optional. Contract file or app folder (default app.contract).
 Arguments:
-  --stdin-as <string>  optional. Virtual path for resolving relative `use` imports with `--stdin`.
+  --sdk <string>  optional. iOS SDK for dataActor.
+  --profile <string>  optional. Distribution profile for dataActor.
+  --host-pack <string>  optional. Host pack for dataActor.
+  --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
-  --stdin               Read the root Contract file from stdin.
-  --overlays-stdin      For web, read unsaved Contract buffers as JSON from stdin.
-  --grammar-textmate    Emit the P15 table-generated TextMate grammar JSON.
-  --grammar-treesitter  Emit the P15 table-generated Tree-sitter grammar.js.
+  --release             Check dataActor release eligibility.
+  --unsigned            Check an unsigned device build.
+  --stdin               Read Contract from stdin.
+  --overlays-stdin      Read web editor buffers as JSON from stdin.
+  --grammar-textmate    Emit TextMate grammar JSON.
+  --grammar-treesitter  Emit Tree-sitter grammar.js.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -1439,10 +1457,9 @@ exact fmt: Format a Contract source file without changing literal spelling.
 Usage: exact fmt [path] [--canonical] [--check] [--stdout]
 
 Formats a Contract source file (default `app.contract`) using the compiler's
-source-preserving formatter (LLP 1209.009 D3, LLP 1223.003 D2). Pass `--canonical`
-to normalize into canonical Contract Slate v1 syntax, `--check` to exit nonzero
-with `fmt.unformatted` if formatting would change the file, or `--stdout` to
-return formatted text.
+source-preserving formatter. Pass `--canonical` to normalize into canonical
+Contract Slate v1 syntax, `--check` to exit nonzero with `fmt.unformatted` if
+formatting would change the file, or `--stdout` to return formatted text.
 
 Hosts: none; it takes no host.
 Target: <path>, optional. Contract file to format (default app.contract).
@@ -1659,6 +1676,40 @@ Its result, when it passes:
 }
 ```
 
+### `lsp`
+
+```text
+exact lsp: Serve Contract editors over standard input and output.
+
+Usage: exact lsp
+
+Speaks the Language Server Protocol. Use --json for capabilities.
+
+Hosts: none; it takes no host.
+Target: none.
+Global flags: --json, --strict, --help.
+Side effects: none.
+Progress: none. Cancellation: instant.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "properties": {
+    "capabilities": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "capabilities"
+  ],
+  "type": "object"
+}
+```
+
 ## Drive a session
 
 ### `open`
@@ -1666,17 +1717,17 @@ Its result, when it passes:
 ```text
 exact open: Open a URL in the app's session, starting the session if none runs.
 
-Usage: exact open [host] <url> [--handle]
+Usage: exact open [host] <url> [--handle] [--live]
 
-The app is the directory's app.contract. Its session holds one engine and the
-work it released, under .exact/, until it is closed; every later verb reaches
-it there. The first open boots at the URL; a later one navigates, as a link
-does.
+Later opens navigate on the same clock.
+Web opens the development publication. The engine starts on demand.
+With --live, checkpoints read "live". Run exact close ios to switch clocks.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <url>, required. A URL the app's routes declare, such as /notes/2.
 Flags:
-  --handle  Return a session handle immediately; wait for its verdict with exact wait.
+  --handle  Return a handle. Read the verdict with exact wait.
+  --live    Use device time for iOS Simulator timers and performanceNow(). Disables clock, edits and replay.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -1750,7 +1801,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "handle": {
@@ -1840,7 +1891,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "released": {
@@ -1938,7 +1989,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "released": {
@@ -2034,7 +2085,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "released": {
@@ -2068,7 +2119,7 @@ exact scroll: Scroll a container to an edge or by pixels.
 
 Usage: exact scroll [host] <test-id> [--to <string>] [--by <string>]
 
-Move the container and deliver its edge observations. Refuse a target that does not scroll. The checkpoint replays the movement.
+Set the scroll offset and report edge observations. On iOS this moves the scroll view without a touch gesture.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, required. The scroll container test id.
@@ -2133,7 +2184,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "now_ms": {
@@ -2187,7 +2238,7 @@ exact clock: Advance the session clock.
 
 Usage: exact clock [host] <advance>
 
-Advance virtual time by +<ms>, firing deadlines in order, or settle to the next deadline. iOS moves its development clock.
+Advance virtual time by +<ms> or settle to the next deadline. Unavailable with open ios --live.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <advance>, required. +<ms> or settle.
@@ -2303,8 +2354,8 @@ exact wait: Wait for a condition or handle.
 
 Usage: exact wait [host] [test-id] [--state <string>] [--shows <string>] [--settled <integer>] --within <integer> [--presented]
 
-Check after each turn. A miss gives the last value or the running stage
-and elapsed time. Handles return open results or verify receipts.
+Check after each turn and poll on live iOS. A miss gives the last value
+or stage and elapsed time. Handles return open results or verify receipts.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, optional. Handle, test id, or revision.
@@ -2598,7 +2649,7 @@ Its result, when it passes:
   "additionalProperties": false,
   "properties": {
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "selection": {
@@ -2653,7 +2704,7 @@ Its result, when it passes:
   "additionalProperties": false,
   "properties": {
     "closed": {
-      "description": "The hosts it closed, each having released what it held; `engine` when the session ended.",
+      "description": "The hosts that released their resources. Includes `engine` only when the session closes a running engine.",
       "items": {
         "type": "string"
       },
@@ -3048,16 +3099,18 @@ Its result, when it passes:
 ### `inspect`
 
 ```text
-exact inspect: Print where a node was declared and the tokens its style read.
+exact inspect: Inspect a node's source, styles and layout.
 
-Usage: exact inspect [host] [test-id]
+Usage: exact inspect [host] [test-id] [--text-lines]
 
-The declaring component, its inlined calls from inner to outer, the use site
-of a shared instance, and the style tokens the node reads. The text_color and row_gap observations include the
-presented value and origin. Omit the target to inspect the held selection.
+Show the declaring component, inlined calls (inner first), shared use site,
+style tokens, and the value and origin of text_color and row_gap.
+Without an id, use the held selection; iOS needs an id.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, optional. The node's test id.
+Flags:
+  --text-lines  Add subtree boxes and line advances in CSS px (web).
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -3104,7 +3157,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "component": {
@@ -3113,6 +3166,172 @@ Its result, when it passes:
     },
     "file": {
       "type": "string"
+    },
+    "geometry": {
+      "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Inspecting a target on the engine or iOS reports unsupported.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "pending",
+                "unsupported"
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "nodes": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "box": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bottom": {
+                        "type": "number"
+                      },
+                      "left": {
+                        "type": "number"
+                      },
+                      "right": {
+                        "type": "number"
+                      },
+                      "top": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "left",
+                      "top",
+                      "right",
+                      "bottom"
+                    ],
+                    "type": "object"
+                  },
+                  "node": {
+                    "description": "Mounted node number in this presentation.",
+                    "type": "integer"
+                  },
+                  "test_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "text": {
+                    "description": "Direct text only. Advances include preserved spaces and exclude ink overhangs. Equal edges mark a blank line.",
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "advance"
+                          },
+                          "lines": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "ascent": {
+                                  "type": "number"
+                                },
+                                "baseline": {
+                                  "description": "Alphabetic baseline y.",
+                                  "type": "number"
+                                },
+                                "descent": {
+                                  "type": "number"
+                                },
+                                "left": {
+                                  "type": "number"
+                                },
+                                "right": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "left",
+                                "right",
+                                "baseline",
+                                "ascent",
+                                "descent"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "lines"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "protected"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "unsupported"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "reason"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "node",
+                  "test_id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "presented": {
+              "type": "integer"
+            },
+            "status": {
+              "const": "ready"
+            }
+          },
+          "required": [
+            "status",
+            "presented",
+            "nodes"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "instance": {
       "additionalProperties": false,
@@ -3323,7 +3542,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "origin": {
@@ -3706,7 +3925,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "outstanding": {
@@ -3799,7 +4018,7 @@ Its result, when it passes:
       "type": "array"
     },
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "commit": {
@@ -3927,7 +4146,7 @@ Its result, when it passes:
   "additionalProperties": false,
   "properties": {
     "checkpoint": {
-      "description": "`<turns>.<digest>`: what `exact reopen` takes.",
+      "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
       "type": "string"
     },
     "session": {
@@ -4043,7 +4262,7 @@ checkpoint. It stands only if the replay gives the same turn records; the
 session then continues from there.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: <checkpoint>, required. A checkpoint id, from any session verb's result.
+Target: <checkpoint>, required. A replayable checkpoint id.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -4448,14 +4667,14 @@ Its result, when it passes:
 ### `test`
 
 ```text
-exact test: Run authored Contract tests in fresh hostless sessions.
+exact test: Run Contract tests in fresh sessions.
 
-Usage: exact test [file]
+Usage: exact test [host] [file]
 
-Uses app.test.contract by default. Reports failures, injected replies, checkpoints and why a test could not run.
+Defaults to app.test.contract. Reports failures, replies, checkpoints and refusals.
 
-Hosts: none; it takes no host.
-Target: <file>, optional. Test file or standalone component file.
+Hosts: web; optional (with none, runs hostless).
+Target: <file>, optional. Test or component file, or app folder.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -4487,6 +4706,16 @@ Its result, when it passes:
               "type": "string"
             },
             "type": "array"
+          },
+          "held_sends": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "description": "Pending reply counts by clock settle line and mutation slot.",
+            "type": "object"
           },
           "injected": {
             "items": {
@@ -4533,7 +4762,7 @@ Its result, when it passes:
 ```text
 exact verify: Check hostless app facts and print a receipt.
 
-Usage: exact verify [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
+Usage: exact verify [folder] [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
 
 Walks check errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
@@ -4542,7 +4771,7 @@ with `times == N` or `has header "name"`. Failures replay in fresh sessions.
 Long walks return a handle.
 
 Hosts: none; it takes no host.
-Target: none.
+Target: <folder>, optional. App folder (default: the current one).
 Arguments:
   --depth <integer>  optional. Inputs after an open, at most (default 6).
   --states <integer>  optional. States visited, at most (default 400).
@@ -4788,41 +5017,44 @@ Its result, when it passes:
 ### `build`
 
 ```text
-exact build: Build Web, Mac or Linux, stamp iOS, or export mobile packages.
+exact build: Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
 
-Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--release] [--plan] [--unsigned] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
-Use --release with play or app-store, --store-input, --expect and a fresh
---out. --plan checks inputs offline without signing. A blocked plan exits zero.
-Linux stamps a portable GTK 4 app. --release adds an unsigned x86-64
-Debian package. Set its version with --version.
-Xcode links Swift modules. Use --profile app-drop for an IPA or APK.
+For play or app-store use --release, --store-input, --expect and a fresh --out.
+--plan checks offline without signing and exits zero even if blocked.
+Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
+with --version. Windows emits an x64 folder. --release adds a zip of it.
+Xcode links Swift modules. For IPA or APK use --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.
 Arguments:
-  --store-input <string>  optional. Prepared Play module or App Store archive directory.
+  --store-input <string>  optional. Play module or App Store archive directory.
   --expect <string>  optional. Independently approved input.json SHA-256.
-  --profile <string>  optional. E7 distribution profile: app-store, play, enterprise, app-drop, or direct.
-  --sdk <string>  optional. iOS SDK family: device (default) or simulator.
-  --out <string>  optional. Output directory for built or stamped artifacts.
-  --host-pack <string>  optional. Trusted unpacked iOS host pack or matching macOS MacHostPack directory.
-  --bundle-id <string>  optional. Override CFBundleIdentifier without mutating app.json.
-  --version <string>  optional. Set the Debian version or override CFBundleShortVersionString.
-  --build-number <string>  optional. Set a Linux build number or override CFBundleVersion.
-  --notary-profile <string>  optional. Submit a direct macOS release to Apple with this Keychain profile, then staple and verify tickets.
-  --sign-identity <string>  optional. Codesign identity for macOS --release hardened-runtime signing.
+  --profile <string>  optional. app-store, play, enterprise, app-drop or direct.
+  --sdk <string>  optional. iOS device or simulator (default for dataActor).
+  --out <string>  optional. Output directory.
+  --host-pack <string>  optional. Trusted iOS, macOS or Windows Android stage.
+  --bundle-id <string>  optional. Set CFBundleIdentifier.
+  --version <string>  optional. Debian version or CFBundleShortVersionString.
+  --build-number <string>  optional. Linux build number or CFBundleVersion.
+  --notary-profile <string>  optional. Notarize a direct macOS release with this Keychain profile and verify the stapled ticket.
+  --sign-identity <string>  optional. macOS release identity or iOS development certificate fingerprint.
+  --provisioning-profile <string>  optional. iOS development profile path for --sign-identity.
+  --device <string>  optional. Check the iPhone UDID against the profile.
 Flags:
-  --release                   Request release packaging.
-  --plan                      Show the host and blockers without a build or download.
-  --unsigned                  Emit an unsigned .app and entitlements.plist.
-  --allow-unpinned-host-pack  Allow an iOS --host-pack whose commit differs from core.commit (ABI and digest checks still apply).
+  --release                   Package a release.
+  --plan                      List host and blockers offline.
+  --unsigned                  Unsigned .app.
+  --link-resources            Relink Android --host-pack labels and images on Windows.
+  --allow-unpinned-host-pack  Allow another iOS host commit. ABI and digest checks still apply.
   --export-host-pack          Save this macOS Core archive and manifest in MacHostPack.
-  --dmg                       Package a macOS --release .app bundle into a UDZO .dmg image.
+  --dmg                       Package a macOS release as a UDZO image.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
-Refusals: build.release-requires-catalogue-link, build.android-refused, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
+Refusals: build.release-requires-catalogue-link, build.android-refused, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -4832,6 +5064,9 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "properties": {
+    "archive": {
+      "type": "string"
+    },
     "blockers": {
       "items": {
         "type": "string"
@@ -5046,6 +5281,60 @@ Its result, when it passes:
 }
 ```
 
+### `cache`
+
+```text
+exact cache: Inspect and prune native development products.
+
+Usage: exact cache [action]
+
+Stats reports stored products and bytes. Verify checks each digest. Prune
+removes all stored products. Compiler workspaces and app bundles remain.
+Set EXACT_CACHE_TRACE=1 when building. Why shows the most recent traced lookup.
+
+Hosts: none; it takes no host.
+Target: <action>, optional. stats (default), why, verify or prune.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bytes": {
+      "type": "integer"
+    },
+    "invalid": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "last_trace": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "products": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "products",
+    "bytes",
+    "invalid"
+  ],
+  "type": "object"
+}
+```
+
 ### `release`
 
 ```text
@@ -5152,26 +5441,109 @@ Its result, when it passes:
 }
 ```
 
+### `keys`
+
+```text
+exact keys: Create an offline trust root and release keys.
+
+Usage: exact keys <config> --out <string>
+
+Keep the new directory private and outside the app. Copy only delivery.json into the build. Back up root.pk8 offline.
+
+Hosts: none; it takes no host.
+Target: <config>, required. Bootstrap JSON without root_text or root_version.
+Arguments:
+  --out <string>  required. New directory for unencrypted keys.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: sign.refused, and the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bootstrap": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "bootstrap"
+  ],
+  "type": "object"
+}
+```
+
+### `sign`
+
+```text
+exact sign: Sign an approved update manifest offline.
+
+Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> --sequence <integer> --commit <string>
+
+Verify the digest and the signed result, advance the sequence and write update.json beside the manifest. Use exact push to publish.
+
+Hosts: none; it takes no host.
+Target: <manifest>, required. Unsigned manifest.json.
+Arguments:
+  --keys <string>  required. Private release directory from exact keys.
+  --bootstrap <path>  required. The build's delivery.json.
+  --sha256 <string>  required. Approved manifest SHA-256 in lowercase hex.
+  --sequence <integer>  required. Sequence above the last signed release.
+  --commit <string>  required. Source revision for this manifest.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: sign.refused, and the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "sequence": {
+      "type": "integer"
+    },
+    "update": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "update",
+    "sequence"
+  ],
+  "type": "object"
+}
+```
+
 ### `push`
 
 ```text
 exact push: Check, stage or publish local updates.
 
-Usage: exact push [--set <path>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
+Usage: exact push [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Check before signing. Verify plan decoding separately for mobile pairs and release sets.
+Check before signing. Mobile decoding stays pending.
 
 Hosts: none; it takes no host.
 Target: none.
 Arguments:
-  --set <path>  optional. Release set JSON for --check or --publish.
-  --fleet-sha256 <string>  optional. Require this inventory digest and no exclusions.
-  --profile <string>  optional. Policy-only distribution profile.
+  --set <path>  optional. Release set JSON.
+  --ios-build <string>  optional. Check expressions and selected styles for RECORD_SHA256:EXECUTABLE.
+  --fleet-sha256 <string>  optional. Pin this digest and require all routes.
+  --profile <string>  optional. Policy check only.
   --bootstrap <path>  optional. Binary delivery.json.
-  --recovery <path>  optional. Prior state, ExactModules.json or signed update.json.
-  --candidate <path>  optional. Next evolution, module receipt, manifest or signed update.json.
+  --recovery <path>  optional. Prior state, modules or signed update.json.
+  --candidate <path>  optional. Next state, modules, manifest or signed update.json.
   --expect <string>  optional. Comparison digest from --check.
-  --out <string>  optional. Staging directory or local origin.
+  --out <string>  optional. Stage or local origin.
 Flags:
   --check    Compare a pair or signed set.
   --publish  Switch to a checked set.
@@ -5247,6 +5619,34 @@ Its result, when it passes:
     "fleet_sha256": {
       "type": "string"
     },
+    "ios_expressions": {
+      "properties": {
+        "status": {
+          "enum": [
+            "checked",
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "ios_styles": {
+      "properties": {
+        "status": {
+          "enum": [
+            "partial",
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
     "manifest_bytes": {
       "type": "integer"
     },
@@ -5303,7 +5703,7 @@ exact symbolicate: Resolve a release fault record offline against a sidecar symb
 Usage: exact symbolicate <fault> --symbols <path>
 
 Symbolicates a release FaultRecord JSON file offline against a digest-matched
-SymbolArchive JSON file (LLP 1209.004 D1, recorded Beta waiver).
+SymbolArchive JSON file.
 
 Hosts: none; it takes no host.
 Target: <fault>, required. Path to the release FaultRecord JSON file.

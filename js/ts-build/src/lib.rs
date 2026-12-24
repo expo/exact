@@ -7,17 +7,20 @@ mod check;
 mod collected;
 mod define;
 mod local;
+mod maps;
+pub use maps::{MapWriter, SourceMap};
+mod native;
+pub use native::{native_product, native_product_with_map};
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use collected::check_collected;
 pub use define::{define_args, PublicEnv};
-pub use exact_js_admit::check_app_grants;
+pub use exact_js_admit::{app_grant_export, check_app_grants, GrantedCapabilities};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
-pub use web::bundle_app_sources;
+pub use web::{account_esm, bundle_app_sources, AppBundleCache};
 
-use exact_js_admit::GrantedCapabilities;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +32,7 @@ pub const TOOLS_DIR_ENV: &str = "EXACT_TS_TOOLS_DIR";
 pub const TOOLS_CACHE_SUBDIR: &str = "esbuild-0.28.2-tsc-7.0.2";
 pub const TARGET_ECMASCRIPT_EDITION: &str = "es2020";
 pub const BUNDLE_FILENAME: &str = "app.bundle.mjs";
+const MAP: &str = "app.bundle.mjs.map";
 pub const MANIFEST_FILENAME: &str = "app.bundle.json";
 pub const BYTECODE_FILENAME: &str = "app.ibc";
 
@@ -180,6 +184,8 @@ pub struct AdmitCounts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuiltBundle {
     grants: GrantedCapabilities,
+    // A retained import can have no grants. Its carrier will refuse to load it.
+    fetch: Option<Vec<String>>,
     pub bundle_mjs: BundleSource,
     pub manifest: BundleManifest,
     pub manifest_json: String,
@@ -226,6 +232,14 @@ impl fmt::Display for BuildError {
 }
 
 impl std::error::Error for BuildError {}
+
+/// The refusal of a machine that cannot start one of the tools.
+pub fn cannot_start(tool: &Path, error: std::io::Error) -> BuildError {
+    BuildError::new(
+        "toolchain.execute",
+        format!("Cannot start {}. {error}", tool.display()),
+    )
+}
 
 /// Check and admit an app from one snapshot. Development mode can explicitly
 /// skip the check through the build request.
@@ -274,6 +288,26 @@ pub fn app_bytecode(
     expected_sources: &[String],
     mode: BuildMode,
 ) -> Result<Vec<u8>, String> {
+    app_bytecode_with_env(
+        app,
+        contract_dts,
+        expected_sources,
+        mode,
+        &PublicEnv::default(),
+        false,
+    )
+    .map(|(bytes, _)| bytes)
+}
+
+/// The bytecode, and whether it can call a native module.
+fn app_bytecode_with_env(
+    app: &Path,
+    contract_dts: &str,
+    expected_sources: &[String],
+    mode: BuildMode,
+    env: &PublicEnv,
+    actor: bool,
+) -> Result<(Vec<u8>, bool), String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let request = BuildRequest {
         app_dir: &app,
@@ -284,20 +318,29 @@ pub fn app_bytecode(
         grants: Default::default(),
         mode,
     };
-    build_with_hoisted_packages(&request)
-        .and_then(|bundle| compile_to_ibc(&bundle))
-        .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
+    let (_, manifest, bytes) =
+        native_product(&request, env, actor).map_err(|e| format!("app.ts [{}]: {e}", e.code()))?;
+    let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
+    Ok((
+        bytes,
+        manifest.exports.iter().any(|name| name == local::PUMP),
+    ))
 }
 
 /// Opt in to one application-level installation per package, searching the
 /// app and then its ancestors. Other build paths retain their explicit root.
 pub fn build_with_hoisted_packages(req: &BuildRequest<'_>) -> Result<BuiltBundle, BuildError> {
+    build_app(req, &PublicEnv::default())
+}
+
+/// Resolve hoisted packages unless the caller selected a dependency root.
+pub fn build_app(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<BuiltBundle, BuildError> {
     build_snapshot(
         &Tools::resolve()?,
         req,
-        &PublicEnv::default(),
+        env,
         &|command| command.output(),
-        Some(snapshot::PackageRoots::default()),
+        req.dep_root.is_none().then(snapshot::PackageRoots::default),
     )
 }
 
@@ -312,20 +355,41 @@ fn build_snapshot(
         Some(roots) => snapshot::copy_hoisted(req, roots)?,
         None => snapshot::copy(req)?,
     };
+    build_staged(tools, req, public_env, output, roots.as_ref(), &snapshot)
+}
+
+fn build_staged(
+    tools: &Tools,
+    req: &BuildRequest<'_>,
+    public_env: &PublicEnv,
+    output: &ToolOutput<'_>,
+    roots: Option<&snapshot::PackageRoots>,
+    snapshot: &snapshot::Snapshot,
+) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
-    let source = fs::read_to_string(&entry)?;
-    let (mut source, grants) = exact_js_admit::entry_source(&entry, &source, req.grants)
+    let original = fs::read_to_string(&entry)?;
+    let (mut source, grants) = exact_js_admit::entry_source(&entry, &original, req.grants)
         .map_err(|message| BuildError::new("contract-ts-grants", message))?;
     if local::enabled(&stage) {
         source.push_str(local::REEXPORT);
     }
     fs::write(&entry, &source)?;
-    fs::write(stage.join("app.contract.d.ts"), req.contract_dts)?;
     let skip = req.mode
         == (BuildMode::Development {
             skip_typecheck: true,
         });
+    let mut types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
+    if snapshot.work.http && !skip {
+        fs::write(
+            stage.join("exact-http.d.ts"),
+            include_str!("exact-http.d.ts"),
+        )?;
+        types
+            .to_mut()
+            .insert_str(0, "/// <reference path=\"./exact-http.d.ts\" />\n");
+    }
+    fs::write(stage.join("app.contract.d.ts"), types.as_bytes())?;
     let checker = (!skip)
         .then(|| {
             check::types(
@@ -334,12 +398,18 @@ fn build_snapshot(
                 req,
                 &source,
                 output,
-                roots.as_ref(),
+                roots,
                 &snapshot.work,
             )
         })
         .transpose()?;
-    bundle(tools, &snapshot, req, public_env, grants, checker, output)
+    let mut built = bundle(tools, &snapshot, req, public_env, grants, checker, output)?;
+    if let Some(lines) = &mut built.fetch {
+        *lines = exact_js_admit::check_app_grants(&original)
+            .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
+            .map_or_else(Vec::new, |export| export.fetch);
+    }
+    Ok(built)
 }
 
 pub fn build_with_default_tools(req: &BuildRequest<'_>) -> Result<BuiltBundle, BuildError> {
@@ -352,12 +422,15 @@ pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
         return Err(err.clone());
     }
     let compiled = if let Some(export) = built.bundle_mjs.export() {
-        let input = exact_js_ibex_compile::BundleInput::admit(
+        let mut input = exact_js_ibex_compile::BundleInput::admit(
             &built.bundle_mjs,
             export.range.clone(),
             &export.bindings,
         )
         .map_err(|e| BuildError::new("contract-ts-bytecode", e.to_string()))?;
+        if built.fetch.is_some() {
+            input = input.with_http();
+        }
         exact_js_ibex_compile::compile_bundle(
             BUNDLE_FILENAME,
             &input,
@@ -370,6 +443,7 @@ pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
         .map(|module| {
             module
                 .with_grants(exact_js_prelude::stateless_grants(built.grants))
+                .with_fetch_grants(built.fetch.as_deref().unwrap_or_default())
                 .bytes
         })
         .map_err(|e| BuildError::new("contract-ts-bytecode", e.to_string()))
@@ -386,6 +460,47 @@ struct Output {
     imports: Vec<Import>,
     exports: Vec<String>,
     inputs: BTreeMap<String, Contribution>,
+}
+
+impl Output {
+    fn read_source(&self, stage: &Path, limit: usize) -> Result<String, BuildError> {
+        let file = fs::File::open(stage.join(BUNDLE_FILENAME))?;
+        let bytes = file.metadata()?.len();
+        // esbuild indents each export by two spaces. Only read an oversized
+        // file if removing that indentation could bring it within the limit.
+        if bytes > (limit + 2 * self.exports.len()) as u64 {
+            return Err(self.too_large(bytes, limit));
+        }
+        let raw = std::io::read_to_string(file)?;
+        if raw.len() > limit && admit::formatted_len(&raw)? > limit {
+            return Err(self.too_large(raw.len() as u64, limit));
+        }
+        Ok(raw)
+    }
+
+    fn too_large(&self, bytes: u64, limit: usize) -> BuildError {
+        let mut inputs: Vec<_> = self
+            .inputs
+            .iter()
+            .filter(|(_, input)| input.bytes_in_output > 0)
+            .collect();
+        inputs.sort_by_key(|(_, input)| std::cmp::Reverse(input.bytes_in_output));
+        let largest = inputs
+            .into_iter()
+            .take(3)
+            .map(|(path, input)| format!("{path} ({} bytes)", input.bytes_in_output))
+            .collect::<Vec<_>>();
+        let mut message = format!(
+            "Native {BUNDLE_FILENAME} is {bytes} bytes and exceeds the Ibex max_source_bytes limit of {limit} bytes. \
+             Remove unused imports or choose a smaller package entry point."
+        );
+        if !largest.is_empty() {
+            message.push_str(" Check the largest contributions from ");
+            message.push_str(&largest.join(", "));
+            message.push('.');
+        }
+        BuildError::new("contract-ts-bytecode", message)
+    }
 }
 
 #[derive(Deserialize)]
@@ -408,6 +523,9 @@ fn checked_metafile(stage: &Path) -> Result<Metafile, BuildError> {
     Ok(meta)
 }
 
+/// The virtual capability whose import stays in the bundle for ibex to bind.
+pub const HTTP_CAPABILITY: &str = "exact:http";
+
 fn run_bundler(
     tools: &Tools,
     stage: &Path,
@@ -415,7 +533,6 @@ fn run_bundler(
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
 ) -> Result<(Metafile, Output), BuildError> {
-    const MAP: &str = "app.bundle.mjs.map";
     let out = output(
         Command::new(&tools.bundler)
             .arg(format!("./{}", req.entry_file))
@@ -432,13 +549,17 @@ fn run_bundler(
                 "--sources-content=false",
                 "--metafile=meta.json",
                 "--tsconfig-raw={}",
+                // The one virtual capability app code may import; ibex binds it
+                // under the app's net.fetch grants (LLP 1209.001 D1).
+                "--external:exact:http",
             ])
             .args(define_args(req.mode, public_env))
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
             .arg(format!("--outfile={BUNDLE_FILENAME}"))
             .env_remove("NODE_PATH")
             .current_dir(stage),
-    )?;
+    )
+    .map_err(|error| cannot_start(&tools.bundler, error))?;
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }
@@ -451,7 +572,11 @@ fn run_bundler(
     }
     let out: Output = serde_json::from_value(meta.outputs.remove(BUNDLE_FILENAME).unwrap())
         .map_err(|e| bundle_error(format!("invalid bundle metadata: {e}")))?;
-    if !out.imports.is_empty() {
+    if out
+        .imports
+        .iter()
+        .any(|import| import.path != HTTP_CAPABILITY)
+    {
         let paths: Vec<_> = out
             .imports
             .iter()
@@ -473,7 +598,6 @@ fn bundle(
     checker: Option<ToolDigest>,
     output: &ToolOutput<'_>,
 ) -> Result<BuiltBundle, BuildError> {
-    const MAP: &str = "app.bundle.mjs.map";
     let stage = snapshot.path();
     let (mut meta, mut out) = run_bundler(tools, stage, req, public_env, output)?;
     let mut local = local::enabled(stage);
@@ -490,7 +614,7 @@ fn bundle(
         local = false;
     }
     let mut expected: BTreeSet<_> = req.expected_sources.iter().collect();
-    let pump = "__exactLocalPump".to_owned();
+    let pump = local::PUMP.to_owned();
     if local {
         expected.insert(&pump);
     }
@@ -512,11 +636,16 @@ fn bundle(
             ));
         }
     }
-    let raw = fs::read_to_string(stage.join(BUNDLE_FILENAME))?;
+    let limit = exact_js_ibex_compile::max_bundle_source_bytes();
+    let raw = out.read_source(stage, limit)?;
     let map = fs::read_to_string(stage.join(MAP))?;
     let inputs: Vec<_> = meta.inputs.keys().map(String::as_str).collect();
     let (bundle_mjs, uses_intl, counts) =
         admit::admit_and_format(&raw, &map, &inputs, grants, &snapshot.work.mounts)?;
+    // Lazy traps can grow the source after the initial check.
+    if bundle_mjs.len() > limit {
+        return Err(out.too_large(bundle_mjs.len() as u64, limit));
+    }
     let exports: Vec<_> = bundle_mjs
         .export()
         .into_iter()
@@ -532,7 +661,8 @@ fn bundle(
         .iter()
         .map(|(path, contribution)| ModuleRecord {
             path: path.clone(),
-            origin: node_module_pkg(path).unwrap_or_else(|| "app".into()),
+            origin: node_module_pkg(path)
+                .map_or_else(|| "app".into(), |pkg| format!("node_modules/{pkg}")),
             bytes_in_output: contribution.bytes_in_output,
         })
         .collect();
@@ -556,6 +686,7 @@ fn bundle(
     let json = serde_json::to_string_pretty(&manifest).map_err(|e| bundle_error(e.to_string()))?;
     Ok(BuiltBundle {
         grants,
+        fetch: (!out.imports.is_empty()).then(Vec::new),
         bundle_mjs,
         manifest,
         manifest_json: format!("{json}\n"),
@@ -567,7 +698,7 @@ fn bundle_error(message: impl Into<String>) -> BuildError {
     BuildError::new("contract-ts-bundle", message)
 }
 
-fn node_module_pkg(path: &str) -> Option<String> {
+fn node_module_pkg(path: &str) -> Option<&str> {
     let rest = path
         .rsplit_once("/node_modules/")
         .map(|(_, rest)| rest)
@@ -575,9 +706,9 @@ fn node_module_pkg(path: &str) -> Option<String> {
     let mut parts = rest.split('/');
     let first = parts.next()?;
     if first.starts_with('@') {
-        return Some(format!("node_modules/{first}/{}", parts.next()?));
+        return Some(&rest[..first.len() + 1 + parts.next()?.len()]);
     }
-    Some(format!("node_modules/{first}"))
+    Some(first)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -589,7 +720,8 @@ fn tool_digest(
     binary: &Path,
     output: &ToolOutput<'_>,
 ) -> Result<ToolDigest, BuildError> {
-    let out = output(Command::new(binary).arg("--version"))?;
+    let out = output(Command::new(binary).arg("--version"))
+        .map_err(|error| cannot_start(binary, error))?;
     let raw = String::from_utf8_lossy(&out.stdout);
     let version = raw.trim().trim_start_matches("Version ");
     if !out.status.success() || version.is_empty() {

@@ -5,10 +5,40 @@ use crate::catalogue::{
     RelativeNumeric, RelativeUnit, RelativeWidth, MAX_FORMATTER_CACHE_ENTRIES,
 };
 
-pub(crate) struct BoundedCache<K, V> {
+pub struct BoundedCache<K, V> {
     hashes: Vec<u64>,
     pub(crate) entries: Vec<(K, V)>,
     oldest: usize,
+}
+
+impl<K, V> Default for BoundedCache<K, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<O: PartialEq + Clone, V> BoundedCache<(String, O), V> {
+    /// Look up a formatter before parsing the locale or allocating its canonical key.
+    pub fn get_or_try_insert_locale(
+        &mut self,
+        tag: &str,
+        options: &O,
+        build: impl FnOnce(&icu_locale_core::Locale) -> Result<V, String>,
+    ) -> Result<&V, String> {
+        let lookup =
+            |hash, name: &str| self.find(hash, |(loc, opts)| loc == name && opts == options);
+        if let Some(i) = lookup(fnv_str(FNV_OFFSET, tag), tag) {
+            return Ok(&self.entries[i].1);
+        }
+        let (canonical, locale) = crate::catalogue::canonicalize_locale_for_cache(tag, true)?;
+        let hash = fnv_str(FNV_OFFSET, canonical.as_str());
+        if let Some(i) = lookup(hash, canonical.as_str()) {
+            return Ok(&self.entries[i].1);
+        }
+        let value = build(&locale)?;
+        let i = self.insert(hash, (canonical.into_string(), options.clone()), value);
+        Ok(&self.entries[i].1)
+    }
 }
 
 impl<K, V> BoundedCache<K, V> {
@@ -20,7 +50,11 @@ impl<K, V> BoundedCache<K, V> {
         }
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 
@@ -135,11 +169,10 @@ pub(crate) fn number_opts_match(cached: &NumberOptions, raw: &NumberOptions) -> 
 }
 
 #[inline]
-pub(crate) fn hash_date_key(locale: &str, options: &DateTimeOptions, has_tz: bool) -> u64 {
+pub(crate) fn hash_date_key(locale: &str, options: &DateTimeOptions) -> u64 {
     let mut h = fnv_str(FNV_OFFSET, locale);
     h = fnv_u8(h, options.date_style.map_or(0xff, |s| s as u8));
     h = fnv_u8(h, options.time_style.map_or(0xff, |s| s as u8));
-    h = fnv_u8(h, u8::from(has_tz));
     fnv_bytes(h, &options.components.pack())
 }
 

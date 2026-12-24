@@ -16,7 +16,8 @@ fn explained(id: Id, message: impl Into<String>) -> Diagnostic {
 
 /// The [`exact_session::Verifier`] `exact-session` links.
 /// Where a panic ends the process (a release build), the walk runs in a child
-/// `exact-session`, so that a panic in it is a false claim and this session answers on.
+/// `exact-session`, so that a panic in it is a false claim and this session answers on. A
+/// walk whose caller's settings differ from this process's also runs in one.
 pub fn served(app: &Path, request: VerifyRequest) -> OpenVerdict {
     serve(app, request, None)
 }
@@ -30,7 +31,9 @@ fn serve(
     request: VerifyRequest,
     build: Option<exact_session::cli::AppBuilder>,
 ) -> OpenVerdict {
-    if cfg!(panic = "abort") && std::env::var_os(crate::child::JOURNAL).is_none() {
+    // The compiler reads settings from its process, so changed ones need a process of their own.
+    let changed = request.settings.iter().any(|(name, value)| std::env::var(name).ok() != *value);
+    if (cfg!(panic = "abort") || changed) && std::env::var_os(crate::child::JOURNAL).is_none() {
         return match crate::child::served(app, request) {
             Ok(verdict) => verdict,
             Err(why) => receipt(Err(Refusal::Failed(why))),
@@ -106,6 +109,18 @@ pub fn receipt(made: Result<crate::api::Receipt, Refusal>) -> OpenVerdict {
     let receipt = match made {
         Ok(receipt) => receipt,
         Err(Refusal::NoApp(why)) => return refused(explained(ids::SESSION_NO_APP, why)),
+        Err(Refusal::Unsupported(why)) => {
+            let fix = Fix::command(
+                "Locate unsupported preview features",
+                Applicability::None,
+                ["exact", "check", "--strict"],
+            );
+            let finding = Diagnostic::new(
+                ids::VERIFY_INCOMPLETE,
+                "Neither the portable preview nor the hostless UIKit model can run this app.",
+            );
+            return refused(finding.actual(why).fix(fix));
+        }
         Err(Refusal::Unanswered(source)) => {
             let finding = explained(ids::VERIFY_INCOMPLETE, format!(
                 "The hostless walk has no provider for `{source}`. Exercise this call in a build for its target platform."

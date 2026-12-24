@@ -31,13 +31,14 @@ pub(crate) struct Handles {
     workers: Vec<JoinHandle<()>>,
 }
 impl Handles {
-    pub fn blocked(&self, op: &Op) -> Option<Refused> {
-        let host = match op {
+    pub fn target(op: &Op) -> Option<&str> {
+        Some(match op {
             Op::Host { host, .. }
             | Op::ReopenHost { host, .. }
             | Op::UndoHost { host, .. }
             | Op::EditHostToken { host, .. }
-            | Op::StartOpen { host, .. } => host,
+            | Op::StartOpen { host, .. }
+            | Op::StartLiveOpen { host, .. } => host,
             Op::Wait {
                 host: Some(host), ..
             }
@@ -47,9 +48,12 @@ impl Handles {
             | Op::EditStyle {
                 host: Some(host), ..
             } => host,
+            Op::Why(subject) => return subject.strip_suffix("/publication"),
             _ => return None,
-        };
-        self.blocked_host(host)
+        })
+    }
+    pub fn blocked(&self, op: &Op) -> Option<Refused> {
+        self.blocked_host(Self::target(op)?)
     }
     pub fn blocked_host(&self, host: &str) -> Option<Refused> {
         self.work
@@ -70,6 +74,7 @@ impl Handles {
         hosts: &mut Running,
         host: String,
         url: String,
+        live: bool,
         calls: Sender<Msg>,
     ) -> Result<WorkHandle, Refused> {
         let mut parts = std::path::Path::new(&host).components();
@@ -114,7 +119,7 @@ impl Handles {
         );
         let worker = std::thread::spawn(move || {
             let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                crate::cli::open_host(&mut task, &host, url, &dir)
+                crate::cli::open_host(&mut task, &host, url, live, &dir)
             }));
             let done = done.unwrap_or_else(|_| {
                 let fix = exact_diag::Fix::command(
@@ -222,7 +227,7 @@ impl Handles {
         handle: String,
         within_ms: u64,
         tell: Sender<Reply>,
-        checkpoint: String,
+        checkpoint: impl FnOnce(&str) -> String,
     ) {
         let error = if !self.work.contains_key(&handle) {
             Some(Refused::new(
@@ -238,9 +243,10 @@ impl Handles {
             None
         };
         if let Some(error) = error {
+            let host = self.work.get(&handle).map_or("", |w| w.info.host.as_str());
             let _ = tell.send(Reply {
                 seq,
-                checkpoint,
+                checkpoint: checkpoint(host),
                 result: Err(error),
             });
         } else {
@@ -255,7 +261,7 @@ impl Handles {
     pub fn deadline(&self) -> Option<Instant> {
         self.waiting.iter().map(|w| w.by).min()
     }
-    pub fn wake(&mut self, checkpoint: &str) {
+    pub fn wake(&mut self, checkpoint: impl Fn(&str) -> String) {
         let work = &self.work;
         self.waiting.retain(|wait| {
             let w = &work[&wait.handle];
@@ -296,8 +302,7 @@ impl Handles {
                 .verdict
                 .as_ref()
                 .and_then(|v| v.result["checkpoint"].as_str())
-                .unwrap_or(checkpoint)
-                .into();
+                .map_or_else(|| checkpoint(&w.info.host), str::to_owned);
             let _ = wait.tell.send(Reply {
                 seq: wait.seq,
                 checkpoint,

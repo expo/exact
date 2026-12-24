@@ -1,7 +1,7 @@
 //! Pay-for-use composable gesture, `motion.wasm`, and drag-to-reorder admission (`LLP 1241` D4, `LLP 1215.001`–`1215.004`).
-//! Emits zero bytes and zero files on plans that declare no gestures, gesture events, or reorder props.
+//! Only pages with a two-factor scale exit need the exit presenter.
 use crate::plan::Plan;
-use exact_kernel_style::PropId;
+use exact_kernel_style::{PropId, StyleId};
 use exact_plan::{BindingKind, EventKind};
 use std::{
     collections::BTreeMap,
@@ -9,15 +9,107 @@ use std::{
     process::Command,
 };
 
+pub(crate) fn check(
+    raw: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    census: &mut crate::census::Census,
+) -> Option<exact_diag::Diagnostic> {
+    let (exit, exits) = map.style_declaration_count(StyleId::ExitAnimation)?;
+    let (layout, layouts) = map.style_declaration_count(StyleId::LayoutTransition)?;
+    if exits + layouts == 0 {
+        return None;
+    }
+    // Check choices on a separate plan so probing them selects no page helpers.
+    let plan = &Plan::new(raw);
+    let frames = exact_plan_kernel_helpers::bridge::keyframes(plan);
+    let mut ignored_exit = false;
+    for (site, node) in plan.nodes.iter().enumerate() {
+        for (style, name) in [
+            (StyleId::ExitAnimation, exit),
+            (StyleId::LayoutTransition, layout),
+        ] {
+            let Some(id) = crate::mode::style_binding(plan, &node, style) else {
+                continue;
+            };
+            let b = plan.binding(id);
+            let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
+            scope.string_choices = true;
+            scope.optional_style = true;
+            scope.validate_only = true;
+            let result = crate::expr::finite(plan, b.expr, &scope, &mut |value| {
+                if matches!(value, exact_plan::Value::Option(None)) {
+                    return Ok(String::new());
+                }
+                let (mut style, _) = crate::mode::read(plan, &b, value, 0)
+                    .map_err(|_| format!("Invalid {name} value {:?}", value.text()))?;
+                if let Some(why) = frames.resolve(&mut style.rare.exit_animation).first() {
+                    return Err(format!("{name} names missing keyframes. {why}"));
+                }
+                if name == exit {
+                    let list = &style.rare.exit_animation;
+                    if list.0.iter().any(|a| a.keyframes.has_scale_pair()) {
+                        if census.embed.is_some() {
+                            return Err("A two-factor `scale` exit needs a standalone page. Omit `--embed` or use `animation` on a mounted box.".into());
+                        }
+                        if crate::plan::literal_string(plan, b.expr).is_none() {
+                            return Err("For a two-factor `scale` exit, use one literal `-exact-exit-animation` on the box.".into());
+                        }
+                        census.motion.exit_fields |=
+                            crate::keyframes::check_exit(plan, site, list)?;
+                        census.motion.exits.insert(site, list.css());
+                        census
+                            .motion
+                            .exit_names
+                            .extend(list.0.iter().map(|a| a.name.clone()));
+                    } else {
+                        ignored_exit = true;
+                    }
+                }
+                Ok(String::new())
+            });
+            if let Err(why) = result {
+                census.refuse(format!("binding:{}", id.0), why);
+            }
+        }
+    }
+    if !ignored_exit && layouts == 0 && !census.motion.exits.is_empty() {
+        return None;
+    }
+    let effect = if census.motion.exits.is_empty() {
+        "These declarations do not play on the web yet. Nodes disappear at once and layout changes are immediate."
+    } else {
+        "Only two-factor scale exits play on the web. Other removals and layout changes are immediate."
+    };
+    let mut note = exact_diag::Diagnostic::new(
+        crate::diagnostic::MOTION_IGNORED,
+        format!(
+            "The app’s source has {exits} {exit} and {layouts} {layout} declarations. {effect}"
+        ),
+    );
+    note.doc = "web/ELEMENTS-AND-STYLES.md".into();
+    Some(note)
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Motion {
     pub(crate) enabled: bool,
+    pub(crate) exits: BTreeMap<usize, String>,
+    exit_fields: bool,
+    pub(crate) exit_names: std::collections::BTreeSet<String>,
     wasm: bool,
     reorder: bool,
+    tap_position: bool,
     photo_geometry: bool,
+    photo_release: bool,
 }
 
 impl Motion {
+    pub(crate) fn exit_script(&self, modes: bool) -> String {
+        let script =
+            crate::routes::select_template(include_str!("exit.js"), "fields", self.exit_fields);
+        crate::events::compact_script(&crate::routes::select_template(&script, "modes", modes))
+    }
+
     pub(crate) fn detect(plan: &exact_plan::Plan) -> Self {
         let handles = |event| plan.handlers.iter().any(|h| h.event == event);
         let has_event = plan.handlers.iter().any(|h| is_motion_event(h.event));
@@ -31,7 +123,10 @@ impl Motion {
             enabled: wasm || handles(EventKind::Pan) || handles(EventKind::Panrelease),
             wasm,
             reorder: handles(EventKind::Reorderdrop),
+            tap_position: plan.uses_tap_positions(),
             photo_geometry: handles(EventKind::Transformgeometry),
+            photo_release: handles(EventKind::Transformrelease),
+            ..Self::default()
         }
     }
 
@@ -52,11 +147,24 @@ impl Motion {
         let wasm = locate_motion_wasm(app, motion)?;
         inputs.insert("\0motion.wasm".into(), sha2::Sha256::digest(&wasm).to_vec());
         let module = crate::routes::select_template(
-            include_str!("motion-runtime.js"),
+            &crate::control_emission::disabled_guard(
+                include_str!("motion-runtime.js"),
+                !plan.disabled_fieldsets().is_empty(),
+            ),
             "photo",
             motion.photo_geometry,
         );
+        let sections = motion.reorder && exact_core_plan::lists::uses_section_reorder(plan);
+        let mut module = crate::routes::select_template(&module, "sections", sections);
+        if sections {
+            let limit = exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES;
+            module = module.replace("REORDER_DROP_MAX_PAYLOAD_BYTES", &limit.to_string());
+        }
+        let module = crate::routes::select_template(&module, "tap", motion.tap_position);
+        let tiles = motion.reorder && contract::has_mounted_reorder(plan);
+        let module = crate::routes::select_template(&module, "tiles", tiles);
         let module = crate::routes::select_template(&module, "order", motion.reorder);
+        let module = crate::routes::select_template(&module, "release", motion.photo_release);
         assets.insert("exact-motion.mjs".into(), module.into_bytes());
         assets.insert("motion.wasm".into(), wasm);
         Ok(())
@@ -95,9 +203,15 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         ("m_in", ExternalKind::Func),
         ("m_out", ExternalKind::Func),
         ("m_lower", ExternalKind::Func),
+        ("m_set_still", ExternalKind::Func),
+        ("m_scratch", ExternalKind::Func),
+        ("m_gp_translate_target", ExternalKind::Func),
         ("m_gp_register_dsl", ExternalKind::Func),
         ("m_gp_pointer", ExternalKind::Func),
     ]);
+    if motion.tap_position {
+        required.insert("m_gp_tap_positions", ExternalKind::Func);
+    }
     if motion.reorder {
         for name in [
             "m_order_reset",
@@ -117,6 +231,12 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         if let Payload::ExportSection(exports) = section.map_err(|error| error.to_string())? {
             for export in exports {
                 let export = export.map_err(|error| error.to_string())?;
+                if !motion.tap_position && export.name == "m_gp_tap_positions" {
+                    return Err(format!(
+                        "{} includes tap positions. Use the default motion module for this app.",
+                        path.display()
+                    ));
+                }
                 if required.get(export.name) == Some(&export.kind) {
                     required.remove(export.name);
                 }
@@ -179,9 +299,12 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         let core = manifest(root).map_err(|error| error.to_string())?;
         let parts = install_core_parts(root, &core, Use::WebMotion, _app)
             .map_err(|error| error.to_string())?;
-        let file = parts["web-motion"]
-            .directory
-            .join(component_entry(Component::WebMotion, "any"));
+        let module = if motion.tap_position {
+            "motion-tap.wasm"
+        } else {
+            component_entry(Component::WebMotion, "any")
+        };
+        let file = parts["web-motion"].directory.join(module);
         return read_module(&file, motion);
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -196,8 +319,16 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
     if !root.join("web/motion/Cargo.toml").is_file() {
         return read_module(&target.join(wasm), motion);
     }
+    let target = if motion.tap_position {
+        target.join("tap-position")
+    } else {
+        target
+    };
     let (target, mut cargo) =
         motion_build(root, &target).map_err(|e| format!("Cannot read motion sources: {e}"))?;
+    if motion.tap_position {
+        cargo.args(["--features", "tap-position"]);
+    }
     let module = target.join(wasm);
     if let Ok(bytes) = read_module(&module, motion) {
         return Ok(bytes);
@@ -231,7 +362,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     }
     "let $motion,$motionClosed=false;function retireMotion(){$motionClosed=true;$motion?.close();$motion=null;r.removeEventListener('exact-retire',retireMotion);removeEventListener('pagehide',motionHide);}function motionHide(e){if(!e.persisted)retireMotion();}\
     r.addEventListener('exact-retire',retireMotion);addEventListener('pagehide',motionHide);\
-    import('/exact-motion.mjs').then(m=>m.mountMotion(r)).then(h=>{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}).catch(e=>{if(!$motionClosed)console.error('Exact motion startup failed',e);});"
+    (()=>import('/exact-motion.mjs'))().then(m=>m.mountMotion(r)).then(h=>{if($motionClosed||hidden||!r.isConnected)h.close();else $motion=h;}).catch(e=>{if(!$motionClosed)console.error('Exact motion startup failed',e);});"
         .into()
 }
 
@@ -244,7 +375,6 @@ pub(crate) fn dynamic_style(
     census: &mut crate::census::Census,
     site: &str,
 ) -> Result<Option<String>, String> {
-    use exact_kernel_style::StyleId;
     let (prop, unit) = match StyleId::from_bit(b.id.into()) {
         Some(StyleId::Translate) => ("translate", ""),
         Some(StyleId::TranslatePercent | StyleId::TranslateZ) => {
@@ -256,6 +386,7 @@ pub(crate) fn dynamic_style(
         Some(StyleId::Height) => ("height", "px"),
         _ => return Ok(None),
     };
+    plan.facts.live_rows.borrow_mut().motion = true;
     let value = census.expression(plan, b.expr, scope, site);
     let expr = if unit.is_empty() {
         format!("$mcss('{prop}',{value})")
@@ -334,7 +465,10 @@ mod tests {
     #[test]
     fn apple_gestures_builds_on_static_web_with_motion_runtime() {
         let html = publish("apple-gestures", true);
-        assert!(html.contains("/exact-motion.mjs"), "{html}");
+        assert!(
+            html.contains("(()=>import('/exact-motion.mjs'))()"),
+            "{html}"
+        );
         for gesture in [
             "swipe(both, knee=64, commit=110, resistance=0.2)",
             "detents(translate, -220, -110, 0, resistance=0.2, scroll=handoff)",

@@ -11,6 +11,14 @@ use crate::{
 use contract_syntax::{Expr, File, Node, Span, Stmt, TypeExpr};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) fn media_viewport(file: &File) -> Option<Box<(u32, String)>> {
+    let (slot, resource) = file.media_viewport()?;
+    let TypeExpr::Named(shape, _) = &resource.shape else {
+        return None;
+    };
+    Some(Box::new((slot as u32, shape.clone())))
+}
+
 impl Shapes {
     /// Resolve `action(T1, T2, ...)` or `action()` into `Ty::Action(Some(Vec<Ty>))`.
     pub(crate) fn resolve_action_ty(&self, params: &[TypeExpr]) -> Result<Ty, TypeError> {
@@ -25,16 +33,8 @@ impl Shapes {
 /// Children are views over their props, checked standalone before the
 /// root inlines them, so an error in a child is reported in its own terms.
 pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
-    // A child may own `state`, `derive`, `action`, and its instance's own
-    // `resource`s and `mutation`s (LLP 1017 P4c; LLP 1172.013 E9), which
-    // inlining lifts into the root a row per use; never a `task`: only the
-    // root has a clock.
     for c in file.components.iter().skip(1) {
         let is_route_comp = types.shapes.route_components.contains(&c.name);
-        let data = c
-            .resources
-            .iter()
-            .any(|r| !contract_syntax::inline::reads_device(r));
         // A host's source has one answer for the app; a row per use would
         // ask it once for each instance.
         // A device fact's value is the same for every instance, gated or
@@ -43,33 +43,14 @@ pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
             !contract_syntax::inline::device_fact(r) && exact_plan::host_owned_source(&r.source)
         });
         if let Some(r) = host.filter(|_| !is_route_comp) {
-            let root = crate::tasks::declared_name(&file.components[0]);
-            let child = crate::tasks::declared_name(c);
+            let root = file.components[0].declared_name();
+            let child = c.declared_name();
             sink.push(TypeError::new("type-child-resource", format!(
                     "`{}` is the host's, one answer for the app, so only the root (`{root}`) may declare a resource of it; `{}` is a child. Declare `resource {} = {}(…)` in `{root}` and pass `{}` its value as a prop",
                     r.source, child, r.name, r.source, child
                 ), r.span));
         }
-        if let Some(task) = c.tasks.first() {
-            sink.push(TypeError::new(
-                "type-child-resource", // The rule and the root lead: a root written
-                // below its helpers reads as the child.
-                crate::tasks::child_owns(crate::tasks::declared_name(&file.components[0]), c),
-                task.span,
-            ));
-        }
-        if is_route_comp && data {
-            let state_names: BTreeSet<&str> = c.states.iter().map(|s| s.name.as_str()).collect();
-            let resolved_derives = contract_syntax::inline::resolved_derives(c).unwrap_or_default();
-            let state_derives: BTreeSet<&str> = resolved_derives
-                .iter()
-                .filter(|(_, e)| {
-                    e.walk().any(
-                        |n| matches!(n, Expr::Ident(id, _) if state_names.contains(id.as_str())),
-                    )
-                })
-                .map(|(d, _)| d.name.as_str())
-                .collect();
+        if is_route_comp {
             for r in c
                 .resources
                 .iter()
@@ -84,30 +65,6 @@ pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
                         ),
                         r.span,
                     ));
-                }
-                let reads = r.request_reads();
-                for expr in r
-                    .args
-                    .iter()
-                    .chain(&r.gate)
-                    .chain(r.pages.iter().map(|p| &p.next))
-                {
-                    if let Some(bad) = expr.walk().find_map(|n| match n {
-                        Expr::Ident(id, sp)
-                            if reads.contains(id)
-                                && (state_names.contains(id.as_str())
-                                    || state_derives.contains(id.as_str())) =>
-                        {
-                            Some((id.as_str(), *sp))
-                        }
-                        _ => None,
-                    }) {
-                        sink.push(TypeError::new("type-route-resource-state", format!(
-                                "route resource `{}` cannot read visit-local state `{}`: pass it as a route query parameter or root state",
-                                r.name, bad.0
-                            ), bad.1));
-                        break;
-                    }
                 }
             }
         }
@@ -127,10 +84,12 @@ pub(crate) fn check_root(
     sink: &mut Sink,
 ) -> usize {
     let index = uses::component_index(file);
+    crate::slots::check(file, &index, sink);
     for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
         let scope = types.component_scope(c, ct);
         uses::walk_uses(&c.view, &scope, types, file, &index, true, sink);
     }
+    routes::check_params(file, types, &index, sink);
     let independent = sink.errors.len();
     let expansion = component::Expansion::checked(expanded, file, types);
     types.components[0] =
@@ -153,7 +112,7 @@ pub(crate) fn check_root(
     });
     let root = &file.components[0];
     uses::walk_uses(&root.view, &scope, types, file, &index, true, sink);
-    for b in &root.provides {
+    for b in root.provider_bindings() {
         sink.keep(infer(&b.expr, &scope, &types.shapes));
     }
     sink.keep_unit(check_injects(
@@ -958,9 +917,22 @@ fn check_preview_nodes(nodes: &[Node], scope: &Scope, types: &Types, file: &File
                 check_preview_nodes(then, scope, types, file, sink);
                 check_preview_nodes(otherwise, scope, types, file, sink);
             }
-            Node::Each { list, body, .. } => {
-                sink.keep(infer(list, scope, &types.shapes));
-                check_preview_nodes(body, scope, types, file, sink);
+            Node::Each {
+                var,
+                index,
+                list,
+                key,
+                body,
+                ..
+            } => {
+                let mut inner = scope.clone();
+                inner.push_each_of(
+                    var,
+                    index.as_deref(),
+                    sink.keep(infer(list, scope, &types.shapes)),
+                );
+                crate::match_arms::check_each_key(key, &inner, &types.shapes, sink);
+                check_preview_nodes(body, &inner, types, file, sink);
             }
             Node::Match {
                 subject,

@@ -66,23 +66,20 @@
   let flags = node.flags
   let policy = flags & SceneFlag.fieldPolicy != 0
   let enabled = spec.enabled && appOpenDialogsCount(host) == 0
-  let editable =
-    enabled && flags & SceneFlag.fieldReadonly == 0
-    && (!policy
-      || flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0)
+  let editable = enabled && macFieldAllowsEditing(flags)
   if field.isEnabled != enabled {
     field.isEnabled = enabled
     if !enabled { field.retireFocus() }
   }
   if field.isEditable != editable { field.isEditable = editable }
-  field.changeOnly =
-    policy && flags & SceneFlag.fieldInput == 0 && flags & SceneFlag.fieldChange != 0
+  field.changeOnly = policy && flags & SceneFlag.fieldInput == 0
   if macFieldSettled(host, node) { field.applyControlledValue(scene.text(spec.nodeId)) }
   return item
 }
 
 final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine {
   let selectionWatch = MacFieldSelection()
+  let composition = MacComposition()
   weak var owner: SessionView?
   let nodeId: UInt32
   let generation: UInt32
@@ -116,6 +113,7 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   // Revoking a target also revokes its focus visit. A late delegate call from a detached
   // field must never end the replacement editor's visit.
   func retireFocus(detaching: Bool = false) {
+    composition.stop()
     clearVisit()
     // Revise ownership before aborting. AppKit can synchronously call the delegate
     // while this item is still in the toolbar and the node remains valid inline.
@@ -136,6 +134,7 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   }
 
   func controlTextDidBeginEditing(_ obj: Notification) {
+    composition.focus(self, activeEditor)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
 

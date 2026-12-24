@@ -3,7 +3,6 @@
 
 use crate::Session;
 use exact_core_plan::host_facts::HostFacts;
-use exact_engine_api::Verdict;
 
 /// Maximum finite clock value in milliseconds (`2^53 - 1`, IEEE 754 exact integer ceiling).
 pub const MAX_WALL_CLOCK_MS: f64 = 9_007_199_254_740_991.0;
@@ -25,41 +24,56 @@ pub struct WallClockSample {
     pub utc_offset_minutes: f64,
     /// IANA time zone identifier (`TimeZone.getDefault().id`, e.g. `"Asia/Singapore"`).
     pub time_zone: String,
-    /// BCP 47 display locale tag (`Locale.getDefault(Category.DISPLAY).toLanguageTag()`).
+    /// Display tag followed, for a localized plan, by the comma-separated LocaleList.
     pub locale: String,
     /// BCP 47 formatting locale tag (`Locale.getDefault(Category.FORMAT).toLanguageTag()`).
     pub format_locale: String,
+    /// Installed version name and decimal version code, supplied only at launch.
+    pub installed_version: Option<(String, String)>,
 }
 
 impl WallClockSample {
     /// Apply validated wall-clock and place fields onto `facts`, subtracting `elapsed_ms` to
     /// derive `epoch_at_zero`. Unavailable or malformed fields preserve the existing values.
     fn apply(&self, facts: &mut HostFacts, elapsed_ms: f64) {
-        if (0.0..=MAX_WALL_CLOCK_MS).contains(&self.epoch_ms)
-            && self.utc_offset_minutes.abs() <= MAX_UTC_OFFSET_MINUTES
-        {
+        if (0.0..=MAX_WALL_CLOCK_MS).contains(&self.epoch_ms) {
             let elapsed = if elapsed_ms.is_finite() && elapsed_ms >= 0.0 {
                 elapsed_ms
             } else {
                 0.0
             };
             let next_epoch = (self.epoch_ms - elapsed).max(0.0);
-            let next_offset = if self.utc_offset_minutes == 0.0 {
-                0.0
-            } else {
-                self.utc_offset_minutes
-            };
             if (facts.epoch_at_zero - next_epoch).abs() >= EPOCH_JITTER_MS
                 || (facts.epoch_at_zero == 0.0 && next_epoch > 0.0)
             {
                 facts.epoch_at_zero = next_epoch;
             }
-            facts.utc_offset = next_offset;
+        }
+        if self.utc_offset_minutes.abs() <= MAX_UTC_OFFSET_MINUTES {
+            facts.utc_offset = if self.utc_offset_minutes == 0.0 {
+                0.0
+            } else {
+                self.utc_offset_minutes
+            };
         }
         if valid_time_zone(&self.time_zone) {
             facts.time_zone.clone_from(&self.time_zone);
         }
-        let locale = normalize_locale_tag(&self.locale);
+        let display = self.locale.as_str();
+        #[cfg(any(not(exact_core_product), exact_localized))]
+        let display = if let Some((first, _)) = display.split_once(',') {
+            // The display category can override the first system preference.
+            facts.preferred_languages = display
+                .split(',')
+                .filter_map(normalize_locale_tag)
+                .collect();
+            facts.preferred_languages.dedup();
+            first
+        } else {
+            facts.preferred_languages.clear();
+            display
+        };
+        let locale = normalize_locale_tag(display);
         if let Some(loc) = &locale {
             facts.locale.clone_from(loc);
             facts.resolved_locale.clone_from(loc);
@@ -105,6 +119,8 @@ fn copy_wall_clock_facts(dst: &mut HostFacts, src: &HostFacts) {
     dst.utc_offset = src.utc_offset;
     dst.time_zone.clone_from(&src.time_zone);
     dst.locale.clone_from(&src.locale);
+    #[cfg(any(not(exact_core_product), exact_localized))]
+    dst.preferred_languages.clone_from(&src.preferred_languages);
     dst.format_locale.clone_from(&src.format_locale);
     dst.resolved_locale.clone_from(&src.resolved_locale);
 }
@@ -114,12 +130,19 @@ pub(crate) fn launch_facts(
     sample: Option<WallClockSample>,
 ) -> HostFacts {
     let mut facts = HostFacts::default();
-    if let Some(sample) =
-        sample.filter(|_| exact_origin_state::time::reads_wall_clock(engine.plan()))
-    {
+    let Some(sample) = sample else { return facts };
+    let clock = exact_origin_state::time::reads_wall_clock(engine.plan());
+    let version = exact_core_plan::host_facts::reads_bundle_version(engine.plan());
+    if clock || version {
         engine.update_host_facts(|dst| {
-            sample.apply(dst, 0.0);
-            copy_wall_clock_facts(&mut facts, dst);
+            if clock {
+                sample.apply(dst, 0.0);
+                copy_wall_clock_facts(&mut facts, dst);
+            }
+            if let Some((name, code)) = sample.installed_version.as_ref().filter(|_| version) {
+                dst.delivery.version.clone_from(name);
+                dst.delivery.build_number.clone_from(code);
+            }
         });
     }
     facts
@@ -149,15 +172,16 @@ impl Session {
         if candidate == self.wall_clock {
             return false;
         }
-        let verdict = self
-            .engine
-            .update_host_facts(|facts| copy_wall_clock_facts(facts, &candidate));
-        if verdict == Verdict::Accepted {
-            self.wall_clock = candidate;
+        let Ok(changed) = self.engine.try_update_host_facts(|facts| {
+            copy_wall_clock_facts(facts, &candidate);
+            Ok(())
+        }) else {
+            return false;
+        };
+        self.wall_clock = candidate;
+        if changed {
             self.pump_loader(loader_now_ms);
-            true
-        } else {
-            false
         }
+        changed
     }
 }

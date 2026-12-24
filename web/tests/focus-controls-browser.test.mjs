@@ -1,3 +1,4 @@
+import {registerPublishedRows} from './support/published-rows.mjs';
 import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
@@ -8,7 +9,11 @@ import {basename, resolve} from 'node:path';
 import {brotliCompressSync, constants as compression} from 'node:zlib';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
-import {byTestId, dialogCopySource, frameOfDialogs, openDialogs, registerDialogRegressions} from './support/dialog-regressions.mjs';
+import {registerScrollCommands} from './support/scroll-commands.mjs';
+import {
+  byTestId, dialogCopySource, dialogRelations, duplicateDialog, frameOfDialogs, openDialogs, outsideDialog,
+  registerDialogRegressions,
+} from './support/dialog-regressions.mjs';
 
 const modes = ['release', 'development'];
 const kinds = ['input', 'textarea', 'button', 'row', 'mounted', 'absent', 'disabled', 'hidden', 'aria-hidden'];
@@ -58,13 +63,13 @@ function blurSource(events = '') {
     '      button "Drop" testId="drop" press=drop retainFocus=true\n' + readLog;
 }
 
-function editorSource(kind, hold, {text = 'abcdef', events = '', siblings = 8} = {}) {
+function editorSource(kind, hold, {text = 'abcdef', events = '', siblings = 8, parent = column} = {}) {
   return app + withEvents(events) +
     `  state draft = ${JSON.stringify(text)}\n  state rows = ${JSON.stringify(Array.from({length:siblings}, (_, i) => String(i)))}\n` +
     '  action write(v: string):\n    draft = v\n    events = events + "input;"\n' +
     '  action press:\n    events = events + "press;"\n' +
     '  action rewrite:\n    draft = "abcXYZdef"\n    events = events + "rewrite;"\n' +
-    column + `      ${kind} id="entry" aria-label="Draft" value=draft input=write ${focusEvents}\n` +
+    parent + `      ${kind} id="entry" aria-label="Draft" value=draft input=write ${focusEvents}\n` +
     `      button "Toolbar" testId="toolbar" press=press${hold ? ' retainFocus=true' : ''}\n` +
     `      button "Rewrite" testId="rewrite" press=rewrite${hold ? ' retainFocus=true' : ''}\n` + readLog +
     '      text draft testId="draft"\n      for item in rows key=item:\n        text "Row" testId="retained"\n';
@@ -114,7 +119,7 @@ async function publish(mode, source, exact = publisher, {fragment, refused, insp
   return product;
 }
 
-async function page(mode, source, run, {seed = html => html, cold = false, path = '/', onRequest, exact} = {}) {
+async function page(mode, source, run, {seed = html => html, cold = false, path = '/', file: published, onRequest, exact} = {}) {
   const product = typeof source === 'string' ? await publish(mode, source, exact) : source;
   const server = Bun.serve({hostname:'127.0.0.1',port:0, fetch(request) {
     const path = new URL(request.url).pathname;
@@ -122,7 +127,7 @@ async function page(mode, source, run, {seed = html => html, cold = false, path 
     if (response) return response;
     if (path === '/favicon.ico') return new Response(null, {status:204});
     if (!path.endsWith('.js') && !path.endsWith('.json')) {
-      const file = path === '/' ? product.html : readFileSync(resolve(product.output, '.' + path, 'index.html'), 'utf8');
+      const file = path === '/' ? product.html : readFileSync(resolve(product.output, published ?? `.${path}/index.html`), 'utf8');
       const html = cold ? file.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '') : seed(file);
       return new Response(html, {headers:{'content-type':'text/html'}});
     }
@@ -354,7 +359,8 @@ function compositionFailures(before, frame) {
 }
 
 for (const mode of modes) {
-  registerSelectionRegressions({mode, app, column, page, key, activeTestId, read, readLog, press, patch});
+  registerSelectionRegressions({mode, app, column, editorSource, page, publish, key, activeTestId, read, readLog, press, patch});
+  registerPublishedRows({mode, page, press, publish});
 
   test(`${mode} focus commands read the committed DOM in the input task`, async () => {
     const accepted = [];
@@ -392,22 +398,23 @@ for (const mode of modes) {
 
   test(`${mode} toolbar press keeps pointer focus and remains keyboard accessible`, async () => {
     let accepted = 0;
-    for (const kind of fieldKinds) for (const hold of [false, true]) for (const act of activations) {
-      const keyboard = act === 'Enter' || act === 'Space';
-      const {before, frame, dom} = await page(mode, editorSource(kind, hold), async p => {
+    for (const kind of fieldKinds) for (const scope of ['none', 'button', 'column']) for (const act of activations) {
+      const parent = scope === 'column' ? '  view:\n    column retainFocus=true:\n' : column;
+      const source = events => editorSource(kind, scope === 'button', {events, parent});
+      const {before, frame, dom} = await page(mode, source(), async p => {
         await selectText(p);
         expect(await read(p)).toMatchObject({active:'entry', selection:[1, 2, 'forward'], events:'focus;'});
         const before = await project(p);
         if (act === 'mouse') await p.evaluate(`document.querySelector('[data-testid=toolbar]').addEventListener('pointerdown',e=>e.stopPropagation())`);
         const frame = await activateToolbar(p, act);
-        expect(toolbarFailures(frame, hold && !keyboard), `${kind} ${hold} ${act}`).toEqual([]);
+        expect(toolbarFailures(frame, scope !== 'none' && ['mouse', 'touch'].includes(act)), `${kind} ${scope} ${act}`).toEqual([]);
         return {before, frame, dom:await project(p)};
       });
-      await agreesWithCold(mode, editorSource(kind, hold, {events:'focus;'}), before);
-      await agreesWithCold(mode, editorSource(kind, hold, {events:frame.events}), dom);
+      await agreesWithCold(mode, source('focus;'), before);
+      await agreesWithCold(mode, source(frame.events), dom);
       accepted++;
     }
-    expect(accepted).toBe(16);
+    expect(accepted).toBe(24);
   }, 120000);
 
   test(`${mode} input rewrites carry the caret past visible changes only`, async () => {
@@ -458,7 +465,7 @@ for (const mode of modes) {
     ['toolbar gains touch focus', editorSource('input', true),
       async p => {await selectText(p); return activateToolbar(p, 'touch');},
       frame => toolbarFailures(frame, true),
-      patch('if(button&&r.contains(button)', "if(event.pointerType!=='touch'&&button&&r.contains(button)"),
+      patch('if(scope&&r.contains(scope)', "if(event.pointerType!=='touch'&&scope&&r.contains(scope)"),
       ['active element', 'event order']],
     ['toolbar loses its Tab stop', editorSource('input', true),
       async p => {await selectText(p); return activateToolbar(p, 'Enter');},
@@ -655,7 +662,7 @@ async function commandWork(siblings, selection, seed = html => html) {
   }
   if (selection === 'dialog') {
     source = source.replace(column, '  action open\n    showModal("confirm")\n' + column)
-      + '      button "Open" press=open\n      dialog id="confirm"\n        text "Confirm"\n';
+      + '      button "Open" press=open\n      dialog id="confirm" aria-label="Confirm"\n        text "Confirm"\n';
   }
   const fragment = selection === 'embedded' ? 'mount' : undefined;
   const product = await publish('development', source, undefined, {fragment});
@@ -857,7 +864,7 @@ test('publication selects only the requested helpers and records their bytes', a
     for (const [name, yes, no, marker] of [
       ['focus', focus, focus.replace('    focus("entry")\n', ''), 'function focusById('],
       ['blur', blur, blur.replaceAll('blur()', 'events = events'), 'function blurActive('],
-      ['retainFocus', retain, editorSource('input', false), 'button[data-exact-retain-focus]'],
+      ['retainFocus', retain, editorSource('input', false), '[data-exact-retain-focus]'],
       ['textarea', textarea, textarea.replace(' value=draft', ''), 'function writeTextarea('],
       ['scopedDialog', dialog, dialogControl, 'r.getRootNode().getElementById(id)'],
     ]) {
@@ -882,15 +889,14 @@ test('publication selects only the requested helpers and records their bytes', a
     })));
 });
 
-
 test('publications without focus helpers match the base publisher digests', async () => {
   const digest = html => createHash('sha256').update(html).digest('hex');
   const fixtures = [
     ['apps/hello', helloPublication.hello],
     // This dialog has no mutations. Its release page omits the write queue.
     ['apps/web-fixture/dialog-command', {
-      release: '316b20a34f9e4a227e2aac80b9bebdfbc79d9011c835cdf228ae116917c78a02',
-      development: '5d1cf987227377895e0b76596e2c245ab5830b78c86bf585d34c6d731dc6bccc',
+      release: '3bd639c6926bd2ba2f51292e71e90005abed230447c4620ad6d9f43bd4a0f911',
+      development: '2108a7342d295e80e29c8323fef22033b9a34555a8ee99d424885b30ea9abad7',
     }],
   ];
   for (const [fixture, expected] of fixtures) {
@@ -1040,7 +1046,7 @@ for (const mode of modes) {
         (blurFirst ? '    blur()\n    showModal("confirm")\n' : '    showModal("confirm")\n    blur()\n') +
         column + `      input id="origin" aria-label="Origin"
       button "Open" testId="open" press=open retainFocus=true
-      dialog id="confirm"
+      dialog id="confirm" aria-label="Confirm"
         input id="answer" aria-label="Answer" autofocus=true
 `;
       await page(mode, source, async p => {
@@ -1062,7 +1068,7 @@ for (const mode of modes) {
 ` + column + `      input id="origin" aria-label="Origin"
       button "Open" testId="open" press=open retainFocus=true
       text \`\${count}\` testId="count"
-      dialog id="confirm"
+      dialog id="confirm" aria-label="Confirm"
         text "Confirm"
 `;
     await page(mode, source, async p => {
@@ -1130,7 +1136,7 @@ for (const mode of modes) {
     const plain = app + column + '      text "Visible"\n';
     const dead = plain + '      if false\n        button "Unreachable" retainFocus=true\n';
     const html = (await publish(mode, dead)).html;
-    expect(html, 'unreachable retaining button must ship no listener').not.toContain('button[data-exact-retain-focus]');
+    expect(html, 'unreachable retaining button must ship no listener').not.toContain('[data-exact-retain-focus]');
     if (mode === 'release') expect(html, 'unreachable retaining button must be byte-free')
       .toBe((await publish(mode, plain)).html);
   });
@@ -1204,8 +1210,6 @@ for (const mode of modes) {
 }
 
 const workspace = 'panes-workspace';
-const dialogRelations = async p => (await frameOfDialogs(p)).map(([name,id,open,popover,...refs]) =>
-  [name, open, popover, refs.length, refs.every(ref => ref === id)]);
 const activeDialogOpener = `typeof document.querySelector('${byTestId(workspace + '-open')}')?.onclick==='function'`;
 const dialogScene = async p => [
   await dialogRelations(p),
@@ -1230,14 +1234,10 @@ async function checkOwnDialog(p, prefix) {
 }
 
 const refusalCases = [
-  ['another component copy', '"right-confirmation"', 'dialog', 'left',
-    `browser Command showModal target "right-confirmation" is outside the handler's dialog copy. Put the dialog in the component that opens it.`],
-  ['another row', '"left-confirmation"', 'row', 'left',
-    `browser Command showModal target "left-confirmation" is outside the handler's dialog copy. Put the dialog in the component that opens it.`],
-  ['another arm', '"left-confirmation"', 'arm', 'left',
-    `browser Command showModal target "left-confirmation" is outside the handler's dialog copy. Put the dialog in the component that opens it.`],
-  ['two dialog declarations', '"left-confirmation"', 'duplicate', 'left',
-    'browser Command showModal target "left-confirmation" is declared by more than one dialog in this copy. Give each dialog a distinct id.'],
+  ['another component copy', '"right-confirmation"', 'dialog', 'left', outsideDialog('right-confirmation')],
+  ['another row', '"left-confirmation"', 'row', 'left', outsideDialog('left-confirmation')],
+  ['another arm', '"left-confirmation"', 'arm', 'left', outsideDialog('left-confirmation')],
+  ['two dialog declarations', '"left-confirmation"', 'duplicate', 'left', duplicateDialog('left-confirmation')],
   ['state argument', 'target', 'dialog', 'left',
     'browser Command showModal needs a constant target id. Pass a literal id or a component prop that expands to one.'],
   ['row argument', 'item', 'rowArgument', 'left',
@@ -1249,7 +1249,7 @@ const refusalCases = [
 ];
 
 function dialogRefusalSource(argument, layout, left) {
-  const dialog = 'dialog id=`${prefix}-confirmation`';
+  const dialog = 'dialog id=`${prefix}-confirmation` aria-label="Confirmation"';
   const button = layout === 'rowArgument' ? 'button "Open" press=confirm(item)' : 'button "Open" press=confirm';
   const view = {
     dialog: [button, dialog],
@@ -1279,11 +1279,12 @@ ${view.map(line => '      ' + line).join('\n')}
 
 component Other:
   view:
-    dialog id="right-confirmation"
+    dialog id="right-confirmation" aria-label="Right confirmation"
 `;
 }
 
 registerDialogRegressions({modes, page, publish, publisher, press, pointerAt, replaceOnce});
+registerScrollCommands({modes, page, publisher:() => publisher, temp:() => temp});
 
 for (const mode of modes) {
   test(`${mode} a nested pane opens and closes only its own dialog`, async () => {

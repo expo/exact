@@ -12,15 +12,26 @@ type Members<'a> = Vec<(&'a Modes, bool, &'a String)>;
 /// digest. With no header, the one candidate (a kept export, or the design's)
 /// with the file's contexts; more than one is refused, since the file's
 /// values cannot tell an edit from another export's.
-fn baseline_for(incoming: &Value, kept: &[String], fresh: &str) -> Result<String, String> {
+fn baseline_for(
+    incoming: &Value,
+    kept: &[String],
+    fresh: &str,
+    refuse: &dyn Fn(String) -> Vec<Diagnostic>,
+) -> Result<Value, Vec<Diagnostic>> {
     if let Some(d) = header(incoming).and_then(|h| h["digest"].as_str()) {
-        if let Some(b) = kept.iter().find(|b| digest(b).as_deref() == Some(d)) {
-            return Ok(b.clone());
+        for b in kept {
+            if let Ok(doc) = serde_json::from_str::<Value>(b) {
+                if header(&doc).and_then(|h| h["digest"].as_str()) == Some(d) {
+                    return Ok(doc);
+                }
+            }
         }
-        if digest(fresh).as_deref() == Some(d) {
-            return Ok(fresh.to_string());
+        if let Ok(doc) = serde_json::from_str::<Value>(fresh) {
+            if header(&doc).and_then(|h| h["digest"].as_str()) == Some(d) {
+                return Ok(doc);
+            }
         }
-        return Err(format!("no baseline for this export: it came from the design at digest {d}, which no kept export here and not the design as it is has; export again, and make the edits in that file"));
+        return Err(refuse(format!("no baseline for this export: it came from the design at digest {d}, which no kept export here and not the design as it is has; export again, and make the edits in that file")));
     }
     let keys = |doc: &Value| {
         doc["modifiers"]["mode"]["contexts"]
@@ -28,20 +39,22 @@ fn baseline_for(incoming: &Value, kept: &[String], fresh: &str) -> Result<String
             .map(|c| c.keys().cloned().collect::<Vec<_>>())
     };
     let theirs = keys(incoming);
-    let mut found: Vec<&str> = Vec::new();
+    let mut found = None;
     let mut digests: Vec<Option<String>> = Vec::new();
     for b in kept.iter().map(String::as_str).chain([fresh]) {
-        let doc: Value = serde_json::from_str(b).map_err(|e| format!("a baseline: {e}"))?;
-        let d = digest(b);
+        let doc: Value = serde_json::from_str(b).map_err(|e| refuse(format!("a baseline: {e}")))?;
+        let d = header(&doc)
+            .and_then(|h| h["digest"].as_str())
+            .map(str::to_string);
         if keys(&doc) == theirs && !digests.contains(&d) {
             digests.push(d);
-            found.push(b);
+            found.get_or_insert(doc);
         }
     }
-    match found.as_slice() {
-        [one] => Ok(one.to_string()),
-        [] => Err("no baseline for this export: its header is gone and no kept export, nor the design, has its contexts; export again".into()),
-        _ => Err("no baseline for this export: its header is gone, and more than one export it could have come from is kept (the design changed since it was written); export again, and make the edits in that file".into()),
+    match digests.len() {
+        1 => Ok(found.expect("one matching digest")),
+        0 => Err(refuse("no baseline for this export: its header is gone and no kept export, nor the design, has its contexts; export again".into())),
+        _ => Err(refuse("no baseline for this export: its header is gone, and more than one export it could have come from is kept (the design changed since it was written); export again, and make the edits in that file".into())),
     }
 }
 
@@ -98,8 +111,9 @@ fn reimport_within(
     let refuse = |m: String| vec![Diagnostic::new("forma-export-import", m, 1, 1)];
     let doc: Value = crate::import::dtcg_doc(incoming, &refuse)?;
     let cur = crate::check(current, vocab)?;
+    // Every baseline requires an exportable current design within the work limit.
     let fresh = dtcg(&cur, vocab)?;
-    let baseline = match explicit {
+    let base: Value = match explicit {
         Some(b) => {
             let (theirs, ours): (Value, Value) = (
                 crate::import::dtcg_doc(b, &|m| refuse(format!("the baseline: {m}")))?,
@@ -108,21 +122,31 @@ fn reimport_within(
             );
             // Each context's name, tuple and scheme, and the axes, the design's
             // own: a recognised digest over a forged mapping plans nothing.
-            let axes = |d: &Value| header(d).map(|h| h["axes"].clone());
+            fn header_axes(d: &Value) -> Option<&Value> {
+                header(d).map(|h| &h["axes"])
+            }
             if context_map(&theirs).is_none()
                 || context_map(&theirs) != context_map(&ours)
-                || axes(&theirs) != axes(&ours)
+                || header_axes(&theirs) != header_axes(&ours)
             {
                 return Err(refuse(
                     "pull first: the baseline's axes or contexts are not the design's".into(),
                 ));
             }
-            b.to_string()
+            theirs
         }
-        None => baseline_for(&doc, kept, &fresh).map_err(refuse)?,
+        None => baseline_for(&doc, kept, &fresh, &refuse)?,
     };
-    let base: Value = serde_json::from_str(&baseline)
-        .map_err(|e| refuse(format!("the baseline: not JSON: {e}")))?;
+    let file = header(&doc);
+    let curves = header(&base)
+        .filter(|saved| file.is_none_or(|h| h["digest"] == saved["digest"]))
+        .map(|saved| {
+            (
+                file.map_or(&Value::Null, |h| &h["bezierSources"]),
+                &saved["bezierSources"],
+            )
+        })
+        .filter(|(a, b)| a != b);
     let contexts =
         context_map(&base).ok_or_else(|| refuse("the baseline is no Forma export".into()))?;
     let axes = header(&base)
@@ -159,28 +183,38 @@ fn reimport_within(
             }
         }
     }
-    let base_of = |modes: &Modes| -> Modes {
-        modes
-            .iter()
-            .map(|(a, v)| match under.contains(&a.as_str()) {
-                true => (
-                    a.clone(),
-                    defaults
-                        .iter()
-                        .find(|(d, _)| *d == a)
-                        .map_or(v.clone(), |(_, dv)| dv.to_string()),
-                ),
-                false => (a.clone(), v.clone()),
-            })
-            .collect()
-    };
-    let tuple_of = |modes: &Modes| tuples.iter().find(|(m, _)| m == modes);
-    let modes_of = |context: &str| {
-        tuples
-            .iter()
-            .find(|(_, s)| s.iter().any(|c| c == context))
-            .map(|(m, _)| m.clone())
-    };
+    let tuple_index: HashMap<&Modes, usize> = tuples
+        .iter()
+        .enumerate()
+        .map(|(i, (m, _))| (m, i))
+        .collect();
+    let context_info: HashMap<&str, (usize, bool)> = contexts
+        .iter()
+        .filter_map(|(n, modes, dark)| tuple_index.get(modes).map(|&ti| (n.as_str(), (ti, *dark))))
+        .collect();
+    let base_tuple_idx: Vec<usize> = tuples
+        .iter()
+        .enumerate()
+        .map(|(ti, (modes, _))| {
+            if under.is_empty() {
+                return ti;
+            }
+            let bm: Modes = modes
+                .iter()
+                .map(|(a, v)| match under.contains(&a.as_str()) {
+                    true => (
+                        a.clone(),
+                        defaults
+                            .iter()
+                            .find(|(d, _)| *d == a)
+                            .map_or(v.clone(), |(_, dv)| dv.to_string()),
+                    ),
+                    false => (a.clone(), v.clone()),
+                })
+                .collect();
+            tuple_index.get(&bm).copied().unwrap_or(ti)
+        })
+        .collect();
     let mut names: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for all in theirs.values().chain(ours.values()) {
@@ -201,8 +235,8 @@ fn reimport_within(
     // The first context's first token of each name, and the design's own
     // tokens by name and by a role's spelling in any case, each the first.
     let mut first_of: HashMap<&str, &Value> = HashMap::new();
-    for (n, t) in ours.get(&first).into_iter().flatten() {
-        first_of.entry(n.as_str()).or_insert(t);
+    for (n, t) in ours.get(first.as_str()).into_iter().flatten() {
+        first_of.entry(n.as_str()).or_insert(*t);
     }
     let (mut declared_as, mut declared_any) = (HashMap::new(), HashMap::new());
     for (i, (t, checked)) in cur.design.tokens.iter().zip(&cur.tokens).enumerate() {
@@ -229,14 +263,15 @@ fn reimport_within(
     };
     let mut unmapped = Vec::new();
     // A context the export did not have: no tuple of the design.
-    let extra: Vec<&String> = theirs
+    let extra: Vec<&str> = theirs
         .keys()
+        .copied()
         .filter(|c| !contexts.iter().any(|(n, ..)| n == *c))
         .collect();
-    for c in &extra {
+    for &c in &extra {
         unmapped.push(Unmapped {
-            block: (*c).clone(),
-            name: (*c).clone(),
+            block: c.to_string(),
+            name: c.to_string(),
             value: String::new(),
             why: "a context the export did not have: its contexts are the design's tuples, and an axis is added to the design, not by re-import".into(),
             token: None,
@@ -253,34 +288,69 @@ fn reimport_within(
         if !in_base(name) {
             return refuse("", "not in the export it came from: a new token is added to the design, not by re-import");
         }
-        let missing: Vec<&str> = contexts
-            .iter()
-            .filter(|(c, ..)| value(&their, c, name).is_none())
-            .map(|(c, ..)| c.as_str())
-            .collect();
-        if missing.len() == contexts.len() {
+        // Reconstruct the value this file started with before testing
+        // for changes. A tool can leave the loss marker in either mode.
+        let curve = curves.and_then(|(incoming, saved)| {
+            let marked = |tokens: &Lasts, css: &str| {
+                contexts.iter().any(|(c, ..)| {
+                    tokens
+                        .get(c.as_str())
+                        .and_then(|all| all.get(name.as_str()))
+                        .is_some_and(|t| t["$extensions"]["exact"]["lossy"] == css)
+                })
+            };
+            let linear = || json!(crate::export_kinds::LINEAR);
+            match (incoming[name].as_str(), saved[name].as_str()) {
+                (None, Some(css)) if file.is_some() || marked(&their, css) => Some(linear()),
+                (Some(css), None)
+                    if marked(&our, css) && same(value(&our, &first, name)?, &linear()) =>
+                {
+                    Some(json!(crate::export_kinds::bezier(css)?))
+                }
+                _ => None,
+            }
+        });
+        let original = |c: &str| curve.as_ref().or_else(|| value(&our, c, name));
+        let mut missing_count = 0usize;
+        let mut first_missing: Option<&str> = None;
+        let mut any_changed = false;
+        for (c, ..) in &contexts {
+            let tv = value(&their, c, name);
+            if tv.is_none() {
+                missing_count += 1;
+                if first_missing.is_none() {
+                    first_missing = Some(c.as_str());
+                }
+            } else if !any_changed {
+                let ov = original(c);
+                if !matches!((tv, ov), (Some(a), Some(b)) if same(a, b)) {
+                    any_changed = true;
+                }
+            }
+        }
+        if missing_count == contexts.len() {
             return refuse(
                 "",
                 "not in the incoming file: a token is removed in the design, not by re-import",
             );
         }
-        if let Some(c) = missing.first() {
+        if let Some(c) = first_missing {
             return refuse(
                 c,
                 "missing from this context: each context of the export is a complete set",
             );
+        }
+        if !any_changed {
+            return Planned::Unchanged;
         }
         // The contexts the file changes, each read once (a context is asked
         // many times a token).
         let moved: std::collections::HashSet<&str> = contexts
             .iter()
             .map(|(c, ..)| c.as_str())
-            .filter(|c| !matches!((value(&their, c, name), value(&our, c, name)), (Some(a), Some(b)) if same(a, b)))
+            .filter(|c| !matches!((value(&their, c, name), original(c)), (Some(a), Some(b)) if same(a, b)))
             .collect();
         let changed = |context: &str| moved.contains(context);
-        if !contexts.iter().any(|(c, ..)| changed(c)) {
-            return Planned::Unchanged;
-        }
         // The design's own spelling: exactly, or a role's row in any case.
         let overrides = first_of
             .get(name.as_str())
@@ -339,8 +409,8 @@ fn reimport_within(
         // What a context should be: the file's where it changed, the design's
         // as it is where it did not, as text and as the colour it renders.
         let now_side = |context: &str| -> Option<(String, Option<Wide>)> {
-            let modes = modes_of(context)?;
-            let dark = contexts.iter().any(|(n, _, d)| n == context && *d);
+            let &(ti, dark) = context_info.get(context)?;
+            let modes = &tuples[ti].0;
             let pins: Vec<(&str, &str)> = modes
                 .iter()
                 .map(|(a, v)| (a.as_str(), v.as_str()))
@@ -361,8 +431,8 @@ fn reimport_within(
         };
         let want = |context: &str| -> Option<(String, Option<Wide>)> {
             if changed(context) {
-                let v = value(&their, context, name)?.clone();
-                Some((written_colour(&v)?, read(&v)))
+                let v = value(&their, context, name)?;
+                Some((written_colour(v)?, read(v)))
             } else {
                 now_side(context)
             }
@@ -389,7 +459,8 @@ fn reimport_within(
         };
         let line =
             |modes: &Modes, sides: &[String; 2], every: bool| -> Result<Op, (String, String)> {
-                let light = tuple_of(&base_of(modes)).map_or(&sides[0], |(_, s)| &s[0]);
+                let base_idx = tuple_index.get(modes).map(|&ti| base_tuple_idx[ti]);
+                let light = base_idx.map_or(&sides[0], |bi| &tuples[bi].1[0]);
                 let (Some(l), Some(d)) = (
                     side_of(modes, light, false),
                     side_of(modes, &sides[1], true),
@@ -399,9 +470,11 @@ fn reimport_within(
                         "a value this importer reads no colour from".into(),
                     ));
                 };
-                let off = modes.iter().any(|(a, v)| {
-                    under.contains(&a.as_str())
-                        && base_of(modes).iter().any(|(b, w)| b == a && w != v)
+                let off = base_idx.is_some_and(|bi| {
+                    let bm = &tuples[bi].0;
+                    modes.iter().any(|(a, v)| {
+                        under.contains(&a.as_str()) && bm.iter().any(|(b, w)| b == a && w != v)
+                    })
                 });
                 let when: Modes = modes
                     .iter()
@@ -435,8 +508,8 @@ fn reimport_within(
         let mut why = None;
         // A light side under an axis under scheme=dark shows its base's: an
         // edit there alone is no value of the design.
-        for (modes, sides) in &tuples {
-            let light = tuple_of(&base_of(modes)).map_or(&sides[0], |(_, s)| &s[0]);
+        for (ti, (_, sides)) in tuples.iter().enumerate() {
+            let light = &tuples[base_tuple_idx[ti]].1[0];
             if light != &sides[0] && changed(&sides[0]) && !changed(light) {
                 why = Some((sides[0].clone(), format!("the light side here is `{light}`'s: an axis under scheme=dark varies the dark side only")));
                 break;
@@ -460,6 +533,7 @@ fn reimport_within(
             }
         }
         let mut narrow: Vec<&Modes> = Vec::new();
+        let mut changed_lights = Vec::new();
         for (b, members) in &branches {
             if why.is_some() {
                 break;
@@ -492,17 +566,27 @@ fn reimport_within(
             };
             match (side_new(false), side_new(true)) {
                 (Ok(l), Ok(d)) => {
+                    if let Some(light) = &l {
+                        changed_lights.push((*b, light.clone()));
+                    }
                     let source = text_of(*b);
-                    let kept = |dark: bool| {
-                        sides_of(&source).map_or(source.clone(), |p| p[usize::from(dark)].clone())
+                    let pair = sides_of(&source);
+                    let was_single = pair.is_none();
+                    let [old_light, old_dark] = pair.unwrap_or_else(|| [source.clone(), source]);
+                    let l = l.unwrap_or(old_light);
+                    let d = d.unwrap_or(old_dark);
+                    // Under scheme=dark a single colour inherits its light side.
+                    // A pair must still follow a light edit in the same import.
+                    let single = if members.iter().all(|(_, dark, _)| *dark) {
+                        was_single
+                    } else {
+                        l == d
                     };
-                    let l = l.unwrap_or_else(|| kept(false));
-                    let d = d.unwrap_or_else(|| kept(true));
                     token_ops.push(Op::SetToken {
                         name: written.clone(),
                         when: b.map_or(Vec::new(), |w| decl.whens[w].conds.clone()),
-                        value: if l == d {
-                            l
+                        value: if single {
+                            d
                         } else {
                             format!("light-dark({l}, {d})")
                         },
@@ -519,25 +603,8 @@ fn reimport_within(
                 }
             }
         }
-        // A `when` naming an axis under scheme=dark keeps the light side of
-        // the line its tuples show light from: when that line's light moved,
-        // its own light follows.
-        let moved: Vec<(Option<usize>, String)> = token_ops
-            .iter()
-            .filter_map(|op| match op {
-                Op::SetToken { when, value, .. } => {
-                    let b = if when.is_empty() {
-                        None
-                    } else {
-                        decl.whens.iter().position(|w| &w.conds == when)
-                    };
-                    let light = sides_of(value).map_or(value.clone(), |p| p[0].clone());
-                    Some((b, light))
-                }
-                _ => None,
-            })
-            .collect();
-        for (w, line_w) in decl.whens.iter().enumerate() {
+        // An explicit light side under scheme=dark must follow its base.
+        for line_w in &decl.whens {
             if !line_w
                 .conds
                 .iter()
@@ -554,57 +621,85 @@ fn reimport_within(
                 continue;
             };
             let base_branch = branch(decl, &under, modes, false);
-            let own = text_of(Some(w));
-            let Some((_, light)) = moved.iter().find(|(b, l)| {
-                *b == base_branch && sides_of(&own).map_or(own.clone(), |p| p[0].clone()) != *l
-            }) else {
+            let Some((_, light)) = changed_lights.iter().find(|(b, _)| *b == base_branch) else {
                 continue;
             };
-            let dark = sides_of(&own).map_or(own.clone(), |p| p[1].clone());
-            match token_ops
-                .iter_mut()
-                .find(|op| matches!(op, Op::SetToken { when, .. } if *when == line_w.conds))
-            {
-                Some(Op::SetToken { value, .. }) => {
-                    let d = sides_of(value).map_or(value.clone(), |p| p[1].clone());
-                    *value = format!("light-dark({light}, {d})");
-                }
-                _ => token_ops.push(Op::SetToken {
+            let edit = token_ops.iter_mut().find_map(|op| match op {
+                Op::SetToken { when, value, .. } if *when == line_w.conds => Some(value),
+                _ => None,
+            });
+            let source = edit
+                .as_deref()
+                .map_or(line_w.value.value.trim(), String::as_str);
+            let dark = match sides_of(source) {
+                Some([old, _]) if old == *light => continue,
+                Some([_, dark]) => dark,
+                None if read_css(source).is_some() => continue,
+                // A reference can resolve to a pair. Keep it as the dark side.
+                None => source.to_string(),
+            };
+            let value = format!("light-dark({light}, {dark})");
+            match edit {
+                Some(edited) => *edited = value,
+                None => token_ops.push(Op::SetToken {
                     name: written.clone(),
                     when: line_w.conds.clone(),
-                    value: format!("light-dark({light}, {dark})"),
+                    value,
                     at: None,
                     comment: None,
                 }),
             }
         }
+        let wanted_pair: Vec<[Option<String>; 2]> = if narrow.is_empty() || why.is_some() {
+            Vec::new()
+        } else {
+            tuples
+                .iter()
+                .map(|(_, s)| [want(&s[0]).map(|(t, _)| t), want(&s[1]).map(|(t, _)| t)])
+                .collect()
+        };
         for modes in narrow {
             if why.is_some() {
                 break;
             }
-            let Some((_, sides)) = tuple_of(modes) else {
+            let Some(&mi) = tuple_index.get(modes) else {
                 continue;
             };
+            let sides = &tuples[mi].1;
             // Only the dark side moved: a `when` may name an axis under
             // scheme=dark; a light side can be told apart by the others only.
             let light_moved = changed(&sides[0]);
+            let want_self = &wanted_pair[mi];
             let others: Vec<&Modes> = tuples
                 .iter()
-                .map(|(m, _)| m)
-                .filter(|m| *m != modes)
-                .filter(|m| {
+                .enumerate()
+                .filter(|&(j, _)| j != mi)
+                .filter(|&(j, _)| {
                     // A tuple it must leave alone: one whose wanted value on a
                     // side differs from this tuple's.
-                    let (_, s) = tuple_of(m).expect("a tuple");
-                    [0, 1].iter().any(|&i| !matches!((want(&s[i]), want(&sides[i])), (Some((a, _)), Some((b, _))) if a == b))
+                    [0, 1].iter().any(|&side_i| {
+                        !matches!(
+                            (&wanted_pair[j][side_i], &want_self[side_i]),
+                            (Some(a), Some(b)) if a == b
+                        )
+                    })
                 })
+                .map(|(_, (m, _))| m)
                 .collect();
             let axes: Vec<&(String, String)> = modes
                 .iter()
                 .filter(|(a, _)| !(light_moved && under.contains(&a.as_str())))
                 .collect();
+            let queued: Vec<&Modes> = token_ops
+                .iter()
+                .filter_map(|op| match op {
+                    Op::SetToken { when, .. } if !when.is_empty() => Some(when),
+                    _ => None,
+                })
+                .collect();
             let mut found: Option<Modes> = None;
             let mut tried = 0; // (past SELECTORS, the line naming every axis)
+            let cost = tuples.len() * (1 + decl.whens.len() + token_ops.len());
             'size: for size in 0..=axes.len() {
                 for pick in crate::selectors::subsets(axes.len(), size) {
                     tried += 1;
@@ -614,27 +709,22 @@ fn reimport_within(
                     // candidates, the line naming every axis (the
                     // selector's rule); past the budget, the same, and the
                     // re-import is then refused in the budget's words.
-                    let cost = tuples.len() * (1 + decl.whens.len() + token_ops.len());
                     if tried > crate::selectors::SELECTORS
                         || crate::budget::spend(cost as u64).is_err()
                     {
                         break 'size;
                     }
-                    let conds: Modes = pick.iter().map(|&k| axes[k].clone()).collect();
-                    if conds.is_empty() {
+                    if pick.is_empty() {
                         continue;
                     }
-                    let holds = |m: &Modes| conds.iter().all(|c| m.contains(c));
+                    let holds = |m: &Modes| pick.iter().all(|&k| m.contains(axes[k]));
+                    let same_as_pick = |w: &Modes| {
+                        w.len() == pick.len()
+                            && pick.iter().zip(w.iter()).all(|(&k, c)| axes[k] == c)
+                    };
                     // No tie with a `when` as narrow wherever it holds: the
                     // checker refuses two that hold and name as many axes.
                     //... or with a `when` this import adds.
-                    let queued: Vec<&Modes> = token_ops
-                        .iter()
-                        .filter_map(|op| match op {
-                            Op::SetToken { when, .. } if !when.is_empty() => Some(when),
-                            _ => None,
-                        })
-                        .collect();
                     let ties = tuples.iter().any(|(m, _)| {
                         holds(m)
                             && decl
@@ -643,13 +733,13 @@ fn reimport_within(
                                 .map(|w| &w.conds)
                                 .chain(queued.iter().copied())
                                 .any(|w| {
-                                    w.len() == conds.len()
-                                        && *w != conds
+                                    w.len() == pick.len()
+                                        && !same_as_pick(w)
                                         && w.iter().all(|c| m.contains(c))
                                 })
                     });
                     if !ties && others.iter().all(|m| !holds(m)) {
-                        found = Some(conds);
+                        found = Some(pick.iter().map(|&k| axes[k].clone()).collect());
                         break 'size;
                     }
                 }
@@ -849,8 +939,17 @@ fn reimport_within(
         .map(|(_, o)| o.as_slice())
         .filter(|o| !o.is_empty())
         .collect();
-    let judged = crate::edit::stepped_all(current, &ops, vocab)
-        .and_then(|base| crate::export_batch::judged(&base, &members, vocab));
+    let judged = if ops.is_empty() {
+        Ok(crate::export_batch::judged_on(
+            current,
+            cur.clone(),
+            &members,
+            vocab,
+        ))
+    } else {
+        crate::edit::stepped_all(current, &ops, vocab)
+            .and_then(|base| crate::export_batch::judged(&base, &members, vocab))
+    };
     // Past the budget, nothing more is planned (the marks' checks).
     if let Some(why) = crate::budget::spent() {
         return Err(refuse(why));

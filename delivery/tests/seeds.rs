@@ -2,6 +2,9 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+const MAC_HOST_CASE: &str = "an_update_needing_an_unlinked_host_feature_is_refused_before_staging";
+const HOST_FILES_CASE: &str = "an_android_update_brings_the_files_its_features_need";
+
 const SEEDS: &[(&str, &str, &str)] = &[
     (
         "seeded_activates_on_first_crash_skip_rollback",
@@ -17,6 +20,21 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "seeded_admits_outside_envelope_grant",
         "classifier_refusals_keep_the_active_record_and_consume_the_metadata",
         "grant outside",
+    ),
+    (
+        "seeded_admits_unlinked_mac_host_feature",
+        MAC_HOST_CASE,
+        "capability host.macos.v1.tooltips: ReleaseId",
+    ),
+    (
+        "seeded_admits_mac_update_without_host_list",
+        MAC_HOST_CASE,
+        "capability host.macos.v1 : ReleaseId",
+    ),
+    (
+        "seeded_admits_an_update_without_its_files",
+        HOST_FILES_CASE,
+        "without app.plan",
     ),
     (
         "seeded_prunes_fallback_blobs",
@@ -366,6 +384,26 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "repair::confirmed_os_terminations_do_not_quarantine_a_release",
         "confirmed OS termination must not quarantine",
     ),
+    (
+        "seeded_ignores_recorded_crashes",
+        "repair::a_recorded_crash_counts_only_for_its_boot_and_inside_the_stability_window",
+        "a recorded crash at 29000 ms",
+    ),
+    (
+        "seeded_keeps_an_update_across_a_new_apk",
+        "repair::a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces",
+        "a new APK must start with the release it embeds",
+    ),
+    (
+        "seeded_ignores_a_raised_targets_floor",
+        "repair::a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces",
+        "an APK must refuse an update that its own release replaces",
+    ),
+    (
+        "seeded_raises_the_floor_of_a_kept_update",
+        "repair::a_new_binary_that_keeps_its_update_can_repair_it",
+        "a kept update must stay repairable",
+    ),
     #[cfg(target_os = "linux")]
     (
         "seeded_reads_blob_checkpoints_twice",
@@ -459,7 +497,76 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "host_session::crash_marker_slot_outlives_its_session_and_follows_its_arming",
         "a retained slot writes after its session is gone",
     ),
+    (
+        "seeded_host_streams_published_metadata_strictly",
+        "host_session::streamed_updates_accept_a_root_rotation_the_store_already_holds",
+        "an interrupted update must resume past its accepted root",
+    ),
+    (
+        "seeded_host_bundles_published_metadata_strictly",
+        "host_session::bundled_updates_accept_a_root_rotation_the_store_already_holds",
+        "a release after the rotation must install",
+    ),
+    (
+        "seeded_skips_roots_only_after_a_rotation",
+        "store::tests::one_published_root_chain_serves_every_install_that_holds_one_of_its_roots",
+        "3 served [2 3]: expected ok",
+    ),
+    (
+        "seeded_finds_the_held_root_by_version",
+        "store::tests::one_published_root_chain_serves_every_install_that_holds_one_of_its_roots",
+        "3 served [3e 4]: expected VersionJump",
+    ),
+    (
+        "seeded_skips_earlier_roots_of_any_version",
+        "store::tests::one_published_root_chain_serves_every_install_that_holds_one_of_its_roots",
+        "3 served [1 3 4]: expected VersionJump",
+    ),
+    (
+        "seeded_skips_earlier_roots_of_any_owner",
+        "store::tests::one_published_root_chain_serves_every_install_that_holds_one_of_its_roots",
+        "3 served [2d 3 4]: expected DomainMismatch",
+    ),
+    (
+        "seeded_skips_unparsed_earlier_roots",
+        "store::tests::one_published_root_chain_serves_every_install_that_holds_one_of_its_roots",
+        "3 served [garbage 3 4]: expected Malformed",
+    ),
 ];
+
+fn apply(root: &Path, patch: &Path, flags: &[&str]) -> Result<(), String> {
+    let output = Command::new("git")
+        .current_dir(root)
+        .env("LC_ALL", "C")
+        .args(["apply", "--verbose"])
+        .args(flags)
+        .arg(patch)
+        .output()
+        .unwrap();
+    let log = transcript(&output);
+    if !output.status.success() || log.contains("(offset ") {
+        return Err(format!(
+            "{} must apply at its recorded lines\n{log}",
+            patch.display()
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn delivery_patches_match_source() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut failures = Vec::new();
+    for entry in fs::read_dir(root.join("delivery/tests/seeds")).unwrap() {
+        let patch = entry.unwrap().path();
+        if patch.extension().is_some_and(|ext| ext == "patch") {
+            if let Err(error) = apply(root, &patch, &["--check"]) {
+                failures.push(error);
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
 
 #[test]
 #[ignore = "compiles each source mutation"]
@@ -470,20 +577,22 @@ fn seeded_delivery_behavior() {
     for dir in ["delivery/src", "delivery/tests", "trust/src"] {
         copy(&source.join(dir), &root.join(dir));
     }
+    fs::create_dir_all(root.join("layout/api/tests/support")).unwrap();
     for path in [
         "Cargo.lock",
         "delivery/Cargo.toml",
+        "layout/api/tests/support/allocations.rs",
         "trust/Cargo.toml",
         "rust-toolchain.toml",
     ] {
         fs::copy(source.join(path), root.join(path)).unwrap();
     }
     let manifest = fs::read_to_string(source.join("Cargo.toml")).unwrap();
-    let package = manifest.split_once("[workspace.package]\n").unwrap().1;
-    let package = package.split("\n[").next().unwrap();
+    let shared = manifest.split_once("[workspace.package]\n").unwrap().1;
+    let shared = shared.split("\n[profile.").next().unwrap();
     fs::write(
         root.join("Cargo.toml"),
-        format!("[workspace]\nresolver = \"2\"\nmembers = [\"delivery\", \"trust\"]\n[workspace.package]\n{package}\n"),
+        format!("[workspace]\nresolver = \"2\"\nmembers = [\"delivery\", \"trust\"]\n[workspace.package]\n{shared}\n"),
     ).unwrap();
 
     let build_root = source.join("target/delivery-seeds");
@@ -498,6 +607,7 @@ fn seeded_delivery_behavior() {
         match filter {
             Some(case) if case.starts_with("store::") => cargo.arg("--lib"),
             Some(case) if case.starts_with("host_session::") => cargo.args(["--test", "host"]),
+            Some(MAC_HOST_CASE | HOST_FILES_CASE) => cargo.args(["--test", "mac_host"]),
             Some(
                 "blob_checkpoint_reads_large_multikey_trust_once"
                 | "clock_floor_raise_launches_without_reading_trust",
@@ -511,6 +621,8 @@ fn seeded_delivery_behavior() {
                 "launch_work",
                 "--test",
                 "host",
+                "--test",
+                "mac_host",
             ]),
         };
         cargo
@@ -532,38 +644,9 @@ fn seeded_delivery_behavior() {
             continue;
         }
         let patch = root.join(format!("delivery/tests/seeds/{name}.patch"));
-        let apply = |reverse: bool| {
-            Command::new("git")
-                .current_dir(root)
-                .env("LC_ALL", "C")
-                .args(["apply", "--verbose"])
-                .args(reverse.then_some("--reverse"))
-                .arg(&patch)
-                .output()
-                .unwrap()
-        };
-        let applied = apply(false);
-        if !applied.status.success() {
-            failures.push(format!(
-                "{name}: cannot apply mutation\n{}",
-                transcript(&applied)
-            ));
-            continue;
-        }
-        let applied = transcript(&applied);
-        let mutated = (!applied.contains("(offset ")).then(|| test(Some(case)));
-        let restored = apply(true);
-        assert!(
-            restored.status.success() && !transcript(&restored).contains("(offset "),
-            "{name}: cannot restore source\n{}",
-            transcript(&restored)
-        );
-        let Some(mutated) = mutated else {
-            failures.push(format!(
-                "{name}: mutation applied with an offset\n{applied}"
-            ));
-            continue;
-        };
+        apply(root, &patch, &[]).unwrap();
+        let mutated = test(Some(case));
+        apply(root, &patch, &["--reverse"]).unwrap();
         let reading = transcript(&mutated);
         if mutated.status.success()
             || !reading.contains("0 passed; 1 failed")
@@ -572,7 +655,7 @@ fn seeded_delivery_behavior() {
         {
             failures.push(format!("{name}: expected refusal {reason:?}\n{reading}"));
         } else {
-            println!("{name}: refused with {reason}");
+            println!("{name} -> {case} failed with {reason}");
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

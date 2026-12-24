@@ -7,7 +7,7 @@ use super::role_named;
 use contract_syntax::{Attr, Component, Expr, File, Node, Span, Stmt, TemplatePart};
 use exact_forma::Design;
 use exact_kernel_style::{StyleCodec, StyleId};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// CSS's colour functions: an expression over a token is one of them.
 const COLOUR_FNS: &[&str] = &[
@@ -46,7 +46,7 @@ pub(crate) fn colour_codec(row: StyleId) -> bool {
 /// An attribute that may hold a colour: a colour row, or a shorthand
 /// (`border`, `outline`, `background`) that sets one.
 fn colour_attr(name: &str) -> bool {
-    if crate::part_colors::declaration(name).is_some() {
+    if crate::part_colors::key(name).is_some() {
         return true;
     }
     // A state part's row (LLP 1121 D8): `:active` targets resolve directly so
@@ -175,19 +175,18 @@ fn order(nodes: &[Node], out: &mut std::collections::HashMap<usize, usize>) {
     }
 }
 
-/// The styles an element's `class=` names: one, or a choice's two.
+/// The styles an element's `class=` names (one or any nested ternary choice).
 fn class_names(attrs: &[Attr]) -> Vec<&str> {
-    match attrs.iter().find(|a| a.name == "class").map(|c| &c.value) {
-        Some(Expr::Ident(name, _)) => vec![name.as_str()],
-        Some(Expr::Ternary(_, yes, no, _)) => [&**yes, &**no]
-            .into_iter()
-            .filter_map(|e| match e {
-                Expr::Ident(name, _) => Some(name.as_str()),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+    attrs
+        .iter()
+        .find(|a| a.name == "class")
+        .map(|c| {
+            contract_syntax::class::style_names(&c.value)
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Whether `grouped::style` refuses `tag`, its class's rows with its own.
@@ -283,39 +282,116 @@ fn prepared(
     crate::svg::check_svg_with(tag, in_svg, parent, expanded, span, &refused).is_ok()
 }
 
-impl Read {
-    /// Lightweight scan used by ordinary builds (outside `with_design_scan`) where the
-    /// design server's row-check map (`rows`/`left`) is never read. Collects the exact same
-    /// `literals`, `computed`, `computed_measure`, and `folded` sets as [`Read::of`].
-    pub(crate) fn of_lite(file: &File, root: &Component) -> Read {
-        let mut literals: Vec<(String, Span, bool)> = Vec::new();
-        let mut computed = false;
-        let mut computed_measure = false;
-        let mut attrs = |attrs: &[Attr]| {
-            for a in attrs {
-                let colour = colour_attr(&a.name);
-                computed |= colour && !literal(&a.value);
-                computed |= a.name == "atomFaces";
-                computed_measure |=
-                    measure_attr(&a.name) && !literal(&a.value) && !number(&a.value);
-                if colour {
-                    values(&a.value, &mut literals);
+/// Ordinary builds and the design server must keep the same first strict
+/// use of a colour expression, even when an earlier use was optional.
+fn literal_binder<'a>(
+    design: &'a Design,
+    names: &'a mut BTreeSet<String>,
+    synthetic: &'a mut Vec<Synthetic>,
+) -> impl FnMut(&str, Span, bool) + 'a {
+    let declared: HashSet<&str> = design
+        .tokens
+        .iter()
+        .map(|t| t.name.value.as_str())
+        .collect();
+    let roles: Vec<u8> = declared.iter().filter_map(|n| super::role_id(n)).collect();
+    let mut indices = HashMap::<String, usize>::new();
+    move |text, span, strict| {
+        for word in words(text) {
+            if !names.contains(word) {
+                names.insert(word.to_owned());
+            }
+        }
+        if !text.contains('(') {
+            return;
+        }
+        let is_token = |w: &str| {
+            declared.contains(w)
+                || (!roles.is_empty() && super::role_id(w).is_some_and(|id| roles.contains(&id)))
+        };
+        for expr in expressions(text, &is_token) {
+            if let Some(&i) = indices.get(expr) {
+                let entry = &mut synthetic[i];
+                if strict && !entry.strict {
+                    entry.strict = true;
+                    entry.span = span;
                 }
-                walk_strings(&a.value, false, &mut literals);
+            } else {
+                indices.insert(expr.to_owned(), synthetic.len());
+                synthetic.push(Synthetic {
+                    expr: expr.to_owned(),
+                    span,
+                    strict,
+                });
+            }
+        }
+    }
+}
+
+// The field carries every declaration in its scope. A name computed at run time
+// can select any of them, but an unbound decoration keeps no theme tokens.
+fn declarations<'a>(
+    file: &'a File,
+    root: &Component,
+) -> impl Iterator<Item = &'a contract_syntax::StyleDecl> {
+    let mut names = HashSet::new();
+    let mut all = false;
+    if !file.decorations.is_empty() {
+        for node in Node::walk(&root.view) {
+            let Node::Element { attrs, .. } = node else {
+                continue;
+            };
+            for attr in attrs.iter().filter(|a| a.name == "decorations") {
+                if let Some(scope) = file.decoration_scopes.get(&attr.span.source_id) {
+                    names.extend(scope.iter().map(|(_, target)| target));
+                } else {
+                    all = file.decoration_scopes.is_empty();
+                }
+            }
+        }
+    }
+    file.styles.iter().chain(
+        file.decorations
+            .iter()
+            .filter(move |d| all || names.contains(&d.name)),
+    )
+}
+
+impl Read {
+    /// Ordinary builds can bind borrowed literals as they visit them.
+    pub(crate) fn bind_lite<'a>(file: &'a File, root: &'a Component, design: &Design) -> Said {
+        let mut said = Said::default();
+        let mut bind = literal_binder(design, &mut said.words, &mut said.synthetic);
+        let mut seen = HashSet::new();
+        let mut record = |text: &'a str, span, strict| {
+            if seen.insert((text, strict)) {
+                bind(text, span, strict);
             }
         };
-        for s in &file.styles {
-            attrs(&s.attrs);
+        let mut visit_attrs = |attrs: &'a [Attr]| {
+            for a in attrs {
+                let colour = colour_attr(&a.name);
+                said.computed |= colour && !literal(&a.value);
+                said.computed |= a.name == "atomFaces";
+                said.computed_measure |=
+                    measure_attr(&a.name) && !literal(&a.value) && !number(&a.value);
+                if colour {
+                    visit_values(&a.value, &mut record);
+                }
+                visit_strings(&a.value, &mut record);
+            }
+        };
+        for s in declarations(file, root) {
+            visit_attrs(&s.attrs);
         }
         for node in Node::walk(&root.view) {
             match node {
                 Node::Element { attrs: a, .. }
                 | Node::WithStyle { attrs: a, .. }
-                | Node::Section { attrs: a, .. } => attrs(a),
+                | Node::Section { attrs: a, .. } => visit_attrs(a),
                 _ => {}
             }
         }
-        let mut folded = BTreeSet::new();
         for a in file
             .keyframes
             .iter()
@@ -324,12 +400,22 @@ impl Read {
         {
             if colour_attr(&a.name) {
                 if let Some(text) = crate::keyframes::constant(&a.value, &file.fns) {
-                    folded.extend(words(&text).map(str::to_string));
-                    literals.push((text, a.span, true));
+                    for w in words(&text) {
+                        if !said.folded.contains(w) {
+                            said.folded.insert(w.to_string());
+                        }
+                    }
+                    bind(&text, a.span, true);
                 }
             }
         }
-        let mut loose = |e: &Expr| walk_strings(e, false, &mut literals);
+        let mut loose = |e: &'a Expr| {
+            visit_strings(e, &mut |text, span, strict| {
+                if seen.insert((text, strict)) {
+                    bind(text, span, strict);
+                }
+            })
+        };
         let bindings = root.derives.iter().chain(&root.states);
         for e in file
             .fns
@@ -342,16 +428,8 @@ impl Read {
         for a in &root.actions {
             stmts(&a.body, &mut loose);
         }
-        let mut seen = std::collections::HashSet::new();
-        literals.retain(|(text, _, strict)| seen.insert((text.clone(), *strict)));
-        Read {
-            literals,
-            computed,
-            computed_measure,
-            folded,
-            rows: Vec::new(),
-            left: super::rows::Left::default(),
-        }
+        drop(bind);
+        said
     }
 
     /// What `file`'s styles, `root`'s view and the `fn`s, states, derives and
@@ -396,7 +474,7 @@ impl Read {
                     .for_each(|e| strings(e, false, &mut literals));
             }
         };
-        for s in &file.styles {
+        for s in declarations(file, root) {
             attrs(&s.attrs);
         }
         // Each node, with whether an `svg` encloses it and its parent's tag,
@@ -848,7 +926,7 @@ impl Read {
         rows.retain(|r| r.element == 0 || !unjudged.contains(&r.attr.span));
         // A style row is the build's unless judged at every element that
         // applies it.
-        for r in file.styles.iter().flat_map(|s| &s.attrs) {
+        for r in declarations(file, root).flat_map(|s| &s.attrs) {
             if !style_judged.contains(&r.span)
                 || style_left.contains(&r.span)
                 || unjudged.contains(&r.span)
@@ -932,41 +1010,17 @@ impl Read {
     }
 
     pub(crate) fn bind(&self, design: &Design) -> Said {
-        let declared: Vec<&str> = design
-            .tokens
-            .iter()
-            .map(|t| t.name.value.as_str())
-            .collect();
-        let roles: Vec<u8> = declared
-            .iter()
-            .filter_map(|n| role_named(n).map(|(id, _)| id))
-            .collect();
-        let is_token = |w: &str| {
-            declared.contains(&w) || role_named(w).is_some_and(|(id, _)| roles.contains(&id))
-        };
         let mut said = Said {
             computed: self.computed,
             computed_measure: self.computed_measure,
             folded: self.folded.clone(),
             ..Default::default()
         };
+        let mut bind = literal_binder(design, &mut said.words, &mut said.synthetic);
         for (text, span, strict) in &self.literals {
-            said.words.extend(words(text).map(str::to_string));
-            for expr in expressions(text, &is_token) {
-                match said.synthetic.iter_mut().find(|s| s.expr == expr) {
-                    Some(s) if *strict && !s.strict => {
-                        s.strict = true;
-                        s.span = *span;
-                    }
-                    Some(_) => {}
-                    None => said.synthetic.push(Synthetic {
-                        expr: expr.to_string(),
-                        span: *span,
-                        strict: *strict,
-                    }),
-                }
-            }
+            bind(text, *span, *strict);
         }
+        drop(bind);
         said
     }
 }
@@ -1047,18 +1101,9 @@ fn literal(e: &Expr) -> bool {
 
 /// The literals a value is, through `?:`, `match` and `let`: strict.
 fn values(e: &Expr, out: &mut Vec<(String, Span, bool)>) {
-    match e {
-        Expr::Ternary(_, yes, no, _) => {
-            values(yes, out);
-            values(no, out);
-        }
-        Expr::Match { some, none, .. } => {
-            values(some, out);
-            values(none, out);
-        }
-        Expr::Let { body, .. } => values(body, out),
-        other => strings(other, true, out),
-    }
+    visit_values(e, &mut |text, span, strict| {
+        out.push((text.to_owned(), span, strict))
+    });
 }
 
 /// The string literals a value is, through `?:`, `match` and `let`.
@@ -1093,77 +1138,51 @@ fn strings(e: &Expr, strict: bool, out: &mut Vec<(String, Span, bool)>) {
     }
 }
 
-/// Direct recursive string-literal collector avoiding `Expr::walk()` heap-stack allocations.
-fn walk_strings(e: &Expr, strict: bool, out: &mut Vec<(String, Span, bool)>) {
+fn visit_values<'a>(e: &'a Expr, visit: &mut impl FnMut(&'a str, Span, bool)) {
     match e {
-        Expr::Str(text, span) => out.push((text.clone(), *span, strict)),
+        Expr::Ternary(_, yes, no, _) => {
+            visit_values(yes, visit);
+            visit_values(no, visit);
+        }
+        Expr::Match { some, none, .. } => {
+            visit_values(some, visit);
+            visit_values(none, visit);
+        }
+        Expr::Let { body, .. } => visit_values(body, visit),
+        Expr::Str(text, span) => visit(text, *span, true),
+        Expr::Template(parts, span) => {
+            for p in parts {
+                if let TemplatePart::Text(text) = p {
+                    visit(text, *span, true);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Visit template text and interpolations in source order.
+fn visit_strings<'a>(e: &'a Expr, visit: &mut impl FnMut(&'a str, Span, bool)) {
+    match e {
+        Expr::Str(text, span) => visit(text, *span, false),
         Expr::Template(parts, span) => {
             for p in parts {
                 match p {
-                    TemplatePart::Text(text) => out.push((text.clone(), *span, strict)),
-                    TemplatePart::Expr(inner) => walk_strings(inner, strict, out),
+                    TemplatePart::Text(text) => visit(text, *span, false),
+                    TemplatePart::Expr(inner) => visit_strings(inner, visit),
                 }
             }
         }
-        Expr::Number(..) | Expr::Bool(..) | Expr::None(_) | Expr::Hole(_) | Expr::Ident(..) => {}
-        Expr::List(items, _) | Expr::Call(_, items, _) | Expr::EnumVariant { args: items, .. } => {
-            for item in items {
-                walk_strings(item, strict, out);
-            }
-        }
-        Expr::RecordUpdate { base, fields, .. } => {
-            walk_strings(base, strict, out);
-            for field in fields {
-                walk_strings(field, strict, out);
-            }
-        }
-        Expr::Some(a, _)
-        | Expr::Member(a, _, _)
-        | Expr::NamedArg(_, a, _)
-        | Expr::Unary(_, a, _)
-        | Expr::Typed(a, _, _)
-        | Expr::OutcomeIs { subject: a, .. }
-        | Expr::ParseId { expr: a, .. }
-        | Expr::Arrow { body: a, .. } => walk_strings(a, strict, out),
-        Expr::Binary(_, a, b, _)
-        | Expr::Let {
-            value: a, body: b, ..
-        } => {
-            walk_strings(a, strict, out);
-            walk_strings(b, strict, out);
-        }
-        Expr::Ternary(a, b, c, _)
-        | Expr::Match {
-            subject: a,
-            some: b,
-            none: c,
-            ..
-        } => {
-            walk_strings(a, strict, out);
-            walk_strings(b, strict, out);
-            walk_strings(c, strict, out);
-        }
-        Expr::EnumMatch {
-            subject,
-            outcome,
-            arms,
-            ..
-        } => {
-            walk_strings(subject, strict, out);
-            if let Some(o) = outcome {
-                if let Some(g) = &o.gate {
-                    walk_strings(g, strict, out);
-                }
-            }
-            for arm in arms {
-                walk_strings(&arm.body, strict, out);
+        _ => {
+            for child in e.operands() {
+                visit_strings(child, visit);
             }
         }
     }
 }
 
 /// Every expression an action's statements hold.
-pub(crate) fn stmts(body: &[Stmt], f: &mut dyn FnMut(&Expr)) {
+pub(crate) fn stmts<'a>(body: &'a [Stmt], f: &mut dyn FnMut(&'a Expr)) {
     for s in body {
         match s {
             Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => f(expr),
@@ -1219,8 +1238,8 @@ fn expressions<'t>(text: &'t str, is_token: &dyn Fn(&str) -> bool) -> Vec<&'t st
     let mut from = 0;
     while let Some(open) = text[from..].find('(').map(|k| from + k) {
         let start = text[..open]
-            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-            .map_or(0, |k| k + 1);
+            .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            .len();
         let mut depth = 0;
         let mut end = None;
         for (k, c) in text[open..].char_indices() {
@@ -1300,4 +1319,36 @@ pub(crate) fn literal_word(
         return Some(crate::LowerError { id, message, span });
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_repeated_colour_points_to_its_first_strict_use() {
+        let design = exact_forma::parse("forma t\n\ntheme\n  ink = #111111\n").unwrap();
+        let source = r#"component App:
+  view:
+    column:
+      text "A" title="light-dark(ink, missing)"
+      text "B" color="light-dark(ink, missing)"
+      text "C" box-shadow="0 1px 2px light-dark(ink, missing)"
+"#;
+        let file = contract_syntax::parse(source).unwrap();
+        let said = super::Read::bind_lite(&file, &file.components[0], &design);
+        assert_eq!(said.synthetic.len(), 1);
+        let colour = &said.synthetic[0];
+        assert!(colour.strict);
+        assert_eq!(colour.span.line, 5);
+    }
+
+    /// A multi-byte character just before a colour function is not part of
+    /// its name, and the name's start is found on a character boundary.
+    #[test]
+    fn a_colour_function_after_a_multi_byte_character_is_found() {
+        let is_token = |w: &str| w == "eu.glow";
+        assert_eq!(
+            super::expressions("→rgb(eu.glow / 50%) 1px", &is_token),
+            ["rgb(eu.glow / 50%)"]
+        );
+    }
 }

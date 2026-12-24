@@ -34,9 +34,15 @@ pub enum Failure {
     Findings(Vec<Diagnostic>),
     /// Several independent refusals from one plan's admission.
     Admission(Vec<Diagnostic>),
+    /// The prebuilt host cannot link this app's selected provider.
+    ResidentSwift {
+        provider: String,
+        bundle: String,
+        identifier: String,
+    },
     /// A defect in the tool or in the sources it builds.
     Internal(String),
-    /// The compiler refused the app source for a resident product.
+    /// The resident edit host needs the compiler's path to name an unreadable app input.
     Compile(Box<contract::CompileError>),
 }
 
@@ -64,17 +70,22 @@ impl Failure {
     pub fn compilation_refusals(errors: Vec<contract::CompileError>, rerun: &[&str]) -> Self {
         let findings = errors
             .into_iter()
-            .map(|error| check_failed(format!("app compilation refused: {error}"), rerun))
+            .map(|error| {
+                error.module_finding().unwrap_or_else(|| {
+                    check_failed(format!("app compilation refused: {error}"), rerun)
+                })
+            })
             .collect();
         Failure::Admission(findings)
     }
 
     pub fn class(&self) -> Class {
+        use Failure::*;
         match self {
-            Failure::Usage(..) => Class::Usage,
-            Failure::Environment(_) => Class::Environment,
-            Failure::Check(_) | Failure::Findings(_) | Failure::Admission(_) => Class::Finding,
-            Failure::Internal(_) | Failure::Compile(_) => Class::Internal,
+            Usage(..) => Class::Usage,
+            Environment(_) => Class::Environment,
+            Check(_) | Compile(_) | Findings(_) | Admission(_) => Class::Finding,
+            ResidentSwift { .. } | Internal(_) => Class::Internal,
         }
     }
 
@@ -105,14 +116,14 @@ impl Failure {
                 "The operation could not run on this machine.",
                 "Install what the message names and run the operation again",
             ),
-            Failure::Check(message) => record(
+            failure @ (Failure::Check(_) | Failure::Compile(_)) => record(
                 CHECK_FAILED,
-                message,
+                failure.to_string(),
                 "This check does not qualify.",
                 "Repair what the check names and rerun it",
             ),
             Failure::Findings(findings) | Failure::Admission(findings) => findings,
-            failure @ (Failure::Internal(_) | Failure::Compile(_)) => record(
+            failure @ (Failure::ResidentSwift { .. } | Failure::Internal(_)) => record(
                 ids::CLI_INTERNAL,
                 failure.to_string(),
                 "The operation stopped on a defect in the tool or its sources.",
@@ -140,7 +151,9 @@ impl fmt::Display for Failure {
             | Failure::Environment(m)
             | Failure::Check(m)
             | Failure::Internal(m) => f.write_str(m),
-            Failure::Compile(error) => write!(f, "app compilation refused: {error:?}"),
+            Failure::ResidentSwift { provider, .. } => write!(f,
+                "The prebuilt iOS development host cannot load Swift provider `{provider}`. Build a standalone simulator app."),
+            Failure::Compile(error) => write!(f, "app compilation refused: {error}"),
             Failure::Findings(findings) | Failure::Admission(findings) => {
                 let separator = if matches!(self, Failure::Admission(_)) {
                     "\n"
@@ -159,6 +172,18 @@ impl fmt::Display for Failure {
                 Ok(())
             }
         }
+    }
+}
+
+impl From<std::io::Error> for Failure {
+    fn from(error: std::io::Error) -> Self {
+        Self::Internal(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for Failure {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Internal(error.to_string())
     }
 }
 

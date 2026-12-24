@@ -11,22 +11,6 @@ final class DraggingSheet: UINavigationController {
   var dragging = true
   override var isBeingDismissed: Bool { dragging || super.isBeingDismissed }
 }
-enum SceneTable: UInt32 { case paintorder = 1 }
-
-struct ExactSceneHeader { var whole: UInt32 = 0 }
-struct ExactSceneEntry {
-  var visit: UInt64 = 0
-  var node: UInt32 = 0
-  var outlet: UInt32 = 0
-  var order: UInt32 = 0
-  var presentation: UInt32 = 0
-  var route: UInt32 = 0
-  var modal_group: UInt32 = 0
-  var column: UInt32 = 0
-  var backGuarded: Bool = false
-  var stackOrder: UInt32 { order }
-}
-
 struct ProbeNode { let generation: UInt32 }
 final class Snapshot {
   var generation: UInt32 = 1
@@ -72,7 +56,7 @@ func exact_session_back(_ raw: UnsafeMutableRawPointer?) -> Bool {
 @MainActor @inline(__always)
 func layoutSearchPanes(_ host: SessionView) {}
 func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect { frame }
-func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {
+func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false) {
   if let c = content as? SceneContent { view.sceneContentDidLayout(c) }
 }
 @MainActor @inline(__always)
@@ -111,6 +95,7 @@ final class SessionView: UIView {
   var interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:]
   var interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:]
   var postedPops: [ObjectIdentifier: ObjectIdentifier] = [:]
+  var historyPops: [ObjectIdentifier: HistoryPop] = [:]
   var interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:]
   var interactiveChromeCoords: [ObjectIdentifier: ObjectIdentifier] = [:]
   var interactiveDriver: UIPercentDrivenInteractiveTransition?
@@ -120,7 +105,7 @@ final class SessionView: UIView {
 
   func take() { takeCount += 1 }
   var posts = 0
-  func runPosted() { posts += 1 }
+  func runPosted(completion: ((Bool) -> Void)? = nil) { posts += 1 }
   func sessionError() -> String { "err" }
   func refuse(_ msg: String) { refused = msg }
   func worked(_ name: String, _ id: UInt32) {}
@@ -341,7 +326,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           "lost detail or inspector on expansion")
         checkOrder()
         checkMaterial()
-        host.checkInspectorTransfer(info, check)
+        await host.checkInspectorTransfer(info, check) { await waitUntil($0) }
         // A later reconciliation can hide a second presentation.
         _ = split.delegate?.splitViewController?(
           split, topColumnForCollapsingToProposedTopColumn: .secondary)
@@ -360,12 +345,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         func pair(_ frames: [CGRect]) -> Bool {
           shareSplitColumns(sidebar, nav, frames)
         }
-        sidebar.onRemoval = { _ = pair([leading, trailing]) }
+        var keptParent = false
+        sidebar.onRemoval = {
+          keptParent = pair([leading, trailing]) && sidebar.parent === parent
+        }
         check(
           pair([leading, trailing]) && split.viewController(for: .primary) === sidebar,
           "sidebar outside inspector split")
         check(
-          sidebar.onRemoval == nil && sidebar.parent === split,
+          keptParent && sidebar.onRemoval == nil && sidebar.parent === split,
           "sidebar lost its parent during nested layout")
         check(
           !pair([leading, trailing.offsetBy(dx: 1, dy: 0)]) && sidebar.parent === parent
@@ -490,6 +478,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         columns.teardownSecondaryColumns(outlet: 100)
 
         sidebar.setViewControllers([pages[0]], animated: false)
+        host.checkDetailEditor(home, pages[0], check)
         host.checkEmptyDetail(home, detail, leading, trailing, check)
       } else {
         failures.append("requires iOS 26")
@@ -497,15 +486,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       writeReport(failures: failures)
       return
     }
+    let detail = ExactSceneEntry(visit: 4, node: 40, outlet: 100, order: 1)
+    let next = ExactSceneEntry(visit: 5, node: 50, outlet: 100, order: 2)
     if shouldRun("push") && !shouldRun("present") {
       let snap = Snapshot()
-      let detail = ExactSceneEntry(visit: 4, node: 40, outlet: 100, order: 1)
       var secondary = detail
       secondary.column = 1
       check(!SessionView.changesNavigation(from: detail, to: detail), "unchanged visit moved")
       check(SessionView.changesNavigation(from: secondary, to: detail), "missed collapse")
       check(SessionView.changesNavigation(from: detail, to: secondary), "missed expansion")
-      let next = ExactSceneEntry(visit: 5, node: 50, outlet: 100, order: 2)
       host.snapshot = snap
       snap.all = [100, 10, 40, 50]
       func install(_ stack: [ExactSceneEntry]) {
@@ -516,8 +505,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       install([home])
       let nav = host.navigation[100]!
       check(nav.transitionCoordinator == nil, "initial installation animated")
+      check(nav.isNavigationBarHidden, "an empty navigation bar displaced the root page")
       host.columns = 2
       install([home, detail])
+      check(!nav.isNavigationBarHidden, "the detail page lost its Back button")
       check(nav.transitionCoordinator == nil, "split collapse animated an existing detail")
       _ = await waitUntil { nav.transitionCoordinator == nil }
       host.columns = 1
@@ -631,8 +622,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     if shouldRun("interactive") && !shouldRun("present") {
       let snap = Snapshot()
-      let detail = ExactSceneEntry(visit: 4, node: 40, outlet: 100, order: 1)
-      let next = ExactSceneEntry(visit: 5, node: 50, outlet: 100, order: 2)
       host.snapshot = snap
       snap.all = [100, 10, 20, 40, 50]
       func syncInstall(_ stack: [ExactSceneEntry]) {
@@ -683,6 +672,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         "cancelled interactive swipe failed (count=\(nav.viewControllers.count), posts=\(host.posts), refused=\(host.refused ?? "nil"))"
       )
 
+      check(!nav.isNavigationBarHidden, "cancelling Back hid the detail bar")
       // 2. Unchanged stack with concurrent revision during drag, then FINISH -> 1 Back, no snap-back.
       await startInteractivePop(nav, progress: 0.65)
       UIView.performWithoutAnimation { try! host.presentEntries(animatePush: true) }
@@ -705,6 +695,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         "completed interactive swipe failed (count=\(nav.viewControllers.count), posts=\(host.posts), refused=\(host.refused ?? "nil"))"
       )
 
+      check(nav.isNavigationBarHidden, "finishing Back left an empty bar on the root")
       // 3. Divergent push during drag, then CANCEL -> reconciles to [home, detail, next], 0 Backs.
       host.posts = 0
       syncInstall([home, detail])
@@ -981,8 +972,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
     if shouldRun("pop") && !shouldRun("present") {
       let snap = Snapshot()
-      let detail = ExactSceneEntry(visit: 4, node: 40, outlet: 100, order: 1)
-      let next = ExactSceneEntry(visit: 5, node: 50, outlet: 100, order: 2)
       let other = ExactSceneEntry(visit: 6, node: 60, outlet: 100, order: 2)
       let extra = ExactSceneEntry(visit: 7, node: 70, outlet: 100, order: 3)
       let sheetDetail = ExactSceneEntry(

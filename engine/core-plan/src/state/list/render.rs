@@ -53,21 +53,6 @@ impl exact_core_regions::template::Sole for WindowReads<'_> {
     fn release_outer(&mut self, bytes: usize) {
         self.left = self.left.saturating_add(bytes);
     }
-    fn placed(&mut self, _: &str, _: SlotId) -> bool {
-        false
-    }
-    fn replaced(&mut self, _: &[SlotId]) {}
-    fn retiring(&mut self, _: &[SlotId]) {}
-    fn before_kept(
-        &mut self,
-        _: &Plan,
-        _: SlotId,
-        _: &mut dyn Scope,
-        _: &Turn<'_>,
-    ) -> Result<(), Trap> {
-        Ok(())
-    }
-
     fn render(
         &mut self,
         _: &exact_core_regions::template::Forest,
@@ -152,6 +137,9 @@ impl List {
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
         left: usize,
+        #[cfg(any(not(exact_core_product), exact_list_selection))] initial: Option<
+            &core::cell::OnceCell<BTreeSet<usize>>,
+        >,
     ) -> Result<RenderedChild, Trap> {
         let mut window = WindowReads {
             row_enclosing: &self.row_enclosing,
@@ -163,29 +151,31 @@ impl List {
         let (children, mut reads, bytes) = match child {
             Child::Space(..) => (vec![], Default::default(), 0),
             Child::Row(i) => {
+                let row = exact_core_regions::template::Occurrence {
+                    plan: p,
+                    depth: self.site.depth,
+                    at: (self.site.region, &self.site.path, &self.site.context),
+                    previous,
+                    writes,
+                    keyed: self.row(i),
+                    index: i,
+                };
                 let result = self.with_row_inputs(p, scope, |scope| {
                     (program.links.occurrence)(
                         program.program,
-                        p,
-                        self.site.region,
-                        &self.site.path,
-                        &self.site.context,
+                        &row,
                         scope,
-                        previous,
-                        writes,
                         live,
-                        self.row(i),
-                        i,
                         &mut Some(&mut window),
                     )
                 });
                 if let Some(style) = &window.style {
                     scope.reads().unwrap().extend(&style.reads);
                 }
+                #[allow(unused_mut)]
                 let mut r = result?;
-                if let Some(theme) = program.theme {
-                    (theme.rows)(p, &mut r.nodes)
-                }
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                self.project_selection(p, scope, i, initial, &mut r.nodes, &mut r.reads)?;
                 (r.nodes, r.reads, r.bytes)
             }
         };

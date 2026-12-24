@@ -6,14 +6,17 @@ use crate::{edits, err, media, symbols, tags, vocab, FontUse, LowerError};
 use contract_syntax::{Attr, Expr, Span, TemplatePart, UnOp};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::style::sides as box_sides;
-use exact_kernel_style::{PropId, StyleId, StyleProps, StyleValue, StyleValueError};
+use exact_kernel_style::{PropId, StyleId, StyleValue, StyleValueError};
 use std::{cell::Cell, rc::Rc};
 
 mod prop_syntax;
 mod style_syntax;
 pub(crate) use prop_syntax::{prop_syntax, PropSyntax};
 use style_syntax::row_syntax;
-pub(crate) use style_syntax::{grid_tokens, style_syntax, StyleSyntax};
+pub(crate) use style_syntax::{
+    additional, enum_argument, grid_tokens, safe_area_padding, style_binding, style_input,
+    style_syntax, StyleSyntax,
+};
 
 /// A literal, as an author wrote it, for a message.
 fn literal_text(e: &Expr) -> String {
@@ -26,7 +29,7 @@ fn literal_text(e: &Expr) -> String {
 }
 /// A string literal's text, or a template's whose every part is literal, as
 /// a component's prop can leave one: what the attribute says, whatever the app does.
-fn constant_text(e: &Expr) -> Option<String> {
+pub(crate) fn constant_text(e: &Expr) -> Option<String> {
     match e {
         Expr::Str(s, _) => Some(s.clone()),
         Expr::Template(parts, _) => parts
@@ -244,7 +247,7 @@ pub(crate) fn scheme_colour(a: &Attr, rows: &[StyleId]) -> Result<(), LowerError
             _ => false,
         }
     }
-    let Expr::Ternary(cond, yes, no, span) = &a.value else {
+    let Expr::Ternary(cond, yes, no, span) = style_input(&a.value) else {
         return Ok(());
     };
     if !scheme_colours(rows) || !reads_scheme(cond) {
@@ -368,7 +371,7 @@ impl crate::Lowerer<'_> {
 /// Rewrite only the literal results. Plan `none` waives every container edge,
 /// so the authored `none` that respects all edges becomes `auto`.
 pub(super) fn safe_area_ignore(value: &Expr) -> Result<(Expr, bool), LowerError> {
-    match value {
+    match style_input(value) {
         Expr::Ternary(condition, yes, no, span) => {
             let (yes, align_yes) = safe_area_ignore(yes)?;
             let (no, align_no) = safe_area_ignore(no)?;
@@ -399,9 +402,27 @@ pub(crate) fn check_style_value(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<(), LowerError> {
+    if a.name == "-exact-additional-safe-area" {
+        return additional(&a.value, None, false).map(|_| ());
+    }
+    if a.name == "-exact-safe-area-padding" {
+        return safe_area_padding(&a.value).map(|_| ());
+    }
     if a.name == "-exact-safe-area-ignore" {
         return safe_area_ignore(&a.value).map(|_| ());
     }
+    // Bytecode inference can join a missing arm with an unknown inner
+    // choice as option<?>. In a style, a missing arm clears the row.
+    let inferred = match ty {
+        Ty::Option(inner)
+            if **inner == Ty::Unknown
+                && matches!(a.value, Expr::Ternary(..) | Expr::Let { .. }) =>
+        {
+            contract_types::style_value(&a.value, scope, shapes).ok()
+        }
+        _ => None,
+    };
+    let ty = inferred.as_ref().unwrap_or(ty);
     // A pin names the design's axes, which the runner resolves (LLP 1121 D5).
     let syntax = row_syntax(rows);
     if syntax == StyleSyntax::ModePins {
@@ -443,16 +464,14 @@ fn style_value(
     if syntax == StyleSyntax::Sides {
         if let Some(sides) = super::shorthands::sides(&a.name, &a.value)? {
             for (row, value) in rows.iter().zip(sides) {
-                let side = Attr { value, ..a.clone() };
-                check_style_value(
-                    cx,
-                    &side,
-                    std::slice::from_ref(row),
-                    ty,
-                    fonts,
-                    scope,
-                    shapes,
-                )?;
+                let side = Attr {
+                    name: a.name.clone(),
+                    value,
+                    span: a.span,
+                    written: a.written,
+                };
+                let rows = std::slice::from_ref(row);
+                check_style_value(cx, &side, rows, ty, fonts, scope, shapes)?;
             }
             return Ok(());
         }
@@ -464,7 +483,7 @@ fn style_value(
     let mut pending: Vec<(&Expr, Span)> = Vec::new();
     let mut current = (&a.value, a.span);
     loop {
-        let (value, span) = current;
+        let (value, span) = enum_argument(current.0).map_or(current, |arg| (arg, arg.span()));
         match value {
             Expr::Ternary(_, yes, no, _) => {
                 pending.push((no, no.span()));
@@ -524,14 +543,13 @@ fn style_value(
             }
             // @ref LLP 1081 D5 — `--exact-*` names are the web host's own,
             // but for the safe area an author reads (LLP 1123 D9).
-            if v.to_ascii_lowercase()
-                .match_indices("--exact-")
-                .any(|(i, _)| {
+            if v.as_bytes().windows(8).enumerate().any(|(i, w)| {
+                w.eq_ignore_ascii_case(b"--exact-") && {
                     let suffix = &v[i + 2..];
                     let end = suffix.find(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
                     !crate::var_tokens::host_property(&suffix[..end.unwrap_or(suffix.len())])
-                })
-            {
+                }
+            }) {
                 return err(
                     "lower-attr-value",
                     format!("`--exact-*` names are the host's own; write the author's `-exact-` name: `{}=\"{v}\"`", a.name),
@@ -576,7 +594,7 @@ fn style_value(
             }
             if rows.contains(&StyleId::Transition) {
                 if let Err(reason) = exact_motion::Transitions::parse(v) {
-                    let supported = "translate, scale, rotate, opacity; color, background-color, border-color (and each side), -exact-tint-color, box-shadow; SVG fill, stroke, stroke-dashoffset, r, cx, cy, x, y, rx, ry, d; numeric height on admitted height owners";
+                    let supported = "translate, scale, rotate, opacity; color, background-color, border-color (and each side), -exact-tint-color, box-shadow; SVG fill, stroke, stroke-dashoffset, r, cx, cy, x, y, rx, ry, d; numeric height on admitted height owners; filter on the web";
                     let why = match reason {
                         exact_motion::ParseError::UnknownProperty(property) => {
                             crate::motion::layout_property_refusal(&property, supported).unwrap_or_else(|| format!("`{property}` is not a supported transition property: transitions animate {supported}"))
@@ -611,17 +629,17 @@ fn style_value(
             // A shadow token's name: its values were checked as this row's
             // (`theme::measure_row`), not the name's own text.
             // A metric's name in a sheet the compiler wrote is its platform's value (LLP 1115.002 D6).
-            let why = if crate::theme::measure_named(cx, v).is_some()
-                || (!a.written && exact_kernel_style::style::metrics::sheet(v).is_some())
-            {
-                None
-            } else if rows.contains(&StyleId::BackgroundImage) {
+            let is_token = || {
+                crate::theme::measure_named(cx, v).is_some()
+                    || (!a.written && exact_kernel_style::style::metrics::sheet(v).is_some())
+            };
+            let why = if rows.contains(&StyleId::BackgroundImage) && !is_token() {
                 exact_kernel_style::gradient::BackgroundImage::check(v).err()
-            } else if rows.contains(&StyleId::MaskImage) {
+            } else if rows.contains(&StyleId::MaskImage) && !is_token() {
                 exact_kernel_style::gradient::BackgroundImage::check_mask(v).err()
-            } else if rows.contains(&StyleId::TextShadow) {
+            } else if rows.contains(&StyleId::TextShadow) && !is_token() {
                 exact_kernel_style::style::TextShadow::check(v).err()
-            } else if rows.contains(&StyleId::CornerShape) {
+            } else if rows.contains(&StyleId::CornerShape) && !is_token() {
                 exact_kernel_style::corner::CornerShape::check(v).err()
             } else {
                 None
@@ -703,10 +721,6 @@ fn style_value(
             );
         }
         // The compiler checks every row's grammar (LLP 1053.000 §2).
-        exact_kernel_style::style::link_backdrop_filter();
-        exact_kernel_style::style::link_segments();
-        exact_kernel_style::style::link_wide_colors();
-        exact_kernel_style::timeline::link();
         let literal = match value {
             expr if numeric_literal(expr).is_some() => {
                 Some(StyleValue::Number(numeric_literal(expr).unwrap()))
@@ -741,7 +755,7 @@ fn style_value(
         };
         match literal {
             Some(v) => {
-                let mut probe = StyleProps::default();
+                let mut cache = cx.style_cache.borrow_mut();
                 for row in rows {
                     // `unset`, or `inherit` on an inherited row: the row is
                     // cleared where it binds.
@@ -760,30 +774,21 @@ fn style_value(
                         );
                     }
                     if matches!(*row, StyleId::Width | StyleId::Height)
-                        && matches!(&v, StyleValue::Text(t) if matches!(
-                            t.trim().to_ascii_lowercase().as_str(),
-                            "min-content" | "max-content" | "fit-content"
-                        ))
+                        && matches!(&v, StyleValue::Text(t) if ["min-content", "max-content", "fit-content"]
+                            .iter().any(|name| t.trim().eq_ignore_ascii_case(name)))
                     {
                         continue;
                     }
-                    if let Err(e) = probe.set_dynamic(*row, &v) {
+                    if let Err(e) = cache.check(*row, &v) {
+                        let span = match a.name.as_str() {
+                            "border-width" | "z-index" => value.span(),
+                            _ => span,
+                        };
                         // @ref LLP 1116.014 D1 — the edit leads when the fix is one.
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
                             return err("lower-attr-value", edit, span);
                         }
-                        // A viewport-pinned box. A pixel row
-                        // takes `14px` as CSS does (LLP 1102 §3.10), and a maximum takes
-                        // `none` (§3.11), so neither needs a hint here.
-                        let hint = (a.name == "position"
-                            && matches!(value, Expr::Str(t, _) if t.trim() == "fixed"))
-                        .then(|| {
-                            "; `fixed` is not a row (LLP 1001): pin a box to the viewport \
-                             with `absolute`, directly inside a viewport-sized root that \
-                             does not scroll (its content scrolls in a `scroll` beside it)"
-                                .to_string()
-                        })
-                        .or_else(|| match value {
+                        let hint = match value {
                             // A notification haptic reports a task's outcome, which a
                             // press has not had at touch-down.
                             Expr::Str(t, _) if rows == [StyleId::PressHaptic] && matches!(t.as_str(), "success" | "warning" | "error") => {
@@ -793,7 +798,7 @@ fn style_value(
                                 edits::role_hint(t, false).map(|e| format!("; {}", e.clause()))
                             }
                             _ => None,
-                        });
+                        };
                         return err(
                             "lower-attr-value",
                             format!(
@@ -1282,11 +1287,12 @@ pub(crate) fn check_prop_value(
                     tags::PropTy::Float => "a number",
                 },
                 ty,
-                // A number or bool shown as text is interpolated.
-                if want == tags::PropTy::Str && matches!(ty, Ty::Number | Ty::Bool) {
-                    ": interpolate it in a template, `${…}`, or write `x.toString()`"
-                } else {
-                    ""
+                match (want, ty) {
+                    (tags::PropTy::Str, Ty::Id(..)) => ". Use `formatId(...)` to display the ID",
+                    (tags::PropTy::Str, Ty::Number | Ty::Bool) => {
+                        ": interpolate it in a template, `${…}`, or write `x.toString()`"
+                    }
+                    _ => "",
                 }
             ),
             span,
@@ -1295,7 +1301,7 @@ pub(crate) fn check_prop_value(
     Ok(())
 }
 /// The string literals `e` can be: itself, or the arms of a `?:`, `match` or `let`.
-fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
+pub(crate) fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
     match e {
         Expr::Str(s, span) => out.push((s, *span)),
         Expr::Ternary(_, a, b, _)
@@ -1311,98 +1317,14 @@ fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
 }
 /// CSS flex shorthand, projected into the three longhands before bytecode.
 pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerError> {
-    let mut out = value.clone();
-    match &mut out {
-        Expr::None(_) => {}
-        Expr::Ternary(_, yes, no, _) => {
-            **yes = flex_component(yes, index)?;
-            **no = flex_component(no, index)?;
-        }
-        Expr::Match { some, none, .. } => {
-            **some = flex_component(some, index)?;
-            **none = flex_component(none, index)?;
-        }
-        Expr::Let { body, .. } => **body = flex_component(body, index)?,
-        Expr::Str(text, span) => {
-            let number = |s: &str| exact_num::css_f64(s).filter(|n| *n >= 0.0);
-            let (grow, shrink, basis) = match text.trim() {
-                word if word.eq_ignore_ascii_case("none") => (0.0, 0.0, "auto"),
-                word if word.eq_ignore_ascii_case("auto") => (1.0, 1.0, "auto"),
-                word if word.eq_ignore_ascii_case("initial")
-                    || word.eq_ignore_ascii_case("unset") =>
-                {
-                    (0.0, 1.0, "auto")
-                }
-                text => {
-                    let mut depth = 0;
-                    let words: Vec<_> = text
-                        .split(|c: char| {
-                            if c == '(' {
-                                depth += 1;
-                            }
-                            if c == ')' {
-                                depth -= 1;
-                            }
-                            c.is_ascii_whitespace() && depth == 0
-                        })
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    let mut factors = Vec::new();
-                    let mut factor_positions = Vec::new();
-                    let mut basis = None;
-                    for (position, word) in words.into_iter().enumerate() {
-                        if let Some(n) = number(word) {
-                            factors.push(n);
-                            factor_positions.push(position);
-                        } else if basis.replace(word).is_some() {
-                            return err(
-                                "lower-attr-value",
-                                "`flex` expects none, auto, or <grow> [<shrink>] [<basis>]",
-                                *span,
-                            );
-                        }
-                    }
-                    // A third unitless zero is a zero length, not a factor.
-                    if factors.len() == 3 && factors[2] == 0.0 && basis.is_none() {
-                        factors.pop();
-                        factor_positions.pop();
-                        basis = Some("0px");
-                    }
-                    if factors.len() > 2
-                        || (factors.is_empty() && basis.is_none())
-                        || depth != 0
-                        || (factor_positions.len() == 2
-                            && factor_positions[1] != factor_positions[0] + 1)
-                    {
-                        return err(
-                            "lower-attr-value",
-                            "`flex` expects none, auto, or <grow> [<shrink>] [<basis>]",
-                            *span,
-                        );
-                    }
-                    (
-                        factors.first().copied().unwrap_or(1.0),
-                        factors.get(1).copied().unwrap_or(1.0),
-                        basis.unwrap_or("0%"),
-                    )
-                }
-            };
-            out = match index {
-                0 => Expr::Number(grow, *span),
-                1 => Expr::Number(shrink, *span),
-                _ => Expr::Str(basis.into(), *span),
-            };
-        }
-        _ if index == 1 => out = Expr::Number(1.0, value.span()),
-        _ if index == 2 => out = Expr::Str("0%".into(), value.span()),
-        _ => {}
-    }
-    Ok(out)
+    contract_syntax::flex::flex_component(value, index)
+        .or_else(|span| err("lower-attr-value", contract_syntax::flex::FLEX_SYNTAX, span))
 }
 /// A literal `flex` (a number or the CSS shorthand's text) as its three
 /// longhands; `None` for a computed one, which the bake's measured-layout
 /// lint judges.
 pub(crate) fn flex_longhands(value: &Expr) -> Option<(f64, f64, String)> {
+    let value = style_input(value);
     if !matches!(value, Expr::Str(..)) && numeric_literal(value).is_none() {
         return None;
     }

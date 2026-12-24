@@ -2,7 +2,7 @@ import {afterAll,beforeAll,expect,test} from 'bun:test';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
+import {cdpBrowser,closePage} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
 const root=resolve(import.meta.dir,'../..');
 let browser,server,temp,data,html,requests=0,sourcePage=true;
@@ -77,14 +77,15 @@ test('page listeners and native frames match eleven runner inputs without inject
   expect(await compare()).toBe(12);
   console.info('events: 11 accepted kinds, 12 observations, one real source request, no exceptions');
 },30000);
-test('comparison refuses duplicate frame delivery and a wrong carried key',async()=>{
+test('comparison refuses duplicate frames, canceled typing and a wrong key',async()=>{
   const seeds=[
     ['scroll more than once per frame','if(pending)return;',''],
-    ['beforeinput cancels typing','n.onbeforeinput=()=>{n._ending=false;};','n.onbeforeinput=()=>n._ending=false;'],
+    ['beforeinput cancels typing','n.oninput=e=>{','n.onbeforeinput=()=>false;n.oninput=e=>{'],
     ['wrong carried value','const p0=e.key;write(4,p0);','const p0="wrong";write(4,p0);'],
   ];
   for(const [name,from,to]of seeds){
-    await expect(compare(s=>replaceOnce(s,from,to)),name).rejects.toThrow();
+    const seeded=replaceOnce(data.html,from,to);
+    await expect(compare(()=>seeded),name).rejects.toThrow();
     console.info('events seed refused: '+name);
   }
 },60000);
@@ -124,9 +125,10 @@ test('a plain toggle button exposes each pressed state to Chrome', async () => {
   }
 }, 30000);
 
-test('wheel actions preserve units and cancel only handled zooms', async () => {
-  const {call, evaluate, close} = await openPage();
+test('wheel actions preserve units and only a mounted, zoomed editor asks before leaving', async () => {
+  const {sessionId, call, evaluate, close} = await openPage();
   try {
+    await call('Page.enable');
     await call('Page.navigate', {url:new URL('/wheel', server.url).href});
     const point = await evaluate(`new Promise(resolve => {
       function ready() {
@@ -137,6 +139,13 @@ test('wheel actions preserve units and cancel only handled zooms', async () => {
       }
       ready();
     })`);
+    const attempts = "document.querySelector('[data-testid=attempts]').textContent";
+    const unload = () => evaluate(`(() => {
+      const event = new Event('beforeunload', {cancelable:true});
+      dispatchEvent(event);
+      return [event.defaultPrevented, ${attempts}];
+    })()`);
+    expect(await unload()).toEqual([false, '1']);
     const send = async options => evaluate(`(() => {
       const event = new WheelEvent('wheel', {bubbles:true, cancelable:true, clientX:${point.x},
         clientY:${point.y}, deltaX:-0.5, deltaY:1.25, ...${JSON.stringify(options)}});
@@ -165,6 +174,27 @@ test('wheel actions preserve units and cancel only handled zooms', async () => {
     await call('Input.dispatchMouseEvent', {type:'mouseWheel', ...point, deltaX:0, deltaY:60});
     await evaluate('new Promise(done => { function moved(){if(scrollY>0)done();else requestAnimationFrame(moved)}moved() })');
     expect(await evaluate("document.querySelector('[data-testid=zoom]').textContent")).toBe('-224 8');
+    expect(await unload()).toEqual([true, '2']);
+
+    // A real click gives Chrome the user activation it requires for the close prompt.
+    const button = await evaluate(`(() => {
+      const box = document.querySelector('button').getBoundingClientRect();
+      return {x:box.left + box.width / 2, y:box.top + box.height / 2};
+    })()`);
+    for (const type of ['mousePressed','mouseReleased']) {
+      await call('Input.dispatchMouseEvent', {type, ...button, button:'left', clickCount:1});
+    }
+    expect(await evaluate("document.querySelector('[data-testid=track]') === null")).toBe(true);
+    const {result} = await call('Runtime.evaluate', {expression:'window'});
+    const {listeners} = await call('DOMDebugger.getEventListeners', {objectId:result.objectId});
+    await call('Runtime.releaseObject', {objectId:result.objectId});
+    expect(listeners.filter(l => l.type === 'beforeunload')).toHaveLength(0);
+    expect(await unload()).toEqual([false, '2']);
+    await evaluate("document.querySelector('button').click()");
+    const frame = () => evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
+    const outcome = await closePage({close:true}, {cdp:browser.cdp, sessionId, call, frame});
+    expect(outcome.closed).toBe(false);
+    expect(await evaluate(attempts)).toBe('3');
   } finally {
     await close();
   }

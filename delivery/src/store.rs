@@ -6,9 +6,9 @@ use crate::boot::{Launch, LaunchOwner, PriorTermination};
 use crate::directory::Directory;
 use crate::record::{self, BootRecord, Release, SignedStage, Stage, TrustCheckpoint, TrustRecord};
 use crate::{
-    blob_index, check_envelope, verify_blob, verify_head, ActiveRelease, BinaryEnvelope, Blob,
-    BlobDigest, BundleManifest, EmbeddedAssets, EmbeddedBundle, Error, Generation,
-    QuarantinedRelease, ReleaseId, Result, Schema, SignedUpdate,
+    blob_index, check_envelope, check_needs, verify_blob, verify_head, ActiveRelease,
+    BinaryEnvelope, Blob, BlobDigest, BundleManifest, EmbeddedAssets, EmbeddedBundle, Error,
+    Generation, QuarantinedRelease, ReleaseId, Result, Schema, SignedUpdate,
 };
 use exact_trust::{
     sha256_bytes, verify_release, verify_root_chain, FreshnessPolicy, RingEd25519Verifier,
@@ -262,43 +262,30 @@ impl Delivery {
         })
     }
 
-    /// A static origin can repeat rotations already committed before an
-    /// interrupted transfer. Resume only at the exact persisted root. Verify
-    /// any preceding chain from the binary's root without changing the store.
+    /// One published chain serves every install. Entries up to the held root
+    /// are skipped when they are consecutive versions of this owner that end at
+    /// that root's exact bytes, and the rest verify from the held root.
     pub fn stage_published_update(
         &mut self,
-        mut update: SignedUpdate<'_>,
+        update: SignedUpdate<'_>,
         schema_version: u32,
     ) -> Result<ReleaseId> {
-        let roots = update.root_chain;
-        if !roots.is_empty() && roots.len() <= exact_trust::MAX_ROOT_STEPS {
-            let trust = {
-                let _lock = self.transaction()?;
-                self.read_trust(&self.boot_record()?)?
-            };
-            if trust.root_version > self.bootstrap.root_version {
-                if let Some(end) = roots.iter().position(|r| *r == trust.root_bytes) {
-                    if end != 0 {
-                        verify_root_chain(
-                            &self.bootstrap,
-                            update.now,
-                            &roots[..=end],
-                            &RingEd25519Verifier,
-                            Default::default(),
-                        )
-                        .map_err(|e| Error::Trust(e.error))?;
-                    }
-                    update.root_chain = &roots[end + 1..];
-                }
-            }
-        }
-        self.stage_update(update, schema_version)
+        self.stage(update, schema_version, true)
     }
 
     pub fn stage_update(
         &mut self,
         update: SignedUpdate<'_>,
         schema_version: u32,
+    ) -> Result<ReleaseId> {
+        self.stage(update, schema_version, false)
+    }
+
+    fn stage(
+        &mut self,
+        update: SignedUpdate<'_>,
+        schema_version: u32,
+        published: bool,
     ) -> Result<ReleaseId> {
         #[cfg(test)]
         let verifier = tests::ObservedVerifier(self.hooks.during_signature.as_deref());
@@ -310,13 +297,26 @@ impl Delivery {
             self.commit_initialization()?;
             trust
         };
-        let root = match verify_root_chain(
-            &trust,
-            update.now,
-            update.root_chain,
-            &verifier,
-            Default::default(),
-        ) {
+
+        let verify = |state, chain| {
+            verify_root_chain(state, update.now, chain, &verifier, Default::default())
+        };
+        let mut roots = update.root_chain;
+        if published && roots.len() <= exact_trust::MAX_ROOT_STEPS {
+            // An entry before the held root is parsed and never verified or adopted: the held
+            // root is the anchor, and a publication can leave the entry out (LLP 1172.014 E3).
+            let earlier = |(back, root): (usize, &&[u8])| {
+                exact_trust::parse_root(root).is_ok_and(|(_, root)| {
+                    Some(root.version) == trust.root_version.checked_sub(back as u64 + 1)
+                        && (&root.domain, &root.channel) == (&trust.domain, &trust.channel)
+                })
+            };
+            let held = roots.iter().position(|r| *r == trust.root_bytes);
+            let skip = held.filter(|&end| roots[..end].iter().rev().enumerate().all(earlier));
+            roots = &roots[skip.map_or(0, |end| end + 1)..];
+        }
+
+        let root = match verify(&trust, roots) {
             Ok(root) => root,
             Err(error) => {
                 if let Some(prefix) = error.rotated_root {
@@ -693,11 +693,22 @@ impl Delivery {
         if before.binary == self.binary {
             return Ok((lock, before, BinarySelection::Current));
         }
-        if before.active.is_none() && before.healthy.is_none() {
-            let boot = BootRecord {
+        let selected = before.active.is_some() || before.healthy.is_some();
+        let host = crate::feature_host(&self.envelope);
+        if !selected || host.is_some_and(|host| host.starts_embedded) {
+            let mut boot = BootRecord {
                 binary: self.binary,
                 ..before
             };
+            if selected {
+                if schema.is_some_and(|schema| !self.embedded.reads(schema)) {
+                    return Err(Error::Schema("embedded bundle cannot read on-disk state"));
+                }
+                boot.active = None;
+                boot.healthy = None;
+                boot.stable = false;
+                boot.next_activation()?;
+            }
             return Ok((
                 lock,
                 boot,
@@ -808,8 +819,20 @@ impl Delivery {
             trust.root_version = self.bootstrap.root_version;
             trust.root_bytes.clone_from(&self.bootstrap.root_bytes);
         }
+        // A binary that starts with its embedded release can refuse the updates it replaces.
+        // Without a digest, the floor refuses its own sequence too.
+        let host = crate::feature_host(&self.envelope);
+        let floor = self.bootstrap.targets_seq_floor;
+        let upgrade_targets = floor > 0
+            && host.is_some_and(|host| host.starts_embedded)
+            && trust.targets_seq_floor <= floor
+            && (trust.targets_seq_floor, trust.targets_sha256) != (floor, [0; 32]);
+        if upgrade_targets {
+            trust.targets_seq_floor = floor;
+            trust.targets_sha256 = [0; 32];
+        }
         let time_floor = boot.bootstrap_time_floor.max(self.bootstrap.time_floor);
-        if upgrade_root || trust.time_floor < time_floor {
+        if upgrade_root || upgrade_targets || trust.time_floor < time_floor {
             trust.time_floor = trust.time_floor.max(time_floor);
             self.write_trust(&trust)?;
         }
@@ -961,7 +984,7 @@ impl Delivery {
 
     fn compatible(&self, release: Release, receipt: &BundleManifest, schema: Option<u32>) -> bool {
         schema.is_none_or(|schema| release.schema.reads(schema))
-            && check_envelope(receipt, &self.envelope).is_ok()
+            && check_needs(receipt, &self.envelope).is_ok()
     }
 
     fn release_receipt(&self, release: Release) -> Result<BundleManifest> {

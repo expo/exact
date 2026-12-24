@@ -7,6 +7,20 @@ gate = true
 
 package = "exact-module-schema"
 
-paths = ["modules/schema"]
+paths = [
+  "modules/packages/in-app-browser/src/identity.rs",
+  "modules/packages/in-app-browser/swift/Browser.swift",
+  "modules/packages/maps/src/schema.rs",
+  "modules/packages/maps/swift/MapProvider.swift",
+  "modules/packages/media/src/identity.rs",
+  "modules/packages/notifications/src/test_permission.rs",
+  "modules/packages/translation",
+  "modules/registry/declarations/in-app-browser.json",
+  "modules/registry/declarations/maps.json",
+  "modules/registry/declarations/media.json",
+  "modules/registry/declarations/notifications.json",
+  "modules/registry/declarations/translation.json",
+  "modules/schema",
+]
 
 reason = "Contract-typed module schema validation, target digest isolation, pure host-support table, closure-scoped packaging, E14 containment, offline preflight, and multi-target codegen block."

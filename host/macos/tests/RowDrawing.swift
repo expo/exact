@@ -93,9 +93,9 @@ private func checkDrawing() {
   window.contentView = host
   let store = MacVectorStore()
   store.installIcon()
-  let a = SceneVectorView(nodeId: 1, frame: frame)
-  let b = SceneVectorView(nodeId: 2, frame: frame)
-  let live = SceneVectorView(nodeId: 3, frame: frame)
+  let a = SceneVectorView(frame: frame)
+  let b = SceneVectorView(frame: frame)
+  let live = SceneVectorView(frame: frame)
   let glyph = MacGlyphTextView(frame: frame)
   let wire = glyphWire(host.font)
   for v in [a, b, live, glyph] { host.addSubview(v) }
@@ -119,6 +119,10 @@ private func checkDrawing() {
       for v in [a, b, live] { configure(v, 0x9988_77ff) }
       let shared = image(a)
       precondition(shared === image(b) && shared.width == Int(24 * scale))
+      a.isHidden = true
+      precondition(a.layer!.contents == nil && a.layer!.sublayers?.isEmpty != false)
+      a.isHidden = false
+      precondition(image(a) === shared, "revealed icon missed the shared image")
       let original = pixels(live, scale: scale)
       precondition(original == pixels(b, scale: scale))
       configure(b, 0xabcd_efff)
@@ -164,7 +168,7 @@ private func checkDrawing() {
   precondition(a.needsDisplay, "a zoomed vector needs a new raster at the same logical size")
   a.updateLayer()
   precondition(a.bounds.size == frame.size && image(a).width == 36)
-  a.resetForRecycle(newId: 4)
+  a.resetForRecycle()
   precondition(a.layer!.contents == nil)
 }
 
@@ -182,7 +186,7 @@ private func checkDrawing() {
   let (lines, origins) = view.textLines(label, attr)
   let pw = max(1, Int(ceil(view.bounds.width * scale)))
   let ph = max(1, Int(ceil(view.bounds.height * scale)))
-  let ctx = macBitmapContext(pw, ph, scale)!
+  let ctx = macBitmapContext(pw, ph, scale, macWindowRGBSpace(view.window))!
   ctx.textMatrix = .identity
   for (line, origin) in zip(lines, origins) {
     ctx.textPosition = CGPoint(x: origin.x, y: view.bounds.height - origin.y)
@@ -192,13 +196,64 @@ private func checkDrawing() {
 }
 
 extension SceneTextView {
-  fileprivate func usesSingleLine(_ ink: CGColor) -> Bool { singleLineFit(label!, ink) != nil }
+  fileprivate func usesSingleLine(_ ink: CGColor) -> Bool {
+    singleLineFit(label!, ink, ascii: false) != nil
+  }
+}
+
+// Layout places the neighbours of a line by its baseline, so the glyphs have to stand on it.
+@MainActor private func checkLineBaselines() {
+  for scale: CGFloat in [1, 2] {
+    let window = DrawingWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 320, height: 80), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.scale = scale
+    let host = SessionView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+    window.contentView = host
+    for size: CGFloat in [11, 12, 13, 14, 15, 16, 17, 20] {
+      let font = resolveMacFont(size: size, weight: 400, slant: 0, numeric: 0)
+      let line = CTLineCreateWithAttributedString(
+        NSAttributedString(string: "HHH", attributes: [.font: font]))
+      for lineHeight in [nil, size + 5, size + 8, size * 1.45] {
+        let metrics = macLineMetrics(line, lineHeight)
+        let text = SceneTextView(
+          frame: NSRect(x: 0, y: 0, width: 100, height: ceil(metrics.height)))
+        host.addSubview(text)
+        text.configure(
+          text: "HHH", font: font, lightInk: 0x0000_00FF, darkInk: 0x0000_00FF, hasInk: true,
+          alignment: .left, decoration: 0, spacing: 0, lineHeight: lineHeight, clamp: 0,
+          ellipsis: false, whitespace: 0, paint: nil)
+        text.updateLayer()
+        let image = text.layer!.contents as! CGImage
+        let bytes = image.dataProvider!.data! as Data
+        let foot = (0..<image.height).last { row in
+          (0..<image.width).contains { bytes[row * image.bytesPerRow + $0 * 4 + 3] > 32 }
+        }!
+        precondition(
+          CGFloat(foot + 1) == metrics.baseline * scale,
+          "\(size) pt in \(lineHeight ?? 0) at \(scale)x stands on \(foot + 1), not on "
+            + "\(metrics.baseline * scale)")
+        text.removeFromSuperview()
+      }
+    }
+  }
 }
 
 @MainActor private func checkTextRasters() {
   var badgePaint = ExactScenePaint()
   badgePaint.background_light = 0xE0F2_FEFF
   badgePaint.background_dark = 0x0C4A_6EFF
+  let prefix = String(repeating: "Row ", count: 1024)
+  precondition(macSameUTF8(prefix, String(repeating: "Row ", count: 1024)))
+  precondition(!macSameUTF8(prefix + "é", prefix + "e\u{301}"))
+  precondition(!macSameUTF8(prefix + "x", prefix + "y"))
+  let spaced = collapseWhitespace(" \té  \r\n  日\t 本 \r", preservingLines: true)
+  precondition(spaced == "é\n日 本\n")
+  let black = CGColor(
+    colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!, components: [0, 0, 0, 1])!
+  precondition(!macCGColorMatchesRGBA(black, 0x0000_00FF))
+  precondition(macCGColorMatchesRGBA(packedCGColor(0x0000_00FF), 0x0000_00FF))
+  precondition(!macCGColorMatchesRGBA(packedCGColor(0x0000_00FF), 0x0000_00FE))
   for scale in [CGFloat(1.0), CGFloat(2.0)] {
     let win = DrawingWindow(
       contentRect: NSRect(x: 0, y: 0, width: 320, height: 80), styleMask: [.titled],
@@ -248,8 +303,9 @@ extension SceneTextView {
       let rtl = str == "مرحبا بالعالم"
       precondition(tv.usesSingleLine(ink) == !rtl, "unexpected line path for \(str)")
       let ref = referenceTextPixels(tv, tv.label!, ink, scale)
+      let padded = imageBytes(image, paddedTo: Int(ceil(tv.bounds.width * scale)))
       precondition(
-        ref.contains { $0 != 0 } && imageBytes(image) == ref, "text pixels for \(str) at \(scale)x")
+        ref.contains { $0 != 0 } && padded == ref, "text pixels for \(str) at \(scale)x")
       let admitted = mount()
       let shared = admitted.layer!.contents as AnyObject? === image
       precondition(

@@ -73,6 +73,8 @@ fn holds(group: &str, id: StyleId) -> bool {
                 | PaddingRight
                 | PaddingBottom
                 | PaddingLeft
+                | PaddingInlineStart
+                | PaddingInlineEnd
                 | RowGap
                 | ColumnGap
                 | AlignItems
@@ -166,23 +168,14 @@ fn element_spans(nodes: &[Node], out: &mut Vec<Span>) {
     }));
 }
 
-/// The styles a node's `class` names: one, or each side of a choice.
+/// The styles a node's `class` names: one, or each arm of a choice.
 fn classes(attrs: &[Attr]) -> Vec<(&str, Span)> {
-    fn names<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
-        match e {
-            Expr::Ident(name, span) => out.push((name, *span)),
-            Expr::Ternary(_, yes, no, _) => {
-                names(yes, out);
-                names(no, out);
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    if let Some(c) = attrs.iter().find(|a| a.name == "class") {
-        names(&c.value, &mut out);
-    }
-    // A style both sides name is one.
+    let mut out = attrs
+        .iter()
+        .find(|a| a.name == "class")
+        .map(|c| contract_syntax::class::style_names(&c.value))
+        .unwrap_or_default();
+    // A style several arms name is one.
     let mut seen: Vec<&str> = Vec::new();
     out.retain(|(name, _)| {
         let first = !seen.contains(name);
@@ -569,7 +562,7 @@ impl Lowerer<'_> {
                 self.library_buttons.extend(controls.buttons);
             }
 
-            if library && c.slot {
+            if library && c.unnamed_slot {
                 // A token's values over the tuples (a param's is its
                 // token's, the rows already name it), each base name or
                 // expression over one in every column of the scale.
@@ -731,7 +724,7 @@ pub fn described(c: &Component, file: &File) -> Described {
         .identity
         .as_ref()
         .is_some_and(|i| file.library.contains(i));
-    let chain = if c.slot && library {
+    let chain = if c.unnamed_slot && library {
         slot::chain(c, file)
     } else {
         Vec::new()

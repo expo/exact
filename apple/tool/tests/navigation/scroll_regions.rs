@@ -1,12 +1,12 @@
 #[cfg(target_os = "macos")]
 #[test]
-fn document_regions_and_clipped_scroll_width_prevent_sideways_travel() {
+fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
     use exact_apple_tool::root;
     use std::{fs, path::Path, process::Command};
 
     let apple = root().join("apple");
     let app_src = fs::read_to_string(apple.join("swift/App.swift")).unwrap();
-    let fold_src = fs::read_to_string(apple.join("swift/FoldHost.swift")).unwrap();
+    let fold_src = fs::read_to_string(apple.join("fold/FoldHost.swift")).unwrap();
     let viewport_src = fs::read_to_string(apple.join("swift/Viewport.swift")).unwrap();
     let applier_src = fs::read_to_string(apple.join("swift/Applier.swift")).unwrap();
 
@@ -37,7 +37,7 @@ fn document_regions_and_clipped_scroll_width_prevent_sideways_travel() {
         "x86_64"
     };
     let target = format!("{arch}-apple-ios26.0-macabi");
-    let fold_continuous = apple.join("swift/FoldContinuous.swift");
+    let fold_continuous = apple.join("fold/FoldContinuous.swift");
 
     let run_variant = |name: &str,
                        fold: &str,
@@ -61,7 +61,15 @@ fn document_regions_and_clipped_scroll_width_prevent_sideways_travel() {
             ),
         )
         .unwrap();
-        fs::write(&main_path, include_str!("ScrollRegionsProbe.swift")).unwrap();
+        fs::write(
+            &main_path,
+            [
+                include_str!("ScrollRegionsProbe.swift"),
+                include_str!("ViewportTypes.swift"),
+            ]
+            .concat(),
+        )
+        .unwrap();
 
         let build = Command::new("xcrun")
             .args([
@@ -109,38 +117,81 @@ fn document_regions_and_clipped_scroll_width_prevent_sideways_travel() {
     );
     assert_ne!(seed_fold, fold_src);
 
+    let seed_unread = fold_src.replacen("if usesDocumentRegions(view) {", "if true {", 1);
+    assert_ne!(seed_unread, fold_src);
+
     let seed_app_margin = margin_method.replacen("view.setNeedsLayout()", "", 1);
     assert_ne!(seed_app_margin, margin_method);
 
-    let seed_ext = extents.replacen(
-        "return raw <= owner.frame.width ? min(raw, max(0, fit)) : nil",
-        "return (snap.row(id, .scrollextent) as ExactSceneScrollExtent?)?.width ?? 0 == 0 && raw <= owner.frame.width ? min(raw, max(0, fit)) : nil",
+    let seed_fractional_clipped = extents.replacen(
+        "guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id),",
+        "guard scroll.maximumZoomScale == 1, rowWidth == 0, let owner = snapshot.node(id),",
         1,
     );
-    assert_ne!(seed_ext, extents);
+    assert_ne!(seed_fractional_clipped, extents);
 
-    let seed_vp = viewport_src.replacen(
-        "next.replace(old, on: scroll)\n        let after = scroll.adjustedContentInset\n        if after.left != before.left || after.right != before.right || marginChanged {\n          refitScrollWidth(self, scroll, id, shrinkOnly: false)\n        }",
-        "next.replace(old, on: scroll)",
+    let seed_authored_margin = extents.replacen(
+        "port -= inset.left + inset.right - appliedScrollMarginWidth(self, id)",
+        "port -= inset.left + inset.right",
         1,
     );
-    assert_ne!(seed_vp, viewport_src);
+    assert_ne!(seed_authored_margin, extents);
 
-    let seed_adj = viewport_src.replacen(
-        "refitScrollWidth(host, self, id, shrinkOnly: true)",
-        "_ = (host, id)",
+    let seed_late_plain = viewport_src.replacen(
+        "if after.left != before.left || after.right != before.right || marginChanged {\n          refitScrollWidth(self, scroll, id)\n        }",
+        "",
         1,
     );
-    assert_ne!(seed_adj, viewport_src);
+    assert_ne!(seed_late_plain, viewport_src);
 
-    let seed_pregrow = extents.replacen(
-        "return raw <= owner.frame.width ? min(raw, max(0, fit)) : nil",
-        "return raw <= owner.frame.width ? min(raw, max(0, fit)) : raw",
-        1,
+    let origin = extents.replace("inset: portBorder(scroll)", "inset: 0");
+    let outer = extents.replace(
+        "owner.frame.width - 2 * portBorder(scroll)",
+        "owner.frame.width",
     );
-    assert_ne!(seed_pregrow, extents);
-
-    let variants: [(&str, &str, &str, &str, &str, &str, bool, &str); 7] = [
+    let growth = extents.replace("let edges = 2 * portBorder(scroll)", "let edges = 0.0");
+    let overlap = viewport_src.replace("overlap.bottom - border", "overlap.bottom");
+    let keyboard = viewport_src.replace("terms.reach.bottom - border", "terms.reach.bottom");
+    let strip = viewport_src.replace("if scrollBorder(self) > 0 { return rect }", "");
+    let border = |name, viewport, extent, failure| {
+        (
+            name,
+            fold_src.as_str(),
+            viewport,
+            extent,
+            refit,
+            margin_method,
+            false,
+            failure,
+        )
+    };
+    let variants: [(&str, &str, &str, &str, &str, &str, bool, &str); 13] = [
+        border(
+            "origin",
+            viewport_src.as_str(),
+            origin.as_str(),
+            "bordered extent",
+        ),
+        border("outer_width", &viewport_src, &outer, "bordered extent"),
+        border("growth", &viewport_src, &growth, "bordered pre-growth"),
+        border(
+            "safe_border",
+            &overlap,
+            extents,
+            "bordered safe padding counted twice",
+        ),
+        border(
+            "keyboard_border",
+            &keyboard,
+            extents,
+            "bordered keyboard clearance counted twice",
+        ),
+        border(
+            "strip_border",
+            &strip,
+            extents,
+            "bordered strip mounted with stale sides",
+        ),
         (
             "clean",
             &fold_src,
@@ -162,6 +213,16 @@ fn document_regions_and_clipped_scroll_width_prevent_sideways_travel() {
             "controller document margins lost",
         ),
         (
+            "seed_unread",
+            &seed_unread,
+            &viewport_src,
+            extents,
+            refit,
+            margin_method,
+            false,
+            "safe-area-only session sampled document regions",
+        ),
+        (
             "seed_app_margin",
             &fold_src,
             &viewport_src,
@@ -172,44 +233,34 @@ fn document_regions_and_clipped_scroll_width_prevent_sideways_travel() {
             "viewLayoutMarginsDidChange did not schedule layout",
         ),
         (
-            "seed_clipped_width",
+            "seed_fractional_clipped",
             &fold_src,
             &viewport_src,
-            &seed_ext,
+            &seed_fractional_clipped,
             refit,
             margin_method,
             false,
-            "clipped horizontal extent gained sideways travel",
+            "clipped fractional width exceeded port",
         ),
         (
-            "seed_late_inset",
+            "seed_authored_margin",
             &fold_src,
-            &seed_vp,
+            &viewport_src,
+            &seed_authored_margin,
+            refit,
+            margin_method,
+            false,
+            "authored D5.1 margins lost horizontal travel",
+        ),
+        (
+            "seed_late_plain",
+            &fold_src,
+            &seed_late_plain,
             extents,
             refit,
             margin_method,
             false,
-            "removing horizontal inset did not restore port width",
-        ),
-        (
-            "seed_adjusted_inset",
-            &fold_src,
-            &seed_adj,
-            extents,
-            refit,
-            margin_method,
-            false,
-            "adjustedContentInsetDidChange left sideways travel",
-        ),
-        (
-            "seed_pregrow_overflow",
-            &fold_src,
-            &viewport_src,
-            &seed_pregrow,
-            refit,
-            margin_method,
-            false,
-            "refitScrollWidth undid pre-grown overflowing width",
+            "late plain side inset gained sideways travel",
         ),
     ];
 
@@ -218,7 +269,14 @@ fn document_regions_and_clipped_scroll_width_prevent_sideways_travel() {
         let handles: Vec<_> = variants
             .iter()
             .map(|&(name, fold, vp, ext, rf, mcb, expect_ok, needle)| {
-                scope.spawn(move || (name, expect_ok, needle, run_variant(name, fold, vp, ext, rf, mcb)))
+                scope.spawn(move || {
+                    (
+                        name,
+                        expect_ok,
+                        needle,
+                        run_variant(name, fold, vp, ext, rf, mcb),
+                    )
+                })
             })
             .collect();
         for handle in handles {

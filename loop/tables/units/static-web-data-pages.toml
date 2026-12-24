@@ -15,10 +15,12 @@ paths = [
   "web/src/markup-row.rs",
   "web/src/build_record.rs",
   "web/src/url_inputs.rs",
+  "web/sdui/src/node.rs",
   "web/tests/static_data_pages.rs",
   "web/serve/static-publication.mjs",
   "web/tests/routes",
   "apps",
+  "contract/reference/docs/patterns/site/app.contract",
   "contract/reference/docs/recipes/corner-overlay.md",
   "contract/tests/fixtures/account/app.json",
   "engine/core-engine/tests/support/pages.rs",
@@ -26,7 +28,10 @@ paths = [
   "modules/packages",
   "modules/web",
   "plan/tables/format.json",
+  "plan/tests/support/digests.rs",
   "semantics/corpus/timers/reconnect.contract",
+  "semantics/corpus/text/calendar-add.contract",
+  "semantics/corpus/views/labelled-controls.contract",
 ]
 
 reason = "Verifies LLP 1234/1235 static-web prerendering, exact-path 0-JS Markdown output, mixed static/interactive sites, closed-domain JS route codec parity, and --previous URL continuity."

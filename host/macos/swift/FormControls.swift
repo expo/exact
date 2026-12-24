@@ -1,19 +1,28 @@
 import AppKit
 
-func postMacControlValue(
+@discardableResult func postMacControlValue(
   host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
-) {
+) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
     let node = snapshot.node(nodeId)
-  else { return }
+  else { return false }
   let target = ExactSceneTarget(
     revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-  _ = postAppNativeEvent(session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
-  if emitChange {
-    _ = postAppNativeEvent(
+  let input = postAppNativeEvent(
+    session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
+  let change =
+    !emitChange
+    || postAppNativeEvent(
       session, target, SceneNativeEvent.controlchange.rawValue, value, snapshot)
-  }
   host.take()
+  return input && change
+}
+
+extension Snapshot {
+  func formChecked(_ id: UInt32, flags: UInt32) -> Bool {
+    let authored: ExactSceneAuthored? = row(id, .authored)
+    return flags & 1 != 0 || (authored?.state ?? 0) & macFormCheckedMask != 0
+  }
 }
 
 @MainActor protocol MacFormControl: NSView {
@@ -30,6 +39,7 @@ class MacFormView: NSView, MacFormControl {
   private weak var host: SessionView?
   let control: NSControl
   private var syncing = false
+  private var lastAx: (String, String)?
 
   init(nodeId: UInt32, frame: NSRect, control: NSControl, action: Selector) {
     self.nodeId = nodeId
@@ -42,21 +52,21 @@ class MacFormView: NSView, MacFormControl {
   }
 
   @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    preconditionFailure("create form controls programmatically")
-  }
+  required init?(coder: NSCoder) { preconditionFailure("create form controls programmatically") }
 
   override var isFlipped: Bool { true }
 
   override func layout() {
     super.layout()
-    control.frame = controlFrame
+    let frame = controlFrame
+    if control.frame != frame { control.frame = frame }
   }
 
   var controlFrame: NSRect { bounds }
 
   func resetForRecycle(newId: UInt32) {
     nodeId = newId
+    lastAx = nil
   }
 
   func configure(
@@ -67,30 +77,32 @@ class MacFormView: NSView, MacFormControl {
     syncing = true
     defer { syncing = false }
     applyValue(snapshot, id)
-    control.isEnabled = !disabled
-    alphaValue = disabled ? 0.45 : 1.0
-    control.setAccessibilityLabel(label)
-    setAccessibilityIdentifier(testId ?? "")
-    control.setAccessibilityIdentifier(testId ?? "")
+    if control.isEnabled == disabled { control.isEnabled = !disabled }
+    let alpha: CGFloat = disabled ? 0.45 : 1.0
+    if alphaValue != alpha { alphaValue = alpha }
+    let tid = testId ?? ""
+    guard lastAx?.0 != label || lastAx?.1 != tid else { return }
+    if lastAx?.0 != label { control.setAccessibilityLabel(label) }
+    if lastAx?.1 != tid {
+      setAccessibilityIdentifier(tid)
+      control.setAccessibilityIdentifier(tid)
+    }
+    lastAx = (label, tid)
   }
 
   private func applyValue(_ snapshot: Snapshot, _ id: UInt32) {
-    if let select = self as? SceneSelectView {
-      select.updateChoices(snapshot)
-      return
-    }
+    if let select = self as? SceneSelectView { return select.updateChoices(snapshot) }
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     let flags = row?.flags ?? 0
     if let range = self as? SceneRangeView {
-      range.updateBounds(flags & 4 != 0 ? row : nil)
-      return
+      return range.updateBounds(flags & 4 != 0 ? row : nil)
     }
-    let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
-    let checked = flags & 1 != 0 || (authored?.state ?? 0) & macFormCheckedMask != 0
+    let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
       box.updateState(checked, mixed: flags & 2 != 0)
     } else if let view = self as? SceneSwitchView {
-      view.toggle.state = checked ? .on : .off
+      let state: NSControl.StateValue = checked ? .on : .off
+      if view.toggle.state != state { view.toggle.state = state }
     }
   }
 
@@ -103,9 +115,14 @@ class MacFormView: NSView, MacFormControl {
 final class SceneSelectView: MacFormView {
   let popup = NSPopUpButton(frame: .zero, pullsDown: false)
   private struct Choice: Equatable {
-    let title: String
-    let value: String
+    let title: String, value: String
     let enabled: Bool
+
+    func hasValue(_ key: String) -> Bool { value.utf8.elementsEqual(key.utf8) }
+
+    static func == (lhs: Choice, rhs: Choice) -> Bool {
+      lhs.enabled == rhs.enabled && lhs.title == rhs.title && lhs.hasValue(rhs.value)
+    }
   }
 
   private var choices: [Choice] = []
@@ -122,7 +139,7 @@ final class SceneSelectView: MacFormView {
   }
 
   fileprivate func updateChoices(_ snapshot: Snapshot) {
-    let options = snapshot.children(nodeId).compactMap { id -> Choice? in
+    func option(_ id: UInt32) -> Choice? {
       guard let node = snapshot.node(id) else { return nil }
       let title = snapshot.text(id)
       // An explicit value, including the empty string, occupies the option's label row.
@@ -131,8 +148,11 @@ final class SceneSelectView: MacFormView {
         title: title, value: explicit == nil ? title : snapshot.name(id),
         enabled: node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id))
     }
-    if options != choices {
-      choices = options
+    let ids = snapshot.children(nodeId)
+    let unchanged =
+      ids.count == choices.count && ids.indices.allSatisfy { option(ids[$0]) == choices[$0] }
+    if !unchanged {
+      choices = ids.compactMap(option)
       popup.removeAllItems()
       for choice in choices {
         // NSPopUpButton.addItem(withTitle:) merges equal titles, shifting later indices.
@@ -142,8 +162,9 @@ final class SceneSelectView: MacFormView {
       }
     }
     let value = snapshot.text(nodeId)
-    if let index = choices.firstIndex(where: { $0.value == value })
-      ?? choices.firstIndex(where: { $0.enabled }) ?? choices.indices.first
+    if let index = choices.firstIndex(where: { $0.hasValue(value) })
+      ?? choices.firstIndex(where: { $0.enabled }) ?? choices.indices.first,
+      popup.indexOfSelectedItem != index
     {
       popup.selectItem(at: index)
     }
@@ -151,7 +172,7 @@ final class SceneSelectView: MacFormView {
 
   func selectValueFromScript(_ value: String) -> Bool {
     guard popup.isEnabled,
-      let index = choices.firstIndex(where: { $0.enabled && $0.value == value })
+      let index = choices.firstIndex(where: { $0.enabled && $0.hasValue(value) })
     else { return false }
     popup.selectItem(at: index)
     selectionChanged()
@@ -178,15 +199,13 @@ final class SceneCheckboxView: MacFormView {
   }
 
   func updateState(_ checked: Bool, mixed: Bool) {
-    button.title = ""
     // AppKit otherwise cycles from off to mixed on the first click.
-    button.allowsMixedState = mixed
-    button.state = mixed ? .mixed : (checked ? .on : .off)
+    if button.allowsMixedState != mixed { button.allowsMixedState = mixed }
+    let next: NSControl.StateValue = mixed ? .mixed : (checked ? .on : .off)
+    if button.state != next { button.state = next }
   }
 
-  @objc func toggled() {
-    send(String(button.state == .on))
-  }
+  @objc func toggled() { send(String(button.state == .on)) }
 }
 
 final class SceneSwitchView: MacFormView {
@@ -198,9 +217,10 @@ final class SceneSwitchView: MacFormView {
 
   override var controlFrame: NSRect {
     let size = toggle.intrinsicContentSize
-    let x = max(0, (bounds.width - size.width) * 0.5)
-    let y = max(0, (bounds.height - size.height) * 0.5)
-    return NSRect(origin: NSPoint(x: x, y: y), size: size)
+    return NSRect(
+      x: max(0, (bounds.width - size.width) * 0.5),
+      y: max(0, (bounds.height - size.height) * 0.5),
+      width: size.width, height: size.height)
   }
 
   override func resetForRecycle(newId: UInt32) {
@@ -208,9 +228,7 @@ final class SceneSwitchView: MacFormView {
     toggle.state = .off
   }
 
-  @objc func toggled() {
-    send(String(toggle.state == .on))
-  }
+  @objc func toggled() { send(String(toggle.state == .on)) }
 }
 
 final class SceneRangeView: MacFormView {
@@ -234,12 +252,14 @@ final class SceneRangeView: MacFormView {
   fileprivate func updateBounds(_ row: ExactSceneFormControl?) {
     let lower = Double(row?.min ?? 0)
     let upper = max(lower, Double(row?.max ?? 100))
-    slider.minValue = lower
-    slider.maxValue = upper
+    if slider.minValue != lower { slider.minValue = lower }
+    if slider.maxValue != upper { slider.maxValue = upper }
     // AppKit uses this increment for accessibility and arrow keys. Zero selects its default.
     let step = Double(row?.step ?? 0)
-    slider.altIncrementValue = step.isFinite && step > 0 ? step : 0
-    slider.doubleValue = min(upper, max(lower, Double(row?.value ?? 50)))
+    let inc = step.isFinite && step > 0 ? step : 0
+    if slider.altIncrementValue != inc { slider.altIncrementValue = inc }
+    let val = min(upper, max(lower, Double(row?.value ?? 50)))
+    if slider.doubleValue != val { slider.doubleValue = val }
   }
 
   // Let the engine snap the original value to the authored step before narrowing to Float.

@@ -1,5 +1,5 @@
 //! A boolean field known at publication can select a view arm.
-use exact_plan::bytecode::{instructions, Instruction};
+use crate::plan::{direct, pair};
 use exact_plan::{asm::Asm, builder::PlanBuilder, Code, Opcode, Plan, RegionKind, Value};
 
 const GUARDS: [&str; 2] = ["#app-data-guard-false", "#app-data-guard-true"];
@@ -8,17 +8,13 @@ const GUARDS: [&str; 2] = ["#app-data-guard-false", "#app-data-guard-true"];
 // aliases, then require one field of a resource whose lifetime was proved fixed.
 fn resource_field(plan: &Plan, mut code: Code) -> Option<(usize, usize)> {
     for _ in 0..=plan.derives.len() {
-        let mut ops = instructions(plan.code(code)).map_while(Result::ok);
-        let first = ops.next()?;
-        let second = ops.next()?;
-        match (first.op, second.op) {
-            (Opcode::LoadDerive, Opcode::Return) if ops.next().is_none() => {
-                code = plan.derives[first.args[0] as usize].body;
-            }
-            (Opcode::LoadResource, Opcode::Field) if returned(ops.next(), ops.next()) => {
-                return Some((first.args[0] as usize, second.args[0] as usize));
-            }
-            _ => return None,
+        if let Some(op) = direct(plan, code) {
+            (op.op == Opcode::LoadDerive).then_some(())?;
+            code = plan.derives[op.args[0] as usize].body;
+        } else {
+            let [source, field] = pair(plan, code)?;
+            return (source.op == Opcode::LoadResource && field.op == Opcode::Field)
+                .then_some((source.args[0] as usize, field.args[0] as usize));
         }
     }
     None
@@ -26,17 +22,12 @@ fn resource_field(plan: &Plan, mut code: Code) -> Option<(usize, usize)> {
 
 fn answer(plan: &Plan, code: Code, selected: &[bool]) -> Option<bool> {
     let (resource, field) = resource_field(plan, code)?;
-    if !selected[resource] {
-        return None;
-    }
+    selected[resource].then_some(())?;
     let row = &plan.resources[resource];
     let Value::Record(fields) = Value::from_bytes(plan.bytes(row.initial)).ok()? else {
         return None;
     };
-    match fields.get(field)? {
-        Value::Bool(test) => Some(*test),
-        _ => None,
-    }
+    fields.get(field)?.as_bool()
 }
 
 // This fact is constant only for a browser document. The shared snapshot
@@ -45,18 +36,12 @@ pub(crate) fn browser_branch(plan: &Plan, subject: Code) -> Option<usize> {
     branch(plan, subject).or_else(|| {
         let (resource, index) = resource_field(plan, subject)?;
         let row = &plan.resources[resource];
-        if plan.str(row.source) != exact_plan_analysis::viewport::SOURCE {
-            return None;
-        }
+        (plan.str(row.source) == exact_plan_analysis::viewport::SOURCE).then_some(())?;
         let field = plan.field(plan.type_(row.ty).fields.iter().nth(index)?);
         (plan.str(field.name) == "arrangementAvailable"
             && plan.type_(field.ty).kind == exact_plan::TypeKind::Bool)
             .then_some(1)
     })
-}
-
-fn returned(last: Option<Instruction>, rest: Option<Instruction>) -> bool {
-    last.is_some_and(|op| op.op == Opcode::Return) && rest.is_none()
 }
 
 // Keep the compiler's arm and site identities for cold settlement, scoped
@@ -90,17 +75,10 @@ pub(crate) fn mark(b: &mut PlanBuilder, selected: &[bool]) -> Vec<(usize, Code)>
 }
 
 pub(crate) fn branch(plan: &Plan, subject: Code) -> Option<usize> {
-    let mut ops = instructions(plan.code(subject)).map_while(Result::ok);
-    let op = ops.next()?;
-    if op.op != Opcode::LoadDerive || !returned(ops.next(), ops.next()) {
-        return None;
-    }
+    let op = direct(plan, subject)?;
+    (op.op == Opcode::LoadDerive).then_some(())?;
     let derive = &plan.derives[op.args[0] as usize];
-    if !GUARDS.contains(&plan.str(derive.name)) {
-        return None;
-    }
-    let mut ops = instructions(plan.code(derive.body)).map_while(Result::ok);
-    let op = ops.next()?;
-    (op.op == Opcode::Bool && returned(ops.next(), ops.next()))
-        .then_some(usize::from(op.args[0] == 0))
+    GUARDS.contains(&plan.str(derive.name)).then_some(())?;
+    let op = direct(plan, derive.body)?;
+    (op.op == Opcode::Bool).then_some(usize::from(op.args[0] == 0))
 }

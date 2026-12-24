@@ -30,11 +30,13 @@ fn release_idle_shrinks_paged_directory_and_scratch_buffers() {
     let mut scratch = TurnScratch::default();
     let pages = &mut scratch.journal.layout_preimages;
     pages.reserve_one().unwrap();
-    pages.pages[0].reserve(128);
+    pages.pages.as_mut().unwrap()[0].reserve(128);
     scratch.touched.reserve(4096);
+    scratch.timers.reserve(4096);
     scratch.release_idle();
-    assert!(scratch.journal.layout_preimages.pages[0].capacity() <= 8);
-    assert!(scratch.touched.capacity() * core::mem::size_of::<SlotId>() <= 2 * 1024);
+    assert!(scratch.journal.layout_preimages.pages.unwrap()[0].capacity() <= 8);
+    assert!(scratch.touched.capacity() * size_of::<SlotId>() <= IDLE_RETAINED);
+    assert!(scratch.timers.capacity() * size_of::<CapabilityRecord>() <= IDLE_RETAINED);
 }
 
 #[test]
@@ -47,7 +49,7 @@ fn publication_keeps_rows_stable_and_reuses_its_small_pages_after_rollback() {
             rows.push([i as u64; 64]);
         }
     };
-    assert_eq!(core::mem::size_of::<Rows>(), 16);
+    assert_eq!(size_of::<Rows>(), size_of::<usize>());
     fill(&mut rows, 1);
     let first = rows.pages()[0].as_ptr();
     assert_eq!(rows.pages()[0].capacity(), 4);
@@ -194,4 +196,18 @@ fn refusal_finishes_in_the_reserved_record_and_clocks_never_wrap() {
         assert_eq!(protocol.clocks(), (Revision(revision), DedupStamp(stamp)));
         assert_eq!(protocol.records.len(), 1);
     }
+}
+
+#[test]
+fn idle_release_keeps_a_sparse_mark_but_drops_bulk_marks() {
+    let mut scratch = TurnScratch::default();
+    let last = crate::slot::SLOT_LIMIT - 1;
+    scratch.journal.node_marks.ensure(last).unwrap();
+    scratch.release_idle();
+    assert!(scratch.journal.node_marks.get(last).is_some());
+    for slot in [0, last / 2] {
+        scratch.journal.node_marks.ensure(slot).unwrap();
+    }
+    scratch.release_idle();
+    assert!(scratch.journal.node_marks.pages.is_empty());
 }

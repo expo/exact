@@ -146,13 +146,13 @@ edit(
     "ApplierTake.swift",
     [
         (
-            "      #else\n        autofocus = try apply(revision)",
+            "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }",
             "      #else\n"
             "        if rowRecycleChecks?.interceptRevision(self, revision) == true {\n"
             "          take()\n"
             "          return\n"
             "        }\n"
-            "        autofocus = try apply(revision)",
+            "        autofocus = try withHatchApply(self) { try apply(revision) }",
         )
     ],
 )
@@ -174,9 +174,17 @@ if seed == "scroll":
         (
             "    scroll.panGestureRecognizer.isEnabled = false\n"
             "    if #available(iOS 17.4, *) { scroll.stopScrollingAndZooming() }\n"
+            "    resetAuthoredSwipe(self, scroll)\n"
             "    scroll.setContentOffset(.zero, animated: false)\n"
             "    scroll.panGestureRecognizer.isEnabled = true",
-            "    // Seeded: leave inner scroller motion and deceleration active.",
+            "    // Seeded: leave inner scroller motion and deceleration active.\n"
+            "    resetAuthoredSwipe(self, scroll)",
+        )
+    )
+    reports_edits.append(
+        (
+            "      retireScrollInset(id, scroll, keepingDisplay: false)\n",
+            "      // Seeded: leave the old row's insets.\n",
         )
     )
 edit("Reports.swift", reports_edits)
@@ -261,12 +269,9 @@ if "ImageView.swift" in original:
             )
         )
     edit("ImageView.swift", image_edits)
+    queue_size = "      self.queueImageSize(session, revision, id, n.generation, source, size)"
     host_edits = [
-        (
-            "      self.pendingImageSizes[id] = (r, source)",
-            "      self.rowRecycleChecks?.recordImageSize(id)\n"
-            "      self.pendingImageSizes[id] = (r, source)",
-        )
+        (queue_size, "      self.rowRecycleChecks?.recordImageSize(id)\n" + queue_size)
     ]
     if seed == "image-asks":
         host_edits.append(
@@ -279,7 +284,17 @@ if "ImageView.swift" in original:
 elif seed in ("image", "image-asks"):
     sys.exit(f"{seed} seed requires ImageView.swift")
 
-known_seeds = set(recycle_seeds) | {"", "scroll", "hover", "image", "image-asks"}
+if seed == "blur-order":
+    frame = "        geometry.append(id)"
+    edit("ApplierApply.swift", [(frame + "\n        replaced.append(id)", frame)])
+if seed == "blur-pair":
+    paired = "let pairedChildSet = recycledPairedChildren(recycle, snapshot)"
+    adopt = "    adoptRecycledViews(recycled)"
+    edit("ApplierApply.swift", [("      " + paired, ""), (adopt, adopt + "\n    " + paired)])
+
+known_seeds = set(recycle_seeds) | {
+    "", "scroll", "hover", "image", "image-asks", "blur-order", "blur-pair"
+}
 if seed not in known_seeds:
     sys.exit(f"unknown EXACT_ROW_RECYCLE_SEED {seed!r}")
 

@@ -17,6 +17,25 @@ impl<'a> Shown<'a> {
     }
 }
 
+/// A dialog and whether it owns input. An alert popover acts as a dialog only while on top.
+#[cfg(not(exact_core_product))]
+pub(super) fn dialog(
+    row: &exact_core::scene_delta::TextNode,
+    top: Option<&str>,
+) -> Option<(exact_core::SlotId, bool)> {
+    use exact_core::scene_delta::StringProperty::{Id, RoleTokens, SemanticTag};
+    use exact_core_plan::native_tables::is_alertdialog_role;
+
+    let props = &row.properties;
+    let active = top.is_some_and(|name| props.string(Id).is_some_and(|id| id == name));
+    let dialog = props.string(SemanticTag).is_some_and(|tag| tag == "dialog");
+    let alert = active
+        && props
+            .string(RoleTokens)
+            .is_some_and(|role| role.with_str(is_alertdialog_role));
+    (dialog || alert).then_some((row.id, active))
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
@@ -83,12 +102,7 @@ where
         let projection = match &self.view.last {
             Some(last) if !self.view.status.dirty() => last,
             _ => {
-                let mut numbers = self.view.numbers.clone();
-                let Ok(live) = self.view.sites.project::<EDITS>(
-                    &session.style_reader(),
-                    &self.view.entries,
-                    &mut numbers,
-                ) else {
+                let Ok((live, _)) = self.view.project::<EDITS>(&session.style_reader()) else {
                     return hidden;
                 };
                 pending = live;

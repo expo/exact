@@ -80,8 +80,9 @@ pub unsafe extern "C" fn exact_snapshot_pixel_rect(
 }
 
 fn trim_vec<T>(v: &mut Vec<T>, high: usize, keep: usize) {
-    if v.capacity() > high && v.len().saturating_mul(4) <= v.capacity() {
-        v.shrink_to(v.len().max(keep));
+    let live = v.len().max(keep);
+    if v.capacity() > high && live.saturating_mul(4) <= v.capacity() {
+        v.shrink_to(live);
     }
 }
 
@@ -101,21 +102,23 @@ impl Held {
 
     fn sync_applied(&mut self, r: &Revision) {
         self.name = String::new();
-        self.update_modals(r);
-        if r.header.whole != 0
-            || !r.entries.is_empty()
-            || r.removals.iter().any(|x| x.table == Table::Entry as u32)
-        {
+        let whole = r.header.whole != 0;
+        if whole {
+            self.modal_nodes.clear();
+        }
+        // A generation replacement can remove and reintroduce the same node.
+        let mut entries_changed = whole || !r.entries.is_empty();
+        for rem in &r.removals {
+            entries_changed |= rem.table == Table::Entry as u32;
+            if rem.table == Table::Node as u32 || rem.table == Table::Authored as u32 {
+                self.modal_nodes.remove(&(rem.key as u32));
+            }
+        }
+        if entries_changed {
             self.entries.clear();
             self.entries
                 .extend(self.scene.entries().iter().map(|(e, _)| *e));
             trim_vec(&mut self.entries, 64, 16);
-        }
-    }
-
-    fn update_modals(&mut self, r: &Revision) {
-        if r.header.whole != 0 {
-            self.modal_nodes.clear();
         }
         for row in Authored::rows(r) {
             if row.role == Role::Alertdialog as u32 {
@@ -124,15 +127,24 @@ impl Held {
                 self.modal_nodes.remove(&row.node);
             }
         }
-        if !self.modal_nodes.is_empty() {
-            for rem in &r.removals {
-                if rem.table == Table::Node as u32 || rem.table == Table::Authored as u32 {
-                    self.modal_nodes.remove(&(rem.key as u32));
-                }
+        if whole || !r.removals.is_empty() {
+            // A scroll can replace as many nodes as it removes. Size the
+            // invalidated traversal buffers against the applied tree.
+            let live = self.scene.node_count();
+            for buf in [
+                self.order.get_mut(),
+                self.all.get_mut(),
+                self.stack.get_mut(),
+            ] {
+                buf.clear();
+                trim_vec(buf, 128, live.max(32));
             }
         }
     }
     fn ensure_order(&self) -> &[u32] {
+        if cfg!(exact_text_root) {
+            return self.scene.roots();
+        }
         // Safety: Held is single-threaded and only mutated through exclusive FFI calls.
         let order = unsafe { &mut *self.order.get() };
         if !self.order_ready.get() {
@@ -142,6 +154,9 @@ impl Held {
         order
     }
     fn ensure_all(&self) -> &[u32] {
+        if cfg!(exact_text_root) {
+            return self.scene.roots();
+        }
         if !self.all_ready.get() {
             self.collect_all(|| {});
         }
@@ -163,9 +178,7 @@ impl Held {
             }
         }
         trim_vec(all, 128, 32);
-        if stack.capacity() > 128 && stack.capacity() > all.len() * 4 {
-            stack.shrink_to(32);
-        }
+        trim_vec(stack, 128, all.len().max(32));
         self.all_ready.set(true);
     }
 }
@@ -197,14 +210,12 @@ pub unsafe extern "C" fn exact_snapshot_apply(raw: *mut c_void, revision: *const
     }
     match h.scene.apply(r) {
         Ok(()) => {
+            // A fixed text leaf has no siblings, modals or navigation entries.
+            if cfg!(exact_text_root) {
+                return true;
+            }
             h.order_ready.set(false);
             h.all_ready.set(false);
-            if r.header.whole != 0 {
-                for buf in [h.order.get_mut(), h.all.get_mut(), h.stack.get_mut()] {
-                    buf.clear();
-                    trim_vec(buf, 128, 32);
-                }
-            }
             h.sync_applied(r);
             true
         }
@@ -268,6 +279,9 @@ pub unsafe extern "C" fn exact_snapshot_name(
     node: u32,
     len: *mut usize,
 ) -> *const u8 {
+    if cfg!(exact_text_root) {
+        return exact_snapshot_text(raw, node, len);
+    }
     let h = &mut *raw.cast::<Held>();
     h.name = h.scene.name(node).unwrap_or_default();
     *len = h.name.len();
@@ -284,6 +298,18 @@ pub unsafe extern "C" fn exact_snapshot_role(raw: *const c_void, node: u32) -> u
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_inert(raw: *const c_void, node: u32) -> bool {
     (*raw.cast::<Held>()).scene.inert(node)
+}
+
+/// # Safety
+/// Consumer is live. Reports coverage only. Input still requires an accepted target.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_native_chrome_control_exposed(
+    raw: *const c_void,
+    node: u32,
+) -> bool {
+    (*raw.cast::<Held>())
+        .scene
+        .native_chrome_control_exposed(node)
 }
 
 /// # Safety
@@ -323,6 +349,19 @@ pub unsafe extern "C" fn exact_snapshot_has_modal(raw: *const c_void) -> bool {
 pub unsafe extern "C" fn exact_snapshot_scroll_extent(
     raw: *const c_void,
     scroll: u32,
+    width: *mut f32,
+    height: *mut f32,
+) {
+    exact_snapshot_scroll_extent_inset(raw, scroll, 0., width, height);
+}
+
+/// # Safety
+/// Consumer and outputs are live. The port starts `inset` points inside the scene box.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
+    raw: *const c_void,
+    scroll: u32,
+    inset: f32,
     width: *mut f32,
     height: *mut f32,
 ) {
@@ -371,15 +410,16 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent(
         let (w, h) = scene
             .row::<exact_scene::ScrollExtent>(scroll)
             .map_or((0., 0.), |(e, _)| (e.width, e.height));
+        // Published extents include both borders. For inferred axes, move
+        // the origin before taking the union so a child can cross that edge.
+        let inner = |span: f32| (span - 2. * inset).max(0.);
         if w > 0. && h > 0. {
-            return (w, h);
+            return (inner(w), inner(h));
         }
-        // The solver unions overflow with the port. A nonoverflowing
-        // axis still needs its actual span under adjusted insets.
-        let (x0, y0, x1, y1) = walk(scene, &item.children, 0.0, 0.0);
+        let (x0, y0, x1, y1) = walk(scene, &item.children, -inset, -inset);
         (
-            if w > 0. { w } else { x1 - x0 },
-            if h > 0. { h } else { y1 - y0 },
+            if w > 0. { inner(w) } else { x1 - x0 },
+            if h > 0. { inner(h) } else { y1 - y0 },
         )
     });
     *width = w;
@@ -557,7 +597,14 @@ pub unsafe extern "C" fn exact_snapshot_node_table_mask(raw: *const c_void, node
 
 /// # Safety
 /// Consumer and count are live. The string is borrowed until the next apply.
-#[cfg(any(exact_native, exact_canvas_images, exact_tier2_text, exact_vectors))]
+#[cfg(any(
+    exact_native,
+    exact_shortcuts,
+    exact_advisory,
+    exact_canvas_images,
+    exact_tier2_text,
+    exact_vectors
+))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_side_text(
     raw: *const c_void,
@@ -576,9 +623,15 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
         Some(Table::ImageSource) => read::<exact_scene::ImageSource>(scene, node),
         #[cfg(exact_tier2_text)]
         Some(Table::GlyphLines) => read::<exact_scene::GlyphLines>(scene, node),
+        #[cfg(exact_shortcuts)]
+        Some(Table::Shortcut) => read::<exact_scene::Shortcut>(scene, node),
+        #[cfg(all(exact_advisory, not(exact_native)))]
+        Some(Table::AdvisoryTitle) => read::<exact_scene::AdvisoryTitle>(scene, node),
         #[cfg(exact_native)]
         Some(table) => match table {
-            #[cfg(exact_host_appkit)]
+            #[cfg(exact_field_decorations)]
+            Table::FieldDecorations => read::<exact_scene::FieldDecorations>(scene, node),
+            #[cfg(exact_apple_markdown)]
             Table::MarkdownRuns => read::<exact_scene::MarkdownRuns>(scene, node),
             Table::DragOffer => read::<exact_scene::DragOffer>(scene, node),
             Table::DropTarget => read::<exact_scene::DropTarget>(scene, node),
@@ -587,10 +640,13 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
                 .get(&node)
                 .map(|(_, s)| s.as_str()),
             Table::Href => read::<exact_scene::Href>(scene, node),
+            Table::ParagraphLinks => read::<exact_scene::ParagraphLinks>(scene, node),
             Table::Gesture => read::<exact_scene::Gesture>(scene, node),
             Table::Reorder => read::<exact_scene::Reorder>(scene, node),
             Table::Chrome => read::<exact_scene::Chrome>(scene, node),
             Table::ChromeItem => read::<exact_scene::ChromeItem>(scene, node),
+            #[cfg(exact_mac_type_select)]
+            Table::KeyboardHints => read::<exact_scene::KeyboardHints>(scene, node),
             Table::PointerTarget => read::<exact_scene::PointerTarget>(scene, node),
             Table::AdvisoryTitle => read::<exact_scene::AdvisoryTitle>(scene, node),
             Table::MenuCommand => read::<exact_scene::MenuCommand>(scene, node),
@@ -635,9 +691,18 @@ pub unsafe extern "C" fn exact_snapshot_visit_reorders(
     let scene = &(*raw.cast::<Held>()).scene;
     for (row, text) in scene.rows::<exact_scene::Reorder>().values() {
         let (row_y, row_height) = if row.role == 1 {
-            scene
-                .item(row.row_node)
-                .map_or((0.0, 0.0), |item| (item.node.y, item.node.height))
+            // Include the section and card offsets in the scroll document.
+            let Some(item) = scene.item(row.row_node) else {
+                continue;
+            };
+            let (mut y, mut node) = (item.node.y, row.row_node);
+            if SECTION_REORDER && row.flags != 0 {
+                while let Some(parent) = scene.parent(node).filter(|p| *p != row.parent_list) {
+                    y += scene.item(parent).expect("mounted ancestor").node.y;
+                    node = parent;
+                }
+            }
+            (y, item.node.height)
         } else {
             (row.first_y, 0.0)
         };

@@ -777,6 +777,18 @@ pub fn exec<V: Val, H: Host<V>>(
                 capability: "resource pagination",
             })
         }
+        Opcode::CallActionProp => {
+            return Err(Trap::MissingCapability {
+                pc,
+                capability: "framed component action props",
+            })
+        }
+        Opcode::CallFn => {
+            return Err(Trap::MissingCapability {
+                pc,
+                capability: "compiled-once functions",
+            })
+        }
         Opcode::Refresh => host.refresh(a0),
         Opcode::PendingResource | Opcode::FailedResource | Opcode::CurrentResource => {
             let flag = host.resource_flag(op, a0, pc)?;

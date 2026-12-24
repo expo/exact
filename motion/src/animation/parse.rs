@@ -28,7 +28,7 @@ struct Grammars {
 }
 
 const GRAMMARS: Grammars = Grammars {
-    animations: Animations::grammar,
+    animations: Animations::grammar::<false>,
     keyframes: Keyframes::grammar,
 };
 
@@ -70,12 +70,18 @@ impl Animations {
         parse_linked(text, |g| g.animations)
     }
 
-    fn grammar(text: &str) -> Result<Animations, ParseError> {
+    /// Keep each shorthand position until the compiler has applied the
+    /// longhands. Even an unnamed entry can supply a duration to a new name.
+    pub fn parse_for_longhands(text: &str) -> Result<Animations, ParseError> {
+        Self::grammar::<true>(text)
+    }
+
+    fn grammar<const KEEP_UNNAMED: bool>(text: &str) -> Result<Animations, ParseError> {
         let text = text.trim();
         if text.is_empty() || text.eq_ignore_ascii_case("none") {
             return Ok(Animations::NONE);
         }
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(1);
         for decl in split_top_level(text, ',') {
             let decl = decl.trim();
             let mut parts = [""; 8];
@@ -93,7 +99,7 @@ impl Animations {
                 )));
             }
             let mut a = Animation::default();
-            let (mut slots, mut named) = (Slots::default(), false);
+            let mut slots = Slots::default();
             for &part in &parts[..nparts] {
                 let delay = slots.times > 0;
                 match slots.take(part) {
@@ -104,10 +110,7 @@ impl Animations {
                     Some(Role::Direction) => a.direction = direction(part).unwrap(),
                     Some(Role::Fill) => a.fill = fill(part).unwrap(),
                     Some(Role::Play) => a.paused = play_state(part).unwrap(),
-                    Some(Role::Name) => {
-                        a.name = held_name(part);
-                        named = true;
-                    }
+                    Some(Role::Name) => a.name = held_name(part),
                     None if time(part).is_ok() => {
                         return Err(ParseError::BadShape(format!(
                         "`{decl}` has a third time: an animation takes a duration, then a delay"
@@ -120,9 +123,13 @@ impl Animations {
                 }
             }
             a.validate().map_err(ParseError::InvalidAnimation)?;
-            if named && a.name != "none" {
-                out.push(a);
+            if !slots.named || a.name == "none" {
+                if !KEEP_UNNAMED {
+                    continue;
+                }
+                a.name = "none".into();
             }
+            out.push(a);
         }
         if out.len() > super::MAX_ANIMATIONS {
             return Err(ParseError::InvalidAnimation(AnimationError::TooMany));
@@ -230,6 +237,11 @@ impl Animation {
 }
 
 impl Keyframes {
+    /// Does this scale declaration need separate tracks after resolving percentages?
+    pub fn is_scale_pair(value: &str) -> bool {
+        keyframe_value(Property::Scale, value).is_ok_and(|v| v.x != v.y)
+    }
+
     /// Parse a keyframes body: `<selectors>{<property>:<value>;…}…`. Keyframes
     /// sharing an offset and timing function merge (a later value wins); the
     /// result is in offset order, stable for equal offsets.
@@ -254,7 +266,14 @@ impl Keyframes {
             let selectors = &rest[..open];
             let body = &rest[open + 1..close];
             let mut easing_here = None;
-            let mut values: Vec<(Property, Value)> = Vec::new();
+            let decl_cap = body
+                .as_bytes()
+                .iter()
+                .filter(|&&b| b == b';')
+                .count()
+                .saturating_add(1)
+                .min(super::MAX_VALUES);
+            let mut values: Vec<(Property, Value)> = Vec::with_capacity(decl_cap);
             let mut dark: Vec<(Property, Value)> = Vec::new();
             for decl in split_top_level(body, ';')
                 .map(str::trim)
@@ -297,7 +316,7 @@ impl Keyframes {
                     Some(_) => 1.0,
                     None => selector
                         .strip_suffix('%')
-                        .and_then(|n| exact_num::parse_f64(n.trim()).ok())
+                        .and_then(word::number)
                         .filter(|n| (0.0..=100.0).contains(n))
                         .map(|n| n / 100.0)
                         .ok_or_else(|| {
@@ -316,18 +335,32 @@ impl Keyframes {
                         frame.values.extend(values.iter().copied());
                         frame.dark.extend(dark.iter().copied());
                     }
-                    None if is_last => frames.push(Keyframe {
-                        offset,
-                        easing: easing_here.take(),
-                        values: std::mem::take(&mut values),
-                        dark: std::mem::take(&mut dark),
-                    }),
-                    None => frames.push(Keyframe {
-                        offset,
-                        easing: easing_here.clone(),
-                        values: values.clone(),
-                        dark: dark.clone(),
-                    }),
+                    None if is_last => {
+                        if values.capacity() > values.len().saturating_mul(2) {
+                            values.shrink_to_fit();
+                        }
+                        if dark.capacity() > dark.len().saturating_mul(2) {
+                            dark.shrink_to_fit();
+                        }
+                        frames.push(Keyframe {
+                            offset,
+                            easing: easing_here.take(),
+                            values: std::mem::take(&mut values),
+                            dark: std::mem::take(&mut dark),
+                        });
+                    }
+                    None => {
+                        let mut v = Vec::with_capacity(values.len());
+                        v.extend_from_slice(&values);
+                        let mut d = Vec::with_capacity(dark.len());
+                        d.extend_from_slice(&dark);
+                        frames.push(Keyframe {
+                            offset,
+                            easing: easing_here.clone(),
+                            values: v,
+                            dark: d,
+                        });
+                    }
                 }
             }
             rest = rest[close + 1..].trim_start();
@@ -391,6 +424,9 @@ impl Keyframes {
                 };
                 match p {
                     p if p.is_color() => write_colour(&mut out, p, v),
+                    Property::Scale if v.x != v.y => {
+                        let _ = write!(out, "{} {}", Shortest(v.x), Shortest(v.y));
+                    }
                     Property::BoxShadow => {
                         let shade = frame
                             .values
@@ -749,7 +785,7 @@ fn is_name(part: &str) -> bool {
 
 fn length(value: &str) -> Option<f64> {
     let n = word::strip_unit(value, "px").unwrap_or(value);
-    exact_num::parse_f64(n.trim()).ok()
+    word::number(n)
 }
 
 enum ParsedValues {
@@ -866,10 +902,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         // lengths in x and y, percentages in z and w.
         Property::Translate => {
             let axis = |part: &str| match part.strip_suffix('%') {
-                Some(n) => exact_num::parse_f64(n.trim())
-                    .ok()
-                    .filter(|n| n.is_finite())
-                    .map(|n| (0.0, n)),
+                Some(n) => word::number(n).filter(|n| n.is_finite()).map(|n| (0.0, n)),
                 None => length(part).map(|l| (l, 0.0)),
             };
             let mut parts = value.split_whitespace();
@@ -887,12 +920,26 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         }
         Property::Rotate => {
             let n = word::strip_unit(value, "deg").unwrap_or(value);
-            Value::scalar(exact_num::parse_f64(n.trim()).map_err(|_| bad())?)
+            Value::scalar(word::number(n).ok_or_else(bad)?)
         }
-        Property::Scale | Property::Opacity => {
+        Property::Scale => {
+            let factor = |s: &str| match s.strip_suffix('%') {
+                Some(n) => word::number(n).map(|p| p / 100.0),
+                None => word::number(s),
+            };
+            let mut parts = value.split_ascii_whitespace();
+            let x = parts.next().and_then(factor).ok_or_else(bad)?;
+            let y = match parts.next() {
+                Some(s) if parts.next().is_none() => factor(s).ok_or_else(bad)?,
+                Some(_) => return Err(bad()),
+                None => x,
+            };
+            Value::new(x, y)
+        }
+        Property::Opacity => {
             let v = match value.strip_suffix('%') {
-                Some(n) => exact_num::parse_f64(n.trim()).map_err(|_| bad())? / 100.0,
-                None => exact_num::parse_f64(value).map_err(|_| bad())?,
+                Some(n) => word::number(n).ok_or_else(bad)? / 100.0,
+                None => word::number(value).ok_or_else(bad)?,
             };
             Value::scalar(v)
         }
@@ -911,8 +958,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
         Property::FontWeight => Value::scalar(match word::keyword(value, &["normal", "bold"]) {
             Some("normal") => 400.0,
             Some(_) => 700.0,
-            None => exact_num::parse_f64(value)
-                .ok()
+            None => word::number(value)
                 .filter(|n| (1.0..=1000.0).contains(n))
                 .ok_or_else(bad)?,
         }),
@@ -933,7 +979,7 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
                 Some((_, n)) => *n,
                 None => value
                     .strip_suffix('%')
-                    .and_then(|n| exact_num::parse_f64(n.trim()).ok())
+                    .and_then(word::number)
                     .filter(|n| *n >= 0.0)
                     .ok_or_else(bad)?,
             };
@@ -964,9 +1010,7 @@ fn variation_axes(
         if tag.len() != 4 || !tag.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
             return None;
         }
-        let number = exact_num::parse_f64(number)
-            .ok()
-            .filter(|n| n.is_finite())?;
+        let number = word::number(number).filter(|n| n.is_finite())?;
         Some((u32::from_be_bytes(tag.as_bytes().try_into().ok()?), number))
     };
     let mut out: Vec<(u32, f64)> = Vec::new();

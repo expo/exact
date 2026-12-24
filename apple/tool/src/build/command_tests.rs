@@ -1,4 +1,4 @@
-use super::{command_refusal, emit, emit_drain, uses_share, CapturedInputs, Commands};
+use super::{command_refusal, emit, emit_drain, select, uses_share, CapturedInputs, Commands};
 use exact_core_plan::AdmissionHost;
 use exact_plan::Plan;
 use std::path::PathBuf;
@@ -41,6 +41,10 @@ fn command_sources(plan: &Plan) -> Vec<PathBuf> {
     let commands = super::select(plan, false, false, false).unwrap();
     assert!(commands.field && commands.field_drain);
     let mut sources = Vec::new();
+    commands.link_modal_blur(
+        exact_core_plan::dialog_commands_required(plan),
+        &mut sources,
+    );
     emit(
         None,
         commands,
@@ -52,7 +56,7 @@ fn command_sources(plan: &Plan) -> Vec<PathBuf> {
 }
 
 #[test]
-fn seeded_capture_keys_select_both_editor_commands_in_order() {
+fn seeded_capture_keys_select_editor_commands_in_order() {
     let plan = contract::compile(
         r#"component App:
   state text = "Draft"
@@ -62,6 +66,7 @@ fn seeded_capture_keys_select_both_editor_commands_in_order() {
     if key=="f":
       selectText("query")
       setRangeText("query", "New")
+      setSelectionRange("query", 1, 2)
   view:
     column keycapture=find:
       input id="query" aria-label="Search" value=text input=edit
@@ -74,6 +79,7 @@ fn seeded_capture_keys_select_both_editor_commands_in_order() {
         "apple/selection/TextReplacement.swift",
         "apple/swift/ReplaceText.swift",
         "apple/swift/SelectEditorText.swift",
+        "apple/swift/FieldRangeUIKit.swift",
     ];
     assert_eq!(
         command_sources(&plan),
@@ -83,6 +89,11 @@ fn seeded_capture_keys_select_both_editor_commands_in_order() {
         let commands = super::select(plan, false, false, true).unwrap();
         assert!(commands.field && commands.field_drain);
         assert_eq!(commands.editor_sources, expected);
+        let mut sources = Vec::new();
+        assert!(!commands.link_modal_blur(false, &mut sources));
+        assert!(sources.is_empty());
+        assert!(commands.link_modal_blur(true, &mut sources));
+        assert_sources(&sources, &["ModalBlur.swift"]);
     }
     let plain = super::select(&plain, false, false, false).unwrap();
     assert!(!plain.field && !plain.field_drain && plain.editor_sources.is_empty());
@@ -93,6 +104,10 @@ fn seeded_editor_commands_need_a_field_even_when_a_button_sends_them() {
     for (command, key) in [
         (r#"selectText("query")"#, "command.selectText"),
         (r#"setRangeText("query", "New")"#, "command.setRangeText"),
+        (
+            r#"setSelectionRange("query", 1, 2)"#,
+            "command.setSelectionRange",
+        ),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  action find:\n    {command}\n  view:\n    button \"Find\" press=find\n"
@@ -154,6 +169,60 @@ fn range_text_selects_the_apple_editor_and_ordered_drain_only_on_apple() {
     }
 }
 
+fn selection_source(direction: &str) -> String {
+    format!(
+        r#"component App:
+  action move:
+    setSelectionRange("query", 1, 3{direction})
+  view:
+    column:
+      textarea id="query" value="Blue" aria-label="Colors"
+      button press=move:
+        text "Move"
+"#
+    )
+}
+
+#[test]
+fn resident_editors_refuse_direction_before_stamping() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        crate::root().join("apps/hello/app.json"),
+        app.path().join("app.json"),
+    )
+    .unwrap();
+    let preflight = |direction| {
+        std::fs::write(app.path().join("app.contract"), selection_source(direction)).unwrap();
+        super::super::resident::Resident::preflight("range", app.path())
+    };
+    preflight("").unwrap();
+    let error = preflight(r#", "backward""#).unwrap_err().to_string();
+    assert!(error.contains("setSelectionRange"), "{error}");
+}
+
+#[test]
+fn uikit_accepts_only_the_undirected_range() {
+    let simple = contract::compile(&selection_source("")).unwrap();
+    let backward = contract::compile(&selection_source(r#", "backward""#)).unwrap();
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        let report = exact_core_link::DYNAMIC
+            .admit_on(host, &backward, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            report
+                .missing
+                .contains_key("command.setSelectionRange.direction"),
+            host == AdmissionHost::UIKit
+        );
+        assert!(!report.missing.contains_key("command.setSelectionRange"));
+    }
+    check_editor(
+        &simple,
+        "command.setSelectionRange",
+        &["FieldRangeUIKit.swift"],
+    );
+}
+
 #[test]
 fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     let plan = contract::compile(
@@ -168,6 +237,28 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     )
     .unwrap();
     assert!(uses_share(&plan));
+    let commands = select(&plan, false, false, false).unwrap();
+    assert!(commands.share && !commands.share_html);
+    let rich = contract::compile(
+        "component App:\n  action send:\n    share(text=\"Hello\", html=\"<b>Hello</b>\")\n  view:\n    button \"Send\" press=send\n",
+    )
+    .unwrap();
+    let commands = select(&rich, false, false, false).unwrap();
+    assert!(commands.share_html);
+    let mut sources = Vec::new();
+    let mut text = [String::new(), String::new()];
+    let [header, registry] = &mut text;
+    emit(None, commands, &mut sources, header, registry);
+    assert_sources(
+        &sources,
+        &[
+            "FieldCommands.swift",
+            "ShareRequest.swift",
+            "Share.swift",
+            "Excerpt.swift",
+            "Sheet.swift",
+        ],
+    );
     let inputs = CapturedInputs::for_plan(&plan, true, false, false, false).unwrap();
     assert!(inputs.shown);
     for (field_drain, companion) in [(true, true), (false, true), (true, false), (false, false)] {
@@ -202,6 +293,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
                 "FieldCommands.swift",
                 "ShareRequest.swift",
                 "Share.swift",
+                "Plain.swift",
                 "Reveal.swift",
                 "OpenURL.swift",
             ],
@@ -240,4 +332,52 @@ fn a_reveal_without_fields_or_sharing_selects_the_session_drain() {
     assert_sources(&sources, &["Reveal.swift", "FieldCommands.swift"]);
     assert!(header.contains("exact_session_take_host_commands"));
     assert!(registry.contains("exact_session_acknowledge_host_commands"));
+}
+
+#[test]
+fn modal_blur_checks_command_order_inside_an_action() {
+    for (body, selected) in [
+        ("blur()", false),
+        ("focus(\"query\")\n    showModal(\"pick\")", false),
+        ("showModal(\"pick\")\n    blur()", false),
+        ("blur()\n  action other:\n    showModal(\"pick\")", false),
+        ("blur()\n    showModal(\"pick\")", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action open:
+    {body}
+  view:
+    column:
+      input id="query" aria-label="Query"
+      button "Open" press=open
+      dialog id="pick":
+        text "Pick"
+"#
+        ))
+        .unwrap();
+        let sources = command_sources(&plan);
+        let origin = super::select(&plan, false, true, false).unwrap();
+        assert!(!origin.link_modal_blur(true, &mut Vec::new()));
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("swift/ModalBlur.swift")),
+            selected,
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn modal_blur_across_action_props() {
+    let plan = contract::compile(include_str!("../../tests/fields/focus.contract")).unwrap();
+    assert!(plan.actions.iter().any(|action| {
+        exact_plan::bytecode::instructions_of(plan.code_at(action.body))
+            .flatten()
+            .filter(|step| step.op == exact_plan::Opcode::CallActionProp)
+            .count()
+            == 2
+    }));
+    assert!(command_sources(&plan)
+        .iter()
+        .any(|p| p.ends_with("ModalBlur.swift")));
 }

@@ -3,7 +3,7 @@
 //! `exact_schema::ControlKind` and `PropList` (LLP 1069.001, LLP 1116 D8).
 
 use crate::generated::{NodeType, PropId};
-use crate::props::{PropList, PropValue};
+use crate::props::PropList;
 pub use exact_schema::ControlKind;
 
 /// Classify a node as a [`ControlKind`], or `None` when it is not a `Control`.
@@ -44,7 +44,14 @@ pub fn is_option_node(node_type: NodeType, props: &PropList) -> bool {
 
 /// Collapse HTML's ASCII whitespace in an option's text.
 pub fn option_label(text: &str) -> String {
-    text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+    let mut label = String::with_capacity(text.trim_ascii().len());
+    for word in text.split_ascii_whitespace() {
+        if !label.is_empty() {
+            label.push(' ');
+        }
+        label.push_str(word);
+    }
+    label
 }
 
 /// One `option` of a `select`, as a menu shows it.
@@ -98,13 +105,18 @@ impl Range {
         let Some(step) = self.step else {
             return clamped;
         };
-        let mut snapped = self.min + ((clamped - self.min) / step + 0.5).floor() * step;
-        if snapped > self.max {
+        let tidy = |x: f64| (x * 1e9).round() / 1e9;
+        let ticks = (clamped - self.min) / step;
+        let error = f64::EPSILON * (clamped.abs().max(self.min.abs()) / step + ticks);
+        let mut snapped = self.min + (ticks + 0.5 + error.min(1e-7)).floor() * step;
+        // Rounding can recover the last step only if it preserves the step and
+        // its origin. Otherwise a small offset could disappear with the error.
+        if snapped > self.max
+            && (tidy(snapped) != self.max || tidy(self.min) != self.min || tidy(step) != step)
+        {
             snapped -= step;
         }
-        // Tidy the float: a step of 0.01 lands on 0.85, not 0.8500000000000001.
-        let tidy = (snapped * 1e9).round() / 1e9;
-        tidy.clamp(self.min, self.max)
+        tidy(snapped).clamp(self.min, self.max)
     }
 
     /// The value a range shows: its `value` sanitized, or with none (or an
@@ -148,18 +160,13 @@ impl Progress {
 
 /// HTML's maxlength applies to text field types and textarea, not number or controls.
 pub fn text_maxlength(props: &PropList) -> Option<usize> {
-    if props.str(PropId::SemanticTag) != Some("textarea")
-        && !matches!(
-            props.str(PropId::Type).unwrap_or("text"),
-            "text" | "search" | "url" | "tel" | "email" | "password"
-        )
-    {
-        return None;
-    }
-    props
-        .get(PropId::Maxlength)
-        .and_then(PropValue::as_int)
-        .and_then(|n| usize::try_from(n).ok())
+    let value = props.get(PropId::Maxlength)?.as_int()?;
+    let ty = if props.str(PropId::SemanticTag) == Some("textarea") {
+        "text"
+    } else {
+        props.str(PropId::Type).unwrap_or("text")
+    };
+    exact_schema::control::text_maxlength(ty, value)
 }
 
 /// A user-entered replacement truncated on a scalar boundary to the HTML UTF-16 limit.
@@ -176,4 +183,39 @@ pub fn limit_text<'a>(props: &PropList, text: &'a str) -> &'a str {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_range_reaches_a_maximum_on_a_step() {
+        let offset = Range {
+            min: 5.0,
+            max: 50.0,
+            step: Some(0.1),
+        };
+        assert_eq!(offset.sanitize(5.049999), 5.0);
+        assert_eq!(offset.sanitize(5.05), 5.1);
+        let largest = |min, max, step| {
+            let step = Some(step);
+            Range { min, max, step }.sanitize(max)
+        };
+        for (min, max, step) in [
+            (0.0, 0.3, 0.1),
+            (0.8, 1.4, 0.05),
+            (-0.3, 0.0, 0.1),
+            (-1.2, -0.3, 0.1),
+        ] {
+            assert_eq!(largest(min, max, step), max, "{min} to {max} by {step}");
+        }
+        // Even a small gap can put the last step out of range.
+        assert_eq!(largest(0.0, 2.7, 1.0), 2.0);
+        assert_eq!(largest(0.0000000001, 2.0, 1.0), 1.0);
+        assert_eq!(largest(0.0, 2.999999999999999, 1.0), 2.0);
+        assert_eq!(largest(1e-15, 2.0, 1.0), 1.0);
+        assert_eq!(largest(0.0, 2.0, 1.0000000000000002), 1.0);
+        assert_eq!(largest(-100_000_000.0, 0.99999999, 1.0), 0.0);
+    }
 }

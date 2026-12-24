@@ -38,9 +38,47 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
+### Size a component where it is used
+
+A component can let each use set its size. It declares `style: sizing?` and writes `style=[style]` on its one outer element. The use passes a named style.
+
+```contract
+style Grow:
+  flex=1  min-width=0
+
+component App:
+  view:
+    column:
+      row:
+        Title(value="Japanese", style=[Grow])
+        text "128"
+      Title(value="Japanese")
+
+component Title(value: string, style: sizing?):
+  view:
+    text value style=[style] white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+```
+
+The first title fills the space beside the count and ends in an ellipsis when it does not fit. The second has its natural width. No element is added around either.
+
+- The style may set `width`, `height`, their `min-` and `max-` forms, `aspect-ratio`, `flex`, `flex-grow`, `flex-shrink`, `flex-basis`, `align-self`, `grid-column` and `grid-row`. Any other property is refused (`syntax-sizing-style`): set it inside the component.
+- Conditions work as on an element: `style=[wide ? Grow : none]`. A parameterized style may compute a number, as in `style=[Column(width)]`. A percentage or a keyword is a literal or a choice between literals.
+- In the component, a later style in the list wins over an earlier one, and the element's own attributes win over the style from the use. Write `style=[Default, style]` for a size that a use may replace.
+- A component that starts with another component passes the style on: `Title(value=name, style=[style])`.
+- No style of the app can be named `style` (`syntax-sizing-name`).
+- `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
+
 ### Choose a style from state
 
-`class=(selected ? Selected : Plain)` picks one of two styles from state, and `style=[Badge(urgent)]` passes state to a parameterized style. iOS, Android, macOS and Linux accept both. The web's static publication updates text, a control's `value` or `checked`, image sources, `aria-invalid` and supported animatable styles such as `scale` from state, so `exact check web` refuses a style that changes with state (`web.static-required`).
+Use `class=(selected ? Selected : Plain)` to choose between two styles. For more choices, nest conditions in either arm. Each arm names a style or uses `none` to leave the element unstyled. An element's own attributes still apply.
+
+```contract
+text "Label" class=(size == "sm" ? Small : size == "md" ? Medium : none)
+```
+
+A choice can have up to 16 arms, including repeated names and `none`. The compiler checks every style name, even when a literal prop determines the choice at build time. If a style sets a prop such as `buttonStyle`, set it in every possible style or on the element itself.
+
+Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android, macOS and Linux accept both forms. On the web, run `exact check web` to see which rows can change with state.
 
 ## States
 
@@ -52,7 +90,7 @@ A state block restyles an element while it is in that state. Write it in a style
 | `:active` | The element is pressed. | `background-color`, `color`, `cursor`, `opacity`, `scale` |
 | `:disabled`, `:checked` | `disabled` is true, or `checked`, `aria-checked`, `aria-selected` or `aria-pressed` is true. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `-exact-tint-color` |
 
-`:hover` and `:focus-visible` rows are literals. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
+On the web, `:hover` rows apply only on a device whose pointer can hover, so a tap on a phone doesn't leave them on. `:hover` and `:focus-visible` rows are literals. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
 
 ```contract
 style Tool:
@@ -99,7 +137,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` |
 | `::color-swatch` | `input type="color"` | `border-width`, `border-radius` |
 
-In the slider parts and `::backdrop`, `background-color` is a literal `#RRGGBB` or `#RRGGBBAA`. Widths, heights and radii are whole pixels, and `backdrop-filter` is a `blur()` from 0px to 64px. `::before` and `::after` are refused (`syntax-part`).
+Slider parts take a literal `#RRGGBB` or `#RRGGBBAA` for `background-color`. Widths, heights and radii are whole pixels. `::before` and `::after` are refused (`syntax-part`).
 
 ```contract
 component App:
@@ -121,10 +159,33 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | `::placeholder` | Yes | Yes | Yes | Yes | Yes |
-| `::selection`, `::slider-*`, `::backdrop` | Yes | Not yet | Not yet | Not yet | Refused |
+| `::selection`, `::slider-*` | Yes | Not yet | Not yet | Not yet | Refused |
+| `::backdrop` | Yes | Refused | Refused | Refused | Refused |
 | `::color-swatch` | Yes | Not yet | Refused | Not yet | Refused |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. macOS refuses `input type="color"` itself.
+
+### Dim the page behind a web dialog
+
+Set `background-color` in a `::backdrop` block on the dialog or in a reusable style. The same colours work as on the panel, including hex values, `light-dark()` pairs and [Forma colour tokens](forma.md). A row on the dialog overrides the same row in its style. For blur, set `backdrop-filter` to a single `blur()` from 0px to 64px.
+
+```contract
+style Editor:
+  ::backdrop:
+    background-color="light-dark(#00000066, #00000099)"
+    backdrop-filter="blur(6px)"
+
+component App:
+  action show:
+    showModal("editor")
+  view:
+    column:
+      button "Open" press=show
+      dialog id="editor" class=Editor aria-label="Edit draft":
+        input aria-label="Draft"
+```
+
+The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
 
 ## Bundled fonts
 
@@ -151,7 +212,39 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-The web loads each face with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them; Android takes up to 8 MiB a face and 24 MiB in all. Linux accepts the declaration, but does not load bundled font files yet.
+Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 8 MiB a face and 24 MiB in all. Linux accepts the declaration, but does not load bundled font files yet.
+
+## Reserve space for changing text
+
+### Show a loading placeholder
+
+Keep the title visible. Give each sample its final font and put the fill on the surrounding column. Hiding the column would hide the fill too.
+
+```contract
+row align-items="baseline" gap=6:
+  text "Distance"
+  if loading:
+    column background-color="-exact-tertiary-fill" border-radius=4:
+      text "888" font="-exact-large-title" visibility="hidden"
+    column background-color="-exact-tertiary-fill" border-radius=4:
+      text "km" font="-exact-body" visibility="hidden"
+  else:
+    text value font="-exact-large-title"
+    text "km" font="-exact-body"
+```
+
+On the web, iOS, Android and macOS, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Linux and Windows, use `progress aria-label="Loading distance"` in the loading branch.
+
+### Keep a button as wide as its longest title
+
+Name the titles a button can show in `-exact-sizing-titles`. It takes a list of one-line strings, written or computed.
+
+```contract
+button (revealed ? "Hide" : "Reveal character") press=toggle
+  -exact-sizing-titles=["Hide", "Reveal character"]
+```
+
+The button is as wide as the longest of these titles and its own, in its current font, style and control size. On iOS, macOS, Android and Windows its height comes from the tallest. On the web, every space in a named title counts. An authored `width` wins. `text-align` places the shown title, except on Windows, which centers it. VoiceOver, copy and Find read only the shown title. The button must show one `text`, itself or in an `if`, and no `image`. A Linux button already has one size for every title, and iOS sizes a button in a native bar itself. See the [exercise row](../../@main/contract/reference/docs/recipes/content-design.md#keep-the-next-button-in-place). If the button can take all the remaining space in a full-width row, use `flex=1 min-width=0`.
 
 ## Icons and symbols
 
@@ -177,6 +270,76 @@ With that token in `app.forma` and a template SVG at `assets/icons/split.svg`, t
 | `symbol:<role>` | Yes | Yes | Yes | Yes | Yes |
 | `symbol:icon.<name>` with an `svg` | Yes | Yes | Yes | Yes | Yes |
 | `symbol:sf/<name>` with no matching icon or role | Refused | Yes | Yes | Not yet | Refused |
+
+### Scale a symbol and badge with Dynamic Type
+
+Set `font` on the `row` because a font on `text` alone leaves its siblings unchanged. Leave `width` and `height` off the symbol so it takes its natural size from the row’s font size and weight.
+
+```contract
+component App:
+  view:
+    row font="-exact-headline" gap=8 align-items="center":
+      image "symbol:mail" aria-hidden=true
+      text "Unread mail"
+      view width="1em" height="1em" border-radius="0.5em" background-color="AccentColor"
+```
+
+From the default to the largest text size on iOS 27.3, the `1em` badge grows from 17 to 53 points with `-exact-headline` and from 12 to 43 with `-exact-caption1`.
+
+## Spacing that follows text direction
+
+Use `padding-inline` and `margin-inline` to give both sides one value or to set the start and end separately. Start is left in `ltr` and right in `rtl`. Each element inherits `direction` unless it sets its own.
+
+```contract
+component App:
+  view:
+    column direction="rtl":
+      column padding-inline="12px 4px" margin-inline-start=8:
+        text "Account"
+```
+
+The inner column has 12px of padding and 8px of margin on the right, with 4px of padding on the left. Changing the outer column to `direction="ltr"` swaps the sides.
+
+To set one side, use `padding-inline-start`, `padding-inline-end`, `margin-inline-start` or `margin-inline-end`. For a positioned element, use `inset-inline-start` or `inset-inline-end`. Keep each pair in one coordinate system. For example, `margin-inline-start` can share an element with `margin-top`, but either `margin-left` or `margin-right` could address the same edge.
+
+## Calculated sizes, padding and offsets
+
+On iOS, macOS and Android, use one changing number followed by `px` in a `calc()`, `min()` or `max()` template. This works for width, height, their minimum and maximum values, padding and the four offsets. You can pass the result through a component prop or return it from a helper.
+
+```contract
+component App:
+  state gap = 2
+  view:
+    column width=320:
+      view width=`calc(50% - ${gap}px)` height=12
+```
+
+The view is 158px wide. For a lower bound of zero, write `` width=`max(0px, ${gap}px)` ``. A bare `0` inside the comparison needs a unit.
+
+To leave a changing gap below the safe area, write `` padding-top=`calc(env(safe-area-inset-top) + ${gap}px)` ``. With a 34px inset and a 7px gap, the scroll view has 41px of top padding. Only 34px counts toward safe-area clearance.
+
+**Limits.** Keep the percentage fixed. If two pixel values change, combine them inside one slot, as in `` width=`calc(50% - ${gap + inset}px)` ``. Return the template directly. A string operation such as `.trim()` on the result can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
+
+## Pin a header or button on the web
+
+Use `position="fixed"` to keep a box in view while the document scrolls. The header takes no space in the page, so give `main` enough top padding to show the first line below it.
+
+```contract
+component App:
+  view:
+    column:
+      header position="fixed" top=0 left=0 right=0 height=56 z-index=10 background-color="Canvas":
+        text "Header"
+      main padding-top=56:
+        column height=3000
+      button "Add" position="fixed" bottom=16 right=16 width=48 height=48
+```
+
+A fixed box creates a stacking context. Set `z-index` on the box to place it above other content. Use `inset=0` to fill the viewport or `inset-inline-end=16` to follow the reading direction.
+
+A transform, perspective, filter, backdrop filter or a transition of a transform or filter on an ancestor pins the box to that ancestor. A dialog, popover or sheet also pins its fixed descendants. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
+
+Native hosts refuse `position="fixed"`. Use `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside the pinned box.
 
 ## Safe areas and layout regions
 
@@ -213,6 +376,8 @@ component App:
 ```
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
+
+On the web, set `background-color` on the app's full-width root to extend it behind the iPhone status bar, below a short page and into the area revealed by overscrolling. Use an opaque color in both light and dark mode. If the color is dark in both modes, also set `color-scheme="dark"` there: colors that you leave unset, such as a link's, follow the scheme and not the background. A background on an inset or rounded panel or on an individual route stays inside it. If a media query controls the root’s background or width, the background also stays inside the root.
 
 ## Foldables
 

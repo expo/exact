@@ -66,7 +66,7 @@ pub(crate) fn positioned(
     in_svg: bool,
     span: contract_syntax::Span,
     host_transform: bool,
-    holds_nothing: bool,
+    holds_nothing: impl FnOnce() -> bool,
 ) -> Result<Option<Vec<contract_syntax::Attr>>, crate::LowerError> {
     use contract_syntax::Expr;
     let literal =
@@ -101,7 +101,7 @@ pub(crate) fn positioned(
         // A bound position is fine when every value it can take is positioned.
         Some(a) if !always_positioned(&a.value) => crate::err(
             "lower-attr-value",
-            "a bound `position` on a box that clips, scrolls, transforms or animates: such a box is the containing block of its absolutely positioned descendants on every host, so every value its position can take must be `relative`, `absolute` or `sticky`",
+            "a bound `position` on a box that clips, scrolls, transforms or animates: such a box is the containing block of its absolutely positioned descendants on every host, so every value its position can take must be `relative`, `absolute`, `sticky` or `fixed`",
             a.span,
         ),
         Some(_) => Ok(None),
@@ -110,8 +110,7 @@ pub(crate) fn positioned(
         // absolute can be under it (`Lowerer::may_hold_absolute`): it is the
         // containing block of nothing, and a positioned box costs a host a
         // layer to paint and hit-test (10,000 grid rows' clipping cells: a 25 ms hit test a pointer event).
-        None if holds_nothing
-            && !host_transform
+        None if !host_transform
             && !tag.node_type.scrolls_by_default()
             && tag.node_type != NodeType::Canvas
             && !attrs.iter().any(|a| {
@@ -129,7 +128,8 @@ pub(crate) fn positioned(
                             | "bottom"
                             | "left"
                     )
-            }) =>
+            })
+            && holds_nothing() =>
         {
             Ok(None)
         }
@@ -146,12 +146,12 @@ pub(crate) fn positioned(
     }
 }
 /// Whether every value a `position` expression can take is positioned: a
-/// `relative`, `absolute` or `sticky` literal, or a choice between such. A
+/// `relative`, `absolute`, `sticky` or `fixed` literal, or a choice between such. A
 /// value from run time (a state, a field, a call) is not.
 fn always_positioned(value: &contract_syntax::Expr) -> bool {
     use contract_syntax::Expr;
     match value {
-        Expr::Str(v, _) => v == "relative" || v == "absolute" || v == "sticky",
+        Expr::Str(v, _) => matches!(v.as_str(), "relative" | "absolute" | "sticky" | "fixed"),
         Expr::Ternary(_, a, b, _) => always_positioned(a) && always_positioned(b),
         _ => false,
     }

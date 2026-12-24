@@ -109,7 +109,12 @@ async function mutated(name, edits) {
     source = source.replace(anchor, replacement);
   }
   const tag = `\n// seed: ${name}\n`;
-  return import(`data:text/javascript;base64,${Buffer.from(source + tag).toString("base64")}`);
+  const url = URL.createObjectURL(new Blob([source, tag], { type: "text/javascript" }));
+  try {
+    return await import(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /** Clipboard touches a session makes when every call omits its call context. */
@@ -127,15 +132,15 @@ async function touchesWithoutContext(mod) {
 async function htmlUsesClipboardItem(mod) {
   const fake = makeClipboard();
   const session = mod.createClipboardSession(fake);
-  const pending = session.writeHtml('<p onclick="x()">Safe<script>evil()</script></p>', GRANTED);
+  const pending = session.writeHtml('<p onclick="x()"><ruby>日<rt>ひ</rt></ruby><script>evil()</script></p>', GRANTED);
   const [item] = fake.items;
   const clean = await pending;
   if (fake.touches.join() !== "write" || fake.items.length !== 1 || !item?.promisedAtConstruction) return false;
   const html = await item.entries["text/html"];
   const plain = await item.entries["text/plain"];
   if (!html || !plain || Object.keys(item.entries).length !== 2) return false;
-  return clean === "<p>Safe</p>" && mediaType(html) === "text/html" && (await html.text()) === clean
-    && mediaType(plain) === "text/plain" && (await plain.text()) === "Safe";
+  return clean === "<p><ruby>日<rt>ひ</rt></ruby></p>" && mediaType(html) === "text/html" && (await html.text()) === clean
+    && mediaType(plain) === "text/plain" && (await plain.text()) === "日";
 }
 
 describe("@exact/clipboard web sanitizers", () => {
@@ -216,6 +221,11 @@ describe("@exact/clipboard web session", () => {
     expect(await htmlUsesClipboardItem(seeded)).toBe(false);
   });
 
+  test("seeded: keeping the reading in plain text fails the clipboard item check", async () => {
+    const seeded = await mutated("ruby-reading", [["if (annotationDepth) continue;", ""]]);
+    expect(await htmlUsesClipboardItem(seeded)).toBe(false);
+  });
+
   test("seeded: an HTML-only clipboard item fails the plain-text check", async () => {
     const seeded = await mutated("no-plain", [[', "text/plain": plainText(clean)', ""]]);
     expect(await htmlUsesClipboardItem(seeded)).toBe(false);
@@ -253,6 +263,16 @@ describe("@exact/clipboard web session", () => {
 });
 
 describe("@exact/clipboard web implementation", () => {
+  test("an empty clipboard reads as no text", async () => {
+    const fake = makeClipboard();
+    const session = createClipboardSession(fake);
+    // `navigator.clipboard.readText()` answers "" when the clipboard holds no text.
+    await fake.clipboard.writeText("");
+    expect(await session.readText(GRANTED)).toEqual({ text: null });
+    await fake.clipboard.writeText(" ");
+    expect(await session.readText(GRANTED)).toEqual({ text: " " });
+  });
+
   test("derives the call context from grants, foreground and user activation", async () => {
     const fake = makeClipboard();
     let shown = true;
@@ -274,6 +294,23 @@ describe("@exact/clipboard web implementation", () => {
     impl.destroy();
     expect(await impl.writeText({ text: "late" })).toEqual({ error: "SESSION_DESTROYED" });
     expect(fake.touches).toEqual(["writeText", "readText", "write"]);
+  });
+
+  test("a browser's refusal answers a string code, never its numeric legacy code", async () => {
+    const refusing = (name) => {
+      const refuse = async () => {
+        throw new DOMException("refused", name);
+      };
+      const clipboard = { readText: refuse, writeText: refuse, write: refuse };
+      const host = { navigator: { clipboard, userActivation: { isActive: true } }, ClipboardItem: makeClipboard().ClipboardItem, Blob };
+      return implementation({ grants: "clipboard.read\nclipboard.write", foreground: () => true }, host);
+    };
+    expect(new DOMException("", "NotAllowedError").code).toBe(0);
+    const denied = refusing("NotAllowedError");
+    expect(await denied.readText()).toEqual({ error: "PERMISSION_DENIED" });
+    expect(await denied.writeText({ text: "x" })).toEqual({ error: "PERMISSION_DENIED" });
+    expect(await denied.writeHtml({ html: "<b>x</b>" })).toEqual({ error: "PERMISSION_DENIED" });
+    expect(await refusing("DataError").readText()).toEqual({ error: "UNAVAILABLE" });
   });
 
   test("runs on the real globals and refuses without throwing", async () => {

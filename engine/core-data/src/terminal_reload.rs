@@ -4,9 +4,7 @@
 //! carries zero reload methods so mobile and web builds pay zero bytes (P9).
 
 use super::{terminal_surface, Book, Data};
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
+use alloc::{string::String, vec::Vec};
 use core::any::Any;
 use exact_plan::Value;
 
@@ -26,7 +24,7 @@ struct Snapshot<'a> {
 
 fn as_terminal_data(book: &dyn Book) -> Option<Snapshot<'_>> {
     fn snapshot<const F: usize>(book: &dyn Book) -> Option<Snapshot<'_>> {
-        let data = (book as &dyn Any).downcast_ref::<Data<true, true, true, true, F>>()?;
+        let data = (book as &dyn Any).downcast_ref::<Data<true, true, true, true, F, 1, 1>>()?;
         Some(Snapshot {
             resources: &data.resources,
             live: &data.live,

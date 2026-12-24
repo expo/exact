@@ -5,18 +5,17 @@ mod providers;
 #[cfg(test)]
 mod tests;
 mod updates;
-use super::dev::watch::InputWatch;
+use super::{dev::watch::InputWatch, stage};
 use exact_diag::{ids, Diagnostic};
+use exact_js_ts_build::{calls, PublicEnv};
 use exact_linux_api as api;
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
 use serde_json::json;
 use std::{
     fs,
-    io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    thread,
+    process::{Child, Command},
     time::Duration,
 };
 
@@ -32,23 +31,14 @@ pub(super) fn probe(provider: api::Provider) -> Result<PathBuf, String> {
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
-    let path = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name(runner);
-    let remedy = || {
-        format!(
-            "install the matching Linux toolchain and GTK 4 for {}",
-            path.display()
-        )
-    };
-    let output = Command::new(&path)
-        .arg("--protocol")
-        .output()
-        .map_err(|_| remedy())?;
-    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != protocol {
-        return Err(remedy());
+    let (path, answer) = stage::installed(runner);
+    if answer.as_deref() == Some(protocol) {
+        return Ok(path);
     }
-    Ok(path)
+    Err(format!(
+        "install the matching Linux toolchain and GTK 4 for {}",
+        path.display()
+    ))
 }
 
 struct Product {
@@ -63,12 +53,16 @@ impl Product {
 }
 
 pub(super) fn collection(
-    root: &Path,
+    map: &contract::SourceMap,
     bytes: Vec<u8>,
     plan: &exact_plan::collection::CollectionPlan,
     dev: bool,
     release: bool,
 ) -> Result<(api::App, exact_plan::Plan), String> {
+    let root = map.compiled_app_root();
+    if api::providers::reminders(plan.plan()) {
+        return Err("On Linux, use scheduleLocal in a standalone app without collections.".into());
+    }
     if drawing::setting(root)?.is_some() {
         return Err("Linux drawings need an ordinary Contract app.".into());
     }
@@ -93,18 +87,18 @@ pub(super) fn collection(
         if !contract::kept_secret_names(root).is_empty() {
             return Err("Use app.ts without secrets in a Linux device collection.".into());
         }
-        let module = compile_script(root, plan.plan(), &[], release)?;
+        let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
     let auth = contract::Manifest::read(root)?
         .auth()?
         .ok_or("A Linux account partition needs an oauth2-pkce auth block in app.json")?;
-    if root.join("app.ibc").exists()
-        || contract::kept_secret_names(root)
-            .iter()
-            .any(|s| *s != auth.secret)
+    let kept = contract::kept_secret_names(root);
+    if auth.user_info_endpoint.is_some()
+        || root.join("app.ibc").exists()
+        || kept.iter().any(|s| *s != auth.secret)
     {
-        return Err("Use only the declared sign-in secret and omit bundled bytecode in a Linux account collection.".into());
+        return Err("Use only the declared sign-in secret and omit auth.userInfoEndpoint and bundled bytecode in a Linux account collection.".into());
     }
     let config = api::account::AuthConfig {
         issuer: auth.issuer,
@@ -116,27 +110,46 @@ pub(super) fn collection(
         access_secret: auth.secret,
     };
     let module = script
-        .then(|| compile_script(root, plan.plan(), &[], release))
+        .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
     api::account::prepare(root, bytes, config, dev, module)
 }
 
-pub(super) fn check(root: &Path, plan: &exact_plan::Plan) -> Result<api::App, String> {
-    if let Some(setting) = updates::setting(root)? {
-        return setting.prepare(root, plan, None).map(|(app, _)| app);
+pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
+    map.select_scroll_views(plan, |p| check(map, p).err());
+}
+
+pub(super) fn check(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+) -> Result<api::App, String> {
+    if let Some(setting) = updates::setting(map.compiled_app_root())? {
+        return setting.prepare(map, plan, None).map(|(app, _)| app);
     }
-    ordinary(root, plan, false, None).map(|(app, _)| app)
+    ordinary(map, plan, false, None).map(|(app, _)| app)
 }
 
 fn ordinary(
-    root: &Path,
+    map: &contract::SourceMap,
     plan: &exact_plan::Plan,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, Option<exact_plan::Plan>), String> {
     use exact_static_web::rust_snapshot;
+    let root = map.compiled_app_root();
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
-    if let Some(drawing) = drawing::setting(root)? {
+    let drawing = drawing::setting(root)?;
+    if api::providers::reminders(plan) {
+        if drawing.is_some() {
+            return Err(
+                "To use scheduleLocal on Linux, omit host.linux.drawing from app.json.".into(),
+            );
+        }
+        if package.is_some() || root.join("app.ts").exists() || root.join("app.ibc").exists() {
+            return Err("Use scheduleLocal without an app worker on Linux. Omit app.ts, app.ibc and rust.module.package.".into());
+        }
+    }
+    if let Some(drawing) = drawing {
         let name = package
             .as_deref()
             .ok_or("A Linux drawing needs rust.module.package.")?;
@@ -195,22 +208,30 @@ fn ordinary(
     }
     let store = api::documents::read(root, plan)?;
     let native = store.as_ref().map_or(&[][..], |s| s.sources.as_slice());
-    let bytes = compile_script(root, plan, native, release.is_some())?;
+    let bytes = compile_script(calls::compile, map, plan, native, release.is_some())?;
     Ok((api::script::prepared(root, plan, dev, bytes, store)?, None))
 }
 
-fn compile_script(
-    root: &Path,
+pub(super) fn compile_script(
+    compile: impl Fn(&Path, &str, &[String], bool, &PublicEnv) -> Result<Vec<u8>, String>,
+    map: &contract::SourceMap,
     plan: &exact_plan::Plan,
     native: &[String],
     release: bool,
 ) -> Result<Vec<u8>, String> {
-    let sources = exact_js_ts_build::calls::partition(exact_core_plan::app_sources(plan), native)?;
+    let sources = calls::partition(exact_core_plan::app_sources(plan), native)?;
     if sources.is_empty() {
         return Err("Linux app.ts needs declared app sources".into());
     }
     let declarations = contract::typescript_exporting(plan, None, native)?;
-    exact_js_ts_build::calls::compile(root, &declarations, &sources, release)
+    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+    compile(
+        map.compiled_app_root(),
+        &declarations,
+        &sources,
+        release,
+        &env,
+    )
 }
 
 fn compile(
@@ -218,24 +239,24 @@ fn compile(
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, exact_plan::Plan, Option<updates::Package>), String> {
-    platform()?;
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "linux")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
     match compiled {
-        contract::PortCompiled::Ordinary(plan, _) => {
+        contract::PortCompiled::Ordinary(mut plan, map) => {
+            select_scroll_views(&map, &mut plan);
             if let Some(setting) = updates::setting(root)? {
                 if release.is_none() {
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
                 }
-                let (app, package) = setting.prepare(root, &plan, release)?;
+                let (app, package) = setting.prepare(&map, &plan, release)?;
                 return Ok((app, plan, Some(package)));
             }
-            let (app, folded) = ordinary(root, &plan, dev, release)?;
+            let (app, folded) = ordinary(&map, &plan, dev, release)?;
             Ok((app, folded.unwrap_or(plan), None))
         }
         contract::PortCompiled::Collection(c) => {
-            collection(root, c.envelope, &c.plan, dev, release.is_some())
+            collection(&c.map, c.envelope, &c.plan, dev, release.is_some())
                 .map(|(app, plan)| (app, plan, None))
         }
     }
@@ -360,9 +381,11 @@ fn stamp(
 fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
     use exact_plan::{BindingKind, Opcode, StrId};
     let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
+    if camera || api::providers::reminders(plan) {
+        packages.push("xdg-desktop-portal");
+    }
     if camera {
         packages.extend([
-            "xdg-desktop-portal",
             "gstreamer1.0-pipewire",
             "gstreamer1.0-plugins-base",
             "gstreamer1.0-plugins-good",
@@ -569,6 +592,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         return Err("use --release --version with a dotted numeric Debian version".into());
     }
     let build_number = r.string("build-number");
+    platform()?;
     let (mut app, plan, mut updates) = compile(
         &r.cwd,
         false,
@@ -720,9 +744,15 @@ pub(super) fn dev(r: &Request) -> Outcome {
 }
 
 fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
+    if r.flag("lan") {
+        return Err(
+            "Linux dev has no web server. Run `exact dev --lan` to share the web preview.".into(),
+        );
+    }
     if r.flag("pick") || r.string("sim").is_some() || r.integer("port").is_some() {
         return Err("Linux dev takes no simulator, picker or port".into());
     }
+    platform()?;
     let root = &r.cwd;
     let build = || {
         let (app, plan, mut updates) = compile(root, true, None)?;
@@ -737,114 +767,32 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     };
     let mut inputs = InputWatch::new(root);
     inputs.watch_typescript();
-    let mut current = build()?;
+    let current = build()?;
     if r.flag("once") {
         return Ok((1, Some(current.dir.keep().join("app"))));
     }
-    let launch = |app: &Product| launch(app, root);
-    let mut child = launch(&current)?;
-    let mut count = 1;
-    loop {
-        thread::sleep(Duration::from_millis(180));
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            return if status.success() {
-                Ok((count, None))
-            } else {
-                Err(format!("Linux host exited {status}"))
-            };
-        }
-        let mut changed = false;
-        inputs.rebuild(false, |_| changed = true);
-        if !changed {
-            continue;
-        }
-        let next = match build() {
-            Ok(next) => next,
-            Err(e) => {
-                eprintln!("{e}");
-                continue;
-            }
-        };
-        if current.provider.base() == api::Provider::Documents
-            || next.provider.base() == api::Provider::Documents
-        {
-            eprintln!("Document windows remain open to preserve drafts. Close them and run exact dev linux to load this build.");
-            continue;
-        }
-        let candidate = if can_prelaunch(next.provider) {
-            match launch(&next) {
-                Ok(opened) => Some(opened),
-                Err(e) => {
-                    eprintln!("{e}");
-                    continue;
-                }
-            }
-        } else {
-            None
-        };
-        drop(child.stdin.take());
-        let status = child.wait().map_err(|e| e.to_string())?;
-        if !status.success() {
-            if let Some(mut opened) = candidate {
-                drop(opened.stdin.take());
-                let _ = opened.wait();
-            }
-            return Err(format!(
-                "Linux host exited {status} while closing the previous session"
-            ));
-        }
-        match candidate.map_or_else(|| launch(&next), Ok) {
-            Ok(replacement) => {
-                child = replacement;
-                current = next;
-                count += 1;
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                child = launch(&current)?;
-            }
-        }
-    }
+    Ok((stage::develop(root, "Linux", inputs, current, build)?, None))
 }
 
-fn launch(app: &Product, root: &Path) -> Result<Child, String> {
-    let mut command = Command::new(app.executable());
-    if app.provider.base() == api::Provider::Documents {
-        command.current_dir(root);
+impl stage::Product for Product {
+    fn launch(&self, root: &Path) -> Result<Child, String> {
+        let mut command = Command::new(self.executable());
+        if self.provider.base() == api::Provider::Documents {
+            command.current_dir(root);
+        }
+        if self.provider == api::Provider::Regions {
+            command.env("XDG_DATA_HOME", self.dir.path().join("dev-data"));
+        }
+        let world = matches!(self.provider, api::Provider::World(_));
+        let limit = Duration::from_secs(if world { 40 } else { 15 });
+        stage::launch(command.arg("--dev"), limit, "Linux")
     }
-    if app.provider == api::Provider::Regions {
-        command.env("XDG_DATA_HOME", app.dir.path().join("dev-data"));
+
+    fn overlaps(&self) -> bool {
+        can_prelaunch(self.provider)
     }
-    let mut child = command
-        .arg("--dev")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let stdout = child.stdout.take().unwrap();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    thread::spawn(move || {
-        let mut line = String::new();
-        let mut reader = BufReader::new(stdout);
-        let _ = reader.read_line(&mut line);
-        let _ = sender.send(line);
-        // An in-process reload can report another first frame.
-        let _ = std::io::copy(&mut reader, &mut std::io::sink());
-    });
-    if receiver
-        .recv_timeout(Duration::from_secs(
-            if matches!(app.provider, api::Provider::World(_)) {
-                40
-            } else {
-                15
-            },
-        ))
-        .is_ok_and(|s| s.trim() == "ready")
-    {
-        Ok(child)
-    } else {
-        let _ = child.kill();
-        let _ = child.wait();
-        Err("Linux desktop did not present its first frame".into())
+
+    fn held(&self) -> Option<&'static str> {
+        (self.provider.base() == api::Provider::Documents).then_some("Document windows remain open to preserve drafts. Close them and run exact dev linux to load this build.")
     }
 }

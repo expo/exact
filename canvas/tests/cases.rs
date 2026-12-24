@@ -17,8 +17,23 @@ enum V {
 fn parse_value(s: &str) -> (V, &str) {
     let s = s.trim_start();
     if let Some(rest) = s.strip_prefix('"') {
-        let end = rest.find('"').unwrap();
-        return (V::S(rest[..end].replace("\\t", "\t")), &rest[end + 1..]);
+        // Decode the JavaScript string before the recorder sees CSS escapes.
+        let mut value = String::new();
+        let mut chars = rest.chars();
+        loop {
+            value.push(match chars.next().expect("unclosed string") {
+                '"' => return (V::S(value), chars.as_str()),
+                '\\' => match chars.next().expect("missing escape") {
+                    't' => '\t',
+                    'n' => '\n',
+                    'r' => '\r',
+                    'f' => '\x0c',
+                    c @ ('\\' | '"') => c,
+                    c => panic!("unknown escape \\{c}"),
+                },
+                c => c,
+            });
+        }
     }
     if let Some(mut rest) = s.strip_prefix('[') {
         let mut items = Vec::new();
@@ -354,7 +369,6 @@ fn rust_lists(text: &str) -> Vec<(String, Vec<Vec<u8>>)> {
 /// 1e-9 (the two languages' `sin`/`cos` may differ in the last bit).
 #[test]
 fn the_typescript_recorder_writes_the_rust_recorders_lists() {
-    exact_canvas::color::link_wide();
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let out = std::process::Command::new(std::env::var("BUN").unwrap_or_else(|_| "bun".into()))
         .arg(dir.join("cases.mjs"))
@@ -422,7 +436,6 @@ fn the_typescript_recorder_writes_the_rust_recorders_lists() {
 
 #[test]
 fn the_shared_cases_hold_for_the_rust_recorder() {
-    exact_canvas::color::link_wide();
     let text = include_str!("cases.txt");
     let mut failures = Vec::new();
     let mut ctx = Context2d::new();
@@ -491,6 +504,67 @@ fn an_infinite_max_width_and_a_singular_clip_record_nothing() {
     assert!(clip.contains(&Op::FillRect), "{clip:?}");
 }
 
+/// `setTransform` and `addPath` ignore a matrix with a non-finite entry, and
+/// `putImageData` refuses a coordinate no `long` holds, as Chrome does
+/// (`untyped.txt` holds the TypeScript recorder to the same).
+#[test]
+fn matrices_and_longs_are_checked_as_the_idl_checks_them() {
+    use exact_canvas::Path2d;
+    let ctx = Context2d::new();
+    ctx.translate(3.0, 4.0).unwrap();
+    let before = ctx.get_transform().unwrap();
+    for bad in [f64::NAN, f64::INFINITY] {
+        let m = DomMatrix::new(1.0, 0.0, 0.0, 1.0, bad, 0.0);
+        assert_eq!(ctx.set_transform_with_dom_matrix_2d_init(&m), Ok(()));
+        assert_eq!(
+            ctx.get_transform().unwrap().operands(),
+            before.operands(),
+            "{bad}"
+        );
+        let path = Path2d::new();
+        let line = Path2d::new_with_path_string("M0 0 L5 5");
+        assert_eq!(path.add_path_with_transformation(&line, &m), Ok(()));
+        ctx.take_lists();
+        ctx.stroke_with_path(&path);
+        let lists = ctx.take_lists();
+        let drawn = list::records(&lists[0]).unwrap();
+        assert_eq!(drawn.len(), 1, "only the stroke: {drawn:?}");
+    }
+    // The radii are counted before the rectangle is looked at.
+    let path = Path2d::new();
+    for count in [0, 5] {
+        let radii = vec![exact_canvas::Radius { x: 1.0, y: 1.0 }; count];
+        let on_path = path.round_rect_with_radii(f64::NAN, 0.0, 1.0, 1.0, &radii);
+        assert_eq!(on_path.err().map(|e| e.name), Some("RangeError"), "{count}");
+    }
+    let data = ctx.create_image_data_with_sw_and_sh(1.0, 1.0).unwrap();
+    for (x, thrown) in [
+        (2147483647.5, None),
+        (2147483648.0, Some("TypeError")),
+        (-2147483649.0, Some("TypeError")),
+    ] {
+        let put = ctx.put_image_data(&data, x, 0.0);
+        assert_eq!(put.err().map(|e| e.name), thrown, "{x}");
+    }
+}
+
+#[test]
+fn a_rejected_arc_to_leaves_both_paths_empty() {
+    let ctx = Context2d::new();
+    let path = exact_canvas::Path2d::new();
+    for result in [
+        ctx.arc_to(1.0, 1.0, 10.0, 10.0, -1.0),
+        path.arc_to(1.0, 1.0, 10.0, 10.0, -1.0),
+    ] {
+        assert_eq!(result.unwrap_err().name, "IndexSizeError");
+    }
+    ctx.stroke_with_path(&path);
+    let lists = ctx.take_lists();
+    let records = list::records(&lists[0]).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].op, list::Op::StrokePath);
+}
+
 #[test]
 fn arc_to_near_collinear_turns_record_a_line_to_the_corner() {
     use exact_canvas::{list::Op, Path2d};
@@ -541,9 +615,6 @@ fn arc_to_near_collinear_turns_record_a_line_to_the_corner() {
 #[test]
 fn a_cycled_palette_records_what_a_fresh_parse_records() {
     use exact_canvas::list::{records, Op};
-    // The palette has a wide form (oklch): linked here, not by whichever test
-    // happens to run first (the link is process-wide).
-    exact_canvas::color::link_wide();
     let palette = [
         "#ef4444",
         "rgb(1 2 3 / 50%)",
@@ -554,6 +625,14 @@ fn a_cycled_palette_records_what_a_fresh_parse_records() {
         "transparent",
         "#3b82f6",
         "rebeccapurple",
+        "#fa0",
+        "#fb0",
+        "#fc0",
+        "#fd0",
+        "#fe0",
+        "#ff0",
+        "#ffa",
+        "#ffb",
     ];
     let colours = |ctx: &Context2d| -> Vec<Vec<f64>> {
         let mut out = Vec::new();
@@ -588,17 +667,27 @@ fn a_cycled_palette_records_what_a_fresh_parse_records() {
 /// same numbers.
 #[test]
 fn a_display_p3_canvas_records_display_p3_bytes() {
-    exact_canvas::color::link_wide();
     let ctx = context("(display-p3)");
     assert_eq!(ctx.color_space(), exact_canvas::ColorSpace::DisplayP3);
     ctx.set_fill_style_str("red");
     ctx.fill_rect(0.0, 0.0, 1.0, 1.0);
     ctx.set_fill_style_str("color(display-p3 1 0 0)");
     ctx.fill_rect(0.0, 0.0, 1.0, 1.0);
+    // Both read back as 0.5, on opposite sides of the byte boundary.
+    for red in ["0.49999999", "0.50000001"] {
+        ctx.set_fill_style_str(&format!("color(display-p3 {red} 0 0)"));
+        assert_eq!(
+            ctx.fill_style(),
+            Style::Color("color(display-p3 0.5 0 0)".into())
+        );
+        ctx.fill_rect(0.0, 0.0, 1.0, 1.0);
+    }
     let srgb =
         exact_canvas::ImageData::new_with_u8_clamped_array_and_sh(vec![255, 0, 0, 255], 1, None)
             .unwrap();
     ctx.put_image_data(&srgb, 0.0, 0.0).unwrap();
+    let copy = ctx.create_image_data_with_imagedata(&srgb).unwrap();
+    assert_eq!(copy.color_space, srgb.color_space);
     let mine = ctx.create_image_data_with_sw_and_sh(1.0, 1.0).unwrap();
     assert_eq!(mine.color_space, exact_canvas::ColorSpace::DisplayP3);
     let lists = ctx.take_lists();
@@ -610,7 +699,12 @@ fn a_display_p3_canvas_records_display_p3_bytes() {
         .collect();
     assert_eq!(
         colors,
-        [vec![234.0, 51.0, 35.0, 1.0], vec![255.0, 0.0, 0.0, 1.0]]
+        [
+            [234.0, 51.0, 35.0, 1.0],
+            [255.0, 0.0, 0.0, 1.0],
+            [127.0, 0.0, 0.0, 1.0],
+            [128.0, 0.0, 0.0, 1.0],
+        ]
     );
     let put = records
         .iter()
@@ -618,6 +712,36 @@ fn a_display_p3_canvas_records_display_p3_bytes() {
         .unwrap();
     let pixel = put.operands().nth(4).unwrap() as u32;
     assert_eq!(pixel.to_be_bytes(), [234, 51, 35, 255]);
+}
+
+#[test]
+fn current_color_inside_a_colour_is_the_nodes() {
+    let ctx = Context2d::new();
+    let color = |r, g, b| exact_canvas::Env {
+        current_color: Some(exact_canvas::color::Rgba { r, g, b, a: 1.0 }),
+        ..Default::default()
+    };
+    // The second environment follows the first with the same text.
+    for (env, mixed) in [
+        (color(255, 0, 0), "color(srgb 0.5 0 0.5)"),
+        (color(0, 255, 0), "color(srgb 0 0.5 0.5)"),
+    ] {
+        ctx.set_env(env);
+        ctx.set_fill_style_str("color-mix(in srgb, currentColor, blue)");
+        assert_eq!(ctx.fill_style(), Style::Color(mixed.into()));
+        ctx.set_stroke_style_str("rgb(from color-mix(in srgb, currentColor, blue) r g b)");
+        assert_eq!(ctx.stroke_style(), Style::Color(mixed.into()));
+    }
+    // A gradient has no node, so its `currentColor` is black.
+    let gradient = ctx.create_linear_gradient(0.0, 0.0, 1.0, 0.0).unwrap();
+    gradient
+        .add_color_stop(0.0, "color-mix(in srgb, currentColor, blue)")
+        .unwrap();
+    let lists = ctx.take_lists();
+    let records = list::records(&lists[0]).unwrap();
+    let stop = records.iter().find(|r| r.op == list::Op::ColorStop);
+    let stop: Vec<f64> = stop.unwrap().operands().skip(2).collect();
+    assert_eq!(stop, [0.0, 0.0, 128.0, 1.0]);
 }
 
 /// WPT `2d.text.drawing.style.letterSpacing.change.font`: a font-relative
@@ -639,13 +763,17 @@ fn a_font_relative_spacing_follows_a_later_font() {
     };
     assert_eq!(width(&ctx) - plain_twenty, 2.0 * at_ten);
     assert_eq!(ctx.letter_spacing(), "1em");
-    ctx.set_word_spacing("1ex");
+    ctx.set_letter_spacing("1rem");
+    assert_eq!(width(&ctx) - plain_twenty, 2.0 * at_ten);
+    ctx.set_word_spacing("10e-1ex");
     ctx.fill_text("Hello World", 0.0, 0.0).unwrap();
     let lists = ctx.take_lists();
     let records = list::records(&lists[0]).unwrap();
     let font = records.iter().find(|r| r.op == list::Op::Font).unwrap();
     let spacing: Vec<f64> = font.operands().skip(7).take(2).collect();
-    assert_eq!(spacing, [20.0, 10.0], "1em and 1ex of a 20px font");
+    assert_eq!(spacing, [20.0, 10.0], "1rem and 1ex of a 20px font");
+    ctx.set_letter_spacing("1e308em");
+    assert!(width(&ctx).is_finite());
 }
 
 /// A dashed stroke carries whether its path is, as its author wrote it, one
@@ -703,5 +831,45 @@ fn a_dashed_stroke_records_the_rectangle_its_author_wrote() {
             no,  // a Path2D with a side off its axis
             no,  // rect with no pattern
         ]
+    );
+}
+
+#[test]
+fn toggling_dashes_preserves_each_operand_bit() {
+    let ctx = Context2d::new();
+    ctx.set_line_dash(&[0., 2., 3.]).unwrap();
+    ctx.set_line_dash(&[]).unwrap();
+    ctx.set_line_dash(&[-0., 2., 3.]).unwrap();
+    let lists = ctx.take_lists();
+    let rows = list::records(&lists[0]).unwrap();
+    let want = [-0.0f64, 2., 3., -0., 2., 3.].map(f64::to_bits);
+    assert_eq!(
+        rows[2].operands().map(f64::to_bits).collect::<Vec<_>>(),
+        want
+    );
+    assert_eq!(
+        ctx.get_line_dash()
+            .into_iter()
+            .map(f64::to_bits)
+            .collect::<Vec<_>>(),
+        want
+    );
+}
+
+#[test]
+fn full_width_dirty_rows_start_at_the_requested_scanline() {
+    let mut data = exact_canvas::ImageData::new_with_sw(2, 3).unwrap();
+    data.data = (0..24).collect();
+    let ctx = Context2d::new();
+    ctx.put_image_data_with_dirty_x_and_dirty_y_and_dirty_width_and_dirty_height(
+        &data, 3., 4., 0., 1., 2., 2.,
+    )
+    .unwrap();
+    let lists = ctx.take_lists();
+    let rows = list::records(&lists[0]).unwrap();
+    assert_eq!(rows[0].op, list::Op::PutImageData);
+    assert_eq!(
+        rows[0].operands().map(|v| v as u32).collect::<Vec<_>>(),
+        [3, 5, 2, 2, 0x08090a0b, 0x0c0d0e0f, 0x10111213, 0x14151617]
     );
 }

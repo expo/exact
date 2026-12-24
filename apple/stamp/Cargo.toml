@@ -6,14 +6,18 @@ version.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+# The crate has no doc tests; its checks are its unit and integration tests.
+doctest = false
+
 [dependencies]
+exact-op = { path = "../../cli/op" }
 contract = { path = "../../contract/cli" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-schema = { path = "../../kernel/schema" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan = { path = "../../plan" }
-exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }
 exact-scene = { path = "../../scene" }
 exact-scene-images = { path = "../../scene/images", features = ["native_headers"] }
 exact-session-host = { path = "../../session/host" }
@@ -35,3 +39,6 @@ rustix = { version = "1", features = ["fs"] }
 [build-dependencies]
 serde_json = "1"
 sha2 = "0.10"
+
+[dev-dependencies]
+exact-toolchain = { path = "../../toolchain" }

@@ -16,6 +16,10 @@ use exact_layout_block::BlockMetrics;
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;
 
+fn refuse_step(reason: &'static str) -> FrameStep {
+    FrameStep::Refuse(LayoutRefusal::UnsupportedFragmentation(reason))
+}
+
 fn fixed_static_block(style: &BoxStyle) -> bool {
     style.display == Display::Block
         && !style.is_scroll_container()
@@ -104,6 +108,13 @@ fn unit(raw: i64) -> U {
     LayoutSum::from_raw(raw).saturate_to_unit()
 }
 
+/// The font size in whole pixels, halves up, as Chromium takes a `normal` gap.
+fn whole_pixels(font: f32) -> Result<U, LayoutRefusal> {
+    let size = U::saturating_from_f64(f64::from(font), Rounding::Trunc)
+        .map_err(LayoutRefusal::InvalidLength)?;
+    Ok(U::from_raw(size.raw().saturating_add(32) & !63))
+}
+
 /// One column gap as its terms against the inline size, not yet summed: the sum of
 /// several gaps is resolved before it is truncated (LLP 1186 §1.2, column track width).
 /// A percentage and its `calc()` spelling are one gap; a negative gap is none.
@@ -117,42 +128,24 @@ impl Gap {
         inline: U,
         calc: &CalcTable,
     ) -> Result<Self, LayoutRefusal> {
-        let terms = match value {
-            LengthValue::Auto => CalcExpression {
-                px: f64::from(font.round()),
-                ..Default::default()
-            },
+        let mut terms = match value {
+            LengthValue::Auto => CalcExpression::pixels(whole_pixels(font)?.to_f64()),
             LengthValue::Keyword(k) => return Err(LayoutRefusal::UnlinkedSolver(k.name())),
-            LengthValue::Px(px) => CalcExpression {
-                px: f64::from(px),
-                ..Default::default()
-            },
-            LengthValue::Percent(fraction) => CalcExpression {
-                fraction: f64::from(fraction),
-                ..Default::default()
-            },
-            LengthValue::AuthoredPercent(percent) => CalcExpression {
-                percent,
-                ..Default::default()
-            },
             // A comparison entry resolves through the shared resolver.
-            LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => CalcExpression {
-                px: exact_layout::resolve_length(value, Some(inline), calc)
+            LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => CalcExpression::pixels(
+                exact_layout::resolve_length(value, Some(inline), calc)
                     .map_err(LayoutRefusal::InvalidLength)?
                     .map_or(f64::NAN, |v| v.to_f64()),
-                ..Default::default()
-            },
-            LengthValue::Calc(id) => *calc.get(id),
+            ),
+            _ => value.sum(calc).unwrap_or_default(),
         };
         let px = terms.at(inline);
         if !px.is_finite() {
             return Err(LayoutRefusal::InvalidLength(UnitDiagnostic::NanInput));
         }
-        let terms = if px < 0. {
-            CalcExpression::default()
-        } else {
-            terms
-        };
+        if px < 0. {
+            terms = CalcExpression::default();
+        }
         Ok(Self(terms, inline))
     }
 
@@ -188,8 +181,10 @@ fn spans(style: &BoxStyle) -> bool {
         )
 }
 
+#[derive(Default)]
 enum Phase {
     FitButton,
+    #[default]
     Start,
     Measure,
     Balance,
@@ -199,6 +194,7 @@ enum Phase {
     Release,
 }
 
+#[derive(Default)]
 struct Columns {
     space: ConstraintSpace,
     measure: bool,
@@ -263,38 +259,10 @@ fn alignment_divisor(style: &BoxStyle) -> i32 {
 
 impl Columns {
     fn new(space: ConstraintSpace, measure: bool) -> Self {
-        Self {
-            space,
-            measure,
-            metrics: BlockMetrics::default(),
-            tracks: None,
-            phase: Phase::Start,
-            size: LayoutSize::default(),
-            available_block: ZERO,
-            sequential_extent: None,
-            content: None,
-            segments: Vec::new(),
-            segment: 0,
-            row: ZERO,
-            resume: Resume::default(),
-            column: 0,
-            retained: None,
-            balancer: None,
-            positioned: Default::default(),
-            position: None,
-            exported: Vec::new(),
-            record: Vec::new(),
-            children: Vec::new(),
-            flow_containers: Default::default(),
-            placed_containers: Vec::new(),
-            static_anchors: Default::default(),
-            refs: Vec::new(),
-            arena: None,
-            scroll: ScrollContent::default(),
-            scrolled: Vec::new(),
-            baselines: Baselines::default(),
-            root: None,
-        }
+        let mut this = Self::default();
+        this.space = space;
+        this.measure = measure;
+        this
     }
 
     /// The unbroken column content: block flow at the column width with an
@@ -409,7 +377,7 @@ impl Columns {
             .enumerate()
             .filter(|(i, _)| segment.contains(i))
             .filter_map(|(_, c)| {
-                let f = ctx.arena.get(c.fragment);
+                let f = ctx.arena.borrow(c.fragment);
                 let child_style = ctx.tree.style(f.node);
                 let mut height = f.size.height;
                 if style.column_style().fill == ColumnFill::Auto && self.metrics.inner(1).is_none()
@@ -422,7 +390,7 @@ impl Columns {
                         .children
                         .iter()
                         .filter_map(|p| {
-                            let child = ctx.arena.get(p.fragment);
+                            let child = ctx.arena.borrow(p.fragment);
                             exact_layout_block::positioned(ctx.tree.style(child.node))
                                 .then(|| p.offset.y + child.size.height)
                         })
@@ -469,7 +437,7 @@ impl Columns {
 
     /// Starts the current row: its first continuation and block size.
     fn start_row(&mut self, ctx: &StepContext<'_>) -> FrameStep {
-        let content = ctx.arena.get(self.content.unwrap());
+        let content = ctx.arena.borrow(self.content.unwrap());
         let segment = self.segments[self.segment].clone();
         let start = match self.segment {
             0 => Resume::default(),
@@ -478,7 +446,9 @@ impl Columns {
                 Err(reason) => return FrameStep::Refuse(reason),
             },
         };
-        match self.row_block_size(ctx, &content, &segment, &start) {
+        let sized = self.row_block_size(ctx, &content, &segment, &start);
+        drop(content);
+        match sized {
             Ok(block) => self.begin_columns(ctx, block, start),
             Err(balancer) => {
                 self.balancer = Some(balancer);
@@ -510,16 +480,14 @@ impl Columns {
     /// The row's block size is known: its columns are cut from `start`.
     fn begin_columns(&mut self, ctx: &StepContext<'_>, block: U, start: Resume) -> FrameStep {
         if self.segments.len() != 1 && alignment_divisor(ctx.tree.style(ctx.node)) != 0 {
-            return FrameStep::Refuse(LayoutRefusal::UnsupportedFragmentation(
-                "alignment across column spanners",
-            ));
+            return refuse_step("alignment across column spanners");
         }
         self.available_block = block;
         self.resume = start;
         self.column = 0;
         self.phase = Phase::Column;
         if self.segments.len() == 1 {
-            let content = ctx.arena.get(self.content.unwrap());
+            let content = ctx.arena.borrow(self.content.unwrap());
             let width = self.tracks.as_ref().unwrap().width;
             self.retained = record::Retained::new(ctx, &content, width, block);
         }
@@ -569,7 +537,7 @@ impl Columns {
         let tracks = self.tracks.as_ref().unwrap();
         if self.metrics.definite[1] && i64::from(self.column) >= tracks.count && tracks.width > ZERO
         {
-            let origin = self.position(ctx.tree.style(ctx.node));
+            let origin = self.position(style);
             #[cfg(debug_assertions)]
             let before = self.scroll.visits();
             self.scroll.include(
@@ -585,7 +553,6 @@ impl Columns {
                 _budget.layout_work.column_overflow_tracks += self.scroll.visits() - before;
             }
         }
-        let style = ctx.tree.style(ctx.node);
         if (self.column > 0 || self.segments.len() > 1) && style.is_scroll_container() {
             // End padding follows the last anonymous column. A box wider
             // than its track contributes only its visible overflow.
@@ -611,19 +578,17 @@ impl Columns {
         let row_origin = self.row;
         self.row = self.row + used;
         let segment = self.segments[self.segment].clone();
-        let content = ctx.arena.get(self.content.unwrap());
+        let content = ctx.arena.borrow(self.content.unwrap());
         let Some(spanner) = content.children.get(segment.end) else {
             return self.start_positioning(ctx, &content, row_origin, _budget);
         };
-        let node = ctx.arena.get(spanner.fragment).node;
+        let node = ctx.arena.borrow(spanner.fragment).node;
         let style = ctx.tree.style(node);
         if !matches!(
             style.display,
             Display::Block | Display::Flex | Display::Grid
         ) {
-            return FrameStep::Refuse(LayoutRefusal::UnsupportedFragmentation(
-                "a column spanner that is not a block, flex or grid container",
-            ));
+            return refuse_step("a column spanner that is not a block, flex or grid container");
         }
         let inline = self.metrics.inner(0).unwrap();
         let space = ConstraintSpace {
@@ -652,7 +617,7 @@ impl Columns {
         let Some(Ok(FrameAnswer::Layout(id))) = ctx.child else {
             unreachable!()
         };
-        let fragment = ctx.arena.get(id);
+        let fragment = ctx.arena.borrow(id);
         let spanner = ctx.tree.style(fragment.node);
         let inline = self.metrics.inner(0).unwrap();
         let margin =
@@ -664,6 +629,8 @@ impl Columns {
             Direction::Ltr => margin.left,
             Direction::Rtl => inline - fragment.size.width - margin.right,
         };
+        let height = fragment.size.height;
+        drop(fragment);
         let origin = LayoutPoint {
             x: self.metrics.start.x + x,
             y: self.metrics.start.y + self.row + margin.top,
@@ -673,7 +640,7 @@ impl Columns {
             fragment: id,
         };
         self.place(ctx, origin, placed, budget);
-        self.row = self.row + margin.top + fragment.size.height + margin.bottom;
+        self.row = self.row + margin.top + height + margin.bottom;
         self.segment += 1;
         self.start_row(ctx)
     }
@@ -698,7 +665,8 @@ impl Columns {
         child: PlacedChild,
         _budget: &mut Budget,
     ) {
-        let fragment = ctx.arena.get(child.fragment);
+        ctx.arena.retain(child.fragment);
+        let fragment = ctx.arena.borrow(child.fragment);
         if let Some(height) = &mut self.sequential_extent {
             *height = (*height).max(child.offset.y + fragment.size.height);
         }
@@ -709,7 +677,6 @@ impl Columns {
             y: offset.y + child.offset.y,
         };
         include_baselines(&mut self.baselines, &fragment, child_style, offset.y);
-        ctx.arena.retain(child.fragment);
         self.refs.push(child.fragment);
         self.children.push(PlacedChild { offset, ..child });
         if fragment.index == 0 && child_style.display == Display::Block {
@@ -760,32 +727,26 @@ impl Columns {
         let style = ctx.tree.style(ctx.node);
         let origin = self.metrics.start;
         for e in &content.out_of_flow {
-            let inset = ctx.tree.style(e.node).inset;
+            let tree = ctx.tree;
+            let positioned = tree.style(e.node);
+            let inset = positioned.inset;
             let auto =
                 |a: usize, b: usize| inset[a] == LengthValue::Auto && inset[b] == LengthValue::Auto;
             if self.segments.len() != 1 && (auto(0, 2) || auto(1, 3)) {
-                return FrameStep::Refuse(LayoutRefusal::UnsupportedFragmentation(
-                    "static position across column spanners",
-                ));
+                return refuse_step("static position across column spanners");
             }
             let mut e = e.clone();
             let y = e.static_position.y;
             let anchor = (auto(0, 2)
                 && auto(1, 3)
                 && e.containing_block.is_none()
-                && ((ctx.tree.children(e.node).is_empty() && ctx.tree.text(e.node).is_empty())
-                    || fixed_static_block(ctx.tree.style(e.node)))
-                && !ctx.tree.style(e.node).establishes_columns()
-                && !ctx
-                    .tree
-                    .style(e.node)
-                    .size
-                    .iter()
-                    .any(|v| v.is_percentage())
-                && ctx
-                    .tree
+                && ((tree.children(e.node).is_empty() && tree.text(e.node).is_empty())
+                    || fixed_static_block(positioned))
+                && !positioned.establishes_columns()
+                && !positioned.size.iter().any(|v| v.is_percentage())
+                && tree
                     .parent(e.node)
-                    .is_none_or(|p| !ctx.tree.style(p).establishes_columns()))
+                    .is_none_or(|p| !tree.style(p).establishes_columns()))
             .then(|| self.static_anchors.get(&e.node))
             .flatten();
             if let Some(&(index, local)) = anchor {
@@ -800,31 +761,24 @@ impl Columns {
                 };
             } else if auto(0, 2) || auto(1, 3) {
                 // A static position exactly at a break belongs to the preceding column.
-                let tree = ctx.tree;
                 let direct = tree.parent(e.node) == Some(ctx.node);
                 let plain =
                     direct && tree.children(e.node).is_empty() && tree.text(e.node).is_empty();
-                let positioned = tree.style(e.node);
-                if positioned.establishes_columns()
-                    && !tree.children(e.node).is_empty()
-                    && auto(0, 2)
-                    && auto(1, 3)
-                    && style.size[1] == LengthValue::Auto
-                    && positioned.size[1] == LengthValue::Auto
-                {
-                    return FrameStep::Refuse(LayoutRefusal::UnsupportedFragmentation(
-                        "automatic static position of an intrinsically balanced column container",
-                    ));
-                }
                 if positioned.establishes_columns()
                     && positioned.size[1] == LengthValue::Auto
                     && auto(0, 2)
                     && auto(1, 3)
-                    && scope::nested_positioned_height(tree, e.node)
                 {
-                    return FrameStep::Refuse(LayoutRefusal::UnsupportedFragmentation(
-                        "static column position with a nested position-dependent track height",
-                    ));
+                    if !tree.children(e.node).is_empty() && style.size[1] == LengthValue::Auto {
+                        return refuse_step(
+                            "automatic static position of an intrinsically balanced column container",
+                        );
+                    }
+                    if scope::nested_positioned_height(tree, e.node) {
+                        return refuse_step(
+                            "static column position with a nested position-dependent track height",
+                        );
+                    }
                 }
                 let block_static = fixed_static_block(positioned)
                     && style.column_style().fill == ColumnFill::Auto
@@ -850,9 +804,9 @@ impl Columns {
                         _budget.layout_work.column_static_probes += 1;
                     }
                     if self.record.get(1).is_some_and(|r| y >= r.start) {
-                        return FrameStep::Refuse(LayoutRefusal::UnsupportedFragmentation(
+                        return refuse_step(
                             "static position of a nested box or subtree past the first column",
-                        ));
+                        );
                     }
                     0
                 };
@@ -886,7 +840,7 @@ impl Columns {
             let contains = e.containing_block.is_some()
                 || self.space.layout_root
                 || ctx.tree.parent(ctx.node).is_none()
-                || (style.position != Position::Static && child.position != Position::Fixed);
+                || style.contains_positioned(child.position);
             if !contains {
                 self.exported.push(e);
                 return FrameStep::Continue;
@@ -900,6 +854,7 @@ impl Columns {
                     height: self.size.height - b.top - b.bottom,
                 },
                 writing: style.writing,
+                scrolls: style.scrolls_to_low_edge(),
             };
             let solver = exact_layout_block::solver(child);
             match PositionedBox::new(e, solver, cb, self.space.env, ctx.tree) {
@@ -929,7 +884,7 @@ impl Columns {
         let reverse = style.writing.reversed_physical_axes();
         for (rect, offset) in std::mem::take(&mut self.scrolled) {
             let port = style.scrollport(self.size);
-            self.scroll.include_in_flow(rect, offset, port, reverse);
+            self.scroll.include_reachable(rect, offset, port, reverse);
         }
         let width = self.tracks.as_ref().unwrap().width;
         if width == ZERO && self.column != 0 {
@@ -952,13 +907,8 @@ impl Columns {
                 },
             );
         }
-        let scroll = self
-            .scroll
-            .finish(style, self.size, style.writing.reversed_physical_axes());
-        let overflow = scroll.as_deref().map_or_else(
-            || self.scroll.border_overflow(self.size),
-            |scroll| scroll.border_overflow(self.size),
-        );
+        let axes = style.writing.reversed_physical_axes();
+        let (scroll, overflow) = self.scroll.finish_box(style, self.size, axes);
         let id = ctx.arena.insert(Fragment {
             node: ctx.node,
             key: ctx.key.unwrap(),
@@ -1041,13 +991,8 @@ impl SolverFrame for Columns {
         match self.phase {
             Phase::FitButton => {
                 if let Some(Ok(FrameAnswer::Intrinsic(sizes))) = ctx.child {
-                    let Available::Definite(offer) = self.space.available[0] else {
-                        unreachable!()
-                    };
-                    self.space.fixed[0] = Some((
-                        sizes.max_content.min(offer).max(sizes.min_content),
-                        Definite(true),
-                    ));
+                    let width = sizes.fit(self.space.available[0]);
+                    self.space.fixed[0] = Some((width, Definite(true)));
                     self.phase = Phase::Start;
                     FrameStep::Continue
                 } else {
@@ -1068,21 +1013,20 @@ impl SolverFrame for Columns {
                 ctx.arena.retain(id);
                 self.refs.push(id);
                 self.content = Some(id);
-                let content = ctx.arena.get(id);
+                let content = ctx.arena.borrow(id);
                 if content.lines.is_some() {
-                    return FrameStep::Refuse(LayoutRefusal::UnsupportedFragmentation(
-                        "the multi-column container's own text",
-                    ));
+                    return refuse_step("the multi-column container's own text");
                 }
                 let mut first = 0;
                 for (i, child) in content.children.iter().enumerate() {
-                    let style = ctx.tree.style(ctx.arena.get(child.fragment).node);
+                    let style = ctx.tree.style(ctx.arena.borrow(child.fragment).node);
                     if spans(style) {
                         self.segments.push(first..i);
                         first = i + 1;
                     }
                 }
                 self.segments.push(first..content.children.len());
+                drop(content);
                 self.start_row(ctx)
             }
             Phase::Balance => self.balance_step(ctx, budget),
@@ -1198,6 +1142,25 @@ mod tests {
                 Gap::new(gap, 16., U::ZERO, &calc).unwrap().sum(1),
                 i64::from(expected.raw())
             );
+        }
+    }
+
+    /// Chromium's `normal` gaps. 17.4999px is nearest to 17.5px in units of 1/64, and gives 17px.
+    #[test]
+    fn a_normal_gap_is_the_font_size_in_whole_pixels() {
+        let calc = CalcTable::default();
+        for (font, px) in [
+            (0.4, 0),
+            (0.5, 1),
+            (1.5, 2),
+            (10.499, 10),
+            (10.5, 11),
+            (13.33, 13),
+            (17.4999, 17),
+            (100.5, 101),
+        ] {
+            let gap = Gap::new(LengthValue::Auto, font, U::ZERO, &calc).unwrap();
+            assert_eq!(gap.sum(1), px * 64, "{font}");
         }
     }
 

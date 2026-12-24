@@ -3,7 +3,7 @@ import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {readFile, realpath} from 'node:fs/promises';
 import {isAbsolute, normalize, resolve, sep} from 'node:path';
 import {sha256, webRequestURL} from '../../tools/browser/origin.mjs';
-import {canonical, dec, enc} from './route-pattern.js';
+import {canonical, decodedPath, enc, escapePath, matchesShape, patternShape} from './route-pattern.js';
 
 const HTML = /\.html?$/i;
 const POLICY = /^script-src 'self'( 'sha256-[A-Za-z0-9+/]{43}=')+( blob:)?( 'wasm-unsafe-eval')?; worker-src '(?:none|self)'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'(?![\s\S])/;
@@ -17,8 +17,7 @@ function decode(part) {
     return null;
   }
 }
-const decodedPath = path => segments(path).map(decode);
-const pathKey = parts => parts.includes(null) ? null : JSON.stringify(parts);
+const pathKey = parts => parts && JSON.stringify(parts);
 
 // A query as the codec reads it: each pair is name=value, each name appears once, and
 // names order by their UTF-8 bytes. Null when the codec would refuse the query.
@@ -65,48 +64,23 @@ function recordedOutput(dist, out) {
   return suffix.length > 0 && dist.endsWith(sep + suffix.join(sep));
 }
 
-// A route parameter uses the route codec's forgiving percent decoding. Raw
-// traversal, backslashes and NUL keep the same refusal as file requests.
-function routePath(target) {
-  if (!target?.startsWith('/') || target.startsWith('//')) return null;
-  const path = target.split(/[?#]/, 1)[0];
-  const decoded = dec(path, false);
-  if (/[\\\0]/.test(decoded) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(decoded)) return null;
-  return canonical(path);
-}
-
-// The pattern row a path selects, as the loaders select it: the first in declared order
-// whose literal segments equal the path's and whose parameters are not empty.
 function selectRow(shapes, parts) {
-  return shapes.find(([pattern]) => pattern.length === parts.length
-    && pattern.every((part, i) => part === null ? parts[i] !== '' : part === parts[i]))?.[1];
+  return shapes.find(([pattern]) => matchesShape(pattern, parts))?.[1];
 }
 
 // Whether a route table row addresses the given route pattern. The notfound row, and a
 // concrete URL that selects no pattern row, address the notfound route's empty pattern,
 // unless the concrete URL matches the route's own pattern (e.g. prerendered `pages=` routes).
-function patternShape(pattern) {
-  return decodedPath(canonical(pattern)).map(part => (part?.startsWith(':') ? null : part));
-}
-
-function matchesPattern(url, pattern) {
-  if (!pattern) return false;
-  const parts = decodedPath(canonical(url).split('?', 1)[0]);
-  const shape = patternShape(pattern);
-  return shape.length === parts.length
-    && shape.every((part, i) => (part === null ? parts[i] !== '' && parts[i] !== null : part === parts[i]));
-}
-
 function servesPattern(row, pattern, shapes) {
   if (row.notfound) return true;
   if (typeof row.pattern === 'string') return canonical(row.pattern) === canonical(pattern);
-  const selected = selectRow(shapes, decodedPath(canonical(row.url).split('?', 1)[0]));
+  const parts = decodedPath(canonical(row.url).split('?', 1)[0]);
+  const selected = selectRow(shapes, parts);
   if (selected) return canonical(selected.pattern) === canonical(pattern);
-  return pattern === '' || matchesPattern(row.url, pattern);
+  return pattern === '' || matchesShape(patternShape(pattern), parts);
 }
 
-// The route-to-template manifest a continuation opens later routes by: its first statement,
-// a JSON object or, in a literal publication, a map of JSON pairs. Read at that one place.
+// The manifest starts the continuation or follows its address in the client shell.
 function continuationPaths(source) {
   const prefix = 'const regionPaths=', map = 'new Map(';
   if (!source.startsWith(prefix)) throw Error('The region continuation must begin with its template manifest');
@@ -213,7 +187,7 @@ export function staticPublication(dist) {
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
   for (const [file, policy] of policies) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !POLICY.test(policy)
-        || policy.includes("; worker-src 'self';") !== !!worker
+        || policy.includes("; worker-src 'self';") !== (!!worker || files.has('exact-pkg/notifications/push-worker.js'))
         || (worker && policy.includes(" blob:"))
         || policy.includes(" 'wasm-unsafe-eval'") !== !!reader) {
       throw Error('Invalid recorded policy for ' + file);
@@ -247,16 +221,23 @@ export function staticPublication(dist) {
   };
   const {continuation, templates = {}, patterns = {}, shared_url: sharedURL, press, entries} = result.regions ?? {};
   const templateURLs = new Set(Object.values(templates));
-  if (result.regions) {
-    moduleTarget(continuation, 'The region continuation');
-    for (const url of templateURLs) moduleTarget(url, 'A region template');
-    // Each route's template is the one the content-addressed continuation opens it with.
-    const opened = continuationPaths(checked(continuation.slice(1)).toString('utf8'));
+  const shell = result.regions?.client_shell === true;
+  const checkPaths = source => {
+    const opened = continuationPaths(source);
     for (const route of new Set([...opened.keys(), ...Object.keys(templates)])) {
       if (!opened.has(route) || templates[route] !== '/' + opened.get(route)) {
         throw Error('The region continuation opens ' + route + ' with another template than the envelope records');
       }
     }
+  };
+  if (result.regions) {
+    moduleTarget(continuation, 'The region continuation');
+    for (const url of templateURLs) moduleTarget(url, 'A region template');
+    if (shell) {
+      if (!result.regions.data || sharedURL || press || !policies.has('index.html') || policies.size !== 1) {
+        throw Error('Invalid shared client shell');
+      }
+    } else checkPaths(checked(continuation.slice(1)).toString('utf8'));
   }
 
   const table = routed ? JSON.parse(checked('routes.json')) : [];
@@ -288,7 +269,7 @@ export function staticPublication(dist) {
         if (path !== canonical(row.redirect)) redirects.set(path, row);
         continue;
       }
-      const parts = segments(path).map(part => part.startsWith(':') ? null : dec(part, false));
+      const parts = patternShape(path);
       const key = JSON.stringify(parts);
       if (!parts.includes(null) && !paths.has(key)) paths.set(key, row);
       shapes.push([parts, row]);
@@ -344,7 +325,25 @@ export function staticPublication(dist) {
           || typeof patterns[entry.route] !== 'string') {
         throw Error(source + ' names a template other than its route\'s');
       }
-      for (const row of servedBy.get(file) ?? []) {
+      if (shell) {
+        const boots = scripts.filter(({body}) => body.startsWith('{const regionContinuation='));
+        if (servedBy.size !== 1 || patterns[entry.route] !== '/' || boots.length !== 1
+            || openedContinuation(boots[0].body.slice(1), file) !== continuation) {
+          throw Error('Invalid shared client shell for ' + file);
+        }
+        const {body} = boots[0];
+        checkPaths(body.slice(body.indexOf(';') + 1));
+        const expected = new Set(Object.entries(patterns).map(([name, pattern]) => {
+          if (!Object.hasOwn(templates, name)) throw Error('Missing client shell template for ' + name);
+          return pattern;
+        }));
+        for (const row of servedBy.get(file) ?? []) {
+          if (!expected.delete(row.notfound ? '' : row.pattern)) {
+            throw Error('The route table names a different client shell pattern');
+          }
+        }
+        if (expected.size) throw Error('The route table omits a client shell pattern');
+      } else for (const row of servedBy.get(file) ?? []) {
         if (!servesPattern(row, patterns[entry.route], shapes)) {
           throw Error('The route table serves ' + file + ' for a route other than ' + entry.route);
         }
@@ -377,17 +376,24 @@ export function staticPublication(dist) {
   }
 
   return async target => {
-    const raw = routePath(target);
-    if (!raw) return {status: 404};
-    const redirect = redirects.get(raw);
+    if (!target?.startsWith('/') || target.startsWith('//')) return {status: 404};
+    // A static redirect can retire a spelling that no route may capture.
+    const raw = target.split(/[?#]/, 1)[0];
+    const redirect = redirects.size && redirects.get(escapePath(raw));
+    if (redirect) {
+      const {search} = new URL(target, 'http://exact.invalid');
+      return {status: redirect.status ?? 308, redirect: canonical(redirect.redirect) + search};
+    }
+    // Inspect the request before URL parsing can remove dot segments.
+    const parts = decodedPath(raw);
+    if (!parts) return {status: 404};
     const {pathname, search} = new URL(target, 'http://exact.invalid');
     const location = canonical(pathname + search);
-    const path = location.split('?', 1)[0], parts = decodedPath(path);
+    const path = location.split('?', 1)[0];
     const key = pathKey(parts);
     const query = queryKey(location.slice(path.length + 1));
-    let row = redirect ?? (key === null ? undefined
-      : exact.get(location) ?? decoded.get(key)?.get(query) ?? paths.get(key));
-    if (!row && webRequestURL(target) && !/%2f/i.test(pathname)) {
+    let row = exact.get(location) ?? decoded.get(key)?.get(query) ?? paths.get(key);
+    if (!row && webRequestURL(target)) {
       const local = decodeURIComponent(pathname).slice(1);
       const file = routed || files.has(local) ? local : (local && local.replace(/\/$/, '') + '/') + 'index.html';
       if (files.has(file) && (!routed || !HTML.test(file))) row = {document: file, status: statuses.get(file)};
@@ -396,8 +402,6 @@ export function staticPublication(dist) {
     row ??= missing;
     const status = row.status ?? 200;
     if (row.redirect) {
-      if (redirect) return {status: row.status ?? 308, redirect: canonical(row.redirect) + search};
-      if (parts.some(part => part === null || part.includes('/'))) return {status: 404};
       const source = segments(row.pattern);
       const names = new Map(row.param_map?.split(',').map(pair => pair.split('=')));
       const target = segments(row.redirect).map(part => {

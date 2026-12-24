@@ -1,5 +1,5 @@
 //! JavaScript helpers selected by the expressions that reach them.
-use super::{Checked, Plan, Stdlib};
+use super::{function, Checked, Disposition, Plan, Stdlib, Value};
 
 macro_rules! range_source {
     ($args:literal, $limit:literal, $body:literal) => {
@@ -78,6 +78,15 @@ helpers! {
         "const $group=Intl.NumberFormat('en-US').format;",
         "const $decimal=n=>Number.isFinite(n)?$group(n):'';",
     ),
+    // Style and currency or digit count are literals, so each page bounds its own cache.
+    Styled => concat!(
+        "const $formats=Object.create(null);",
+        "const $styled=(n,s,c)=>Number.isFinite(n)?($formats[s+c]??=Intl.NumberFormat('en-US',",
+        "s==='compact'?{notation:s,roundingMode:'trunc',signDisplay:'negative'}:",
+        "s==='currency'?{style:s,currency:c}:",
+        // An omitted percent precision is the empty string, which converts to zero.
+        "{style:s,minimumFractionDigits:+c,maximumFractionDigits:+c}).format)(n):'';",
+    ),
     Range => range_source(false, false),
     RangeLimit => range_source(false, true),
     // Adding a day to a positive remainder can round a fractional offset up to the next minute.
@@ -106,9 +115,28 @@ helpers! {
         measure_value!(),
         "measure(value,0);return value};"
     ),
+    InvalidLength => concat!(
+        "function $invalidLength(p){const e=Error('Invalid '+p+'. Bind a number or choose literal lengths');",
+        "let handled=false;e.handleLength=()=>{handled=true};",
+        "queueMicrotask(()=>{if(!handled)reportError(e)});throw e;}"
+    ),
     Finite => include_str!("finite.js"),
+    FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
+    PressRole => concat!(
+        "function $pressRole(role,index){",
+        r"const r=(role||'').split(/[ \t\n\r\f]+/).find(t=>$knownRole.test(t))?.toLowerCase();",
+        "const a={role,'data-exact-press':r==='link'?'link':''};",
+        "if(index)a.tabindex=$tabStop.test(r)?0:null;return a}",
+    ),
+    CalendarAdd => include_str!("calendar-add.js"),
+    CalendarDiff => include_str!("calendar-diff.js"),
     Date => include_str!("format-date.js"),
+    Weekday => concat!(
+        "function $weekday(v,o,s){const key=$date(v,o,'iso');if(!key)return '';",
+        "const name=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(key).getUTCDay()];",
+        "return s==='weekday'?name:name[0]}",
+    ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
 }
@@ -128,20 +156,39 @@ impl Helper {
     }
 }
 
-pub(crate) fn function_helper(f: Stdlib) -> Option<Helper> {
-    match f {
-        Stdlib::Slice => Some(Helper::Slice),
-        Stdlib::ParseNumber => Some(Helper::Number),
-        Stdlib::ToFixed => Some(Helper::Fixed),
-        Stdlib::FormatNumber => Some(Helper::Decimal),
-        Stdlib::Range => Some(Helper::Range),
-        Stdlib::FormatTime => Some(Helper::Time),
-        Stdlib::FormatDate => Some(Helper::Date),
-        Stdlib::FormatDay => Some(Helper::Day),
-        Stdlib::SortBy => Some(Helper::Sort),
-        Stdlib::EscapeHtml => Some(Helper::EscapeHtml),
-        _ => None,
+/// The printed form of a call, given the arguments the build knows.
+pub(crate) fn call_form(
+    f: Stdlib,
+    known: impl Fn(usize) -> Option<Value>,
+) -> (Disposition, Option<Helper>) {
+    use Helper::*;
+    let is_text = |i: usize, text: &str| known(i).is_some_and(|v| v.as_str() == Some(text));
+    if f == Stdlib::FormatDate && (is_text(2, "weekday") || is_text(2, "weekday-narrow")) {
+        return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
     }
+    if f == Stdlib::FormatNumber && !(is_text(1, "decimal") && is_text(2, "")) {
+        return (Disposition::Lowered("$styled({0},{1},{2})"), Some(Styled));
+    }
+    // The compiler fills in the largest double for an end the call omits.
+    if f == Stdlib::Slice && known(2) == Some(Value::Number(f64::MAX)) {
+        return (Disposition::Lowered("$slice({0},{1})"), Some(Slice));
+    }
+    let helper = match f {
+        Stdlib::Slice => Some(Slice),
+        Stdlib::ParseNumber => Some(Number),
+        Stdlib::ToFixed => Some(Fixed),
+        Stdlib::FormatNumber => Some(Decimal),
+        Stdlib::Range => Some(Range),
+        Stdlib::CalendarAdd => Some(CalendarAdd),
+        Stdlib::CalendarDiff => Some(CalendarDiff),
+        Stdlib::FormatTime => Some(Time),
+        Stdlib::FormatDate => Some(Date),
+        Stdlib::FormatDay => Some(Day),
+        Stdlib::SortBy => Some(Sort),
+        Stdlib::EscapeHtml => Some(EscapeHtml),
+        _ => None,
+    };
+    (function(f), helper)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -158,6 +205,7 @@ impl Helpers {
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
+            Weekday => self.with(Date),
             _ => self,
         }
     }
@@ -167,7 +215,7 @@ impl Helpers {
         self.with(Helper::Range)
     }
 
-    fn has(self, helper: Helper) -> bool {
+    pub(crate) fn has(self, helper: Helper) -> bool {
         self.bits & (1 << helper as u8) != 0
     }
 
@@ -187,6 +235,7 @@ impl Helpers {
             }
             match helper {
                 Data => definitions.push_str(&super::dataset::definitions()),
+                PressRole => definitions.push_str(&crate::press_keys::live_role()),
                 Range => {
                     let limited = self.has(RangeLimit);
                     if limited {

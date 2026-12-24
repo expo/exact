@@ -1,6 +1,6 @@
 package exact.android
 
-import android.content.res.AssetManager
+import android.content.Context
 
 /**
  * Opt-in JNI bridge for precompiled `app.ibc` session boot (`LLP 1208`). Linked only into APKs
@@ -19,6 +19,7 @@ internal object IbexNative {
         insetRight: Float,
         insetBottom: Float,
         insetLeft: Float,
+        dark: Boolean,
         measurer: TextMeasurer,
     ): Long
 
@@ -38,6 +39,7 @@ internal object IbexNative {
         insetRight: Float,
         insetBottom: Float,
         insetLeft: Float,
+        dark: Boolean,
         measurer: TextMeasurer,
         waker: AuthFenceWaker,
     ): Long
@@ -48,7 +50,7 @@ internal object IbexNative {
  */
 internal object ExactIbexBoot {
     fun createSessionHandle(
-        assets: AssetManager,
+        context: Context,
         sharedApp: Long,
         sidArg: Long,
         primaryArg: Boolean,
@@ -58,21 +60,22 @@ internal object ExactIbexBoot {
         plan: ByteArray,
         keptBytes: ByteArray?,
         window: WindowSample,
+        dark: Boolean,
         measurer: TextMeasurer,
         waker: AuthFenceWaker,
     ): Long {
-        val ibcBytes = assets.open("app.ibc").use { it.readBytes() }
+        val ibcBytes = context.releaseFiles().open("app.ibc").use { it.readBytes() }
         check(ibcBytes.isNotEmpty()) { "assets/app.ibc is empty" }
         if (EXACT_WALL_CLOCK) return createWithWallClock(
             plan, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav, keptBytes,
-            ibcBytes, window, measurer, waker,
+            ibcBytes, window, dark, measurer, waker, context,
         )
         val (width, height, font, top, right, bottom, left) = window
         if (sharedApp != 0L) {
             val created = IbexNative.createInAppWithIbc(
                 sharedApp, sidArg, primaryArg, rootedArg, initialUrl,
                 savedNav, keptBytes, ibcBytes,
-                width, height, font, top, right, bottom, left,
+                width, height, font, top, right, bottom, left, dark,
                 measurer, waker,
             )
             if (ROOT_SETTINGS) check(created != 0L) { "Could not open the persisted app session" }
@@ -81,7 +84,7 @@ internal object ExactIbexBoot {
         if (ROOT_SETTINGS) error("Persisted state requires a shared Android app session")
         return IbexNative.createWithKeptAndIbc(
             plan, keptBytes, ibcBytes,
-            width, height, font, top, right, bottom, left,
+            width, height, font, top, right, bottom, left, dark,
             measurer,
         )
     }

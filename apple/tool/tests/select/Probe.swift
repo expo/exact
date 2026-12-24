@@ -1,24 +1,32 @@
 import UIKit
 
+func linksLiveOptions() -> Bool { CommandLine.arguments.contains("--live") }
+
 final class Snapshot {
   var select = ExactSceneNode()
   var style = ExactSceneTextStyle()
   var insets: ExactSceneFieldInsets?
   var ink: ExactSceneTextColour?
   var size: Float?
+  var bound = true
   var value = "p"
   var options: [UInt32] = [2, 3]
+  var disabled: Set<UInt32> = [2]
+  var values: [UInt32: String] = [2: "l", 3: "p"]
+  var portraitTitle = "Portrait"
   func children(_ id: UInt32) -> [UInt32] { options }
-  func text(_ id: UInt32) -> String { id == 1 ? value : id == 2 ? "Landscape" : "Portrait" }
-  func name(_ id: UInt32) -> String { id == 2 ? "l" : "p" }
+  func text(_ id: UInt32) -> String { id == 1 ? value : id == 2 ? "Landscape" : portraitTitle }
+  func name(_ id: UInt32) -> String { values[id] ?? "" }
   func font(_ id: UInt32) -> Float? { size }
   func node(_ id: UInt32) -> ExactSceneNode? {
     if id == 1 { return select }
     var option = ExactSceneNode()
-    if id == 2 { option.flags = SceneFlag.disabled }
+    if disabled.contains(id) { option.flags = SceneFlag.disabled }
     return option
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    if table == .text && bound { return ExactSceneText() as? T }
+    if table == .label && values[id] != nil { return ExactSceneLabel() as? T }
     if table == .fieldinsets { return insets as? T }
     if table == .textstyle { return style as? T }
     return table == .textcolour ? ink as? T : nil
@@ -136,7 +144,7 @@ struct Probe {
     precondition(button.titleLabel!.font.pointSize == 23)
     scene.value = "other"
     sync()
-    precondition(button.currentTitle == "other")
+    precondition(button.currentTitle?.isEmpty != false && !button.changesSelectionAsPrimaryAction)
     scene.options = [2]
     scene.value = "l"
     sync()
@@ -144,13 +152,15 @@ struct Probe {
     precondition((button.menu?.children.first as? UIAction)?.attributes.contains(.disabled) == true)
     scene.options = []
     sync()
-    precondition(button.currentTitle == "l", "the bound value outlives its options")
+    precondition(button.currentTitle?.isEmpty != false, "hide the unmatched value")
     scene.value = ""
     sync()
     precondition(button.menu == nil && !button.showsMenuAsPrimaryAction)
     precondition(!button.changesSelectionAsPrimaryAction)
     scene.select.flags = 0
     scene.style.alignment = 0
+    scene.select.generation += 1
+    scene.value = "p"
     scene.options = [3]
     scene.size = nil
     scene.ink = nil
@@ -179,5 +189,80 @@ struct Probe {
       button.configuration == nil && button.configurationUpdateHandler == nil
         && button.currentTitle == nil)
     precondition(host.choices == ["p"])
+
+    scene.value = ""
+    scene.options = [2, 3]
+    scene.disabled = []
+    scene.values[3] = ""
+    sync()
+    let empty = button.menu!.children[1] as! UIAction
+    precondition(button.currentTitle == "Portrait" && empty.state == .on)
+    button.sendAction(empty)
+    precondition(host.choices == ["p", ""])
+    scene.values[3] = nil
+    sync()
+    precondition(button.currentTitle?.isEmpty != false, "no match for the empty value")
+    scene.bound = false
+    sync()
+    precondition(button.currentTitle == "Landscape")
+    scene.disabled = [2]
+    sync()
+    precondition(button.currentTitle == "Portrait", "skip the disabled first option")
+    button.sendAction(button.menu!.children[1] as! UIAction)
+    precondition(host.choices == ["p", "", "Portrait"])
+    scene.disabled = [2, 3]
+    sync()
+    precondition(button.currentTitle?.isEmpty != false, "all options are disabled")
+    scene.bound = true
+    scene.disabled = []
+    scene.values[3] = ""
+    scene.portraitTitle = ""
+    sync()
+    precondition(button.menu?.children.count == 2)
+    button.sendAction(button.menu!.children[1] as! UIAction)
+    precondition(host.choices == ["p", "", "Portrait", ""])
+
+    scene.value = "p"
+    scene.options = [2]
+    sync()
+    precondition(button.currentTitle?.isEmpty != false)
+    scene.portraitTitle = "Portrait"
+    scene.values[3] = "p"
+    scene.options = [2, 3, 4]
+    scene.values[4] = "square"
+    sync()
+    precondition(button.currentTitle == "Portrait")
+    let open = button.menu!.children.compactMap { $0 as? UIAction }
+    scene.options = [4, 2]
+    sync()
+    precondition(button.currentTitle?.isEmpty != false)
+    let count = host.choices.count
+    button.sendAction(open[1])
+    precondition(host.choices.count == count, "the option was removed")
+    scene.disabled.insert(4)
+    sync()
+    button.sendAction(open[2])
+    precondition(host.choices.count == count, "the option is now disabled")
+    scene.disabled.remove(4)
+    sync()
+    button.sendAction(open[2])
+    if linksLiveOptions() {
+      precondition(host.choices.last == "square", "the option moved to the first position")
+    } else {
+      precondition(host.choices.count == count, "a fixed menu ignores replaced actions")
+    }
+    button.sendAction(button.menu!.children[1] as! UIAction)
+    precondition(host.choices.last == "l")
+    scene.options = [2, 3]
+
+    let decomposed = "\u{304b}\u{3099}"
+    scene.portraitTitle = "Portrait"
+    scene.values = [2: "\u{304c}", 3: decomposed]
+    scene.value = decomposed
+    sync()
+    let selected = button.menu!.children[1] as! UIAction
+    precondition(button.currentTitle == "Portrait" && selected.state == .on)
+    button.sendAction(selected)
+    precondition(host.choices.last!.utf8.elementsEqual(decomposed.utf8))
   }
 }

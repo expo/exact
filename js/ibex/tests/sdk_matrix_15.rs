@@ -498,6 +498,54 @@ fn pinned_sdk_matrix_on_ibex3() {
     ledger::run_matrix();
 }
 
+/// Run below release admission to distinguish a build refusal from a VM
+/// mismatch. The stateless engine gets no replay host or extra grants.
+#[test]
+#[ignore = "set SDK_RELEASE_BUNDLES to the same directory for release_refusals and this test"]
+fn pinned_stateless_entries() {
+    use exact_js_api::{BytecodeFormat, CompiledModule, JsEngine};
+    use exact_plan::Value;
+    use ibex_compile::{compile_module_with_exports, CompileOptions};
+    use sha2::{Digest, Sha256};
+
+    let dir = std::path::PathBuf::from(std::env::var_os("SDK_RELEASE_BUNDLES").unwrap());
+    let ledger = include_str!("../sdk-matrix/refusals.tsv");
+    let opts = CompileOptions {
+        return_module_namespace: true,
+        ..Default::default()
+    };
+    let mut engine = exact_js_ibex::IbexEngine::new(EngineConfig::default()).unwrap();
+    for case in replay::matrix().release {
+        let name = case.name;
+        if name == "viem" {
+            assert!(ledger.contains("viem\tNode "));
+            continue;
+        }
+        let prefix = format!("# {name} sha256 ");
+        let hash = ledger
+            .lines()
+            .find_map(|l| l.strip_prefix(&prefix))
+            .unwrap();
+        let source = std::fs::read_to_string(dir.join(format!("{hash}.mjs"))).unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(source.as_bytes())), hash);
+        let module = CompiledModule {
+            name: name.clone(),
+            format: BytecodeFormat::Ibex,
+            bytes: compile_module_with_exports(&source, &opts).unwrap(),
+        };
+        let result = engine.call_stateless(&module, "run", &[Value::str(&case.input)], None);
+        if name == "viem-http" {
+            assert!(result.unwrap_err().to_string().contains("crypto.random"));
+            continue;
+        }
+        let out = result.unwrap();
+        assert_eq!(out.entropy_draws, 0, "{name}");
+        let mut answer = String::new();
+        exact_plan::value::untyped_json(&Value::from_bytes(&out.value_bytes).unwrap(), &mut answer);
+        assert_eq!(answer, case.answer.to_string(), "{name}");
+    }
+}
+
 /// The checked-in ledger holds fourteen passes. `protobuf` alone stops, by design: its
 /// encoder generates code with the `Function` constructor, which the hardened profile refuses.
 #[test]
@@ -610,21 +658,42 @@ export function m() {
     );
 }
 
-/// The pinned ibex3's `URL` keeps `href` when `protocol` is set, so the replay platform
-/// swaps a socket URL's scheme in its text. A pin that updates `href` fails this test.
 #[test]
-fn pinned_ibex_url_keeps_href_when_its_protocol_is_set() {
-    let fixture = tally_fixture(
-        r#"const url = new URL("https://fixture.invalid/sync"); url.protocol = "wss:"; return url.href;"#,
+fn seeded_url_matches_the_recorded_platform_cases() {
+    #[derive(serde::Deserialize)]
+    struct Trace {
+        cases: Vec<String>,
+        answers: Vec<String>,
+    }
+    let trace: Trace =
+        serde_json::from_str(include_str!("../sdk-matrix/traces/reference-url.json")).unwrap();
+    assert_eq!(trace.cases.len(), 289);
+    let mut operation = String::from(
+        r#"const answers = [];
+        function check(read) {
+            try { answers.push(JSON.stringify(read())); }
+            catch (error) { answers.push("throw " + error.name); }
+        }
+        "#,
     );
-    let module = replay::compile(STAND_IN, &fixture.operation, &units(), "").unwrap();
+    for case in &trace.cases {
+        operation.push_str(&format!("check(() => ({case}));\n"));
+    }
+    operation.push_str("return answers;");
+    let fixture = tally_fixture(&operation);
+    let module = replay::compile(STAND_IN, &operation, &units(), "").unwrap();
     let run = replay::run(
         &mut replay::hardened_engine(),
         &module,
         &fixture,
         Vec::new(),
     );
-    assert_eq!(run.answer, Ok(r#""https://fixture.invalid/sync""#.into()));
+    let actual: Vec<String> = serde_json::from_str(&run.answer.unwrap()).unwrap();
+    assert_eq!(actual.len(), trace.cases.len());
+    assert_eq!(actual.len(), trace.answers.len());
+    for ((case, expected), got) in trace.cases.iter().zip(trace.answers).zip(actual) {
+        assert_eq!(got, expected, "{case}");
+    }
 }
 
 /// A request whose package sends `signal` when the realm has `AbortController`, as urql's

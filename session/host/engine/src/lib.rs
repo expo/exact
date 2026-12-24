@@ -16,7 +16,7 @@ use exact_session_host::{
     About, Answer, Answered, CandidateStyle, CapabilityInfo, Diagnostic, Host, JournalDisposition,
     JournalReceipt, Record, Revisions, StagedStyle, StyleAccepted, Verdict, Work,
 };
-use exact_session_host::{Applied, Through, ENGINE};
+use exact_session_host::{Applied, SiteRead, Through, ENGINE};
 use std::path::{Path, PathBuf};
 
 /// The one answer of `$kind` that `$op` should give, or a refusal.
@@ -210,40 +210,28 @@ impl Interim {
                         format!("`{test_id}` must be a scroll container: {verdict:?}"),
                     ));
                 }
-                let turns = said!(self, Op::Turns(0), Said::Turns);
-                let Some(exact_engine_api::Turn {
-                    cause:
-                        exact_engine_api::Cause::Event(Event::Scroll {
-                            position: Some(position),
-                            ..
-                        }),
-                    ..
-                }) = turns.last()
-                else {
-                    return Err(other());
-                };
+                let progress = said!(self, Op::Progress, Said::Progress);
                 Answered::Scrolled {
-                    position: *position,
+                    position: progress.position.ok_or_else(other)?,
                     through,
                 }
             }
             Record::Clock { by_ms } => {
-                let answered = self.input(Event::Clock { by_ms })?;
-                if !matches!(
-                    answered,
-                    Answered::Input {
-                        verdict: exact_engine_api::Verdict::Accepted,
-                        ..
-                    }
-                ) {
+                let verdict = said!(self, Op::Input(Event::Clock { by_ms }), Said::Verdict);
+                if verdict != Verdict::Accepted {
                     return Err(explained(ids::SESSION_REFUSED, "clock advance refused"));
                 }
-                let turns = said!(self, Op::Turns(0), Said::Turns);
                 Answered::Clocked {
-                    now_ms: exact_session::cli::clock_time(&turns),
+                    now_ms: said!(self, Op::Progress, Said::Progress).now_ms,
                 }
             }
             Record::Open(url) => Answered::Opened(said!(self, Op::Open(url), Said::Opened)),
+            Record::OpenLive(_) => {
+                return Err(explained(
+                    ids::SESSION_REFUSED,
+                    "Use `exact open ios / --live` for device time.",
+                ))
+            }
             Record::State(read) => Answered::State(said!(self, Op::State(read), Said::State)),
             Record::Texts(id) if id.is_empty() => Answered::Texts(
                 said!(self, Op::Screen, Said::Screen)
@@ -289,7 +277,13 @@ impl Interim {
                 let file = file.ok_or_else(other)?;
                 Answered::Inspected { file, site }
             }
-            Record::PublishedSite(id) => {
+            Record::PublishedSite(SiteRead::TextLines { .. }) => {
+                return Err(explained(
+                    ids::SESSION_REFUSED,
+                    "The engine has no line geometry. Inspect the web host.",
+                ));
+            }
+            Record::PublishedSite(SiteRead::Id(id)) => {
                 let result = said!(self, Op::PublishedSite(id), Said::PublishedSite);
                 let (file, site, source_revision) =
                     result.map_err(|error| explained(ids::SESSION_NO_TARGET, error))?;
@@ -297,6 +291,7 @@ impl Interim {
                     file,
                     site,
                     source_revision,
+                    geometry: None,
                 }
             }
             Record::MountedAt {
@@ -375,6 +370,12 @@ impl Interim {
                 property,
                 value,
             } => self.styled(&test_id, &property, &value, None, None)?.0,
+            Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => {
+                return Err(explained(
+                    ids::SESSION_REFUSED,
+                    "Run screenshot, tree and Enter browser steps with `exact test web`",
+                ))
+            }
             Record::Revisions => Answered::Revisions,
             Record::ReplayDrafts => {
                 return Err(explained(

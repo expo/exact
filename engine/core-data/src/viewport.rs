@@ -1,8 +1,6 @@
 //! Synchronous viewport resources observe the destination record at the host's sample.
 use super::{Plan, TypeKind, TypesId, Value};
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
+use alloc::vec::Vec;
 use exact_core::layout_seam::{LayoutEnv, SegmentRect, ViewportFold};
 use exact_plan::Items;
 
@@ -61,23 +59,22 @@ impl Sample {
 
 pub type Project = fn(&Plan, TypesId, &Sample) -> Option<Value>;
 
-pub(super) struct Samples {
-    pub rows: Vec<usize>,
-    pub sample: Sample,
-    pub project: Project,
-}
-
-pub(crate) fn collect_record<const N: usize>(
+// One field loop serves every record reader. The caller owns the stack budget.
+#[inline(never)]
+fn build_record<const N: usize>(
     fields: exact_plan::FieldsRange,
-    mut build: impl FnMut(exact_plan::FieldsId) -> Option<Value>,
+    build: &mut dyn FnMut(exact_plan::FieldsId) -> Option<Value>,
 ) -> Option<Value> {
     let count = fields.len as usize;
-    if count <= N {
-        let mut stack = [const { Value::Unit }; N];
-        for (slot, index) in stack.iter_mut().zip(fields.iter()) {
+    if count == 0 {
+        return Some(Value::Record(Items::default()));
+    }
+    let mut scratch = [const { Value::Unit }; N];
+    if let Some(slots) = scratch.get_mut(..count) {
+        for (slot, index) in slots.iter_mut().zip(fields.iter()) {
             *slot = build(index)?;
         }
-        return Some(Value::Record(Items::from(&stack[..count])));
+        return Some(Value::Record(Items::from(&*slots)));
     }
     let mut out = Vec::with_capacity(count);
     for index in fields.iter() {
@@ -86,21 +83,45 @@ pub(crate) fn collect_record<const N: usize>(
     Some(Value::record(out))
 }
 
-fn project_segment(plan: &Plan, ty: TypesId, seg: SegmentRect) -> Option<Value> {
+pub(crate) fn collect_record<const N: usize>(
+    fields: exact_plan::FieldsRange,
+    mut build: impl FnMut(exact_plan::FieldsId) -> Option<Value>,
+) -> Option<Value> {
+    build_record::<N>(fields, &mut build)
+}
+
+/// Read and validate a record in declaration order. `N` bounds stack scratch.
+pub fn project_record<const N: usize>(
+    plan: &Plan,
+    ty: TypesId,
+    mut read: impl FnMut(&str, TypesId) -> Option<Value>,
+) -> Option<Value> {
+    checked_record::<N>(plan, ty, &mut read)
+}
+
+#[inline(never)]
+fn checked_record<const N: usize>(
+    plan: &Plan,
+    ty: TypesId,
+    read: &mut dyn FnMut(&str, TypesId) -> Option<Value>,
+) -> Option<Value> {
     let record = plan.type_(ty);
-    if record.kind != TypeKind::Record {
-        return None;
-    }
-    collect_record::<4>(record.fields, |index| {
+    let members = (record.kind == TypeKind::Record).then_some(record.fields)?;
+    collect_record::<N>(members, |index| {
         let field = plan.field(index);
-        let value = match plan.str(field.name) {
+        read(plan.str(field.name), field.ty).filter(|v| v.conforms(plan, field.ty))
+    })
+}
+
+fn project_segment(plan: &Plan, ty: TypesId, seg: SegmentRect) -> Option<Value> {
+    project_record::<4>(plan, ty, |name, _| {
+        Some(match name {
             "x" => Value::Number(f64::from(seg.x)),
             "y" => Value::Number(f64::from(seg.y)),
             "width" => Value::Number(f64::from(seg.width)),
             "height" => Value::Number(f64::from(seg.height)),
             _ => return None,
-        };
-        value.conforms(plan, field.ty).then_some(value)
+        })
     })
 }
 
@@ -182,5 +203,33 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             _ => return None,
         };
         value.conforms(plan, field.ty).then_some(value)
+    })
+}
+
+/// Split queries share the viewport transaction, including its first evaluation and rollback.
+pub fn project_splits(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
+    use exact_core::layout_seam::Constraints;
+    use exact_core_eval::routes::{SplitSpec, ViewportGeometry};
+
+    let record = plan.type_(ty);
+    if plan.str(record.name) != Plan::SPLIT_READ {
+        return project(plan, ty, sample);
+    }
+    if record.kind != TypeKind::Record || record.fields.len != 1 || plan.router.is_none() {
+        return None;
+    }
+    collect_record::<1>(record.fields, |id| {
+        let field = plan.field(id);
+        let index = plan.str(field.name).parse::<usize>().ok()?;
+        let row = plan.route_splits.get(index)?;
+        let split = SplitSpec {
+            route: row.route.0 as usize,
+            width: row.width,
+            min_width: row.min_width,
+        };
+        let [w, h] = sample.points;
+        let width = Constraints::from_points(w, h).map_or(0, |c| (c.width / 64) as u32);
+        let geometry = ViewportGeometry::for_split(width, sample.fold.cols, sample.preferences);
+        (plan.type_(field.ty).kind == TypeKind::Bool).then(|| Value::Bool(!split.is_open(geometry)))
     })
 }

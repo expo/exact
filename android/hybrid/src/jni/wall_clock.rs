@@ -25,6 +25,7 @@ pub unsafe extern "C" fn Java_exact_android_WallClockNative_create(
     right: JFloat,
     bottom: JFloat,
     left: JFloat,
+    dark: JBoolean,
     measurer: JObject,
     waker: JObject,
     epoch_ms: JDouble,
@@ -32,46 +33,36 @@ pub unsafe extern "C" fn Java_exact_android_WallClockNative_create(
     time_zone: JString,
     locale: JString,
     format_locale: JString,
+    version: JString,
+    build: JString,
 ) -> JLong {
     let clock = Some(WallClockSample {
+        installed_version: (!version.is_null() && !build.is_null())
+            .then(|| (read_jstring(env, version), read_jstring(env, build))),
         epoch_ms,
         utc_offset_minutes,
         time_zone: read_jstring(env, time_zone),
         locale: read_jstring(env, locale),
         format_locale: read_jstring(env, format_locale),
     });
-    if app != 0 {
-        return super::window::create_in_app_with_kept_and_ibc_inner(
-            env,
-            app,
-            sid,
-            primary,
-            rooted,
-            url,
-            nav,
-            kept,
-            (!ibc.is_null()).then_some(ibc),
-            clock,
-            width,
-            height,
-            font,
-            super::safe_area(top, right, bottom, left),
-            measurer,
-            waker,
-        );
-    }
-    super::create_with_kept_and_ibc_inner(
-        env,
-        plan,
+    let window = super::WindowArgs {
         kept,
-        (!ibc.is_null()).then_some(ibc),
-        clock,
+        ibc: (!ibc.is_null()).then_some(ibc),
+        wall_clock: clock,
         width,
         height,
         font,
-        super::safe_area(top, right, bottom, left),
+        insets: super::safe_area(top, right, bottom, left),
+        dark,
         measurer,
-    )
+    };
+    if app == 0 {
+        super::create_with_kept_and_ibc_inner(env, plan, window)
+    } else {
+        super::window::create_in_app_with_kept_and_ibc_inner(
+            env, app, sid, primary, rooted, url, nav, window, waker,
+        )
+    }
 }
 
 #[no_mangle]
@@ -92,6 +83,7 @@ pub unsafe extern "C" fn Java_exact_android_WallClockNative_refresh(
     }
     let session = &mut *(handle as *mut Session);
     let sample = WallClockSample {
+        installed_version: None,
         epoch_ms,
         utc_offset_minutes,
         time_zone: read_jstring(env, time_zone),

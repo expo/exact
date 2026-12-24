@@ -13,6 +13,7 @@ pub(crate) struct LocalCalls {
     activation: u64,
     active: BTreeMap<u64, Capability>,
     sequences: BTreeMap<u64, u64>,
+    account_change: Option<u64>,
     pending: Vec<(u64, Vec<u8>)>,
     #[cfg(feature = "ibex-carrier")]
     scripts: BTreeMap<u64, (Capability, LocalCall)>,
@@ -125,6 +126,19 @@ impl Session {
                 } else {
                     0
                 };
+                if exact_plan::is_account_source(&call.source) {
+                    let id = self.local_calls.issue(
+                        call.capability,
+                        "exact/account",
+                        &call.source,
+                        &call.args,
+                        activated,
+                    );
+                    if call.source != "exactAccount" {
+                        self.local_calls.account_change = Some(id);
+                    }
+                    continue;
+                }
                 if let Some(row) = plan.module_named(&call.source) {
                     let package = plan.str(row.package);
                     if package.starts_with("local/") {
@@ -144,9 +158,10 @@ impl Session {
                 #[cfg(feature = "ibex-carrier")]
                 let reply = if let Some(carrier) = self.ibex.as_mut() {
                     if plan.modules.is_empty() {
-                        carrier.answer(&call)
+                        carrier.answer(&call, call.capability.info().kind())
                     } else {
-                        let script = carrier.start_local_call(&call.source, &call.args);
+                        let script =
+                            carrier.start_local_answer(&call, call.capability.info().kind());
                         let id = self.local_calls.next();
                         let Some(reply) =
                             self.local_calls
@@ -207,28 +222,32 @@ impl Session {
         bytes
     }
 
-    /// One sample may be outstanding. Refusals leave the expected sequence unchanged.
+    /// Return a verdict to drain only when the sample committed or a due timer ran.
+    /// A refused sample leaves the expected sequence unchanged.
     #[cfg(feature = "app-modules")]
-    pub fn publish_local_sample(&mut self, id: u64, sequence: u64, bytes: &[u8]) -> bool {
+    pub fn publish_local_sample(
+        &mut self,
+        id: u64,
+        sequence: u64,
+        bytes: &[u8],
+        now_ms: u64,
+    ) -> Option<Verdict> {
         self.engine.sync_auth_fence();
-        let calls = &mut self.local_calls;
-        let Some(cap) = calls.active.get(&id) else {
-            return false;
-        };
-        let Some(previous) = calls.sequences.get_mut(&id) else {
-            return false;
-        };
-        if previous.checked_add(1) != Some(sequence) {
-            return false;
+        let cap = self.local_calls.active.get(&id)?;
+        let previous = self.local_calls.sequences.get_mut(&id)?;
+        if previous.checked_add(1)? != sequence {
+            return None;
         }
-        let Ok(value) = exact_plan::Value::from_bytes(bytes) else {
-            return false;
-        };
-        if self.engine.publish_module_value(cap, sequence, value) != Verdict::Accepted {
-            return false;
+        let value = exact_plan::Value::from_bytes(bytes).ok()?;
+        let before = self.engine.next_turn_index();
+        let verdict = self.engine.publish_module_value(cap, sequence, value);
+        if verdict == Verdict::Accepted {
+            *previous = sequence;
+        } else if self.engine.next_turn_index() == before {
+            return None;
         }
-        *previous = sequence;
-        true
+        self.pump_loader(now_ms);
+        Some(verdict)
     }
 
     /// Consume the ticket before delivering, including cancellation and decoding failures.
@@ -262,6 +281,10 @@ impl Session {
             reply
         };
         let verdict = self.engine.deliver(&cap, reply);
+        if self.local_calls.account_change == Some(id) {
+            self.local_calls.account_change = None;
+            let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
+        }
         self.pump_loader(now_ms);
         matches!(verdict, Verdict::Queued | Verdict::Accepted)
     }

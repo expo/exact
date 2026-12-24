@@ -2,21 +2,9 @@ import CryptoKit
 import Darwin
 import UIKit
 
-final class OpenPresentation {
-  enum End {
-    case presented
-    case refused(String)
-  }
-  private(set) var end: End?
-  var attempts = 0
-  func finish(_ result: End) {
-    if end == nil { end = result }
-  }
-}
-
-/// Sizes the opening scene before `exact_session_open`: routed plans probe a navigation controller's
-/// safe area so the first layout matches the mounted navigation bar, while flat plans use bounds.
+// A covered root uses its mounted view directly, including on routed launches.
 func sizeOpeningScene(_ host: SessionView) throws {
+  guard !host.viewportCover else { return }
   var size = host.bounds.size
   if try loadBundledPlan().withUnsafeBytes({
     exact_host_routes($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
@@ -41,25 +29,15 @@ func sizeOpeningScene(_ host: SessionView) throws {
 }
 
 extension SessionView {
-  /// Interactive human launch on the prebuilt resident host (LLP 1199 D3): sizes the opening
-  /// scene, opens the location, enables host presentation, lends the live wall clock after open,
-  /// and presents the first frame.
   func openInteractive(_ location: String) {
-    guard let session = session else { return }
-    do { try sizeOpeningScene(self) } catch {
-      refuse(String(describing: error))
-      return
-    }
-    let bytes = Array(location.utf8)
-    guard bytes.withUnsafeBufferPointer({ exact_session_open(session, $0.baseAddress, $0.count) })
-    else {
-      refuse(sessionError())
-      return
-    }
-    if let error = prepareOpeningViewport() {
-      refuse(error)
-      return
-    }
+    guard let session else { return }
+    do { try sizeOpeningScene(self) } catch { return refuse(String(describing: error)) }
+    let covered = viewportCover
+    if covered, let error = prepareOpeningViewport() { return refuse(error) }
+    var url = location
+    guard url.withUTF8({ exact_session_open(session, $0.baseAddress, $0.count) })
+    else { return refuse(sessionError()) }
+    if !covered, let error = prepareOpeningViewport() { return refuse(error) }
     hostStarted = true
     if !wake.live {
       guard exact_session_live_clock(session, { hostNow() }) else { return refuse(sessionError()) }
@@ -67,6 +45,26 @@ extension SessionView {
     }
     pumpAppTransport(self)
     take()
+  }
+}
+
+func listenerAddress(_ path: String) throws -> sockaddr_un {
+  var address = sockaddr_un()
+  address.sun_family = sa_family_t(AF_UNIX)
+  guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else {
+    throw NSError(domain: "shorten the listener socket path", code: 1)
+  }
+  withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8) + [0]) }
+  return address
+}
+
+func withListenerAddress<T>(
+  _ address: inout sockaddr_un, _ body: (UnsafePointer<sockaddr>, socklen_t) -> T
+) -> T {
+  withUnsafePointer(to: &address) { p in
+    p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+      body($0, socklen_t(MemoryLayout<sockaddr_un>.size))
+    }
   }
 }
 
@@ -91,19 +89,8 @@ final class HostListener {
     try sizeOpeningScene(host)
     server = socket(AF_UNIX, SOCK_STREAM, 0)
     guard server >= 0 else { throw NSError(domain: "create listener socket", code: Int(errno)) }
-    var address = sockaddr_un()
-    address.sun_family = sa_family_t(AF_UNIX)
-    guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else {
-      throw NSError(domain: "shorten the listener socket path", code: 1)
-    }
-    withUnsafeMutableBytes(of: &address.sun_path) { bytes in
-      bytes.copyBytes(from: Array(path.utf8) + [0])
-    }
-    let bound = withUnsafePointer(to: &address) { p in
-      p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        Darwin.bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-      }
-    }
+    var address = try listenerAddress(path)
+    let bound = withListenerAddress(&address) { Darwin.bind(server, $0, $1) }
     guard bound == 0, listen(server, 1) == 0 else {
       throw NSError(domain: "bind listener socket", code: Int(errno))
     }
@@ -209,7 +196,8 @@ final class HostListener {
       let action = try JSONSerialization.jsonObject(with: Data(actionText.utf8)) as! [String: Any]
       if let error = action["error"] as? String { throw NSError(domain: error, code: 1) }
       let request = try? JSONSerialization.jsonObject(with: record) as? [String: Any]
-      let opening = request?["open"] != nil
+      let liveOpen = action["liveOpen"] as? Bool == true
+      let opening = liveOpen || request?["open"] != nil
       let wasStarted = host.hostStarted
       let startingRevision = host.snapshot?.header.revision ?? 0
       let startingRefusals = host.refusedChanges
@@ -221,11 +209,29 @@ final class HostListener {
       // An answer settled after its client left is dropped, never written to the next client.
       let answering = connection
       func reply(_ value: [String: Any]) { if connection == answering { send(value) } }
+      // A timer can run while an answer settles. On live time a read therefore answers in the
+      // turn that captured it, from the presentation this record already waited for.
+      let reads = host.wake.live && action["reads"] as? Bool == true
+      func settle(_ done: @escaping () -> Void) { if reads { done() } else { settled(done) } }
       func finish() {
-        settled { [self] in
+        settle { [self] in
           if let scroll = scrolled {
             let at = mainAxis(scroll)
             shown = ["offset": at.offset, "maximum": at.maximum]
+          }
+          func refuseOpening(_ error: String) {
+            exact_host_abort(state)
+            host.refuse(error)
+            reply(["frameRefusal": error, "editWork": ["open-publication-attempts": 0]])
+          }
+          let covered = opening && !wasStarted && host.viewportCover
+          if covered, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
+          // Mount timers need their first deadline in the same time base as the wake.
+          if liveOpen && !host.wake.live {
+            guard exact_session_live_clock(host.session!, { hostNow() }) else {
+              return refuseOpening(host.sessionError())
+            }
+            host.wake.live = true
           }
           let data = try! JSONSerialization.data(
             withJSONObject: shown, options: [.fragmentsAllowed])
@@ -248,13 +254,7 @@ final class HostListener {
           let opened = ok?["opened"] as? [String: Any]
           let attempt = opening && opened?["Ok"] != nil ? OpenPresentation() : nil
           if let attempt {
-            if let error = host.prepareOpeningViewport() {
-              host.refuse(error)
-              reply([
-                "frameRefusal": error, "editWork": ["open-publication-attempts": attempt.attempts],
-              ])
-              return
-            }
+            if !covered, let error = host.prepareOpeningViewport() { return refuseOpening(error) }
             host.hostStarted = true
             // Seeded: the development host runs on the machine's clock and arms its wake.
             if seed == "live-clock" {
@@ -279,7 +279,7 @@ final class HostListener {
               }
             #endif
           }
-          settled { [self] in
+          settle { [self] in
             do {
               if let attempt {
                 guard let end = attempt.end else {
@@ -408,6 +408,9 @@ final class HostListener {
                 value["textStyle"] = try platformTextStyle(host, node.uint32Value, reference)
               }
               reply(value)
+              // Taking the released work can deliver a cached response, and no settled turn
+              // follows here. Present the change and arm its timers.
+              if reads { host.take() }
             } catch { reply(["error": String(describing: error)]) }
           }
         }
@@ -557,7 +560,7 @@ final class HostListener {
           }
           host.press(matches[0])
         }
-        secureType = field.isSecureTextEntry
+        secureType = host.capturesPrivately(field)
         if compositionProbe {
           let edit = #selector(SessionView.edit(_:))
           field.removeTarget(host, action: edit, for: .editingChanged)
@@ -637,7 +640,7 @@ final class HostListener {
         #endif
         if seed == "scene-texts" {
           shown = host.snapshot!.subtree([node.uint32Value]).map { id in
-            if let field = host.views[id] as? UITextField, host.hidesCapturedText(field) {
+            if let field = host.views[id] as? ObservedEditor, host.hidesCapturedText(field) {
               return "•••"
             }
             return host.snapshot!.text(id)
@@ -649,8 +652,8 @@ final class HostListener {
         var drafts: [String: String] = [:]
         var uncommitted: UInt32?
         for (id, view) in host.views {
-          guard let field = view as? UITextField else { continue }
-          let value = field.text ?? ""
+          guard let field = view as? ObservedEditor else { continue }
+          let value = MainActor.assumeIsolated { field.textInputText }
           if host.hidesCapturedText(field) {
             let witness = HMAC<SHA256>.authenticationCode(for: Data(value.utf8), using: draftKey)
             drafts[String(id)] = "\0" + Data(witness).base64EncodedString()
@@ -749,7 +752,9 @@ final class HostListener {
         let tint = colourHex(view.tintColor.resolvedColor(with: view.traitCollection))
         let ink =
           dot
-          ? (host.layers[child]?.backgroundColor).flatMap { colourHex(UIColor(cgColor: $0)) }
+          ? (host.layers[child]?.backgroundColor ?? view.layer.backgroundColor).flatMap {
+            colourHex(UIColor(cgColor: $0))
+          }
           : platformColour(view)
         if let tint, let ink { return ["tint": tint, "paint": ink] }
       }
@@ -785,7 +790,8 @@ final class HostListener {
     }
 
     private func homeBoard(_ id: UInt32) -> [String: Any] {
-      guard let snapshot = host.snapshot, let board = host.views[id], let layer = host.layers[id]
+      guard let snapshot = host.snapshot, let board = host.views[id],
+        let layer = host.layers[id] ?? (board.layer.backgroundColor != nil ? board.layer : nil)
       else { return [:] }
       let breaksMask = seed == "measure-caltrain-home-broken-board-mask"
       let originalMask = layer.mask
@@ -866,13 +872,7 @@ final class HostListener {
               return nil
             }
             var row = view.readback()
-            #if CANVAS
-              row["sceneSource"] = host.imageSource(snapshot, id)
-            #else
-              row["sceneSource"] = stringBytes {
-                exact_images_snapshot_source(snapshot.raw, id, $0)
-              }
-            #endif
+            row["sceneSource"] = host.currentImageSource(snapshot, id)
             row["node"] = id
             row["sceneSize"] = [node.width, node.height]
             return row
@@ -1014,7 +1014,13 @@ func platformTextStyle(_ host: SessionView, _ node: UInt32, _ reference: [String
     answer["expectedNumberOfLines"] = expected.numberOfLines
     answer["lineBreakMode"] = label.lineBreakMode.rawValue
     answer["expectedLineBreakMode"] = expected.lineBreakMode.rawValue
-    if reference["width"] != nil { answer["expectedFrameWidth"] = expected.bounds.width }
+    if reference["width"] != nil {
+      answer["expectedFrameWidth"] = expected.bounds.width
+    } else if reference["intrinsicLine"] as? Bool == true {
+      // A single line keeps its advance to 1/64 pt. UILabel rounds its own size to pixels.
+      let line = CTLineCreateWithAttributedString(expected.attributedText!)
+      answer["expectedFrameWidth"] = ceil(CTLineGetTypographicBounds(line, nil, nil, nil) * 64) / 64
+    }
     answer["expectedGeometry"] = textGeometry(expected).filter { $0.key != "pixels" }
     func attribute(_ key: NSAttributedString.Key) -> Int {
       guard let content = label.attributedText, content.length > 0 else { return 0 }

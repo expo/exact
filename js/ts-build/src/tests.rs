@@ -200,6 +200,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
     };
     BuiltBundle {
         grants: Default::default(),
+        fetch: None,
         bundle_mjs,
         manifest,
         manifest_json: "{}".into(),
@@ -262,6 +263,17 @@ fn seeded_native_intl_requires_a_provider_for_formatting_but_allows_probes() {
         compile_to_ibc(&admitted(&source, "read")).unwrap();
         compile_app_entry(&source).unwrap();
     }
+}
+
+#[test]
+fn snapshot_resolves_a_nested_directory_before_probing_extensions() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join("src/helpers")).unwrap();
+    fs::write(root.join("src/app.ts"), "import './helpers/';").unwrap();
+    let paths = snapshot::watch_hoisted_inputs(&root, "src/app.ts");
+    assert!(paths.contains(&root.join("src/helpers/index.ts")));
+    assert!(!paths.contains(&root.join("src/helpers/.ts")));
 }
 
 #[test]
@@ -739,6 +751,59 @@ fn seeded_checker_uses_the_reachable_graph_and_rechecks_a_changed_dependency() {
             Err(std::io::Error::other("stop at checker"))
         })
         .unwrap_err();
-        assert_eq!(err.message, "stop at checker");
+        assert_eq!(err.message, "Cannot start tsc. stop at checker");
     }
+}
+
+#[test]
+fn native_watch_includes_setting_files_only_for_declared_settings() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path().canonicalize().unwrap();
+    fs::write(root.join("app.ts"), "export function base() {}").unwrap();
+    let watch = || snapshot::watch_hoisted_inputs(&root, "app.ts");
+    assert!(!watch().contains(&root.join(".env")));
+    fs::write(root.join("app.json"), r#"{"env":["TEST_BASE"]}"#).unwrap();
+    let watched = watch();
+    for name in [".env", ".env.local"] {
+        assert!(watched.contains(&root.join(name)), "{name}");
+    }
+}
+
+#[test]
+fn seeded_only_direct_public_setting_reads_are_replaceable() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let env = PublicEnv::for_app(BTreeMap::from([("TEST_BASE".into(), None)]), []);
+    let refusal = |source: &str| {
+        fs::write(root.join("app.ts"), source).unwrap();
+        let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
+        let declared = env.declarations(&snapshot.work.env_reads, "");
+        declared.expect_err(source).message
+    };
+    for expr in [
+        "import.meta.env",
+        "import.meta.env['TEST_BASE']",
+        "import.meta['env'].TEST_BASE",
+        "import.meta.env?.TEST_BASE",
+        "import.meta?.env.TEST_BASE",
+        "import.meta.env.TEST_BASE = 'other'",
+        "delete import.meta.env.TEST_BASE",
+        "import.meta.env.TEST_BASE++",
+    ] {
+        let message = refusal(&format!("const a = import.meta.env.TEST_BASE; {expr};"));
+        assert!(
+            message.contains("import.meta.env.NAME"),
+            "{expr}: {message}"
+        );
+    }
+    let unknown = refusal("const a = import.meta.env.TEST_BASE + import.meta.env.UNKNOWN;");
+    assert!(
+        unknown.contains("Declare UNKNOWN in app.json env"),
+        "{unknown}"
+    );
+    let unused = refusal("export {};");
+    assert!(
+        unused.contains("Remove unused TEST_BASE from app.json env"),
+        "{unused}"
+    );
 }

@@ -6,15 +6,49 @@ use contract_syntax::{
 };
 use contract_types::{Scope, Ty};
 use exact_plan::{asm::Asm, ArmsId, DerivesId, NodesId};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{BuildHasher, Hasher};
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct FnvBuildHasher;
+
+pub(crate) struct FnvHasher(u64);
+
+impl BuildHasher for FnvBuildHasher {
+    type Hasher = FnvHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> FnvHasher {
+        FnvHasher(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for FnvHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = self.0;
+        for &b in bytes {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = hash;
+    }
+}
 
 // Keep sixteen of the executors' 64 call frames free. Sharing is optional;
 // an unusually deep dependency stays substituted instead of spending them.
 pub(crate) const MAX_SHARED_DEPTH: usize = 48;
 
 pub(super) struct Sharing<'a> {
+    pub(super) state_owners: &'a [Owner],
     thunks: &'a [Thunk],
-    by_inst_span: HashMap<(u32, Span), Vec<usize>>,
+    by_inst_span: HashMap<(u32, Span), Vec<usize>, FnvBuildHasher>,
+    thunk_spans: HashSet<Span, FnvBuildHasher>,
     rows: Vec<Option<(DerivesId, Ty, usize)>>,
     active: BTreeSet<usize>,
     body_depths: Vec<usize>,
@@ -44,11 +78,17 @@ pub(super) struct SharingMeter {
 impl<'a> Sharing<'a> {
     pub fn new(ex: &'a contract_syntax::Expanded) -> Self {
         let thunks = &ex.thunks;
-        let mut by_inst_span = HashMap::<(u32, Span), Vec<usize>>::new();
+        let mut by_inst_span =
+            HashMap::<(u32, Span), Vec<usize>, FnvBuildHasher>::with_capacity_and_hasher(
+                thunks.len(),
+                FnvBuildHasher,
+            );
+        let mut thunk_spans =
+            HashSet::<Span, FnvBuildHasher>::with_capacity_and_hasher(thunks.len(), FnvBuildHasher);
         for (i, thunk) in thunks.iter().enumerate() {
-            let candidates = by_inst_span
-                .entry((thunk.instance, thunk.expr.span()))
-                .or_default();
+            let span = thunk.expr.span();
+            thunk_spans.insert(span);
+            let candidates = by_inst_span.entry((thunk.instance, span)).or_default();
             // Equivalent declarations in one instance are one body. Registering
             // each alias would let an active body call an equivalent sibling.
             if !candidates
@@ -62,8 +102,10 @@ impl<'a> Sharing<'a> {
         let max_bucket = by_inst_span.values().map(Vec::len).max().unwrap_or(0);
         Self {
             svg_fold: SvgFold::default(),
+            state_owners: &ex.owners,
             thunks,
             by_inst_span,
+            thunk_spans,
             rows: vec![None; thunks.len()],
             active: BTreeSet::new(),
             body_depths: Vec::new(),
@@ -128,14 +170,16 @@ impl Lowerer<'_> {
         self.sharing.arm = arm;
         // Expansion has substituted each instance's arguments. Flatten only
         // SVG conditions the compiler can decide, before assigning sibling order.
-        let selected = if self.svg_depth > 0 {
-            self.sharing
-                .svg_fold
-                .children(nodes, &self.fns, &self.sharing.svg_arm_owners)
+        let (folded, plain) = if self.svg_depth > 0 {
+            let folded =
+                self.sharing
+                    .svg_fold
+                    .children(nodes, &self.fns, &self.sharing.svg_arm_owners);
+            (folded, &[][..])
         } else {
-            nodes.iter().map(|node| (node, None)).collect()
+            (Vec::new(), nodes)
         };
-        for (n, svg_limit) in selected {
+        for (n, svg_limit) in folded.into_iter().chain(plain.iter().map(|n| (n, None))) {
             if self.cx.stops_at_refusal() && !self.errors.is_empty() {
                 break;
             }
@@ -246,6 +290,9 @@ impl Lowerer<'_> {
     ) -> Result<(ArmsId, Scope, Option<Option<String>>), LowerError> {
         let (subject, list_ty) = self.origin_subject(list, scope, locals)?;
         let mut inner = scope.clone();
+        // A record of the app can have a field called `stack` too.
+        let entries =
+            matches!(&list_ty, Ty::List(t) if matches!(&**t, Ty::Record(name) if name == "Entry"));
         inner.push_each_of(var, index, list_ty);
         let key = self.expr_code(key, &inner, locals)?;
         let (region, arms) = self.b.region(
@@ -267,7 +314,7 @@ impl Lowerer<'_> {
         let is_stack = self
             .declared_routes
             .as_ref()
-            .is_some_and(|m| crate::routes::is_stack_list(list, &m.slot));
+            .is_some_and(|m| entries && crate::routes::is_stack_list(list, &m.slot));
         let prev_entry = is_stack.then(|| self.route_entry_var.replace(var.to_owned()));
         Ok((arms[0], inner, prev_entry))
     }
@@ -344,6 +391,9 @@ impl Lowerer<'_> {
                     }
                 }
             }
+        }
+        if !self.sharing.thunk_spans.contains(&span) {
+            return Ok(None);
         }
         // Walk from the current instance outward to the root, probing only
         // `(ancestor, span)` buckets in nearest-ancestor, insertion order
@@ -477,10 +527,16 @@ impl Lowerer<'_> {
     }
 }
 
-fn same_reads(e: &Expr, reader: &Scope, owner: &Scope, cut: u32, bound: &mut Vec<String>) -> bool {
+fn same_reads<'a>(
+    e: &'a Expr,
+    reader: &Scope,
+    owner: &Scope,
+    cut: u32,
+    bound: &mut Vec<&'a str>,
+) -> bool {
     use contract_types::Ref;
     if let Expr::Ident(name, _) = e {
-        if bound.contains(name) {
+        if bound.contains(&name.as_str()) {
             return true;
         }
         let rebase = |r| match r {
@@ -500,14 +556,14 @@ fn same_reads(e: &Expr, reader: &Scope, owner: &Scope, cut: u32, bound: &mut Vec
             if !same_reads(value, reader, owner, cut, bound) {
                 return false;
             }
-            bound.push(name.clone());
+            bound.push(name.as_str());
             let yes = same_reads(body, reader, owner, cut, bound);
             bound.pop();
             yes
         }
         Expr::Arrow { params, body, .. } => {
             let n = bound.len();
-            bound.extend(params.iter().cloned());
+            bound.extend(params.iter().map(String::as_str));
             let yes = same_reads(body, reader, owner, cut, bound);
             bound.truncate(n);
             yes
@@ -524,7 +580,7 @@ fn same_reads(e: &Expr, reader: &Scope, owner: &Scope, cut: u32, bound: &mut Vec
             {
                 return false;
             }
-            bound.push(var.clone());
+            bound.push(var.as_str());
             let yes = same_reads(some, reader, owner, cut, bound);
             bound.pop();
             yes

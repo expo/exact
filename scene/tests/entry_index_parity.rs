@@ -1,6 +1,6 @@
 use exact_scene::{Entry, Header, Node, Presentation, Removal, Revision, Snapshot, Table, SCHEMA};
 
-const NODES: u32 = 34;
+const NODES: u32 = 50;
 
 fn revision(number: u64) -> Revision {
     let mut r = Revision::default();
@@ -52,6 +52,23 @@ fn check(scene: &mut Snapshot, delta: Revision, entries: &[Entry]) {
 }
 
 #[test]
+fn only_an_unplaced_top_on_the_selected_tab_blocks_input() {
+    let mut shown = Entry::new(1, 2, 1, 0, Presentation::Push as u32, 1, 0, 0);
+    shown.presented_stack = 1;
+    let mut waiting = Entry::new(2, 0, 0, 1, Presentation::Push as u32, 2, 0, 0);
+    let mut scene = whole(&[shown, waiting]);
+    assert!(!scene.inert(2));
+    for (number, selected) in [(2, true), (3, false)] {
+        waiting.presented_stack = u32::from(selected);
+        let mut delta = revision(number);
+        delta.entries.push(waiting);
+        check(&mut scene, delta, &[shown, waiting]);
+        assert_eq!(scene.inert(2), selected);
+        assert_eq!(Snapshot::covered_entry_roots([shown, waiting]).contains(&2), selected);
+    }
+}
+
+#[test]
 fn incremental_coverage_matches_a_fresh_scene_across_outlets_and_modals() {
     let mut entries: Vec<_> = (2u32..=25)
         .map(|id| {
@@ -65,7 +82,7 @@ fn incremental_coverage_matches_a_fresh_scene_across_outlets_and_modals() {
         .collect();
     let mut scene = whole(&entries);
 
-    // Nine distinct visits exceed the inline buffer in one update.
+    // Twenty-five distinct visits exceed the inline buffer in one update.
     let mut push = revision(2);
     for id in 26..=NODES {
         push.entries.push(Entry::new(
@@ -102,4 +119,15 @@ fn incremental_coverage_matches_a_fresh_scene_across_outlets_and_modals() {
     }
     check(&mut scene, dismiss, &entries);
     assert!(!scene.inert(25));
+
+    // Cross both size thresholds, then restore the same visits.
+    let mut pop = revision(6);
+    let mut restore = revision(7);
+    restore.entries.extend(entries.drain(2..));
+    for entry in &restore.entries {
+        pop.removals.push(Removal::new(entry.visit, Table::Entry as u32));
+    }
+    check(&mut scene, pop, &entries);
+    entries.extend_from_slice(&restore.entries);
+    check(&mut scene, restore, &entries);
 }

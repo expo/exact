@@ -22,6 +22,7 @@ struct Known<'a> {
     scopes: &'a [Scope],
     surfaces: Vec<String>,
     shapes: HashMap<String, ShapeDecl>,
+    field_defaults: contract_syntax::FieldDefaults,
 }
 
 impl Known<'_> {
@@ -64,8 +65,13 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
             .iter()
             .map(|s| (s.name.clone(), s.clone()))
             .collect(),
+        field_defaults: file
+            .names
+            .vnext()
+            .map(|vn| vn.field_defaults.clone())
+            .unwrap_or_default(),
     };
-    crate::shape_schema::tool_inputs(file, &surfaces.shapes);
+    crate::shape_schema::tool_inputs(file, &surfaces.shapes, &surfaces.field_defaults);
     for c in &mut file.components {
         for r in &mut c.resources {
             if let Some(p) = &r.placeholder {
@@ -94,6 +100,19 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
                         "`{}` is a send of `{}`: a mutation sends it, `send m = {}(…)`",
                         m.declared,
                         m.package,
+                        surfaces.repair_name(r.span, m)
+                    ),
+                    r.span,
+                ));
+                continue;
+            }
+            // Every schema stream: a native target renames its package to `local/…` after this pass.
+            if m.live && m.request.starts_with("schema:") && (r.pages.is_some() || r.each.is_some())
+            {
+                errors.push(error(
+                    "contract-module-kind",
+                    format!(
+                        "`{}` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.",
                         surfaces.repair_name(r.span, m)
                     ),
                     r.span,
@@ -416,6 +435,7 @@ fn call(
         &paths,
         &mut options,
         &known.shapes,
+        &known.field_defaults,
         &mut errors,
     );
     if !errors.is_empty() {
@@ -1026,6 +1046,7 @@ fn event_kind(m: &ModuleDecl, span: Span) -> CompileError {
 pub(crate) fn same(a: &TypeExpr, b: &TypeExpr) -> bool {
     match (a, b) {
         (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
+        (TypeExpr::Id(a, ca, _), TypeExpr::Id(b, cb, _)) => a == b && ca == cb,
         (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
         (TypeExpr::Option(a, _), TypeExpr::Option(b, _))
         | (TypeExpr::List(a, _), TypeExpr::List(b, _)) => same(a, b),

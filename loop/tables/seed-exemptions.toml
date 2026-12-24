@@ -19,3 +19,73 @@ reason = "Rustdoc compiles its one compile-fail example rather than running a Ru
 file = "loop/tables/units/markdown-doc.toml"
 check = "cargo test -p exact-markdown --doc --no-fail-fast"
 reason = "Rustdoc compiles examples rather than a Rust test harness; explicit_doctest_rows_refuse_executable_and_compile_fail_mutations seeds both refusal paths through the gate."
+
+[[exemption]]
+file = "loop/tables/units/collection-host-wasm.toml"
+check = "cargo check -p exact-collection-host --target wasm32-unknown-unknown"
+reason = "Cargo checks the collection host for Wasm without running a test executable."
+
+[[exemption]]
+file = "loop/tables/units/engine-game-core-doc.toml"
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-core --doc -- --test-threads=4"
+reason = "Rustdoc compiles the core examples separately from the test harness."
+
+[[exemption]]
+file = "loop/tables/units/engine-game-core-registration.toml"
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-core --tests -- every_test_file_is_registered --exact"
+reason = "Only the exact core registration test runs. It checks that every test file is registered."
+
+[[exemption]]
+file = "loop/tables/units/engine-game-scene-registration.toml"
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-scene --tests -- every_test_file_is_registered --exact"
+reason = "Only the exact scene registration test runs. It checks that every test file is registered."
+
+[[exemption]]
+file = "loop/tables/units/collection-candidate.toml"
+check = "cargo test -p exact-collection --test acceptance window_matches_candidate -- --exact --nocapture"
+reason = "The exact filter runs only window_matches_candidate, which compares generated edits with the reference through reopen."
+
+[[exemption]]
+file = "loop/tables/units/engine-api.toml"
+check = "cargo test -p exact-engine-api --test completions -- --exact inventory::completion_inventory completion_matrix"
+reason = "The exact filters select only the completion inventory and its hostless matrix."
+
+[[exemption]]
+file = "loop/tables/units/loop-queue-ownership-refusal.toml"
+check = "cargo test -p exact-loop --lib -- --exact queue::tests::ownership_and_message_refusals_precede_discovery_and_select_no_units queue::tests::a_verified_tree_with_an_unignored_untracked_file_cannot_land queue::tests::lock_excludes_second_writer_and_releases_on_drop queue::tests::expired_lease_refuses_landing_and_cannot_be_stolen_while_live"
+reason = "The exact filters select only the four queue tests for admission, tree identity and the writer lease."
+
+[[exemption]]
+file = "loop/tables/units/loop-queue-record-boundary.toml"
+check = "cargo test -p exact-loop --lib queue::tests::regressions::a_record_directory_becoming_unwritable_respects_the_ref_boundary -- --exact"
+reason = "The exact filter runs only the test that refuses a ref update when the qualification record cannot be written."
+
+[[exemption]]
+file = "loop/tables/units/loop-revision-deny-list.toml"
+check = "cargo test -p exact-loop --lib checks::tests::cap_privacy_external_list_and_vendor_exemption -- --exact"
+reason = "The exact filter selects only the test for the line cap, privacy rules and vendor exemptions."
+
+[[exemption]]
+file = "loop/tables/units/loop-smoke.toml"
+check = "cargo test -p exact-loop --lib -- --exact tests::receipts::disjoint_inputs_invalidate_only_their_reader receipt::tests::receipt_compatibility_is_guarded"
+reason = "The exact filters select only the two tests for receipt invalidation and compatibility."
+
+[[exemption]]
+file = "loop/tables/units/toolchain-pack.toml"
+check = "cargo test -p exact-toolchain --test archive packs_keep_complete_records_and_shared_parts -- --exact --ignored"
+reason = "The exact filter runs only the test that starts the packer's Python suite."
+
+[[exemption]]
+file = "loop/tables/units/toolchain-mobile-products.toml"
+check = "cargo test -p exact-toolchain --test targets seeded_mobile_products_check_source_and_signing_inputs -- --exact --ignored"
+reason = "The exact filter runs only the test that starts the mobile source and signing checks."
+
+[[exemption]]
+file = "loop/tables/units/windows-census.toml"
+check = "cargo test -p exact-windows-app --features script --test census -- --exact seeded_every_accepted_app_also_passes_the_runner"
+reason = "The exact filter runs only the test that checks, packs and loads every app that Windows accepts."
+
+[[exemption]]
+file = "loop/tables/units/linux-desktop-common-apps.toml"
+check = "cargo test -p exact-linux --test desktop -- --exact seeded_script_packages_verify_the_export_on_every_load seeded_mixed_package_cannot_launch seeded_unbound_network_and_unsupported_views_fail_admission seeded_desktop_controls_survive_packaging seeded_multiline_text_reaches_the_engine_without_flattening seeded_local_link_opens_the_declared_route seeded_origin_requires_the_collection_runner seeded_portable_glyphs_keep_their_paint_and_refuse_damaged_geometry seeded_game_hud_edits_preserve_the_provider_contract seeded_desktop_commands_keep_their_window_owner account::seeded_account_packages_bind_the_declared_login account::seeded_https_account_binds_one_origin_for_the_login_and_profile account::seeded_account_script_binds_its_worker_without_changing_the_login_namespace editor::seeded_field_groups_require_a_capable_presenter forms::seeded_window_requests_select_a_host_that_can_deliver_them metadata::seeded_focus_guide_keeps_the_same_controls_in_order regions::seeded_region_binding_uses_the_screen_and_the_enclosing_keyed_rows regions::seeded_region_mounts_use_live_keys_even_with_identical_widget_labels regions::seeded_region_retired_reply_cannot_win_and_send_refreshes_only_the_feed regions::seeded_region_package_checks_the_linked_policy_after_layout_edits regions::seeded_region_policy_refuses_surplus_authority_and_mismatched_packages scroll::seeded_scroll_ports_keep_their_own_extents interactive_motion::seeded_interactive_motion_rechecks_bytecode_and_document_partition account::seeded_collection_markdown_picks_an_editor_before_the_first_visit"
+reason = "The exact names run only the desktop tests that open four example apps. linux-desktop runs every other test of the program, new ones included."

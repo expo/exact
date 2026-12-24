@@ -1,21 +1,12 @@
 //! Current-time mutation continuations and waiting heads are selected by a send that needs them.
 use super::data::Delivered;
 use super::*;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 use exact_core_data::{Capability, Due};
 
 fn book<const DATA: bool, const SELECT: u32>(
     session: &mut Session<DATA, SELECT>,
 ) -> &mut dyn exact_core_data::Book {
-    session
-        .state
-        .as_mut()
-        .unwrap()
-        .data
-        .as_deref_mut()
-        .expect("armed mutation")
+    session.data_mut().expect("armed mutation")
 }
 
 #[inline(never)]
@@ -28,13 +19,30 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
         Due::Then(index) | Due::Completion(index, _) => {
             let id = due.action(&session.plan).expect("armed continuation");
             let now = session.now_ms;
+            let owned = const { DATA && SELECT & crate::MUTATION_OWNERS != 0 }
+                && session
+                    .plan
+                    .slot(session.plan.mutations[index].slot)
+                    .owner
+                    .is_some();
+            let context = if owned {
+                session
+                    .state
+                    .as_ref()
+                    .and_then(|s| s.mutation_context(index))
+                    .ok_or(ActionError::Core(CoreVerdict::Refused(
+                        exact_core::RefusalCause::Fault(CoreFault::StaleScope),
+                    )))?
+            } else {
+                Context::default()
+            };
             let data = book(session);
             let arg = match due {
                 Due::Completion(..) => data.next_failure(index).cloned(),
                 _ => None,
             };
             data.set_follow(index, false, now);
-            let result = session.invoke(id, arg.as_slice(), Context::default(), |_, _| Ok(()));
+            let result = session.invoke(id, arg.as_slice(), context, |_, _| Ok(()));
             if matches!(
                 result,
                 Err(ActionError::Core(
@@ -42,7 +50,7 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
                 ))
             ) {
                 book(session).set_follow(index, true, at);
-            } else if matches!(due, Due::Completion(..)) {
+            } else if matches!(due, Due::Completion(..)) || owned {
                 let now = session.now_ms;
                 book(session).finish_follow(index, now);
             }
@@ -59,6 +67,8 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             |_, _| Ok(()),
         ),
         crate::Due::Timer(index) => timers::step(session, index, false, at),
+        #[cfg(exact_live_reads)]
+        crate::Due::Feed(index) => session.ask_feed(index),
         crate::Due::Poll(_) => Ok(Vec::new()),
         crate::Due::LiveTime => session.tick_live_times(),
     }
@@ -71,22 +81,30 @@ pub(super) fn deliver<const SELECT: u32>(
     value: exact_core_data::Answer,
     now: Option<f64>,
 ) -> Result<Delivered, ActionError> {
-    let old = session.work_target(cap).and_then(|target| {
+    let mut old = session.work_target(cap).and_then(|target| {
         let crate::WorkTarget::Mutation { index, .. } = target else {
             return None;
         };
         let row = &session.plan.mutations[index];
-        (row.then.is_some() || session.due().is_some())
-            .then(|| (row.slot, session.slot(row.slot).cloned()))
+        let data = session.state.as_ref()?.data.as_ref()?;
+        // Settlement can disarm a timer that precedes a ready continuation.
+        let through = session.now().max(now.unwrap_or_default());
+        (row.then.is_some()
+            || data.waiting(index) > 0
+            || data.due().is_some_and(|(at, _)| at <= through))
+        .then(|| (row.slot, session.slot(row.slot).cloned()))
     });
     let mut receipt = session.sampled(now, ActionError::MissingRouter, |s| {
         s.settle_reply(cap, value, |_, _| Ok(()))
     })?;
-    let mut before: BTreeMap<_, _> = old.into_iter().collect();
+    let mut before = BTreeMap::new();
     let writes = &mut receipt.writes;
     session.visit_due(session.now(), |session, _, due| {
         if !due.is_mutation() {
             return false;
+        }
+        if let Some((slot, value)) = old.take() {
+            before.insert(slot, value);
         }
         let action = due.action(&session.plan);
         if let Some(id) = action {
@@ -97,7 +115,11 @@ pub(super) fn deliver<const SELECT: u32>(
                     .or_insert_with(|| session.slot(slot).cloned());
             }
         }
-        match session.run_due() {
+        // The engine projects the reply, its continuation and the next queue head together.
+        let reset = session.take_did_reset();
+        let result = session.run_due();
+        session.state.as_mut().unwrap().last_turn_reset |= reset;
+        match result {
             Ok(more) if !more.is_empty() => {
                 writes.extend(more);
                 writes.sort_unstable();
@@ -111,10 +133,12 @@ pub(super) fn deliver<const SELECT: u32>(
         }
         true
     });
-    writes.retain(|&id| {
-        before
-            .get(&id)
-            .is_none_or(|old| session.slot(id) != old.as_ref())
-    });
+    if !before.is_empty() {
+        writes.retain(|&id| {
+            before
+                .get(&id)
+                .is_none_or(|old| session.slot(id) != old.as_ref())
+        });
+    }
     Ok(receipt)
 }

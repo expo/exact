@@ -9,10 +9,185 @@ unsafe fn settle_ack(s: *mut c_void) {
     session.worker.as_ref().unwrap().turns(0).unwrap();
 }
 
-unsafe fn visible(s: *mut c_void) -> Arc<mac::Frame> {
-    let session = &*s.cast::<WorkerSession>();
-    let meta = session.meta.0.lock().unwrap();
-    meta.appkit.visible.clone().unwrap()
+#[test]
+fn a_full_worker_wakes_protocol_delivery_after_a_quiet_turn() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Ready\" width=\"100%\"\n")
+        .unwrap()
+        .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        wait_revision(s, &wake);
+        settle_ack(s);
+        let (hold, _) = hold_full_queue(s, &wake);
+        let before = *hold;
+        let open = |out| exact_worker_protocol_open(s, b"/".as_ptr(), 1, out);
+        let mut waiting = 0;
+        let full = open(&mut waiting);
+        drop(hold);
+        settle_ack(s);
+        let wakes = *wake.count.lock().unwrap() - before;
+        assert_eq!(full, 0, "an open used the acknowledgement slot");
+        assert!(wakes >= 2, "missing retry wake after the held resize");
+        assert!(exact_worker_take(s).is_null());
+        assert_eq!(open(&mut waiting), 1);
+        assert_ne!(waiting, 0);
+        settle_ack(s);
+        let mut accepted = false;
+        assert!(exact_worker_take_protocol(s, &mut waiting, &mut accepted).is_null());
+        assert!(accepted && waiting == 0);
+    }
+}
+
+#[cfg(all(exact_mac_reader, exact_reader_links))]
+#[test]
+fn reader_link_retries_only_for_the_current_document() {
+    use exact_scene::NativeEvent;
+    let plan = contract::compile(
+        r#"component App
+  state message = "data:text/html,First"
+  state last = ""
+  action replace
+    message = "data:text/html,Next"
+  action went(e: FrameNavigation)
+    last = e.destination
+  view
+    column
+      button "Next" press=replace
+      iframe src=message sandbox="" navigate=went width=240
+      text last
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let first = wait_revision(s, &wake);
+        let button = node(&first, exact_scene::flag::PRESSABLE);
+        let target = Target::new(first.header.revision, button.node, button.generation);
+        let page = first
+            .nodes
+            .iter()
+            .find(|n| n.kind == exact_scene::Kind::WebView as u32)
+            .unwrap();
+        let shown = visible(s).shown.unwrap();
+        assert!(exact_worker_press(s, &target, &shown, ptr::null_mut()));
+        wait_revision(s, &wake);
+        let post = |target, kind: NativeEvent, value: &str| {
+            let mut queued = true;
+            let ok = exact_worker_native(
+                s,
+                &target,
+                &shown,
+                kind as u32,
+                1,
+                value.as_ptr(),
+                value.len(),
+                &mut queued,
+            );
+            assert_eq!(ok, queued);
+            ok
+        };
+        let reader = |rev| Target::new(rev, page.node, page.generation);
+        assert!(post(
+            reader(first.header.revision),
+            NativeEvent::Navigate,
+            "https://example.com/old"
+        ));
+        settle_ack(s);
+        assert!(exact_worker_take(s).is_null());
+
+        let (hold, revision) = hold_full_queue(s, &wake);
+        let current = reader(revision);
+        let url = "https://example.com/new";
+        let link = || post(current, NativeEvent::Navigate, url);
+        let deferred = !link();
+        let error = take_worker_error(s);
+        let other = [NativeEvent::Load, NativeEvent::Message, NativeEvent::Close]
+            .map(|kind| (post(current, kind, ""), take_worker_error(s)));
+        let button = Target::new(revision, button.node, button.generation);
+        let unrelated = post(button, NativeEvent::Navigate, url);
+        let blocked = !link();
+        let prior = take_worker_error(s);
+        drop(hold);
+        assert!(deferred && blocked && !unrelated);
+        assert_eq!(error, "");
+        assert!(
+            other.iter().all(|(ok, err)| !ok && err.is_empty()),
+            "{other:?}"
+        );
+        assert_eq!(prior, "worker input QueueFull");
+        settle_ack(s);
+        assert!(link());
+        assert!(revision_texts(&wait_revision(s, &wake)).contains(&url.to_owned()));
+    }
+}
+
+#[cfg(all(exact_host_appkit, exact_native))]
+#[test]
+fn a_dropped_click_after_a_probe_group_is_not_a_missed_repeat() {
+    let plan = contract::compile(
+        r#"component App:
+  state done = false
+  action finish:
+    done = true
+  view:
+    button "Once" press=finish disabled=done
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 14, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let frame = wait_revision(s, &wake);
+        let button = node(&frame, exact_scene::flag::PRESSABLE);
+        let target = Target::new(frame.header.revision, button.node, button.generation);
+        let shown = visible(s).shown.unwrap();
+        let press = || assert!(exact_worker_press(s, &target, &shown, ptr::null_mut()));
+        assert_eq!(exact_worker_take_dropped_presses(s, true), 0);
+        press();
+        press();
+        let early = exact_worker_take_dropped_presses(s, false);
+        // The old frame can still receive an ordinary click before AppKit takes the revision.
+        press();
+        settle_ack(s);
+        assert_eq!(early + exact_worker_take_dropped_presses(s, false), 1);
+    }
+}
+
+#[cfg(all(exact_host_appkit, exact_native))]
+#[test]
+fn a_probe_counts_a_back_press_refused_by_the_history_policy() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  page "/page"
+component App:
+  view:
+    main navigationKey="root" navigationHistory="none":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          text e.name
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 15, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        wait_revision(s, &wake);
+        assert_eq!(exact_worker_take_dropped_presses(s, true), 0);
+        assert!(exact_worker_back(s));
+        let early = exact_worker_take_dropped_presses(s, false);
+        settle_ack(s);
+        assert_eq!(early + exact_worker_take_dropped_presses(s, false), 1);
+    }
 }
 
 #[cfg(all(exact_host_appkit, exact_native, not(exact_mac_replacements)))]
@@ -263,6 +438,61 @@ fn command_only_edits_settle_before_their_window_updates() {
     }
 }
 
+#[cfg(all(exact_host_appkit, exact_native, exact_composition))]
+#[test]
+fn composition_waits_for_its_projection_even_without_a_new_frame() {
+    let plan = contract::compile(
+        r#"component App:
+  state word = "server"
+  action accept(value: string):
+    word = value
+  view:
+    input value=word input=accept compositionend=accept aria-label="Word"
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 17, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let frame = take_unsettled(s, &wake);
+        let field = node(&frame, exact_scene::flag::FIELDINPUT);
+        let settled = || exact_worker_field_settled(s, field.node, field.generation);
+        let finish = |frame: &Revision| {
+            let target = Target::new(frame.header.revision, field.node, field.generation);
+            let value = "かなかな";
+            let mut queued = false;
+            assert!(exact_worker_native(
+                s,
+                &target,
+                ptr::null(),
+                exact_scene::NativeEvent::CompositionEnd as u32,
+                12,
+                value.as_ptr(),
+                value.len(),
+                &mut queued,
+            ));
+            settle_ack(s);
+            assert!(queued && !settled(), "the editor must retain its candidate");
+            assert!(exact_worker_acknowledge(s, &receipt(frame)));
+        };
+        finish(&frame);
+        let updated = take_unsettled(s, &wake);
+        assert!(revision_texts(&updated).contains(&"かな".into()));
+        assert!(settled());
+        settle_ack(s);
+        let before = *wake.count.lock().unwrap();
+        finish(&updated);
+        settle_ack(s);
+        assert!(
+            *wake.count.lock().unwrap() > before,
+            "release the held write"
+        );
+        assert!(settled() && exact_worker_take(s).is_null());
+    }
+}
+
 #[test]
 fn text_updates_skip_static_identifiers_and_plain_scroll_queries() {
     let plan = contract::compile(
@@ -287,7 +517,7 @@ fn text_updates_skip_static_identifiers_and_plain_scroll_queries() {
         let scroll = node(&revision, exact_scene::flag::SCROLLS);
         assert_eq!(first.identifier_visits, 2);
         assert_eq!(
-            first.quiet()[&scroll.node],
+            *mac::lookup(&first.quiet, scroll.node).unwrap(),
             (f64::NEG_INFINITY, f64::INFINITY)
         );
         for count in 1..=2 {
@@ -299,7 +529,7 @@ fn text_updates_skip_static_identifiers_and_plain_scroll_queries() {
             let next = visible(s);
             assert_eq!(next.identifier_visits, 0);
             assert!(next.shares_identifiers(&first));
-            assert!(ptr::eq(first.quiet(), next.quiet()));
+            assert!(Arc::ptr_eq(&first.quiet, &next.quiet));
         }
         exact_worker_free(s);
     }
@@ -344,12 +574,12 @@ fn mounted_scroll_and_literal_name_appear_and_retire_together() {
                 let scroll = node(&rev, exact_scene::flag::SCROLLS);
                 assert_eq!(update, (scroll.node, 4));
                 assert_eq!(
-                    frame.quiet()[&scroll.node],
+                    *mac::lookup(&frame.quiet, scroll.node).unwrap(),
                     (f64::NEG_INFINITY, f64::INFINITY)
                 );
             } else {
                 assert_eq!(update, (0, 0));
-                assert!(frame.quiet().is_empty());
+                assert!(frame.quiet.is_empty());
             }
         }
         exact_apple_session::identifiers::exact_identifier_cursor_free(cursor.cast());
@@ -392,8 +622,82 @@ fn a_virtual_list_refreshes_its_quiet_interval_on_the_same_scroll_node() {
         let jump = wait_revision(s, &wake);
         assert!(revision_texts(&jump).iter().any(|text| text == "50"));
         let second = visible(s);
-        assert!(first.quiet().contains_key(&scroll));
-        assert!(!second.quiet().contains_key(&scroll));
+        assert!(mac::lookup(&first.quiet, scroll).is_some());
+        assert!(mac::lookup(&second.quiet, scroll).is_none());
+        exact_worker_free(s);
+    }
+}
+
+#[test]
+fn projection_reuses_only_a_complete_match() {
+    let old = mac::project(None, [1, 2, 3].into_iter());
+    let next = |rows: &[u32]| mac::project(Some(&old), rows.iter().copied());
+    assert!(Arc::ptr_eq(&old, &next(&[1, 2, 3])));
+    for rows in [&[1, 2][..], &[1, 4, 5], &[1, 2, 3, 4], &[]] {
+        assert_eq!(&*next(rows), rows);
+    }
+    assert_eq!(&*old, &[1, 2, 3]);
+}
+
+#[cfg(all(exact_host_appkit, exact_native))]
+#[test]
+fn virtual_list_steady_scroll_reuses_quiet_table_and_skips_unchanged_identifiers() {
+    extern "C" fn count_ids(ctx: *mut c_void, _: u32, _: u32, _: *const u8, _: usize) {
+        unsafe { *ctx.cast::<usize>() += 1 };
+    }
+    let plan = contract::compile(
+        r#"component App
+  view
+    list testId="rows" listStyle="none" virtualized=true height=120 estimated-item-height=40
+      for item in range(100) key=item
+        text `${item}` height=40
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let s = grid_worker(&plan, 10, 16.);
+        let wake = attach_wake(s);
+        let mut rev = wait_revision(s, &wake);
+        let scroll = node(&rev, exact_scene::flag::SCROLLS);
+        settle_ack(s);
+        let mut calls = 0usize;
+        let mut cursor = exact_worker_identifiers(
+            s,
+            ptr::null_mut(),
+            ptr::from_mut(&mut calls).cast(),
+            count_ids,
+        );
+        assert_eq!(calls, 1);
+        let mut frames = Vec::new();
+        for offset in [1200., 2000., 2800.] {
+            let h = rev.header;
+            let target = Target::new(h.revision, scroll.node, scroll.generation);
+            assert!(exact_worker_scrolled(
+                s,
+                h.session,
+                h.generation,
+                &target,
+                offset,
+                3880.,
+                false
+            ));
+            rev = wait_revision(s, &wake);
+            settle_ack(s);
+            let before = calls;
+            cursor =
+                exact_worker_identifiers(s, cursor, ptr::from_mut(&mut calls).cast(), count_ids);
+            assert_eq!(calls, before);
+            let mut slack = -1.0;
+            assert_eq!(exact_worker_list_rows(s, scroll.node, &mut slack), 100);
+            assert!(slack >= 0.0);
+            frames.push(visible(s));
+        }
+        for pair in frames.windows(2) {
+            assert!(Arc::ptr_eq(&pair[0].quiet, &pair[1].quiet));
+            assert!(Arc::ptr_eq(&pair[0].list_rows, &pair[1].list_rows));
+        }
+        exact_apple_session::identifiers::exact_identifier_cursor_free(cursor.cast());
         exact_worker_free(s);
     }
 }

@@ -519,13 +519,14 @@ fn a_bar_with_no_router_decides_which_scroller_moves() {
 }
 
 /// The product of a plan whose links select `SELECT`, or why it is refused.
-fn product<const SELECT: u32>(plan: &Plan) -> Result<(), String> {
+fn product<const SELECT: u32>(plan: &Plan, properties: u32) -> Result<(), String> {
     let host = crate::failure_tests::test_host(Viewport {
         width: 320.,
         height: 640.,
         font: 16.,
     });
-    let links = exact_core_link::dynamic(host.column);
+    let mut links = exact_core_link::dynamic(host.column);
+    links.property_mask &= properties;
     CoreEngine::<true, true, true, SELECT>::product(plan, 7, host, links).map(|_| ())
 }
 
@@ -534,12 +535,16 @@ fn product<const SELECT: u32>(plan: &Plan) -> Result<(), String> {
 #[test]
 fn links_without_the_tabs_of_their_plan_are_refused() {
     const NO_TABS: u32 = u32::MAX & !exact_core_plan::TABS;
+    const NO_OWNERS: u32 = u32::MAX & !exact_core_plan::MUTATION_OWNERS;
     let tabbed = contract::compile(&TYPED.replacen("  home", "  tab home", 1)).unwrap();
     let refusal = "routes.tab: regenerate the product links with its tabs";
-    assert_eq!(product::<NO_TABS>(&tabbed), Err(refusal.into()));
+    assert_eq!(
+        product::<{ u32::MAX }>(&tabbed, NO_TABS),
+        Err(refusal.into())
+    );
     let plain = contract::compile(TYPED).unwrap();
-    assert_eq!(product::<NO_TABS>(&plain), Ok(()));
-    assert_eq!(product::<{ u32::MAX }>(&tabbed), Ok(()));
+    assert_eq!(product::<NO_OWNERS>(&plain, NO_TABS), Ok(()));
+    assert_eq!(product::<NO_OWNERS>(&tabbed, u32::MAX), Ok(()));
 }
 
 /// A development build refuses a native product whose links leave out the bar its plan sets,
@@ -550,18 +555,46 @@ fn links_without_the_tabs_of_their_plan_are_refused() {
 fn links_without_the_bar_of_their_plan_are_refused() {
     const NO_BAR: u32 = u32::MAX & !exact_core_plan::NATIVE_BAR;
     assert_eq!(
-        product::<NO_BAR>(&contract::compile(TYPED).unwrap()),
+        product::<NO_BAR>(&contract::compile(TYPED).unwrap(), u32::MAX),
         Ok(())
     );
     let barred = contract::compile(&UNROUTED.replace("BARRED", "true")).unwrap();
-    let _ = product::<NO_BAR>(&barred);
+    let _ = product::<NO_BAR>(&barred, u32::MAX);
 }
 
 #[cfg(exact_native)]
 #[test]
 fn pushed_route_header_projects_chrome_items_and_accepts_press_under_covered_header() {
-    // Note: <main> deliberately omits `navigationKey` and declares only `navigationBack="back"`
-    // to verify ancestor outlet back resolution (without needing a global route scan).
+    use exact_scene::{
+        Chrome, ChromeItem, Covered, Invocation, NativeEvent, Snapshot, Target, Text,
+    };
+
+    fn target(scene: &Snapshot, node: u32) -> Target {
+        let generation = scene.item(node).unwrap().node.generation;
+        Target::new(scene.header.revision, node, generation)
+    }
+
+    fn check_trailing(scene: &Snapshot, route: Option<u32>, specs: &[&str]) {
+        let mut items: Vec<_> = scene
+            .all_reading_order()
+            .into_iter()
+            .filter_map(|id| scene.row::<ChromeItem>(id))
+            .filter(|(item, _)| route.is_none_or(|r| item.route == r))
+            .collect();
+        items.sort_by_key(|(item, _)| item.ordinal);
+        assert_eq!(
+            items.len(),
+            specs.len(),
+            "expected {specs:?}, got {items:?}"
+        );
+        for ((item, spec), expected) in items.into_iter().zip(specs) {
+            assert_eq!(spec, expected);
+            assert_eq!(item.flags & 1, 1, "{spec} belongs on the trailing side");
+            assert!(scene.accepts_target(&target(scene, item.node)), "{spec}");
+        }
+    }
+
+    // The ancestor main owns Back. Only its children declare navigation keys.
     let source = r##"
 routes nav:
   home "/"
@@ -585,7 +618,7 @@ component App:
           column navigationKey=`${e.id}` navigationBar="auto":
             header:
               h1 "Home"
-              button press=runAction aria-label="Settings":
+              button press=runAction aria-label="Settings" testId="home-settings" command="show-modal" commandfor="panel":
                 image "symbol:sf/gear" width=20 height=20
             button press=openDetail testId="open-detail":
               text "Open Detail"
@@ -595,110 +628,75 @@ component App:
               button id="back" press=goBack aria-label="Back":
                 text "Back"
               h2 "Detail"
-              button press=runRestore testId="restore":
+              button press=runRestore testId="restore" disabled=(restored > 0):
                 text "Restore"
                 text "All"
-              button press=runAction aria-label="Settings" testId="settings":
-                image "symbol:sf/gearshape" width=20 height=20
-            text `Actions:${actions} Restored:${restored}`
+              button press=runAction aria-label="Settings" testId="settings" command="show-modal" commandfor="panel":
+                image "symbol:sf/gearshape" testId="settings-icon" width=20 height=20
+            text `Actions:${actions} Restored:${restored}` testId="counts"
+      dialog id="panel" testId="panel" aria-label="Settings"
 "##;
-    let plan = contract::compile(source).unwrap();
-    let (mut h, _) = host(&plan);
-    // Home route emits its trailing Settings ChromeItem (length-prefixed encoding).
-    let home_items: Vec<_> = h
-        .scene
-        .all_reading_order()
-        .into_iter()
-        .filter_map(|id| {
-            h.scene
-                .row::<exact_scene::ChromeItem>(id)
-                .map(|(row, spec)| (*row, spec.clone()))
-        })
-        .collect();
-    assert_eq!(home_items.len(), 1, "home header trailing button emitted");
-    assert_eq!(home_items[0].0.flags & 1, 1, "trailing flag set");
-    assert_eq!(home_items[0].1, "0:4:gear8:Settings");
-
-    // Push Detail route: back button (id="back") is omitted because platform Back stands for it
-    // (resolved via ancestor `<main navigationBack="back">`); both trailing buttons ("Restore All"
-    // joined across children, and Settings symbol) are emitted in order and remain pressable
-    // despite Covered(header, 1).
+    let (mut h, _) = host(&contract::compile(source).unwrap());
+    check_trailing(&h.scene, None, &["0:4:gear8:Settings"]);
     h.apply(&Op::Press("open-detail"));
-    assert!(h.apply(&Op::Take).starts_with("taken"));
     assert!(h.apply(&Op::Present).contains("Accepted"));
 
-    let detail_chrome = h
+    let (detail, _) = h
         .scene
         .all_reading_order()
         .into_iter()
-        .filter_map(|id| {
-            h.scene
-                .row::<exact_scene::Chrome>(id)
-                .map(|(row, title)| (*row, title.clone()))
-        })
+        .filter_map(|id| h.scene.row::<Chrome>(id))
         .find(|(_, title)| title == "Detail")
-        .expect("Detail Chrome row");
-    assert_eq!(detail_chrome.0.bar, 0, "Header bar projected");
-    assert_eq!(
-        h.scene
-            .row::<exact_scene::Covered>(detail_chrome.0.header)
-            .map(|(c, _)| c.whole),
-        Some(1),
-        "Detail header is covered by native UINavigationBar"
+        .expect("Detail bar");
+    assert_eq!(detail.bar, 0);
+    assert_eq!(h.scene.row::<Covered>(detail.header).unwrap().0.whole, 1);
+    // The system Back button replaces the authored one.
+    check_trailing(
+        &h.scene,
+        Some(detail.node),
+        &["11:Restore All0:0:", "0:9:gearshape8:Settings"],
     );
 
-    let mut detail_items: Vec<_> = h
-        .scene
-        .all_reading_order()
-        .into_iter()
-        .filter_map(|id| {
-            h.scene
-                .row::<exact_scene::ChromeItem>(id)
-                .filter(|(r, _)| r.route == detail_chrome.0.node)
-                .map(|(r, spec)| (*r, spec.clone()))
-        })
-        .collect();
-    detail_items.sort_by_key(|(r, _)| r.ordinal);
-    assert_eq!(
-        detail_items.len(),
-        2,
-        "pushed route emits only trailing buttons (platform Back replaces id=back): {detail_items:?}"
-    );
-    assert_eq!(detail_items[0].0.flags & 1, 1);
-    assert_eq!(detail_items[0].1, "11:Restore All0:0:");
-    assert_eq!(detail_items[1].0.flags & 1, 1);
-    assert_eq!(detail_items[1].1, "0:9:gearshape8:Settings");
+    let check_counts = |h: &mut Host, expected: &str| {
+        assert!(h.apply(&Op::Present).contains("Accepted"));
+        let id = h.node("counts");
+        assert!(h.scene.all_reading_order().contains(&id));
+        assert_eq!(h.scene.row::<Text>(id).unwrap().1, expected);
+    };
+    assert_eq!(h.apply(&Op::Press("restore")), "(Queued, Accepted)");
+    check_counts(&mut h, "Actions:0 Restored:1");
 
-    // Both ChromeItem buttons must pass Snapshot::accepts_target despite Covered(header, 1).
-    for (row, _) in &detail_items {
-        let gen = h.scene.item(row.node).unwrap().node.generation;
-        assert!(
-            h.scene.accepts_target(&exact_scene::Target::new(
-                h.scene.header.revision,
-                row.node,
-                gen
-            )),
-            "ChromeItem {} under Covered header must accept native press",
-            row.node
-        );
+    // The host posts a captured Activate when the button also opens a dialog.
+    let panel = h.node("panel");
+    for tag in ["home-settings", "settings"] {
+        let id = h.node(tag);
+        let (call, _) = h.scene.row::<Invocation>(id).expect(tag);
+        assert_eq!(call.target, panel, "{tag}");
     }
-
-    // Dispatching Press on the projected Restore ChromeItem updates state cleanly.
-    let restore_id = detail_items[0].0.node;
-    assert_eq!(
-        h.engine.post(Event::Press { node: restore_id }),
-        Verdict::Queued
-    );
-    h.engine.run();
-    assert!(h.apply(&Op::Take).starts_with("taken"));
-    assert!(
-        h.scene
-            .all_reading_order()
-            .into_iter()
-            .filter_map(|id| h.scene.row::<exact_scene::Text>(id))
-            .any(|(_, t)| t == "Actions:0 Restored:1"),
-        "pressing projected Restore ChromeItem must run its action"
-    );
+    let shown = h.engine.shown_identity();
+    for (tag, verdict) in [
+        ("home-settings", Verdict::Dropped),
+        ("open-detail", Verdict::Dropped),
+        ("settings-icon", Verdict::Dropped),
+        ("restore", Verdict::Dropped),
+        ("settings", Verdict::Accepted),
+    ] {
+        let node = h.node(tag);
+        let target = target(&h.scene, node);
+        assert!(h.scene.inert(node), "{tag} must be covered");
+        let tap = Event::Native {
+            target,
+            kind: NativeEvent::Activate,
+            request: 0,
+            value: String::new(),
+        };
+        let queued = h
+            .engine
+            .post_shown(shown.clone(), target.revision, target.generation, tap);
+        assert_eq!(queued, Verdict::Queued);
+        assert_eq!(h.engine.run(), verdict, "{tag}");
+    }
+    check_counts(&mut h, "Actions:1 Restored:1");
 }
 
 #[cfg(exact_native)]
@@ -1033,35 +1031,6 @@ component App:
         }
         h.apply(&Op::Take);
         h.apply(&Op::Present);
-    }
-}
-
-#[test]
-fn pressing_an_internal_link_uses_the_nearest_navigate_handler_or_the_router() {
-    for (binding, target, expected, windows) in [
-        ("", "", "/item/1", 0),
-        ("navigate=follow", r#"target="_self""#, "/item/2", 0),
-        ("navigate=follow", r#"target="_blank""#, "/", 1),
-    ] {
-        let plan = contract::compile(&format!(
-            r#"routes nav:
-  home "/"
-  item "/item/:id"
-component App:
-  action follow(url: string):
-    nav = push(nav, "/item/2")
-  view:
-    main navigationKey=`${{top(nav).id}}` {binding}:
-      link "Item" href="/item/1" testId="item" {target}
-"#
-        ))
-        .unwrap();
-        let (mut h, _) = host(&plan);
-        let node = h.node("item");
-        assert_eq!(h.engine.post(Event::Press { node }), Verdict::Queued);
-        assert_eq!(h.engine.run(), Verdict::Accepted);
-        assert_eq!(h.engine.url(), expected);
-        assert_eq!(h.engine.take_window_intents().len(), windows);
     }
 }
 
@@ -1496,5 +1465,10 @@ component App:
 mod header_links_tests;
 #[cfg(exact_native)]
 mod heading_tests;
-mod local_drag;
+#[cfg(exact_native)]
+mod history_tests;
+mod inert_tests;
+mod link_press_tests;
+mod local_drag_tests;
 mod pending_tests;
+mod split_tests;

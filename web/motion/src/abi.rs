@@ -3,11 +3,11 @@
 //! exact below 2^53. One thread, one engine.
 #![allow(static_mut_refs, clippy::missing_safety_doc)]
 
-use super::{codec, Motion, TARGETS};
+use super::{codec, Motion};
 use exact_motion::gesture::{
     EdgeDistances, GestureProgram, PointerPhase, PointerSample, ProgramId,
 };
-use exact_motion::{LayoutCause, Property, Value};
+use exact_motion::{LayoutCause, Value};
 
 static mut STATE: Option<Motion> = None;
 static mut IO: Vec<u8> = Vec::new();
@@ -18,13 +18,6 @@ static mut SCRATCH: [f64; 4] = [0.0; 4];
 
 fn state() -> &'static mut Motion {
     unsafe { STATE.get_or_insert_with(Motion::new) }
-}
-
-fn property(p: u32) -> Option<Property> {
-    match p {
-        4 => Some(Property::Height),
-        p => TARGETS.get(p as usize).copied(),
-    }
 }
 
 /// Room for `len` bytes of input text; its address.
@@ -52,7 +45,7 @@ pub extern "C" fn m_scratch(i: u32) -> f64 {
 /// A node's `transition` row, the input's `len` bytes of CSS text.
 #[no_mangle]
 pub extern "C" fn m_transitions(node: f64, len: u32) -> u32 {
-    let text = unsafe { String::from_utf8_lossy(&IO[..len as usize]).into_owned() };
+    let text = unsafe { String::from_utf8_lossy(&IO[..len as usize]) };
     state().transitions(node as u64, &text) as u32
 }
 
@@ -139,6 +132,22 @@ pub extern "C" fn m_set_still(still: u32) {
     state().set_still(still != 0);
 }
 
+/// The inline translation beneath a released gesture's optional playback.
+#[no_mangle]
+pub extern "C" fn m_gp_translate_target(node: f64) -> u32 {
+    let engine = &state().engine;
+    let node = node as u64;
+    let prop = exact_motion::Property::Translate;
+    if engine.is_held(node, prop) {
+        return 0;
+    }
+    let Some(v) = engine.target(node, prop) else {
+        return 0;
+    };
+    unsafe { SCRATCH = [v.x, v.y, v.z, v.w] };
+    1
+}
+
 /// The height owner's numeric height at `now`.
 #[no_mangle]
 pub extern "C" fn m_height(node: f64, height: f64, now: f64) -> u32 {
@@ -160,7 +169,9 @@ pub extern "C" fn m_remove(node: f64) {
 /// Begin a hold: its serial (0 for none), its value in the scratch.
 #[no_mangle]
 pub extern "C" fn m_begin(node: f64, p: u32, x: f64, y: f64, now: f64) -> f64 {
-    let Some(p) = property(p) else { return 0.0 };
+    let Some(p) = codec::property_from_u32(p) else {
+        return 0.0;
+    };
     match state().begin(node as u64, p, Value::new(x, y), now) {
         Ok(Some((serial, value))) => {
             unsafe { SCRATCH[..2].copy_from_slice(&[value.x, value.y]) };
@@ -237,8 +248,7 @@ pub extern "C" fn m_track(serial: f64, x: f64, y: f64, now: f64) -> u32 {
 pub extern "C" fn m_held(serial: f64) -> f64 {
     match state().held(serial as u64) {
         Some((node, p)) => {
-            let i = TARGETS.iter().position(|t| *t == p).unwrap_or(4);
-            unsafe { SCRATCH[0] = i as f64 };
+            unsafe { SCRATCH[0] = super::property_index(p) };
             node as f64
         }
         None => 0.0,
@@ -288,8 +298,18 @@ pub extern "C" fn m_pan_release(view: u32, ms: f64) {
 /// Allocates an 8-byte-aligned `f64` input buffer (`len <= MAX_F64_IN`) for Gesture Program calls.
 #[no_mangle]
 pub extern "C" fn m_in_f64(len: u32) -> *mut f64 {
-    let n = len as usize;
-    if n > codec::MAX_F64_IN {
+    input_buffer(len as usize, codec::MAX_F64_IN)
+}
+
+/// A lift can supply one local point for every node in the down chain.
+#[cfg(feature = "tap-position")]
+#[no_mangle]
+pub extern "C" fn m_gp_tap_positions(len: u32) -> *mut f64 {
+    input_buffer(len as usize, 3 * codec::MAX_F64_IN)
+}
+
+fn input_buffer(n: usize, limit: usize) -> *mut f64 {
+    if n > limit {
         return core::ptr::null_mut();
     }
     unsafe {
@@ -322,7 +342,7 @@ pub extern "C" fn m_gp_register_dsl(node: f64, len: u32) -> u32 {
         if n > IO.len() {
             return 0;
         }
-        String::from_utf8_lossy(&IO[..n]).into_owned()
+        String::from_utf8_lossy(&IO[..n])
     };
     state()
         .register_gesture_dsl(node_id, &text)
@@ -433,10 +453,7 @@ pub extern "C" fn m_gp_remove(program_id: u32) -> u32 {
         return 0;
     }
     let events = state().remove_gesture_program(ProgramId(program_id));
-    unsafe {
-        codec::encode_program_events(&events, &mut GP_EVENTS);
-        codec::status_bitmask(&events)
-    }
+    unsafe { codec::encode_program_events_with_status(&events, &mut GP_EVENTS) }
 }
 
 /// Returns the 6-bit CSS `TouchAction` bitmask for `node` (`TouchAction::AUTO` when absent/invalid).
@@ -448,7 +465,7 @@ pub extern "C" fn m_gp_touch_action(node: f64) -> u32 {
     codec::touch_action_to_u32(state().gesture_touch_action(node_id))
 }
 
-/// Steps one pointer sample through `GestureRuntime`; on `Down` reads `hit_len` node IDs from `F64_IN`.
+/// `F64_IN` holds node IDs on down and optional `[node, x, y]` triples on lift.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn m_gp_pointer(
@@ -465,7 +482,8 @@ pub extern "C" fn m_gp_pointer(
         unsafe { GP_EVENTS.clear() };
         return 0;
     };
-    let hit_chain = if phase == PointerPhase::Down {
+    let mut hit_buf = [0u64; codec::MAX_F64_IN];
+    let hit_count = if phase == PointerPhase::Down {
         let n = hit_len as usize;
         let slice = unsafe {
             if n > F64_IN.len() {
@@ -474,13 +492,13 @@ pub extern "C" fn m_gp_pointer(
             }
             &F64_IN[..n]
         };
-        let Some(chain) = codec::decode_hit_chain(slice) else {
+        let Some(len) = codec::decode_hit_chain_into(slice, &mut hit_buf) else {
             unsafe { GP_EVENTS.clear() };
             return 0;
         };
-        chain
+        len
     } else {
-        Vec::new()
+        0
     };
     let sample = PointerSample {
         pointer_id,
@@ -493,11 +511,32 @@ pub extern "C" fn m_gp_pointer(
             trailing: edge_trailing,
         },
     };
-    match state().gesture_pointer(sample, &hit_chain) {
-        Ok(events) => unsafe {
-            codec::encode_program_events(&events, &mut GP_EVENTS);
-            codec::status_bitmask(&events)
-        },
+    let motion = state();
+    let events = if cfg!(feature = "tap-position") && phase == PointerPhase::Up && hit_len != 0 {
+        let rows = unsafe {
+            if !hit_len.is_multiple_of(3) || hit_len as usize > F64_IN.len() {
+                GP_EVENTS.clear();
+                return 0;
+            }
+            &F64_IN[..hit_len as usize]
+        };
+        // Only actions that take a position have a row. Other tap recognizers
+        // still arbitrate in contact space, including those without an action.
+        let local = |id| {
+            rows.chunks_exact(3)
+                .find(|p| p[0] == id as f64)
+                .map(|p| [p[1], p[2]])
+                .or(Some([sample.x, sample.y]))
+        };
+        motion
+            .gestures
+            .step_at(sample, &local, &mut motion.engine)
+            .inspect(|events| motion.clear_playing_on_began(events))
+    } else {
+        motion.gesture_pointer(sample, &hit_buf[..hit_count])
+    };
+    match events {
+        Ok(events) => unsafe { codec::encode_program_events_with_status(&events, &mut GP_EVENTS) },
         Err(_) => {
             unsafe { GP_EVENTS.clear() };
             0
@@ -509,10 +548,7 @@ pub extern "C" fn m_gp_pointer(
 #[no_mangle]
 pub extern "C" fn m_gp_advance(now_s: f64) -> u32 {
     match state().gesture_advance(now_s) {
-        Ok(events) => unsafe {
-            codec::encode_program_events(&events, &mut GP_EVENTS);
-            codec::status_bitmask(&events)
-        },
+        Ok(events) => unsafe { codec::encode_program_events_with_status(&events, &mut GP_EVENTS) },
         Err(_) => {
             unsafe { GP_EVENTS.clear() };
             0
@@ -534,10 +570,7 @@ pub extern "C" fn m_gp_cancel_node(node: f64) -> u32 {
         return 0;
     };
     let events = state().gesture_cancel_node(node_id);
-    unsafe {
-        codec::encode_program_events(&events, &mut GP_EVENTS);
-        codec::status_bitmask(&events)
-    }
+    unsafe { codec::encode_program_events_with_status(&events, &mut GP_EVENTS) }
 }
 
 // The host interns authored keys for one drag. No application strings traverse the numeric ABI.

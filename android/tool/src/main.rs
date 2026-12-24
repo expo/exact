@@ -1,11 +1,11 @@
 use exact_android_tool::{
-    build, build_game, generate_world_table, parse_verify_hybrid_args, preflight,
-    stage_android_native_views, verify_hybrid_apk, Baker, Product, Result,
+    self as host, build, build_game, generate_world_table, parse_verify_hybrid_args, preflight,
+    read_plan, stage_delivery, stage_hybrid, verify_hybrid_apk, Baker, Product, Result,
 };
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir>, or exact-android-tool verify-hybrid <apk> [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -15,11 +15,9 @@ fn run() -> Result<()> {
             println!("Android preflight passed");
         }
         [command, directory] if command == "game" => {
-            let sizes = build_game(Path::new(directory))?;
-            println!(
-                "{} {sizes:?}",
-                Path::new(directory).join("game.apk").display()
-            );
+            let directory = Path::new(directory);
+            let sizes = build_game(directory)?;
+            println!("{} {sizes:?}", directory.join("game.apk").display());
         }
         [command, product, directory] if command == "build" => {
             let product = match product.to_str() {
@@ -30,6 +28,17 @@ fn run() -> Result<()> {
             let directory = Path::new(directory);
             let sizes = build(product, directory, &[])?;
             println!("{} {sizes:?}", directory.join(product.apk_name()).display());
+        }
+        [command, app, mode] if command == "hybrid-manifest" => {
+            let play = match mode.to_str() {
+                Some("apk") => false,
+                Some("play") => true,
+                _ => return Err(USAGE.into()),
+            };
+            println!(
+                "{}",
+                exact_android_tool::hybrid_settings(Path::new(app), play)?
+            );
         }
         [command, app_dir, out_dir] if command == "gen-world-table" => {
             // The generator resolves the checkout only after it finds a world.
@@ -55,6 +64,11 @@ fn run() -> Result<()> {
                 }
             }
         }
+        [command, file] if command == "ibex-links" => {
+            let ibc = std::fs::read(file)
+                .map_err(|e| format!("read {}: {e}", Path::new(file).display()))?;
+            print!("{}", exact_js_ibex::links::for_module(&ibc));
+        }
         [command, plan_file, out_file] if command == "gen-launch-exls" => {
             let plan = std::fs::read(plan_file)
                 .map_err(|e| format!("read plan {}: {e}", Path::new(plan_file).display()))?;
@@ -67,10 +81,7 @@ fn run() -> Result<()> {
             }
         }
         [command, plan_file, out_file] if command == "bake-vectors" => {
-            let bytes = std::fs::read(plan_file)
-                .map_err(|e| format!("read plan {}: {e}", Path::new(plan_file).display()))?;
-            let plan = exact_plan::Plan::decode(&bytes)
-                .map_err(|e| format!("decode plan {}: {e}", Path::new(plan_file).display()))?;
+            let plan = read_plan(Path::new(plan_file))?;
             let baked = exact_vector::bake_android(&plan)
                 .map_err(|e| format!("bake vectors {}: {e}", Path::new(plan_file).display()))?;
             std::fs::write(out_file, &baked)
@@ -78,12 +89,41 @@ fn run() -> Result<()> {
             println!("vectors_bytes={}", baked.len());
         }
         [command, plan_file, app_dir, out_dir] if command == "stage-native-views" => {
-            let bytes = std::fs::read(plan_file)
-                .map_err(|e| format!("read plan {}: {e}", Path::new(plan_file).display()))?;
-            let plan = exact_plan::Plan::decode(&bytes)
-                .map_err(|e| format!("decode plan {}: {e}", Path::new(plan_file).display()))?;
-            let count = stage_android_native_views(&plan, Path::new(app_dir), Path::new(out_dir))?;
+            let plan = read_plan(Path::new(plan_file))?;
+            let (count, min_sdk) = stage_hybrid(&plan, Path::new(app_dir), Path::new(out_dir))?;
             println!("staged_native_views={count}");
+            println!("min_sdk={min_sdk}");
+            let flag = |name: &str, value: bool| println!("{name}={}", u8::from(value));
+            flag("single_line_inputs", host::uses_single_line_inputs(&plan));
+            let limited = exact_core_plan::native_tables::uses_field_length(&plan);
+            flag("field_length", limited);
+            flag("keyboard", host::uses_ime(&plan));
+            flag("child_order", host::needs_child_order(&plan));
+            flag("material_backdrop", host::needs_material_backdrop(&plan));
+            flag("gestures", host::needs_gestures(&plan));
+            flag("tap_positions", plan.uses_tap_positions());
+            use exact_plan::{input::TEXT_ROOT_TABLES, Plan};
+            let fixed = exact_core_plan::plain_text_root(&plan)
+                && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok();
+            flag("text_root", fixed);
+            flag("viewport_scheme", host::reads_viewport_scheme(&plan));
+            flag("offset_wake", host::reads_utc_offset(&plan));
+        }
+        [command, app, stage, facts, modules] if command == "stage-delivery" => {
+            let path = |arg| Path::new(arg);
+            stage_delivery(path(app), path(stage), path(facts), path(modules))?;
+        }
+        #[cfg(windows)]
+        [command, stage, app] if command == "package-hybrid" => {
+            let stage = Path::new(stage);
+            let sizes = host::package_hybrid(stage, Path::new(app))?;
+            println!("{} {sizes:?}", stage.join("signed.apk").display());
+        }
+        [command, flag, stage] if command == "check-hybrid-entries" && flag == "--play-input" => {
+            host::check_play_input(Path::new(stage))?;
+        }
+        [command, apk] if command == "check-hybrid-entries" => {
+            host::check_hybrid_entries(Path::new(apk))?;
         }
         [command, rest @ ..] if command == "verify-hybrid" => {
             let opts = parse_verify_hybrid_args(rest, USAGE)?;

@@ -6,11 +6,20 @@ fn packages(app: &Path, selected: &[&str], route: &str) -> Packages {
 }
 
 fn provider_plan(app: &Path, selected: &[&str], route: &str) -> Plan {
-    let mut plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let mut plan = contract::compile(&format!(
+        r#"routes nav:
+  home "/"
+  open "/{route}" ?source: string = ""
+component App:
+  view:
+    text top(nav).name
+"#
+    ))
+    .unwrap();
     let manifest = serde_json::json!({
         "app":{"id":"dev.exact.orders","name":"Orders"},
         "packages":["local/one","local/two"],
-        "protocol_handlers":[{"protocol":"orders","url":format!("/{route}/%s")}]
+        "protocol_handlers":[{"protocol":"orders","url":format!("/{route}?source=%s")}]
     });
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
     for slug in selected {
@@ -19,7 +28,7 @@ fn provider_plan(app: &Path, selected: &[&str], route: &str) -> Plan {
         plan.add_view(&tag, (&package, &package), false, &[], "");
         let module = app.join("modules").join(slug);
         fs::create_dir_all(module.join("macos")).unwrap();
-        let op = if *slug == "one" { "read" } else { "lookup" };
+        let op = if *slug == "one" { "read" } else { "init" };
         let name = codegen::pascal_slug(slug);
         let args = codegen::pascal_slug(op);
         fs::write(module.join("module.contract"),format!("module:\n  async {op}() -> string\n  stream samples: string lossless(2)\n  view order-card:\n    prop label: string\n    command focus() once\n")).unwrap();
@@ -29,7 +38,7 @@ fn provider_plan(app: &Path, selected: &[&str], route: &str) -> Plan {
                 r#"import ExactAppModules
 import struct ExactModules.CallContext
 final class {name}Module: ExactModule {{
-  func {op}(context: CallContext, args: Local{name}_{args}Args) async throws -> String {{
+  func `{op}`(context: CallContext, args: Local{name}_{args}Args) async throws -> String {{
     try await self.context.withSDKResult(context, facility: "orders") {{ reply in
       _ = reply.send("{slug}")
       return {{}}
@@ -63,7 +72,7 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     let services = ExactSDKHost(anchor: owner)
     manager.services = services
     let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false, foreground: true)
-    for (name, method) in [("one","read"), ("two","lookup")] {
+    for (name, method) in [("one","read"), ("two","init")] {
       let id = "local/" + name
       let active = CommandLine.arguments.dropFirst(2).contains(name)
       let tag = "local-s3-" + name + "-order-card"
@@ -85,8 +94,8 @@ extension ExactSDKHost: ModuleServiceLifetime {}
         precondition(!active)
       }
     }
-    let url = appProtocolRoute("orders://42", recipients:1)
-    precondition(url == "/" + CommandLine.arguments[1] + "/orders%3A%2F%2F42")
+    let url = appProtocolRoute("orders://42")
+    precondition(url == "/" + CommandLine.arguments[1] + "?source=orders%3A%2F%2F42")
     var activeModules = 0
     manager.forEachModule { _ in activeModules += 1 }
     precondition(activeModules == CommandLine.arguments.count - 2)
@@ -347,4 +356,18 @@ fn seeded_installed_provider_cannot_import_a_removed_sibling() {
             "linked"
         );
     }
+    // With only the built-in writer left, the host still calls the app's route mapper.
+    let empty = packages(dir, &[], "clipboard");
+    let out = dir.join("clipboard");
+    let ctx = Build {
+        out: &out,
+        resources: &out,
+        has_exact_modules: true,
+        ..ctx
+    };
+    let links = empty.attach_installed(&ctx, &public).unwrap();
+    assert_eq!(
+        links,
+        [out.join("ExactRegistration.o").display().to_string()]
+    );
 }

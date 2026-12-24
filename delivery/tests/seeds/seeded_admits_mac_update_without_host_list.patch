@@ -1,0 +1,11 @@
+--- a/delivery/src/lib.rs
++++ b/delivery/src/lib.rs
+@@ -499,7 +499,7 @@
+         .difference(&envelope.linked_capabilities)
+         .map(String::as_str)
+         .find(|cap| !host.is_some_and(|host| cap.starts_with(host.plan)))
+-        .or(unlisted.map(|host| host.name))
++        .or(unlisted.map(|host| host.name).filter(|_| false))
+     {
+         return Err(Error::Envelope(format!("capability {cap}")));
+     }

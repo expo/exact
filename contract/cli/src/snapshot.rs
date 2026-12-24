@@ -145,7 +145,7 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
         if !c.mutations.is_empty() || !c.sequences.is_empty() || !c.persist.is_empty() {
             errors.push(refusal("snapshot-effect", "a snapshot render is read-only; move mutations, sequences and persisted writes into the refresh function", c.span));
         }
-        for b in c.states.iter().chain(&c.derives).chain(&c.provides) {
+        for b in c.bindings() {
             if b.name == PROPS_SLOT || b.name == STATE_SLOT || b.name == CONFIGURATION_SLOT {
                 errors.push(refusal(
                     "snapshot-props-name",
@@ -206,9 +206,9 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
                     }
                 }
                 for class in a.iter().filter(|a| a.name == "class") {
-                    if let Expr::Ternary(cond, _, _, _) = &class.value {
+                    contract_syntax::class::for_each_cond(&class.value, &mut |cond| {
                         expression(cond, file, 0, &mut errors);
-                    }
+                    });
                 }
                 for e in positional
                     .iter()
@@ -302,25 +302,11 @@ fn referenced_styles(file: &File) -> (HashSet<String>, Vec<CompileError>) {
                 return;
             };
             for attr in attrs.iter().filter(|a| a.name == "class") {
-                match &attr.value {
-                    Expr::Ident(name, _) => {
-                        styles.insert(name.clone());
+                match contract_syntax::class::alternatives(&attr.value) {
+                    Ok(names) => styles.extend(names.into_iter().flatten().map(str::to_owned)),
+                    Err(error) => {
+                        errors.push(refusal("snapshot-class", error.message(), error.span()))
                     }
-                    Expr::Ternary(_, yes, no, _) => match (&**yes, &**no) {
-                        (Expr::Ident(a, _), Expr::Ident(b, _)) => {
-                            styles.extend([a.clone(), b.clone()]);
-                        }
-                        _ => errors.push(refusal(
-                            "snapshot-class",
-                            "choose named styles with `class=(condition ? A : B)`",
-                            attr.span,
-                        )),
-                    },
-                    _ => errors.push(refusal(
-                        "snapshot-class",
-                        "write a style name or `class=(condition ? A : B)`",
-                        attr.span,
-                    )),
                 }
             }
         });

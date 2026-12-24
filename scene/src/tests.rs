@@ -79,7 +79,9 @@ fn snapshots_refuse_wrong_order_session_and_generation() {
         Snapshot { header, ..Snapshot::default() }.apply(r).is_ok()
     };
     let change = Revision { header, ..Revision::default() };
-    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=274) {
+    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=302) {
+        // Keep the optional audio and hatch tables in the old reader too.
+        let schema = schema | (SCHEMA & !0xffff);
         let old = Revision { header: Header { schema, ..header }, ..Revision::default() };
         assert!(!follows(&old, (4, 2, 7)), "accepted obsolete native schema {schema}");
     }
@@ -109,6 +111,30 @@ fn text(text: &str) -> Tables {
 
 fn ack(revision: u64) -> Acknowledgement {
     Acknowledgement { session: 1, generation: 1, revision }
+}
+
+#[test]
+fn fixed_label_font_only_changes_have_the_same_delta_in_both_publishers() {
+    let label = |size| {
+        let mut t = Tables::default();
+        t.roots.push(1);
+        t.items.push(Item {
+            node: Node { node: 1, generation: 1, ..Node::default() },
+            children: Vec::new(),
+        });
+        t.sides.texts.insert(1, (Text::new(1), "Label".into()));
+        t.sides.fonts.insert(1, (Font::new(1, size), String::new()));
+        t
+    };
+    let mut producer = Producer::new(1, 1).unwrap();
+    producer.next(label(16.)).unwrap().unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    let delta = producer.next(label(22.)).unwrap().unwrap();
+    assert!(delta.nodes.is_empty());
+    assert_eq!(delta.fonts, [Font::new(1, 22.)]);
+    let compared =
+        Revision::compare_label(delta.header, &label(16.), &label(22.), true).unwrap().unwrap();
+    assert_eq!(delta, compared);
 }
 
 #[test]
@@ -242,8 +268,9 @@ fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     assert!(Role::Option.presented(Host::Appkit));
     assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
+    assert!(Role::Toolbar.presented(Host::Appkit) && Role::Toolbar.presented(Host::Uikit));
     // Desktop landmarks and widgets AppKit presents and UIKit does not (Core-AAM 1.2's AX API).
-    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Toolbar, Role::Tree] {
+    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Tree] {
         assert!(role.presented(Host::Appkit) && !role.presented(Host::Uikit), "{role:?}");
     }
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).
@@ -540,7 +567,8 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         ],
     }];
     let b64 = encode_base64_wire(&valid_enter, &valid_exit).expect("encode EXKA");
-    let (dec_enter, dec_exit) = decode_base64_wire(&b64).expect("decode EXKA");
+    let crate::motion::WireMotion { enter: dec_enter, exit: dec_exit, timeline } =
+        decode_base64_wire(&b64).expect("decode EXKA");
     assert_eq!(dec_enter, valid_enter);
     assert_eq!(dec_exit, valid_exit);
 
@@ -588,11 +616,35 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     bad_magic[0] = b'Z';
     assert!(decode_wire(&bad_magic).is_err());
     let mut bad_ver = raw.clone();
-    bad_ver[4] = 2;
+    bad_ver[4] = 3;
     assert!(decode_wire(&bad_ver).is_err());
     let mut trailing = raw.clone();
     trailing.push(0);
     assert!(decode_wire(&trailing).is_err());
+    assert!(timeline.is_none());
+    let mut scroll = valid_enter[0].clone();
+    scroll.easing = WireEasing::PiecewiseLinear(vec![(0., 0.), (0.5, 0.8), (1., 1.)]);
+    let entries = vec![scroll; crate::motion::MAX_ANIMS];
+    let mut binding = crate::motion::WireTimeline {
+        source: 3,
+        consumer: 4,
+        horizontal: true,
+        percent_mask: 2,
+        range: [16., 80.],
+        scope: vec![3, 4],
+    };
+    let encoded = crate::motion::encode_motion(&entries, &[], Some(&binding)).unwrap();
+    let decoded = decode_wire(&encoded).unwrap();
+    assert_eq!(decoded.timeline.as_ref(), Some(&binding));
+    assert_eq!(decoded.enter, entries);
+    assert!(decoded.exit.is_empty());
+    for (index, invalid) in [(15, 2), (16, 4), (27, 0)] {
+        let mut broken = encoded.clone();
+        broken[index] = invalid;
+        assert!(decode_wire(&broken).is_err(), "accepted byte {index}");
+    }
+    binding.range[1] = f32::NAN;
+    assert!(crate::motion::encode_motion(&entries, &[], Some(&binding)).is_err());
     // Unknown entry flags (bit 2 = 0x04):
     // Header(7) + name_len(2) + "onboardingIn"(12) + dur(4) + delay(4) + iters(4) + dir(1) + fill(1) = offset 35
     let mut bad_entry_flags = raw.clone();
@@ -614,6 +666,27 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     // Base64 empty / invalid:
     assert!(decode_base64_wire("").is_err());
     assert!(decode_base64_wire("not-valid-base64!").is_err());
+}
+
+#[cfg(exact_native)]
+#[test]
+fn changing_only_the_accent_updates_the_sparse_row() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut snapshot = Snapshot::default();
+    let mut screen = text("accent");
+    let paint = Paint { node: 1, background_light: 0x0088ffff, ..Paint::default() };
+    screen.sides.paints.insert(1, (paint, String::new()));
+    snapshot.apply(&producer.next(screen.clone()).unwrap().unwrap()).unwrap();
+    for (revision, styles) in [(1, 1 << 27), (2, (31 << 27) | (5 << 24))] {
+        producer.acknowledge(&ack(revision)).unwrap();
+        let row = BorderPattern::new(1, styles);
+        screen.sides.border_patterns.insert(1, (row, String::new()));
+        let change = producer.next(screen.clone()).unwrap().unwrap();
+        assert!(change.nodes.is_empty() && change.paints.is_empty());
+        assert_eq!(change.border_patterns, [row]);
+        snapshot.apply(&change).unwrap();
+        assert_eq!(snapshot.tables(), screen);
+    }
 }
 
 #[test]
@@ -753,7 +826,10 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     assert_eq!(pos("MarkdownRuns"), 69);
     assert_eq!(pos("AudioPlayback"), 70);
     assert_eq!(pos("Hatch"), 71);
-    assert_eq!(pos("ColourRoles"), 72);
+    assert_eq!(pos("ParagraphLinks"), 72);
+    assert_eq!(pos("ButtonFace"), 73);
+    assert_eq!(pos("FieldDecorations"), 74);
+    assert_eq!(pos("ColourRoles"), 75);
     assert_eq!(tables[pos("KeyframeAnim")]["text_codec"].as_str(), Some("exka"));
 
     // The runtime catalogue includes the selected tables. The vectors header always
@@ -763,11 +839,22 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     for (swift, paint, glyphs) in
         [(admission, cfg!(exact_vectors), cfg!(exact_tier2_text)), (vectors, true, false)]
     {
-        let mut number = 42;
-        for row in &tables[42..=pos("MarkdownRuns")] {
+        // SceneArray repeats some cases and can hide a wrong SceneTable ID.
+        let (_, cases) = swift.split_once("enum SceneTable: UInt32 {").unwrap();
+        let (swift, _) = cases.split_once('}').unwrap();
+        let mut number = 0;
+        for row in &tables[..pos("ColourRoles")] {
             let name = row["name"].as_str().unwrap().to_ascii_lowercase();
             let prefix = format!("case `{name}` = ");
-            if (name == "vectorpaint" && !paint) || (name == "glyphlines" && !glyphs) {
+            let included = match name.as_str() {
+                "vectorpaint" => paint,
+                "glyphlines" => glyphs,
+                "audioplayback" => cfg!(exact_audio),
+                "fielddecorations" => cfg!(exact_field_decorations),
+                "hatch" => cfg!(exact_hatches),
+                _ => true,
+            };
+            if !included {
                 assert!(!swift.contains(&prefix), "{name}");
                 continue;
             }

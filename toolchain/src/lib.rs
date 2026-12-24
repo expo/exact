@@ -91,16 +91,7 @@ fn archive_executable(path: &Path, metadata: &fs::Metadata, target: &str) -> boo
         path.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
     } else {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            metadata.permissions().mode() & 0o111 != 0
-        }
-        #[cfg(windows)]
-        {
-            let _ = metadata;
-            false
-        }
+        macho::executable_bit(metadata)
     }
 }
 
@@ -142,11 +133,11 @@ fn compress_archive(raw: &[u8], limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn gz_builder() -> GzBuilder {
+    GzBuilder::new().mtime(0).operating_system(255)
+}
 fn gzip(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut g = GzBuilder::new()
-        .mtime(0)
-        .operating_system(255)
-        .write(Vec::new(), Compression::best());
+    let mut g = gz_builder().write(Vec::new(), Compression::best());
     g.write_all(bytes).map_err(io)?;
     g.finish().map_err(io)
 }
@@ -176,7 +167,7 @@ pub fn pack_component(
 }
 
 /// Like [`pack_component`], enforcing strict binary ABI verification on host executables
-/// (`core` and `javascript`) as well as mobile payloads (`LLP 1214.002` D3).
+/// as well as mobile payloads (`LLP 1214.002` D3).
 pub fn pack_component_verified(
     p: &Pack,
     component: Component,
@@ -241,15 +232,18 @@ fn pack_component_inner(
             .collect(),
     };
     validate_manifest_structure(&manifest)?;
-    let mut tar = tar::Builder::new(Vec::new());
     let mut sizes = BTreeMap::new();
     let manifest_bytes = serde_json::to_vec(&manifest).map_err(io)?;
     files.insert("manifest.json".into(), (manifest_bytes, false));
+    let cap: usize = files
+        .values()
+        .map(|(b, _)| 512 + b.len().next_multiple_of(512))
+        .sum();
+    let mut tar = tar::Builder::new(Vec::with_capacity(cap + 1024));
     for (name, (bytes, exec)) in files {
-        sizes.insert(
-            name.clone(),
-            (bytes.len() as u64, gzip(&bytes)?.len() as u64),
-        );
+        let mut gz = gz_builder().read(&bytes[..], Compression::best());
+        let compressed = std::io::copy(&mut gz, &mut std::io::sink()).map_err(io)?;
+        sizes.insert(name.clone(), (bytes.len() as u64, compressed));
         append(&mut tar, &name, &bytes, exec)?;
     }
     let raw = tar.into_inner().map_err(io)?;
@@ -278,7 +272,7 @@ fn unpack(bytes: &[u8], expected: &str, target: &str) -> Result<(Manifest, Files
             "archive bytes differ from app.json",
         ));
     }
-    let mut raw = Vec::new();
+    let mut raw = Vec::with_capacity(bytes.len().saturating_mul(2).min(LIMIT as usize));
     MultiGzDecoder::new(bytes)
         .take(LIMIT + 1)
         .read_to_end(&mut raw)
@@ -293,6 +287,7 @@ fn unpack(bytes: &[u8], expected: &str, target: &str) -> Result<(Manifest, Files
             "expected a complete bounded tar archive",
         ));
     }
+    let mismatch = |m: &str| refuse("toolchain.manifest-mismatch", m);
     let mut tar = tar::Archive::new(&raw[..]);
     let mut files = Files::new();
     for entry in tar
@@ -307,43 +302,36 @@ fn unpack(bytes: &[u8], expected: &str, target: &str) -> Result<(Manifest, Files
         }
         let mode = entry.header().mode().map_err(io)?;
         if ![0o644, 0o755].contains(&mode) {
-            return Err(refuse("toolchain.manifest-mismatch", "unexpected mode"));
+            return Err(mismatch("unexpected mode"));
         }
-        let mut content = Vec::new();
+        let mut content = Vec::with_capacity(entry.size().min(raw.len() as u64) as usize);
         entry.read_to_end(&mut content).map_err(io)?;
         if files.len() >= 4096 || files.insert(name, (content, mode == 0o755)).is_some() {
-            return Err(refuse(
-                "toolchain.manifest-mismatch",
-                "duplicate or excess entry",
-            ));
+            return Err(mismatch("duplicate or excess entry"));
         }
     }
+    drop(raw);
     // The archive's own manifest bytes stay among the files: an entry holds them as they are.
     let (manifest, _) = files
         .remove_entry("manifest.json")
         .map(|(_, listed)| listed)
-        .ok_or_else(|| refuse("toolchain.manifest-mismatch", "missing manifest"))?;
+        .ok_or_else(|| mismatch("missing manifest"))?;
     let m: Manifest =
         serde_json::from_slice(&manifest).map_err(|e| refuse("toolchain.manifest-mismatch", e))?;
     validate_manifest(&m, target)?;
     files.insert("manifest.json".into(), (manifest, false));
     if m.files.len() + 1 != files.len() {
-        return Err(refuse(
-            "toolchain.manifest-mismatch",
-            "version, commit, target or file set differs",
-        ));
+        return Err(mismatch("version, commit, target or file set differs"));
     }
     for (name, file) in &m.files {
-        let (b, x) = files
-            .get(name)
-            .ok_or_else(|| refuse("toolchain.manifest-mismatch", name))?;
+        let (b, x) = files.get(name).ok_or_else(|| mismatch(name))?;
         if !safe(name)
             || name == ".complete.json"
             || file.bytes != b.len() as u64
             || file.sha256 != digest(b)
             || file.executable != *x
         {
-            return Err(refuse("toolchain.manifest-mismatch", name));
+            return Err(mismatch(name));
         }
     }
     Ok((m, files))
@@ -357,12 +345,15 @@ pub fn component_entry(component: Component, target: &str) -> &'static str {
         Component::ManagedRust if windows => "rust/bin/rustc.exe",
         Component::Core => "bin/exact",
         Component::Javascript => "bin/bun",
+        Component::Typescript if windows => "lib/tsc.exe",
+        Component::Typescript => "lib/tsc",
         Component::Browser => "session/web/helper.mjs",
         Component::WebMotion => "motion.wasm",
         Component::WebBake if windows => "libexec/exact-web-bake.exe",
         Component::WebBake => "libexec/exact-web-bake",
         Component::IosHost | Component::IosDevHost | Component::IosSimHost => "apple/manifest.json",
         Component::AndroidHost => "android/manifest.json",
+        Component::AndroidBuilder if windows => "dex/classes.dex",
         Component::AndroidBuilder => "android/hybrid/build.sh",
         Component::MacosHost => "macos/index.json",
         Component::GameEngine => "game/manifest.json",
@@ -370,21 +361,18 @@ pub fn component_entry(component: Component, target: &str) -> &'static str {
         Component::DebugSymbols => "symbols/manifest.json",
     }
 }
-pub(crate) const ALLOWED_PARTS: &[&str] = &[
-    "javascript",
-    "browser",
-    "web-motion",
-    "web-bake",
-    "ios-host",
-    "ios-dev-host",
-    "ios-sim-host",
-    "android-host",
-    "android-builder",
-    "macos-host",
-    "game-engine",
-    "managed-rust",
-    "debug-symbols",
-];
+fn typescript_commands(target: &str) -> [&'static str; 2] {
+    let bundler = if target == Target::WindowsX64.tag() {
+        "bin/esbuild.exe"
+    } else {
+        "bin/esbuild"
+    };
+    [component_entry(Component::Typescript, target), bundler]
+}
+fn optional_part(name: &str) -> Option<Component> {
+    Component::from_part_name(name).filter(|part| *part != Component::Core)
+}
+
 fn validate_windows_files(m: &Manifest) -> Result<()> {
     use std::collections::BTreeSet;
     let mut files = BTreeSet::from(["MANIFEST.JSON".to_owned(), ".COMPLETE.JSON".to_owned()]);
@@ -424,10 +412,16 @@ fn validate_manifest_structure(m: &Manifest) -> Result<()> {
             && !m
                 .files
                 .contains_key("lib/wasm32-unknown-unknown/libexact_plan.rlib"))
+        || (m.component == Component::Typescript
+            && (!typescript_commands(&m.target)
+                .iter()
+                .all(|&name| m.files.get(name).is_some_and(|file| file.executable))
+                || !m.files.contains_key("lib/lib.es2020.d.ts")
+                || !m.files.contains_key("lib/lib.dom.d.ts")))
         || m.files.keys().any(|p| p.starts_with("bin/exact-"))
         || (m.component != Component::Core && !m.parts.is_empty())
         || m.parts.iter().any(|(name, part)| {
-            !ALLOWED_PARTS.contains(&name.as_str())
+            optional_part(name).is_none()
                 || !hex(&part.sha256, 64)
                 || part.archive_bytes == 0
                 || part.archive_bytes > LIMIT
@@ -662,10 +656,12 @@ fn settle(directory: &Path, hash: &str, target: &str, verify: bool) -> Result<ca
     })?;
     let manifest_sha256 = digest(&files["manifest.json"].0);
     let stamps = cache::check_manifest(directory, &pinned)?;
+    let mut buf = [0u8; 64 * 1024];
     for (name, (expected, _)) in files {
         release::observe("hash", "installed", expected.len());
-        if fs::read(directory.join(&name)).map_err(|e| cache::unread(name.as_ref(), e))? != expected
-        {
+        let unread = |e| cache::unread(name.as_ref(), e);
+        let file = fs::File::open(directory.join(&name)).map_err(unread)?;
+        if !matches_bytes(file, &expected, &mut buf).map_err(unread)? {
             return Err(cache::differs(&name, "differs in bytes"));
         }
     }
@@ -675,4 +671,17 @@ fn settle(directory: &Path, hash: &str, target: &str, verify: bool) -> Result<ca
         manifest_sha256,
         stamps,
     ))
+}
+
+fn matches_bytes(mut file: impl Read, expected: &[u8], buf: &mut [u8]) -> std::io::Result<bool> {
+    let mut rest = Some(expected);
+    loop {
+        // A read error takes precedence even if an earlier chunk differed.
+        match file.read(buf) {
+            Ok(0) => return Ok(rest == Some(&[])),
+            Ok(n) => rest = rest.and_then(|bytes| bytes.strip_prefix(&buf[..n])),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }

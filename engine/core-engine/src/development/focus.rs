@@ -1,18 +1,7 @@
 //! Keyboard focus in an authored test (LLP 1172.025.000).
 use super::*;
-use exact_core::{scene_delta::TextNode, SlotId};
-use exact_core_plan::paint::Reader;
 use exact_scene::flag::{DISABLED, FOCUSABLE};
 use exact_schema::PropId;
-
-pub(super) type Mount = (SlotId, u32);
-
-fn mount(row: &TextNode, style: &Reader<'_>) -> Mount {
-    let generation = style
-        .list_generation(row.id)
-        .unwrap_or(row.mount_generation);
-    (row.id, generation)
-}
 
 #[derive(Clone, Default)]
 pub(super) struct Autofocus {
@@ -51,11 +40,33 @@ where
 
     /// A replacement in the same slot cannot inherit the previous node's focus.
     pub fn authored_focus(&self) -> Option<u32> {
+        self.focused_node().map(|(_, node)| node)
+    }
+
+    fn focused_node(&self) -> Option<(SlotId, u32)> {
         let (id, _) = self.live_focus()?;
-        self.view
+        let node = self
+            .view
             .numbers
             .held(id)
-            .or_else(|| self.session.as_ref()?.reader().number(id))
+            .or_else(|| self.session.as_ref()?.reader().number(id))?;
+        Some((id, node))
+    }
+
+    pub(crate) fn authored_key(
+        &mut self,
+        node: u32,
+        key: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        if !self.authored_test() || key.is_empty() || key.len() > MAX_NATIVE_KEY_BYTES {
+            return Verdict::AppRefused;
+        }
+        let Some((id, _)) = self.focused_node().filter(|&(_, n)| n == node) else {
+            return Verdict::Dropped;
+        };
+        let (key, record) = crate::carried::keyboard_event(key, None);
+        self.deliver_key(id, EventKind::Key, (key.to_owned(), record), writes)
     }
 
     pub(super) fn transfer_focus(

@@ -63,7 +63,12 @@ test('parameter shells share an authenticated URL module and retain edits throug
   const marker = 'text "Item" testId="item"';
   assert.equal(contract.split(marker).length, 2);
   const source = contract.replace(anchor, [anchor, ...routes].join('\n'))
-    .replace(marker, 'text "Item /*region.data*/ /*integrity{*/" testId="item"');
+    .replace(marker, 'text "Item /*region.data*/ /*integrity{*/" testId="item"')
+    .replace('text "About" testId="about"', `text "About" testId="about"
+        dialog id="panel" popover="manual" aria-label="Options" display="grid"
+          text "Options"
+        button "Help" aria-describedby="hint"
+        text "Details" id="hint" role="tooltip" popover="manual"`);
   const {out, regions} = publishSite('shared-url', source, true);
   const shell = n => readFileSync(join(out, `routes/${n}.html`), 'utf8');
   const opening = shell(1);
@@ -190,6 +195,17 @@ test('parameter shells share an authenticated URL module and retain edits throug
       await page.getByTestId('about-link').click();
       await page.getByTestId('about').waitFor();
       assert.equal(await page.getByTestId('count').textContent(), '1');
+      assert.deepEqual(await page.locator('#panel').evaluate(panel => {
+        const states = [getComputedStyle(panel).display];
+        for (const action of ['showPopover', 'hidePopover', 'showModal', 'close']) {
+          panel[action]();
+          states.push(getComputedStyle(panel).display);
+        }
+        return states;
+      }), ['none', 'grid', 'none', 'grid', 'none']);
+      await page.getByTestId('about').hover();
+      await page.getByRole('button', {name: 'Help'}).hover();
+      await page.locator('#hint:popover-open').waitFor({timeout: 5000});
       await page.goto(new URL('/extra7/fresh', origin).href);
       await page.waitForFunction(() => self.doors > 0);
       await page.getByTestId('increment').click();
@@ -571,13 +587,11 @@ test('the static publication host sends the recorded policy on every cold route'
       assert.equal(unmatched.status, 404, path);
       assert.match(await unmatched.text(), /Not found/);
     }
-    const shell = routes.find(row => row.pattern === '/items/:id');
-    const bytes = readFileSync(join(site.out, shell.document), 'utf8');
-    for (const id of ['%zz', '%FF']) {
+    for (const id of ['%zz', '%FF', 'a%2Fb', 'a%5Cb', 'a%00b']) {
       const response = await fetch(new URL('/items/' + id, origin));
-      assert.equal(response.status, 200);
-      assert.equal(response.headers.get('content-security-policy'), policies[shell.document]);
-      assert.equal(await response.text(), bytes);
+      assert.equal(response.status, 404, id);
+      assert.equal(response.headers.get('content-security-policy'), null);
+      assert.equal(await response.text(), '');
     }
     const coldPage = await browser.newPage({javaScriptEnabled: false});
     const encoded = new URL('/it%65ms/one', origin).href;
@@ -833,7 +847,7 @@ component App
     }
     const slash = await fetch(new URL('/it%2Fms/one', origin));
     assert.equal(slash.status, 404);
-    assert.match(await slash.text(), /Not found/);
+    assert.equal(await slash.text(), '');
     const document = await fetch(new URL('/caf%C3%A9/index.html', origin));
     assert.equal(document.status, 404);
     assert.match(await document.text(), /Not found/);
@@ -917,7 +931,7 @@ component App
     assert.equal(await page('/it%65ms/two?q=other'), sample);
     assert.equal(await page('/it%65ms/one?q=other'), sample);
     assert.equal(await page('/items/%25zz'), percent);
-    assert.equal(await page('/items/%zz'), sample);
+    assert.equal((await fetch(new URL('/items/%zz', origin))).status, 404);
   });
 }, 60000);
 

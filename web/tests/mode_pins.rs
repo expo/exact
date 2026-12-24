@@ -585,28 +585,8 @@ fn changing_modes_publish_engine_readings() {
     let compact_source = original.replacen(PIN, "-exact-mode=\"density=compact\"", 1);
     fixture(&app, &compact_source);
     std::fs::write(app.join("app.forma"), &design).unwrap();
-    let compact_out = out.join("compact-refusal");
-    let compact = exact_static_web::build(&exact_static_web::Build {
-        app: app.clone(),
-        out: compact_out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_ne!(compact.exit_code, 0);
-    assert!(!compact_out.exists());
-    assert!(
-        compact.findings.iter().any(|finding| {
-            finding.id == "web.static-required"
-                && finding.message.starts_with("active binding beyond text")
-                && finding.range.as_ref().is_some_and(|range| {
-                    compact_source
-                        .get(range.start..range.end)
-                        .is_some_and(|site| site.contains("disabled=on"))
-                })
-        }),
-        "{:?}",
-        compact.findings
-    );
+    let compact = build(&app, &out.join("compact"), false);
+    paints(&compact, "mode", "4px").unwrap();
     for on in [false, true] {
         let declaration = "state on = false";
         assert_eq!(original.matches(declaration).count(), 1);
@@ -625,7 +605,7 @@ fn changing_modes_publish_engine_readings() {
     }
 
     let source = format!(
-        "component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"boundary\"\n        column\n          column\n            column gap=\"held\" testId=\"deep\"\n        column -exact-mode=\"density=compact\" gap=\"space\" testId=\"nearer\"\n        column -exact-mode=\"tone=strong\" gap=\"mix\" testId=\"inner\"\n          column gap=\"mix\" testId=\"below\"\n        for item in [\"one\", \"two\"] key=item\n          column -exact-mode=(item == \"one\" ? \"tone=strong\" : \"tone=soft\") gap=\"mix\" testId=item\n        if on\n          column -exact-mode=\"tone=strong\" gap=\"mix\" testId=\"late\"\n      text \"const stamp=JSON.stringify(prepared);\" testId=\"authored\"\n"
+        "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"boundary\"\n        column\n          column\n            column gap=\"held\" testId=\"deep\"\n        column -exact-mode=\"density=compact\" gap=\"space\" testId=\"nearer\"\n        column -exact-mode=\"tone=strong\" gap=\"mix\" testId=\"inner\"\n          column gap=\"mix\" testId=\"below\"\n        for item in [\"one\", \"two\"] key=item\n          column -exact-mode=(item == \"one\" ? \"tone=strong\" : \"tone=soft\") gap=\"mix\" testId=item\n        if on\n          column -exact-mode=\"tone=strong\" gap=\"mix\" testId=\"late\"\n      text \"const stamp=JSON.stringify(prepared);\" testId=\"authored\"\n"
     );
     let design = design.replace(
         "  density = compact | roomy\n",
@@ -652,7 +632,7 @@ fn changing_modes_publish_engine_readings() {
         }
     }
 
-    let source = format!("component App\n  state on = false\n  state amount = 1\n  state zero = 0\n  action flip\n    on = not on\n  action refuse\n    on = not on\n    amount = amount / zero\n  view\n    column color=\"ink\"\n{FLIP}      button \"Refuse\" press=refuse testId=\"refuse\"\n      text `${{amount}}` testId=\"amount\"\n      column {PIN} gap=\"space\" testId=\"boundary\"\n        text \"Leaf\"\n");
+    let source = format!("component App\n  state on = false\n  state amount = 1\n  state zero = 0\n  action flip\n    on = !on\n  action refuse\n    on = !on\n    amount = amount / zero\n  view\n    column color=\"ink\"\n{FLIP}      button \"Refuse\" press=refuse testId=\"refuse\"\n      text `${{amount}}` testId=\"amount\"\n      column {PIN} gap=\"space\" testId=\"boundary\"\n        text \"Leaf\"\n");
     fixture(&app, &source);
     std::fs::write(
         app.join("app.forma"),
@@ -668,7 +648,7 @@ fn changing_modes_publish_engine_readings() {
     }
 
     let source = format!(
-        "component App\n  state on = false\n  state quiet = false\n  action flip\n    on = not on\n  action edit(v: bool)\n    quiet = v\n  view\n    column\n{FLIP}      input type=\"checkbox\" checked=quiet input=edit aria-label=\"Quiet\"\n      column {PIN} gap=\"space\" testId=\"boundary\"\n        text \"Leaf\"\n"
+        "component App\n  state on = false\n  state quiet = false\n  action flip\n    on = !on\n  action edit(v: bool)\n    quiet = v\n  view\n    column\n{FLIP}      input type=\"checkbox\" checked=quiet input=edit aria-label=\"Quiet\"\n      column {PIN} gap=\"space\" testId=\"boundary\"\n        text \"Leaf\"\n"
     );
     assert_eq!(source.matches(PIN).count(), 1);
     for development in [false, true] {
@@ -700,7 +680,7 @@ fn changing_modes_refuse_incompatible_binding_shapes_by_name() {
         (
             "tint_color",
             "ink",
-            "\n      image \"symbol:add\" -exact-tint-color=\"ink\"",
+            "\n      image \"symbol:add\" alt=\"Add\" -exact-tint-color=\"ink\"",
             "theme\n  ink = currentcolor\n    when density=roomy: #123456\n",
         ),
         (
@@ -726,9 +706,14 @@ fn changing_modes_refuse_incompatible_binding_shapes_by_name() {
     let app = temp.path().join("app");
     let mut failures = vec![];
     for (index, (property, token, binding, design)) in cases.iter().enumerate() {
-        let source = format!(
-            "component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column {PIN}{binding}\n{FLIP}"
-        );
+        // Only window mode requires a single shadow shape across the axis.
+        let source = if *property == "box_shadow" {
+            format!("component App\n{WINDOW_PRESS}  view\n    column{binding}\n{FLIP}")
+        } else {
+            format!(
+                "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column {PIN}{binding}\n{FLIP}"
+            )
+        };
         fixture(&app, &source);
         std::fs::write(
             app.join("app.forma"),
@@ -1184,7 +1169,7 @@ fn inherited_rows_awaiting_live_pin_projection_are_named() {
         (StyleId::Fill, "fill", "ink", true),
         (StyleId::Stroke, "stroke", "ink", true),
         (StyleId::AccentColor, "accent-color", "ink", true),
-        (StyleId::TextShadow, "text-shadow", "0px 0px 1px ink", false),
+        (StyleId::TextShadow, "text-shadow", "0px 0px 1px ink", true),
         (
             StyleId::TextStrokeColor,
             "-webkit-text-stroke-color",
@@ -1202,31 +1187,30 @@ fn inherited_rows_awaiting_live_pin_projection_are_named() {
     .enumerate()
     {
         let source = format!(
-            "component App\n  state on = true\n  view\n    column {name}=\"{value}\" testId=\"owner\"\n      column {PIN} testId=\"boundary\"\n        text \"Inherited\"\n"
+            "component App\n  state on = true\n  view\n    column {name}=\"{value}\" testId=\"owner\"\n      column {PIN} testId=\"boundary\"\n        text \"Inherited\"\n        column {name}=\"{value}\" testId=\"reader\"\n"
         );
         fixture(&app, &source);
         std::fs::write(app.join("app.forma"), design).unwrap();
-        let mut engine = Interim::new(&app.join("app.contract"), 1).unwrap();
-        engine.open("/").unwrap();
-        let read = |engine: &mut Interim, target| {
-            let Answered::Node(Some(node)) =
-                engine.sync(Question::Find { test_id: target }).unwrap()
-            else {
-                panic!("missing engine node");
-            };
-            engine
-                .read_development(|snap, _, _| {
-                    let node = snap.node(node).unwrap();
-                    let mut css = String::new();
-                    exact_kernel_style::row_json::row_json(row, node.computed(row), &mut css);
-                    Ok(css)
-                })
-                .unwrap()
+        let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+        let snapshot = exact_core_engine::project_static_snapshot(&plan, &[]).unwrap();
+        let read = |test_id| {
+            let target = snapshot.find_by_test_id(test_id).unwrap();
+            let node = snapshot.node(target).unwrap();
+            let mut css = String::new();
+            exact_kernel_style::row_json::row_json(row, node.computed(row), &mut css);
+            serde_json::from_str::<String>(&css).unwrap()
         };
-        let owner = read(&mut engine, "owner".into());
-        let implied = read(&mut engine, "boundary".into());
-        assert_ne!(owner, implied, "{name}: the engine re-reads the token");
-        drop(engine);
+        let inherited = read("boundary");
+        let pinned = read("reader");
+        assert_eq!(
+            inherited,
+            read("owner"),
+            "{name} inherits its owner’s value"
+        );
+        assert_ne!(
+            inherited, pinned,
+            "{name} reads the pinned token explicitly"
+        );
         for development in [false, true] {
             let out = temp.path().join(format!("{index}-{development}"));
             let result = exact_static_web::build(&exact_static_web::Build {
@@ -1239,11 +1223,15 @@ fn inherited_rows_awaiting_live_pin_projection_are_named() {
                 assert_eq!(result.exit_code, 0, "{name}: {:?}", result.findings);
                 let html = std::fs::read_to_string(out.join("index.html")).unwrap();
                 assert!(
-                    html.contains(&format!("{name}:#aabbcc")),
-                    "{name}: the cold engine row should be printed"
+                    html.contains(&format!("{name}:{inherited}")),
+                    "{name}: the cold document must match the snapshot"
                 );
                 assert!(
-                    !html.contains(&format!("\\\"{name}:#aabbcc")),
+                    html.contains(&format!("{name}:{pinned}")),
+                    "{name}: explicit token"
+                );
+                assert!(
+                    !html.contains(&format!("\\\"{name}:{pinned}")),
                     "{name}: live pin projection is awaited"
                 );
             } else {
