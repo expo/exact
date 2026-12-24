@@ -33,7 +33,7 @@ impl WidgetAria {
     /// Whether a number is a valid count or index for this attribute.
     pub fn accepts_number(&self, n: f64) -> bool {
         self.min.is_some_and(|min| {
-            n.fract() == 0.0 && (f64::from(min)..=f64::from(i32::MAX)).contains(&n)
+            n % 1.0 == 0.0 && (f64::from(min)..=f64::from(i32::MAX)).contains(&n)
         })
     }
 }
