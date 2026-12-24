@@ -52,6 +52,8 @@ pub(crate) struct Selection {
     outbound: bool,
     blur: bool,
     event_commands: bool,
+    /// A component receives an action that acts on the event.
+    event_callbacks: bool,
     module_command: bool,
     pub(crate) scheme: bool,
     pub(crate) locale: bool,
@@ -79,6 +81,11 @@ pub(crate) fn browser(plan: &Plan) -> bool {
 /// HTML Living Standard and mutation completion turns run without user activation.
 pub(crate) fn requires_sync_activation(plan: &Plan) -> bool {
     selected(plan).activation_gated_handler
+}
+
+/// The argument that gives a component's callback the event of the handler that runs it.
+pub(crate) fn callback_event(plan: &Plan) -> Option<String> {
+    selected(plan).event_callbacks.then(|| "e".to_owned())
 }
 
 #[derive(Clone)]
@@ -213,6 +220,13 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
+        }
+        if seen.event_commands {
+            let callbacks = plan.component_use_actions.iter().map(|a| a.target);
+            let targets = plan.action_targets(callbacks.collect());
+            let bodies = targets.into_iter().map(|id| plan.action(id).body);
+            seen.event_callbacks = reached(plan, bodies.collect())
+                .any(|name| matches!(name, "preventDefault" | "stopPropagation"));
         }
         seen.focus |= seen.context
             || plan.facts.mounted_refs
@@ -478,22 +492,22 @@ pub(crate) fn lower(
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
         }
         ("preventDefault" | "stopPropagation", [])
-            if handler.is_none()
-                || handler.is_some_and(|site| {
-                    use exact_plan::EventKind as E;
-                    crate::events::keyboard(site.event)
-                        || matches!(
-                            site.event,
-                            E::Contextmenu
-                                | E::Press
-                                | E::Pointerdown
-                                | E::Pointerup
-                                | E::Pointermove
-                        )
-                }) =>
+            if handler.is_some_and(|site| {
+                use exact_plan::EventKind as E;
+                crate::events::keyboard(site.event)
+                    || matches!(
+                        site.event,
+                        E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
+                    )
+            }) =>
         {
+            return Ok(format!("browserCommands.push([()=>e.{name}()]);"));
+        }
+        // A component's callback takes the event of the handler that runs it. A timer has none,
+        // and some handlers pass a plain object.
+        ("preventDefault" | "stopPropagation", []) if handler.is_none() => {
             return Ok(format!(
-                "if(typeof e!=='undefined'&&e&&e.{name})browserCommands.push([()=>e.{name}()]);"
+                "if(typeof e!=='undefined')browserCommands.push([()=>e?.{name}?.()]);"
             ));
         }
         ("preventDefault", [])
@@ -1083,30 +1097,6 @@ mod tests {
             )
         );
         assert!(!accepts(&seed));
-    }
-
-    #[test]
-    fn prevent_default_and_stop_propagation_guard_plain_events() {
-        let compiled = contract::compile("component App\n  view\n    text \"ok\"\n").unwrap();
-        let plan = crate::plan::Plan::new(&compiled);
-        for cmd in ["preventDefault", "stopPropagation"] {
-            let lowered = lower(&plan, cmd, &[], None).unwrap();
-            assert_eq!(
-                lowered,
-                format!("if(typeof e!=='undefined'&&e&&e.{cmd})browserCommands.push([()=>e.{cmd}()]);")
-            );
-        }
-        let press_site = HandlerSite {
-            event: EventKind::Press,
-            node: 0,
-            body: Code::default(),
-            captures_row: Rc::new(Cell::new(false)),
-        };
-        let lowered = lower(&plan, "preventDefault", &[], Some(&press_site)).unwrap();
-        assert_eq!(
-            lowered,
-            "if(typeof e!=='undefined'&&e&&e.preventDefault)browserCommands.push([()=>e.preventDefault()]);"
-        );
     }
     mod acceptance {
         use crate as exact_static_web;

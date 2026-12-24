@@ -1286,7 +1286,11 @@ fn lower_checked(
                         .ok_or("action prop outside its component")?;
                     let at = (stack.len().checked_sub(i.args[1] as usize))
                         .ok_or("action prop arguments")?;
-                    let args: Vec<String> = stack.split_off(at).into_iter().map(|v| v.js).collect();
+                    let mut args: Vec<String> =
+                        stack.split_off(at).into_iter().map(|v| v.js).collect();
+                    if scope.command_site.is_some() {
+                        args.extend(crate::commands::callback_event(plan));
+                    }
                     statements.push_str(&format!("$f[{prop}]({});", args.join(",")));
                     None
                 }

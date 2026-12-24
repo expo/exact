@@ -383,3 +383,61 @@ assert.deepEqual(walk(root), ['1:1', '2:1', '1', '1:0', '2:0', '0']);
 "#,
     );
 }
+
+/// An action that a component runs for its caller acts on the event of the component's own
+/// handler, also through a second component. A timer has no event, and a handler can receive
+/// an object without the event's methods.
+#[test]
+fn a_callers_action_can_cancel_the_event_in_a_component() {
+    use super::component_dom::{extract_scripts, run};
+    let source = r#"component App:
+  state log = ""
+  action cancel(name: string, by: number):
+    log = `${log}${name}${by} `
+    preventDefault()
+    stopPropagation()
+  action late:
+    log = `${log}late`
+    preventDefault()
+  task once mount:
+    after(100, late)
+  view:
+    column:
+      text log
+      Step(name="a", step=cancel("a"))
+      Step(name="b", step=cancel("b"))
+
+component Step:
+  props:
+    name: string
+    step: action(number)
+  view:
+    column:
+      Inner(name=name, run=step)
+      Inner(name=name, run=step)
+
+component Inner:
+  props:
+    name: string
+    run: action(number)
+  view:
+    button appearance="none" press=run(3):
+      text name
+"#;
+    let manifest = r#"{"name":"calls","id":"com.example.calls","app":{"id":"com.example.calls","name":"calls"}}"#;
+    let js = extract_scripts(&super::tests::component_page(manifest, source));
+    assert_eq!(js.matches("function _c").count(), 2);
+    run(
+        &js,
+        r#"
+let prevented = 0;
+buttons(root)[2].onclick({ stopPropagation() {}, preventDefault() { prevented++; } });
+buttons(root)[0].onclick({ stopPropagation() {} });
+if (prevented !== 1) throw Error(`prevented ${prevented} times`);
+advance(100);
+const log = walk(root)[0];
+if (log !== 'b3 a3 late') throw Error(log);
+if (prevented !== 1) throw Error('a timer used an old event');
+"#,
+    );
+}

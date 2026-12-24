@@ -928,7 +928,8 @@ impl<'a> NodeContext<'a> {
             let (mut body, captures_row) =
                 if let Some((_def_id, action_idx)) = plan.component_action_prop(h.action) {
                     let count = plan.action(h.action).params.len;
-                    let pass = comma((0..count).map(|i| format!("p{i}")));
+                    let event = crate::commands::callback_event(plan);
+                    let pass = comma((0..count).map(|i| format!("p{i}")).chain(event));
                     (format!("$f[{action_idx}]({pass});"), false)
                 } else {
                     crate::commands::handler_body(plan, census, &action_scope, &h, node_id, &site)
