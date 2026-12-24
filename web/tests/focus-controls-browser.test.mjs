@@ -1,3 +1,4 @@
+import {registerPublishedRows} from './support/published-rows.mjs';
 import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {createHash} from 'node:crypto';
@@ -356,7 +357,8 @@ function compositionFailures(before, frame) {
 }
 
 for (const mode of modes) {
-  registerSelectionRegressions({mode, app, column, page, key, activeTestId, read, readLog, press, patch});
+  registerSelectionRegressions({mode, app, column, page, publish, key, activeTestId, read, readLog, press, patch});
+  registerPublishedRows({mode, page});
 
   test(`${mode} focus commands read the committed DOM in the input task`, async () => {
     const accepted = [];

@@ -25,6 +25,36 @@ fn compile_app(
     (dir, plan, bytes)
 }
 
+#[test]
+fn source_link_stages_the_custom_tab_only_when_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("staged");
+    let stage = |app: &std::path::Path| {
+        let (plan, _) = contract::compile_path_for_build(
+            &app.join("app.contract"),
+            Default::default(),
+            Some("android"),
+        )
+        .unwrap()
+        .compiled
+        .0
+        .unwrap();
+        stage_android_native_views(&plan, app, &out).unwrap()
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert_eq!(stage(&root.join("apps/hello")), 0);
+    assert!(!out.exists());
+    let reader = root.join("modules/packages/in-app-browser/tests/reader");
+    assert_eq!(stage(&reader), 1);
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    let manifest = read("AndroidManifest.xml");
+    assert!(manifest.contains("android.support.customtabs.action.CustomTabsService"));
+    assert!(manifest.contains("android.intent.action.VIEW"));
+    assert!(manifest.contains(r#"android:scheme="https""#));
+    assert!(read("Browser.kt").contains("android.support.customtabs.extra.SESSION"));
+    assert!(read("calls.kt").contains("local/@exact/in-app-browser/openBrowser"));
+}
+
 fn multi_class_dex(descriptors: &[&str]) -> Vec<u8> {
     let n = descriptors.len() as u32;
     let string_ids_off = 0x70usize;
@@ -96,7 +126,7 @@ fn resolves_two_namespaces_without_parsing_kotlin_and_only_grants_selected_permi
         let dir = app.join("modules").join(slug);
         std::fs::create_dir_all(dir.join("android")).unwrap();
         std::fs::write(dir.join("module.contract"),
-            "module:\n  async read(z: string, a: number) -> unit\n  async unused() -> number\n  present open() -> string\n  stream live: string lossless(3)\n  stream newest: string latest-value\n  view meter-box:\n    prop label: string\n").unwrap();
+            "module:\n  async read(z: string, a: number) -> unit\n  async unused() -> number\n  async verify(key: Id<Meter>) -> Id<Meter>\n  present open() -> string\n  stream live: string lossless(3)\n  stream newest: string latest-value\n  view meter-box:\n    prop label: string\n").unwrap();
         std::fs::write(
             dir.join("android/Meter.kt"),
             format!(
@@ -156,6 +186,10 @@ component App:
     assert!(read("calls.kt")
         .contains(r#""local/two/open" -> setOf<String>("android.permission.CAMERA")"#));
     assert!(body.contains("`unused`(context)"));
+    let verify = body.split_once("\"verify\" -> {").unwrap().1;
+    assert!(verify.contains("val a0: String = args.text()"));
+    assert!(verify.contains("val value: String = exact.local.one.`verify`(context, a0)"));
+    assert!(verify.contains("out.text(value)"));
     assert!(body.contains("`live`(context)"));
     assert!(body.contains("emit(out.finish(), true)"));
     assert!(body.contains("emit(out.finish(), false)"));

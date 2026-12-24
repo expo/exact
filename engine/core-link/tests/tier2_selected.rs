@@ -1,6 +1,54 @@
 //! Per-plan Tier-2 driver selection and shared Tier-2 promotion checks (`LLP 1236.000` D1).
 
 #[test]
+fn android_selects_layout_pan_only_for_a_plan_with_a_listener() {
+    use std::io::Write;
+    struct PlanFile(std::path::PathBuf);
+    impl Drop for PlanFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!("android-pan-{}-{stamp}.plan", std::process::id());
+    for (body, expected) in [
+        ("text \"Hello\"", "0"),
+        ("view touch-action=\"pan-y\"", "0"),
+        ("view pan=moveBy", "1"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state x = 0
+  action moveBy(dx: number, dy: number):
+    x = x + dx
+  view:
+    {body}
+"#
+        ))
+        .unwrap();
+        let path = std::env::temp_dir().join(&name);
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        let scratch = PlanFile(path);
+        file.write_all(&plan.encode()).unwrap();
+        drop(file);
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .arg("--has-pan")
+            .arg(&scratch.0)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(
+            String::from_utf8(run.stdout).unwrap().trim(),
+            expected,
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn rotation_keeps_its_presenter_across_tiers_and_development_builds() {
     use exact_core_link as link;
     use exact_core_plan::AdmissionHost;
@@ -720,6 +768,28 @@ fn inline_paragraphs_select_android_spans_without_promoting_plain_text() {
 }
 
 #[test]
+fn only_regions_in_paragraphs_select_inline_admission() {
+    use exact_core_plan::{regions_with, Links};
+    let source = include_str!("fixtures/products/branch.contract");
+    let ordinary = contract::compile(source).unwrap();
+    let inline = contract::compile(&source.replace("    view:", "    text:")).unwrap();
+    for (plan, selected) in [(&ordinary, false), (&inline, true)] {
+        let emitted = exact_core_link::emit(plan).unwrap();
+        assert_eq!(emitted.contains(".with_paragraphs"), selected);
+        let links = Links {
+            regions: Some(regions_with::<0>()),
+            ..exact_core_link::DYNAMIC
+        };
+        let missing = links.admit(plan).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("regions.container"),
+            selected,
+            "{missing:?}"
+        );
+    }
+}
+
+#[test]
 fn local_region_variables_keep_their_edge_and_owner() {
     let source = r#"
 component App
@@ -741,85 +811,6 @@ component App
         assert!(!reads(&emit(&mutant)));
     }
     assert!(contract::compile(&source.replace("inset-left", "inset-leading")).is_err());
-}
-
-#[test]
-fn every_returned_length_template_needs_a_product_reader() {
-    use exact_core_plan::{vocab::StyleId, BindingKey};
-    use exact_core_plan::{AdmissionHost, AdmissionSite};
-    for (field, other, unit, expected) in [
-        (
-            "gap",
-            r#""24px""#,
-            "px",
-            &[StyleId::RowGap, StyleId::ColumnGap][..],
-        ),
-        (
-            "padding-top",
-            "`calc(10vw + ${n}px)`",
-            "rem",
-            &[StyleId::PaddingTop][..],
-        ),
-    ] {
-        let bad = format!("`calc(10vw + ${{n}}{unit})`");
-        let source = format!(
-            r#"component App:
-  state n = 0
-  view:
-    column {field}=(n == 0 ? {other} : {bad})
-"#
-        );
-        let plan = contract::compile(&source).unwrap();
-        let mut sites = Vec::new();
-        let error = exact_core_link::emit_apple_with_sites(
-            &plan,
-            false,
-            false,
-            AdmissionHost::UIKit,
-            Some(true),
-            false,
-            &mut sites,
-        )
-        .unwrap_err();
-        assert!(error.contains(field) && error.contains("pixel"), "{error}");
-        let refused = sites
-            .iter()
-            .map(|&site| match site {
-                AdmissionSite::Binding(id) => plan.binding(id).style_id().unwrap(),
-                _ => panic!("{site:?}"),
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(refused, expected);
-        let repaired = contract::compile(&source.replace(&bad, r#""16px""#)).unwrap();
-        exact_core_link::emit_uikit(&repaired, false, false, true, true).unwrap();
-    }
-}
-
-#[test]
-fn a_derived_calculation_preserves_the_choice_inside_its_pixel_term() {
-    let source = r#"component App:
-  state n = 0
-  derive pad = `calc(10vw + ${n == 0 ? 2 : n}px)`
-  view:
-    column padding-top=pad
-"#;
-    let links = exact_core_link::emit(&contract::compile(source).unwrap()).unwrap();
-    assert!(links.contains("Op::InputPx"));
-}
-
-#[test]
-fn a_derived_length_inside_a_calculation_links_its_complete_alternatives() {
-    let source = r#"component App:
-  state wide = false
-  derive inset = wide ? "0px" : "max(0px, 10vw)"
-  view:
-    column padding-right=`calc(20vw - ${inset})`
-"#;
-    let links = exact_core_link::emit(&contract::compile(source).unwrap()).unwrap();
-    for text in ["calc(20vw - 0px)", "calc(20vw - max(0px, 10vw))"] {
-        assert!(links.contains(text), "{text}");
-    }
-    assert!(!links.contains("Op::InputPx"));
 }
 
 #[test]
@@ -979,22 +970,17 @@ fn item_alignment_shares_center_but_only_align_self_allows_auto() {
 
 #[test]
 fn static_links_keep_constant_box_templates_from_helpers() {
-    let source = r#"fn gapSize(lo: number, hi: number) -> string = `clamp(${lo}px, calc(100vh - 16rem - 160px), ${hi}px)`
+    let p = contract::compile(r#"fn gapSize(lo: number, hi: number) -> string = `clamp(${lo}px, calc(100vh - 16rem - 160px), ${hi}px)`
 component App:
   state width = 12
   view:
     column width="100%" height="100%":
       text "First" margin-top=gapSize(8, 20)
       text "Second" margin-top=gapSize(12, 40)
-"#;
-    let fixed = contract::compile(source).unwrap();
-    let live = contract::compile(&format!(
-        r#"{source}      text "Live" margin-top=gapSize(width, 48)
-"#
-    ))
-    .unwrap();
-    for emit in [exact_core_link::emit, exact_core_link::emit_tier2] {
-        let links = emit(&fixed).unwrap();
+      text "Live" margin-top=gapSize(width, 48)
+"#).unwrap();
+    for links in [exact_core_link::emit(&p), exact_core_link::emit_tier2(&p)] {
+        let links = links.unwrap();
         assert!(
             links.contains("MATH_TABLE"),
             "the scalar parser cannot read a clamp"
@@ -1005,11 +991,7 @@ component App:
         ] {
             assert!(links.contains(expected), "missing {expected}");
         }
-        let error = emit(&live).unwrap_err();
-        assert!(
-            error.contains("margin-top") && error.contains("pixel"),
-            "{error}"
-        );
+        assert!(!links.contains("clamp(12px, calc(100vh - 16rem - 160px), 48px)"));
     }
 }
 
@@ -1444,7 +1426,7 @@ component App:
                 host,
                 Some(true),
                 false,
-                &mut Vec::new(),
+                &mut exact_core_link::ProductGaps::default(),
             )
             .unwrap();
             let padding = format!(
@@ -1453,5 +1435,34 @@ component App:
             assert!(code.contains(&padding), "{choice} missing {padding}");
         }
         exact_core_link::emit(&plan).unwrap();
+    }
+}
+
+#[test]
+fn android_selects_status_icons_and_shadows_independently() {
+    let path = std::env::temp_dir().join(format!("exact-paint-{}.plan", std::process::id()));
+    for (style, flags) in [
+        ("", "0 0"),
+        (r#"status-bar-style=(on ? "auto" : "light-content")"#, "1 0"),
+        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1"),
+        (
+            r#"status-bar-style="dark-content" box-shadow="0 0 4px red""#,
+            "1 1",
+        ),
+    ] {
+        let source = format!("component App:\n  state on = true\n  view:\n    main {style}\n");
+        std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .args(["--has-status-bar-style", "--has-box-shadows"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            flags,
+            "{style}"
+        );
     }
 }

@@ -1,6 +1,64 @@
 use super::SwiftHooks;
 
 #[test]
+fn stamp_templates_link_gesture_readers_even_for_a_text_placeholder() {
+    let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
+    use crate::build::{
+        core_product::{Own, Selected},
+        prebuilt::Recipe,
+        BuildAction, ResidentKind,
+    };
+    let pack = Recipe::SIMULATOR_PACK;
+    let interactive = Recipe::new(ResidentKind::Core);
+    for (action, resident, template) in [
+        (BuildAction::LinkOwn(Own::DynamicCore), None, true),
+        (BuildAction::Compile, Some(&pack), true),
+        (BuildAction::Compile, Some(&interactive), false),
+        (
+            BuildAction::ModuleHost(std::path::Path::new("kit")),
+            None,
+            false,
+        ),
+        (BuildAction::LinkOwn(Own::Core), None, false),
+    ] {
+        let mut hooks = SwiftHooks {
+            transform: true,
+            ..Default::default()
+        };
+        hooks.select_gestures(&plan, &Selected::of(&action), resident);
+        let mut sources = Vec::new();
+        hooks.attach_optional_bridges(
+            &crate::root(),
+            false,
+            &plan,
+            true,
+            &mut String::new(),
+            &mut sources,
+        );
+        for reader in [
+            "AxisLayoutPan.swift",
+            "PanSelection.swift",
+            "AppleReorder.swift",
+        ] {
+            assert_eq!(
+                sources.iter().any(|path| path.ends_with(reader)),
+                template,
+                "{reader}"
+            );
+        }
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        for reader in [
+            "ExactGestureBridge.sync(",
+            "func dispatchGestureCommit(",
+            "return LayoutPan",
+        ] {
+            assert_eq!(links.contains(reader), template, "{reader}");
+        }
+    }
+}
+
+#[test]
 fn new_paint_inherits_a_transform_only_in_products_with_both_layers() {
     for (transform, gestures, motion) in [
         (false, false, false),
@@ -183,6 +241,22 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
             assert_eq!(linked("ReorderGesture.swift"), grips);
             assert_eq!(linked("NoReorder.swift"), gesture && !grips);
         }
+    }
+}
+
+#[test]
+fn reorder_looks_up_the_owning_modal_only_with_navigation() {
+    for (window_host, root) in [(false, "self"), (true, "modals.reorderView(layer) ?? self")] {
+        let mut links = String::new();
+        SwiftHooks {
+            gestures: true,
+            window_host,
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert!(links.contains(&format!(
+            "func reorderView(_ layer: CALayer?) -> UIView {{ {root} }}"
+        )));
     }
 }
 

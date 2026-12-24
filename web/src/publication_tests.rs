@@ -2,7 +2,11 @@
 fn appending_tab_keys_does_not_double_a_large_document() {
     let size = 256 * 1024;
     let mut html = vec![b'x'; size];
-    crate::tab_keys::emit(&mut html, None, crate::tab_keys::Script::Tabs);
+    let script = crate::tab_keys::Script {
+        keys: Some(crate::tab_keys::Keys::Tabs),
+        menu: false,
+    };
+    crate::tab_keys::emit(&mut html, None, script);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());
     assert!(html.capacity() < 2 * size);
 }
@@ -157,6 +161,74 @@ fn hello_and_notes_build_without_a_runtime_on_path() {
 }
 
 #[test]
+fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
+    let scale = "action pick(n: number, by: number):\n    count = n * by";
+    for (action, button, turns) in [
+        (
+            "action pick(n: number):\n    count = n",
+            "button `${count}` press=pick(2)",
+            false,
+        ),
+        (scale, "button `${count}` press=pick(2, 3)", true),
+        (
+            "action pick:\n    if count < 2:\n      count = count + 1",
+            "button `${count}` press=pick",
+            true,
+        ),
+        // The page leaves out this arm, and the action with it.
+        (
+            scale,
+            "if false:\n        button `${count}` press=pick(2, 3)",
+            false,
+        ),
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  state count = 0
+  state width = 100
+  {action}
+  view:
+    column width=width:
+      text "Count"
+      {button}
+"#
+        ));
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.contains("function turn("), turns, "{button}");
+    }
+}
+
+#[test]
+fn a_record_change_or_an_event_record_alone_brings_the_script_with_turns() {
+    for app in [
+        r#"type Book = { rating: number }
+component App:
+  state book = Book(rating=1)
+  action rate:
+    book = book with { rating: 5 }
+  view:
+    button `${book.rating}` press=rate
+"#,
+        r#"component App:
+  state x = 0
+  action open(event: PointerEvent):
+    x = event.offsetX
+  view:
+    column contextmenu=open:
+      text x
+"#,
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("function turn("), "{app}");
+    }
+}
+
+#[test]
 fn development_documents_share_the_inspector_and_activation() {
     let mut source = String::from(
         "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\
@@ -265,4 +337,329 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
     let quoted = publish("> - one\n> - two");
     assert!(quoted.contains("list-style-position:inside"));
     assert!(!quoted.contains("color-mix("));
+}
+
+#[test]
+fn the_body_takes_the_opaque_background_of_the_root() {
+    let publish = |root: &str| {
+        crate::expr_tests::build(&format!(
+            r##"keyframes appear:
+  from opacity=0
+  to opacity=1
+
+style Faint:
+  :hover:
+    opacity=0.5
+
+style Pressed:
+  :active:
+    background-color="#00000000"
+
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    {root}
+"##
+        ))
+        .unwrap()
+    };
+    let choice = |other: &str| format!("background-color=(on ? \"{other}\" : \"#f0b429\")");
+    let fixed = r##"background-color="#102a43""##;
+    let check = |root: &str, body: &str, follows: bool| {
+        let page = publish(&format!(
+            "column {root}:\n      button \"Flip\" press=flip\n      text (on ? \"On\" : \"Off\")"
+        ));
+        let sheet = page.split_once("</style>").unwrap().0;
+        assert_eq!(
+            sheet.matches("body{").count(),
+            1 + usize::from(!body.is_empty()),
+            "{root}"
+        );
+        assert!(sheet.contains(&format!("body{{{body}")), "{root}: {sheet}");
+        assert_eq!(page.contains("new MutationObserver("), follows, "{root}");
+    };
+    check(fixed, "background-color:#102a43ff", false);
+    check(
+        &format!(r#"width="100%" margin=0 position="relative" top=0 resize="vertical" {fixed}"#),
+        "background-color:#102a43ff",
+        false,
+    );
+    check(
+        r#"color-scheme="dark" background-color="light-dark(#fff, #000)""#,
+        "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
+        false,
+    );
+    // A root that clears its color or scheme also clears the variable, so neither is a fallback.
+    let chosen = "--exact-ground:#f0b429ff;background-color:var(--exact-ground)}";
+    for other in ["#102a43", "#00000000", "unset", ""] {
+        check(&choice(other), chosen, true);
+    }
+    check(
+        &format!(r#"color-scheme=(on ? "light" : "dark") {fixed}"#),
+        "--exact-scheme:dark;color-scheme:var(--exact-scheme);background-color:#102a43ff}",
+        true,
+    );
+    // The body would show through these, or show where they end.
+    check(&choice("#102a4380"), "", false);
+    check(&choice("color(--rec709 1 0 0 / 0.5)"), "", false);
+    let platform =
+        r#""-exact-platform-color(ios systemBackgroundColor, web rgb(0 0 0 / 50%), #fff)""#;
+    check(&format!("background-color={platform}"), "", false);
+    check(
+        &format!(r##"background-color=(on ? {platform} : "#f0b429")"##),
+        "",
+        false,
+    );
+    let fading = format!(
+        r#"transition="background-color 1s" {}"#,
+        choice("#00000000")
+    );
+    check(&fading, "", false);
+    check(r##"background-color="#102a4380""##, "", false);
+    check(r#"background-color="transparent""#, "", false);
+    check(r#"background-color="light-dark(#fff, #0008)""#, "", false);
+    check("padding=8", "", false);
+    for panel in [
+        r#"popover="manual""#,
+        r#"position="absolute" inset=16"#,
+        r#"position="absolute""#,
+        r#"position="relative" left=8"#,
+        r#"aspect-ratio="2 / 1""#,
+        r#"position="relative" inset-inline-start=8"#,
+        r#"background-clip="content-box" padding=8"#,
+        r#"width="50%""#,
+        r#"width=(on ? "50%" : "100%")"#,
+        r#"display="none""#,
+        r#"display="unset""#,
+        r#"display=(on ? "unset" : "flex")"#,
+        r#"overflow="auto" resize="horizontal""#,
+        r#"overflow="auto" resize="both""#,
+        r#"overflow="auto" resize="inline""#,
+        "margin=8",
+        r#"margin="1em" font-size=(on ? 16 : 0)"#,
+        "border-radius=8",
+        "opacity=0.5",
+        r#"filter="opacity(0.5)""#,
+        r#"animation="appear 1s""#,
+        "class=Faint",
+        "class=Pressed",
+    ] {
+        check(&format!("{panel} {fixed}"), "", false);
+    }
+    // The browser gives a picture a size of its own, a list a margin above and below, and a
+    // margin in `em` a width that the publisher computes as zero.
+    for page in [
+        format!("svg viewBox=\"0 0 4 4\" {fixed}:\n      path d=\"M0 0h4v4z\""),
+        format!("ul {fixed}:\n      li:\n        text \"Page\""),
+        format!("ol {fixed}:\n      li:\n        text \"Page\""),
+        format!("column font-size=\"4vw\" margin=\"1em\" {fixed}:\n      text \"Page\""),
+    ] {
+        assert_eq!(publish(&page).matches("body{").count(), 1, "{page}");
+    }
+}
+
+#[test]
+fn a_media_query_can_change_the_root_background_or_coverage() {
+    for (props, follows) in [
+        (
+            r##"background-color=(device.pointer == "coarse" ? "#102a43" : "#f0b429")"##,
+            false,
+        ),
+        (
+            r##"width=(device.pointer == "coarse" ? "50%" : "100%") background-color="#f0b429""##,
+            false,
+        ),
+        (
+            r##"padding=(device.pointer == "coarse" ? 20 : 8) background-color="#f0b429""##,
+            true,
+        ),
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"type Device = {{ pointer: string }}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column {props}:
+      text "Page"
+"#
+        ))
+        .unwrap();
+        assert!(page.contains("@media (pointer: coarse)"));
+        assert_eq!(page.contains("body{background-color:"), follows, "{props}");
+    }
+}
+
+#[test]
+fn server_driven_documents_do_not_copy_the_hoisted_background() {
+    let html = crate::expr_tests::build(
+        r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column background-color=(on ? "#102a43" : "#f0b429"):
+      button "Flip" press=flip
+      remote-surface:
+        text "Waiting"
+"##,
+    )
+    .unwrap();
+    assert!(html.contains("x3s-0"));
+    assert!(!html.contains("body{background-color:"));
+    assert!(!html.contains("new MutationObserver("));
+}
+
+#[test]
+fn only_a_markdown_move_command_selects_the_block_editor() {
+    use base64::Engine;
+    let publish = |action: &str, markup: &str| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  state body = "moveBlockUp"
+  action apply:
+    {action}
+  view:
+    column:
+      textarea {markup} aria-label="Draft" id="draft" bind=body
+      button "Format" press=apply
+"#
+        ))
+    };
+    let markup = r#"markup="markdown""#;
+    let ordinary = publish(r#"format("draft", "quote")"#, markup).unwrap();
+    let down = r#"format("draft", "moveBlockDown")"#;
+    let moves = publish(down, markup).unwrap();
+    let both = publish(
+        &format!("{down}\n    setRangeText(\"draft\", \"x\")"),
+        markup,
+    )
+    .unwrap();
+    assert!(both.contains("move_block") && both.contains("fieldCommand"));
+    for result in [
+        publish(r#"format("draft", "moveBlockUp", "extra")"#, markup),
+        publish(r#"format("draft", "moveBlockUp")"#, ""),
+    ] {
+        assert!(result.is_err_and(
+            |error| error.contains(r#"Use format(id, "moveBlockUp") with a Markdown textarea"#)
+        ));
+    }
+    let editor = base64::engine::general_purpose::STANDARD
+        .encode(include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm")));
+    assert!(ordinary.contains(&editor));
+    assert!(!ordinary.contains("move_block"));
+    assert!(ordinary.contains("fieldCommand"));
+    assert!(!moves.contains(&editor));
+    assert!(moves.contains("move_block"));
+    assert!(!moves.contains("fieldCommand"));
+}
+
+#[test]
+fn a_match_that_joins_string_cases_publishes() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state kind: enum<"new", "top", "old"> = "top"
+  action next:
+    kind = "old"
+  view:
+    column:
+      button "Next" press=next
+      text(match kind { case "new" | "top" => "First", case "old" => "Last" })
+      match kind:
+        "new" | "top":
+          text "Shown"
+        "old":
+          text "Hidden"
+"#,
+    )
+    .unwrap();
+    assert!(html.contains(">First</") && html.contains(">Shown</"));
+}
+
+#[test]
+fn each_string_of_a_match_case_takes_one_test() {
+    for (case, tests) in [
+        (r#""new""#, 1),
+        (r#""new" | "top""#, 2),
+        (r#""new" | "top" | "old""#, 3),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state kind = "top"
+  action next:
+    kind = "old"
+  view:
+    column:
+      button "Next" press=next
+      text(match kind {{ case {case} => "First", case _ => "Last" }})
+"#
+        ))
+        .unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        let code = plan.bindings.iter().map(|row| row.expr).collect();
+        let jumps = crate::active::walk(&plan, code)
+            .iter()
+            .filter(|step| step.op == exact_plan::Opcode::JumpIfFalse)
+            .count();
+        assert_eq!(jumps, tests, "{case}");
+    }
+}
+
+pub(crate) const COMPARED: &str = r#"component App:
+  state picked = 1
+  state same = [picked] == [1]
+  state seen = false
+  action run:
+    picked = 5
+    seen = true
+  view:
+    column:
+      button "Run" press=run testId="run"
+      text same.toString() testId="same"
+      text picked.toString() testId="picked"
+      if seen:
+        text "Seen" testId="seen"
+"#;
+
+#[test]
+fn a_comparison_at_the_start_of_a_page_finds_its_helper() {
+    let later = COMPARED
+        .replace("same = [picked] == [1]", "same = true")
+        .replace(
+            "picked = 5\n    seen = true",
+            "seen = [picked] == [1]\n    picked = 5",
+        );
+    let guarded = r#"routes nav:
+  home "/"
+  private "/private":
+    when [draft] == [saved] else redirect home
+  notfound render=build
+component App:
+  state draft = 1
+  state saved = 1
+  action edit:
+    draft = 2
+  view:
+    column:
+      for tab in nav.tabs key=tab.name:
+        for entry in tab.stack key=entry.id:
+          column navigationKey=`${entry.id}`:
+            button "Edit" press=edit
+"#;
+    for (app, first, early) in [
+        (COMPARED, "let s0=", true),
+        (&later, "let s0=", false),
+        (guarded, "routeGuardEnforce();", true),
+    ] {
+        for development in [false, true] {
+            let (_dir, mut request) = crate::regressions_tests::fixture(app);
+            request.development = development;
+            let site = crate::prepare(&request).unwrap();
+            let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+            assert_eq!(html.matches("const equal=").count(), 1);
+            let helper = html.find("const equal=").unwrap();
+            assert_eq!(helper < html.find(first).unwrap(), early, "{app}");
+        }
+    }
 }

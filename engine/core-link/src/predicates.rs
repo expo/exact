@@ -84,11 +84,8 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
     })
 }
 
-fn word_binding_active(p: &Plan, b: &exact_plan::BindingsRow, pred: fn(&str) -> bool) -> bool {
-    if literal_none(p, b) {
-        return false;
-    }
-    any_word(p, b, pred)
+fn word_binding_active(p: &Plan, b: &BindingsRow, pred: fn(&str) -> bool) -> bool {
+    !literal_none(p, b) && any_word(p, b, pred)
 }
 
 fn any_word(p: &Plan, b: &BindingsRow, pred: impl Fn(&str) -> bool) -> bool {
@@ -127,6 +124,23 @@ pub fn plan_uses_material(p: &Plan) -> bool {
     })
 }
 
+/// The bindings that can set `backgroundMaterial="progressive-blur"`. A binding whose words cannot be
+/// listed counts only in a plan that holds this one.
+pub fn progressive_blur_bindings(p: &Plan) -> impl Iterator<Item = exact_plan::BindingsId> + '_ {
+    let named = p.strings.iter().any(|s| s == "progressive-blur");
+    (0..).zip(p.bindings.iter()).filter_map(move |(id, b)| {
+        let blurs = named
+            && b.is_prop(PropId::BackgroundMaterial)
+            && word_binding_active(p, &b, |w| w == "progressive-blur");
+        blurs.then_some(exact_plan::BindingsId(id))
+    })
+}
+
+/// Only an app that names the material links the code that draws it (P9).
+pub fn plan_uses_progressive_blur(p: &Plan) -> bool {
+    progressive_blur_bindings(p).next().is_some()
+}
+
 /// Whether `p` declares any glass `buttonStyle` (`glass`, `prominent-glass`, `clear-glass`,
 /// `prominent-clear-glass`), used by hosts that back glass buttons with a backdrop view.
 pub fn plan_uses_glass_button(p: &Plan) -> bool {
@@ -149,6 +163,27 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
             exact_kernel_style::generated::button_style(name).is_some()
         })
     })
+}
+
+pub fn plan_uses_android_progress(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        n.node_type == NodeType::Control as u8
+            && node_bindings(p, &n)
+                .any(|b| b.is_prop(PropId::Type) && b.direct_text(p) == Some("progress"))
+    })
+}
+
+/// Native control defaults read the same palette as authored colour roles.
+pub fn plan_uses_android_palette(p: &Plan) -> bool {
+    plan_uses_colour_roles(p)
+        || plan_uses_android_progress(p)
+        || p.bindings.iter().any(|b| {
+            b.is_prop(PropId::ButtonStyle)
+                && word_binding_active(p, &b, |name| {
+                    exact_kernel_style::generated::button_style(name)
+                        .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
+                })
+        })
 }
 
 /// A clip and its corners must belong to the same node. A bound overflow can change at runtime.
@@ -258,7 +293,7 @@ pub fn plan_uses_text_decoration(p: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::TextDecorationLine) && word_binding_active(p, &b, active_text))
 }
 
-pub(super) fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
+pub fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
     p.bindings
         .iter()
         .any(|b| styles.iter().any(|&id| b.is_style(id)))
@@ -566,8 +601,7 @@ pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
 
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
 pub fn plan_uses_vectors(p: &Plan) -> bool {
-    let svg = NodeType::Svg as u8;
-    p.nodes.iter().any(|n| n.node_type == svg)
+    p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
 /// Whether `p` declares any `href` property binding that can resolve to an external URL
@@ -675,4 +709,11 @@ pub fn refresh_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Admissio
                 .map(move |id| AdmissionSite::NodeBinding(owner, id));
             handlers.chain(bindings)
         })
+}
+
+pub fn plan_uses_reduced_motion(p: &Plan) -> bool {
+    p.resources.iter().any(|row| {
+        p.str(row.source) == "exactViewport"
+            && p.field_index(row.ty, "prefersReducedMotion").is_some()
+    })
 }

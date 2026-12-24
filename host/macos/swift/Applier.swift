@@ -266,7 +266,7 @@ extension SessionView {
       }
     }
     var transitions = MacTransitions(self, snapshot, revision)
-    var focusTopologyChanged = whole || !removed.isEmpty || macTabRanksChanged(revision)
+    var focusTopologyChanged = whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
     var inertRoots = [UInt32]()
     var accessibilityRoots = [UInt32]()
     var reorderedParents = [UInt32]()
@@ -778,6 +778,7 @@ extension SessionView {
       let title = snapshotDocumentTitle(self, snapshot)
       if !title.isEmpty, window.title != title { window.title = title }
     }
+    syncMacSubtitles(self, snapshot)
     if retiring.count >= 64 { compactSessionTables(floor: 128) }
     if idleTrim != nil || retiring.count >= 32 || !retiredViews.isEmpty { scheduleMacIdleTrim() }
   }
@@ -1302,7 +1303,7 @@ extension SessionView {
     let (_, frame, origin, grid) = placement(id, in: snapshot)
     // AppKit fills a detent even when the dialog's intrinsic content is shorter.
     var bounds = frame
-    bounds.size.height = max(bounds.height, pane.safeAreaRect.height)
+    bounds.size.height = max(bounds.height, pane.safeAreaRect.intersection(pane.bounds).height)
     _ = placeMacView(view, grid.snapRect(bounds, origin: origin, in: pane), id, snapshot)
   }
 

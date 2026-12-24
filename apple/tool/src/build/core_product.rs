@@ -47,7 +47,7 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
-    links: Option<String>,
+    pub(super) links: Option<String>,
     pub(super) delivery: Option<delivery::LinkedValues>,
 }
 
@@ -208,7 +208,7 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.config.timer_delays = plan.has_timer_delays();
-        self.config.button_hints = selection::button_hints(plan);
+        self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
         self.config.audio = crate::admit::audio(plan, manifest, per_app)?;
@@ -358,9 +358,25 @@ impl Selected {
         self.own.is_some()
     }
 
-    /// Whether the product is the stampable `dev-device` dynamic-core host (LLP 1242 D2.2).
     pub(super) fn is_dynamic_core(&self) -> bool {
         self.own == Some(Own::DynamicCore)
+    }
+
+    /// The module SDK uses the dynamic core with its own set of readers (LLP 1242 D2).
+    pub(super) fn is_stamp_device(&self) -> bool {
+        self.is_dynamic_core() && !self.module_host
+    }
+
+    pub(super) fn vector_data(
+        &self,
+        plan: &exact_plan::Plan,
+        resident: bool,
+        canvas: bool,
+    ) -> std::result::Result<Option<Vec<u8>>, String> {
+        use exact_apple_stamp::vectors;
+        (!canvas && (resident || self.is_stamp_device() || vectors::needed(plan)))
+            .then(|| vectors::bake(plan))
+            .transpose()
     }
 
     pub(super) fn is_shared_host(&self) -> bool {
@@ -436,7 +452,7 @@ impl Selected {
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.root_settings = plan.root_settings_required();
-            let mut gaps = Vec::new();
+            let mut gaps = exact_core_link::ProductGaps::default();
             let development = self.development && self.packages.can_reuse_host();
             let links = self.config.emit_links(
                 plan,
@@ -446,15 +462,10 @@ impl Selected {
                 &mut gaps,
             );
             self.links = Some(links.map_err(|reason| {
-                if let Some(failure) =
-                    map.and_then(|map| crate::admit::style_failure(plan, map, &gaps, &reason))
-                {
-                    return failure;
-                }
-                Failure::finding(
-                    format!("the incremental core does not admit this plan whole: {reason}"),
-                    &build_fix("device"),
-                )
+                let failure = map.and_then(|map| crate::admit::paint_failure(plan, map, &gaps));
+                let message =
+                    format!("the incremental core does not admit this plan whole: {reason}");
+                failure.unwrap_or_else(|| Failure::finding(message, &build_fix("device")))
             })?);
             if !self.development && !self.config.worlds {
                 self.delivery = Some(delivery::LinkedValues::collect(plan, images)?);
@@ -546,13 +557,7 @@ impl Selected {
         host_requires_std: bool,
     ) -> Result<PathBuf> {
         match self.own {
-            Some(Own::DynamicCore) => dynamic_archive(
-                out,
-                options,
-                (catalogue, piece),
-                self.config.images,
-                self.module_host,
-            ),
+            Some(Own::DynamicCore) => dynamic_archive(out, options, (catalogue, piece), self),
             Some(_) => {
                 let plan = self.ios_plan(
                     options.development,
@@ -729,6 +734,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.grouped_rows, "exact_grouped_rows"),
         (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
+        (plan.localized, "exact_localized"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
     ]));
@@ -765,6 +771,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
+            (plan.field_length, "exact_field_length"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.audio, "exact_audio"),
             (plan.wakelock, "exact_wakelock"),
@@ -802,6 +809,7 @@ fn dynamic_recipe(
         (true, "exact_bar_menus"),
         (true, "exact_arrangement"),
         (true, "exact_date_input"),
+        (true, "exact_field_length"),
         (true, "exact_wall_clock"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
@@ -809,6 +817,7 @@ fn dynamic_recipe(
         (ios, "exact_advisory"),
         (ios, "exact_file_input"),
         (ios, "exact_file_cancel"),
+        (ios, "exact_composition"),
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
         (true, "exact_select_control"),
@@ -822,27 +831,32 @@ fn dynamic_recipe(
     args
 }
 
+fn ios_dynamic_recipe(
+    directory: &str,
+    target: &str,
+    (catalogue, piece): (&str, &str),
+    host: &Selected,
+) -> Vec<String> {
+    let mut args = dynamic_recipe(directory, target, catalogue, piece, host.config.images, &[]);
+    let features = match (host.module_host, piece) {
+        (false, _) => "exact-apple-session/gestures",
+        (true, "session") => "app-modules,clipboard-writer",
+        (true, _) => "exact-apple-session/app-modules,clipboard-writer",
+    };
+    args.extend(strings(&["--features", features]));
+    args
+}
+
 fn dynamic_archive(
     out: &Path,
     options: Options,
     (catalogue, piece): (&str, &str),
-    images: bool,
-    module_host: bool,
+    host: &Selected,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, catalogue, piece)?;
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
-    let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece, images, &[]);
-    if module_host {
-        args.extend(strings(&[
-            "--features",
-            if piece == "session" {
-                "app-modules,clipboard-writer"
-            } else {
-                "exact-apple-session/app-modules,clipboard-writer"
-            },
-        ]));
-    }
+    let mut args = ios_dynamic_recipe(archive_path(&dir)?, target, (catalogue, piece), host);
     let cargo = catalogue::device_cargo(&root(), &dir, &mut args)?;
     run_archive(cargo, &args, library)
 }
@@ -888,8 +902,12 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
+    pub reader_links: bool,
     pub mac_table: bool,
+    pub mac_type_select: bool,
     pub selection_events: bool,
+    pub composition: bool,
+    pub field_length: bool,
     pub mac_replacements: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
@@ -928,6 +946,7 @@ pub struct CoreArchivePlan {
     pub select_control: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
+    pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
     pub button_metrics: bool,
@@ -978,7 +997,7 @@ impl CoreArchivePlan {
         tier2: bool,
         scene_admission: Option<bool>,
         development: bool,
-        gaps: &mut Vec<exact_core_plan::AdmissionSite>,
+        gaps: &mut exact_core_link::ProductGaps,
     ) -> std::result::Result<String, String> {
         use exact_core_plan::AdmissionHost::{AppKit, UIKit};
         let (links, mask) = exact_core_link::emit_apple_with_sites(
@@ -1058,12 +1077,15 @@ fn host_cfgs(
         (mac && plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.selection_events, "exact_selection_events"),
+        (plan.composition, "exact_composition"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
+        (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
+        (mac && plan.mac_type_select, "exact_mac_type_select"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])

@@ -78,9 +78,10 @@ fn automatic_card_inset_keeps_the_encoded_sheet() {
     );
     // A change to any platform's schema updates this field in every plan.
     plan.kernel_schema_digest = 0;
+    // The list owns the closing gap after its last footer (LLP 1245.000 S3).
     assert_eq!(
         contract::plan_digest(&plan.encode()),
-        "497036e6edf2d68e507ca6955f3f18dba0de5ab5bf226a6b97579ca6b9ed0987"
+        "d7e02e72b0acb6510ae983b7677c71eb41461481d930330d290a5ad9b09c43d9"
     );
 }
 
@@ -98,5 +99,37 @@ fn card_inset_requires_a_nonnegative_literal_on_a_grouped_list() {
         let error = contract::compile(&app("", attrs)).unwrap_err();
         assert_eq!(error.id, "lower-grouped-list", "{attrs}: {error}");
         assert!(error.message.contains("cardInset"), "{attrs}: {error}");
+    }
+}
+
+#[test]
+fn grouped_headers_can_stack_text_above_the_card() {
+    let source = r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        header:
+          column:
+            text "Title"
+            text "Source" font-weight=400
+        row:
+          text "Amount"
+"#;
+    contract::compile(source).unwrap();
+    for other in [
+        source.replace("text \"Title\"", "button \"Edit\""),
+        source.replace("column:", "row:"),
+        source
+            .replace("header:", "footer:")
+            .replace("        row:\n          text \"Amount\"\n", "")
+            .replace(
+                "      section:",
+                "      section:\n        row:\n          text \"Amount\"",
+            ),
+    ] {
+        assert_eq!(
+            contract::compile(&other).unwrap_err().id,
+            "lower-grouped-list"
+        );
     }
 }

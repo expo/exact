@@ -383,6 +383,36 @@ fn the_views_check_refuses_views_left_in_the_runtime() {
     assert!(reading.views.is_empty(), "{reading:?}");
 }
 
+#[test]
+fn fullscreen_entry_keeps_the_press_synchronous_but_exit_can_split() {
+    let pages: String = (1..8)
+        .map(|n| format!("  page{n} \"/p{n}\" render=build\n"))
+        .collect();
+    for (command, split) in [
+        ("requestFullscreen(\"player\")", false),
+        ("exitFullscreen()", true),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+{pages}
+component App:
+  action change:
+    {command}
+  action next:
+    nav = push(nav, "/p1")
+  view:
+    column id="player":
+      button "Full screen" press=change
+      button "Next" press=next
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert_eq!(crate::regions::data_eligible(&plan), split, "{command}");
+    }
+}
+
 /// An app that only reads data is admitted by the data rule.
 #[test]
 fn a_routed_app_that_only_reads_is_admitted() {
@@ -845,6 +875,7 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
             std::fs::read_to_string(site(&split_temp).join(url.trim_start_matches('/'))).unwrap()
         };
         let runtime = read(regions["continuation"].as_str().unwrap());
+        assert_eq!(runtime.contains("v[2]=!v[2]"), app == READ, "{app}");
         let library = unwrapped(statements(library_of(&runtime).unwrap()));
         let templates = regions["templates"].as_object().unwrap().values();
         let views = views(templates.map(|path| read(path.as_str().unwrap())));

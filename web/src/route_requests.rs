@@ -498,9 +498,8 @@ const LAUNCH_TAKE_KEYED: &str = "const {request,forced=false}=entry,held=launch?
 
 // A visible document can outlive a navigation whose signal never aborts.
 const STARTUP_BOUNDARY: &str = concat!(
-    "let adoption,cold;function startupBoundary(activate){",
+    "let adoption=true,cold;function startupBoundary(activate){",
     "if(document.hidden||document.prerendering)return;",
-    "if(activate)adoption=true;",
     "/*control.entry*/let resume=activate;let timer=setTimeout(open);let held;",
     "const listener=new AbortController(),options={signal:listener.signal,capture:true};",
     "/*control.wake*/function open(event){",
@@ -587,9 +586,9 @@ pub(crate) fn startup_activation(
     js.push_str("function activate(){try{if(routeOpen())return;");
     js.push_if(guards, "routeGuardEnforce();");
     js.push_if(scroll, "startupScroll=startupScroll?.();");
-    if cold_patch {
-        js.push_str("adoption=undefined;");
-    } else {
+    // The browser owns links until the view has been prepared. The cold patch
+    // prepares it inside the first turn, which can still refuse.
+    if !cold_patch {
         js.push_str(adoption);
         js.push_str("adoption=undefined;");
     }
@@ -609,22 +608,21 @@ pub(crate) fn startup_activation(
             js.push_str("coldPatch=true;try{");
         }
     }
-    if controls.ordinary {
+    if controls.ordinary || !early {
         js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
+        js.push_if(cold_patch, "adoption=undefined;");
         js.push_if(early, "controlActivate();");
         js.push_if(restore_controls, "if(controlRestored)controlSnapshot();");
-    } else if early {
+    } else {
         crate::control::admission::writer();
         js.push_str("const refused=turn(()=>{})==='CommitRefused';");
+        js.push_if(cold_patch, "if(!refused)adoption=undefined;");
         js.push_if(
             restore_controls,
             "if(!refused&&controlRestored)controlSnapshot();",
         );
         controls.finish_adoption(js, cold_press, "refused");
         js.push_str("if(refused)throw turn.error;");
-    } else {
-        js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
-        js.push_if(restore_controls, "if(controlRestored)controlSnapshot();");
     }
     js.push_if(cold_patch, "}finally{coldPatch=false;}");
     js.push_str("}finally{cold=null;");
@@ -777,7 +775,7 @@ pub(crate) fn wire_transport(
         (carrier.as_str(), "", "entry.controller.abort();")
     };
     let mut source = source.to_owned();
-    for (anchor, content) in [
+    source.patch_all(&[
         ("/*request.factory*/", prepare.as_str()),
         ("/*request.encode*/", encode),
         ("/*request.transport*/", direct),
@@ -785,9 +783,7 @@ pub(crate) fn wire_transport(
         ("/*request.grant*/", grant),
         ("/*request.send*/", &send),
         ("/*request.decode*/", decode.as_str()),
-    ] {
-        source.patch(anchor, content)?;
-    }
+    ])?;
     const RETIRE: &str = "entry.controller/*request.retire*/.abort();";
     if source.matches(RETIRE).count() != 2 {
         return Err("Restore both request retirement hooks".into());

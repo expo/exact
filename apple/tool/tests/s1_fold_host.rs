@@ -655,14 +655,14 @@ struct FoldHostProbeMain {
     view.frame.size.height = 441
     view.scheduleViewportUpdate()
     view.applyingFieldRevision = true
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(view.viewportUpdatePending, "resize lost during an edit")
     view.applyingFieldRevision = false
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(probe_last_sample().height == 441 && !view.viewportUpdatePending, "delayed keyboard viewport")
     view.frame.size = CGSize(width: 950, height: 486)
     view.scheduleViewportUpdate()
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(probe_last_sample().width == 951 && view.viewportUpdatePending, "published a transient width")
     view.frame = original
     view.publishPendingViewport()
@@ -1180,6 +1180,7 @@ struct FoldHostProbeMain {
     check(view.scrollInsets.applied.isEmpty && view.scrollInsets.routes.isEmpty,
       "outgoing list left a contribution on a reusable id")
     rotatingOwner()
+    keyboardPages()
     unchangedPlacement()
     movingScrollGroup()
     movingUnreportedGroup()
@@ -1230,8 +1231,8 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             .find("extension SessionView: UIScrollViewDelegate")
             .unwrap()];
     let hooks = include_str!("../src/build/window_hooks.rs");
-    let clip = &hooks[hooks.find("@MainActor func stripBacking").unwrap()
-        ..hooks.find("@MainActor func scrollPaddingHook").unwrap()];
+    let clip = &hooks[hooks.find("@MainActor func stripBacking").unwrap()..];
+    let clip = clip.split_once("\n\"#").unwrap().0;
     let completion = &reports[..reports.find("struct ScrollReport").unwrap()];
     let axis =
         format!("typealias ReportingScrollBase = UIScrollView\n\n{completion}\n{clip}\n{axis}");
@@ -1247,7 +1248,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     );
     let anim = include_str!("navigation/FoldLayoutAnimation.swift");
     let (geometry, _) = include_str!("../../motion/ReorderGesture.swift")
-        .split_once("@MainActor\nprivate func reorderLiftRect")
+        .split_once("@MainActor\nclass ReorderGrip")
         .unwrap();
 
     let tmp = tempfile::tempdir().unwrap();

@@ -11,7 +11,9 @@
     public *;
 }
 -keep class exact.android.ChildOrder
+-keep class exact.android.MaterialBackdrop
 -keep class exact.android.GestureController$ScaleSlot
+-keep class exact.android.ProgressKt
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.ExactActivity {
     public *;
@@ -27,6 +29,9 @@
     public static native <methods>;
 }
 -keep class exact.android.WallClockNative {
+    public static native <methods>;
+}
+-keep class exact.android.MotionNative {
     public static native <methods>;
 }
 -keep class exact.android.PageNative {

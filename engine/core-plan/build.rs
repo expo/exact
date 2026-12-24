@@ -6,6 +6,8 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 
 #[path = "src/paint_field.rs"]
 mod paint_field;
+#[path = "../../plan/build/product.rs"]
+mod product;
 
 macro_rules! admission {
     (
@@ -18,10 +20,12 @@ macro_rules! admission {
         constructs { $(($key:literal, $lower:expr),)* }
         unread { $($unread:ident,)* }
         plain_text_none { $($none:ident $(=> uikit($uikit_node:ident))?,)* }
+        property_guards { $(($property:ident, $read:ident),)* }
         guards { $(($guarded:ident, $call:ident),)* }
         lists { $(($list:literal, $list_rule:expr),)* }
         mutation_work { $($mutation:literal,)* }
         native { $($native:literal,)* }
+        localized { $($locale:literal,)* }
         appkit_selection { $($selection:literal,)* }
         field_events { $($field:literal,)* }
     ) => {
@@ -101,15 +105,22 @@ macro_rules! admission {
             writeln!(out, "pub(crate) const VISIBILITY_ID: u16 = {};\npub(crate) const VISIBILITY_KEY: &str = \"style.{}\";",
                 HIDDEN_TEXT_STYLE as u16, HIDDEN_TEXT_STYLE.name()).unwrap();
             out.push_str("#[cfg(exact_native)] pub(crate) fn native_reader(prop: u16) -> u8 { match prop {\n");
+            let field_length = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                || env::var_os("CARGO_CFG_EXACT_FIELD_LENGTH").is_some();
+            let readers = |out: &mut String| {
+                $($(if field_length || PropId::$reader != PropId::Maxlength {
+                    writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();
+                })*)*
+            };
             if native {
-                $($(writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();)*)*
+                readers(&mut out);
             }
             if metadata {
                 $($(writeln!(out, "{} => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
             }
             out.push_str("_ => 0, } }\n");
             out.push_str("pub(crate) fn native_reader_for(prop: u16, metadata: bool) -> u8 { match prop {\n");
-            $($(writeln!(out, "{} => {},", PropId::$reader as u16, $bit).unwrap();)*)*
+            readers(&mut out);
             $($(writeln!(out, "{} if metadata => {},", PropId::$scene_reader as u16, $scene_bit).unwrap();)*)*
             out.push_str("_ => 0, } }\n");
             writeln!(out, "pub const DELIVERY_CHECK: &str = {DELIVERY_CHECK:?};\npub const DELIVERY_CHECK_KEY: &str = \"command.{DELIVERY_CHECK}\";").unwrap();
@@ -127,11 +138,15 @@ macro_rules! admission {
                 writeln!(out, "({id}, {kind}),").unwrap();
             }
             out.push_str("];\n");
+            writeln!(out, "pub(crate) const LOCALIZED: &[&str] = &{:?};", &[$($locale),*]).unwrap();
             writeln!(out, "pub(crate) const APPKIT_SELECTION: &[&str] = &{:?};", &[$($selection),*]).unwrap();
             unread(&mut out, &[$(StyleId::$unread),*], &[$(StyleId::$none),*]);
             out.push_str("pub(crate) fn uikit_none(node: u8, style: u16) -> bool { match style {\n");
             $($(writeln!(out, "{} => node == {},", StyleId::$none as u16, NodeType::$uikit_node as u8).unwrap();)?)*
             out.push_str("_ => false, } }\n");
+            out.push_str("pub(crate) const PROPERTY_GUARDS: &[(u16, u64)] = &[\n");
+            $(writeln!(out, "({}, exact_plan::Stdlib::{} as u64),", PropId::$property as u16, stringify!($read)).unwrap();)*
+            out.push_str("];\n");
             out.push_str("pub(crate) const GUARD_CALLS: &[(u16, exact_plan::Stdlib)] = &[\n");
             $(writeln!(out, "({}, exact_plan::Stdlib::{}),", StyleId::$guarded as u16, stringify!($call)).unwrap();)*
             out.push_str("];\n");
@@ -155,6 +170,10 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_localized)");
+    if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() {
+        println!("cargo:rustc-cfg=exact_localized");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
@@ -187,12 +206,15 @@ fn main() {
     writeln!(out, "pub const HEADING_LEVEL: [u32; 2] = {bounds};").unwrap();
     println!("cargo:rustc-check-cfg=cfg(exact_delivery_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
+    println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
@@ -266,6 +288,10 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
+    let (_, _, field_defaults) = product::selected("../../plan");
+    if !field_defaults {
+        tables.retain(|t| t["default_extension"] != true);
+    }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);
     }

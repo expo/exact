@@ -77,23 +77,19 @@ component A:
 ### `syntax-child-request-place`
 
 ```contract
-type S = {
-  id: string,
-}
-component A:
-  state ks = ["a"]
+component App:
   view:
     column:
-      for k in ks key=k:
+      for id in [1, 2] key=id:
         Row()
 component Row:
-  resource s = s() as shape S
+  mutation saved as shape string
   view:
-    text s.id
+    text "Ready"
 ```
 
 ```text
-9:9 [syntax-child-request-place] `Row` owns a request (a `resource` or `mutation`), and this use sits in a `for` row, an optional `match` arm or a tab panel, whose instances no root row can own yet: use `Row` outside them or under an `if` or a view `match` arm, or declare the request in the root and pass its value and the actions that send it as props
+5:9 [syntax-child-request-place] `Row` owns mutation `saved`, which can finish after this use unmounts. Declare it in the root and pass the action that sends it as a prop.
 ```
 
 ### `syntax-persist-derive`
@@ -145,6 +141,26 @@ component Label:
 
 ```text
 4:7 [syntax-missing-provide] `Label` injects `accent`, and no component above this use provides it: in this component or one that uses it, write a `provide` section with `accent = …` indented under it
+```
+
+### `syntax-slot-name-taken`
+
+```contract
+component App:
+  provide:
+    tone = "light"
+  view:
+    Group():
+      text "Item"
+component Group:
+  slot:
+    tone = "dark"
+  view:
+    children
+```
+
+```text
+5:5 [syntax-slot-name-taken] `Group` exposes `tone` already supplied here. Rename the slot bindings and their matching injects.
 ```
 
 ### `syntax-provide-in-view`
@@ -207,7 +223,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-empty-block`
@@ -477,6 +493,19 @@ component A:
 6:5 [syntax-expected-statement] write `play()` to call the action or command `play`; a name alone is not a statement (`play = expr` assigns a state)
 ```
 
+### `syntax-refused-idiom`
+
+```contract
+component A:
+  state name: string? = none
+  view:
+    text (name?.toUpperCase() ?? "anonymous")
+```
+
+```text
+4:17 [syntax-refused-idiom] `?.` reads a field, and `toUpperCase(…)` is a call: write `match x { case some(v) => some(v.toUpperCase(…)), case none => none }`
+```
+
 ### `syntax-resource-for-with`
 
 ```contract
@@ -703,6 +732,19 @@ component A:
 
 ```text
 4:11 [type-match-subject] `match` needs an option, given `number`
+```
+
+### `type-not-a-record`
+
+```contract
+component A:
+  state name: string? = none
+  view:
+    text `${name?.length ?? 0}`
+```
+
+```text
+4:19 [type-not-a-record] `?.` reads a record's field, and `string` has none: write `match x { case some(v) => some(v.length), case none => none }`
 ```
 
 ### `type-prop`
@@ -1034,7 +1076,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-handler-payload`
@@ -1306,6 +1348,26 @@ component A:
 4:17 [type-arrow-parameters] a `map` callback takes the item and its index, two different names at most: `(item, index) => …`
 ```
 
+### `type-match-unreachable`
+
+```contract
+component A:
+  state note: string? = none
+  view:
+    column:
+      match note:
+        some(text):
+          text text
+        _:
+          text "Empty"
+        none:
+          text "None"
+```
+
+```text
+10:9 [type-match-unreachable] match arm is unreachable after wildcard `_`
+```
+
 ### `type-callback-view`
 
 ```contract
@@ -1393,7 +1455,7 @@ component A:
 ```
 
 ```text
-6:14 [type-record-missing] `Fields(…)` names every field, and `pinned` is missing: a field is never defaulted; `base with { field: value }` copies the rest from `base`
+6:14 [type-record-missing] `pinned` is missing from `Fields(…)`. Supply fields with no declared default or use `base with { field: value }` to copy the rest from `base`
 ```
 
 ### `type-record-unknown-field`
@@ -1903,6 +1965,25 @@ component App:
 
 ```text
 4:7 [route-parent-param] edit cannot supply its parent's parameters
+```
+
+### `route-param-type`
+
+```contract
+routes nav:
+  home "/"
+  item "/item/:id" Item
+component App:
+  view:
+    main:
+      outlet
+component Item(id: number):
+  view:
+    text(`Item ${id}`)
+```
+
+```text
+3:3 [route-param-type] `Item` takes `id: number`, but `:id` on route `item` is a `string`: write `:id: uint`, or declare `id: string`
 ```
 
 ### `route-pattern`
@@ -2432,7 +2513,7 @@ component A:
 ```
 
 ```text
-7:22 [lower-reorder-collection] `reorderdrop` reorders a virtualized list's rows, and every host drags only those: write `list virtualized=true` with one `for`, and give each row a handle with `reorderFor` naming the list's `id`; on a list that is not virtualized it would never fire
+7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
 ```
 
 ### `lower-media-session`
@@ -2678,6 +2759,20 @@ component A:
 
 ```text
 1:1 [contract-use-unresolved] `use Row from "./row.contract"` needs this file's own path to resolve: compile it with `contract build <file>` (`compile_path`)
+```
+
+### `contract-match-arms`
+
+```contract
+component A:
+  state note: string? = none
+  derive label = match note { case some(text) => text }
+  view:
+    text label
+```
+
+```text
+3:18 [contract-match-arms] `match` on an option needs `case none`, or `case _` for the rest
 ```
 
 ### `contract-sequence-body`

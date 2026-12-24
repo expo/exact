@@ -8,6 +8,47 @@ use crate::ast::{Attr, Binding, Expr, Node, Param, Stmt, TypeExpr};
 use crate::Span;
 use std::collections::BTreeMap;
 
+/// A scalar field initializer, checked where the shape is declared.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldDefault {
+    /// The literal before lifting it into an option.
+    pub literal: FieldLiteral,
+    /// Whether the field is optional.
+    pub optional: bool,
+    /// The first token of the literal.
+    pub span: Span,
+}
+
+/// The literal forms supported at all record boundaries.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldLiteral {
+    /// A truth value.
+    Bool(bool),
+    /// Keep the digits for collections whose keys distinguish numeric spellings.
+    Number(f64, String),
+    /// Unescaped string contents.
+    String(String),
+}
+
+impl FieldDefault {
+    /// The value checked at the declaration and supplied to an omitted argument.
+    pub fn expression(&self) -> Expr {
+        let scalar = match &self.literal {
+            FieldLiteral::Bool(value) => Expr::Bool(*value, self.span),
+            FieldLiteral::Number(value, _) => Expr::Number(*value, self.span),
+            FieldLiteral::String(value) => Expr::Str(value.clone(), self.span),
+        };
+        if self.optional {
+            Expr::Some(Box::new(scalar), self.span)
+        } else {
+            scalar
+        }
+    }
+}
+
+/// Field literals keyed by their scoped shape and member names.
+pub type FieldDefaults = BTreeMap<(String, String), FieldDefault>;
+
 /// Synthetic attribute carrying `style=[...]` composed styles until post-merge normalization.
 pub const STYLE_LIST_ATTR: &str = "@style-list";
 
@@ -94,6 +135,32 @@ impl MatchPattern {
     }
 }
 
+impl std::fmt::Display for MatchPattern {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Variant {
+                qualifier,
+                variant,
+                bindings,
+            } => {
+                if let Some(qualifier) = qualifier {
+                    write!(f, "{qualifier}.")?;
+                }
+                f.write_str(variant)?;
+                if bindings.is_empty() {
+                    return Ok(());
+                }
+                write!(f, "({})", bindings.join(", "))
+            }
+            Self::StrLits(values) => {
+                let quoted: Vec<_> = values.iter().map(|v| format!("{v:?}")).collect();
+                f.write_str(&quoted.join(" | "))
+            }
+            Self::Wildcard => f.write_str("_"),
+        }
+    }
+}
+
 /// One arm of an [`crate::ast::Expr::EnumMatch`] (`LLP 1196` D2b, `LLP 1223.001` D6).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumMatchArm {
@@ -136,6 +203,8 @@ pub struct VNextSyntax {
     pub media_viewport: Option<String>,
     /// Default prop expressions keyed by `(component_name, prop_name)`.
     pub prop_defaults: BTreeMap<(String, String), Expr>,
+    /// Default shape field literals keyed by `(shape_name, field_name)`.
+    pub field_defaults: FieldDefaults,
     /// Shorthand string-vocabulary enums (`enum Sort = *"featured" | "price-asc"`).
     pub enum_vocabs: BTreeMap<String, EnumVocab>,
     /// Inline bounded scalar refinements (`number where lo..hi`, `string where !isEmpty`).
@@ -152,6 +221,9 @@ pub struct VNextSyntax {
     pub assert_scenarios: Vec<AssertScenarioDecl>,
     /// Source-resident component preview declarations (`preview "Name" (...)`).
     pub previews: Vec<PreviewDecl>,
+    /// Root providers synthesized for omitted actions in a verified preview.
+    /// A slot can supply the real action in its own fill.
+    pub preview_fallbacks: std::ops::Range<usize>,
     /// Explicit root & capability header (`app Root uses [...]`).
     pub app: Option<AppDecl>,
     /// Spans of dev-only typed holes (`?`) written in the file.
@@ -211,6 +283,7 @@ impl VNextSyntax {
     pub fn extend(&mut self, other: Self) {
         self.element_media |= other.element_media;
         self.prop_defaults.extend(other.prop_defaults);
+        self.field_defaults.extend(other.field_defaults);
         self.enum_vocabs.extend(other.enum_vocabs);
         self.refinements.extend(other.refinements);
         self.fragments.extend(other.fragments);

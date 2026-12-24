@@ -4,7 +4,6 @@
 //! height is then added up from the layouts of its items.
 use super::support::grows;
 use super::*;
-use crate::fast_path::in_flow;
 
 /// How deep growing items inside each other are followed.
 const LEVELS: u8 = 16;
@@ -118,8 +117,8 @@ pub(super) fn lay_out_grower(
     guard: &mut PrebuiltGuard<'_>,
     m: &ContainerMetrics,
     env: EnvRevision,
-    provisional: Option<EstimateRevision>,
     ctx: &StepContext<'_>,
+    calc: &CalcTable,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
@@ -140,16 +139,7 @@ pub(super) fn lay_out_grower(
         it.target = unit(left);
         let space = child_layout_space(env, m, it, true, None);
         let id = resolve_flex_child_container(
-            it,
-            idx,
-            &space,
-            provisional,
-            prev,
-            None,
-            ctx,
-            cold,
-            budget,
-            depth,
+            it, idx, &space, prev, None, ctx, calc, cold, budget, depth,
         )?;
         let settled = it.read_layout(arena, id, cs);
         guard.set(idx, id);
@@ -166,16 +156,7 @@ pub(super) fn lay_out_grower(
         space.percent_basis = m.item_basis;
         let again = guard.ids[idx];
         let id = resolve_flex_child_container(
-            it,
-            idx,
-            &space,
-            provisional,
-            prev,
-            again,
-            ctx,
-            cold,
-            budget,
-            depth,
+            it, idx, &space, prev, again, ctx, calc, cold, budget, depth,
         )?;
         let laid_out = it.read_layout(arena, id, cs);
         guard.set(idx, id);

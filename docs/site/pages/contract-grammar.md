@@ -176,8 +176,6 @@ component App:
       button("Rate it 5", press=rate)
 ```
 
-The web refuses this example because `rate` changes the record `book`. See [Restrictions on the web](#restrictions-on-the-web).
-
 - Build a record with its type's name and every field: `Book(title="Dune", rating=4)`. A missing field is refused (`type-record-missing`). Contract has no `{ … }` record literal.
 - An enum's cases start with a capital letter and can carry fields. A string enum lists quoted strings instead, and `*` marks its default.
 - After `=` you can also indent one member per line, each with an optional leading `|`. The old headers `shape Name:` and `enum Name:` are refused (`syntax-legacy-shape`, `syntax-legacy-enum`).
@@ -255,7 +253,7 @@ source-line = ( "url" STRING
 | `next from "/cursor" query "cursor"` | Reads the next cursor at the given JSON Pointer and sends it as a query parameter. Use a separate `pointer` for the items. |
 | `max-pages 25` | Limits a source with `next` to 25 pages. The default is 50 and the range is 1 to 1,000. |
 
-Only `header` can appear more than once in a source. [Resources and mutations](contract.md#resources-and-mutations) shows `source` and `api` in an app. Use `as remote X3RS` for a [server-driven screen](sdui.md) over HTTPS.
+Only `header` can appear more than once in a source. [Resources and mutations](contract.md#resources-and-mutations) shows `source` and `api` in an app. The [server-driven UI demo](sdui.md) declares a source with `as remote X3RS`. On the web, [mount the screen with a script](server-driven-ui.md#draw-the-screen). The declaration alone does not fill a `remote-surface`.
 
 ### collection
 
@@ -397,8 +395,11 @@ component Edit(id: number):
 ```
 
 - `:id` in a path is a parameter, and the route's component takes it as a prop of the same name. It is a `string` unless you type it as `uint`, `int`, `bool` or an enum: `/item/:id: uint`.
+- A `number` or `Id<Book, number>` prop requires a `uint` or `int` parameter. A `bool` prop requires a `bool` parameter. A `string` or `Id<Book>` prop takes the decoded text of any parameter, including an enum. Use `formatId(id)` to display either kind of ID. A route always passes a value, so the prop cannot be optional. A mismatch gives `route-param-type`.
 - An indented route opens on top of the one above it. Repeat the parent's parameters with their types, as `edit` does.
-- `search "/search" ?q: string = "" Search` declares a query parameter, which is also a prop. Separate two with `&`.
+- `search "/search" ?q: string = "" Search` declares a query parameter that supplies the `q` prop. Separate two with `&`. Give path and query parameters distinct names.
+- The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
+- If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`).
 - The status of a redirect is 301, 302, 307 or 308, and 302 unless you set it.
 
@@ -832,7 +833,7 @@ list       = "[" [ expr { "," expr } [ "," ] ] "]" ;
 args       = arg { "," arg } [ "," ] ;
 arg        = expr | NAME "=" expr | arrow ;
 arrow      = ( NAME | "(" [ NAME { "," NAME } ] ")" ) "=>" expr ;
-match-expr = "match" expr "{" "case" pattern "=>" expr { "," "case" pattern "=>" expr } [ "," ] "}" ;
+match-expr = "match" expr "{" "case" pattern "=>" expr { [ "," ] "case" pattern "=>" expr } [ "," ] "}" ;
 match-block = "match" expr block( [ "case" ] pattern ":" expr NL ) ;
 pattern    = "some" "(" NAME ")" | "none"
            | [ NAME "." ] NAME [ "(" binding { "," binding } ")" ]
@@ -846,7 +847,9 @@ binding    = NAME | "_" ;
 
 ### match
 
-A `match` must cover each case (`type-match-nonexhaustive`), and `_` covers the rest. An option has the cases `some(x)` and `none`. A string enum's cases are strings, which `|` can join. `match` does not take a number: compare it with `==`.
+A `match` must cover every case. Write cases in any order, with `_` last to cover the rest. A string enum's cases are strings, which `|` can join. A plain string needs a final `_` (`type-match-nonexhaustive`). Compare numbers with `==`.
+
+An option has two cases, `some(x)` and `none`. You can replace the second case with `_`. For example, `match note { case none => "Empty", case _ => "Saved" }` tests for a value without naming it. Cover both cases (`contract-match-arms`) unless this is a view, where omitting `none` draws nothing for a missing value.
 
 ```contract
 enum Size = Small | Medium | Large
@@ -873,16 +876,15 @@ component App:
       button("Grow", press=grow)
 ```
 
-The web refuses this example because `grow` changes both inputs to the label, the enum `size` and the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
-
-Use the form in braces anywhere an expression goes. For an option, put `case some(x)` first and `case none` second. An indented `match` expression works for an enum as the result of a `fn` block or one of its `if` branches.
+Use the form in braces anywhere an expression goes. An indented `match` expression works as the result of a `fn` block or one of its `if` branches.
 
 ### Options
 
 `T?` is a value that can be missing. Contract does not convert between `T` and `T?`:
 
 - Write `some(3)` to store a value in an option (`type-assign`).
-- Read it with `match`, with `x ?? fallback`, or with `x?.field`, which is itself an option.
+- Read it with `match`, `x ?? fallback` or `x?.field`. A chain such as `x?.a?.b` gives one option. It gives `none` if `x`, `a` or `b` is `none`.
+- `?.` reads fields only. Use `match` to call a method or read the length of a string or list. For example, `match x { case some(v) => some(v.length), case none => none }` gives the length when `x` is present.
 - `x.isSome()` and `x.isNone()` test it.
 - `xs.at(i)`, `xs.find(…)` and other lookups return an option. `xs[i]` is refused (`syntax-refused-idiom`).
 
@@ -891,6 +893,10 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 ### Records and lists
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
+
+A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
+
+Give the size in bytes, dimensions in pixels and duration in seconds. Use `none` for unknown dimensions or duration. Building or updating a `Picked` record does not read the file or grant access to it.
 
 List methods leave the original list unchanged. Use `xs.concat([x])`, `xs.append(x)` or `xs.prepend(x)` instead of a spread. `xs.prepend(x, 20)` also keeps only the first 20 items.
 
@@ -960,11 +966,39 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | --- | --- |
 | `persist`, `tool` | The root component (`type-persist-child`, `tool-root`). |
 | `routes`, `app` | Once in an app. |
-| A child's `resource` or `mutation` | Not when the child is in a `for` row, a case of an option `match` or a tab panel (`syntax-child-request-place`). |
-| A child's `task` | Not in those places, nor in a route's screen (`syntax-child-request-place`). |
+| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm or a tab panel cannot own it. |
+| A child's `mutation` | At a use that stays mounted for the session (`syntax-child-request-place`). |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. A row, an option `match` arm, a tab panel or a route screen cannot own it. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 If a child cannot own a request or task, declare it in the root and pass the value or action as a prop.
+
+#### A read per keyed row
+
+Keep a screen's read in the component that shows the answer. Give each live screen a unique key. Swapping two screens keeps both requests. Removing a key cancels its request and discards its answer. Opening that key again starts a fresh read.
+
+```contract
+source load(id: number) -> string:
+  url "https://example.invalid/item/{id}"
+
+component App:
+  state ids = [1, 2]
+  view:
+    column:
+      for id in ids key=id:
+        Item(id=id)
+
+component Item(id: number):
+  resource name = load(id) as shape string
+  view:
+    text name
+```
+
+The child must stay mounted for the whole row. Use one `for` outside other branches and loops, without virtualization. The key, request arguments and `when` condition can use the item and values available at the root. Keep the index, row state and other row answers out of them.
+
+A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
+
+Read the value directly. To show when a read is idle, test its `when` condition in the view. For shared status, outcome matching or refresh, declare a list resource in the root. Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
 
 ### Accessible controls
 
@@ -973,10 +1007,7 @@ If a child cannot own a request or task, declare it in the root and pass the val
 
 ### Restrictions on the web
 
-The web compiler turns an app into a static page with a small script, and refuses state that the script cannot hold (`web.static-required`):
-
-- The compiler can render [text from a record](contract.md#records) or [an enum](contract.md#match) at build time when it reads only root state that never changes. For values the script must update, keep each field in its own state or use a string enum. A list of records is fine.
-- For an option that can change, use a `match` in the view. The script cannot update a `??` or `match` expression over that option.
+The web compiler turns an app into a page with the smallest script that its actions need, and refuses what a script cannot do yet (`web.static-required`). For example, some attributes cannot read state. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
 
 `exact check web` points to the expression or action the compiler cannot translate.
 
@@ -1055,7 +1086,7 @@ The compiler has 102 tags, including the headings `h1` to `h6`. Other tags with 
 | `video` | A video. | Web, iOS, macOS, Android |
 | `audio` | A sound with playback events. | Web, iOS |
 | `canvas` | A surface that a module or a game draws. | macOS, Android. The web needs a module or a game that draws it. |
-| `iframe` | Another page. Set `sandbox`. | Web, Android. macOS takes only a local HTML file. |
+| `iframe` | Another page. Set `sandbox`. | Web, Android. macOS takes a local HTML file or a `data:text/html` URL. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
 ### SVG
@@ -1150,7 +1181,7 @@ An element accepts `@media` with `min-width` or `max-width`. Put `prefers-reduce
 
 ### Popover position-area
 
-`position-area` places a popover beside the button that opens it. The web, iOS, macOS and Android accept it, and Linux refuses it.
+`position-area` says which side of its button a [popover](interactions.md#popovers) opens on. The web follows it. iOS, macOS and Android accept every value and place the popover themselves. Linux accepts only `right span-bottom`, on a menu.
 
 | Side | Values |
 | --- | --- |
@@ -1229,7 +1260,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
-| `contextmenu` | Any element | | `PointerEvent` | All five. The web refuses the record. |
+| `contextmenu` | Any element | | `PointerEvent` | All five |
 | `dblclick`, `longpress` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `swipeleft`, `swiperight` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
@@ -1254,7 +1285,7 @@ These events end a drag that resizes or moves an element:
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five on a virtualized `list`. The web refuses it on a `scroll`. |
+| `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five |
 | `scrollend` | `scroll`, `list` | | | All five |
 | `scrolldragstart` | `scroll` | | | iOS |
 | `scrolldragend` | `scroll` | | `ScrollDragEvent` | None yet |
@@ -1271,13 +1302,17 @@ These events end a drag that resizes or moves an element:
 | `dragstart`, `dragend` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
 | `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. |
 | `drop` | An element with `dropAccept` | | `DragEvent` | iOS, macOS, Android, Linux. The web accepts it without `dropAccept`, and its record only in an app with a module that picks files. |
-| `reorderdrop` | A virtualized `list` | `item: string`, `before: string?` | `ReorderEvent` | All five |
+| `reorderdrop` | A vertical virtualized `list` | `item: string`, `before: string?` | `ReorderEvent` | All five |
+| `reorderdrop` | A [fully mounted grid of tiles](interactions.md#reorder-a-grid-of-tiles-on-the-web) | `item: string`, `before: string?` | `ReorderEvent` | Web |
 
 ### Clipboard
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `copy`, `cut`, `paste` | The focused element | | `ClipboardEvent` | None yet |
+| `copy`, `cut` | The focused element | | `ClipboardEvent` | None yet |
+| `paste` | A `textarea` or text `input` | | `ClipboardEvent` | macOS |
+
+`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. Each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. A picture arrives as `image.png`. The system clears these copies, so move the ones the app keeps. A `password`, `search` or `multiple` input refuses `paste`.
 
 To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
@@ -1286,7 +1321,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All five |
-| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS. The web refuses the record. |
+| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
 | `navigate` | The root with `navigationKey` | `location: string`, which the action can leave out | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |
@@ -1295,12 +1330,12 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
-| `load` | `image`, `iframe` | | All five on an `image`. Web and Android on an `iframe`. |
+| `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. |
 | `error` | `image`, `video`, `audio` | `message: string` | iOS, macOS, Android and Linux on an `image`. Web on a `video` or `audio`. |
 | `loadedmetadata`, `canplay`, `play`, `playing`, `pause`, `waiting`, `ended`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number` | Web |
 | `durationchange` | `video`, `audio` | `duration: number` | Web |
-| `fullscreenchange` | `video` | `fullscreen: bool` | Web |
+| `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
 | `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | None yet |
 | `pictureinpictureerror` | `image` | `message: string` | None yet |
 | `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack`, `stop` | `video` or `audio` with `metadata` | Record: `MediaSessionActionDetails` | None yet |
@@ -1311,12 +1346,22 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `message` | `canvas`, `iframe` | `data: string` | | macOS and Android. On the web, an `iframe` needs a separately hosted page. |
-| `navigate` | `iframe` | | `FrameNavigation` | Android |
+| `navigate` | `iframe` | | `FrameNavigation` | macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | None yet |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
 | `download` | `iframe` | | `FrameDownload` | None yet |
 | `capture` | `iframe` | | `FrameCapture` | None yet |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
+
+On macOS, `navigate=` requires a passive frame with `sandbox=""` and no `message=` or `close=` handler. When someone clicks an HTTP or HTTPS link that targets the same frame, the action receives the link in `e.destination`. The frame blocks the navigation even without `preventDefault()`. The message stays visible and the committed URL in `e.url` stays `about:blank`. To open the link in the default browser, call `openURL` in the action.
+
+```contract
+component App
+  action follow(e: FrameNavigation)
+    openURL(e.destination)
+  view
+    iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" navigate=follow
+```
 
 ### Event records
 
@@ -1334,7 +1379,7 @@ The fields of each record, in order. A field is a `number` unless the table says
 | `Geometry` | `x`, `y`, `width`, `height`, `provisional`, `unavailable` (bool) |
 | `MarkdownSelection` | `formats` (string), `mixed` (bool), `link`, `unavailable`, `atom` (string) |
 | `AtomEvent` | `kind`, `source`, `href` (string), `start`, `end`, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool) |
-| `Picked` | `path`, `name`, `type` (string), `size`, `width`, `height`, `duration` (`number?`) |
+| [`Picked`](#records-and-lists) | `path`, `name`, `type` (string), `size` (number), `width`, `height`, `duration` (`number?`) |
 | `ScrollEvent` | `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth`, `clientHeight`, `firstVisibleKey` (`string?`), `firstVisibleOffset` |
 | `ScrollDragEvent` | `velocityX`, `velocityY`, `targetLeft`, `targetTop` (`number?`) |
 | `DOMRectReadOnly` | `x`, `y`, `width`, `height`, `top`, `right`, `bottom`, `left` |
@@ -1422,9 +1467,15 @@ A host can accept a command and do nothing. For example, `haptic` plays only on 
 | `close()` | Closes the window. | iOS, macOS, Android, Linux |
 | `hideWindow()` | Hides the window. | macOS |
 | `setWindowOpacity(value)` | Sets the window's opacity, from 0 to 1. | macOS |
-| `exitFullscreen()` | Leaves full screen. | macOS |
+| `exitFullscreen()` | Leaves full screen for the app's element on the web or the window on macOS. | Web, macOS |
 
 ### Links, sharing and files
+
+To resume an action when a reader closes a web page, use
+[`openBrowser(url=link)`](../../@main/modules/PACKAGES.md#exactin-app-browser)
+from `@exact/in-app-browser`. It opens Safari on iOS, a Custom Tab on Android
+or a new tab on the web. On macOS it hands the link to the default browser
+and returns immediately.
 
 | Command | Does | Hosts |
 | --- | --- | --- |
@@ -1463,7 +1514,7 @@ A host can accept a command and do nothing. For example, `haptic` plays only on 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `load(id)`, `fastSeek(id, seconds)` | Loads a `video` or `audio` again, or moves it to a time. | None yet |
-| `requestFullscreen(id)` | Shows a `video` full screen. | None yet |
+| `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. | None yet |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |
 | `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Changes and stops sounds. | None yet |

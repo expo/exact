@@ -24,6 +24,22 @@ fn wake_needs_both_sides_of_the_reader_only_when_selected() {
 }
 
 #[test]
+fn only_progress_apps_ship_the_canvas_indicator() {
+    for (control, required) in [("progress", true), ("text \"Hello\"", false)] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
+        for present in [false, true] {
+            let mut dex = std::collections::HashSet::new();
+            if present {
+                dex.insert("exact.android.ProgressKt".to_string());
+            }
+            assert_eq!(verify(&plan, false, &dex, "").is_ok(), required == present);
+            dex.insert("exact.android.ProgressStubKt".to_string());
+            assert!(verify(&plan, false, &dex, "").is_err());
+        }
+    }
+}
+
+#[test]
 fn only_date_apps_ship_the_native_picker() {
     for (control, required) in [
         ("text \"Hello\"", false),
@@ -196,5 +212,25 @@ fn seeded_page_bridge_must_match_the_fields_android_publishes() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn seeded_motion_bridge_matches_the_viewport_fields() {
+    let dex = ["exact.android.MotionNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_MotionNative_set";
+    for (field, required) in [
+        ("width: number", false),
+        ("prefersReducedMotion: bool", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "type Media = {{ {field} }}\ncomponent App:\n  resource media = exactViewport() as shape Media\n  view:\n    text \"Hello\"\n"
+        ))
+        .unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
     }
 }

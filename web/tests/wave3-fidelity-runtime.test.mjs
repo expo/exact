@@ -226,6 +226,28 @@ test('modules.js serializes concurrent calls in order and retries transient load
   host.destroy();
 });
 
+test('a loaded browser provider runs inside the press', async () => {
+  let pressed = false;
+  const browser = { async openBrowser() { return pressed; } };
+  const name = 'in-app-browser';
+  const host = modules({}, { [name]: async () => browser });
+  await host.call(name, 'openBrowser', [{}]);
+  pressed = true;
+  const result = host.call(name, 'openBrowser', [{}]);
+  pressed = false;
+  expect(await result).toBe(true);
+  host.destroy();
+});
+
+test('destroy cancels browser calls during and after provider loading', async () => {
+  const host = modules({}, { 'in-app-browser': async () => ({}) }, {}, {}, {});
+  const open = () => host.call('in-app-browser', 'openBrowser', [{ url: 'https://example.org/' }]);
+  const pending = open();
+  host.destroy();
+  await expect(pending).rejects.toThrow('Cancelled');
+  await expect(open()).rejects.toThrow('Cancelled');
+});
+
 test('modules.js command does not leak unhandled rejection when loader rejects permanently (REQ-L3-14.1)', async () => {
   const errors = [];
   const host = modules(
@@ -518,6 +540,22 @@ const meterApi = {
   props: { meter: {} }, commands: { meter: { focus: {} } }, events: { meter: { frame: { kind: 'bytes' } } },
   ops: {}, values: {}, streams: { samples: [{kind: 'string'}, {kind: 'lossless', capacity: 1}] },
 };
+
+test('local string props keep leading zeros and calls reject numeric arguments and results', async () => {
+  const id = {kind: 'string'};
+  const { host, node } = localFixture(() => ({
+    __exact: {...meterApi, props: {meter: {key: id}}, ops: {read: [{key: id}, id]}},
+    roster: {meter: {view: class { constructor({props}) { this.key = props.key; } }}},
+    read: ({key}) => key === 'invalid' ? 1 : key,
+  }));
+  const view = await host.mountView(node, 'meter-view', {key: '01'});
+  expect(view?.key).toBe('01');
+  const read = key => host.call('local/meter', 'read', [{key}]);
+  await expect(read('01')).resolves.toBe('01');
+  await expect(read(1)).rejects.toThrow('expected string');
+  await expect(read('invalid')).rejects.toThrow('expected string');
+  host.destroy();
+});
 
 test('a queued command cannot follow a reused view across a prop revision', async () => {
   let calls = 0;

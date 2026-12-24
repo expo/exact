@@ -411,6 +411,19 @@ reject `path("item", code)` because `code` could be `"new"`. If any two
 patterns with captures overlap, the app checks dynamic values when it builds
 the path, even for fully literal reservations.
 
+### Request rendering
+
+A Rust server can send an anonymous `render=request` page with its HTTP data already visible.
+Use [the request fixture](tests/route-requests/app.contract) for a detail page with two reads
+and a link back to the list. Publish the static files as usual. Call
+`exact_static_web::request::prepare` once with the app directory. Pass that server, the encoded
+path and query, `Limits` and a fetch function to `request::render_compiled` for each page request.
+
+- The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
+- For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
+- Request documents contain no activation script. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
+- Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
+
 ### URL snapshots
 
 `apps/web-fixture/products` keeps the product list and filters, excluding cart
@@ -640,10 +653,12 @@ number text. The request-only native writer calls the existing number formatter;
 the general seam JSON codec retains its format.
 
 A `graphql` source posts `{"query": <document>, "variables": <arguments>}`, the
-bytes the runner sends. A reply whose `errors` list is not empty fails the read
-or the write, whatever its status and `data`: the first error's `message` is the
-failure's message after the source's name, and its `extensions.code`, when a
-string, is the reason
+bytes the runner sends. In an HTTP 2xx reply, a nonempty `errors` list fails
+the read or write even if the reply includes `data`. The failure message names
+the source and includes the first error's `message`. Exact checks that error's
+`extensions.code` and then `extensions.errorCode`. The first nonempty string
+supplies both `reason` and `code`. Otherwise `reason` is empty and `code` is
+`"error"`
 ([GraphQL response format](https://spec.graphql.org/October2021/#sec-Response-Format)).
 A page with a GraphQL read runs the transactional turn. The document's
 operation is not parsed or named here: it holds one operation, and a mutation
@@ -663,6 +678,15 @@ build. When a turn rolls back, Exact prints `exact: refused turn, changes undone
 followed by the error. For example, `path("item", id)` reports `PathParameter`
 when `id` is empty. Exact skips this message if the length check already
 reports the error.
+
+Exact evaluates a link's `href` when the view opens, before anyone presses
+the link. If a reply supplies the item ID, wait for it before building the
+path. Keep the controls that request the item outside the guard.
+
+```contract
+if id != "":
+  link "Open item" href=path("item", id)
+```
 
 ## Viewport
 

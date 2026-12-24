@@ -2,6 +2,21 @@
 //! Text is stored verbatim, including aliases that are substrings of theme values.
 use super::*;
 
+pub fn optional_scheme(
+    p: &Plan,
+    b: &BindingsRow,
+    parse: StyleLink,
+) -> Option<Vec<(Value, Declaration)>> {
+    [crate::code::scheme_match(p, b)?, Value::Option(None)]
+        .into_iter()
+        .map(|value| {
+            let declaration = parse(p, b, &value)?;
+            matches!(declaration, Declaration::Paint(_) | Declaration::Clear)
+                .then_some((value, declaration))
+        })
+        .collect()
+}
+
 pub(super) struct Choices {
     none: u32,
     pub(super) ops: core::ops::Range<u32>,
@@ -60,7 +75,13 @@ impl Keys {
         let str_start = self.strings.len();
         let mut words: Vec<(&str, u32)> = Vec::new();
         let mut declarations = Vec::new();
-        let forms = crate::guarded_forms::<ROWS>(p, b, parse)?;
+        let forms = crate::guarded_forms::<ROWS>(p, b, parse).or_else(|| {
+            if const { ROWS & OPTIONAL_SCHEME != 0 } {
+                optional_scheme(p, b, parse)
+            } else {
+                None
+            }
+        })?;
         for (v, d) in &forms {
             let i = declarations
                 .iter()
@@ -82,10 +103,19 @@ impl Keys {
                         Ok(at) => words[at].1 = i,
                         Err(at) => words.insert(at, (raw, i)),
                     }
-                    if let Some(resolved) = crate::theme::fixed_literal(p, raw) {
-                        if let Err(at) = words.binary_search_by_key(&resolved, |&(w, _)| w) {
-                            words.insert(at, (resolved, i));
+                    let Some(token @ (_, resolved)) = crate::theme::paint_token(p, b.id, raw)
+                    else {
+                        continue;
+                    };
+                    if let Literal::Number(n) =
+                        crate::theme::literal(token, crate::theme::takes_number(b.id))
+                    {
+                        let numbers = &self.numbers[num_start..];
+                        if let Err(at) = numbers.binary_search_by_key(&n.to_bits(), |e| e.0) {
+                            self.numbers.insert(num_start + at, (n.to_bits(), i));
                         }
+                    } else if let Err(at) = words.binary_search_by_key(&resolved, |&(w, _)| w) {
+                        words.insert(at, (resolved, i));
                     }
                 }
             }

@@ -22,7 +22,7 @@
 | `1252/package-target` | The builder and checker use the macOS package target (D2). | `cargo test -p exact-cli --test table macos_checks_keyboard_overlay_support_for_the_window_host` | holds |
 | `1252/check-scroll` | The checker accepts AppKit scroll padding and margins (D2). | `cargo test -p exact-cli --test table macos_check_recognizes_native_scroll_padding_and_margins` | holds |
 | `1252/scale-origin` | D3 places a view around its literal pivot. Select playback separately from immediate transforms. | `cargo test -p exact-macos --test select mac_scale_pivot` | holds |
-| `1252/opacity-keyframes` | D3 keeps a fade continuous through a safe-area change, turns a keyframe rotation about the view centre, plays a keyframe translation from the static translation and removes the interactive view before its exit finishes. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
+| `1252/opacity-keyframes` | D3 keeps a fade continuous through a safe-area change, rotates and scales about the view centre while translating and removes the interactive view before its exit finishes. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/layout-motion` | D3 moves retained cards with a native spring. Reversing during scale preserves their presented edges. Safe-area changes place the grid immediately. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/transition` | D3 keeps the scaled corner fixed on presented frames, reverses from the displayed pose, runs independent translation, opacity and background color clocks, and stops at the model values on `none`. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/collection-sides` | A change to the safe sides of a covering window changes column count while preserving the vertical reading position, zero horizontal travel and the cover’s drawing and hit area (D3). | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
@@ -64,7 +64,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
     - `seeded = "cargo test -p exact-macos seeded_"`,
     - Initial Slice 1a `ceiling = 3500` (tracked `.rs` + `.swift` non-test source lines under `host/macos/`, grown explicitly via `grow` pairs per slice `W2`).
   - **Gate vs. hardware units (`loop/tables/units/`):**
-    - `macos-host.toml` blocks on named tests for selection, scene and wire formats, Swift source contracts, packaging and Fieldbook. Share the compiled plan and bytecode within the test binary. Each test owns its app state and store. The revision check formats changed Swift lines on macOS.
+    - `macos-host.toml` blocks on named tests for selection, scene and wire formats, Swift source contracts, packaging and Fieldbook. Its tests start no `swiftc`, `tsc` or `esbuild`; a test that needs one is skipped there and runs in `macos-host-full`. Share the compiled plan and bytecode within the test binary. Put a small suite of link selections in `tests/links`, since every further test binary links the whole contract compiler. Each test owns its app state and store. The revision check formats changed Swift lines on macOS.
     - `macos-host-full.toml` runs the full default suite hourly on macOS. It formats all host and benchmark sources and runs the native probes with their own Swift bindings. A new window probe enters this suite by default. Keep its selection and refusal cases in the gate (LLP 1172.025 B1).
     - Hourly/manual hardware qualification unit `loop/tables/units/macos-host-appkit.toml` (`gate = false`, `platform = "macos"`) compiling, signing, launching, and verifying real `.app` bundles outside the process (`P16`).
   - **`Governs:` rule (`llp/AGENTS.md:15`):** `host/macos/` will be appended to `**Governs:**` in the same commit that adds tracked files under `host/macos/` (and this RFC gets its row in `llp/0000-exact3.explainer.md` immediately).
@@ -263,7 +263,7 @@ at the first unposted listener on the next main queue turn. Revisit a moving cli
 the batch finishes. If the worker cannot accept a reading, retry after 8 ms or as soon
 as the next revision is acknowledged. Before capturing a window with mounted listeners,
 wait for both the main queue deliveries and the worker replies.
-`cargo test -p exact-macos --test geometry_observers` checks selection and native delivery.
+`cargo test -p exact-macos --test links geometry_observers::` checks selection and native delivery.
 `cargo test -p exact-macos --test appkit_hardware geometry:: -- --ignored` checks a
 release window and a virtualized list on the worker.
 
@@ -303,6 +303,7 @@ release window and a virtualized list on the worker.
    - **Launch keys.** When a window becomes key or a focusable subtree changes, let the session view take keys if the window is still its own first responder. Preserve any live responder, including a field that received autofocus. A plain field earlier in document order must not capture list keys. A worker window can take keyboard focus before it has a scene. Hold its keystrokes through the first scene and deliver them to the resulting responder (LLP 1258.001 D2.1).
    - **Field blur ordering:** Record the field and generation when AppKit ends editing. Enqueue its blur before the next focus, key, shortcut, press or text input, or on the next main loop turn if idle. Drop the pending blur when the field retires. A window losing key status preserves logical focus. No input waits for an engine round trip (P2, LLP 1253.000 D3).
    - **Field borders.** For a field with `appearance="none"`, use the same widths, colors and corner radii as a box. A uniform border stays on the backing layer. Keep separate edges in place while their paint, scale and bounds are unchanged. Remove them and any corner mask when restoring the native bezel. The field exercises sample a half-point underline on a password field at 2× before and after resize, a one-point underline on a text area and the distinct bottom color and corner mask of a recipient field across editing and reuse.
+   - **Field colors.** Use the nearest explicit appearance on the field or its ancestors. Otherwise inherit from the session view because AppKit can refresh it before its children. Use the same scheme for text, background and placeholder. Fieldbook changes the application appearance on the worker path and the window appearance on the direct path. Both keep the editor focused and its selection intact.
    - **Placeholders.** Reuse a styled placeholder while the text bytes, font, color, alignment and line break mode match. Clear the cached style when a recipient field leaves a draft. Prepare the prompt for a populated text area but attach it only when the text first becomes empty. A text area still updates visibility and placement when the style stays the same.
    - **Field fonts.** The field exercises check the subject font before and after focus and the fonts of message, password and address fields. In light and dark appearances, the right-aligned subject’s placeholder must draw the same pixels as text with the same font and translucent color (LLP 1253.000 D3).
    - **Field materials.** Mount the native effect immediately behind the field in the same parent. A child would cover the cell or move with the text. Use the placed field’s frame, transform, stacking order and appearance. Leave hits, selection and scrolling with AppKit. In both field window tests, check the 12-point radius, remove and restore the material, and change the filter’s appearance while editing. Closing the filter must detach its effect. Link this path only for apps using both fields and materials (LLP 1053.000).
@@ -314,6 +315,7 @@ release window and a virtualized list on the worker.
    - **Single-line padding.** Keep AppKit’s own plain, secure and token cells. A bordered cell already asks for its drawing rectangle when installing the shared editor. A bare cell takes the editing frame directly. Apply padding once in either case. Check the editor clip against the drawing rectangle before and after layout on keyboard focus and first click. Change the left inset from 26 to 10 points and back during an edit. Preserve the editor and selection. Exercise the recipient handoff in `list_fields_on_appkit` and `list_fields_on_main`.
    - **Field alignment.** Check alignment through a preview, a change in recipient padding and the handoff of a password editor. Keep the draft, selection and marked range on a style change. The next draft can reuse the recipient field with natural alignment.
    - **Field values.** The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
+   - **Paste.** Admit `paste` on a text area or single-line text field. Report a paste before AppKit inserts anything, as the DOM does. Regular files on the pasteboard, or a PNG or TIFF picture, reach the handler as copies under `app:/tmp/picked/`, and AppKit inserts nothing. An office app puts a picture beside the text it copies, so a picture counts only when the pasteboard has no text of its own. A browser's image address is not text of its own. The event carries the plain string AppKit reads from the pasteboard, which it also derives from RTF, even where a Markdown editor inserts Markdown for the same content. Without a plain string, a Markdown editor reports the Markdown it inserts from Markdown or HTML. Enable the Paste command for a picture, which a plain editor would refuse. Copy on a serial queue off the main thread, so a large file cannot hold up typing. One editor's pastes reach the handler in order, so text pasted during a copy reports after the files, when it is already in the field. If any file is missing or a copy fails, beep and report nothing. Delete the copies when the session refuses the event. A worker accepts an event before its handler runs, so a handler that fails there leaves the copies for the system to clear. A single-line field with a handler brings its own field editor, because the window's shared editor also serves fields without one. Refuse the handler on password, search and recipient inputs, which have editors of their own, and in an Origin app, whose server cannot read the copies. A release app with no handler links none of this. `cargo test -p exact-macos --test appkit_hardware paste:: -- --include-ignored` checks admission, both editors, a private pasteboard with each kind of content, the order of quick pastes, a missing file, a failed handler and undo.
    - **AppKit field-editor IME fencing:** Because an active `NSTextField` delegates typing to `window.fieldEditor(true, for: field)` (`field.currentEditor() as? NSTextView`), Slice 1b's `SceneField` checks `editor.hasMarkedText()` on `currentEditor()`, holds programmatic `stringValue` writes in `pendingValue` while composing (and preserves `editor.selectedRange` across echoing revisions), and calls `editor.inputContext?.discardMarkedText()` before `editor.unmarkText()` when committing composition on chords or blur.
    - A press on an eligible app command first finishes marked text in the active scene field. Let the input method release its candidate, then confirm the range only if it is still marked. Let AppKit publish the live input before posting the command. A synchronous edit may remove or disable the target, so validate the original generation again. Consume a shortcut whose target disappeared during the edit. Unhandled chords and editor operations stay with AppKit.
    - **Showing the window first.** A plain app starts in `applicationWillFinishLaunching(_:)`. AppKit delivers an opening document or link before `applicationDidFinishLaunching(_:)`, so an app that declares document types or URL schemes starts there. The session boots, the window lays out and draws, and only then is it ordered in and committed, so it appears with its content. A window that waits for a worker or an origin appears empty. `appkit_draws_before_showing_and_starts_early_without_links_or_documents` checks the order. With `--exact-background`, start once and drive timers, main queue work and control requests with the main run loop. A launch notification may never arrive without an active console login. Ignore a late notification.
@@ -548,10 +550,36 @@ When a header has a search field, use the field’s own scene identity and gener
 
 The scene accepts the field through its own header cover. Keep that exception local to the installed item. A disabled field, inert ancestor, blocking modal or detached editor cannot use it. Reuse the single-line field’s composition and draft handling. A covered input has no second editor in the document.
 
+#### The subtitle in a native header
+
+The window's subtitle is the first plain text after the heading of the
+page in front (LLP 1172.007 E7), with white space collapsed. Choose the
+page as the Settings title does. Read the text on every applied revision
+of an app that may have one. The native engine takes the header out of
+the page even when the app links no toolbar, so the subtitle does not
+depend on the navigation chrome. The minimal engine keeps the header in
+the page, and the subtitle must not select the native one. A page without a subtitle clears it, and a change
+on a covered page appears when that page returns. A sheet shows the
+subtitle of its own page. Check two widths, a changing count, a page
+without a subtitle, a change on a covered page, Back, a sheet and a
+visit whose page is not on screen with
+`a_header_subtitle_follows_the_page_in_front`. Check an app with neither
+document titles nor navigation chrome with
+`a_header_subtitle_shows_without_navigation_chrome`.
+
 #### Back in a native header
 
 When one presented stack can go back, its visible header may name the
 Back control in the route’s `Chrome` row (LLP 1172.023.000 R10).
+Use the same name for the toolbar label and image description. Take it
+from the bound button’s nonblank `aria-label` or the directional system
+symbol (LLP 1172.007 E7). Update both on the existing item.
+Omit the Back item while the page in front has `navigationBar="none"`, in the
+window or a sheet, so an otherwise empty toolbar goes away. In a split inside
+a tab, every visible page has to hide its bar, because the scene does not say
+which column is in front. Hiding the bar changes no other Back handling: the
+command and its shortcut follow the navigation root's `navigationHistory`. A
+release app that can never set `none` does not link this rule.
 Mark Back and leading actions as navigational so AppKit can put them before the title. Validate Back against that row. A disabled control, an
 inert header or an open dialog blocks the command. A state change alone
 keeps the same item and scroll position, even when another toolbar
@@ -632,6 +660,16 @@ it receives the new insets. For a primary scroll view that supplies
 clearance through padding, sample its position and attached edges
 before placing the pane, just as for a document resize. Leave live
 scrolling and automatic inset adjustment to AppKit.
+
+For an idle primary scroll view with automatic insets and an unchanged
+document, a growing pane can briefly lose its bottom clearance. If the
+clip moves back to that temporary limit, keep the old distance from
+rest through the next AppKit layout. Restore it within the resulting
+range only if the clip is still at the sampled distance. Discard the
+sample on reuse or an explicit vertical request. A horizontal request
+leaves it intact. Check both axes against a native scroll view in
+`appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`
+and the nested sheet in LLP 1263.000 D6.
 
 Repeat the nested fit change with only 31 points of top clearance and
 nine at the bottom. The document stays the same size. A reader at
@@ -721,7 +759,7 @@ Only `fit-content` follows the bottom edge of the positioned page.
 Measure it in the sheet during the settled pane callback. The local
 origin includes the page’s top margin and any top clearance it uses.
 Before the first sheet sample, leave out the document origin. Add the
-bottom inset for a contained page unless the route takes that edge
+nonnegative part of the bottom inset unless the route takes that edge
 (LLP 1123 D4). A covering page uses the full pane.
 Round once to the backing grid. Keep the native width and stop fitting
 if AppKit or the user has chosen another height. Leave the window alone
@@ -736,8 +774,9 @@ top margin without changing the form’s height. The sheet must grow from
 margin and require 240 points. Check the last button against the safe
 edge or the full pane edge each time.
 
-Return to contained layout. Grow the form to 288 points, remove only
-the bottom inset and clear the rest. Limit the fitted form to a 210-point
+Return to contained layout. Grow the form to 288 points. Change the
+bottom inset from 17 to −13 and then to zero. At both −13 and zero, require
+a 297-point sheet with the button at the bottom edge. Clear the insets. Limit the fitted form to a 210-point
 presenter and restore it to 288. Reduce the sheet width by 80 points
 and open a half-height sheet on the form. Require 144 points. Return
 and shrink the form. Keep the narrower width. Resize the sheet height
@@ -839,8 +878,11 @@ the pane detaches.
 
 For `fit-content`, add the sheet content view’s top and bottom safe
 insets to the measured content height before applying the presenter’s
-limit. Without a declared detent, use the opening height plus those
-insets, with a 120 point minimum. Resolving an opening percentage
+limit. Count only positive clearance on each edge. A negative top inset
+cannot cancel space below the article. When filling a detent, intersect
+the safe rectangle with the pane bounds before using its height.
+Without a declared detent, use the opening height plus the same
+clearance, with a 120 point minimum. Resolving an opening percentage
 against the sheet again would compound the percentage on every resize.
 Point heights and shares already specify the outer height.
 
@@ -848,9 +890,11 @@ A change at the bottom can leave every scene box unchanged. Recheck
 the window size when AppKit lays out the pane, then place the root in
 the resulting safe rectangle. In `mail::dialog::dialog_insets` a 180
 point article ends with a button. Adding 24 points below it makes a
-204 point sheet. Grow the article to 268 points, move 17 points of the
-clearance to the top, shrink the article and remove the insets. The
-button’s lower edge must stay on the safe edge throughout.
+204 point sheet. Grow the article to 268 points. With −13 points above
+and 7 below, require a 275-point sheet and a 268-point article starting
+at the pane’s top. Change the top inset to 17 points, shrink the article
+and remove the insets. The button’s lower edge must stay on the safe
+edge throughout.
 
 Keep a medium child open while the same article stays at 180 points.
 With 0, 24 and 12 points below the article, the child must measure
@@ -892,14 +936,37 @@ These offscreen checks do not establish frontmost VoiceOver behavior.
 #### Opacity and transform keyframes
 
 Select the shared Apple track builder only for a plan that uses keyframes.
-AppKit accepts opacity, translation and planar rotation tracks. Check every
+AppKit accepts opacity, translation, scale and planar rotation tracks. Check every
 choice of each entry and exit animation. Report the authored binding if
 any choice uses an unsupported track.
 
-Placement applies the static transform. Play the difference between each
-keyframe and that transform. Rotate about the layer centre. On entry and
-exit, only the last animation on each channel plays. Removing it restores
-the earlier track at its current time. Keep infinite animations attached
+Placement applies the static transform. Rotate and scale about the placed
+centre. Divide each scale stop by the signed scale already on the layer.
+A view placed at zero scale stays hidden. Move the origin on the scale
+clock so that a separate translation keeps its own timing. When an exit
+interrupts an entry, resolve its stops against the displayed scale and
+shrink about the displayed centre. If that scale is zero, the exit stays
+hidden. The exit takes the sign of the static scale. If the entry shows the
+opposite sign, the exit ends at the negated stop.
+
+The exit can start away from the displayed centre when a rotation track is
+running, paused or held on the entry. The in-process presentation layer
+composes the additive matrices in a different order from the window server.
+
+A change of the static scale resolves the running tracks again at their
+current time. A transition and a keyframe on the same channel both play:
+translations add and scales multiply. While both scales run, the centre can
+drift. A layout transition that reverses or resizes the view during a scale
+track can also jump.
+
+The collection window renders an 80 by 30 toast at 50, 100 and 200 ms. It
+grows from quarter to half scale over 100 ms while it rises for 200 ms.
+The centre follows the rise to within half a pixel. A box caught 8
+points into a slide keeps its centre while its exit shrinks it. A box
+placed at half scale and 30 degrees keeps its centre while it turns.
+
+On entry and exit, only the last animation on each channel plays.
+Removing it restores the earlier track at its current time. Keep infinite animations attached
 when AppKit reorders a layer.
 
 Keep the clock with the mounted layer and generation across a move,
@@ -2181,9 +2248,20 @@ For owned bytecode of at least 64 KiB, the decoder tries independent
 16 KiB LZ4 blocks. Pages that do not shrink stay raw. The payload, offsets
 and at least one decoded page must fit in seven eighths of the original
 byte count. The remaining budget holds up to 16 decoded pages, evicting
-the least recently used first. Editing a clone detaches its bytecode into
-one writable buffer. Appending preserves every existing offset. Replacing
-the pool discards the old pages without decoding them.
+the least recently used first. A turn reads the literals of each node it
+renders, and the plan stores a literal where the app first uses it, so one
+screen can read a few bytes from each of many pages. After the first
+eviction the pool therefore also keeps bodies of at most 11 bytes on one
+page by their offset, in a table of up to 64 KiB. The table takes only
+budget that no page can use. While it holds the short bodies a turn reads,
+those reads decode no page again
+(`short_bodies_on_more_pages_than_the_cache_holds_are_read_again_without_decompressing`).
+In total, the reads of one thread decode no more pages in any order than
+the pages alone would
+(`no_order_of_reads_decompresses_more_than_whole_pages_alone_would`).
+Editing a clone detaches its bytecode into one writable buffer. Appending
+preserves every existing offset. Replacing the pool discards the old pages
+without decoding them.
 
 The engine and script workers copy transient plans of at least 1 MiB
 into private anonymous mappings. Dropping the copy after decoding
@@ -2212,8 +2290,8 @@ Recycling, removing a view and closing a session release the old player
 even when another object still holds the view (LLP 1253.000 D1).
 
 The AppKit tests `mail::video::list_video_on_appkit` and
-`mail::video::list_video_on_main` decode a bundled clip, play and pause it,
-scroll to another clip and remove the list. They retain each departed
+`mail::video::list_video_on_main` decode a clip saved in `app:/data/`, play
+and pause it, scroll to a bundled clip and remove the list. They retain each departed
 view to check its player directly, including at shutdown.
 
 An internal link can name a window independently of the route's entity
@@ -2404,7 +2482,7 @@ aligning the edges of mounted views (LLP 1190 C4, LLP 1250.001 D1).
 
 Read a heading's size and authored weight from its heading row. When a
 text style row is present, `own_weight` marks an explicit weight even
-though the row's weight is zero. Without an explicit weight, use the
+if the row's weight is zero. Without an explicit weight, use the
 text style's default if present and the heading's default otherwise.
 Select the weight override for a literal heading or a computed role.
 Hello and a label with only the status role omit it.
@@ -2482,6 +2560,16 @@ Raster images, system symbols and SVG can appear in a worker list.
 An option whose icon comes from data shows the same system symbol as a
 literal reference to the icon. Check the first mount and reuse of a
 keyed row with a different icon (LLP 1190 C7).
+
+An icon in the app's Forma file with a template SVG and no `sf` name is a
+drawing, not a system symbol. The build writes these icons after the plan's
+own drawings in `vectors.bin`, as it does for iOS. An image, a button, a
+toolbar item and a menu bar item each look for the name there first. The
+longer side of the icon takes the font size in an image or a button, 17
+points in the toolbar and 18 in the menu bar. In the toolbar and the menu bar,
+and in a button without a tint, the icon is a template image and takes the
+color of its control. Drawings ship with the app, so a changed icon needs a
+new build. A release build without such an icon links no reader for them.
 
 AppKit clears the old bitmap on a source change. It batches natural sizes at the
 end of the turn so a cache hit during scene application cannot reenter the

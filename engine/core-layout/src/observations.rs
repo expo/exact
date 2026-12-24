@@ -764,14 +764,9 @@ impl CoreLayoutDriver {
             }));
         } else {
             for (i, amount) in by.into_iter().enumerate() {
-                if amount == 0 {
-                    continue;
-                }
-                let delta = -(amount as f32) / 64.;
-                style.margin[i] = match style.margin[i] {
-                    LengthValue::Px(n) => LengthValue::Px(n + delta),
-                    v => self.job.add_px(v, delta),
-                };
+                let delta = LayoutUnit::from_raw(-amount);
+                let margin = style.margin[i];
+                style.margin[i] = self.job.add_length(margin, delta, LayoutUnit::MIN);
             }
         }
         for (axis, indices) in [[3, 1], [0, 2]].into_iter().enumerate() {
@@ -797,9 +792,15 @@ impl CoreLayoutDriver {
                 // Only padding gained from this extension has already
                 // reduced the original border-box shrink weight.
                 if main && border && credit > 0 && by[i] > 0 {
-                    if let Some(input) = authored.padding[i].math_input() {
+                    if let exact_core::style_ir::StyleValue::Math(id) = authored.padding[i] {
                         let original = self
-                            .resolve_before_extension(input, false, LengthValue::Px(0.), None, by)?
+                            .resolve_before_extension(
+                                (id, 0.),
+                                false,
+                                LengthValue::Px(0.),
+                                None,
+                                by,
+                            )?
                             .0;
                         let previous = raw_px(original, self.job.tree().calc_table())?;
                         fixed -= (credit - previous).clamp(0, by[i]);
@@ -813,14 +814,14 @@ impl CoreLayoutDriver {
             }
             // Definite border-box constraints include padding even when the
             // preferred size is automatic. Only content lengths get credit.
-            let extra = if border { full } else { uncovered } as f32 / 64.;
+            let extra = LayoutUnit::from_raw(if border { full } else { uncovered });
             for length in [
                 &mut style.size[axis],
                 &mut style.min_size[axis],
                 &mut style.max_size[axis],
             ] {
                 if !length.is_auto_or_intrinsic() {
-                    *length = self.job.add_px(*length, extra);
+                    *length = self.job.add_length(*length, extra, LayoutUnit::ZERO);
                 }
             }
             if main && (based || !size.is_auto_or_intrinsic()) {
@@ -828,10 +829,11 @@ impl CoreLayoutDriver {
                     outset.fixed = LayoutUnit::from_raw(if border { fixed } else { uncovered });
                 }
                 if based && border {
-                    style.flex_basis = self.job.add_px(style.flex_basis, extra);
+                    let basis = style.flex_basis;
+                    style.flex_basis = self.job.add_length(basis, extra, LayoutUnit::ZERO);
                 }
             } else if size.is_auto_or_intrinsic() && uncovered > 0 {
-                let extra = uncovered as f32 / 64.;
+                let extra = LayoutUnit::from_raw(uncovered);
                 // Stretch already fills the released space. In an intrinsic
                 // direction reserve the unused part after the content.
                 let end = indices[1];
@@ -843,7 +845,8 @@ impl CoreLayoutDriver {
                         .map_or(axis == 1, |_| main || !expansion.stretch)
                 };
                 if intrinsic {
-                    style.padding[end] = self.job.add_px(style.padding[end], extra);
+                    let padding = style.padding[end];
+                    style.padding[end] = self.job.add_length(padding, extra, LayoutUnit::ZERO);
                 }
             }
         }

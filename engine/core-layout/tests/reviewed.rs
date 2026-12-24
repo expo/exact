@@ -462,36 +462,6 @@ fn refused(verdict: Result<SlotId, CoreVerdict>) -> Option<&'static str> {
     }
 }
 
-/// An absolutely positioned box with `align-self: end` and automatic insets, in a
-/// positioned block: the block solver has no positioned alignment and says so. The
-/// box is not published at its static position as if the property were absent.
-#[test]
-fn a_positioned_boxs_own_alignment_reaches_the_solver_and_is_refused_by_name() {
-    let mut s = session();
-    let verdict = s.turn(|t| {
-        let space = Constraints::new(800 * 64, 600 * 64);
-        let parent = site(&[
-            (StylePropId::POSITION, StyleValue::Keyword(1)),
-            (StylePropId::WIDTH, px(400)),
-            (StylePropId::HEIGHT, px(200)),
-        ]);
-        let parent = t.layout_node("", None, LayoutKind::Container, space, parent)?;
-        let child = site(&[
-            (StylePropId::POSITION, StyleValue::Keyword(2)),
-            (StylePropId::WIDTH, px(30)),
-            (StylePropId::HEIGHT, px(40)),
-            (StylePropId::ALIGN_SELF, StyleValue::Keyword(3)),
-        ]);
-        let child = t.layout_node("", Some(parent), LayoutKind::Container, NONE, child)?;
-        t.into_view(|q| q.layout(child).map(|_| child))
-    });
-    assert_eq!(refused(verdict), Some("layout.positioned-block-alignment"));
-    assert_eq!(
-        LayoutRefusalKey::PositionedBlockAlignment.key(),
-        "layout.positioned-block-alignment"
-    );
-}
-
 /// `flex-basis` applies only to flex items (CSS Flexbox 1 §7.2.3): a block's child
 /// fills its width whatever the basis says.
 #[test]
@@ -673,11 +643,12 @@ fn a_minimum_keeps_its_pixels_without_a_percentage_basis() {
 fn text_outside_its_box_extends_the_scroller() {
     const SCROLL: (StylePropId, StyleValue) = (StylePropId::OVERFLOW_X, StyleValue::Keyword(3));
     const NOWRAP: (StylePropId, StyleValue) = (StylePropId::WHITE_SPACE, StyleValue::Keyword(2));
-    let sized = [(StylePropId::WIDTH, px(20)), (StylePropId::HEIGHT, px(4))];
-    let automatic = [NOWRAP, NOWRAP];
+    const HELD: (StylePropId, StyleValue) = (StylePropId::SHRINK, StyleValue::Factor(0));
+    let [width, height] = [(StylePropId::WIDTH, px(20)), (StylePropId::HEIGHT, px(4))];
+    let sizes = [[width, height, NOWRAP], [width, height, HELD], [NOWRAP; 3]];
     for (display, size) in [Display::Block, Display::Flex, Display::Grid]
         .into_iter()
-        .flat_map(|display| [(display, sized), (display, automatic)])
+        .flat_map(|display| sizes.map(|size| (display, size)))
     {
         let mut s = CoreSession::new(1);
         s.set_layout_factory(Some(|| {
@@ -692,7 +663,7 @@ fn text_outside_its_box_extends_the_scroller() {
                     SCROLL,
                 ]);
                 let scroller = t.layout_node("", None, LayoutKind::Container, space, scroller)?;
-                let text = site(&[size[0], size[1], NOWRAP]);
+                let text = site(&[size[0], size[1], size[2], NOWRAP]);
                 let text = t.layout_node("abcd", Some(scroller), LayoutKind::Text, NONE, text)?;
                 Ok((scroller, text))
             })

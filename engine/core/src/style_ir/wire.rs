@@ -467,7 +467,7 @@ fn style_preflight_and_decode_agree_on_each_changed_bit() {
 }
 
 #[test]
-fn linked_lengths_round_trip_only_on_box_lengths_and_font_size_with_a_finite_term() {
+fn linked_lengths_round_trip_only_on_sizes_and_positions_with_a_finite_term() {
     let size = |id, px: f64| StyleValue::MathPx(id, px.to_le_bytes());
     let value = size(7, -17.375);
     let mut encoded = Vec::new();
@@ -481,17 +481,11 @@ fn linked_lengths_round_trip_only_on_box_lengths_and_font_size_with_a_finite_ter
         StylePropId::RIGHT,
         StylePropId::BOTTOM,
         StylePropId::LEFT,
-        StylePropId::PAD_TOP,
-        StylePropId::MARGIN_RIGHT,
-        StylePropId::MIN_WIDTH,
-        StylePropId::MAX_HEIGHT,
-        StylePropId::FLEX_BASIS,
         StylePropId::FONT_SIZE,
     ] {
         assert!(property.accepts(value));
     }
-    assert!(!StylePropId::SCROLL_PADDING[0].accepts(value));
-    assert!(!StylePropId::ROW_GAP.accepts(value));
+    assert!(!StylePropId::PAD_TOP.accepts(value));
     assert!(!StylePropId::WIDTH.accepts(size(0, 1.)));
     assert!(!StylePropId::WIDTH.accepts(size(1, f64::INFINITY)));
     assert!(core::mem::size_of::<StyleValue>() <= 12);

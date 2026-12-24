@@ -17,13 +17,13 @@ fn retained_region(plan: &Plan, id: usize) -> bool {
         && !crate::list_window::contains_region(plan, id)
         && !crate::resource::range_rows::viewport_text(plan, id)
 }
-/// A retained range directly inside a row of an outer loop, with no element between.
-fn repeated_range(plan: &Plan, id: usize) -> bool {
+/// The two loops put their rows under the same DOM parent.
+pub(crate) fn nested_each(plan: &Plan, id: usize) -> bool {
     let mut region = &plan.regions[id];
     while let (None, Some(arm)) = (region.parent, region.arm) {
         region = plan.region(plan.arm(arm).region);
         if region.kind == RegionKind::Each {
-            return retained_region(plan, id);
+            return plan.regions[id].kind == RegionKind::Each;
         }
     }
     false
@@ -103,9 +103,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         return Ok(source);
     }
     let hook = crate::active::events::replace_once;
-    for &(from, to) in DOM_HOOKS {
-        source.patch(from, to)?;
-    }
+    source.patch_all(DOM_HOOKS)?;
     let focused = source.contains("parent.firstChild),focus;");
     let placed = choose(focused, "node", "cursor");
     let anchor = format!("cursor={placed}.nextElementSibling");
@@ -117,7 +115,8 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         &format!("cursor=viewportCursor(parent,{placed}.nextSibling)"),
     );
     // Only a range directly inside a repeated row can change places with another.
-    let moved = focused && (0..plan.regions.len()).any(|id| repeated_range(plan, id));
+    let moved = focused
+        && (0..plan.regions.len()).any(|id| nested_each(plan, id) && retained_region(plan, id));
     if moved {
         source.patch(
             "unit.start!==cursor)",
@@ -132,7 +131,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     runtime.push_if(moved, "function viewportHolds(unit,node){return node&&unit.start.compareDocumentPosition(node)&4&&unit.end.compareDocumentPosition(node)&2;}\n");
     if !plan.facts.compared_rows.borrow().is_empty() {
         use crate::resource::range_rows::{ATTRIBUTE_KEYS, PRESS, WRITE_KEY};
-        for (from, to) in [
+        source.patch_all(&[
             (
                 ATTRIBUTE_KEYS.0,
                 crate::resource::range_rows::OWN_ATTRIBUTES,
@@ -146,9 +145,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
                 "patch(unit,row.children);",
                 "viewportGroup(unit,row);",
             ),
-        ] {
-            source.patch(from, to)?;
-        }
+        ])?;
         // A different event door can carry control, lifecycle or component work.
         let mut compared = compared_rows(plan.facts.filtered_rows.get())?;
         if source.contains(&format!("if(!node._door){{{PRESS}}}")) {
@@ -313,9 +310,7 @@ const ORDERED_HOOKS: &[(&str, &str)] = &[
     ),
 ];
 fn ordered(mut source: String) -> Checked<String> {
-    for &(from, to) in ORDERED_HOOKS {
-        source.patch(from, to)?;
-    }
+    source.patch_all(ORDERED_HOOKS)?;
     let place = ["if(node!==cursor)", "if(node===cursor||"]
         .into_iter()
         .find(|place| source.contains(place))
@@ -599,7 +594,7 @@ mod tests {
         let source = crate::events::replace_once(
             include_str!("../tests/fixtures/viewport/paged.contract"),
             "text item height=40",
-            "text item height=40 min-height=0",
+            "text item height=40 position=\"relative\" top=0",
         )
         .unwrap();
         contract::compile(&source).unwrap()
