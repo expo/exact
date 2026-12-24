@@ -1729,6 +1729,7 @@ grow = [
   [21, "UIKit charts use the original series for accessibility and the displayed positions for scrubbing while leaving vertical drags to the scroll view."],
   [2, "The AppKit window report passes on whether a screen reader runs."],
   [46, "A label in a list measured off the main thread wraps at the longest piece of text that cannot break, as on the main thread, with the break hints that UIKit draws in pre-wrapped text."],
+  [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
 ]
 
 [[piece]]
@@ -1811,6 +1812,7 @@ grow = [
   [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
   [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
+  [288, "Apple: these lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
 ]
 
 [[piece]]
