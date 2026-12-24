@@ -25,9 +25,26 @@ component App:
             button "Return" press=returnHome
 `;
 const actions = pages.slice(0, pages.indexOf('    main'));
+const shared = actions + `    column:
+      h1 top(nav).name
+      button "Open" press=showDetail("/detail")
+      button "Another" press=showDetail("/")
+      button "Return" press=returnHome
+`;
 const manifest = (client_shell, transition) => ({
   'app.json': JSON.stringify({app:{id:'dev.exact.pages',name:'Pages'},web_routes:{client_shell,transition}})
 });
+
+// Hold capture until the next browser event has arrived.
+function hold() {
+  window.pending = [];
+  document.startViewTransition = update => {
+    const trip = {update,types:new Set(),ready:Promise.resolve(),finished:new Promise(() => {}),
+      skipTransition() { this.skipped = true; }};
+    pending.push(trip);
+    return trip;
+  };
+}
 
 export function routeSlides(build, visit, cli) {
   function run(out, check) {
@@ -51,6 +68,8 @@ export function routeSlides(build, visit, cli) {
       ['modal', pages.replace('testId="detail"', 'navigationPresentation="modal" testId="detail"'), true],
       ['tabs', pages.replace('home "/":', 'tab home "/":'), true],
       ['other', pages.replace('push(nav, url)', 'go(nav, url)').replace('back(nav)', 'go(nav, "/")'), true],
+      ['saved', pages.replace('component App:', 'component App:\n  state prior = nav')
+        .replace('push(nav, url)', 'push(prior, url)').replace('back(nav)', 'back(prior)'), true],
     ]) {
       const {result, out} = build(name+'-slide', source, false, manifest(shell, 'slide'));
       const check = Bun.spawnSync([cli,'check','web',join(out,'../app.contract'),'--json']);
@@ -93,15 +112,8 @@ component Move(visit: action()):
 
   test('route slide cancels a pending capture on page exit or a newer traversal', async () => {
     await exercise('cancel', pages, async page => {
+      await page.evaluate(hold);
       const state = await page.evaluate(async () => {
-        // Hold the browser's capture callbacks until both destinations have arrived.
-        const pending = [];
-        document.startViewTransition = update => {
-          const trip = {update,types:new Set(),ready:Promise.resolve(),finished:new Promise(() => {}),
-            skipTransition() { this.skipped = true; }};
-          pending.push(trip);
-          return trip;
-        };
         const open = document.querySelector('button');
         open.click();
         dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
@@ -127,6 +139,84 @@ component Move(visit: action()):
     });
   });
 
+  test('route slide commits the pressed visit before browser Back', async () => {
+    await exercise('back', shared, async page => {
+      await page.evaluate(hold);
+      expect(await page.evaluate(async () => {
+        const [open,another] = document.querySelectorAll('button');
+        open.click();
+        pending[0].update();
+        another.click();
+        const arrived = new Promise(resolve => addEventListener('popstate',resolve,{once:true}));
+        history.back();
+        await arrived;
+        for (const trip of pending) trip.update();
+        return [navigation.currentEntry.index,document.querySelector('h1').textContent,
+          navigation.entries().map(e => new URL(e.url).pathname)];
+      })).toEqual([1,'detail',['/','/detail','/']]);
+    });
+  });
+
+  test('route slide settles a browser arrival before a cache return', async () => {
+    await exercise('cache', pages, async page => {
+      await page.evaluate(hold);
+      expect(await page.evaluate(async () => {
+        document.querySelector('button').click();
+        pending[0].update();
+        await navigation.back().finished;
+        dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+        dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+        return [location.pathname,!!document.querySelector('[data-testid=detail]')];
+      })).toEqual(['/',false]);
+    });
+  });
+
+  test('route slide commits once if capture finishes before the callback', async () => {
+    await exercise('early', shared, async page => {
+      expect(await page.evaluate(async () => {
+        let late;
+        document.startViewTransition = update => {
+          late = update;
+          return {types:new Set(),ready:Promise.resolve(),finished:Promise.resolve(),skipTransition() {}};
+        };
+        document.querySelector('button').click();
+        await Promise.resolve();
+        const path = location.pathname;
+        late();
+        return [path,navigation.entries().length];
+      })).toEqual(['/detail',2]);
+    });
+  });
+
+  test('route slide preserves focus and scroll across a skipped visit at the same URL', async () => {
+    const source = shared + `      scroll width=320 height=150 overflow="auto" testId="scroll":
+        text "Tall" height=1200 min-height=1200
+`;
+    await exercise('again', source, async page => {
+      await page.evaluate(hold);
+      expect(await page.evaluate(async () => {
+        const [open,another,back] = document.querySelectorAll('button');
+        const scroll = document.querySelector('[data-testid=scroll]');
+        for (const button of [open,another,open]) {
+          button.focus();
+          scroll.scrollTop = 333;
+          button.click();
+          pending.at(-1).update();
+          await new Promise(requestAnimationFrame);
+        }
+        back.focus();
+        scroll.scrollTop = 111;
+        await navigation.traverseTo(navigation.entries()[1].key).finished;
+        await navigation.back().finished;
+        pending.at(-1).update();
+        await navigation.forward().finished;
+        pending.at(-1).update();
+        await new Promise(requestAnimationFrame);
+        return [document.activeElement.textContent,scroll.scrollTop];
+      })).toEqual(['Another',333]);
+    });
+  });
+
   test('route slide drops ordinary presses from covered and retired panes', async () => {
     const source = pages.replace('component App:', 'component App:\n  state count = 0\n  action add:\n    count = count + 1')
       .replaceAll(/h1 "(Home|Detail)"/g, 'h1 count.toString()\n            button "Add" press=add');
@@ -135,7 +225,10 @@ component Move(visit: action()):
         function press(pane) {
           const [add,move] = pane.querySelectorAll('button');
           move.click();
-          add.click();
+          if (pane === document) {
+            const text = document.createTreeWalker(add,NodeFilter.SHOW_TEXT).nextNode();
+            text.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));
+          } else add.click();
           return [add.isConnected,!!add.closest('[inert]'),document.querySelector('h1:not([inert] *)').textContent];
         }
         const covered = press(document);

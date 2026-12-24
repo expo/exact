@@ -30,7 +30,7 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
     }) {
         return Err(unsupported(
             "web_routes.transition needs a navigation press",
-            "In App, bind a button directly to an action that only assigns push or back to the router, or remove web_routes.transition",
+            "In App, bind a button directly to an action that only calls push or back on the live router and assigns it the result, or remove web_routes.transition",
         ));
     }
     Ok(())
@@ -64,6 +64,7 @@ pub(crate) fn press(plan: &Plan, handler: &HandlersRow) -> bool {
             Some(Stdlib::Push | Stdlib::Back)
         )
         && !args.iter().any(|i| super::moves::statement(i.op))
+        && super::moves::stores_live(plan, &code, u64::from(router.0), true).is_some()
 }
 
 pub(crate) fn handler(plan: &Plan, h: &HandlersRow, mode: &str, body: &str, link: bool) -> String {

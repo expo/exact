@@ -121,7 +121,7 @@ else if(changed)routeBlur.restore=null;
     /*commit-blur{*/if(historyEntry().key!==routeBlur.restore)return;
     /*}else{*//*}commit-blur*//*auth-fence{*/if(fenced)return;/*}else{*//*}auth-fence*//*}tx-split*//*slide{*/
     routeRestore();
-    });/*}else{*//*}slide*/
+    },true);/*}else{*//*}slide*/
   }
   routeRestore(/*continuation{*//*route-scroll{*/undefined,previous===routeTop()/*}else{*//*}route-scroll*//*}else{*//*}continuation*/);
 });

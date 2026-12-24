@@ -466,7 +466,7 @@ For a web app with a single stack, set `web_routes` in the web app’s `app.json
 }
 ```
 
-Serve the generated `index.html` at every route and serve the files under `assets/` at their own paths. Bind the button’s `press` directly to an action on `App` that only writes the router. A shared component’s action prop can have different effects at each use, so the publisher cannot always select a slide for it.
+Serve the generated `index.html` at every route and serve the files under `assets/` at their own paths. Bind the button’s `press` directly to an action on `App` that only writes the router. Pass the current router to `push` or `back`. A shared component’s action prop can have different effects at each use, so the publisher cannot always select a slide for it.
 
 This example slides Detail in from the right and slides its snapshot out on Back. The browser can show the snapshot even after the app releases the visit.
 
