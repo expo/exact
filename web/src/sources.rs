@@ -532,9 +532,32 @@ fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> 
         request.push_str("if(r.appEsm)return;");
     }
     let mut runtime = runtime.into();
+    if plan.resource_pages.is_empty() && has_context(plan) {
+        runtime.patch(
+            "for(const r of resources){const enabled=r.gate();",
+            concat!(
+                "for(const [index,r]of resources.entries()){",
+                "if(r.inputs){if(pageScalarGate(r,index,forced.delete(index)))changed=true;continue;}",
+                "const enabled=r.gate();"
+            ),
+        )?;
+        request.push_str("if(r.inputs)return;");
+    }
     runtime.patch("/*gates.transition*/", &transition)?;
     runtime.patch("/*gates.request*/", &request)?;
     Ok(runtime)
+}
+
+/// Page observers and reads with context compare the arguments and HTTP request
+/// separately. Other plans can omit the argument gate.
+pub(crate) fn tracks_inputs(plan: &Plan) -> bool {
+    !plan.resource_pages.is_empty() || has_context(plan)
+}
+
+fn has_context(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| row.context != 0 && plan.fetch_named(plan.str(row.source)).is_some())
 }
 
 pub(crate) fn read_only(plan: &Plan) -> bool {
@@ -584,6 +607,8 @@ pub(crate) fn wire(
         && !keyed(plan)
         && !crate::app_data::esm::enabled(plan)
         && !plan.facts.worlds.enabled();
+    let context = has_context(plan);
+    let inputs = context || !plan.resource_pages.is_empty();
     if keyed(plan) {
         let head = "function gates(){";
         let mut gates = include_str!("sources-keyed.js").to_owned();
@@ -598,14 +623,14 @@ pub(crate) fn wire(
             let launch = format!(
                 "row.seq={id};if(enabled)$appPending.push([index,row.seq,f.source,args,null]);"
             );
-            let dispatch = if plan.resource_pages.is_empty() {
+            let dispatch = if !inputs {
                 format!("if(f.appMember){{{launch}}}else{{{request}}}")
             } else {
                 launch
             };
             gates.patch(request, &dispatch)?;
         }
-        if !plan.resource_pages.is_empty() {
+        if inputs {
             pages::members(&mut gates, app_families)?;
         } else if plan.resources.iter().any(|row| {
             row.each.is_empty()
@@ -638,12 +663,23 @@ pub(crate) fn wire(
     runtime.patch(GATES_END, "")?;
     if !plan.resource_pages.is_empty() {
         let app = crate::app_data::esm::page_calls(plan);
-        crate::expr::Helper::Equal.require(plan);
         runtime = pages::wire(
             runtime,
             keyed(plan),
             app,
             crate::admission::auth::declared(plan),
+        )?;
+    } else if context {
+        runtime.push_str(pages::SCALAR);
+    }
+    if inputs {
+        crate::expr::Helper::Equal.require(plan);
+        runtime = crate::routes::select_template(&runtime, "reread", context);
+    }
+    if context {
+        runtime.after(
+            "if(success)row.value=answer.value;",
+            "if(row.reread){row.pending=true;row.failed=false;row.failure=null;}",
         )?;
     }
     let operations = graphql(plan).map(quote).collect::<Vec<_>>();
@@ -669,7 +705,8 @@ pub(crate) fn wire(
     let extended = extended(plan);
     // A recovery turn can close a dependent read. Reconcile its request
     // even when the decoder needs the extended type checks.
-    let reuse = queued(plan)
+    let reuse = context
+        || queued(plan)
         || !plan.conditional_mutations().is_empty()
         || !plan.mutation_failures.is_empty()
         || !extended
@@ -1241,6 +1278,10 @@ pub(crate) fn fetch_index(plan: &Plan, name: &str) -> Option<usize> {
         .position(|f| plan.str(plan.sources[f.source.0 as usize].name) == name)
 }
 
+fn request_context(row: &exact_plan::ResourcesRow) -> String {
+    crate::control_emission::optional(row.context != 0, || format!("context:{},", row.context))
+}
+
 pub(crate) fn scalar_row(
     plan: &Plan,
     row: &exact_plan::ResourcesRow,
@@ -1252,14 +1293,22 @@ pub(crate) fn scalar_row(
     let args = arguments(plan, row)?;
     let request = if !plan.resource_pages.is_empty() {
         format!("inputs:()=>[{args}],request:args=>pageRequest({source},args)")
+    } else if row.context != 0 {
+        let call = if direct {
+            format!("sources[{source}](args)")
+        } else {
+            format!("requestFor({source},args)")
+        };
+        format!("inputs:()=>[{args}],request:args=>{call}")
     } else if direct {
         format!("request:()=>sources[{source}]([{args}])")
     } else {
         format!("request:()=>requestFor({source},[{args}])")
     };
     let gates = gates(plan, row)?;
+    let context = request_context(row);
     Ok(format!(
-        "{{value:{},pending:false,failed:false,failure:null,active:null,gate:{},{request},decode:v=>{},source:{},origin:{}}}",
+        "{{value:{},pending:false,failed:false,failure:null,active:null,gate:{},{context}{request},decode:v=>{},source:{},origin:{}}}",
         initial,
         crate::mutation::resource_gate(&gates, &initial),
         decode(
@@ -1300,9 +1349,10 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         }
         let args = arguments(plan, row)?;
         let request = choose(plan.resource_pages.is_empty(), "requestFor", "pageRequest");
+        let context = request_context(row);
         (
             args,
-            format!("request:args=>{request}({source},args)"),
+            format!("{context}request:args=>{request}({source},args)"),
             selected(plan, plan.fetches[source].pointer, "v"),
             format!(",origin:{}", quote(plan.str(plan.fetches[source].origin))),
         )

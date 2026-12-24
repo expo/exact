@@ -1361,6 +1361,7 @@ component App:
 #[test]
 fn an_equal_request_owes_one_read_only_for_changed_context() {
     let ids = ["value", "pending", "failed"];
+    let pages = [false, true].map(|dev| mounted_html(CHAT, MOUNTED_APP, dev));
     let check = |steps: Value, requests, cancelled, value: &str, pending: bool, failed: bool| {
         let result = journey(CHAT, &steps, &ids);
         let last = result["frames"].as_array().unwrap().last().unwrap();
@@ -1372,6 +1373,10 @@ fn an_equal_request_owes_one_read_only_for_changed_context() {
         assert_eq!(last["value"], value);
         assert_eq!(last["pending"], pending.to_string());
         assert_eq!(last["failed"], failed.to_string());
+        for html in &pages {
+            let page = json!({"html":html,"steps":steps,"ids":ids});
+            assert_eq!(hostless(&page).unwrap(), result);
+        }
     };
     let event = json!({"press":"advance"});
     let change = json!({"press":"change"});
@@ -1395,4 +1400,35 @@ fn an_equal_request_owes_one_read_only_for_changed_context() {
     );
     check(json!([change, first]), 1, 0, "running", false, false);
     check(json!([event, close, late]), 1, 1, "", false, false);
+}
+
+#[test]
+fn a_reply_that_advances_live_seq_asks_again_at_the_same_address() {
+    let source = r#"type Event = { seq: number }
+source events() -> Event:
+  url "https://chat.example/events"
+source load(seq: number) -> string:
+  url "https://chat.example/state"
+component App:
+  resource live = events() as shape Event else empty()
+  resource view = load() with live.seq as shape string
+  view:
+    column:
+      text(view, testId="value")
+      text(`${pending(view)}`, testId="pending")
+"#;
+    let steps = json!([
+        {"reply":0,"body":{"seq":1}},
+        {"reply":1,"body":"running"},
+        {"reply":2,"body":"done"}
+    ]);
+    let ids = ["value", "pending"];
+    let result = journey(source, &steps, &ids);
+    assert_eq!(result["frames"][2]["pending"], "true");
+    assert_eq!(result["frames"][3]["value"], "done");
+    for development in [false, true] {
+        let html = mounted_html(source, MOUNTED_APP, development);
+        let page = json!({"html":html,"steps":steps,"ids":ids});
+        assert_eq!(hostless(&page).unwrap(), result);
+    }
 }

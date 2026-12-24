@@ -61,29 +61,7 @@ function pageRequest(source,args){
   try{return requestFor(source,args);}
   catch(error){return {refusal:error.message};}
 }
-// A scalar observing pages can change arguments without changing its HTTP
-// request. Keep a matching flight unless the caller required a fresh answer.
-function pageScalarGate(row,index,force,enabled=row.gate(),args=enabled?row.inputs():null){
-  if(row.enabled===enabled&&(!enabled||!force&&equal(args,row.identity)))return false;
-  const refresh=force||row.enabled===false;
-  row.enabled=enabled;
-  row.identity=enabled?args:null;
-  row.pending=enabled;
-  row.failed=false;
-  row.failure=null;
-  if(!enabled){row.active=null;return true;}
-  const request=row.request(args);
-  if(request.refusal){
-    row.active=null;
-    row.pending=false;
-    row.failed=true;
-    row.failure=['error',row.source+': '+request.refusal,''];
-  }else if(refresh||!row.active||JSON.stringify(request)!==JSON.stringify(row.active.request)){
-    row.active={resource:index,request,forced:refresh};
-  }
-  return true;
-}
-function pageGate(row,index,enabled=row.gate()){
+/*page.scalar*/function pageGate(row,index,enabled=row.gate()){
   if(typeof enabled!=='boolean')throw Error('invalid pagination gate');
   const key=enabled?row.query():null;
   if(enabled&&!Array.isArray(key))throw Error('invalid pagination query key');

@@ -646,7 +646,7 @@ component App:
 | Clause | Meaning |
 | --- | --- |
 | `when cond` | Asks only while the condition is true. |
-| `with a, b` | Passes these values as further arguments. |
+| `with a, b` | Passes these values as further arguments. A change asks again even at the same address. If the same request is in flight, it finishes first. Any changes during that read trigger one more read with the latest values. |
 | `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
 | `else empty()` | The value until the first answer. |
