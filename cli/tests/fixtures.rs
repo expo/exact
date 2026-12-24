@@ -312,3 +312,49 @@ fn every_cli_id_is_produced_by_its_fixture() {
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
 }
+
+fn explain(id: &str) -> Envelope {
+    let args = ["explain", id].map(String::from);
+    exact_cli::run(&args, std::path::Path::new("."))
+}
+
+#[test]
+fn explain_answers_every_compiler_id_within_its_schema() {
+    let schema = exact_cli::schema::output(exact_cli::operation("explain").unwrap());
+    let mut answered = 0;
+    for entry in contract::diagnostics::entries() {
+        let envelope = explain(entry.id);
+        assert_eq!(envelope.verdict, Verdict::Pass, "{}", entry.id);
+        let json = serde_json::to_value(&envelope).unwrap();
+        let errors = validate(&schema, &json);
+        assert!(errors.is_empty(), "{}: {errors:?}", entry.id);
+        let shown = &json["result"]["entries"][0];
+        assert_eq!(shown["id"], entry.id);
+        if let Some(source) = shown["failing"][0]["text"].as_str() {
+            assert!(!source.contains("```"), "{}: {source}", entry.id);
+            let report = shown["messages"][0].as_str().unwrap();
+            assert!(report.contains(&format!("[{}]", entry.id)), "{report}");
+            assert!(shown["severity"].is_string(), "{}", entry.id);
+        }
+        answered += 1;
+    }
+    assert!(answered >= 1000, "{answered} compiler ids");
+}
+
+#[test]
+fn explain_refuses_an_unknown_id_and_names_the_nearest() {
+    for (id, expected, nearest) in [
+        ("type-unknown-nam", "a diagnostic id", "type-unknown-name"),
+        ("cli.unknown-verbb", "a diagnostic id", "cli.unknown-verb"),
+        ("web.static-required", "web/REFERENCE.md#refusals", ""),
+    ] {
+        let envelope = explain(id);
+        assert_eq!(envelope.verdict, Verdict::Usage);
+        let json = serde_json::to_value(&envelope).unwrap();
+        let finding = &json["findings"][0];
+        assert_eq!(finding["id"], "explain.unknown-id");
+        let said = finding["expected"].as_str().unwrap();
+        assert!(said.contains(expected), "{id}: {said}");
+        assert!(finding["fixes"].to_string().contains(nearest), "{finding}");
+    }
+}
