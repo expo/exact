@@ -306,29 +306,36 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
 pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) {
     use crate::control_emission::optional;
 
-    let inline = |keys, menu| {
-        let js = install(
-            Script {
-                keys,
-                menu,
-                ..script
-            },
-            root.is_some(),
-        );
-        let Some(id) = root else {
-            return format!("<script>{js}</script>");
-        };
-        // A script inside a shadow tree has no currentScript.
-        let host = crate::resource::quote(id);
-        let guard = if menu && script.keys.is_some() {
-            "if(!r||r._exactMenu)return;r._exactMenu=1;"
-        } else {
-            "if(!r||h.hasAttribute('data-exact-tabs'))return;h.setAttribute('data-exact-tabs','');"
-        };
-        format!("<script>(()=>{{const h=document.getElementById({host});const r=document.currentScript?h:h?.shadowRoot;{guard}{js}}})();</script>")
+    let inline = |js: String, separate_menu| {
+        let mut out = String::with_capacity(js.len() + "<script></script>".len());
+        out.push_str("<script>");
+        if let Some(id) = root {
+            // A script inside a shadow tree has no currentScript.
+            let host = crate::resource::quote(id);
+            out.push_str(&format!("(()=>{{const h=document.getElementById({host});const r=document.currentScript?h:h?.shadowRoot;"));
+            out.push_str(if separate_menu {
+                "if(!r||r._exactMenu)return;r._exactMenu=1;"
+            } else {
+                "if(!r||h.hasAttribute('data-exact-tabs'))return;h.setAttribute('data-exact-tabs','');"
+            });
+        }
+        out.push_str(&js);
+        out.push_if(root.is_some(), "})();");
+        out.push_str("</script>");
+        out
     };
-    let early = optional(script.menu, || inline(None, true));
-    let keys = optional(script.keys.is_some(), || inline(script.keys, false));
+    let keys = install(
+        Script {
+            menu: false,
+            ..script
+        },
+        root.is_some(),
+    );
+    let early = optional(script.menu, || {
+        let target = if root.is_some() { "r" } else { "document" };
+        inline(menu_listener(target), !keys.is_empty())
+    });
+    let keys = optional(!keys.is_empty(), || inline(keys, false));
     html.reserve_exact(early.len() + keys.len() + crate::output::DOCUMENT_END.len());
     // Listen before the first menu can open. A command can open a submenu
     // without leaving an invoker attribute that tells us the opening order.
@@ -369,16 +376,21 @@ fn rules() -> String {
     rules.to_string()
 }
 
+fn menu_listener(root: &str) -> String {
+    // The browser moves focus once the key's dispatch is over, when the event has no phase.
+    // Alt+Tab switches windows, where the focus goes nowhere, but reaches buttons in Safari.
+    // The lowest menu between the popover that lost focus and the one that gained it closes.
+    let mut out = String::from("(root=>{");
+    out.extend(include_str!("menu-tab.js").lines().map(str::trim));
+    out.push_str(&format!("}})({root});"));
+    out
+}
+
 fn install(script: Script, fragment: bool) -> String {
     let root = if fragment { "r" } else { "document" };
     let mut out = String::new();
     if script.menu {
-        // The browser moves focus once the key's dispatch is over, when the event has no phase.
-        // Alt+Tab switches windows, where the focus goes nowhere, but reaches buttons in Safari.
-        // The lowest menu between the popover that lost focus and the one that gained it closes.
-        out.push_str("(root=>{");
-        out.extend(include_str!("menu-tab.js").lines().map(str::trim));
-        out.push_str(&format!("}})({root});"));
+        out.push_str(&menu_listener(root));
     }
     let Some(selected) = script.keys else {
         return out;
