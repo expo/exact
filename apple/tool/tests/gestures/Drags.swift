@@ -150,6 +150,21 @@ final class Observe: XCTestCase {
     try sweep(last.midY, first.midY)
     expect("Selected []")
     expect("Opened [B]")
+    app.buttons["Edit"].tap()
+    app.buttons["Fill"].tap()
+    let second = app.buttons["Second"]
+    let inEdit = second.frame
+    second.tap()
+    XCTAssertTrue(second.isSelected)
+    app.buttons["End"].tap()
+    let initial = second.frame
+    XCTAssertEqual(inEdit.width, initial.width - 44, accuracy: 1)
+    XCTAssertEqual(inEdit.minX, initial.minX, accuracy: 1)
+    app.buttons["Edit"].tap()
+    XCTAssertEqual(second.frame, inEdit)
+    second.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+      .withOffset(CGVector(dx: 22, dy: 0)).tap()
+    XCTAssertTrue(second.isSelected)
   }
 
   private func touches(_ paths: [[(CGPoint, Double)]]) throws {

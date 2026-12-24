@@ -1107,15 +1107,24 @@ fn origin_archives_select_catalog_and_list_readers_from_the_envelope() -> Result
         (App::new("cards", &cards), false, true),
     ] {
         let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
-        let (_, selected) = origin::Origin::select(
+        let (_, mut selected) = origin::Origin::select(
             &app.source(),
             origin::Target::Standalone(&app.0, false),
             compiled,
             origin::collection_declaration_range,
         )?;
+        selected.account_images = bound;
         let archive = selected.archive;
         let target = catalogue::target(true);
-        let catalogue = if bound { "rust-native" } else { "rust" };
+        let catalogue = if bound {
+            "rust-vectors-admission-images"
+        } else {
+            "rust"
+        };
+        let hooks = swift_hooks::SwiftHooks {
+            images: bound,
+            ..Default::default()
+        };
         let account = delivery::AccountArchive {
             catalogue,
             archive,
@@ -1128,7 +1137,7 @@ fn origin_archives_select_catalog_and_list_readers_from_the_envelope() -> Result
             &app.0,
             target,
             (catalogue, "shown"),
-            (false, archive, &Default::default()),
+            (false, archive, &hooks),
         )?;
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
@@ -1137,10 +1146,15 @@ fn origin_archives_select_catalog_and_list_readers_from_the_envelope() -> Result
                 args.iter().any(|s| s.contains("exact_localized")),
                 localized
             );
-            assert_eq!(
-                args.iter().any(|s| s.contains("exact_list_selection")),
-                bound
-            );
+            for flag in [
+                "exact_list_selection",
+                "exact_native",
+                "exact_vectors",
+                "exact_canvas_images",
+                "exact_scene_admission",
+            ] {
+                assert_eq!(args.iter().any(|s| s.contains(flag)), bound, "{flag}");
+            }
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
             assert_eq!(dir[1].ends_with("-localized"), localized, "{dir:?}");
             assert_eq!(dir[1].ends_with("-list-selection"), bound, "{dir:?}");

@@ -832,7 +832,13 @@ fn list_selection_links_only_for_bound_uikit_lists() {
     let app = root().join("apple/tool/tests/list/cards");
     let cards = include_str!("../../tests/list/cards/app.contract");
     for bound in [false, true] {
-        let source = cards.replace(" bind=selected", if bound { " bind=selected" } else { "" });
+        let source = if bound {
+            cards.to_owned()
+        } else {
+            cards
+                .replace(" bind=selected", "")
+                .replace(" bind=picks", "")
+        };
         let plan = contract::compile(&source).unwrap();
         let mut own = Selected::of(&BuildAction::Link);
         own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))

@@ -6,7 +6,7 @@ import UIKit
   guard let scene = host.snapshot else { return }
   for id in touched.union(ancestors) {
     guard let scroll = host.views[id] as? UIScrollView else { continue }
-    let current = scroll.gestureRecognizers?.first { $0 is SelectionPan } as? SelectionPan
+    let current = selectionPan(scroll)
     guard host.accessState(id) & SceneState.boundList != 0 else {
       current?.detach(scroll)
       continue
@@ -16,9 +16,17 @@ import UIKit
   }
 }
 
+@MainActor private func selectionPan(_ scroll: UIScrollView) -> SelectionPan? {
+  scroll.gestureRecognizers?.first { $0 is SelectionPan } as? SelectionPan
+}
+
+@MainActor func resetListSelection(_ scroll: UIScrollView) {
+  selectionPan(scroll)?.detach(scroll)
+}
+
 /// The scroll view keeps its own content offset. Each cell presents only the
 /// leading accessory, leaving the authored row and its accessibility element intact.
-private final class SelectionPan: UIPanGestureRecognizer {
+final class SelectionPan: UIPanGestureRecognizer {
   struct Row {
     let id: UInt32
     let generation: UInt32
@@ -29,6 +37,7 @@ private final class SelectionPan: UIPanGestureRecognizer {
   private var rows: [Row] = []
   private var cells: [UICollectionViewListCell] = []
   private var drag: (y: CGFloat, selecting: Bool)?
+  private var visited: [UInt32: UInt32] = [:]
   private let originalLimit: Int
 
   init(_ scroll: UIScrollView) {
@@ -48,6 +57,8 @@ private final class SelectionPan: UIPanGestureRecognizer {
   }
 
   func update(_ host: SessionView, _ scene: Snapshot, _ list: UInt32, _ scroll: UIScrollView) {
+    let rtl = (scene.node(list)?.flags ?? 0) & SceneFlag.layoutRtl != 0
+    let raise = !scroll.subviews.suffix(cells.count).allSatisfy { $0 is UICollectionViewListCell }
     rows.removeAll(keepingCapacity: true)
     var count = 0
     for wrapper in scene.children(list) {
@@ -69,9 +80,13 @@ private final class SelectionPan: UIPanGestureRecognizer {
         cell.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
         scroll.addSubview(cell)
         cells.append(cell)
+      } else if raise {
+        scroll.bringSubviewToFront(cells[count])
       }
       let cell = cells[count]
-      cell.frame = CGRect(x: frame.minX, y: frame.minY, width: 44, height: frame.height)
+      cell.semanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+      cell.frame = CGRect(
+        x: rtl ? frame.maxX - 44 : frame.minX, y: frame.minY, width: 44, height: frame.height)
       if cell.isSelected != row.selected { cell.isSelected = row.selected }
       count += 1
     }
@@ -86,11 +101,15 @@ private final class SelectionPan: UIPanGestureRecognizer {
   }
 
   @objc private func pan() {
+    sweep(state, location(in: view).y, translation(in: view).y)
+  }
+
+  func sweep(_ state: State, _ y: CGFloat, _ translation: CGFloat) {
     guard let host = (view as? UIScrollView)?.delegate as? SessionView else { return }
-    let y = location(in: view).y
     switch state {
     case .began:
-      let start = y - translation(in: view).y
+      visited.removeAll(keepingCapacity: true)
+      let start = y - translation
       guard let row = rows.first(where: { $0.frame.minY <= start && start < $0.frame.maxY })
       else { return }
       drag = (start, !row.selected)
@@ -104,9 +123,14 @@ private final class SelectionPan: UIPanGestureRecognizer {
     drag = state == .ended ? nil : (y, selecting)
     // A fast sample can cross several rows. Visit every intersected frame in drag order.
     let crossed = rows.filter {
-      $0.selected != selecting && $0.frame.maxY > min(last, y) && $0.frame.minY <= max(last, y)
+      $0.selected != selecting && visited[$0.id] != $0.generation && $0.frame.maxY > min(last, y)
+        && $0.frame.minY <= max(last, y)
     }
-    for row in y < last ? crossed.reversed() : crossed { set(row, selecting, host) }
+    for row in y < last ? crossed.reversed() : crossed {
+      // UIKit can send several samples before the posted edits appear in the next snapshot.
+      visited[row.id] = row.generation
+      set(row, selecting, host)
+    }
   }
 
   private func set(_ row: Row, _ selected: Bool, _ host: SessionView) {

@@ -17,6 +17,14 @@ component Cards:
     batch = keys
   action jump(y: number):
     offset = y
+  state other: string[2] = []
+  state picks: string[2]? = none
+  action prepare:
+    picks = some([])
+  action fill:
+    other = ["Second", "Third"]
+  action end:
+    picks = none
   view:
     column padding=24 gap=8:
       row gap=12:
@@ -33,3 +41,10 @@ component Cards:
         button "Away" press=jump(3200)
         button "Update" press=update
         button "Top" press=jump(0)
+      row gap=8:
+        button "Edit" press=prepare
+        button "Fill" press=fill
+        button "End" press=end
+      list virtualized=true direction="rtl" bind=picks height=104 estimated-item-height=48 testId="rtl":
+        for item in other key=item:
+          button item press=open(item) height=48 testId=item

@@ -65,10 +65,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             plan.appkit_host && plan.mac_type_select,
             "exact_mac_type_select",
         ),
-        (
-            plan.appkit_host && plan.list_selection,
-            "exact_list_selection",
-        ),
+        (plan.list_selection, "exact_list_selection"),
         (plan.localized, "exact_localized"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_interest"),
@@ -204,12 +201,16 @@ pub(super) fn command(
     (catalogue, piece): (&str, &str),
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
-    let expected = if hooks.press_detail || selected.list_selection {
-        "rust-native"
+    let mut flags = Vec::new();
+    catalogue_flags(&mut flags, catalogue, hooks.images);
+    let supported = if selected.list_selection {
+        flags.contains(&"exact_native")
+    } else if hooks.press_detail {
+        catalogue == "rust-native"
     } else {
-        "rust"
+        catalogue == "rust"
     };
-    reject_if!(catalogue != expected || !matches!(piece, "shown" | "inputs") =>
+    reject_if!(!supported || !matches!(piece, "shown" | "inputs") =>
         "origin qualification needs the shown or inputs Rust archive, but this plan selects {catalogue}/{piece}");
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
     let mut directory = archive_directory(
@@ -222,7 +223,9 @@ pub(super) fn command(
         directory.as_mut_os_string().push("-press-detail");
     }
     if selected.list_selection {
-        directory.as_mut_os_string().push("-list-selection");
+        directory
+            .as_mut_os_string()
+            .push(format!("-{catalogue}-list-selection"));
     }
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
@@ -238,8 +241,6 @@ pub(super) fn command(
     if hooks.clock {
         args.extend(strings(&["--features", "timer"]));
     }
-    let mut flags = Vec::new();
-    catalogue_flags(&mut flags, catalogue, false);
     flags.extend(cfgs([
         (hooks.press_detail, "exact_press_detail"),
         (selected.localized, "exact_localized"),

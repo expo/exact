@@ -977,7 +977,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             });
         #[cfg(all(exact_native, target_os = "ios"))]
         let rtl = rtl
-            || (presentation.grouped_edges != 0
+            || ((presentation.grouped_edges != 0
+                || cfg!(exact_list_selection) && kind == Kind::Scroll)
                 && row
                     .layout
                     .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl));
@@ -1128,20 +1129,14 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         self.publish_refresh(sides, node, kind, site.declaration, &row.properties);
-        #[cfg(all(target_os = "ios", exact_list_selection))]
-        if kind == Kind::Scroll
-            && site.declaration != exact_core_plan::lists::VIEW
-            && exact_core_plan::lists::selection(
-                &self.plan,
-                &self.plan.node(exact_plan::NodesId(site.declaration)),
-            )
-            .is_some()
-        {
+        #[cfg(all(exact_native, exact_list_selection))]
+        if kind == Kind::Scroll && self.bound_list(site.declaration) {
             state.0 |= exact_scene::state::BOUNDLIST;
         } else if row
             .properties
             .flag(PropId::AccessibilitySelected as u16)
             .is_some()
+            && self.selection_row(core, row.id)
         {
             state.0 |= exact_scene::state::SELECTIONMODE;
         }

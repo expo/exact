@@ -1052,7 +1052,7 @@ fn archive_argument(args: &mut [String]) -> Result<&mut String> {
 }
 
 #[test]
-fn list_selection_requires_an_appkit_binding() {
+fn list_selection_follows_the_binding_on_both_apple_hosts() {
     for appkit_host in [false, true] {
         for list_selection in [false, true] {
             let flags = origin_product::target_flags(&CoreArchivePlan {
@@ -1061,10 +1061,7 @@ fn list_selection_requires_an_appkit_binding() {
                 catalogue: "rust-native".into(),
                 ..Default::default()
             });
-            assert_eq!(
-                flags.contains(&"exact_list_selection"),
-                appkit_host && list_selection
-            );
+            assert_eq!(flags.contains(&"exact_list_selection"), list_selection);
         }
     }
 }

@@ -888,7 +888,7 @@ where
                     return Verdict::Dropped;
                 };
                 if session.handler(id, event_kind).is_none() {
-                    #[cfg(all(target_os = "ios", exact_list_selection))]
+                    #[cfg(all(exact_native, exact_list_selection))]
                     if let (NativeEvent::ControlChange, Ok(selected)) =
                         (kind, value.parse::<bool>())
                     {
