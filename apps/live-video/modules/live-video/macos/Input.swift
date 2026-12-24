@@ -27,12 +27,8 @@ class InputSurface: NSView {
 
   override func resignFirstResponder() -> Bool {
     guard super.resignFirstResponder() else { return false }
-    if let drag {
-      send("pointercancel", at: drag)
-      self.drag = nil
-    }
-    for code in held.sorted() { send("keyup", code: code) }
-    held.removeAll()
+    cancelDrag()
+    releaseKeys()
     layer?.borderWidth = 0
     send("blur")
     return true
@@ -40,6 +36,23 @@ class InputSurface: NSView {
 
   func releaseInput() {
     if window?.firstResponder === self { window?.makeFirstResponder(nil) }
+  }
+
+  override func viewWillMove(toWindow next: NSWindow?) {
+    if next !== window { releaseInput() }
+    super.viewWillMove(toWindow: next)
+  }
+
+  private func cancelDrag() {
+    guard let drag else { return }
+    self.drag = nil
+    send("pointercancel", at: drag)
+  }
+
+  private func releaseKeys() {
+    let codes = held.sorted()
+    held.removeAll()
+    for code in codes { send("keyup", code: code) }
   }
 
   // Both the window event and the fitted rectangle use logical points.
@@ -61,21 +74,25 @@ class InputSurface: NSView {
   }
 
   override func mouseDown(with event: NSEvent) {
-    guard drag == nil, let p = point(event), window?.makeFirstResponder(self) == true else {
-      return
-    }
+    guard let p = point(event) else { return super.mouseDown(with: event) }
+    guard window?.makeFirstResponder(self) == true else { return }
+    cancelDrag()
     drag = p
     send("pointerdown", at: p, event: event)
   }
 
   override func mouseDragged(with event: NSEvent) {
-    guard drag != nil, let p = point(event, clamp: true) else { return }
+    guard drag != nil, let p = point(event, clamp: true) else {
+      return super.mouseDragged(with: event)
+    }
     drag = p
     send("pointermove", at: p, event: event)
   }
 
   override func mouseUp(with event: NSEvent) {
-    guard drag != nil, let p = point(event, clamp: true) else { return }
+    guard drag != nil, let p = point(event, clamp: true) else {
+      return super.mouseUp(with: event)
+    }
     drag = nil
     send("pointerup", at: p, event: event)
   }
@@ -103,6 +120,12 @@ class InputSurface: NSView {
     send(
       "keydown", event: event, code: event.keyCode, text: event.characters ?? "",
       repeated: event.isARepeat)
+  }
+
+  // AppKit does not deliver the release of a key while Command is down.
+  override func flagsChanged(with event: NSEvent) {
+    if event.modifierFlags.contains(.command) { releaseKeys() }
+    super.flagsChanged(with: event)
   }
 
   override func keyUp(with event: NSEvent) {

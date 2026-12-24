@@ -299,24 +299,46 @@ struct Playback {
     precondition(received == [CGSize(width: 192, height: 320)])
   }
 
+  private static func mouse(
+    _ screen: NSView, _ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat
+  ) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type, location: screen.convert(CGPoint(x: x, y: y), to: nil),
+      modifierFlags: [], timestamp: 1, windowNumber: screen.window!.windowNumber, context: nil,
+      eventNumber: 1, clickCount: 1, pressure: 1)!
+  }
+
+  private static func key(_ window: NSWindow, _ type: NSEvent.EventType) -> NSEvent {
+    NSEvent.keyEvent(
+      with: type, location: .zero, modifierFlags: .shift, timestamp: 1,
+      windowNumber: window.windowNumber, context: nil, characters: "A",
+      charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
+  }
+
+  private final class Behind: NSResponder {
+    var seen: [String] = []
+    override func mouseDown(with event: NSEvent) { seen.append("down") }
+    override func mouseDragged(with event: NSEvent) { seen.append("drag") }
+    override func mouseUp(with event: NSEvent) { seen.append("up") }
+  }
+
   static func checkInput(
     _ screen: VideoSurface, _ player: ExactNativeInstance,
     _ props: [String: String], _ events: () -> [VideoInput]
   ) throws {
     let window = screen.window!
     func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) -> NSEvent {
-      NSEvent.mouseEvent(
-        with: type, location: screen.convert(CGPoint(x: x, y: y), to: nil),
-        modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
-        eventNumber: 1, clickCount: 1, pressure: 1)!
+      Self.mouse(screen, type, x, y)
     }
-    func key(_ type: NSEvent.EventType) -> NSEvent {
-      NSEvent.keyEvent(
-        with: type, location: .zero, modifierFlags: .shift, timestamp: 1,
-        windowNumber: window.windowNumber, context: nil, characters: "A",
-        charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
-    }
+    func key(_ type: NSEvent.EventType) -> NSEvent { Self.key(window, type) }
     precondition(!screen.acceptsFirstResponder)
+    let behind = Behind()
+    let next = screen.nextResponder
+    screen.nextResponder = behind
+    screen.mouseDown(with: mouse(.leftMouseDown, 120, 80))
+    screen.mouseDragged(with: mouse(.leftMouseDragged, 240, 240))
+    screen.mouseUp(with: mouse(.leftMouseUp, 240, 240))
+    precondition(behind.seen == ["down", "drag", "up"] && events().isEmpty)
     precondition(
       LoopbackRelay(source: "https://example.org/frames", token: UUID().uuidString, failure: {})
         == nil)
@@ -357,7 +379,8 @@ struct Playback {
       let count = events().count
       if swap {
         screen.mouseDown(with: mouse(.leftMouseDown, 10, 80))
-        precondition(events().count == count)
+        screen.mouseUp(with: mouse(.leftMouseUp, 10, 80))
+        precondition(events().count == count && behind.seen.suffix(2) == ["down", "up"])
       }
       screen.mouseDown(with: mouse(.leftMouseDown, expected, 80))
       let down = events().last!
@@ -368,6 +391,20 @@ struct Playback {
     screen.keyDown(with: key(.keyDown))
     window.makeFirstResponder(nil)
     precondition(events().suffix(3).map(\.kind) == ["pointercancel", "keyup", "blur"])
+    screen.nextResponder = next
+
+    screen.mouseDown(with: mouse(.leftMouseDown, 240, 160))
+    screen.keyDown(with: key(.keyDown))
+    let command = NSEvent.keyEvent(
+      with: .flagsChanged, location: .zero, modifierFlags: .command, timestamp: 1,
+      windowNumber: window.windowNumber, context: nil, characters: "",
+      charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)!
+    screen.flagsChanged(with: command)
+    precondition(events().last!.kind == "keyup")
+    // A press after a lost release starts a new drag.
+    screen.mouseDown(with: mouse(.leftMouseDown, 240, 160))
+    precondition(events().suffix(2).map(\.kind) == ["pointercancel", "pointerdown"])
+    screen.mouseUp(with: mouse(.leftMouseUp, 240, 160))
     try player.setProps(props)
     precondition(!screen.acceptsFirstResponder)
   }
@@ -498,6 +535,12 @@ struct Playback {
       server.begin(type: "application/octet-stream")
       server.send(landscape)
       until { screen!.videoSize == CGSize(width: 320, height: 192) }
+      props["interactive"] = "true"
+      try player!.setProps(props)
+      screen!.mouseDown(with: mouse(screen!, .leftMouseDown, 240, 160))
+      screen!.keyDown(with: key(window, .keyDown))
+      window.contentView = NSView()
+      precondition(inputs.suffix(3).map(\.kind) == ["pointercancel", "keyup", "blur"])
       player?.destroy()
       server.expectDisconnect()
       checkBackpressure(server, landscape, portrait)

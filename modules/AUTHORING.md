@@ -1624,8 +1624,8 @@ ffmpeg -re -f lavfi -i testsrc2=size=960x540:rate=60 -an -c:v mjpeg -f mpjpeg -l
 
 To use it in another app, copy [the module](../apps/live-video/modules/live-video/)
 to `modules/live-video/`, add `"local/live-video"` to `packages` in `app.json`
-and import `live-video` and `VideoSize` as in the viewer. Rebuild the app
-after changing the provider. Other hosts refuse this import.
+and import `live-video`, `VideoSize` and `VideoInput` as in the viewer.
+Rebuild the app after changing the provider. Other hosts refuse this import.
 
 Point `source` at a trusted HTTPS endpoint. The view makes a GET
 request without shared credentials or cookies. The server must return
@@ -1670,7 +1670,9 @@ inside the picture focuses the view. Read `kind` to interpret the record.
   includes `text` and `repeated`. The `modifiers` bits are Shift (1),
   Control (2), Option (4) and Command (8). Command shortcuts stay local.
 - `focus` and `blur` delimit keyboard input. Losing focus cancels the drag
-  and releases any held keys before `blur`.
+  and releases any held keys before `blur`. Pressing Command also releases
+  them, because macOS does not report a key that comes up while Command is
+  down.
 
 The viewer shows event names locally. To exercise a round trip, keep the
 generated stream running on port 8090. From `apps/live-video`, run the

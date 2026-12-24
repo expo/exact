@@ -50,12 +50,17 @@ final class LoopbackRelay {
 
   private func fail() {
     let notify = failure
-    stop()
+    failure = nil
+    connection.cancel()
     notify?()
   }
 
+  // Cancelling drops queued records, so the last releases go out first.
   func stop() {
     failure = nil
-    connection.cancel()
+    guard connection.state == .ready else { return connection.cancel() }
+    connection.send(
+      content: nil, contentContext: .finalMessage, isComplete: true,
+      completion: .contentProcessed { [connection] _ in connection.cancel() })
   }
 }

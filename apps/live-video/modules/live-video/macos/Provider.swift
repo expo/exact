@@ -64,8 +64,8 @@ private final class Player: LocalLiveVideo_LiveVideo {
   }
 
   override func destroy() {
+    screen.stop()
     relaySource = nil
     closeRelay()
-    screen.stop()
   }
 }
