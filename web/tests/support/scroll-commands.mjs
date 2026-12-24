@@ -9,6 +9,7 @@ const commands = {
   reveal: 'scrollIntoView("mark", block="start")',
   row: 'scrollIntoView("rows", 30, block="start")',
   enter: 'scrollIntoView("rows", 30, block="start")\n    focus("row-30")',
+  clip: 'scrollIntoView("clipped", block="nearest")\n    scrollBy("clip", 0, 90)',
 };
 const names = Object.keys(commands);
 const each = line => names.map(name => line(name) + '\n').join('');
@@ -31,6 +32,10 @@ ${each(name => `    ${name}: action`)}  view
 ${each(name => `      button "${name}" press=${name} testId="${name}"`)}      column id="box" testId="box" height=120 overflow-y="auto"
         box height=300 flex-shrink=0
         text "Mark" id="mark"
+        box height=300 flex-shrink=0
+      column id="clip" testId="clip-box" height=120 overflow="hidden"
+        box height=300 flex-shrink=0
+        text "Clipped" id="clipped"
         box height=300 flex-shrink=0
       list id="rows" testId="rows" virtualized=true estimated-item-height=40 height="200px"
         for row in range(60) key=row
@@ -67,7 +72,9 @@ ${paragraphs('Second')}`;
 const head = `<head><script>{const frame=requestAnimationFrame,held=[];
   globalThis.hold=()=>{globalThis.requestAnimationFrame=run=>held.push(run)};
   globalThis.release=()=>{globalThis.requestAnimationFrame=frame;for(const run of held.splice(0))frame(run);
-    return new Promise(done=>frame(()=>frame(done)))};hold()}</script>`;
+    return new Promise(done=>frame(()=>frame(done)))};hold();
+  const reveal=Element.prototype.scrollIntoView;globalThis.reveals=0;
+  Element.prototype.scrollIntoView=function(options){reveals++;reveal.call(this,options)}}</script>`;
 const held = html => html.replace('<head>', head);
 
 const root = `(document.getElementById('host')?.shadowRoot ?? document)`;
@@ -97,6 +104,26 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
       }, {seed:html => held(html).replace('r._reveals?.push(', 'void(')});
   });
 
+  test('a reveal is repeated once, and not after input or a placement that moved nothing', async () => {
+    const reveal = `${root}.querySelector('${byTestId('reveal')}').click()`;
+    const input = `dispatchEvent(new WheelEvent('wheel'))`;
+    for (const [action, count, box] of [
+      [reveal, 2, 'box'],
+      [`${reveal};${input}`, 1, 'box'],
+      [`${root}.querySelector('${byTestId('clip')}').click()`, 1, 'clip-box'],
+    ])
+      await page('release', source, async p => {
+        expect(await p.evaluate(`(async()=>{
+          await release();
+          hold();
+          ${action};
+          const node = ${root}.querySelector('${byTestId(box)}'), place = node.scrollTop;
+          await release();
+          return [reveals, place > 0, node.scrollTop - place];
+        })()`), action).toEqual([count, true, 0]);
+      }, {seed:held});
+  });
+
   test('a reveal does not reach the page that the user returns to', async () => {
     await page('release', source, async p => {
       expect(await p.evaluate(`(async()=>{
@@ -117,8 +144,9 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
     await page('release', deferredSource, async p => {
       const loaded = `performance.getEntriesByType('resource').length`;
       const follow = name => p.evaluate(`(async()=>{
-        document.querySelector('a[href="${name}"]').click();
-        while (location.pathname !== '${name}') await new Promise(done => setTimeout(done));
+        const link = document.querySelector('a[href="${name}"]');
+        link.click();
+        while (link.isConnected) await new Promise(done => setTimeout(done));
         await release();
       })()`);
       const before = await p.evaluate(loaded);
