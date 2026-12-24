@@ -134,7 +134,8 @@ pub const DYNAMIC: Links = Links {
         exact_plan::code_pool::PAGING_AVAILABLE,
         true,
     )
-    .with_refusals(),
+    .with_refusals()
+    .with_field_defaults(),
     product: None,
     clipboard: Some(exact_core_plan::admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -659,16 +660,7 @@ fn link_product<const EMIT: bool>(
         } else if has("resources.each") {
             selectors.push_str(".with_http_members()");
         }
-        if !p.resource_pages.is_empty() {
-            selectors.push_str(".with_pages()");
-        }
-        if p.mutations.iter().any(|m| p.slot(m.slot).owner.is_some()) {
-            selectors.push_str(".with_mutation_owners()");
-        }
-        if !p.mutation_failures.is_empty() {
-            selectors.push_str(".with_failures()");
-        }
-        development::layout_readers(&mut selectors, p, &admission);
+        development::source_readers(&mut selectors, p, &admission);
         if terminal_surface && has("resource.exactSurface") {
             selectors.push_str(".with_terminal_surface()");
         }
@@ -795,6 +787,9 @@ fn link_product<const EMIT: bool>(
     } else {
         format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
     };
+    if !p.declared_defaults().is_empty() {
+        decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
+    }
     if !p.refusals.is_empty() {
         decoder.push_str(".with_refusals()");
     }
