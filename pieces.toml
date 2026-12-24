@@ -3827,6 +3827,7 @@ grow = [
   [72, "Apply local AppKit safe areas to WebKit viewport limits and retire heights measured at obsolete widths (LLP 1253.002 D6)."],
   [77, "Keep fixed WebKit content inside the local iOS safe area and preserve full-bleed pages (LLP 1263.000 D2)."],
   [59, "Refresh the iOS embed height on WebKit reflow and discard superseded document readings (LLP 1263.000 D2)."],
+  [109, "Maps keep the camera, credits and controls above a bottom card as the map scrolls, resizes or crosses a safe edge."],
 ]
 
 [[piece]]
