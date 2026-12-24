@@ -1,11 +1,8 @@
-//! Every expression operation and standard function against the runner. The
-//! cases come from the table (`expr.rs`): each lowered row has fixture
-//! expressions over the rows of `apps/web-fixture/expr/rows.json`, whose
-//! operands carry the edges the runner defines (empty lists and strings,
-//! negative zero, negative and fractional indices, text that does not parse,
-//! astral characters, results that are not finite). The fixture is generated
-//! here and checked in as `apps/web-fixture/expr/app.contract`. Day labels use
-//! the same rows on a separate page so their bytes are measured independently.
+//! Compare every lowered operation and standard function with the runner.
+//! The table in `expr.rs` drives `apps/web-fixture/expr/app.contract` over
+//! rows with empty lists and strings, negative zero, fractional and negative
+//! indices, invalid numbers, astral characters and nonfinite results.
+//! Day labels use the same rows on a separate page to measure their bytes.
 //! Bun and Chrome run the published scripts and compare the displayed texts
 //! with the hostless engine's. `web/tests/expr-browser.test.mjs` records the
 //! original page's hash and texts in `web/tests/expr-chrome.json`.
@@ -770,6 +767,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     add(&source);
     add(&days::source());
     add(days::TIMESTAMP_BUTTON);
+    add(&days::offsets());
     add(crate::regressions_tests::DECIMAL_COUNTER);
     let ops: Vec<_> = Opcode::ALL
         .iter()
@@ -903,7 +901,7 @@ fn seeded_wrong_lowerings_and_an_unused_helper_are_refused() {
     );
 }
 
-fn helper_rows() -> [(&'static str, &'static str); 13] {
+fn helper_rows() -> [(&'static str, &'static str); 14] {
     use super::expr::Helper::*;
     [
         ("equal", Equal),
@@ -916,6 +914,7 @@ fn helper_rows() -> [(&'static str, &'static str); 13] {
         ("$range", Range),
         ("$time", Time),
         ("$date", Date),
+        ("$utcOffsetAt", UtcOffsetAt),
         ("$day", Day),
         ("$sort", Sort),
         ("$escapeHtml", EscapeHtml),

@@ -112,6 +112,11 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::app_data::esm::enabled(plan)
         || plan.facts.modules.file_picker
         || crate::derive::needs_transaction(plan)
+        // The small script cannot branch on an optional offset.
+        || plan.view_bindings().any(|b| {
+            crate::derive::effects(plan, b.expr).zone_offset
+                && active::reads_changing_state(plan, b.expr)
+        })
         || crate::mode::changing(plan)
         || props::live(plan)
         || !crate::wall_time::elements(plan).is_empty()

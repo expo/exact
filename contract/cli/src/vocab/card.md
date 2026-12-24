@@ -174,11 +174,10 @@ column:
       text(e.message)
 ```
 ### a dated record
-Read the clock on write (`performanceNow()` restarts at 0); `"iso"` is the day key, `formatDay` formats Today/Yesterday. Tests pin `epoch` and `time-zone`.
+Read the clock on write. `"iso"` gives the day key. For imported dates, use `utcOffsetAt(ms, time.timeZone)`. Pin `epoch` and `time-zone` in tests.
 ```contract
-type Time = { epochAtZero: number, utcOffset: number }
 state days = []
-resource time = exactTime() as shape Time
+resource time = exactTime()
 action log:
   let at = time.epochAtZero + performanceNow()
   days = days.concat([formatDate(at, time.utcOffset, "iso")])

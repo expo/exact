@@ -123,6 +123,14 @@ pub fn text_of(v: &Value) -> Option<Value> {
         _ => return None,
     })
 }
+
+/// Minutes east of UTC for both Contract expressions and the test clock.
+pub fn zone_minutes(epoch_ms: i64, name: &str) -> Option<f64> {
+    let zone = tzdb::tz_by_name(name)?;
+    let local = zone.find_local_time_type(epoch_ms.div_euclid(1000)).ok()?;
+    Some(f64::from(local.ut_offset()) / 60.0)
+}
+
 fn keep_list(items: Vec<Value>, pc: usize) -> Result<Value, Trap> {
     let v = Value::list(items);
     bounds::check(&v, pc)?;
@@ -164,6 +172,7 @@ roster! {
         Sin => sin,
         Cos => cos,
         CalendarDiff => calendar_diff,
+        UtcOffsetAt => utc_offset_at,
         FormatDecimal => format_decimal,
         FormatDate => format_date,
         FormatNumber => format_number,
@@ -330,6 +339,13 @@ impl Args<'_> {
     }
     fn format_time(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatTime)
+    }
+    fn utc_offset_at(&self) -> Result<Value, Trap> {
+        let ms = self.number(0)?;
+        let zone = self.text(1)?;
+        let minutes =
+            exact_stdlib::time::wall_ms(ms, 0.0).and_then(|ms| zone_minutes(ms as i64, zone));
+        Ok(minutes.map_or(Value::NONE, |n| Value::some(Value::Number(n))))
     }
     fn calendar_diff(&self) -> Result<Value, Trap> {
         let months = match self.text(2)? {

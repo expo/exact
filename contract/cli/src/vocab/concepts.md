@@ -425,23 +425,17 @@ More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 ## date: the date, the time and the day
 names: day, today, clock, time, Date, exactTime
 
-The date is `time.epochAtZero + now`: the reserved source `exactTime()` answers the launch's
-epoch and the zone's offset, and `now` is state a `task` refreshes from `performanceNow()`
-(milliseconds since launch) with `every(ms, action)`. A day's key is `formatDate(at,
-time.utcOffset, "iso")`, `"2026-03-14"` in the person's own zone. The action that writes an
-entry keys it from the instant of the write, not from the ticked `now`, which is display only
-and can be a minute behind: just after midnight it is still yesterday.
+With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
+writing an entry. A display clock can be a minute behind at midnight. For an imported
+UTC timestamp, `utcOffsetAt(at, time.timeZone)` gives the reader’s offset at that
+instant in minutes east of UTC. It returns `none` for an unknown zone or invalid instant.
+Use the result in `formatDate(at, offset, "iso")` for a day key such as `"2026-03-14"`.
 
 ```contract
-type Time = {
-  epochAtZero: number,
-  utcOffset: number,
-}
-
 component App
   state now = 0
   state days = []
-  resource time = exactTime() as shape Time
+  resource time = exactTime()
   derive shown = time.epochAtZero + now
   derive today = formatDate(shown, time.utcOffset, "iso")
   task tick mount
@@ -461,12 +455,11 @@ component App
         text "Log"
 ```
 
-- Store `at`, never `performanceNow()` alone: it restarts at 0 every launch. Tick a minute
-  for a date, a second or less for a clock. Yesterday is `formatDate(shown - 86400000, …)`;
-  keys compare as strings. After a DST change or a new zone, `utcOffset` is answered again
-  before the next timer fires.
-- Tests pin the clock: `epoch "2026-03-15T06:30:00Z"`, `time-zone "America/Los_Angeles"`,
-  then `clock +3600000`; `clock +40000` past midnight, then a `tap`, writes before the tick.
+- Store `at`. The timer reads milliseconds since launch, which restart at zero.
+  Tick every minute for a date, every second for a clock. The current `utcOffset`
+  follows daylight saving and zone changes.
+- In tests, pin `epoch "2026-03-15T06:30:00Z"` and `time-zone "America/Los_Angeles"`.
+  Advance an hour with `clock +3600000`.
 
 More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 
@@ -588,12 +581,12 @@ component App
     text `${seconds}s` testId="n"
 ```
 
-- Store `performanceNow()` in state. A derive does not update as time passes.
-  Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- Each child use gets its own timer. Changing the key in `Card(id=selected) key=selected`
-  restarts the child's state and timers together. An `if` or view `match` arm stops
-  an unkeyed child's timer while hidden and keeps its state. In a `for` row, an optional
-  `match` arm, a tab panel or a route screen, keep the task in the root.
+- Store `performanceNow()` in state. Time alone never updates a derive.
+  Missed ticks fire once on resume. Advance tests with `clock +N`.
+- Each child has its own timer. A new key in `Card(id=selected) key=selected` resets
+  state and timers. An `if` or view `match` pauses a hidden unkeyed child's timer and
+  keeps its state. For a `for` row, optional `match` arm, tab panel or route screen,
+  keep the task in the root.
 
 More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 
@@ -840,20 +833,9 @@ component App
 ## props: a component's inputs, and its children
 names: prop, children, slot, inject, provide, component
 
-A child `component` declares `props` as indented `name: type` lines (a type `action` takes a
-handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))`. The root is
-the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
-the caller indents under the use, as `Card` does. Props are read-only.
-
-A `slot:` block can list bindings such as `groupValue = current` and `groupSelect = select`
-for matching `inject:` declarations in the default fill. Write the action parameter types
-in the group. A plain `slot` keeps only the caller's providers. A slot cannot replace a
-provider or a different component's slot binding. Nested uses of the same group read the
-nearest group.
-
-In `Card(id=selected) key=selected`, the suffix gives the child a string, finite number or
-Boolean key. Changing the key starts the child and its descendants with fresh state.
-Changing only a prop keeps their state. A `key` inside the parentheses is a prop.
+The first component is the root. Pass named, read-only props to children, including
+handlers and results of root tasks, resources and mutations. A `slot` accepts indented
+nodes. Place them with `children`.
 
 ```contract
 component App
@@ -861,30 +843,28 @@ component App
   action choose(t: string)
     chosen = t
   view
-    column gap=8
-      Card(title="Drinks")
-        Tag(label="Tea", pick=choose("Tea"))
-      text chosen testId="chosen"
+    column
+      Card(pick=choose("Tea"))
+        text "Tea"
+      text chosen
 
 component Card
   props
-    title: string
+    pick: action
   slot
   view
-    column gap=4
-      text title font-weight=600
+    button press=pick
       children
-
-component Tag
-  props
-    label: string
-    pick: action
-  view
-    button press=pick testId=`tag-${label}`
-      text label
 ```
 
-- Pass results of root tasks, mutations and resources to children as props.
+A plain slot keeps the caller's providers. A `slot:` block adds bindings like
+`groupValue = current` for `inject:` in the fill. Declare action parameter types
+in the group. The closest nested group wins. A slot cannot replace a provider or
+another component's binding.
+
+In `Card(pick=choose("Tea")) key=selected`, changing the string, finite number or
+Boolean key resets the child and its descendants. A prop change preserves state.
+A `key` inside the parentheses is a prop.
 
 ## derive: a value computed from state
 names: computed, memo, useMemo, selector, getter

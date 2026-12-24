@@ -424,16 +424,13 @@ fn launch_time(launch: &[Step]) -> Result<Option<(WallTime, String)>, String> {
 }
 
 fn wall_time(epoch_at_zero: f64, name: &str) -> Result<(WallTime, String), String> {
-    use chrono::{DateTime, Offset};
-    let instant = DateTime::from_timestamp_millis(epoch_at_zero as i64)
+    let instant = chrono::DateTime::from_timestamp_millis(epoch_at_zero as i64)
         .ok_or("the test clock is outside the supported date range")?;
-    let tz = name
-        .parse::<chrono_tz::Tz>()
-        .map_err(|_| format!("unknown time zone {name:?}"))?;
-    let offset = instant.with_timezone(&tz).offset().fix().local_minus_utc();
+    let utc_offset = exact_core_eval::calls::zone_minutes(instant.timestamp_millis(), name)
+        .ok_or_else(|| format!("unknown time zone {name:?}"))?;
     let time = WallTime {
         epoch_at_zero,
-        utc_offset: f64::from(offset) / 60.0,
+        utc_offset,
     };
     Ok((time, name.into()))
 }

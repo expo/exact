@@ -39,6 +39,7 @@ fn timestamp_bindings_match_the_runner_with_and_without_a_route() {
             let counts = [Helper::Time, Helper::Date, Helper::Day]
                 .map(|helper| html.matches(helper.source()).count());
             assert_eq!(counts, expected, "{source}");
+            assert!(!html.contains(Helper::UtcOffsetAt.source()));
             let dead = unused(&html);
             assert!(dead.is_empty(), "unused helpers {dead:?} in {source}");
         }
@@ -102,4 +103,49 @@ fn day_labels_match_the_runner() {
     assert_eq!(shown, engine(&source, &ids));
     let failures = bytes("expr_days", &html);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+pub(super) fn offsets() -> String {
+    row_fixture()
+        + r#"        text `${utcOffsetAt(1772953200000 + r.n, "America/New_York") ?? 1} ${utcOffsetAt(r.n, "UTC") ?? 2} ${utcOffsetAt(r.n, "Mars/Olympus") ?? 3}` testId=r.id
+"#
+}
+
+#[test]
+fn named_offsets_match_at_the_transition_and_refuse_invalid_inputs() {
+    let source = offsets();
+    let ids = rows()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    let expected = engine(&source, &ids);
+    assert_eq!(expected["c"], "-300 0 3");
+    assert_eq!(expected["a"], "-240 0 3");
+    assert_eq!(expected["d"], "1 2 3");
+    let html = build(&source).unwrap();
+    assert_eq!(pages(&[html], &ids)[0], expected);
+}
+
+#[test]
+fn only_changing_offsets_need_a_script() {
+    use crate::expr::Helper;
+    for route in ["", BUILD_ROUTE] {
+        let source = format!(
+            r#"{route}component App:
+  state at = 7273756800000
+  action reset:
+    at = 0
+  view:
+    column:
+      text `${{utcOffsetAt(at, "America/New_York") ?? 0}} ${{utcOffsetAt(at, "Asia/Kathmandu") ?? 0}}` testId="summer"
+"#
+        );
+        let html = build(&source).unwrap();
+        assert!(html.contains(">-240 345<") && !html.contains("<script"));
+        let live = source + "      button \"Reset\" press=reset\n";
+        let html = build(&live).unwrap();
+        assert_eq!(html.matches(Helper::UtcOffsetAt.source()).count(), 1);
+    }
 }
