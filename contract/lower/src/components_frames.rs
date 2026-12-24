@@ -72,10 +72,11 @@ pub(crate) fn native_look(a: &Attr) -> bool {
 
 /// Refuse an element whose lowering reads what surrounds the component. `classes` names the
 /// classes that give a button the native look, or is `None` when no class can be shared.
+/// `keyed` admits the tags of modules.
 fn framed_element(
     tag: &str,
     attrs: &[Attr],
-    (in_svg, classes): (bool, Option<&BTreeSet<&str>>),
+    (in_svg, classes, keyed): (bool, Option<&BTreeSet<&str>>, bool),
 ) -> Result<(), &'static str> {
     // Native buttons require the caller's popover or dialog context.
     let native = |a: &Attr| {
@@ -89,7 +90,7 @@ fn framed_element(
     if tag == "button" && attrs.iter().any(native) {
         return Err("native-button");
     }
-    if !FRAMED_BODY_TAGS.contains(&tag)
+    if !(FRAMED_BODY_TAGS.contains(&tag) || (keyed && crate::is_module_tag(tag)))
         || (!in_svg && SVG_INNER_TAGS.contains(&tag))
         || (in_svg && tag != "svg" && !SVG_INNER_TAGS.contains(&tag))
     {
@@ -122,7 +123,7 @@ pub(crate) fn copyable(c: &Component, classes: Option<&BTreeSet<&str>>) -> bool 
                 "strong" | "em" => "text",
                 tag => tag,
             };
-            framed_element(tag, &attrs, (in_svg, classes)).is_ok()
+            framed_element(tag, &attrs, (in_svg, classes, false)).is_ok()
         }
         Node::MatchArms { .. }
         | Node::Empty(_)
@@ -139,6 +140,7 @@ pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     ct: &ComponentTypes,
     classes: Option<&BTreeSet<&str>>,
+    keyed: bool,
 ) -> Result<(bool, BTreeSet<&'a str>), &'static str> {
     let mut untyped = BTreeSet::new();
     let mut action_props = BTreeMap::new();
@@ -183,7 +185,7 @@ pub(crate) fn framed_candidate<'a>(
             }
             Node::Element { tag, attrs, .. } => {
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
-                framed_element(tag, attrs, (in_svg, classes))?;
+                framed_element(tag, attrs, (in_svg, classes, keyed))?;
             }
             // The caller lowers `children` without the body's `with style`.
             Node::WithStyle { body, .. }
@@ -211,7 +213,11 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
         return None;
     }
     match &view[0] {
-        Node::Element { tag, .. } if FRAMED_ROOTS.contains(&tag.as_str()) => Some(tag.as_str()),
+        Node::Element { tag, .. }
+            if FRAMED_ROOTS.contains(&tag.as_str()) || crate::is_module_tag(tag) =>
+        {
+            Some(tag.as_str())
+        }
         Node::WithStyle { body, .. } => root_element_tag(body),
         _ => None,
     }
@@ -335,6 +341,7 @@ pub(crate) fn prune_nested_dag(
             && c.sequences.is_empty()
             && c.tools.is_empty()
             && c.provides.is_empty()
+            && c.exposes.is_empty()
             && c.injects.is_empty()
             && c.params.list.is_empty()
             && c.anatomy.is_empty()
@@ -581,13 +588,11 @@ fn collect_stmt_idents<'a>(stmts: &'a [Stmt], names: &mut BTreeSet<&'a str>) {
     }
 }
 
-/// Count total static use occurrences of each component in `file` across the root and all
-/// components reachable from it — without needing exponential full inlining first!
-/// Used for `ComponentTier::Frames` so even a depth-12 binary-branch `slot` wrapper gets
-/// admitted before full expansion blows up.
-pub(crate) fn reachable_component_use_counts<'a>(
-    file: &'a contract_syntax::File,
-) -> BTreeMap<&'a str, usize> {
+/// Count reachable calls without expanding slot fills. A keyed call and its
+/// descendants can need frames even when the file contains only one call.
+pub(crate) fn reachable_component_uses(
+    file: &contract_syntax::File,
+) -> (BTreeMap<&str, usize>, BTreeSet<&str>) {
     let by_name: BTreeMap<&str, &Component> = file
         .components
         .iter()
@@ -599,7 +604,11 @@ pub(crate) fn reachable_component_use_counts<'a>(
         .first()
         .map(|c| vec![c.name.as_str()])
         .unwrap_or_default();
+    if let Some(routes) = &file.routes {
+        stack.extend(routes.components().map(|(name, _)| name));
+    }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut pending = Vec::new();
     while let Some(name) = stack.pop() {
         if !visited.insert(name) {
             continue;
@@ -611,8 +620,23 @@ pub(crate) fn reachable_component_use_counts<'a>(
             *counts.entry(target).or_default() += 1;
             stack.push(target);
         }
+        for node in Node::walk(&c.view).filter(|n| n.is_keyed_use()) {
+            for child in Node::walk(std::slice::from_ref(node)) {
+                if let Node::Use { name, .. } = child {
+                    pending.push(name.as_str());
+                }
+            }
+        }
     }
-    counts
+    let mut keyed = BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        if keyed.insert(name) {
+            if let Some(c) = by_name.get(name) {
+                pending.extend(direct_use_targets(c));
+            }
+        }
+    }
+    (counts, keyed)
 }
 
 /// Link each selectively inlined use to the same child of the same checked

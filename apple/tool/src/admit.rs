@@ -63,6 +63,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.background_image", r#"Use a literal linear gradient on a view, as in background-image="linear-gradient(white, black)"."#),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
+        ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
+        ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
         ("handlers.event.intersect", "For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. The action receives no visibility record. To read offsets, put `scroll=` on the scroller."),
@@ -329,6 +331,9 @@ pub fn check_ios_plan(
         .is_some_and(|worlds| !worlds.is_empty());
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;
+    if let Err(message) = build::share_target::check(&manifest.json, plan, standalone) {
+        refusals.push(app_error(Some("share_target".into()), message, None));
+    }
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
@@ -352,6 +357,19 @@ pub fn check_ios_plan(
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
+        if plan.modules.iter().any(|m| {
+            exact_module_schema::local::provider_interface(plan.str(m.package))
+                == exact_pkg_in_app_browser::PACKAGE_ID
+        }) {
+            refusals.push(app_error(
+                Some("modules.send".into()),
+                format!(
+                    "openBrowser from {} requires a standalone UIKit app",
+                    exact_pkg_in_app_browser::PACKAGE_ID
+                ),
+                Some("Use openBrowser without collections, Canvas drawers or worlds.".into()),
+            ));
+        }
     }
     if let Err(message) = audio(plan, &manifest.json, standalone) {
         refusals.push(app_error(

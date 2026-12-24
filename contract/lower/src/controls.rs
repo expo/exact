@@ -823,6 +823,7 @@ const NATIVE_ROWS: &[StyleId] = &[
     StyleId::JustifyContent,
     StyleId::FontSize,
     StyleId::FontWeight,
+    StyleId::FontFamily,
     StyleId::WhiteSpace,
     StyleId::LineClamp,
     StyleId::TextAlign,
@@ -979,7 +980,7 @@ impl Lowerer<'_> {
                     literals(&a.value).is_some_and(|commands| commands.iter().all(|c| matches!(*c, "close" | "show-modal" | "show-popover" | "toggle-popover")))
                 }) => {}
                 "commandfor" | "href" | "action" | "swipeContent"
-                | "swipeLeading" | "swipeTrailing" | "swipeIndicator" | "popover" => {
+                | "swipeLeading" | "swipeTrailing" | "popover" => {
                     return refuse(
                         "lower-button-context",
                         format!("a native button takes no `{name}` in this version: {alternative}"),
@@ -1445,7 +1446,11 @@ fn face_counts(
             Node::Each { span, .. } => {
                 return err(
                     "lower-button-style-attr",
-                    "a native button's title and image are fixed in number: no `for` inside it; write a custom `button` for repeated children",
+                    if node.is_keyed_use() {
+                        "A native button cannot contain a call with `key=`. Use `button appearance=\"none\"` for a custom face."
+                    } else {
+                        "A native button cannot contain a `for` loop. Use `button appearance=\"none\"` for repeated children."
+                    },
                     *span,
                 )
             }
