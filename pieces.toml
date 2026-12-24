@@ -527,6 +527,7 @@ grow = [
   [4, "The reserved data- words have a file of their own, with its header and imports."],
   [47, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [55, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
+  [117, "A page that adopts its published markup without comparing it has to know from its history entry and its address that the markup is what the view would draw."],
 ]
 
 [[piece]]
