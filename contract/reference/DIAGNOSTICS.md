@@ -510,7 +510,7 @@ component App:
 ```
 
 ```text
-4:15 [syntax-expected] `bind=` is only supported on `input`, `textarea`, `select` and virtualized `list`, not `text`
+4:15 [syntax-expected] `bind=` on `text` requires an `input`, `textarea`, `select` or virtualized `list`
 ```
 
 ### `syntax-expected-attr`
