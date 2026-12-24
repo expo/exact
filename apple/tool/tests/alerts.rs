@@ -48,6 +48,11 @@ fn return_uses_the_enabled_default_alert_action() -> Result<()> {
         input bind=draft aria-label="Name"
         button "Cancel" commandfor="live" command="close"
         button "Save" press=save commandfor="live" command="close" -exact-return-presses="default" disabled=(draft == "A1")
+      button "Submit" commandfor="submit" command="show-modal" testId="submit"
+      dialog id="submit" role="alertdialog" aria-label="Submit a name":
+        input bind=draft submit=save aria-label="Name"
+        button "Cancel" commandfor="submit" command="close"
+        button "Done" press=keep commandfor="submit" command="close" -exact-return-presses="default" disabled=(saved != draft)
       text saved testId="saved"
   state draft = "A"
   state saved = "old"

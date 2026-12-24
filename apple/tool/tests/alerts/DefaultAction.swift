@@ -53,5 +53,14 @@ final class Observe: XCTestCase {
       XCTAssertTrue(save.waitForNonExistence(timeout: 4))
       XCTAssertEqual(app.staticTexts["saved"].label, "A12")
     }
+
+    app.launch()
+    app.typeKey("j", modifierFlags: [])
+    app.buttons["submit"].tap()
+    let done = app.alerts.buttons["Done"].firstMatch
+    XCTAssertFalse(done.isEnabled)
+    app.alerts.textFields.firstMatch.tap()
+    app.typeKey("\n", modifierFlags: [])
+    XCTAssertTrue(done.isEnabled)
   }
 }

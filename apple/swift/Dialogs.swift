@@ -486,6 +486,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         title: text(id),
         message: message,
         preferredStyle: r.kind == 0 ? .alert : .actionSheet)
+      #if FIELD
+        let fieldID = s.subtree([id]).first { s.node($0)?.kind == SceneKind.field.rawValue }
+        if let fieldID {
+          alert.addTextField { host.adoptPromptField(fieldID, $0) }
+        }
+      #endif
       for part in parts(id) where part.part == 4 {
         let style = UIAlertAction.Style(rawValue: Int(part.style)) ?? .default
         guard let captured = s.nativeTarget(part.node) else {
@@ -523,12 +529,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         alert.addAction(action)
         installDefault(part, action, on: alert)
       }
-      #if FIELD
-        let fieldID = s.subtree([id]).first { s.node($0)?.kind == SceneKind.field.rawValue }
-        if let fieldID {
-          alert.addTextField { host.adoptPromptField(fieldID, $0) }
-        }
-      #endif
       if r.kind == 2 {
         configurePopoverAnchor(for: alert, in: host, container: host)
       }
