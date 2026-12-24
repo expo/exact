@@ -336,6 +336,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   function finishHandoff(previous, keep = false) {
     const handoff = previous?.__exactPageReload;
     if (!handoff) return;
+    if (!keep && history.state != null && history.state.constructor !== Object) return;
     // Interception can clear history.state even though the document stayed open.
     const { __exactPageReload, ...fields } = history.state ?? previous;
     if (keep) fields.__exactPageReload = handoff;
@@ -420,7 +421,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
         canvas.remove();
         if (old) {
           const fields = history.state?.constructor === Object ? history.state : {};
-          const state = fields === history.state ? {} : history.state;
+          const { state = fields === history.state ? {} : history.state } = fields.__exactPageReload ?? {};
           const entry = window.navigation?.currentEntry.getState();
           const next = { session: genInfo.session, kept: { genInfo: old.genInfo, carried }, state, entry };
           // A legacy reload cannot report cancellation. An unrelated edit must not adopt its save.
@@ -431,9 +432,9 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
         if (window.navigation) {
           const previous = history.state;
           const { committed, finished } = navigation.reload();
-          const [, completion] = await Promise.allSettled([committed, finished]);
-          // An intercepted second reload still needs the save from the first document.
-          finishHandoff(previous, !old && completion.status === 'fulfilled');
+          await Promise.allSettled([committed, finished]);
+          // Only a live worker can resume without the incoming save.
+          finishHandoff(previous, !old);
         } else location.reload();
         if (old) {
           old.client.call('resume', {}, budget).catch(failure);

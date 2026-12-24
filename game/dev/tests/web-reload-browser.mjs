@@ -166,6 +166,7 @@ try {
     Worker.prototype.postMessage = function (record, ...rest) {
       if (record?.op === 'input') window.inputs.push(record.payload.kind);
       if (record?.op === 'warm') window.startArgs = record.payload.defaultArgs;
+      if (record?.op === 'adopt') window.usesSchemaSeed = record.payload.seed === undefined;
       if (record?.op === 'hold' && window.releaseDuringHold) {
         document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyD', bubbles: true }));
       }
@@ -518,8 +519,16 @@ try {
   server.broadcast('retry');
   await retry.waitForFunction(() => window.intercepted && window.__exactReload.events.filter(e => e.gen === 6).length === 2);
   assert.deepEqual(await retry.evaluate(() => history.state), { level: 7 });
+  await retry.evaluate(() => navigation.addEventListener('navigate', function setView(event) {
+    if (event.navigationType !== 'reload') return;
+    navigation.removeEventListener('navigate', setView);
+    event.intercept({ handler: () => history.replaceState('view', '') });
+  }));
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.__exactReload.events.filter(e => e.gen === 6).length === 3);
+  assert.equal(await retry.evaluate(() => history.state), 'view');
   await retry.evaluate(() => {
-    history.replaceState({ ...history.state, level: 8 }, '');
+    history.replaceState({ level: 8 }, '');
     navigation.updateCurrentEntry({ state: { map: 5 } });
   });
   const continued = await retry.evaluate(() => window.__exactReload.applyGeneration({
@@ -548,6 +557,10 @@ try {
   await retry.waitForFunction(() => document.title === 'Second' && window.__exactReload?.events.some(e => e.gen === 16));
   assert.equal(await retry.evaluate(() => window.__exactReload.activeGen()), null);
   assert.ok(await retry.evaluate(() => !!history.state?.__exactPageReload?.kept.carried));
+  // Cancelling a retry before any worker starts must leave the same save available.
+  await retry.evaluate(() => navigation.addEventListener('navigate', e => e.preventDefault(), { once: true }));
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.__exactReload.events.filter(e => e.gen === 16).length === 2);
   server.broadcast('generation', second);
   await retry.waitForFunction(() => document.title === 'Second' && window.__exactReload?.activeGen() === 7);
   const resumed = await retry.evaluate(() => window.__exactReload.events.at(-1));
@@ -590,10 +603,12 @@ try {
   assert.deepEqual(await retry.evaluate(() => history.state), { level: 8 });
   // Hide navigation from the shell but cancel location.reload() in the browser.
   await retry.evaluate(() => {
+    history.replaceState(null, '');
+    let cancellations = 0;
     function cancel(event) {
       if (event.navigationType !== 'reload') return;
       event.preventDefault();
-      event.currentTarget.removeEventListener('navigate', cancel);
+      if (++cancellations === 2) event.currentTarget.removeEventListener('navigate', cancel);
     }
     navigation.addEventListener('navigate', cancel);
     Object.defineProperty(window, 'navigation', { value: undefined });
@@ -601,12 +616,14 @@ try {
   server.broadcast('generation', { ...second, gen: 18 });
   await retry.waitForFunction(() => window.__exactReload.events.some(e => e.gen === 18));
   assert.equal(await retry.evaluate(() => history.state.__exactPageReload.target), 18);
+  server.broadcast('retry');
+  await retry.waitForFunction(() => window.__exactReload.events.filter(e => e.gen === 18).length === 2);
   await retry.evaluate(() => window.__exactReload.close());
   server.broadcast('generation', { ...second, gen: 19, pageDigest: 'legacy' });
   await retry.reload();
   await retry.waitForFunction(() => window.__exactReload?.activeGen() === 19);
   assert.equal(await retry.evaluate(() => window.__exactReload.events.at(-1).outcome), 'started');
-  assert.deepEqual(await retry.evaluate(() => history.state), { level: 8 });
+  assert.equal(await retry.evaluate(() => history.state), null);
 
   // Restart on the same port with a different logic identity and an empty argument record.
   const empty = await buildWasmAndSchema('exact-game-look-rows-literal', 'plain');
@@ -625,6 +642,7 @@ try {
   const reset = await retry.evaluate(() => window.__exactReload.events.at(-1));
   assert.equal(reset.outcome, 'restarted', reset.error);
   assert.equal(await retry.evaluate(() => window.startArgs), null, 'an empty start must clear the old arguments');
+  assert.equal(await retry.evaluate(() => window.usesSchemaSeed), true, 'a restart must use the new schema seed');
   assert.match(reset.refusal, /identity/);
   assert.equal(reset.tick, 0);
   assert.equal(await retry.title(), 'Empty');
