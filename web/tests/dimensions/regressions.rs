@@ -29,12 +29,14 @@ impl Written<'_> {
             check(script.is_empty() != scripted, "script");
             for length in self.lengths {
                 // A property name starts after a quote or a semicolon, so `min-width` is another.
-                let found = [markup, script].map(|part| {
-                    let declared = part.match_indices(&format!("{length};"));
-                    declared
+                let declared = format!("{length};");
+                let count = |part: &str| {
+                    let found = part.match_indices(&declared);
+                    found
                         .filter(|(at, _)| part[..*at].ends_with(['"', ';']))
                         .count()
-                });
+                };
+                let found = [count(markup), count(script)];
                 check(
                     found == [1, usize::from(scripted)],
                     &format!("{length}: {found:?}"),
