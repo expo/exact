@@ -84,11 +84,21 @@ struct FrameReader {
         case 0x00, 0xd0...0xd7: scan += 2
         case 0x01 where !inScan: scan += 2
         default:
-          // Only SOS and DNL carry lengths in the scan. A bogus length can skip the next part.
-          guard !inScan || code == 0xda || code == 0xdc else { throw VideoFailure.malformed }
+          // Tables can follow a scan (ITU-T T.81, B.2.1). Bound their lengths, since a truncated
+          // scan can end in a marker whose false length skips the next part.
+          let lengths: ClosedRange<Int>? =
+            switch code {
+            case _ where !inScan: 2...65535
+            case 0xc4: 19...2186
+            case 0xda: 8...14
+            case 0xdb: 67...518
+            case 0xdc, 0xdd: 4...4
+            default: nil
+            }
+          guard let lengths else { throw VideoFailure.malformed }
           guard scan + 4 <= bytes.count else { return nil }
           let length = Int(bytes[scan + 2]) * 256 + Int(bytes[scan + 3])
-          guard length >= 2 else { throw VideoFailure.malformed }
+          guard lengths.contains(length) else { throw VideoFailure.malformed }
           if code == 0xda { inScan = true }
           scan += 2 + length
         }
