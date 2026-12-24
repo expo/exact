@@ -669,10 +669,12 @@ test('a custom property alone selects the host inset', async () => {
   const {evaluate} = await propertyPage('inset', '[data-testid=pane]', {cold: true});
   const read = selector => `getComputedStyle(document.querySelector('${selector}')).getPropertyValue('--window-top').trim()`;
   expect(await evaluate(read('[data-testid=pane]'))).toBe('0px');
-  const live = await propertyPage('live-inset', 'button');
-  expect(await live.evaluate(read('button'))).toBe('23px');
-  await live.evaluate("document.querySelector('button').click()");
-  expect(await live.evaluate(read('button'))).toBe('0px');
+  for (const fixture of ['fixed-edge', 'live-inset']) {
+    const live = await propertyPage(fixture, 'button');
+    expect(await live.evaluate(read('button'))).toBe('23px');
+    await live.evaluate("document.querySelector('button').click()");
+    expect(await live.evaluate(read('button'))).toBe('0px');
+  }
 });
 
 test('an authored progress value leaves the range gradient intact', async () => {
@@ -694,7 +696,7 @@ test('the URL shell publishes its actual path parameter', async () => {
 });
 
 test('one custom property rule applies in HTML and on every live write', async () => {
-  const expected = [...Array(10).fill(''), 'green', "'ok!;'", 'fn(!)', 'a\\!'];
+  const expected = [...Array(11).fill(''), 'green', "'ok!;'", 'fn(!)', 'a\\!'];
   for (const cold of [true, false]) {
     const {evaluate} = await propertyPage('values', 'button', {cold});
     const read = () => evaluate(`[...document.querySelectorAll('main>div')].map(n=>

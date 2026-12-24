@@ -70,14 +70,14 @@ component App:
 
 Put `#fill { width: var(--slider-progress, 0%) }` in `assets/slider.css` and add `{"link":{"rel":"stylesheet","href":"/assets/slider.css"}}` to `host.web.head` in `app.json`. The fill starts at 84 pixels and grows to 150 when you press Advance.
 
-- Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*` and `--x-*`.
-- Supply a string, a unitless number or an option of either. Use `none` or `""` to remove the declaration. For a boolean, write `--dragging=(dragging ? 1 : 0)`.
+- Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*` and `--x-*`. Navigation and sheets also reserve `--route-width`, `--sheet-width`, `--sheet-height`, `--sheet-side`, `--sheet-end` and `--sheet-clear`.
+- Supply a string, a unitless number or an option of either. For a constant percentage, write `box width=200 --slider-progress=42%:` above the child. Use `none` or `""` to remove the declaration. For a boolean, write `--dragging=(dragging ? 1 : 0)`.
 - Choose the value on the element. Keep the declaration outside `style`, `@media`, state blocks such as `:hover` and parts such as `::backdrop`.
-- Give one CSS value with balanced quotes and brackets. Omit `<` and top-level `;`, `}` and `!`. The compiler refuses an invalid literal. The page omits an invalid computed value, including text with a NUL character.
+- Give one CSS value with balanced quotes and brackets. Functions, parentheses, brackets and braces can nest up to 64 levels. Omit `<` and top-level `;`, `}` and `!`. The compiler refuses an invalid literal. The page omits an invalid computed value, including text with a NUL character.
 
 In a Contract style row, `var(--name)` still names a [design token](forma.md). Native hosts check the declaration and omit it from the plan.
 
-`contract migrate` preserves declarations in Slate files. When converting older syntax to Slate, it inlines local CSS values in Contract styles where it can.
+`contract migrate` preserves declarations in current-format Slate files. When converting older syntax to Slate, it inlines local CSS values in Contract styles where it can.
 
 ## States
 

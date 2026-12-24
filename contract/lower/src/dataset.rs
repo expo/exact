@@ -154,7 +154,7 @@ pub fn word(name: &str) -> Option<&str> {
     name.strip_prefix("data-")
 }
 
-fn custom(tag: &str, name: &str) -> bool {
+pub(crate) fn custom(tag: &str, name: &str) -> bool {
     name.starts_with("--") && !crate::tags::style(name) && !crate::native::is_module_tag(tag)
 }
 
@@ -164,9 +164,20 @@ pub(crate) fn authored(tag: &str, name: &str) -> bool {
 
 /// The web publisher also checks keys before writing a declaration into HTML.
 pub fn custom_name(name: &str) -> Result<(), String> {
-    if name.starts_with("--exact-") || name.starts_with("--x-") {
+    if name.starts_with("--exact-")
+        || name.starts_with("--x-")
+        || matches!(
+            name,
+            "--route-width"
+                | "--sheet-width"
+                | "--sheet-height"
+                | "--sheet-side"
+                | "--sheet-end"
+                | "--sheet-clear"
+        )
+    {
         return Err(format!(
-            "`{name}` is reserved for Exact. Choose a name outside `--exact-*` and `--x-*`"
+            "`{name}` is reserved for Exact. Choose a different name, such as `--slider-progress`"
         ));
     }
     if !name.strip_prefix("--").is_some_and(|tail| {
@@ -213,6 +224,9 @@ pub fn custom_value(text: &str) -> bool {
             t if t.is_parse_error() => return false,
             _ => {}
         }
+        if closes.len() > 64 {
+            return false;
+        }
     }
 }
 
@@ -234,7 +248,7 @@ fn check_custom_literals(name: &str, value: &Expr) -> Result<(), String> {
         }
         Expr::Bool(..) => Err(custom_type_error(name)),
         _ if crate::values::constant_text(value).is_some_and(|text| !custom_value(&text)) => {
-            Err(format!("Give `{name}` one CSS value. Close quotes and brackets, omit `<` and keep `;`, `}}` and `!` out of the top level"))
+            Err(format!("Give `{name}` one CSS value. Close quotes and brackets, nest at most 64 levels, omit `<` and keep `;`, `}}` and `!` out of the top level"))
         }
         _ => Ok(()),
     }

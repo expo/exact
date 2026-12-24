@@ -568,7 +568,17 @@ impl Sheet {
             let normalized = normalize_css(&prefix, &body, &excluded);
             styles.clear();
             if !normalized.is_empty() {
-                let share = can_share_class(plan, NodesId(id as u32), census);
+                let custom = census.sdui_document
+                    && crate::expr::Helper::Custom.needed(plan)
+                    && crate::plan::bindings(plan, &plan.node(NodesId(id as u32)))
+                        .any(|b| crate::projection::props::dataset(&b));
+                if custom {
+                    attrs.push(format!(
+                        "[$staticLength]:{}",
+                        normalized.encode_utf16().count()
+                    ));
+                }
+                let share = !custom && can_share_class(plan, NodesId(id as u32), census);
                 let mut attr = |kind| {
                     census
                         .css_sheet

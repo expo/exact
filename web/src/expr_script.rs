@@ -25,21 +25,20 @@ pub(crate) fn script(
     );
     if super::Helper::Custom.needed(plan) {
         let adopt = if census.sdui_document {
+            use crate::events::Template;
             use crate::sdui::publish::STYLE_BODY;
             let mut body = STYLE_BODY.to_owned();
-            if census.development {
-                use crate::events::Template;
-                // The host table contains complete static CSS. Only the live suffix
-                // goes through the bounded writer for dynamic declarations.
-                body.patch("for(const d of sv.split(';'))", r#"
+            // Only the suffix after the compiled declarations contains live values.
+            body.patch("for(const d of sv.split(';'))", r#"
 if(base){
   const style=document.createElement('div').style;
   style.cssText=base;
   for(const k of style)node.style.setProperty(k,style.getPropertyValue(k),style.getPropertyPriority(k));
 }
 for(const d of sv.slice(base?.length||0).split(';'))"#)?;
-            }
-            definitions.push_str(&format!("function $sduiStyle(node,value,base){{{body}}}"));
+            definitions.push_str(&format!(
+                "const $staticLength=Symbol();function $sduiStyle(node,value,base){{{body}}}"
+            ));
             // Retire the published class so removing a live property cannot reveal its initial value.
             definitions.push_str("function $unhoist(node){const c=node.classList[0];if(c?.startsWith('x3s-'))node.classList.remove(c);}");
             "$unhoist(node)"
@@ -49,7 +48,7 @@ for(const d of sv.slice(base?.length||0).split(';'))"#)?;
         let writer = if census.development {
             "hostBindStyle(node,attrs['data-site'],base);"
         } else if census.sdui_document {
-            "$sduiStyle(node,base);"
+            "$sduiStyle(node,base,base.slice(0,attrs[$staticLength]||0));"
         } else {
             "node.setAttribute('style',base);"
         };

@@ -421,7 +421,8 @@ fn literal_custom_properties_need_no_manifest_words_or_script() {
         &serde_json::json!({"app":{"id":"dev.exact.fill","name":"Fill"}}),
         r#"component App:
   view:
-    box --label="'a;b&c'" --range=some("calc(2% + 1px)") --empty="" --absent=none
+    box width=200 --slider-progress=42%:
+      box --label="'a;b&c'" --range=some("calc(2% + 1px)") --empty="" --absent=none
 "#,
         false,
     );
@@ -430,6 +431,7 @@ fn literal_custom_properties_need_no_manifest_words_or_script() {
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
     assert!(html.contains("--label:&#39;a;b&amp;c&#39;"), "{html}");
     assert!(html.contains("--range:calc(2% + 1px);"));
+    assert!(html.contains("--slider-progress:42%;"));
     assert!(!html.contains("--empty") && !html.contains("--absent"));
     assert!(!html.contains("<script"));
 }
@@ -609,6 +611,10 @@ component App:
       column testId="pane" height=40 width=(wide ? 200 : 100) --ink=(wide ? none : some("green"))
       box testId="clip" clip-path="path('M 0 0 PATH Z')" --ink=(wide ? none : some("blue"))
       button "Toggle" press=toggle
+      list listStyle="grouped":
+        section:
+          row:
+            text "Item"
       remote-surface testId="slot":
         text "Slot"
 "#;
@@ -657,13 +663,15 @@ component App:
 "#;
     let live_inset = r#"component App:
   state show = false
+  state edge = "top"
   action reveal:
     show = true
   view:
-    button "Show" press=reveal --window-top=(show ? "var(--exact-safe-area-inset-top, 91px)" : "23px")
+    button "Show" press=reveal --window-top=(show ? `var(--exact-safe-area-inset-${edge}, 91px)` : "23px")
 "#;
+    let fixed_edge = live_inset.replace("${edge}", "top");
     let values = r#"component App:
-  state samples = ["hello!", "red!x", "red!important", "red;position:fixed", "a<b", "a}", "f(]", "a[", "/*", "'x", "green", "'ok!;'", "fn(!)", "a\\!"]
+  state samples = ["DEEP", "hello!", "red!x", "red!important", "red;position:fixed", "a<b", "a}", "f(]", "a[", "/*", "'x", "green", "'ok!;'", "fn(!)", "a\\!"]
   state show = true
   action toggle:
     show = !show
@@ -673,6 +681,7 @@ component App:
         text sample --ink=(show ? sample : "blue")
       button "Toggle" press=toggle
 "#;
+    let values = values.replace("DEEP", &format!("{}red{}", "(".repeat(65), ")".repeat(65)));
     for (name, source, development) in [
         ("split", split.as_str(), false),
         ("shell", shell, false),
@@ -683,7 +692,8 @@ component App:
         ("range", RANGE, false),
         ("inset", inset, false),
         ("live-inset", live_inset, false),
-        ("values", values, false),
+        ("fixed-edge", &fixed_edge, false),
+        ("values", &values, false),
         ("viewport", viewport, false),
     ] {
         let request = prepare(

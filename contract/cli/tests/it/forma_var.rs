@@ -433,11 +433,26 @@ fn sharing_a_composite_variable_with_text_preserves_its_spelling() {
 
 #[test]
 fn element_custom_properties_cost_no_native_plan_bytes() {
-    let source = "component App:\n  state progress = 42\n  view:\n    box:\n      text progress\n";
-    let declared = source.replace(
-        "box:",
-        "box --slider-progress=`${progress}%` --2-axis=2 --unused=none:",
-    );
+    let source = r#"component App:
+  state progress = 42
+  view:
+    column:
+      box:
+        text progress
+      Meter(progress=42)
+      Meter(progress=75)
+component Meter:
+  props:
+    progress: number
+  view:
+    column
+"#;
+    let declared = source
+        .replace(
+            "box:",
+            "box --slider-progress=`${progress}%` --2-axis=2 --unused=none:",
+        )
+        .replace("    column\n", "    column --progress=progress\n");
     let app = crate::diagnostics::App::new("element-properties");
     let path = app.write("app.contract", &declared);
     let mut session = contract::CompileSession::default();
@@ -454,10 +469,29 @@ fn element_custom_properties_cost_no_native_plan_bytes() {
         };
         plan.encode()
     };
-    let ios = bytes("ios");
-    assert_ne!(ios, bytes("web"));
+    let native = ["ios", "macos", "android", "linux"].map(|host| (host, bytes(host)));
+    let web = bytes("web");
     app.write("app.contract", source);
-    assert_eq!(ios, bytes("ios"));
+    for (host, plan) in native {
+        assert_eq!(plan, bytes(host), "{host}");
+    }
+    assert_ne!(web, bytes("web"));
+}
+
+#[test]
+fn custom_property_nesting_is_bounded() {
+    let compile = |n| {
+        let value = format!("{}red{}", "(".repeat(n), ")".repeat(n));
+        contract::compile(&format!(
+            "component App:\n  view:\n    box --ink=\"{value}\"\n"
+        ))
+    };
+    compile(64).unwrap();
+    let e = compile(65).unwrap_err();
+    assert!(
+        e.message.contains("--ink") && e.message.contains("64"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -479,6 +513,12 @@ component App:
 fn custom_property_refusals_name_the_declaration_and_remedy() {
     for (name, value, hint) in [
         ("--exact-a", "1", "reserved"),
+        ("--route-width", "1", "reserved"),
+        ("--sheet-width", "1", "reserved"),
+        ("--sheet-height", "1", "reserved"),
+        ("--sheet-clear", "1", "reserved"),
+        ("--sheet-side", "1", "reserved"),
+        ("--sheet-end", "1", "reserved"),
         ("--x-a", "2", "reserved"),
         ("--Name", "1", "lowercase"),
         ("--bool", "true", "value ? 1 : 0"),
