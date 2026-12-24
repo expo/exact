@@ -3991,6 +3991,7 @@ grow = [
   [389, "An app can read one foreground position on iOS, Android and the web without its own native modules, and a request ends with its caller, its deadline or its screen."],
   [74, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [349, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
+  [12, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
 ]
 
 [[piece]]
@@ -5524,6 +5525,7 @@ grow = [
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
   [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
+  [176, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
 ]
 
 [[piece]]
