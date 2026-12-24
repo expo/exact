@@ -843,6 +843,12 @@ handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))
 the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
 the caller indents under the use, as `Card` does. Props are read-only.
 
+A `slot:` block can list bindings such as `groupValue = current` and `groupSelect = select`
+for matching `inject:` declarations in the default fill. Write the action parameter types
+in the group. A plain `slot` keeps only the caller's providers. A slot cannot replace a
+provider or a different component's slot binding. Nested uses of the same group read the
+nearest group.
+
 In `Card(id=selected) key=selected`, the suffix gives the child a string, finite number or
 Boolean key. Changing the key starts the child and its descendants with fresh state.
 Changing only a prop keeps their state. A `key` inside the parentheses is a prop.
