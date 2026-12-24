@@ -1194,6 +1194,11 @@ fn in_header(plan: &Plan, mut nodes: impl Iterator<Item = NodesRow>, bar: bool) 
     })
 }
 
+pub fn search_controls(plan: &Plan) -> bool {
+    property_values(plan, PropId::ToolbarPlacement)
+        .any(|code| literal_string(plan, code) == Some("search"))
+}
+
 pub fn header_search(plan: &Plan) -> bool {
     let search = fields::inputs(plan).filter(|node| {
         node_props(plan, node).any(|b| {
