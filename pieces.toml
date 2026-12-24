@@ -450,6 +450,7 @@ grow = [
   [79, "Translated web pages and embedded views keep their language and reading direction in sync with the text on screen."],
   [68, "A static web build records what it published and replaces only that output on a rebuild."],
   [37, "Apps can display Web Push notifications and receive clicks on ordinary and server-driven pages while local reminders ship without a worker."],
+  [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
 ]
 
 [[piece]]
@@ -1617,6 +1618,7 @@ grow = [
   [129, "Lets a phone app send chosen saved states to its watch app, and lets the watch app take each one in a single turn when it can hold it."],
   [2, "A full swipe keeps Delete visible until the write finishes or the next horizontal drag dismisses it."],
   [200, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
+  [33, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
 ]
 
 [[piece]]
@@ -5183,6 +5185,7 @@ grow = [
   [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [1, "Names the watch state switch among those that a macOS build leaves off."],
   [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
+  [70, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
 ]
 
 [[piece]]
