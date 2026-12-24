@@ -1409,6 +1409,8 @@ Native hosts always supply `none` for `relatedTarget` and refuse reads of `withi
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All five |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All five |
 
+Android accepts these events and does not send them.
+
 `keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. Linux accepts these events on fields and on `main`, not on a `view` with `tabindex`.
 
 ### Pointer
