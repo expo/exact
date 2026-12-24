@@ -976,3 +976,52 @@ test('windowed sections keep the card edges, gap and row roles across a list rol
     }
   }
 }, 30000);
+
+test('a measured section carries only its own height across a change of first key', async () => {
+  for (const development of modes) {
+    const name = `window-${development}`;
+    await navigate(page, name);
+    await page.send('Page.bringToFront');
+    const port = `document.querySelector('${list}')`;
+    const rail = "document.querySelector('[data-k=window-rail]')";
+    await fixtureReady(page, name, `parseFloat(${rail}.style.height)<3200`);
+    // Measure both keys, then move them while neither has an observer.
+    for (const y of [2050, 1010]) {
+      const height = await page.evaluate(`${rail}.style.height`);
+      await page.evaluate(`${port}.scrollTop=${y}`);
+      await fixtureReady(page, name, `${rail}.style.height!==${literal(height)}`);
+    }
+    const position = `document.querySelector('[data-section-pos="7"]').style.top`;
+    const before = await page.evaluate(position);
+    await page.evaluate(`document.querySelector('[data-testid="swap"]').click()`);
+    await fixtureReady(page, name, "document.querySelector('section>div').role==='group'");
+    expect(await page.evaluate(position)).toBe(before);
+  }
+});
+
+test('a routed window updates the card role when the view emits ordinary rows', async () => {
+  await routed('window-route', async (_, name) => {
+    const role = "document.querySelector('section>div')?.role";
+    await fixtureReady(page, name, `${role}==='list'`);
+    await page.evaluate("document.querySelector('button').click()");
+    await fixtureReady(page, name, `${role}==='group'`);
+    expect(await page.evaluate("document.querySelector('[data-exact-grouped-row]').role")).toBe('none');
+  });
+});
+
+test('a window resolves the theme and fixed calculations before collapsing section margins', async () => {
+  for (const development of modes) {
+    for (const tab of [cold, page]) {
+      const name = `window-margin-${development}`;
+      await navigate(tab, name, tab === cold);
+      if (tab === page) {
+        await tab.send('Page.bringToFront');
+        await fixtureReady(tab, name, "document.querySelector('[data-section-pos=\"2\"]').style.top==='178px'");
+      }
+      expect(await tab.evaluate(`(()=>{
+        const [a,b]=document.querySelectorAll('section');
+        return b.getBoundingClientRect().top-a.getBoundingClientRect().bottom;
+      })()`)).toBe(40);
+    }
+  }
+});

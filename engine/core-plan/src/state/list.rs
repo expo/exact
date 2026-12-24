@@ -882,12 +882,12 @@ impl List {
                 }
                 // Front edits shift every surviving position and its measured reads.
                 if body_changed
-                    || front
-                        && (program.positions
-                            || self.following_top.is_some()
-                            || !self.measured_reads.rows.is_empty())
+                    || front && (program.positions || !self.measured_reads.rows.is_empty())
                 {
                     self.invalidate(&mut index).map_err(corrupt)?;
+                } else if count > 0 && self.changed_opening(old_start, new_start) {
+                    self.invalidate_row(&mut index, &self.row(new_start).identity)
+                        .map_err(corrupt)?;
                 }
                 if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
                     let resolve = |i: usize| (count > 0).then(|| new_start + (i - old_start));

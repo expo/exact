@@ -1297,7 +1297,7 @@ fn emit_checked(
     let disabled = node.props.str(PropId::SemanticTag) == Some("fieldset")
         && node.props.bool(PropId::Disabled) == Some(true);
     let mut saw_legend = false;
-    let items = window.is_some_and(|w| w.section_top.is_none());
+    let items = window.is_some_and(|w| w.section_spacing.is_none());
     for (index, child) in node.child_nodes().enumerate() {
         if label {
             page.html
@@ -1344,8 +1344,8 @@ fn emit_window(
         return Ok(());
     }
     let gap = window
-        .section_top
-        .map(|n| format!(";--exact-section-top:{n}px"))
+        .section_spacing
+        .map(|(n, _)| format!(";--exact-section-top:{n}px"))
         .unwrap_or_default();
     page.html.push_str(&format!(
         "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px{gap}\">",
@@ -1369,7 +1369,7 @@ fn emit_window(
             .ok_or_else(|| unsupported("A baked row needs its item key"))?;
         let ordinal = occurrences.entry(key.clone()).or_insert(0);
         let position = index + 1;
-        let attrs = if window.section_top.is_some() {
+        let attrs = if window.section_spacing.is_some() {
             format!(r#"data-section-pos="{position}""#)
         } else {
             format!(r#"role="listitem" aria-posinset="{position}" aria-setsize="{total}""#)

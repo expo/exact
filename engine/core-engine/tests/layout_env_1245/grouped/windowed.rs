@@ -149,7 +149,18 @@ component App:
 #[test]
 fn section_margins_collapse_across_slots_and_follow_the_first_key() {
     for column in [Column::Ios, Column::Mac, Column::Web] {
-        for labels in [false, true] {
+        for (style, attrs, labels) in [
+            ("grouped", "", false),
+            ("grouped", "", true),
+            ("plain", "margin-top=36 margin-bottom=12", false),
+            (
+                "grouped",
+                "margin-top=\"40px\" margin-bottom=\"10px\"",
+                false,
+            ),
+            ("inset-grouped", "margin-top=0", false),
+            ("inset-grouped", "margin-top=8 margin-bottom=22", false),
+        ] {
             let positions = |window: &str| {
                 let (head, tail) = if labels {
                     (
@@ -167,9 +178,9 @@ fn section_margins_collapse_across_slots_and_follow_the_first_key() {
   view:
     column width="100%" height="100%":
       button "Swap" testId="swap" press=swap
-      list listStyle="grouped" height=600 {window} testId="days":
+      list listStyle="{style}" height=600 {window} testId="days":
         for i in groups key=i:
-          section testId=`s${{i}}`:
+          section {attrs} testId=`s${{i}}`:
             {head}
             row min-height=250:
               text "A"
@@ -203,7 +214,7 @@ fn section_margins_collapse_across_slots_and_follow_the_first_key() {
             };
             let eager = positions("");
             let window = positions("virtualized=true estimated-item-height=220");
-            assert_eq!(window, eager, "{column:?} labels {labels}");
+            assert_eq!(window, eager, "{column:?} {style} {attrs} labels {labels}");
         }
     }
 }

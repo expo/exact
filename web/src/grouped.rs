@@ -228,7 +228,11 @@ impl Part {
             let project_sections =
                 if crate::list_window::pitch(plan, NodesId(site as u32)).is_some_and(|w| w.lazy) {
                     // A lazy window holds keys until a slot asks for a section.
-                    format!("g.children.projectSection({section});")
+                    format!(
+                        "const section={section};
+                    if(g.children.projectSection)g.children.projectSection(section);
+                    else g.children=g.children.map(section);"
+                    )
                 } else {
                     format!("g.children=g.children.map({section});")
                 };
@@ -643,7 +647,8 @@ fn stylesheet(plan: &Plan) -> String {
     let list = crate::resource::comma(styles.iter().map(|s| format!("[{LIST}=\"{s}\"]")));
     let list = format!(":is({list})");
     let windowed = included(plan).any(|(i, _)| {
-        crate::list_window::pitch(plan, NodesId(i as u32)).is_some_and(|w| w.section_top.is_some())
+        crate::list_window::pitch(plan, NodesId(i as u32))
+            .is_some_and(|w| w.section_spacing.is_some())
     });
     let cards_under = |list: &str| {
         if windowed {

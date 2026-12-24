@@ -14,7 +14,7 @@ pub(crate) use lazy::lazy_parent;
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
     pub pitch: f64,
-    pub section_top: Option<f64>,
+    pub section_spacing: Option<(f64, f64)>,
     project_sections: bool,
     pub port: Option<f64>,
     pub document: bool,
@@ -59,8 +59,8 @@ impl Window {
         } else {
             format!(",windowPitch:{}", self.pitch)
         };
-        if let Some(top) = self.section_top {
-            fields.push_str(&format!(",sectionTop:{top}"));
+        if let Some((top, inset)) = self.section_spacing {
+            fields.push_str(&format!(",sectionTop:{top},sectionInset:{inset}"));
         }
         if let Some(code) = self.keep {
             fields.push_str(&format!(
@@ -323,17 +323,30 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let image = |node: &NodesRow, _| lazy::image(plan, node);
     // Section margins collapse in ordinary flow. An absolute slot already
     // includes the preceding section's full bottom margin in its measured height.
-    let section_top = prop(node, PropId::ListStyle)
-        .filter(|value| matches!(value.as_str(), Some("plain" | "grouped" | "inset-grouped")))
-        .map(|_| {
-            let margin = |key| style(&row, key).and_then(fixed_pixels).unwrap_or(0.);
-            (margin(MarginTop) - margin(MarginBottom)).max(0.)
-        });
+    let section_spacing = if prop(node, PropId::ListStyle)
+        .is_some_and(|value| matches!(value.as_str(), Some("plain" | "grouped" | "inset-grouped")))
+    {
+        // Contract proves each margin is a fixed length across rows and modes.
+        let margin = |key| {
+            let binding = crate::mode::style(plan, &row, key)?;
+            let value = scalar_literal(plan, binding.expr)?;
+            let (style, _) = crate::mode::read(plan, &binding, &value, 0).ok()?;
+            let RowValue::Dimension(length) = style.get(key) else {
+                return None;
+            };
+            Some(f64::from(length.at_basis(&Default::default(), 0.)))
+        };
+        let top = margin(MarginTop)?;
+        let inset = top.min(margin(MarginBottom)?);
+        Some((top - inset, inset))
+    } else {
+        None
+    };
     Some(Window {
         pitch,
-        section_top,
+        section_spacing,
         project_sections: lazy
-            && section_top.is_some()
+            && section_spacing.is_some()
             && prop(node, PropId::AccessibilityRole).is_none(),
         port,
         document,
@@ -629,7 +642,7 @@ macro_rules! window_flags {
 
 window_flags! {
     window,
-    sections => window.section_top.is_some(),
+    sections => window.section_spacing.is_some(),
     project_sections => window.project_sections,
     document => window.document,
     element => !window.document,

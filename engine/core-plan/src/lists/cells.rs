@@ -165,7 +165,12 @@ pub(crate) fn select(
         if node.node_type == NodeType::List as u8 {
             let id = NodesId(i as u32);
             let mut mask = parent_flags(p, id, host, inset.is_some());
-            if enabled(p, id) && is_grouped(p, &node) {
+            if enabled(p, id)
+                && matches!(
+                    crate::sites::literal_text(p, &node, PropId::ListStyle),
+                    Some("plain" | "grouped" | "inset-grouped")
+                )
+            {
                 mask |= SECTION;
             }
             if mask != 0 {
