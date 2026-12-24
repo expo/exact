@@ -106,13 +106,19 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
       await page('release', source, async p => {
         await p.evaluate('release().then(hold)');
         expect(await run(p, command), command).toEqual([0, 0, false, focused]);
-      }, {seed:html => held(html).replace('kept.set(node,now)', '0')});
+      }, {seed:html => held(html).replace('kept.add(node)', '0')});
   });
 
   test('a box that the command left alone starts at the top of the new page', async () => {
     await page('release', source, async p => {
-      await p.evaluate(`release().then(()=>{${root}.querySelector('${byTestId('box')}').scrollTop=200;hold()})`);
-      expect(await run(p, 'row')).toEqual(cases.row);
+      await p.evaluate(`release().then(()=>{
+        hold();
+        ${press('row')};
+        ${root}.querySelector('${byTestId('box')}').scrollTop = 200;
+        return release();
+      })`);
+      const top = box => p.evaluate(`Math.round(${root}.querySelector('${byTestId(box)}').scrollTop)`);
+      expect([await top('box'), await top('rows')]).toEqual([0, 1200]);
     }, {seed:held});
   });
 
