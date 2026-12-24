@@ -456,6 +456,7 @@ grow = [
   [133, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
   [4, "The web publisher leaves the position of a dialog to the browser, also under a progressive blur."],
   [16, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
+  [46, "Apps can disable a group of controls while keeping the first legend usable and applying each control’s enabled state to styles, keyboard navigation and submission."],
 ]
 
 [[piece]]
