@@ -120,7 +120,7 @@ the executable links the Swift provider and embeds the framework.
 ```sh
 rustup target add aarch64-apple-ios-sim
 cargo run --locked -p exact-apple-tool --bin exact-apple-tool -- build simulator core development --app "$work/sentry/app.contract"
-bundle=target/skelios/simulator-sentry-core-development/Hello.app
+bundle="target/skelios/simulator-sentry-core-development/Sentry Sample.app"
 id=$(plutil -extract CFBundleIdentifier raw "$bundle/Info.plist")
 xcrun simctl install booted "$bundle"
 xcrun simctl launch booted "$id"
