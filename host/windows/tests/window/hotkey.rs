@@ -145,6 +145,14 @@ fn seeded_an_empty_role_keeps_the_button_shortcut() {
     );
 }
 
+#[cfg(feature = "web-pictures")]
+#[test]
+fn seeded_a_focusable_image_can_answer_a_button_shortcut() {
+    let image = r#"      image "" width=32 height=32 role="button" tabindex=0 press=add aria-label="Add" aria-keyshortcuts="PrintScreen""#;
+    command(&image.replace(" tabindex=0", ""), false);
+    command(image, true);
+}
+
 #[test]
 fn seeded_autofocus_alone_cannot_make_a_shortcut_target() {
     let row = r#"      row height=32 role="button" autofocus=true press=add aria-label="Add" aria-keyshortcuts="PrintScreen""#;

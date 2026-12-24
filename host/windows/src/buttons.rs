@@ -169,7 +169,10 @@ fn can_answer(plan: &Plan, node: &NodesRow, key: &str) -> bool {
     };
     let control = get(PropId::Type).and_then(|b| b.direct_text(plan));
     let control = exact_schema::ControlKind::from_parts(ty, control, None, false);
-    let Some(kind) = exact_scene::kind_of_schema(ty, control) else {
+    // The engine publishes an image as a box when the scene has no image kind.
+    let Some(kind) = exact_scene::kind_of_schema(ty, control)
+        .or_else(|| (ty == NodeType::Image).then_some(exact_scene::Kind::Box))
+    else {
         return false;
     };
     let mut flags = kind.flags();
@@ -256,11 +259,7 @@ impl Watch {
         shown.reader = shown.reader.wrapping_add(1);
         let id = shown.reader;
         // The title bar or a shortcut may already be watching these controls.
-        let previous = if shown.items.controls.is_empty() {
-            Items::default()
-        } else {
-            shown.items.clone()
-        };
+        let previous = shown.items.clone();
         drop(shown);
         Reader {
             id,

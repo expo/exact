@@ -29,12 +29,12 @@ fn seeded_a_reader_compares_changes_with_the_controls_already_shown() {
 }
 
 #[test]
-fn seeded_a_first_reader_skips_the_empty_snapshot() {
+fn seeded_a_first_reader_shares_the_empty_snapshot() {
     let watch = Targets::default().watch_buttons();
     let empty: Arc<[Button]> = Arc::from([]);
     watch.shown.lock().unwrap().items.controls = empty.clone();
     let reader = watch.listen(1);
-    assert!(!Arc::ptr_eq(&reader.previous.borrow().controls, &empty));
+    assert!(Arc::ptr_eq(&reader.previous.borrow().controls, &empty));
     reader.disconnect();
     let window = reader.watch.shown.lock().unwrap().window;
     assert_eq!(window, 0);

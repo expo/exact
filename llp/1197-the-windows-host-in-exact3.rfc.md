@@ -6661,9 +6661,9 @@ embedding. Set `Sources::COMMAND_BUTTONS`, supply the
 `aria-keyshortcuts`. Before creating a window, check the grant, chord
 and command support. Require a candidate with a press action that can
 name the chord and have the button role. Use the first recognized role,
-or the kind's role when the attribute is empty or absent. A row with the
-button role needs `tabindex` to take focus. `autofocus` requests focus
-but does not make a row focusable.
+or the kind's role when the attribute is empty or absent. A row or an
+image with the button role needs `tabindex` to take focus. `autofocus`
+requests focus but does not make a row focusable.
 
 Follow component calls and slot fills. Require one path from the candidate
 to the page without a literal `aria-hidden=true` and, unless
@@ -6690,9 +6690,10 @@ Automation, the action can write the clipboard only while the window
 already has focus.
 
 The shortcut and the custom title bar can each keep the displayed commands
-available. When a UI Automation provider attaches, compare the next change
-with any controls already shown. Skip the copy when the list is empty.
-Only the current provider can stop notifications when it disconnects.
+available. When a UI Automation provider attaches, share the current
+snapshot under the lock that registers the provider. Compare the next
+change with that snapshot. Only the current provider can stop
+notifications when it disconnects.
 
 The [admission and selection tests](../host/windows/tests/window/hotkey.rs) run on every
 build host. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)
