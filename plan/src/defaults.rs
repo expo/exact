@@ -1,5 +1,7 @@
 //! Wires carry the scalar spelling. `none` and `[]` are the kinds option and list with no text.
 //! An optional field wraps any other literal in some.
+use alloc::vec::Vec;
+
 use crate::{FieldDefaultsRow, FieldsId, Plan, PlanError, TypeKind, Value};
 
 impl Plan {
@@ -47,7 +49,11 @@ impl Plan {
                 return (optional && text.is_empty()).then_some(Value::Option(None))
             }
             kind if kind != inner.kind => return None,
-            TypeKind::List if text.is_empty() => Value::list(Vec::new()),
+            TypeKind::String if inner.fields.is_empty() || inner.fields.iter().any(member) => {
+                Value::str(text)
+            }
+            _ if !inner.fields.is_empty() => return None,
+            TypeKind::List if text.is_empty() && inner.elem.is_some() => Value::list(Vec::new()),
             TypeKind::Bool => Value::Bool(text.parse().ok()?),
             TypeKind::Number => {
                 let unsigned = text.strip_prefix('-').unwrap_or(text);
@@ -58,9 +64,6 @@ impl Plan {
                     return None;
                 }
                 Value::Number(exact_num::css_f64(text)?)
-            }
-            TypeKind::String if inner.fields.is_empty() || inner.fields.iter().any(member) => {
-                Value::str(text)
             }
             _ => return None,
         };

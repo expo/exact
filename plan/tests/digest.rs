@@ -362,6 +362,9 @@ fn field_defaults_validate_enum_members_and_optional_empty_lists() {
         bad.field_defaults[row].literal = bogus;
         assert!(Plan::decode(&bad.encode()).is_err(), "{row}");
     }
+    let mut bad = plan.clone();
+    bad.types[list_ty.0 as usize].elem = None;
+    assert!(Plan::decode(&bad.encode()).is_err());
     let mut bad = plan;
     bad.field_defaults[0].kind = TypeKind::Option;
     bad.field_defaults[0].literal = bad.field_defaults[1].literal;
