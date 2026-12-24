@@ -623,6 +623,12 @@ pub(crate) fn select_with_modules(
         images,
     );
 
+    s.route_dividers.extend(
+        plan.route_splits
+            .iter()
+            .filter(|r| r.max_pane > r.min_pane)
+            .map(|r| (r.route.0 + 1, r.width, r.min_pane, r.max_pane)),
+    );
     s.archive_plan = CoreArchivePlan {
         target: macos_target_triple().to_owned(),
         deployment_target: Some(config.minimum_os.clone()),
@@ -630,7 +636,9 @@ pub(crate) fn select_with_modules(
         piece: piece.to_owned(),
         gestures: reorder,
         selection_events: selection_input,
-        host_requires_std: selection_input || needs.standard_library,
+        host_requires_std: selection_input
+            || needs.standard_library
+            || !s.route_dividers.is_empty(),
         mac_store: config.store.then(|| "store.rs".into()),
         mac_store_sources: if config.store && config.store_sources.is_empty() {
             exact_core_plan::app_sources(plan)
@@ -676,12 +684,6 @@ pub(crate) fn select_with_modules(
                 && exact_core_plan::any_command(plan, |name, _| {
                     matches!(name, "focus" | "blur" | "setRangeText")
                 })));
-    s.route_dividers.extend(
-        plan.route_splits
-            .iter()
-            .filter(|r| r.max_pane > r.min_pane)
-            .map(|r| (r.route.0 + 1, r.width, r.min_pane, r.max_pane)),
-    );
     s.archive_plan.mac_split_resize = s.worker_engine && !s.route_dividers.is_empty();
     s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
     s.archive_plan.mac_reader = s.worker_engine && s.webview;

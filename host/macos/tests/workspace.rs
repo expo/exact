@@ -572,8 +572,9 @@ fn seeded_workspace_type_selection_belongs_to_the_appkit_row() {
 fn only_bounded_routes_link_a_divider() {
     use exact_macos::build::{emit_links, select_for_plan};
     for (bounds, draggable) in [("", false), (" minPane=390 maxPane=610", true)] {
-        let plan = contract::compile(&format!(
-            r#"routes nav:
+        let source = |body: &str| {
+            format!(
+                r#"routes nav:
   library "/" split Library width=440{bounds} empty=Empty:
     article "/article" Article
 component App:
@@ -582,8 +583,7 @@ component App:
       outlet
 component Library:
   view:
-    link href="/article":
-      text "Article"
+    {body}
 component Empty:
   view:
     text "Choose an article"
@@ -591,8 +591,16 @@ component Article:
   view:
     text "Reading"
 "#
-        ))
-        .unwrap();
+            )
+        };
+        let config = MacosAppConfig::defaults_for("Library");
+        let plain = source(r#"text "Article""#);
+        let unhandled = select_for_plan(&contract::compile(&plain).unwrap(), &config, true);
+        assert!(unhandled.captured.is_none());
+        assert_eq!(unhandled.no_std, !draggable);
+
+        let linked = source("link href=\"/article\":\n      text \"Article\"");
+        let plan = contract::compile(&linked).unwrap();
         for emit in [exact_core_link::emit_appkit, exact_core_link::emit_uikit] {
             let links = emit(&plan, false, false, true, false).unwrap();
             assert!(
@@ -600,7 +608,7 @@ component Article:
                 "empty detail needs the flex solver"
             );
         }
-        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Library"), true);
+        let selected = select_for_plan(&plan, &config, true);
         let (header, swift) = emit_links(&selected);
         assert_eq!(header.contains("set_split_width"), draggable);
         assert_eq!(swift.contains("class MacRouteDivider"), draggable);
