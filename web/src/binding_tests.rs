@@ -492,6 +492,18 @@ fn a_shared_root_can_declare_one_document_fit() {
         let site = crate::prepare(&request).unwrap();
         let fragment = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(!fragment.contains("viewport-fit"));
+
+        // The page around a fragment owns the fit, so only a standalone document can conflict.
+        let fixed = "component App:\n  view:\n    column viewport-fit=\"cover\"\n";
+        std::fs::write(&entry, fixed).unwrap();
+        assert!(crate::prepare(&request).is_ok());
+        request.fragment = None;
+        let refused = crate::prepare(&request).err().unwrap();
+        assert!(refused.iter().any(|d| d.message.contains("conflicts")));
+        std::fs::write(&entry, fixed.replace(r#" viewport-fit="cover""#, "")).unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains(r#",viewport-fit=contain""#), "{html}");
     }
 }
 
@@ -500,6 +512,8 @@ fn a_document_fit_only_overrides_a_dynamic_root_binding() {
     let source = r#"component App:
   state full = false
   derive fixed = "cover"
+  derive layout = "edge"
+  derive chosen = layout == "edge" ? "cover" : "auto"
   action toggle:
     full = !full
   view:
@@ -530,6 +544,13 @@ fn a_document_fit_only_overrides_a_dynamic_root_binding() {
             (Some("stretch"), dynamic, "", "web_viewport_fit"),
             (Some("auto"), r#"viewport-fit="cover""#, "", "conflicts"),
             (Some("auto"), "viewport-fit=fixed", "", "conflicts"),
+            (Some("auto"), "viewport-fit=chosen", "", "conflicts"),
+            (
+                None,
+                r#"interactive-widget=(true ? "resizes-content" : "resizes-visual")"#,
+                "",
+                "interactive-widget",
+            ),
             (Some("auto"), dynamic, dynamic, "viewport-fit"),
             (Some("auto"), dynamic, widget, "interactive-widget"),
             (Some("auto"), both.as_str(), "", "interactive-widget"),
