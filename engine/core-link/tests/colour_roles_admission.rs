@@ -242,7 +242,11 @@ fn uikit_release_links_open_brand_colours_and_refuses_fields_without_a_reader() 
         let plan = contract::compile(&plain.replace("accent-color", property)).unwrap();
         let generated = emit(&plan).unwrap();
         assert!(generated.contains("dynamic_bound_with"));
-        assert!(generated.contains("parse_scalar_open_with::<false>"));
+        if id == StyleId::GlassTint {
+            assert!(generated.contains("parse_scalar_open_with::<true>"));
+        } else {
+            assert!(generated.contains("parse_scalar_open_with::<false>"));
+        }
         let binding = plan
             .bindings
             .iter()
@@ -262,6 +266,25 @@ fn uikit_release_links_open_brand_colours_and_refuses_fields_without_a_reader() 
             .unwrap()
             .contains("PaintOp::accent_color"));
     }
+    // Open -exact-glass-tint bindings emit theme colour arms so named theme tokens resolve at runtime.
+    let themed = r##"theme:
+  brand="#146428"
+
+component App:
+  state ink = "brand"
+  action change(next: string):
+    ink = next
+  view:
+    main -exact-glass-tint=ink:
+      input type="text" aria-label="Filter" value=ink input=change
+      text "Status"
+"##;
+    let themed_plan = contract::compile(themed).unwrap();
+    let themed_gen = emit(&themed_plan).unwrap();
+    assert!(
+        themed_gen.contains(r#""brand""#) && themed_gen.contains("PaintOp::glass_tint"),
+        "{themed_gen}"
+    );
 }
 
 #[test]

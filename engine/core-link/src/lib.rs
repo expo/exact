@@ -1150,7 +1150,7 @@ fn style_entries<const EMIT: bool>(
                     || matches!(
                         field,
                         Some(
-                            F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_)
+                            F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_) | F::GlassTint
                         )
                     )
                     || host == AdmissionHost::AndroidCanvas

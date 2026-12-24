@@ -1329,6 +1329,18 @@ pub(super) fn open_roles(
     arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
 ) -> Option<()> {
     use exact_plan::{bytecode, Opcode, StrId};
+    if binding.id == StyleId::GlassTint as u16 {
+        for row in &plan.theme {
+            if row.kind != 0 {
+                continue;
+            }
+            let name = plan.str(row.name);
+            let value = Value::str(name);
+            if let Some(decl) = parse(plan, binding, &value) {
+                arm(&value, decl)?;
+            }
+        }
+    }
     let mut word = None;
     for step in bytecode::transitive_instructions(plan, &plan.code_at(binding.expr)) {
         let step = step.ok()?;

@@ -113,6 +113,7 @@ private final class GlassEffectView: UIVisualEffectView {
   var isGroup = false
   var applied: ExactSceneMaterial?
   var press: GlassPress?
+  var cornerRadii: (CGFloat, CGFloat, CGFloat, CGFloat)?
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
@@ -213,11 +214,39 @@ private final class GlassHost {
     }
 
     let corners = session.layers[id] ?? (hostView.layer.cornerRadius > 0 ? hostView.layer : nil)
-    clipCorners(id, from: corners)
+    clipCorners(id, from: corners, paint: snapshot.row(id, .paint))
   }
 
-  func clipCorners(_ id: UInt32, from paintLayer: CALayer?) {
+  func clipCorners(_ id: UInt32, from paintLayer: CALayer?, paint: ExactScenePaint? = nil) {
     guard let ev = entries[id] else { return }
+    if #available(iOS 26.0, *), !ev.isGroup, let p = paint {
+      let tl = CGFloat(max(0, p.top_left_x))
+      let tr = CGFloat(max(0, p.top_right_x))
+      let br = CGFloat(max(0, p.bottom_right_x))
+      let bl = CGFloat(max(0, p.bottom_left_x))
+      if tl > 0 || tr > 0 || br > 0 || bl > 0 {
+        if ev.layer.mask != nil { ev.layer.mask = nil }
+        if ev.layer.cornerRadius != 0 { ev.layer.cornerRadius = 0 }
+        let next = (tl, tr, br, bl)
+        if ev.cornerRadii.map({ $0 != next }) ?? true {
+          ev.cornerRadii = next
+          ev.cornerConfiguration = .corners(
+            topLeftRadius: .fixed(tl),
+            topRightRadius: .fixed(tr),
+            bottomLeftRadius: .fixed(bl),
+            bottomRightRadius: .fixed(br))
+        }
+        if !ev.clipsToBounds { ev.clipsToBounds = true }
+        return
+      }
+    }
+    if ev.cornerRadii != nil {
+      ev.cornerRadii = nil
+      if #available(iOS 26.0, *) {
+        ev.cornerConfiguration = .corners(
+          topLeftRadius: nil, topRightRadius: nil, bottomLeftRadius: nil, bottomRightRadius: nil)
+      }
+    }
     if let m = paintLayer?.mask as? CAShapeLayer, let p = m.path {
       let c = (ev.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
       (c.frame, c.contentsScale, c.path) = (m.frame, m.contentsScale, p)
@@ -362,7 +391,7 @@ extension SessionView {
   }
 
   func clipMaterialCorners(_ id: UInt32, _ layer: CALayer?) {
-    glassHost?.clipCorners(id, from: layer)
+    glassHost?.clipCorners(id, from: layer, paint: snapshot?.row(id, .paint))
   }
 
   func retireMaterialView(_ id: UInt32, _ view: UIView, keepingDisplay: Bool = false) {
