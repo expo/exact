@@ -42,14 +42,24 @@ pub fn binding_declarations(
 impl SourceMap {
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
-        if target == "web" {
-            return Ok(());
-        }
         let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
         let mut errors = Vec::new();
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        let split = sites.split_read;
+        if let Some(span) = split.filter(|_| !crate::module_targets::can_read_split(target)) {
+            errors.push(refusal(
+                "route-split-target",
+                span,
+                Plan::SPLIT_REMEDY.into(),
+            ));
+        }
+        if target == "web" {
+            return errors
+                .pop()
+                .map_or(Ok(()), |error| Err(vec![self.sources.resolve(error)]));
+        }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
                 "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
@@ -58,6 +68,12 @@ impl SourceMap {
             for &span in &sites.share_paths {
                 errors.push(refusal("share-file-target", span, message.clone()));
             }
+        }
+        if let Some(span) = sites.atoms {
+            errors.push(refusal(
+                "lower-atom-field", span,
+                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
+            ));
         }
         for (tag, uses) in &sites.svg_filters {
             let mut uses = uses.iter().copied();
@@ -74,6 +90,9 @@ impl SourceMap {
                 })
                 .collect();
             errors.push(error);
+        }
+        for &span in &sites.grid_reorder {
+            errors.push(crate::collection::grid_refusal(target, span).into());
         }
         for &span in &sites.frame_sizing {
             errors.push(refusal(
