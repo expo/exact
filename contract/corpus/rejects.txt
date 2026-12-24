@@ -2754,3 +2754,8 @@ style Waiting:
 component A:
   view:
     text "a" class=Waiting
+---
+== lower-picker-accept
+component App:
+  view:
+    input type="file" accept=".zip, zip file" aria-label="Import dictionary"

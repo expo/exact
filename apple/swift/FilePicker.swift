@@ -43,7 +43,7 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     accessibilityLabel = currentTitle
     isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
     flags = (snapshot.row(id, .formcontrol) as ExactSceneFormControl?)?.flags ?? 0
-    types = PickedFiles.types(snapshot.text(id))
+    types = PickedFiles.types(snapshot.text(id), owner: host)
   }
 
   override func didMoveToSuperview() {

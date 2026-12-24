@@ -1119,7 +1119,7 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
         doc["note"] = KEEP_MOUNTED.into();
     }
     if name == "accept" {
-        doc["note"] = "On input type=file, omit, leave empty, or use */* for any file; specific types are media or app file_handlers types".into();
+        doc["note"] = contract_lower::controls::PICKER_ADMISSION.into();
     }
     if matches!(name, "width" | "font-size") {
         doc["note"] = TEXT_PX_WIDTH.into();
@@ -1335,7 +1335,7 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
                 return vec![line, KEEP_MOUNTED.into()];
             }
             if name == "accept" {
-                return vec![line, "on input type=file: omit, leave empty, or use */* for any file; specific types are media or app file_handlers types".into()];
+                return vec![line, contract_lower::controls::PICKER_ADMISSION.into()];
             }
             vec![line]
         }

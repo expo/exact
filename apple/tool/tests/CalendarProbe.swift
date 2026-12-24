@@ -273,6 +273,7 @@ final class SessionView {
     precondition(host.events.isEmpty)
   }
   func checkFiles() async throws {
+    scene.day = ".zip"
     let file = SceneFilePicker()
     file.tag = 8
     host.views[8] = file
