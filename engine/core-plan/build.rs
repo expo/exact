@@ -179,6 +179,7 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
     if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none() {
         println!("cargo:rustc-cfg=exact_localized");
