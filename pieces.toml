@@ -581,6 +581,7 @@ grow = [
   [18, "Apps get the source location and remedy for each unsupported video setting while Mac builds preserve other linker errors and iOS plans distinguish a missing player from an unsupported setting."],
   [24, "The Windows Hello source build locates Cargo offline and rechecks the source after staging so an edit cannot replace the previous executable with a stale build."],
   [17, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
+  [69, "The CLI names openBrowser when a chosen host cannot present a source link and preserves build requirements for apps that only list the package."],
 ]
 
 [[piece]]
