@@ -329,17 +329,34 @@ fn a_split_button_distinguishes_window_menus_from_visit_zero() {
 }
 
 #[test]
-fn choosing_an_item_closes_a_menu_whose_column_has_folded() {
+fn a_menu_whose_column_has_folded_still_closes() {
+    let menu = MENU.replace("popovertarget=\"menu\"", "press=add popovertarget=\"menu\"");
     let source = include_str!("../split.contract")
         .replace("press=add width", r#"popovertarget="menu" width"#)
-        .replace("component Message:", &format!("{MENU}component Message:"));
+        .replace(
+            "component Message:",
+            &format!(
+                r#"{menu}        button "More" role="menuitem" popovertarget="more" testId="open-more" width="100%" height=44
+      column id="more" popover="auto" role="menu" position="absolute" width=140:
+        button "Last" role="menuitem" testId="last" width="100%" height=44
+component Message:"#
+            ),
+        );
     let mut d = Driver::folded(&source);
+    let shown = |d: &Driver, id: &str| {
+        let node = d.host.find(id).unwrap();
+        let controls = &d.host.presented().unwrap().controls;
+        controls.iter().any(|c| c.node == node)
+    };
     d.tap("add");
+    d.tap("open-more");
     d.fold(true);
-    let choice = d.host.find("choice").unwrap();
+    assert!(shown(&d, "last"));
+    d.tap("open-more");
+    assert!(shown(&d, "choice") && !shown(&d, "last"));
     d.tap("choice");
-    let controls = &d.host.presented().unwrap().controls;
-    assert!(controls.iter().all(|c| c.node != choice));
+    assert!(!shown(&d, "choice"));
+    assert_eq!(d.host.text("total").as_deref(), Some("Total 1"));
 }
 
 pub(super) fn break_split_index(plan: &mut exact_plan::Plan) {

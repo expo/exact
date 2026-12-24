@@ -176,7 +176,7 @@ impl Menus {
                 i + 1
             }
         };
-        // An open menu whose page folds away is shown outside that visit.
+        // An open menu whose column folds away is shown outside its visit.
         let name = |o: Occurrence| (o.node, o.generation);
         let root = name(binding.root);
         let open = self.stack.iter().position(|b| name(b.root) == root);
@@ -184,7 +184,7 @@ impl Menus {
             if let Some(i) = open.filter(|i| *i < depth) {
                 self.dismiss(i);
             }
-        } else if open == Some(depth) && self.stack[depth].opener == binding.opener {
+        } else if open == Some(depth) && name(self.stack[depth].opener) == name(binding.opener) {
             self.dismiss(depth);
         } else if open.is_none_or(|i| i >= depth) {
             self.stack.truncate(depth);
