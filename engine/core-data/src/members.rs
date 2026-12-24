@@ -159,6 +159,7 @@ struct Update {
     value: Option<Value>,
     failure: Option<Failure>,
     answered: bool,
+    #[cfg(exact_rereads)]
     next: Option<Capability>,
 }
 
@@ -174,7 +175,10 @@ fn apply_question(
         member.asked.reuse(args, context);
         return;
     }
-    member.asked.reread = false;
+    #[cfg(exact_rereads)]
+    {
+        member.asked.reread = false;
+    }
     if let Some(old) = member.asked.active.take() {
         cancel.push(old);
     }
@@ -257,6 +261,7 @@ impl Live {
             };
             out.push(1);
             out.push(u8::from(member.asked.closed));
+            #[cfg(exact_rereads)]
             out.push(u8::from(member.asked.reread));
             if !omit_cached {
                 push_bytes(out, &member.value.to_bytes());
@@ -302,12 +307,14 @@ impl Live {
                 member.asked.answered = member.asked.asked.clone();
             }
             member.failure = update.failure;
-            member.asked.active = update.next;
-            if update.next.is_some() {
+            #[cfg(exact_rereads)]
+            if let Some(next) = update.next {
+                member.asked.active = Some(next);
                 member.asked.reread = false;
-            } else {
-                member.asked.in_flight_http = None;
+                continue;
             }
+            member.asked.active = None;
+            member.asked.in_flight_http = None;
         }
     }
 }
@@ -514,7 +521,7 @@ impl Family {
                 plan,
                 run,
                 &mut Parameters(scope, core::slice::from_ref(item)),
-                force || (asked_ref.reread && asked_ref.active.is_none()),
+                force || (asked_ref.owes_read() && asked_ref.active.is_none()),
                 None,
                 seal,
             )?;
@@ -672,10 +679,13 @@ impl Edit {
         for (index, change) in changes {
             match change.downcast::<Edit>() {
                 Ok(edit) => edits.push((index, edit)),
-                Err(mut reply) => {
+                Err(reply) => {
+                    #[cfg(exact_rereads)]
+                    let mut reply = reply;
                     // A reply need only revisit the members it updates.
-                    let row = &data.resources[index];
-                    if row.context != 0 {
+                    #[cfg(exact_rereads)]
+                    if data.resources[index].context != 0 {
+                        let row = &data.resources[index];
                         let live = &row.family().ok_or(CoreFault::InvalidPlan)?.live;
                         let land = reply.downcast_mut::<Land>().ok_or(CoreFault::InvalidPlan)?;
                         for (&id, update) in &mut land.updates {
@@ -684,7 +694,11 @@ impl Edit {
                                 continue;
                             }
                             let (_, work) = data
-                                .reread(plan, index, held)
+                                .reread(
+                                    plan,
+                                    index,
+                                    held.asked.clone().ok_or(CoreFault::InvalidPlan)?,
+                                )
                                 .ok_or(CoreFault::InvalidPlan)?;
                             let cap = prepared.issue(turn)?;
                             update.next = Some(cap);
@@ -800,20 +814,21 @@ impl Land {
     pub(super) fn add(&mut self, live: &Live, id: usize, answer: Answer, context: usize) {
         let member = live.member(id);
         let was_stale = !member.asked.is_current_asked(context);
+        let reread = member.asked.owes_read();
         let (value, failure, answered) = match answer {
             Ok(value) => (
                 (!exact_core_eval::equivalent(&member.value, &value)).then_some(value),
                 None,
                 true,
             ),
-            Err(cause) => (None, (!member.asked.reread).then_some(cause), false),
+            Err(cause) => (None, (!reread).then_some(cause), false),
         };
         let now_stale = if answered {
             member.asked.closed || member.asked.asked.is_none()
         } else {
             was_stale
         };
-        self.pending -= usize::from(member.asked.active.is_some() && !member.asked.reread);
+        self.pending -= usize::from(member.asked.active.is_some() && !reread);
         self.stale = self.stale - usize::from(was_stale) + usize::from(now_stale);
         self.failed =
             self.failed - usize::from(member.failure.is_some()) + usize::from(failure.is_some());
@@ -824,6 +839,7 @@ impl Land {
                 value,
                 failure,
                 answered,
+                #[cfg(exact_rereads)]
                 next: None,
             },
         );

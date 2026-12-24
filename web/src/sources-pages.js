@@ -46,14 +46,6 @@ function pageDemand(index,demand){
   if(demand==='more')row.demandMore=true;
   else row.demandRetry=true;
 }
-function pageFinite(value){
-  if(Array.isArray(value))return value.every(pageFinite);
-  return typeof value!=='number'||Number.isFinite(value);
-}
-function pageArgument(value){
-  if(!pageFinite(value))throw Error('source argument is not finite');
-  return value;
-}
 // Argument evaluation belongs to the turn. A refused transport request
 // has no capability to settle later, so record its failure here.
 function pageRequest(source,args){

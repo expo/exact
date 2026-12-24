@@ -793,3 +793,26 @@ fn linked_colours_reject_replacements_and_contextual_rows() {
         assert_eq!(read, expected, "{value} {role} {slices:?}");
     }
 }
+
+#[test]
+fn only_http_reads_with_context_link_follow_up_reads() {
+    for (call, expected) in [("load() with seq", true), ("load(seq)", false)] {
+        let source = format!(
+            r#"source load(seq: number) -> number:
+  url "https://chat.example/state"
+component App:
+  state seq = 0
+  resource messages = {call} as shape number
+  view:
+    text messages.toString()
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(exact_plan::code_links::REREADS), expected);
+            enable_plan_updates(&mut links);
+            assert!(links.contains(exact_plan::code_links::REREADS));
+        }
+    }
+}

@@ -420,11 +420,15 @@ impl Staging<'_> {
     ) -> Result<(), CoreFault> {
         let data = self.state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
         let current = answer.is_ok() || data.is_current(resource);
-        let reread =
-            self.plan.resources[resource].context != 0 && data.resources().owes_read(resource);
-        if reread {
-            self.questions.insert(resource, Question::Reread);
-        }
+        #[cfg(exact_rereads)]
+        let reread = if let Some(question) = data.resources().follow_up(resource) {
+            self.questions.insert(resource, question);
+            true
+        } else {
+            false
+        };
+        #[cfg(not(exact_rereads))]
+        let reread = false;
         self.flags(turn, resource, reread, !reread && answer.is_err(), current)?;
         if let Some(index) = self.state.failure_cell(resource) {
             let cause = Failure::option(answer.as_ref().err().filter(|_| !reread));

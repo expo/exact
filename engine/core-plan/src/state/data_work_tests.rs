@@ -389,6 +389,29 @@ component Search:
     assert_eq!(session.take_calls().len(), 2);
 }
 
+fn chat_session(plan: &Plan, path: &str) -> Session {
+    let mut session = boot_selected(
+        plan,
+        7,
+        Constraints::new(20480, 40960),
+        path,
+        0.,
+        crate::Links {
+            fetches: Some(exact_core_fetch::FETCHES),
+            ..crate::DYNAMIC
+        },
+    )
+    .unwrap();
+    let first = session.take_revision().unwrap();
+    session.acknowledge(first.epoch).unwrap();
+    session
+}
+
+fn status(session: &Session) -> String {
+    let id = session.target("status").unwrap();
+    session.reader().get(id).unwrap().text.try_string().unwrap()
+}
+
 #[test]
 fn an_equal_request_owes_one_read_per_visit_after_a_context_change() {
     let source = r#"source load(seq: number) -> number:
@@ -424,10 +447,6 @@ component Chat:
     let plan = contract::compile(source).unwrap();
     assert_eq!(plan.resources[0].context, 1);
     assert!(!plan.resources[0].each.is_empty());
-    let status = |session: &Session| {
-        let id = session.target("status").unwrap();
-        session.reader().get(id).unwrap().text.try_string().unwrap()
-    };
     enum Case {
         Leave,
         Success,
@@ -437,21 +456,8 @@ component Chat:
     }
     use Case::*;
     for case in [Leave, Success, EditRoute, FailFirst, FailNext] {
-        let mut session = boot_selected(
-            &plan,
-            7,
-            Constraints::new(20480, 40960),
-            "/chat",
-            0.,
-            crate::Links {
-                fetches: Some(exact_core_fetch::FETCHES),
-                ..crate::DYNAMIC
-            },
-        )
-        .unwrap();
+        let mut session = chat_session(&plan, "/chat");
         let [first] = session.take_http().try_into().ok().unwrap();
-        let first_view = session.take_revision().unwrap();
-        session.acknowledge(first_view.epoch).unwrap();
         assert_eq!(status(&session), "0 true false");
         for id in ["advance"; 3]
             .into_iter()
@@ -509,4 +515,65 @@ component Chat:
         }
         assert!(session.take_http().is_empty());
     }
+}
+
+#[test]
+fn a_delivery_clock_change_keeps_the_latest_context() {
+    let plan = contract::compile(
+        r#"source load(seq: number, time: number) -> number:
+  url "https://chat.example/state"
+component App:
+  state seq = 0
+  resource answer = load() with seq, (performanceNow() < 5000 ? 0 : 1) as shape number
+  action advance:
+    seq = seq + 1
+  view:
+    column:
+      text `${answer} ${pending(answer)}` testId="status"
+      button "Event" press=advance testId="advance"
+"#,
+    )
+    .unwrap();
+    let mut session = chat_session(&plan, "/");
+    let [first] = session.take_http().try_into().ok().unwrap();
+    session
+        .dispatch(session.target("advance").unwrap(), EventKind::Press, None)
+        .unwrap();
+    assert!(session.take_http().is_empty());
+    session
+        .deliver_at(first.capability, Some(Value::Number(1.)), Some(5001.))
+        .unwrap();
+    let next = session.take_http();
+    assert!(session.take_cancelled().is_empty());
+    assert_eq!(
+        session.resource_asked(0).unwrap(),
+        &[Value::Number(1.), Value::Number(1.)]
+    );
+    assert_eq!(next.len(), 1);
+    assert_eq!(status(&session), "1 true");
+    session
+        .settle_work(next[0].capability, Some(Value::Number(2.)))
+        .unwrap();
+    assert_eq!(status(&session), "2 false");
+    assert!(session.take_http().is_empty());
+}
+
+#[test]
+fn an_ordinary_list_key_is_not_a_visit_context() {
+    let plan = contract::compile(
+        r#"component App:
+  state ids = [1, 2]
+  resource answers = read(id) for id in ids as shape number
+  view:
+    text pending(answers).toString()
+"#,
+    )
+    .unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    builder.set_resource_context(exact_plan::ResourcesId(0), 1);
+    let err = builder.finish().err();
+    assert!(matches!(
+        err,
+        Some(exact_plan::PlanError::BadReference { field: "each", .. })
+    ));
 }

@@ -367,19 +367,11 @@ struct Asked {
     closed: bool,
     unmounted: bool,
     in_flight_http: Option<HttpRequest>,
+    #[cfg(exact_rereads)]
     reread: bool,
 }
 
 impl Asked {
-    fn reuse(&mut self, args: Items, context: usize) {
-        // Once owed, the read survives a change back to the original context.
-        let start = args.len() - context;
-        if let Some(old) = &self.asked {
-            self.reread |= context != 0 && old[start..] != args[start..];
-        }
-        self.asked = Some(args);
-    }
-
     fn is_current(&self, now: &[Value], context: usize) -> bool {
         !self.closed
             && self.answered.as_deref().is_some_and(|ans| {
@@ -642,15 +634,27 @@ impl ListChange {
 /// is the stand-in carried here.
 pub enum Question {
     Sample(Value),
-    Baked { args: Items, value: Value },
+    Baked {
+        args: Items,
+        value: Value,
+    },
     Family(ListChange),
     Pages(ListChange),
     Close,
     Unmount(Value),
-    Reuse { args: Items },
-    Reread,
-    Rejected { args: Items, cause: Failure },
-    Ask { args: Items, work: Work },
+    Reuse {
+        args: Items,
+    },
+    #[cfg(exact_rereads)]
+    Reread(Items),
+    Rejected {
+        args: Items,
+        cause: Failure,
+    },
+    Ask {
+        args: Items,
+        work: Work,
+    },
 }
 
 #[derive(Clone)]
@@ -665,7 +669,9 @@ impl Question {
     pub fn pending(&self) -> bool {
         match self {
             Self::Family(update) | Self::Pages(update) => update.pending,
-            _ => matches!(self, Self::Ask { .. } | Self::Reuse { .. } | Self::Reread),
+            #[cfg(exact_rereads)]
+            Self::Reread(_) => true,
+            _ => matches!(self, Self::Ask { .. } | Self::Reuse { .. }),
         }
     }
     #[inline]
@@ -807,7 +813,7 @@ struct Prepared<const F: usize> {
     mutations: BTreeMap<usize, mutations::Mutation<F>>,
     refresh_writers: BTreeMap<usize, usize>,
     #[cfg(exact_live_reads)]
-    write_ended: bool,
+    write_settled: Option<bool>,
 }
 
 impl<const F: usize> Prepared<F> {
@@ -842,12 +848,13 @@ impl<
         const OWNERS: usize,
     > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W, OWNERS>
 {
-    fn reread(&self, plan: &Plan, index: usize, held: &Asked) -> Option<(Items, Work)> {
+    #[cfg(any(exact_rereads, exact_live_reads))]
+    fn reread(&self, plan: &Plan, index: usize, args: Items) -> Option<(Items, Work)> {
         #[cfg(not(exact_core_no_std))]
         let seal = self.account_seal();
         #[cfg(exact_core_no_std)]
         let seal = None;
-        match self.resources[index].request(plan, held.asked.clone()?, None, true, seal) {
+        match self.resources[index].request(plan, args, None, true, seal) {
             Question::Ask { args, work } => Some((args, work)),
             _ => None,
         }
@@ -893,28 +900,30 @@ impl<
                 families.push((index, update.payload));
                 continue;
             }
-            let (question, answered) = if let Question::Pages(update) = question {
-                if !PAGINATED {
-                    return Err(CoreFault::InvalidPlan);
+            let (question, answered) = match question {
+                Question::Pages(update) => {
+                    if !PAGINATED {
+                        return Err(CoreFault::InvalidPlan);
+                    }
+                    let Some(ask) = pages::prepare(
+                        index,
+                        &mut self.resources[index],
+                        update.payload,
+                        &mut prepared,
+                    )?
+                    else {
+                        continue;
+                    };
+                    ask
                 }
-                let Some(ask) = pages::prepare(
-                    index,
-                    &mut self.resources[index],
-                    update.payload,
-                    &mut prepared,
-                )?
-                else {
-                    continue;
-                };
-                ask
-            } else if matches!(question, Question::Reread) {
-                let held = &self.resources[index].held;
-                let (args, work) = self
-                    .reread(plan, index, held)
-                    .ok_or(CoreFault::InvalidPlan)?;
-                (Question::Ask { args, work }, true)
-            } else {
-                (question, false)
+                #[cfg(exact_rereads)]
+                Question::Reread(args) => {
+                    let (args, work) = self
+                        .reread(plan, index, args)
+                        .ok_or(CoreFault::InvalidPlan)?;
+                    (Question::Ask { args, work }, true)
+                }
+                _ => (question, false),
             };
             if let Some(cap) = self.resources[index]
                 .held
@@ -1012,13 +1021,10 @@ impl<
         self.member_rows = prepared.member_rows;
         self.sent = prepared.sent;
         #[cfg(exact_live_reads)]
-        if prepared.write_ended || !prepared.sends.is_empty() {
+        if let Some(settled) = prepared.write_settled {
             let rows = &self.resources;
-            self.feeds.wrote(
-                prepared.sends.is_empty(),
-                |i| rows[i].held.active.is_some(),
-                now,
-            );
+            self.feeds
+                .wrote(settled, |i| rows[i].held.active.is_some(), now);
         }
         for q in prepared.changes {
             #[cfg(exact_live_reads)]
@@ -1028,7 +1034,10 @@ impl<
                 row.held.reuse(args, row.context);
                 continue;
             }
-            row.held.reread = false;
+            #[cfg(exact_rereads)]
+            {
+                row.held.reread = false;
+            }
             row.held.active = q.cap;
             row.held.in_flight_http = q.http;
             row.held.closed = matches!(&q.question, Question::Close | Question::Unmount(_));
@@ -1046,10 +1055,9 @@ impl<
                 };
             }
             row.held.asked = match q.question {
-                Question::Family(_)
-                | Question::Pages(_)
-                | Question::Reuse { .. }
-                | Question::Reread => {
+                #[cfg(exact_rereads)]
+                Question::Reread(_) => unreachable!("prepared follow-up"),
+                Question::Family(_) | Question::Pages(_) | Question::Reuse { .. } => {
                     unreachable!("question handled during preparation")
                 }
                 Question::Sample(_) => {

@@ -293,8 +293,10 @@ pub fn enable_plan_updates(links: &mut String) {
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    if !links.contains(FAMILY_HEADINGS) {
-        links.insert_str(header(true).len(), FAMILY_HEADINGS);
+    for marker in [FAMILY_HEADINGS, exact_plan::code_links::REREADS] {
+        if !links.contains(marker) {
+            links.insert_str(header(true).len(), marker);
+        }
     }
 }
 

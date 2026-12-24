@@ -1434,3 +1434,43 @@ fn development_logs_only_the_failure_that_settles_a_read() {
     );
     assert!(log.contains("404"), "{log}");
 }
+
+#[test]
+fn a_nonfinite_input_refuses_the_turn_before_comparing_requests() {
+    let source = CHAT
+        .replace("with seq, 0", "with (1 / (1 - seq)), 0")
+        .replace("text(view,", "text(seq.toString(),");
+    for dev in [false, true] {
+        let html = mounted_html(&source, MOUNTED_APP, dev);
+        let steps = json!([{"press":"advance"}, {"reply":0,"body":"ok"}]);
+        let input = json!({"html":html,"steps":steps,"ids":["value","pending"]});
+        let page = hostless(&input).unwrap();
+        assert_eq!(page["frames"][1]["value"], "0");
+        assert_eq!(page["frames"][2]["pending"], "false");
+        assert_eq!(page["requests"].as_array().unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn a_gate_change_before_release_does_not_owe_a_second_read() {
+    let source = CHAT
+        .replace(
+            "component App:",
+            "source fetchOther() -> string:\n  url \"https://chat.example/other\"\ncomponent App:",
+        )
+        .replace("with seq, 0", "with (pending(other) ? 1 : 0), 0")
+        .replace(
+            "  action advance:",
+            "  resource other = fetchOther() as shape string\n  action advance:",
+        );
+    let steps = json!([{"reply":0,"status":500}]);
+    let ids = ["pending", "failed"];
+    let result = journey(&source, &steps, &ids);
+    assert_eq!(result["frames"][1]["failed"], "true");
+    assert_eq!(result["requests"].as_array().unwrap().len(), 2);
+    for dev in [false, true] {
+        let html = mounted_html(&source, MOUNTED_APP, dev);
+        let page = json!({"html":html,"steps":steps,"ids":ids});
+        assert_eq!(hostless(&page).unwrap(), result);
+    }
+}

@@ -533,7 +533,7 @@ fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> 
         request.push_str("if(r.appEsm)return;");
     }
     let mut runtime = runtime.into();
-    if plan.resource_pages.is_empty() && has_context(plan) {
+    if plan.resource_pages.is_empty() && plan.has_http_context() {
         runtime.patch(
             "for(const r of resources){const enabled=r.gate();",
             concat!(
@@ -552,13 +552,7 @@ fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> 
 /// Page observers and reads with context compare the arguments and HTTP request
 /// separately. Other plans can omit the argument gate.
 pub(crate) fn tracks_inputs(plan: &Plan) -> bool {
-    !plan.resource_pages.is_empty() || has_context(plan)
-}
-
-fn has_context(plan: &Plan) -> bool {
-    plan.resources
-        .iter()
-        .any(|row| row.context != 0 && plan.fetch_named(plan.str(row.source)).is_some())
+    !plan.resource_pages.is_empty() || plan.has_http_context()
 }
 
 pub(crate) fn read_only(plan: &Plan) -> bool {
@@ -601,8 +595,8 @@ pub(crate) fn wire(
             )?;
         }
     }
-    let context = has_context(plan);
-    // Both turns must notice a change to a sibling's request URL.
+    let context = plan.has_http_context();
+    // Scalar routes can use the same URL checks on the first turn and in recovery.
     let routed_reads = crate::routes::activated(plan, development)
         && plan.resource_pages.is_empty()
         && (retry_turn(plan) || context)
@@ -828,7 +822,7 @@ fn wire_unhandled_failure_log(plan: &Plan, mut runtime: String) -> Checked<Strin
     }
     let indices = crate::resource::comma(silent.iter());
     let id_expr = choose(keyed(plan), "row.family??entry.resource", "entry.resource");
-    let visible = pick(has_context(plan), "&&!row.reread");
+    let visible = pick(plan.has_http_context(), "&&!row.reread");
     let log = format!(
         "{anchor}if(!success{visible}&&[{indices}].includes({id_expr}))console.error('exact: unhandled resource failure ['+answer.failure[0]+'] '+answer.failure[1]);"
     );
