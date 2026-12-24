@@ -575,7 +575,10 @@ impl SwiftHooks {
         let shared = self.resident || own.module_host;
         let reloadable = self.resident || own.is_dynamic_core();
         self.alerts = shared || selection::alerts(plan);
-        self.accessibility = reloadable || self.alerts || selection::accessibility(plan);
+        self.accessibility = own.config.list_selection
+            || reloadable
+            || self.alerts
+            || selection::accessibility(plan);
         self.test_identifiers = reloadable || selection::test_identifiers(plan);
         self.visual_effects = shared || selection::visual_effects(plan);
         self.snap = shared || selection::snap(plan);

@@ -536,8 +536,12 @@ fn build_at(
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.press_detail = hooks.press_detail;
-        let direct_input =
-            hooks.press_detail || hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;
+        let direct_input = hooks.press_detail
+            || hooks.alerts
+            || hooks.hrefs
+            || hooks.hover
+            || hooks.refresh
+            || own.config.list_selection;
         let native_interactions =
             direct_input || keys || hooks.gesture_commits || search || own.config.composition;
         captured_inputs::add_event_sources(
