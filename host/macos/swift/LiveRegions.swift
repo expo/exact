@@ -50,9 +50,12 @@ import AppKit
       }
       let texts = scene.liveTexts(id, host)
       current[id] = (node.generation, Dictionary(uniqueKeysWithValues: texts))
-      // A modal dialog makes the page behind it inert.
-      if let modal, !path.contains(modal) { continue }
       guard let previous else { continue }
+      // What changes behind a modal dialog speaks once the dialog closes.
+      if let modal, !path.contains(modal) {
+        current[id] = previous[id] ?? (node.generation, nil)
+        continue
+      }
       var added = texts
       if let old = previous[id], old.generation == node.generation, let heard = old.texts {
         added = texts.filter { heard[$0.0] != $0.1 }

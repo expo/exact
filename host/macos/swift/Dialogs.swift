@@ -218,7 +218,10 @@ final class MacDialogHost {
     stack.removeAll { !isOpenDialog($0.node) }
     host?.keyViewLoopDirty = true
     guard let host, !host.retired, let session = host.session else { return }
-    MainActor.assumeIsolated { host.liveRegions.applied(host) }
+    // A revision that opens or closes a dialog compares its own live regions first.
+    DispatchQueue.main.async { [weak host] in
+      if let host { host.liveRegions.applied(host) }
+    }
     pendingClose = pendingClose.filter { isOpenDialog($0.key) }
     var presented = stack.map(\.node)
     if let hint = host.interest.shown { presented.removeAll { $0 == hint } }

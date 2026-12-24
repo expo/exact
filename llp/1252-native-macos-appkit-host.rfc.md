@@ -1604,8 +1604,8 @@ Speak an alert or a status as a whole and, in any other region, only the
 texts that are new or changed, as on Linux. Removed text is silent. So is
 text in a closed dialog; it counts as new when the dialog opens, which need
 not publish a revision. A region that a route covers or its author hides starts
-again from a baseline when it shows. Changes behind a modal dialog are never
-spoken.
+again from a baseline when it shows. Changes behind a modal dialog speak when
+it closes, so a form in a dialog can report its result on the page.
 Keep each window's history separate and discard it when VoiceOver is off.
 The live region checks cover text inside a group, reading order, hidden
 content, lines added to a region, closed and modal dialogs and reuse of a node

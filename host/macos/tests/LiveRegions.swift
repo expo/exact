@@ -123,8 +123,12 @@ MainActor.assumeIsolated {
   host.modal = 12
   scene.nodes[3]!.text = "Behind"
   scene.nodes[15]!.text = "Taken"
+  scene.nodes[16] = .init(text: "Late alert", role: .alert, parent: 1)
+  revision!.roles = [.init(node: 16)]
   check(["Taken"])
+  check([])
   host.modal = nil
+  check(["Late alert!", "Behind notes!"])
   check([])
   precondition(scene.scans == 1)
   check([], listening: false)
