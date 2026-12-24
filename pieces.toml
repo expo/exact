@@ -1536,7 +1536,6 @@ grow = [
   [38, "An iOS editor can pull the keyboard down from inside a short or scrolling textarea and reverse the drag without losing the caret."],
   [46, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
   [353, "A standalone iOS app can receive plain text through the share sheet, keep it in a shared App Group and open its declared route on foreground entry."],
-  [74, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -2411,7 +2410,7 @@ grow = [
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
   [130, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
-  [35, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [26, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
 ]
 
 [[piece]]
@@ -3741,7 +3740,6 @@ grow = [
   [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
   [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [14, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
-  [42, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
@@ -3772,7 +3770,7 @@ grow = [
   [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
   [369, "Android apps share one locked library runtime and package only the features, queries, metadata and private activities they approve."],
   [6, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
-  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [1, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
 ]
 
 [[piece]]
@@ -5019,7 +5017,6 @@ grow = [
   [22, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
   [63, "Mac apps can emphasize a primary action in the system accent and keep native button feedback, selection and keyboard behavior."],
   [170, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
-  [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
 ]
 
 [[piece]]
