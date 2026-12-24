@@ -179,6 +179,7 @@ extension SessionView: UITextFieldDelegate {
   func fieldFace(_ id: UInt32) {}
   func textInputDidBegin(_ input: UITextField) {}
   func textInputDidEnd(_ input: UITextField) {}
+  func forgetMarkedRange(_ input: UITextField) {}
   func textInputDidChangeSelection(_ field: UITextField) {}
   func observe(_ field: UITextField) { selectionSource = field }
   func edit(_ field: UITextField) {
