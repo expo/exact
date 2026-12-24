@@ -420,8 +420,7 @@ pub(crate) fn project_plan<'p>(
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
     let tail = page.html.len();
-    let slider = |rule: &String| rule.starts_with("input[data-exact-slider-fill=");
-    if plan.facts.part_rules.borrow().iter().any(slider) {
+    if props::fills_slider(&plan.facts.part_rules.borrow()) {
         page.run_once(include_str!("slider.js"));
     }
     // Route templates reuse the opening document's styles and tooltip handler.
