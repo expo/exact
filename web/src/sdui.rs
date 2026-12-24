@@ -276,13 +276,14 @@ console.log("OK");
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mountChart } from "./web/src/sdui/chart.mjs";
-const BAR = 1, SCATTER = 3, PIE = 4;
+const LINE = 0, BAR = 1, SCATTER = 3, PIE = 4;
+const format = (v) => (assert(Number.isFinite(v)), String(v));
 const mount = (mark, points, box = { left: 0, top: 0, width: 200, height: 200 }) => {
   const live = { ...doc, createElementNS: (ns, tag) => Object.assign(doc.createElementNS(ns, tag), {
     addEventListener(kind, listener) { this[kind] = listener; },
     getBoundingClientRect: () => box,
   }) };
-  const chart = mountChart(live, doc.createElement("div"), { arenaId: 1, mark, width: 200, height: 200, points });
+  const chart = mountChart(live, doc.createElement("div"), { arenaId: 1, mark, width: 200, height: 200, points, format });
   chart.press = (clientX, clientY) => {
     chart.svg.pointerdown({ clientX, clientY });
     return chart.callout.textContent;
@@ -328,6 +329,11 @@ assert.equal(dots.press(192, 100), "2: 2");
 // Bars stay a matter of x alone.
 const bars = mount(BAR, [{ x: 1, y: 1 }, { x: 2, y: 9 }]);
 assert.equal(bars.press(60, 9), "1: 1");
+// Each side of a step belongs to its own point.
+const step = mount(LINE, [{ x: 0, y: 10 }, { x: 1, y: 10 }, { x: 1, y: 20 }, { x: 2, y: 20 }]);
+assert.equal(step.press(90, 9), "1: 10");
+assert.equal(step.press(110, 9), "1: 20");
+assert.equal(step.scrubAt(NaN), null);
 "#;
         run(&[DOCUMENT, CHART, script].concat());
     }
@@ -335,7 +341,6 @@ assert.equal(bars.press(60, 9), "1: 1");
     #[test]
     fn web_chart_updates_keep_the_selected_point() {
         let script = r#"
-const LINE = 0;
 const line = mount(LINE, [{ x: 1, y: 10 }, { x: 2, y: 20 }]);
 const shown = () => [line.callout.textContent, all(line.svg, "line")[0].attrs.opacity];
 line.update([{ x: 1, y: 10 }, { x: 2, y: 30 }]);
@@ -352,6 +357,12 @@ for (const gone of [[{ x: 1, y: 10 }], []]) {
   line.update(gone);
   assert.deepEqual(shown(), ["", "0"]);
 }
+const kept = [{ x: 1, y: 10 }, { x: 2, y: 50 }];
+line.update(kept);
+line.scrubAt(192);
+kept[1].y = 60;
+line.update(kept);
+assert.deepEqual(shown(), ["2: 60", "1"], "a point changed in place");
 const dots = mount(SCATTER, [{ x: 1, y: 1 }, { x: 1, y: 3 }, { x: 2, y: 2 }]);
 dots.press(8, 8);
 dots.update([{ x: 1, y: 1 }, { x: 1, y: 4 }, { x: 2, y: 2 }]);

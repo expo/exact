@@ -76,18 +76,21 @@ export function mountChart(doc, host, spec) {
   }
 
   const targets = [];
-  let lastPts = [], sel;
+  let last = "", sel;
   const select = (t) => {
     sel = t;
-    if (t) for (const k of ["x1", "x2"]) reticle.setAttribute(k, f2(t.x));
+    const x = f2(t ? t.x : 0);
+    reticle.setAttribute("x1", x);
+    reticle.setAttribute("x2", x);
     reticle.setAttribute("opacity", t ? "1" : "0");
     callout.textContent = t ? t.label : "";
     return t || null;
   };
   const update = (rawPts) => {
     const pts = (rawPts || []).slice(0, 120).filter((p) => N.isFinite(p.x) && N.isFinite(p.y));
-    if (lastPts.length === pts.length && !pts.some((p, i) => p.x !== lastPts[i].x || p.y !== lastPts[i].y)) return;
-    lastPts = pts;
+    const key = pts.map((p) => [p.x, p.y]).join();
+    if (key === last) return;
+    last = key;
     if (plot.replaceChildren) plot.replaceChildren();
     else if (plot.children) plot.children.length = 0;
     targets.length = 0;
@@ -100,7 +103,7 @@ export function mountChart(doc, host, spec) {
     const dy = M.abs(maxY - minY) < 1e-12 ? 1 : maxY - minY;
     const py = (y) => pad + (1 - (y - minY) / dy) * ph;
     const sw = pw / pts.length, bw = M.max(sw * 0.72, 1), by = py(0);
-    const tot = pts.reduce((a, p) => a + M.max(0, p.y), 0) || 1;
+    const tot = mark === 4 && pts.reduce((a, p) => a + M.max(0, p.y), 0) || 1;
     const at = (a) => `${f2(cx + r * M.sin(a))} ${f2(cy - r * M.cos(a))}`;
     const arc = `A${f2(r)} ${f2(r)} 0 0 1 `;
     let d = "", end = 0;
@@ -118,7 +121,8 @@ export function mountChart(doc, host, spec) {
         // Split large slices because SVG omits an arc whose rounded endpoints coincide.
         const half = sweep > M.PI ? arc + at(m) : "";
         ac(plot, cs("path", { d: `M${cx} ${cy}L${at(end)}${half}${arc}${at(end += sweep)}Z`, fill: PALETTE[i % PALETTE.length] }));
-        x = cx + r * 0.65 * M.sin(m); y = cy - r * 0.65 * M.cos(m);
+        x = cx + r * 0.65 * M.sin(m);
+        y = cy - r * 0.65 * M.cos(m);
       } else d += `${i ? "L" : "M"}${f2(x)} ${f2(y)}`;
       targets.push({ x, y, i, p, end, label: `${p.x}: ${fmt(p.y)}` });
     });
@@ -129,8 +133,8 @@ export function mountChart(doc, host, spec) {
     if (d) ac(plot, cs("path", { d, fill: "none", stroke: PALETTE[0], "stroke-width": mark === 5 ? "1.5" : "2", "stroke-linecap": "round", "stroke-linejoin": "round" }));
     // Several points can share an x; the one nearest in order is the same point.
     select(sel && targets.filter((t) => t.p.x === sel.p.x).sort((a, b) => M.abs(a.i - sel.i) - M.abs(b.i - sel.i))[0]);
-    const labels = [fmt(minY), fmt(maxY), S(minX), S(maxX)];
-    axisSpans.forEach((sp, i) => { sp.textContent = pts.length ? labels[i] : ""; });
+    const labels = pts.length ? [fmt(minY), fmt(maxY), S(minX), S(maxX)] : "";
+    axisSpans.forEach((sp, i) => { sp.textContent = labels[i] || ""; });
   };
 
   const scrubAt = (x, y) => {
@@ -139,7 +143,8 @@ export function mountChart(doc, host, spec) {
       return select(M.hypot(dx, dy) <= r && (targets.find((t) => a < t.end) || targets[targets.length - 1]));
     }
     const far = (t) => M.hypot(t.x - x, mark === 3 && t.y - y || 0);
-    return select(targets.reduce((a, t) => far(t) < far(a) ? t : a, targets[0]));
+    // At a step, a press to its right takes the later of the points that share the x.
+    return select(N.isFinite(x) && targets.reduce((a, t) => far(t) < far(a) || far(t) === far(a) && t.x < x ? t : a, targets[0]));
   };
   if (svg.addEventListener) {
     const onPtr = (e) => {
