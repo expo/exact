@@ -221,7 +221,7 @@ pub struct Shapes {
     /// Calls that name no component's action wherever expansion copies them: those in prop
     /// defaults, and those another component writes to a standard function the root shadows.
     unbound_calls: std::collections::BTreeSet<Span>,
-    /// Substitution copies the input's type annotation, including its source span.
+    /// An input read keeps the declared type's span on its annotation or string literal.
     defaulted_inputs: BTreeMap<Span, Ty>,
     /// Which attribute names set style rows (lowering's table): their
     /// branches may mix a number and a string, one CSS value space.

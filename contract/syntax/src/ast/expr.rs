@@ -194,6 +194,32 @@ impl Expr {
         }
     }
 
+    /// The parser represents a negative literal as a negation.
+    pub fn numeric_literal(&self) -> Option<f64> {
+        match self {
+            Self::Number(n, _) => Some(*n),
+            Self::Unary(UnOp::Neg, inner, _) => inner.numeric_literal().map(|n| -n),
+            _ => None,
+        }
+    }
+
+    /// A scalar whose value needs no further type information to lower.
+    pub(crate) fn is_literal_of(&self, ty: &TypeExpr) -> bool {
+        match (self, ty) {
+            (Self::Str(s, _), TypeExpr::Enum(values, _)) => values.contains(s),
+            (Self::Str(..), TypeExpr::Named(name, _)) => name == "string",
+            (Self::Bool(..), TypeExpr::Named(name, _)) => name == "bool",
+            (
+                Self::EnumVariant {
+                    enum_name, args, ..
+                },
+                TypeExpr::Named(name, _),
+            ) => enum_name == name && args.is_empty(),
+            (_, TypeExpr::Named(name, _)) => name == "number" && self.numeric_literal().is_some(),
+            _ => false,
+        }
+    }
+
     /// The argument beneath scalar input annotations. A style shorthand
     /// checks its literal and splits it into longhands with their own types.
     pub fn style_argument(&self) -> Option<&Expr> {

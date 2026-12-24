@@ -473,6 +473,58 @@ fn a_map_default_gets_its_empty_lists_element_type_from_the_input() {
 }
 
 #[test]
+fn scalar_inputs_lower_like_the_literal_at_the_use_site() {
+    let rows = "      for name in [\"a\", \"b\"] key=name:\n        text name";
+    let list = format!("list virtualized=v height=144:\n{rows}");
+    let estimated = format!("list virtualized=v height=144 estimated-item-height=48:\n{rows}");
+    let heading = r#"text "Title" role="heading" aria-level=v"#;
+    let video = r#"video "https://example.com/clip.mp4" volume=v"#;
+    let input = r#"input type=v aria-label="Email""#;
+    let file = r#"input type="file" accept=v aria-label="Import""#;
+    let kind = r#"enum<"email", "password">"#;
+    let compile = |src: &str| contract::compile(src).map(|p| p.encode()).map_err(|e| e.id);
+    for (view, ty, literal, other, valid) in [
+        (input, "string", r#""email""#, r#""password""#, true),
+        (input, kind, r#""email""#, r#""password""#, true),
+        (file, "string", r#""image/*""#, r#""video/*""#, true),
+        (video, "number", "0.5", "1", true),
+        (video, "number", "-0.25", "1", false),
+        (video, "number", "2", "1", false),
+        (heading, "number", "1", "2", true),
+        (heading, "number", "1.5", "2", false),
+        (&list, "bool", "true", "false", true),
+        (&estimated, "bool", "true", "false", true),
+    ] {
+        let direct = view.replace("=v", &format!("={literal}"));
+        let expected = compile(&format!("component App:\n  view:\n    {direct}\n"));
+        if valid {
+            assert!(expected.is_ok(), "{direct}: {expected:?}");
+        } else {
+            assert_eq!(expected, Err("lower-attr-value".into()), "{direct}");
+        }
+        let inject = |value| format!("component Card:\n  inject:\n    v: {ty} = {value}");
+        let prop = |value| format!("component Card(v: {ty} = {value}):");
+        let app = "component App:\n  view:\n    Card()";
+        let provided = format!(
+            "component App:\n  inject:\n    selected: {ty} = {literal}\n  provide:\n    v = selected\n  view:\n    Card()"
+        );
+        for header in [
+            inject(literal),
+            format!("{app}\n{}", inject(literal)),
+            format!("{provided}\n{}", inject(other)),
+            format!("{app}\n{}", prop(literal)),
+            format!(
+                "component App:\n  view:\n    Card(v={literal})\n{}",
+                prop(other)
+            ),
+        ] {
+            let src = format!("{header}\n  view:\n    {view}\n");
+            assert_eq!(compile(&src), expected, "{src}");
+        }
+    }
+}
+
+#[test]
 fn literal_defaults_keep_style_checks_without_adding_derives() {
     let src = r#"component App:
   view:

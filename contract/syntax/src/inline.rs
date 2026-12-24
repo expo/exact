@@ -372,15 +372,14 @@ fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&st
                     let Some(ty) = prop.and_then(|p| p.ty.as_ref()) else {
                         continue;
                     };
+                    let defaulted = file.prop_default(name, &arg.name).is_some();
                     if !is_action(ty)
                         && !matches!(arg.value, Expr::Typed(..))
-                        && (untyped_leaf(&arg.value)
-                            || ty.contains_enum()
-                            || file.prop_default(name, &arg.name).is_some())
+                        && (defaulted || untyped_leaf(&arg.value) || ty.contains_enum())
                     {
                         let span = arg.value.span();
                         let v = std::mem::replace(&mut arg.value, Expr::None(span));
-                        arg.value = Expr::Typed(Box::new(v), ty.clone(), span);
+                        arg.value = ascribe_input(v, ty, defaulted);
                     }
                 }
             }
@@ -389,6 +388,20 @@ fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&st
             stack.extend(kids.iter_mut());
         }
     }
+}
+
+/// Keep scalar literals visible to lowering. A substituted string carries the
+/// declaration's span so the type checker can distinguish a read of a string
+/// or enum input from a literal written directly at the use site.
+fn ascribe_input(mut value: Expr, ty: &TypeExpr, defaulted: bool) -> Expr {
+    if defaulted && value.is_literal_of(ty) {
+        if let Expr::Str(_, span) = &mut value {
+            *span = ty.span();
+        }
+        return value;
+    }
+    let span = value.span();
+    Expr::Typed(Box::new(value), ty.clone(), span)
 }
 
 /// Rename apart the parameters and binders of every action that calls

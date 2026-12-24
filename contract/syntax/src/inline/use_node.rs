@@ -105,13 +105,10 @@ fn input_value(
     supplied: Option<Expr>,
     typed: bool,
 ) -> Option<Expr> {
-    let typed = typed || supplied.is_none() || file.prop_default(&c.name, &p.name).is_some();
+    let defaulted = supplied.is_none() || file.prop_default(&c.name, &p.name).is_some();
     let value = supplied.or_else(|| file.filled_default(&c.name, &p.name))?;
     Some(match &p.ty {
-        Some(ty) if typed && !is_action(ty) => {
-            let span = value.span();
-            Expr::Typed(Box::new(value), ty.clone(), span)
-        }
+        Some(ty) if (defaulted || typed) && !is_action(ty) => ascribe_input(value, ty, defaulted),
         _ => value,
     })
 }
@@ -509,8 +506,7 @@ fn prepare_use<'a>(
         .filter(|p| !p.ty.as_ref().is_some_and(is_action))
     {
         let expr = &child_subst[&prop.name];
-        // A default adds an annotation even to a literal or name.
-        // Keep those reads direct and share computed arguments as usual.
+        // An annotated name or `none` still needs no shared computation.
         let share = match expr {
             Expr::Typed(..) if ctx.file.prop_default(&c.name, &prop.name).is_none() => true,
             _ => computed(expr),

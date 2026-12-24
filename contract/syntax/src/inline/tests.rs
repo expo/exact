@@ -492,7 +492,6 @@ fn run(e: &Expr, env: &BTreeMap<String, V>, bodies: &BTreeMap<String, Expr>) -> 
         _ => Err(()),
     };
     Ok(match e {
-        Expr::Typed(value, ..) => run(value, env, bodies)?,
         Expr::Number(n, _) => V::Num(*n),
         Expr::Bool(b, _) => V::Num(*b as u8 as f64),
         Expr::Some(x, _) => V::Opt(Some(Box::new(run(x, env, bodies)?))),
