@@ -122,6 +122,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
+    dialogMenuChanged(self)
     (controllers[id] as? ContentController)?.opener = nil
     if retiring { noteRetiredPresentation() }
     return item
@@ -926,6 +927,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       if pending?.1 == id { pendingCascaded = nil }
       nextSeq += 1
       presented[id] = (nextSeq, presentedTarget)
+      dialogMenuChanged(self)
       reportStack()
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
@@ -1109,6 +1111,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let target = presented.removeValue(forKey: id)
     dismiss(id, controller, throughPresenter: controller.presentedViewController != nil)
     if let target {
+      dialogMenuChanged(self)
       reportStack()
       postClosedTargets([target], timing: timing, barrierSeq: target.seq)
     }
@@ -1141,7 +1144,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
     }
   }
-  @discardableResult func activate(_ id: UInt32) -> Bool {
+  @discardableResult func activate(_ id: UInt32, detail: UInt32 = 0) -> Bool {
     guard let host = host, let s = host.snapshot else { return false }
     let part: ExactSceneDialogPart? = s.row(id, .dialogpart)
     let invocation: ExactSceneInvocation? = s.row(id, .invocation)
@@ -1152,7 +1155,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     // Ordinary sheet buttons keep their captured press and its user activation.
     guard let i = invocation else { return false }
     guard let captured = s.nativeTarget(id) else { return false }
-    host.nativeInput(captured, .activate)
+    host.nativeInput(captured, .activate, value: detail == 0 ? "" : "0,0,0,\(detail)")
     switch i.command {
     case 1, 4: show(i.target, invoker: id)
     case 2, 5:
@@ -1340,6 +1343,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
 func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animated: Bool) {
   view.dialogues.retainDepartingLayers(replaced: replaced, animated: animated)
 }
+
+@MainActor private func dialogMenuChanged(_: some AnyObject) {}
 
 @MainActor private func routePresentationOwner(_: some UIView, _: UIView, _: Bool)
   -> UIViewController?
