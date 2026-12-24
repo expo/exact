@@ -22,6 +22,7 @@ fn single_read(plan: &Plan) -> bool {
             .mutations
             .iter()
             .all(|m| m.mode == exact_plan::MutationMode::Newest && m.then.is_none())
+        && plan.mutation_failures.is_empty()
         && plan.mutations.len() == 1
         && plan.resources.len() == 1
         && plan.resources[0].gate.is_empty()
@@ -575,14 +576,19 @@ pub(super) fn fields(
 ) -> String {
     let key = level.map_or_else(|| format!("'n{id}'+k"), |i| format!("'n'+s[{i}]+k"));
     let attrs = attrs.join(",");
-    if scope.shared_press && attrs.is_empty() {
+    let mut fields = if scope.shared_press && attrs.is_empty() {
         let empty = census.view_functions.constant("Object.freeze({})", None);
         format!("key:{key},attrs:{empty}")
     } else if scope.fixed_fields {
         format!("path:k,key:$prior?.key??{key},attrs:$prior?.attrs??{{{attrs}}}")
     } else {
         format!("key:{key},attrs:{{{attrs}}}")
+    };
+    if let Some(exit) = census.motion.exits.get(&id) {
+        fields.push_str(",exit:");
+        fields.push_str(&crate::resource::quote(exit));
     }
+    fields
 }
 
 pub(super) enum Output {

@@ -312,6 +312,38 @@ component App:
 }
 
 #[test]
+fn inspect_shows_background_audio_only_when_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let run = |args: &[&str]| {
+        exact_cli::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), app)
+    };
+    let manifest = app.join("app.json");
+    fs::write(
+        &manifest,
+        r#"{"app":{"id":"org.example.alarm","name":"Alarm"},"link":["local/alarm"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Alarm\"\n",
+    )
+    .unwrap();
+    assert_eq!(run(&["module", "new", "alarm"]).verdict, Verdict::Pass);
+    let inspect = || run(&["module", "inspect", "ios"]);
+    let plain = inspect();
+    assert_eq!(plain.verdict, Verdict::Pass, "{:?}", plain.findings);
+    assert!(!plain.text.contains("UIBackgroundModes"));
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    config["host"] = serde_json::json!({"ios":{"backgroundModes":["audio"]}});
+    fs::write(manifest, config.to_string()).unwrap();
+    let audio = inspect();
+    assert_eq!(audio.result["surface"]["background_audio"], true);
+    assert!(audio.text.contains("UIBackgroundModes includes audio"));
+}
+
+#[test]
 fn push_checks_signed_package_siblings_and_refuses_changed_provider_code() {
     use exact_module_schema::{local, Target};
     let tmp = tempfile::tempdir().unwrap();
@@ -625,4 +657,46 @@ fn scan_labels_from_bytes_without_camera_access() {
         }
     }
     assert!(local::load(app, "local/scanner", Target::Android).is_err());
+}
+
+#[test]
+fn install_metro_map_with_a_live_route_only_on_web() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.metro","name":"Metro"}}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["module".into(), "install".into(), "maps".into()], app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let sdk = app.join("modules/maps/node_modules/maplibre-gl");
+    fs::create_dir_all(sdk.join("dist")).unwrap();
+    fs::write(sdk.join("index.js"), "export default {}").unwrap();
+    fs::write(sdk.join("dist/maplibre-gl.css"), "").unwrap();
+    let source = include_str!("../../modules/schema/src/local/install/maps/metro.contract");
+    let entry = app.join("app.contract");
+    fs::write(&entry, source).unwrap();
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
+    let out = check("web");
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let out = check(host);
+        let remedy = format!("modules/maps/{host}/");
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("contract-module-target-unsupported")
+                    && d.message.contains(&remedy)),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    fs::write(&entry, source.replace("styleUrl=\"/style.json\"", "")).unwrap();
+    let out = check("web");
+    assert!(
+        out.findings.iter().any(|d| d.message.contains("styleUrl")),
+        "{:?}",
+        out.findings
+    );
 }
