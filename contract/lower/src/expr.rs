@@ -569,8 +569,9 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
-    if let (crate::list_actions::PENDING, [action, Expr::Number(list, _), key]) = (name, args) {
-        return l.list_pending(asm, action, *list, key, scope, *locals);
+    if let (crate::list_actions::PENDING, [Expr::Number(id, _)]) = (name, args) {
+        asm.pending_mutation(exact_plan::MutationsId(*id as u32));
+        return Ok(Ty::Bool);
     }
     if let (contract_syntax::COMPOSITE_KEY, [first, second]) = (name, args) {
         let colon = l.b.str(":");

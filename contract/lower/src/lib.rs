@@ -1297,7 +1297,8 @@ impl<'a> Lowerer<'a> {
         )?;
         let outer = self.list_actions.row.take();
         if !self.list_actions.actions.is_empty()
-            && (self.row_depth == 1 && outer.is_none() || parent_tag == Some("list"))
+            && (self.row_depth == 1 && outer.is_none()
+                || self.row_depth != 3 && parent_tag == Some("list"))
         {
             self.list_actions.row = Some((arm0, key.clone()));
         }

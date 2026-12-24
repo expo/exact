@@ -483,14 +483,13 @@ fn archive_follows_the_key_across_reuse_and_rejects_duplicate_replies() {
     assert_eq!(press(&mut h, "insert"), Accepted);
     settle(&mut h).unwrap();
     let old = h.node("archive-B");
-    for id in ["archive-A", "second-delete"] {
-        let node = h.node(id);
-        assert_eq!(
-            h.scene.item(node).unwrap().node.flags & exact_scene::flag::DISABLED,
-            0
-        );
-    }
-    for id in ["archive-B", "other-B", "other-C"] {
+    for id in [
+        "archive-A",
+        "second-delete",
+        "archive-B",
+        "other-B",
+        "other-C",
+    ] {
         assert_eq!(press(&mut h, id), Dropped);
     }
     assert!(h.engine.take_work().is_empty());

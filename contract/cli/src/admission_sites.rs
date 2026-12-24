@@ -65,19 +65,24 @@ impl SourceMap {
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
             ));
         }
-        if let Some(span) = sites
+        if let Some(error) = sites
             .list_action
-            .filter(|_| !matches!(target, "ios" | "macos"))
+            .and_then(|span| crate::module_targets::list_action_refusal(target, span))
         {
-            errors.push(refusal(
-                "lower-handler-type", span,
-                format!("`{target}` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`."),
-            ));
+            errors.push(error);
         }
+        let resolve = |errors: Vec<CompileError>| {
+            if errors.is_empty() {
+                Ok(())
+            } else {
+                Err(errors
+                    .into_iter()
+                    .map(|e| self.sources.resolve(e))
+                    .collect())
+            }
+        };
         if target == "web" {
-            return errors
-                .pop()
-                .map_or(Ok(()), |error| Err(vec![self.sources.resolve(error)]));
+            return resolve(errors);
         }
         if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
             let message = format!(
@@ -200,14 +205,7 @@ impl SourceMap {
                 }
             }
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors
-                .into_iter()
-                .map(|e| self.sources.resolve(e))
-                .collect())
-        }
+        resolve(errors)
     }
 
     /// Resolve a host style key that already names the node that rejected it.

@@ -67,7 +67,7 @@ impl Lowerer<'_> {
                 })
         });
         if invalid || self.has_local_effect(&action.body) {
-            return err("lower-handler-type", format!("`{}` takes a `ListActionEvent`. Use one terminal `send` to its own mutation. Omit `queue`, `parallel`, local effects and other writes to that mutation, or use a synchronous confirmation action.", action.name), action.span);
+            return err("lower-handler-type", format!("`{}` takes a `ListActionEvent`. Write one terminal `send` directly at the end of this action. Give it its own mutation. Omit `queue`, `parallel`, local effects and other writes to that mutation, or use a synchronous confirmation action.", action.name), action.span);
         }
         let mutation = send.map(|e| self.mutations[self.mutation_names[e.target]]);
         let sync = mutation.is_none();
@@ -182,18 +182,15 @@ impl Lowerer<'_> {
 
     // Fold the same predicate into both input acceptance and :disabled.
     pub(super) fn list_disabled(&self, attrs: &[Attr]) -> Option<Vec<Attr>> {
-        let (list, key) = self.list_actions.row.as_ref()?;
+        self.list_actions.row.as_ref()?;
         let (press, invocation) = self.invocation(attrs)?;
-        invocation.mutation?;
+        let mutation = invocation.mutation?;
         let span = press.span;
-        // The development map compiles state choices again outside this row.
+        // A second send would retire the first request, even on another row.
+        // A row variable can shadow the mutation name, so keep its resolved ID.
         let pending = Expr::Call(
             PENDING.into(),
-            vec![
-                press.value.clone(),
-                Expr::Number(list.0.into(), span),
-                key.clone(),
-            ],
+            vec![Expr::Number(mutation.0.into(), span)],
             span,
         );
         let mut rows = attrs.to_vec();
@@ -213,26 +210,6 @@ impl Lowerer<'_> {
             });
         }
         Some(rows)
-    }
-
-    pub(super) fn list_pending(
-        &mut self,
-        asm: &mut Asm,
-        action: &Expr,
-        list: f64,
-        key: &Expr,
-        scope: &Scope,
-        locals: u16,
-    ) -> Result<Ty, LowerError> {
-        let (name, _) = crate::components_frames::split_action_arg(action).unwrap();
-        let invocation = self.list_actions.actions[&self.actions[self.action_names[name]]];
-        let idle = asm.label();
-        let end = asm.label();
-        asm.pending_mutation(invocation.mutation.unwrap())
-            .jump_if_false(idle);
-        self.targeted(asm, invocation, list, key, scope, locals)?;
-        asm.jump(end).place(idle).bool(false).place(end);
-        Ok(Ty::Bool)
     }
 
     pub(super) fn list_binding(
