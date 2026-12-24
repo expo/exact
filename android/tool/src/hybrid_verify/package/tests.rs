@@ -1060,6 +1060,27 @@ pub(super) fn sign_aligned(sdk: &Sdk, dir: &Path, key: &Path) -> Result<PathBuf>
 }
 
 #[test]
+#[ignore = "requires the SDK, JDK and EXACT_ANDROID_HELLO_STAGE"]
+fn a_stale_host_pack_version_cannot_replace_the_last_signed_apk() {
+    let pack = PathBuf::from(std::env::var_os("EXACT_ANDROID_HELLO_STAGE").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write_app(app, r#"text "Hello world""#);
+    let output = app.join("signed.apk");
+    let build = || package_hybrid_to(Some(&pack), app, &output, None, None);
+    build().unwrap();
+    let original = fs::read(&output).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.exact.hello","name":"Hello","version":"2"}}"#,
+    )
+    .unwrap();
+    let error = build().unwrap_err();
+    assert!(error.contains("versionCode"), "{error}");
+    assert_eq!(fs::read(output).unwrap(), original);
+}
+
+#[test]
 #[ignore = "requires the SDK, JDK and Hello packs at API 29 and 30"]
 fn relinking_hello_requires_restage_when_the_minimum_changes() {
     let tmp = tempfile::tempdir().unwrap();

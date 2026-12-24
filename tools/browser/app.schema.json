@@ -1699,13 +1699,13 @@
         "version": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
-          "description": "The marketing version string (CFBundleShortVersionString on Apple, e.g. \"1.0.0\"). Defaults to \"1.0.0\".",
+          "description": "The marketing version string. Apple builds default to \"1.0.0\". Direct Android APKs omit versionName when unset.",
           "x-ios-impact": "stamp-plist"
         },
         "buildNumber": {
           "type": "string",
           "pattern": "^[0-9]+(\\.[0-9]+){0,2}$",
-          "description": "The monotonic build version (CFBundleVersion on Apple, e.g. \"1\"). Overridden per platform by host.<platform>.buildNumber; defaults to \"1\".",
+          "description": "The monotonic build version (CFBundleVersion on Apple, e.g. \"1\"). Use host.<platform>.buildNumber to override it. Direct APKs default to code 1 only when a version name is set.",
           "x-ios-impact": "stamp-plist"
         }
       },
@@ -1967,7 +1967,9 @@
             },
             "buildNumber": {
               "type": "string",
-              "description": "The version code for a direct APK. Overrides app.buildNumber. Use a decimal string from 1 to 2100000000 without leading zeros."
+              "pattern": "^([1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|2100000000)$",
+              "x-hint": "Use a decimal string from 1 to 2100000000 without leading zeros.",
+              "description": "The version code for a direct APK. Overrides app.buildNumber."
             },
             "minSdkVersion": {
               "type": "integer",

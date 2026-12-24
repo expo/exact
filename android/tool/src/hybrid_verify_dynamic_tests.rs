@@ -642,12 +642,13 @@ fn product_apk(body: &str, full: bool) -> Vec<u8> {
 #[test]
 fn seeded_signed_apk_must_match_the_requested_version_and_android_build() {
     let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.json"),
-        r#"{"app":{"id":"org.exact.probe","name":"Probe","version":"1.2.3","buildNumber":"5"},
-            "host":{"android":{"buildNumber":"23"}}}"#,
-    )
-    .unwrap();
+    let config = app.path().join("app.json");
+    let mut manifest = serde_json::json!({
+        "app":{"id":"org.exact.probe","name":"Probe","version":"1.2.3","buildNumber":"5"},
+        "host":{"android":{"buildNumber":"23"}}
+    });
+    let write = |value: &serde_json::Value| std::fs::write(&config, value.to_string()).unwrap();
+    write(&manifest);
     let options = HybridVerifyOptions {
         app_dir: Some(app.path().into()),
         package_override: Some("org.exact.other".into()),
@@ -685,6 +686,22 @@ fn seeded_signed_apk_must_match_the_requested_version_and_android_build() {
         let error = verify(code, name, major).unwrap_err();
         assert!(error.contains("version"), "{error}");
     }
+
+    manifest["app"].as_object_mut().unwrap().remove("version");
+    write(&manifest);
+    verify(code, None, None).unwrap();
+    assert!(verify(code, name, None).is_err());
+
+    manifest = serde_json::json!({"app":{"id":"org.exact.probe","name":"Probe"}});
+    write(&manifest);
+    verify(None, None, None).unwrap();
+    assert!(verify(code, None, None).is_err());
+    assert!(verify(None, name, None).is_err());
+    assert!(verify(None, None, Some("0")).is_err());
+    manifest["app"]["version"] = "1.2.3".into();
+    write(&manifest);
+    verify(Some("1"), name, None).unwrap();
+    assert!(verify(None, name, None).is_err());
 }
 
 #[test]

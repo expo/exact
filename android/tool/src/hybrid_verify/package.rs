@@ -277,11 +277,11 @@ fn link(
         .replace("EXACT_APP_NAME", &label);
     write_manifest(dir, &xml)?;
     let mut command = manifest_link(sdk, dir);
-    if let Some(version) = version {
-        command.arg("--version-code").arg(version.code.to_string());
-        if !version.name.is_empty() {
-            command.arg("--version-name").arg(version.name);
-        }
+    if let Some(code) = version.code {
+        command.arg("--version-code").arg(code);
+    }
+    if let Some(name) = version.name {
+        command.arg("--version-name").arg(name);
     }
     run(&mut command, "link Android resources").map(drop)
 }

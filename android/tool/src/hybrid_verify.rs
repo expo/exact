@@ -504,8 +504,7 @@ pub fn parse_verify_hybrid_args(
     let mut opts = HybridVerifyOptions {
         apk: PathBuf::from(apk),
         ..Default::default()
-    }
-    .with_version_env()?;
+    };
     let mut args = rest[1..].iter();
     while let Some(arg) = args.next() {
         let flag = arg.to_str().unwrap_or("");
@@ -537,6 +536,9 @@ pub fn parse_verify_hybrid_args(
             "--expect-dynamic-colours" => opts.expect_dynamic_colours = true,
             other => bail!("unknown verify-hybrid flag {other:?}; {usage}"),
         }
+    }
+    if opts.app_dir.is_some() {
+        opts = opts.with_version_env()?;
     }
     Ok(opts)
 }
@@ -1118,9 +1120,9 @@ pub(crate) fn verify_hybrid_with(
         HYBRID_ACTIVITY,
     )?;
     if let Some(app) = &options.app_dir {
-        if let Some(version) = options.apk_version(&contract::Manifest::read(app)?)? {
-            version.verify(&tree)?;
-        }
+        options
+            .apk_version(&contract::Manifest::read(app)?)?
+            .verify(&tree)?;
     }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;

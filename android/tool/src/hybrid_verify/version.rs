@@ -12,20 +12,23 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
     } else {
         "Exact"
     };
-    let version = if play {
-        None
+    let fields = if play {
+        ":".into()
     } else {
-        HybridVerifyOptions::default()
-            .with_version_env()?
-            .apk_version(&manifest)?
+        let options = HybridVerifyOptions::default().with_version_env()?;
+        let version = options.apk_version(&manifest)?;
+        format!(
+            "{}:{}",
+            version.code.unwrap_or_default(),
+            version.name.unwrap_or_default()
+        )
     };
-    let fields = version.map_or_else(|| ":".into(), |v| format!("{}:{}", v.code, v.name));
     Ok(format!("{package}:{fields}:{label}"))
 }
 
-pub(super) struct ApkVersion {
-    pub(super) code: u32,
-    pub(super) name: String,
+pub(super) struct ApkVersion<'a> {
+    pub(super) code: Option<&'a str>,
+    pub(super) name: Option<&'a str>,
 }
 
 impl HybridVerifyOptions {
@@ -42,47 +45,41 @@ impl HybridVerifyOptions {
         })
     }
 
-    pub(super) fn apk_version(&self, manifest: &Manifest) -> Result<Option<ApkVersion>> {
+    pub(super) fn apk_version<'a>(&'a self, manifest: &'a Manifest) -> Result<ApkVersion<'a>> {
         let version = self.version_override.as_deref();
-        let build = self.build_number_override.as_deref();
-        if let Some(value) = version {
-            reject_if!(!Manifest::valid_version(value) =>
-                "Set EXACT_VERSION to a numeric version with one to three parts.");
-        }
+        reject_if!(version.is_some_and(|name| !Manifest::valid_version(name)) =>
+            "Set EXACT_VERSION to a numeric version with one to three parts.");
         let name = version.or(manifest.version());
-        let build = build.or(manifest.build_number("android"));
-        if name.is_none() && build.is_none() {
-            return Ok(None);
-        }
-        let raw = build.unwrap_or("1");
-        let code = raw
-            .parse::<u32>()
-            .ok()
-            .filter(|n| (1..=2_100_000_000).contains(n) && n.to_string() == raw)
-            .ok_or("Set EXACT_BUILD_NUMBER, host.android.buildNumber or app.buildNumber to a decimal string from 1 to 2100000000 without leading zeros.")?;
-        Ok(Some(ApkVersion {
-            code,
-            name: name.unwrap_or_default().to_owned(),
-        }))
+        let code = self
+            .build_number_override
+            .as_deref()
+            .or(manifest.build_number("android"))
+            .or(name.map(|_| "1"));
+        reject_if!(code.is_some_and(|n| !Manifest::valid_android_build_number(n)) =>
+            "Set EXACT_BUILD_NUMBER, host.android.buildNumber or app.buildNumber to a decimal string from 1 to 2100000000 without leading zeros.");
+        Ok(ApkVersion { code, name })
     }
 }
 
-impl ApkVersion {
+impl ApkVersion<'_> {
     pub(super) fn verify(&self, tree: &str) -> Result<()> {
         let values = |key| verify::attribute(tree, "  E: manifest ", key);
-        let names = values("versionName(0x0101021c)");
-        let name_matches = match names.as_deref() {
-            Some([]) => self.name.is_empty(),
-            Some([value]) => verify::quoted(value) == Some(self.name.as_str()),
+        let name_matches = match (self.name, values("versionName(0x0101021c)").as_deref()) {
+            (None, Some([])) => true,
+            (Some(name), Some([value])) => verify::quoted(value) == Some(name),
             _ => false,
         };
         // Badging omits the high word of Android's installed longVersionCode.
-        let code = self.code.to_string();
         let major = values("versionCodeMajor(0x01010576)");
-        reject_if!(!name_matches
-            || !matches!(major.as_deref(), Some([] | ["0"]))
-            || values("versionCode(0x0101021b)") != Some(vec![code.as_str()]) =>
-            "Signed APK must have versionCode '{}' and versionName '{}'. Relink Android resources for this build.", self.code, self.name);
+        let major_matches = match major.as_deref() {
+            Some([]) => true,
+            Some(["0"]) => self.code.is_some(),
+            _ => false,
+        };
+        reject_if!(!name_matches || !major_matches
+            || values("versionCode(0x0101021b)").as_deref() != Some(self.code.as_slice()) =>
+            "Signed APK version mismatch. Expected versionCode {} and versionName {}. Relink Android resources for this build.",
+            self.code.unwrap_or("absent"), self.name.unwrap_or("absent"));
         Ok(())
     }
 }
