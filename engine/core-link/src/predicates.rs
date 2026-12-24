@@ -34,6 +34,11 @@ pub fn plan_uses_image_events(p: &Plan) -> bool {
 /// Conservative for dynamic roles/sources and repeated `for`-generated tab templates so a
 /// build never omits `TabBarHost.swift` when the engine projects `Table::TabBar`.
 pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
+    any_native_tab_bar(p, |_| true)
+}
+
+/// Check individual lists because a page can also have text-only tabs.
+pub fn any_native_tab_bar(p: &Plan, include: impl Fn(exact_plan::NodesId) -> bool) -> bool {
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
         return false;
     }
@@ -65,7 +70,10 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
         })
     };
     p.nodes.iter().enumerate().any(|(bar_idx, n)| {
-        if !may_have_role(&n, "tablist") || is_literal_appearance_none(&n) {
+        if !include(exact_plan::NodesId(bar_idx as u32))
+            || !may_have_role(&n, "tablist")
+            || is_literal_appearance_none(&n)
+        {
             return false;
         }
         let mut sym_tabs = 0usize;
@@ -163,6 +171,28 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
             exact_kernel_style::generated::button_style(name).is_some()
         })
     })
+}
+
+pub fn plan_uses_android_progress(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        n.node_type == NodeType::Control as u8
+            && node_bindings(p, &n)
+                .any(|b| b.is_prop(PropId::Type) && b.direct_text(p) == Some("progress"))
+    })
+}
+
+/// Native control defaults read the same palette as authored colour roles.
+pub fn plan_uses_android_palette(p: &Plan) -> bool {
+    plan_uses_colour_roles(p)
+        || plan_uses_android_progress(p)
+        || p.bindings.iter().any(|b| {
+            b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
+                || b.is_prop(PropId::ButtonStyle)
+                    && word_binding_active(p, &b, |name| {
+                        exact_kernel_style::generated::button_style(name)
+                            .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
+                    })
+        })
 }
 
 /// A clip and its corners must belong to the same node. A bound overflow can change at runtime.
@@ -583,22 +613,7 @@ pub fn plan_uses_vectors(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
-/// Whether `p` declares any `href` property binding that can resolve to an external URL
-/// (matching `core-engine` `publication.rs`: non-empty and not a single-leading-slash app path).
-pub fn plan_uses_hrefs(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| {
-        if !b.is_prop(PropId::Href) {
-            return false;
-        }
-        let mut may_be_external = false;
-        let closed = exact_core_plan::closed_words(p, &b, |val| {
-            if !val.is_empty() && (!val.starts_with('/') || val.starts_with("//")) {
-                may_be_external = true;
-            }
-        });
-        !closed || may_be_external
-    })
-}
+pub use exact_core_plan::{plan_uses_hrefs, plan_uses_link_role};
 
 /// The only member of a constant gesture dataset. Conditional values and
 /// additional properties require a host that can rebind the whole program.

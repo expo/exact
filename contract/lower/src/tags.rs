@@ -583,6 +583,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "playbackRate" => Prop(PlaybackRate),
         "currentTime" => Prop(CurrentTime),
         "paused" => Prop(Paused),
+        "audiovisualBackgroundPlaybackPolicy" => Prop(AudiovisualBackgroundPlaybackPolicy),
         "playbackVisibilityThreshold" => Prop(PlaybackVisibilityThreshold),
         "preservesPitch" => Prop(PreservesPitch),
         "canStartPictureInPictureAutomaticallyFromInline" => {
@@ -657,7 +658,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationTabAccessory" => Prop(ToolbarPlacement),
         "retainFocus" => Prop(RetainFocus),
         "focusGuide" => Prop(FocusGuide),
-        "swipeIndicator" => Prop(SwipeIndicator),
+        "-exact-type-select" => Prop(TypeSelect),
         "aria-live" => Prop(AccessibilityLive),
         "aria-busy" => Prop(AccessibilityBusy),
         "aria-atomic" => Prop(AccessibilityAtomic),
@@ -765,6 +766,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // platform's checkmark (D3).
         "id" => Prop(Id),
         "popover" => Prop(Popover),
+        "interestfor" => Prop(Interestfor),
         "popovertarget" => Prop(Popovertarget),
         "popovertargetaction" => Prop(Popovertargetaction),
         "commandfor" => Prop(Commandfor),

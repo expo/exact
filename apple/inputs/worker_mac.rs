@@ -134,6 +134,34 @@ impl WorkerCore {
 }
 
 worker_ffi! {
+    /// Return 1 with the open sequence, 0 to retry on wake or -1 on refusal.
+    ///
+    /// # Safety
+    /// Supply a live session, readable local route and writable sequence.
+    unsafe fn exact_worker_protocol_open(
+        &mut s, url: *const u8, len: usize, sequence: *mut u64
+    ) -> i32 {
+        let_or_return!(Ok(route) = core::str::from_utf8(slice::from_raw_parts(url, len)) => -1);
+        s.post_window("protocol open", (-1, 0), |worker| {
+            *sequence = worker.open_or_wake(route)?;
+            Ok(*sequence)
+        })
+    }
+
+    /// # Safety
+    /// Main owns the session and both outputs. Only the requested open
+    /// can grant permission to bring this window forward.
+    unsafe fn exact_worker_take_protocol(
+        &mut s, waiting: *mut u64, accepted: *mut bool
+    ) -> *mut c_void {
+        s.drain_with_opens(|sequence, success| {
+            if sequence == *waiting {
+                *waiting = 0;
+                *accepted = success;
+            }
+        }).map_or(ptr::null_mut(), |rev| Box::into_raw(Box::new(rev)).cast())
+    }
+
     /// # Safety
     /// Main owns the session and writable out parameters. Only main replaces the
     /// output strings. Their storage remains valid until the next take or teardown.
@@ -340,6 +368,10 @@ impl WorkerCore {
                     #[cfg(exact_mac_text_export)]
                     NativeEvent::Activate if request.is_some_and(|r| r >> 32 != 0) => {
                         self.requests.shortcut = request.map(|r| r >> 32);
+                    }
+                    #[cfg(exact_mac_focus)]
+                    NativeEvent::Focus | NativeEvent::Blur if request.is_some() => {
+                        self.requests.shortcut = request;
                     }
                     // Even a stale listener must release the following key.
                     NativeEvent::Key if request.is_some() => self.requests.shortcut = request,
@@ -591,9 +623,9 @@ worker_ffi! {
 }
 
 #[cfg(exact_mac_reader)]
-pub(super) use reader::ReaderSize;
-#[cfg(exact_mac_reader)]
 use reader::Readers;
+#[cfg(exact_mac_reader)]
+pub(super) use reader::{reader_target, ReaderSize};
 #[cfg(exact_mac_reader)]
 mod reader {
     use super::*;
@@ -685,28 +717,42 @@ mod reader {
         }
     }
 
+    pub(crate) fn reader_target(input: &Event) -> Option<Target> {
+        use exact_scene::NativeEvent;
+        let Event::Native { target, kind, .. } = input else {
+            return None;
+        };
+        match kind {
+            NativeEvent::Message | NativeEvent::Load | NativeEvent::Close => Some(*target),
+            #[cfg(exact_reader_links)]
+            NativeEvent::Navigate => Some(*target),
+            _ => None,
+        }
+    }
+
+    impl Projection {
+        pub(crate) fn has_reader(&self, target: Target) -> bool {
+            self.visible.as_ref().is_some_and(|frame| {
+                let readers = &frame.readers;
+                readers.lookup(readers.session, target).is_some()
+            })
+        }
+    }
+
     impl WorkerCore {
         pub(crate) fn reader_event_current(&self, input: &Event) -> bool {
-            use exact_scene::NativeEvent;
-            let Event::Native {
-                target,
-                kind: NativeEvent::Message | NativeEvent::Load | NativeEvent::Close,
-                ..
-            } = input
-            else {
-                return true;
-            };
+            let_or_return!(Some(target) = reader_target(input) => true);
             let (session, source) = {
                 let meta = self.meta.0.lock().unwrap();
                 let_or_return!(Some(frame) = meta.appkit.visible.as_ref() => false);
                 let readers = &frame.readers;
                 return_if!(!readers.documents.contains_key(&target.node) => true);
-                let_or_return!(Some(doc) = readers.lookup(readers.session, *target) => false);
+                let_or_return!(Some(doc) = readers.lookup(readers.session, target) => false);
                 (readers.session, doc.source.clone())
             };
             self.loaded
                 .engine
-                .webview_source_matches(session, *target, &source)
+                .webview_source_matches(session, target, &source)
         }
     }
 

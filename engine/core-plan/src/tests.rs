@@ -17,19 +17,9 @@ mod inspection_tests;
 #[path = "paint_tests.rs"]
 mod paint_tests;
 
-#[test]
-fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
-    let web = Some(StyleColumn::Web);
-    let ios = Some(StyleColumn::Ios);
-    assert!(AdmissionHost::UIKit.uikit_viewport(web));
-    assert!(AdmissionHost::Portable.uikit_viewport(ios));
-    assert!(!AdmissionHost::Portable.uikit_viewport(web));
-    assert!(!AdmissionHost::AppKit.uikit_viewport(ios));
-}
-
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
-    decoder: Decoder::with_timer_delays(u32::MAX, true, true),
+    decoder: Decoder::with_timer_delays(u32::MAX, true, true).with_functions(),
     product: None,
     clipboard: Some(admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -85,7 +75,9 @@ pub(crate) const DYNAMIC: Links = Links {
     data: Some(
         &SOURCES
             .with_members()
+            .with_visit_inputs()
             .with_failures()
+            .with_mutation_owners()
             .with_viewport()
             .with_host_facts()
             .with_page(),
@@ -272,18 +264,6 @@ const APPKIT_WHEEL_KEYS: &str =
     "prop.navigationHistory handlers.event.wheel handlers.event.historyswipe";
 
 #[test]
-fn appkit_wheel_events_require_native_rows_in_products() {
-    let lookup = DYNAMIC.target_lookup::<UNREAD_ROWS>(AdmissionHost::AppKit);
-    for key in APPKIT_WHEEL_KEYS.split_whitespace() {
-        assert_eq!(
-            lookup(key).is_some(),
-            cfg!(any(not(exact_core_product), exact_native)),
-            "{key}"
-        );
-    }
-}
-
-#[test]
 fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     use exact_core::style_ir::StylePropId;
     let format: serde_json::Value =
@@ -317,7 +297,7 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     for f in Stdlib::ALL {
         assert!(keys.contains(&format!("stdlib.{}", f.name())));
     }
-    let sections = catalog::section_counts(&p);
+    let sections = p.section_counts();
     let known: BTreeSet<_> = keys
         .iter()
         .map(String::as_str)
@@ -592,6 +572,8 @@ component App:
     );
     positive.insert("opcode.Call".into());
     positive.insert("table.mutation_failures".into());
+    positive.insert("table.page_targets".into());
+    positive.insert("table.functions".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -676,8 +658,10 @@ component App:
         ));
         if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
-            assert!(expected.remove("style.filter"));
-            assert_eq!(lookup("style.filter"), None);
+            for key in ["style.filter", "style.scroll_behavior"] {
+                assert!(expected.remove(key), "{key}");
+                assert_eq!(lookup(key), None, "{key}");
+            }
         }
         let stop = "style.scroll_snap_stop";
         if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
@@ -712,6 +696,9 @@ component App:
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));
+            }
+            if cfg!(any(not(exact_core_product), exact_mac_type_select)) {
+                expected.insert("prop.typeSelect".into());
             }
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }

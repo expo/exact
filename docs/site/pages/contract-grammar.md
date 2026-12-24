@@ -245,7 +245,7 @@ source-line = ( "url" STRING
 | `origin serving` | Lets `url` be a path on the server that serves the app. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
 | `header "Name" "value"` | A request header. `{id}` inserts a parameter, and `{secret:name}` a stored secret. |
-| `body json` | Sends the parameters as one JSON object. Set a method other than `GET`. |
+| `body json` | Sends the parameters as one JSON object, without any that only a `header` line names. Set a method other than `GET`. |
 | `graphql "query …"` | Sends a GraphQL operation by `POST` with the parameters as its variables. Omit `method` and `body`. |
 | `pointer "/data"` | Reads the reply from this JSON Pointer. |
 | `refusal "error"` | Checks `error` for a refusal code after `reason`. Use `refusal none` to clear the fallback set by an `api`. |
@@ -418,12 +418,15 @@ A route line takes these fields:
 | `pending` | A component | Drawn while a guard waits for an answer. |
 | `detents` | `"medium"`, `"large"`, `"fit-content"`, a height or a percentage, separated by commas | The heights where a modal rests. |
 | `sizing` | `"form"`, `"page"` | The size of a modal on a large screen. |
+| `width` on a form | A positive number literal | The preferred width in points on iOS and macOS or CSS pixels on the web. Omit it on other hosts. |
 | `undimmed` | One of the route's detents | The largest detent that leaves the screen behind it undimmed. |
 | `edgeAttached`, `scrollExpands`, `widthFollowsPreferredContentSize` | `true`, `false` | How a modal attaches, grows and sizes itself. |
 | `width`, `minWidth`, `minPane`, `maxPane` | A whole number | The pane widths of a `split` route. Set `minPane` and `maxPane` together. |
 | `empty` | A component | Drawn in the second pane of a `split` route before a child opens. |
 
 `detents`, `sizing` and the sheet options need `modal` or `modal-on-compact`. See [Routes and overlays](contract.md#routes-and-overlays).
+
+Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
 
 ### component
 
@@ -578,14 +581,19 @@ source save(text: string) -> Saved:
 
 component App:
   state draft = ""
+  state problem = ""
   resource feed = notes()
   mutation saved as shape Saved
     refreshes feed
     then clear
+    on failed(e):
+      problem = e.message
+      saved = none
   action edit(text: string):
     draft = text
   action clear:
     draft = ""
+    problem = ""
   action send:
     if !(saved is Pending):
       send saved = save(draft)
@@ -593,6 +601,8 @@ component App:
     column(gap=8):
       input(value=draft, input=edit, aria-label="Note")
       button("Save", press=send, disabled=pending(saved))
+      if problem != "":
+        text(problem)
       match feed:
         Ok(all):
           for note in all key=note.id:
@@ -615,7 +625,7 @@ component App:
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either, a new `send` replaces the one in flight. |
 | `refreshes a, b` | Asks these resources again after a reply. |
 | `then act` | Calls the action after a success. `parallel` excludes it. |
-| `on failed(e):` | Runs these statements after a failure. The web refuses it: read `failure(saved)` in the view instead. |
+| `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 
 ### Tasks
 
@@ -716,7 +726,8 @@ element   = TAG [ "#" NAME ]
             [ block( attr-line | style-state | part | media | node ) ] ;
 attr-line = attr { attr } NL ;
 content   = expr ;
-use-node  = NAME "(" [ args ] ")" [ block( node | "@" NAME [ "when" expr ] block(node) ) ] ;
+use-node  = NAME "(" [ args ] ")" [ "key" "=" expr ]
+            [ block( node | "@" NAME [ "when" expr ] block(node) ) ] ;
 attr      = NAME [ "." NAME ] "=" value | NAME ;
 if-node   = "if" expr block(node) { "elif" expr block(node) } [ "else" block(node) ] ;
 for-node  = "for" NAME [ "," NAME ] "in" expr [ "key" "=" expr ] block(node)
@@ -779,6 +790,7 @@ component App:
 ```
 
 - `if` needs a bool (`type-condition`). Contract does not treat an empty string or zero as false.
+- `Card(id=selected) key=selected` gives one child a string, finite number or Boolean key. While the key stays equal, the child receives new props and keeps its state. Changing the key starts the child and its descendants afresh. Inside the parentheses, `key` is an ordinary prop.
 - `for` needs `key=`, a value that no two items share, so that each row keeps its state. A loop over a collection takes no `key=`.
 - `empty:` follows a `for` at the same indentation, and draws when the list has no items.
 - `match` draws one case of an option, an enum or a resource. A resource's cases are `Ok(value)`, `Pending`, `Failed(e)` and `Idle`.
@@ -966,11 +978,39 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | --- | --- |
 | `persist`, `tool` | The root component (`type-persist-child`, `tool-root`). |
 | `routes`, `app` | Once in an app. |
-| A child's `resource` or `mutation` | Not when the child is in a `for` row, a case of an option `match` or a tab panel (`syntax-child-request-place`). |
-| A child's `task` | Not in those places, nor in a route's screen (`syntax-child-request-place`). |
+| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm or a tab panel cannot own it. |
+| A child's `mutation` | At a use that stays mounted for the session (`syntax-child-request-place`). |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. A row, an option `match` arm, a tab panel or a route screen cannot own it. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 If a child cannot own a request or task, declare it in the root and pass the value or action as a prop.
+
+#### A read per keyed row
+
+Keep a screen's read in the component that shows the answer. Give each live screen a unique key. Swapping two screens keeps both requests. Removing a key cancels its request and discards its answer. Opening that key again starts a fresh read.
+
+```contract
+source load(id: number) -> string:
+  url "https://example.invalid/item/{id}"
+
+component App:
+  state ids = [1, 2]
+  view:
+    column:
+      for id in ids key=id:
+        Item(id=id)
+
+component Item(id: number):
+  resource name = load(id) as shape string
+  view:
+    text name
+```
+
+The child must stay mounted for the whole row. Use one `for` outside other branches and loops, without virtualization. The key, request arguments and `when` condition can use the item and values available at the root. Keep the index, row state and other row answers out of them.
+
+A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
+
+Read the value directly. To show when a read is idle, test its `when` condition in the view. For shared status, outcome matching or refresh, declare a list resource in the root. Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
 
 ### Accessible controls
 
@@ -979,9 +1019,7 @@ If a child cannot own a request or task, declare it in the root and pass the val
 
 ### Restrictions on the web
 
-The web compiler turns an app into a page with the smallest script that its actions need, and refuses what a script cannot do yet (`web.static-required`). For example, some attributes cannot read state. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
-
-`exact check web` points to the expression or action the compiler cannot translate.
+The web compiler selects a script for the page’s actions and [state-bound attributes](controls.md#state-bound-attributes-on-the-web). If it cannot translate an expression or action, `exact check web` points to it with `web.static-required`.
 
 ### Compile limits
 
@@ -1058,7 +1096,7 @@ The compiler has 102 tags, including the headings `h1` to `h6`. Other tags with 
 | `video` | A video. | Web, iOS, macOS, Android |
 | `audio` | A sound with playback events. | Web, iOS |
 | `canvas` | A surface that a module or a game draws. | macOS, Android. The web needs a module or a game that draws it. |
-| `iframe` | Another page. Set `sandbox`. | Web, Android. macOS takes only a local HTML file. |
+| `iframe` | Another page. Set `sandbox`. | Web, Android. macOS takes a local HTML file or a `data:text/html` URL. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
 ### SVG
@@ -1205,6 +1243,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
+| `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
 | `atompress` | Text or a field with `atoms` | | `AtomEvent` | None yet |
 
 `select` on a text field always passes its record, so its action must take it.
@@ -1274,7 +1313,9 @@ These events end a drag that resizes or moves an element:
 | `dragstart`, `dragend` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
 | `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. |
 | `drop` | An element with `dropAccept` | | `DragEvent` | iOS, macOS, Android, Linux. The web accepts it without `dropAccept`, and its record only in an app with a module that picks files. |
-| `reorderdrop` | A virtualized `list` | `item: string`, `before: string?` | `ReorderEvent` | All five |
+| `reorderdrop` | A vertical virtualized `list` | `item: string`, `before: string?` | `ReorderEvent` | All five |
+| `reorderdrop` | One keyed section in a `grouped` or `inset-grouped` list | `item: string`, `before: string?` | `ReorderEvent` | Web, iOS |
+| `reorderdrop` | A [fully mounted grid of tiles](interactions.md#reorder-a-grid-of-tiles-on-the-web) | `item: string`, `before: string?` | `ReorderEvent` | Web |
 
 ### Clipboard
 
@@ -1301,14 +1342,14 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
-| `load` | `image`, `iframe` | | All five on an `image`. Web and Android on an `iframe`. |
+| `load` | `image`, `iframe` | | All five on an `image`. On an `iframe`, Android, web previews and local macOS documents. |
 | `error` | `image`, `video`, `audio` | `message: string` | iOS, macOS, Android and Linux on an `image`. Web on a `video` or `audio`. |
 | `loadedmetadata`, `canplay`, `play`, `playing`, `pause`, `waiting`, `ended`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number` | Web |
 | `durationchange` | `video`, `audio` | `duration: number` | Web |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
-| `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | None yet |
-| `pictureinpictureerror` | `image` | `message: string` | None yet |
+| `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web on a `video` with a `src` |
+| `pictureinpictureerror` | `video`, `image` | `message: string` | Web on a `video` with a `src` |
 | `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack`, `stop` | `video` or `audio` with `metadata` | Record: `MediaSessionActionDetails` | None yet |
 | `midimessage` | Any element | Record: `MIDIMessageEvent` | None yet |
 
@@ -1317,12 +1358,22 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `message` | `canvas`, `iframe` | `data: string` | | macOS and Android. On the web, an `iframe` needs a separately hosted page. |
-| `navigate` | `iframe` | | `FrameNavigation` | Android |
+| `navigate` | `iframe` | | `FrameNavigation` | macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | None yet |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
 | `download` | `iframe` | | `FrameDownload` | None yet |
 | `capture` | `iframe` | | `FrameCapture` | None yet |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
+
+On macOS, `navigate=` requires a passive frame with `sandbox=""` and no `message=` or `close=` handler. When someone clicks an HTTP or HTTPS link that targets the same frame, the action receives the link in `e.destination`. The frame blocks the navigation even without `preventDefault()`. The message stays visible and the committed URL in `e.url` stays `about:blank`. To open the link in the default browser, call `openURL` in the action.
+
+```contract
+component App
+  action follow(e: FrameNavigation)
+    openURL(e.destination)
+  view
+    iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" navigate=follow
+```
 
 ### Event records
 
@@ -1458,7 +1509,7 @@ and returns immediately.
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | Web |
 | `setPageZoom(factor)` | Zooms the window's content. | macOS |
-| `setLocale(tag)` | Changes the app's language, and `""` restores the host's. It needs string tables. | None yet |
+| `setLocale(tag)` | Chooses a language for `t`. The choice lasts for the macOS session. A web page saves it for this app when local storage is available. Pass `""` to follow the system or browser language again. Requires string tables. | Live standalone web pages and macOS |
 
 ### Frames, canvases and games
 
@@ -1476,7 +1527,7 @@ and returns immediately.
 | --- | --- | --- |
 | `load(id)`, `fastSeek(id, seconds)` | Loads a `video` or `audio` again, or moves it to a time. | None yet |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
-| `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. | None yet |
+| `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. The options are for an `image`. | Web for a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=])`, `playSounds(hits)` | Plays one or more declared sounds. | None yet |
 | `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Changes and stops sounds. | None yet |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |

@@ -3,6 +3,12 @@ use super::*;
 use exact_apple_stamp::classify::{self, ClassifyRequest, DevelopmentHost, Target};
 use publication::Output;
 pub use publication::Publication;
+
+#[derive(Debug)]
+pub struct InteractivePreview {
+    pub omits_split: bool,
+}
+
 pub struct Resident;
 impl Resident {
     pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
@@ -25,7 +31,7 @@ impl Resident {
     }
     /// The interactive simulator host has neither a socket client to answer requests
     /// nor a network transport (LLP 1199 D3).
-    pub fn preflight_interactive(session: &str, app: &Path) -> Result<()> {
+    pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
         let (plan, worker) = Self::preflight_plan(session, app)?;
         reject_if!(worker.is_some() =>
             Failure::environment("interactive iOS mode does not yet host app-source carriers; run `exact open ios /` for a deterministic carrier session"));
@@ -35,7 +41,10 @@ impl Resident {
                 "The interactive iOS simulator host cannot send requests for HTTP source `{name}`. Build a standalone app with `exact-apple-tool build simulator --app ./app.contract development`."
             )));
         }
-        Ok(())
+        // The template fixes the window hooks before the app is stamped (LLP 1212.000 D2).
+        Ok(InteractivePreview {
+            omits_split: !plan.route_splits.is_empty(),
+        })
     }
     fn source_plan(
         session: &str,
@@ -182,6 +191,10 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     };
 
     let manifest = contract::Manifest::read(app)?;
+    reject_if!(exact_module_schema::local::requests_background_audio(&manifest.json) =>
+        "The resident host cannot provide audio in host.ios.backgroundModes. Build a standalone app with a local/ audio provider or remove the mode.".into());
+    reject_if!(manifest.json.get("share_target").is_some() =>
+        Failure::check("The resident host cannot embed share_target. Run `exact build ios --sdk simulator` for a standalone app."));
     return_if!(associated_domains(&manifest).next().is_none() => Ok(manifest));
     let sdk = SdkTarget::Simulator;
     let plan = classify::classify(&ClassifyRequest {
@@ -333,6 +346,7 @@ fn inspect(
         classify::unlinked_list_placement(plan),
         classify::unlinked_wakelock(plan),
         classify::unlinked_audio(plan),
+        classify::unlinked_video_policy(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan),

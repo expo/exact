@@ -23,7 +23,8 @@ nothing.
 | `openWindow` | Yes | Yes | Yes | Yes | Yes |
 | `saveFile` | With an app module | No | No | Text only | No |
 | `setScheme` | Yes | Yes | Accepted | Yes | Yes |
-| `haptic` | Yes | Yes | Accepted | Accepted | Accepted |
+| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No |
+| `haptic` | Yes | Yes | Yes | Accepted | Accepted |
 | `wakelock` attribute | No | Yes | Yes | Yes | No |
 | `orientationlock` attribute | No | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No |
@@ -116,6 +117,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `visibilityState` | `string` | Web, Android, macOS | `"visible"` |
 | `hasFocus` | `bool` | Web, Android, macOS, Linux | `true` |
 | `canShare` | `bool` | Web | `true` on iOS and macOS, `false` on Android and Linux |
+| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `false` |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name) | `""`. The web refuses it |
@@ -376,6 +378,9 @@ Selection and impacts request one pulse, success and warning request two,
 and error requests three. The browser and device decide whether to
 vibrate.
 
+On Android, the command plays the closest system effect. It needs no
+permission and follows the phone's touch feedback setting.
+
 On iOS, you can [bind a cue to your own Core Haptics
 pattern](../docs/site/pages/ios-haptics.md) in `app.json`.
 
@@ -469,13 +474,49 @@ component App:
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The video jumps there each time the value changes.
 
+The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
+`disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
+`playbackVisibilityThreshold` on `video`. `exact check` refuses them for
+iOS, macOS and Android, except that iOS and macOS accept the literal
+`disablepictureinpicture=true`.
+
 The `audio` element plays sound on the web and in standalone iOS apps.
-On iOS, playback pauses when the app enters the background. The only
-playback attributes are `src`, `paused`, `autoplay`, `loop`, `muted`,
-`volume` and `playbackRate`. Omit event handlers and either omit
-`controls` or set it to the literal `false`. `exact check ios` refuses
-`audio` if `host.ios.backgroundModes` lists `audio` or if the app cannot
-use [`wakelock`](#keep-the-screen-on).
+On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume` and
+`playbackRate`. Omit event handlers and either omit `controls` or set it
+to the literal `false`.
+
+### Keep listening in the background on iOS
+
+By default, leaving the app pauses playback. To keep audio playing in
+a standalone iOS app, include these settings in `app.json`. Choose
+`playback-mix` instead of `playback` to mix with other apps.
+
+```json
+{
+  "audio_session": "playback",
+  "host": { "ios": { "backgroundModes": ["audio"] } }
+}
+```
+
+These settings cover every `audio` element. On each `video` that should
+keep playing, also set `audiovisualBackgroundPlaybackPolicy`. Bind it
+to a switch to let the listener choose.
+
+```contract
+component App:
+  state background = true
+  action changeBackground(on: bool):
+    background = on
+  view:
+    column:
+      video "assets/clip.mp4" controls=true paused=false audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
+      input type="checkbox" switch checked=background change=changeBackground aria-label="Background playback"
+```
+
+Only `continuesIfPossible` requests background playback. Muted and
+zero-volume players pause. Both `automatic` and `pauses` keep the default.
+These settings do not guarantee lock screen controls. On the web the
+attribute has no effect. Omit it on Android and desktop hosts.
 
 ## Show a live activity
 

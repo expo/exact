@@ -38,6 +38,13 @@ pub(super) fn inspect<const SELECT: u32>(
         {
             missing_resource("resources.members-unlinked");
         }
+        if !links.data.is_some_and(|link| link.visit_inputs.is_some())
+            && p.visit_inputs
+                .binary_search_by_key(&res_id.0, |v| v.resource.0)
+                .is_ok()
+        {
+            missing_resource("resources.visit-inputs-unlinked");
+        }
         let src = p.str(r.source);
         let page = SELECT & PAGINATED != 0 && p.pagination(res_id).is_some();
         if page && p.fetch_named(src).is_some() && links.fetches.is_some_and(|f| f.page.is_none()) {
@@ -80,6 +87,11 @@ pub(super) fn inspect<const SELECT: u32>(
         oversized += usize::from(!exact_core_data::stand_in_fits(p, r.ty));
     }
     for m in &p.mutations {
+        if p.slot(m.slot).owner.is_some()
+            && (SELECT & MUTATION_OWNERS == 0 || !links.data.is_some_and(|d| d.mutation_owners))
+        {
+            record("mutations.owner-unlinked", 1);
+        }
         oversized += usize::from(!exact_core_data::stand_in_fits(p, m.ty));
     }
     record("resources.stand-in", oversized);

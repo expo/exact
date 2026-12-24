@@ -57,7 +57,8 @@ internal class CanvasPrimitives(
     private val vectors: ExactVectorRenderer,
     val themeState: ExactThemeState,
 ) : BackdropCanvas() {
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private var clearVideoPaint: Paint? = null
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -70,6 +71,12 @@ internal class CanvasPrimitives(
     private val tmpDstRect = RectF()
     private val tmpPath = BoxPath()
     private val tmpRadii = FloatArray(8)
+
+    private fun captionInk(node: SceneNode, part: SceneNode, fallback: Int) = when {
+        part.hasTextColor -> part.textColor
+        node.hasTextColor -> node.textColor
+        else -> fallback
+    }
 
     private fun hasBorder(node: SceneNode): Boolean =
         node.borderLeft > 0f || node.borderTop > 0f || node.borderRight > 0f || node.borderBottom > 0f
@@ -94,8 +101,8 @@ internal class CanvasPrimitives(
             val caption = scene.buttonCaption(node)
             val part = caption.face ?: caption.symbol
             if (part != null) {
-                if (!part.hasTextColor) return fallbackInk
-                if ((part.textColor ushr 24) != 0) return part.textColor
+                val ink = captionInk(node, part, fallbackInk)
+                if ((ink ushr 24) != 0) return ink
             }
         }
         if (node.kind == KIND_TEXT && node.text.isNotEmpty() && node.width > 0f && node.height > 0f) {
@@ -136,7 +143,7 @@ internal class CanvasPrimitives(
         val symbol = caption.symbol
         val face = caption.face ?: symbol ?: return
         fun tint(part: SceneNode): Int {
-            val color = if (part.hasTextColor) part.textColor else fallbackInk
+            val color = captionInk(node, part, fallbackInk)
             val alpha = (color ushr 24) * (if (node.isDisabled) 0.38f else 1f)
             return (alpha.roundToInt() shl 24) or (color and 0xffffff)
         }
@@ -543,8 +550,9 @@ internal class CanvasPrimitives(
                     else -> 0f
                 }
                 val ascent = drawPaint.ascent()
-                val shiftPx = if (node.lineHeight.isFinite() && node.lineHeight > 0f) {
-                    lineLeadingShiftPx(ascent, drawPaint.descent(), node.lineHeight * density)
+                val lineHeight = drawnLine(node, drawPaint)
+                val shiftPx = if (lineHeight.isFinite() && lineHeight > 0f) {
+                    lineLeadingShiftPx(ascent, drawPaint.descent(), lineHeight * density)
                 } else {
                     0f
                 }
@@ -553,9 +561,10 @@ internal class CanvasPrimitives(
             }
         }
         val layout = obtainLayout(node, wPx, color) { node.text }
-        if (node.lineHeight.isFinite() && node.lineHeight > 0f) {
-            val lp = layout.paint
-            val shiftPx = lineLeadingShiftPx(lp.ascent(), lp.descent(), node.lineHeight * density)
+        val lp = layout.paint as LabelPaint
+        val lineHeight = drawnLine(node, lp)
+        if (lineHeight.isFinite() && lineHeight > 0f) {
+            val shiftPx = lineLeadingShiftPx(lp.ascent(), lp.descent(), lineHeight * density)
             if (shiftPx != 0f) {
                 val save = canvas.save()
                 canvas.translate(0f, shiftPx)
@@ -566,6 +575,9 @@ internal class CanvasPrimitives(
         }
         layout.draw(canvas)
     }
+
+    private fun drawnLine(node: SceneNode, paint: LabelPaint): Float =
+        if (FONT_LINES && node.lineHeight == 0f) paint.normalLine(density) else node.lineHeight
 
     internal inline fun obtainLayout(
         node: SceneNode,
@@ -591,7 +603,11 @@ internal class CanvasPrimitives(
         val lineWidth = if (node.singleLine && !node.ellipsize) {
             maxOf(widthInt, ceil(Layout.getDesiredWidth(text, drawPaint)).toInt())
         } else widthInt
-        val layout = measurer.layout(text, drawPaint, lineWidth, node.lineHeight, node.maxLines, align, node.ellipsize)
+        val linePaint = if (FONT_LINES && node.lineHeight == 0f) measurer.linePaint(text, drawPaint) else null
+        val lineHeight = linePaint?.normalLine(density) ?: node.lineHeight
+        val layout = measurer.layout(
+            text, drawPaint, lineWidth, lineHeight, node.maxLines, align, node.ellipsize, linePaint ?: drawPaint,
+        )
         node.cachedLayout = layout
         node.cachedLayoutWidthPx = widthInt
         return layout

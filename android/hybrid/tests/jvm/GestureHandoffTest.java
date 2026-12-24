@@ -50,7 +50,28 @@ public final class GestureHandoffTest {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private static void movingCanvas() throws ReflectiveOperationException {
+        var scene = new SceneState();
+        scene.getNodes().put(1, new SceneNode(1));
+        var c = new GestureController(new View(new Context()), scene, 2f, 16f,
+                (id, kind, data) -> Unit.INSTANCE, (node, scroll) -> Unit.INSTANCE, () -> Unit.INSTANCE);
+        field("handle").setLong(c, 1L);
+        var bindings = (Map<Integer, MotionBinding>) field("registrations").get(c);
+        bindings.put(1, new MotionBinding(1, "tap(taps=2)", 0, 1, List.of(), 0));
+        Native.received.clear();
+        send(c, ACTION_DOWN, 7, 40, -1, 0);
+        var up = MotionEvent.obtain(1L, 40L, ACTION_UP, 7, 40, 0);
+        up.setPointerIdForTest(7);
+        up.setLocation(7, 80);
+        c.onTouchEvent(up, new int[]{1}, 0);
+        up.recycle();
+        expect("7:0:20", "7:2:20");
+        if (Native.liftY != 40) throw new AssertionError("expected local y=40, got " + Native.liftY);
+    }
+
     public static void main(String[] args) throws ReflectiveOperationException {
+        movingCanvas();
         var c = begin();
         // The owner moved to index 1. Lifting it must finish the sheet exactly once.
         send(c, ACTION_MOVE, 11, 91, 7, 48);
@@ -102,14 +123,31 @@ final class Native {
         return true;
     }
 
+    static double[] style;
+    static boolean gestureSetBoxStyle(long handle, long id, int prop, double x, double y, double z,
+            double w, double width, double height, int curve, double duration, double delay,
+            double p1, double p2, double p3, double p4, double now) {
+        if (prop == 0 && (width != 200 || height != 80)) throw new AssertionError("wrong translation box");
+        if (prop != 1) received.add(prop + ":" + curve + ":" + x);
+        return true;
+    }
+    static int gestureAdvance(long handle, double now) { return 0; }
+    static boolean gestureReorderAutoscroll(long handle, double[] sample) { return false; }
+
     static boolean gestureSampleTransform(long handle, long id, double now, double[] sample) {
+        if (style != null) {
+            System.arraycopy(style, 0, sample, 0, style.length);
+            return style[4] != 0;
+        }
         sample[2] = sample[4] = 1;
         sample[5] = Double.NaN;
         return false;
     }
 
+    static double liftY;
     static int gestureStepPointer(long handle, int id, int phase, double x, double y,
             double time, double leading, double trailing, long[] hits) {
+        if (phase == 2 && hits.length >= 3) liftY = Double.longBitsToDouble(hits[2]);
         received.add(id + ":" + phase + ":" + (int) y);
         return 0;
     }

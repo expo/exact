@@ -10,6 +10,7 @@
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 mod jni;
+mod version;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
 use crate::native_views::{self, protocol};
@@ -20,16 +21,19 @@ use crate::world_table::{
 };
 use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, Target};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+pub use version::hybrid_settings;
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 pub(crate) const HYBRID_PLAN: &str = "assets/app.plan";
 const INVENTORY: &str = "assets/ExactResources.json";
 const MODULES: &str = "assets/ExactModules.json";
+const NOTICES: &str = "assets/ExactNotices.txt";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
 const HYBRID_VECTORS: &str = "assets/vectors.bin";
 const HYBRID_IBC: &str = "assets/app.ibc";
@@ -92,6 +96,8 @@ pub struct HybridVerifyOptions {
     pub precompiled_host: bool,
     pub app_dir: Option<PathBuf>,
     pub package_override: Option<String>,
+    pub version_override: Option<String>,
+    pub build_number_override: Option<String>,
     pub world_override: Option<Option<String>>,
     pub unstripped_android: Option<PathBuf>,
     pub unstripped_surface: Option<PathBuf>,
@@ -106,7 +112,7 @@ impl HybridVerifyOptions {
         Self {
             precompiled_host: true,
             expected_plan: plan.map(exact_plan::Plan::encode),
-            expect_dynamic_colours: plan.is_some_and(exact_core_link::plan_uses_colour_roles),
+            expect_dynamic_colours: plan.is_some_and(exact_core_link::plan_uses_android_palette),
             expect_native_views: Some(false),
             ..Self::default()
         }
@@ -128,8 +134,9 @@ pub struct HybridSizes {
 }
 
 /// Resolved package and world expectations derived independently from `app.json` and overrides.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct HybridExpectation {
+    pub manifest: Option<contract::Manifest>,
     pub package: String,
     pub world: Option<WorldPackage>,
     pub min_sdk: u32,
@@ -259,23 +266,26 @@ pub(crate) fn normalize_package(raw: &str) -> Result<String> {
     Ok(folded)
 }
 
-fn valid_package(id: &str) -> bool {
-    id.contains('.')
-        && id.split('.').all(|part| {
-            let mut bytes = part.bytes();
-            bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
-                && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
-}
-
-pub(crate) fn app_config(app: &Path) -> Result<serde_json::Value> {
+fn app_json(app: &Path) -> Result<Option<PathBuf>> {
     reject_if!(!app.is_dir() => "--app-dir {} does not exist or is not a directory", app.display());
     let path = app.join("app.json");
     if matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
-        return Ok(serde_json::Value::Null);
+        return Ok(None);
     }
     reject_if!(!path.is_file() => "read {}: expected a regular file", path.display());
-    crate::world_table::read_app_json(&path)
+    Ok(Some(path))
+}
+
+pub(crate) fn app_config(app: &Path) -> Result<serde_json::Value> {
+    match app_json(app)? {
+        Some(path) => crate::world_table::read_app_json(&path),
+        None => Ok(serde_json::Value::Null),
+    }
+}
+
+fn app_manifest(app: &Path) -> Result<contract::Manifest> {
+    app_json(app)?;
+    contract::Manifest::read(app)
 }
 
 pub fn minimum_sdk(config: &serde_json::Value, world: bool) -> Result<u32> {
@@ -298,30 +308,24 @@ pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
     )
 }
 
-/// Derive expected package ID and expected world non-circularly from `<app-dir>/app.json`,
-/// applying explicit `--package` override to package only without altering world detection.
-/// Uses the canonical fail-closed single-`"world"` parser (`LLP 1225.001` D2).
-pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<HybridExpectation> {
-    let value = options
-        .app_dir
-        .as_deref()
-        .map(app_config)
-        .transpose()?
-        .unwrap_or_default();
-    let android = &value["host"]["android"];
-    reject_if!(android.get("id").is_some() =>
-        "use host.android.applicationId instead of host.android.id");
-    let mut package = if let Some(id) = android.get("applicationId") {
-        id.as_str()
-            .filter(|s| valid_package(s))
-            .ok_or("invalid host.android.applicationId")?
-            .to_owned()
+fn hybrid_package(value: &serde_json::Value) -> Result<String> {
+    if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
+        Ok(id.to_owned())
     } else if let Some(id) = value["app"]["id"].as_str().or(value["id"].as_str()) {
-        normalize_package(id)?
+        normalize_package(id)
     } else {
-        "org.exact.app".to_owned()
-    };
-    let app_world = parse_worlds_value(&value)?;
+        Ok("org.exact.app".to_owned())
+    }
+}
+
+/// A package override changes only the package, leaving the declared world intact.
+pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<HybridExpectation> {
+    let manifest = options.app_dir.as_deref().map(app_manifest).transpose()?;
+    let value = manifest
+        .as_ref()
+        .map_or(&serde_json::Value::Null, |m| &m.json);
+    let mut package = hybrid_package(value)?;
+    let app_world = parse_worlds_value(value)?;
     if let Some(raw) = &options.package_override {
         package = normalize_package(raw)?;
     }
@@ -343,7 +347,8 @@ pub(crate) fn resolve_expectations(options: &HybridVerifyOptions) -> Result<Hybr
     .transpose()?;
     Ok(HybridExpectation {
         package,
-        min_sdk: minimum_sdk(&value, world.is_some())?,
+        min_sdk: minimum_sdk(value, world.is_some())?,
+        manifest,
         world,
         allow_cleartext: options.allow_cleartext,
     })
@@ -531,6 +536,9 @@ pub fn parse_verify_hybrid_args(
             other => bail!("unknown verify-hybrid flag {other:?}; {usage}"),
         }
     }
+    if opts.app_dir.is_some() {
+        opts = opts.with_version_env()?;
+    }
     Ok(opts)
 }
 
@@ -684,6 +692,7 @@ pub(crate) fn verify_hybrid_with(
     };
     let mut dex_entries = Vec::new();
     let mut resources = native_views::resources::Receipt::default();
+    let mut notices = None;
     let mut shader_entry = None;
     let mut asset_entry = None;
     let descriptor =
@@ -706,6 +715,11 @@ pub(crate) fn verify_hybrid_with(
             }
             name if name.starts_with("res/") => {
                 resources.record(&item)?;
+                sizes.resources += len;
+                continue;
+            }
+            NOTICES => {
+                notices = Some(item);
                 sizes.resources += len;
                 continue;
             }
@@ -834,7 +848,16 @@ pub(crate) fn verify_hybrid_with(
         )?;
     }
 
-    native_views::check_release_class(&dex_classes, modules, resource_inventory)?;
+    let notice_digest = if let Some(item) = notices {
+        reject_if!(modules.is_none() => "{NOTICES} without Android providers. Rebuild the app.");
+        let mut hash = Sha256::new();
+        item.extract(&mut hash)
+            .map_err(|e| format!("{e} Rebuild the app."))?;
+        Some(hash.finalize().into())
+    } else {
+        None
+    };
+    native_views::check_release_class(&dex_classes, modules, resource_inventory, notice_digest)?;
 
     // Fail-closed app.plan / app.ibc / IbexNative DEX & ELF P9 parity.
     let android_exports_raw = tools.exported(HYBRID_LIB, android_lib)?;
@@ -883,7 +906,9 @@ pub(crate) fn verify_hybrid_with(
     } else if let Some(app) = options.app_dir.as_deref() {
         routes = local::protocol_routes(app)?;
     }
-    protocol::validate(&decoded_plan, &routes)?;
+    let document = protocol::validate(&decoded_plan, &routes)?;
+    reject_if!(dex_classes.contains(protocol::DOCUMENT) != document =>
+        "Android protocol routes and windows disagree with the document activity in DEX");
     if !routes.is_empty() {
         for required in [
             "Java_exact_android_Native_appCreate",
@@ -1110,10 +1135,13 @@ pub(crate) fn verify_hybrid_with(
         TARGET_SDK,
         HYBRID_ACTIVITY,
     )?;
+    if let Some(manifest) = &expected.manifest {
+        options.apk_version(manifest)?.verify(&tree)?;
+    }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
-    protocol::verify(&tree, HYBRID_ACTIVITY, routes)?;
+    protocol::verify(&tree, HYBRID_ACTIVITY, routes, document)?;
 
     let accounted = sizes.android_library
         + sizes.surface_library

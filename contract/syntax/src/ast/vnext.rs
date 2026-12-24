@@ -194,6 +194,17 @@ pub struct StmtMatchArm {
     pub span: Span,
 }
 
+/// A component's `bind value = edit`, resolved against its declared props.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BindingPair {
+    /// Index of the value prop.
+    pub value: usize,
+    /// Index of the action prop.
+    pub edit: usize,
+    /// Location of the declaration.
+    pub span: Span,
+}
+
 /// Top-level and component-level Contract vNext metadata carried beside a [`crate::File`].
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VNextSyntax {
@@ -240,6 +251,8 @@ pub struct VNextSyntax {
     pub route_static_pages: BTreeMap<String, Vec<String>>,
     /// Same-origin links admitted after merging a web entry's source files.
     pub external_paths: ExternalPaths,
+    /// Retain every call to a component compiled once, set by `inline::or_shared`.
+    pub share_all_calls: bool,
 }
 
 /// A slot a component declares by name (`@footer: view` or `slot footer`).

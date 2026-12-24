@@ -803,6 +803,10 @@ impl WorkerSession {
     }
 
     fn drain_mailbox(&mut self) -> Option<Revision> {
+        self.drain_with_opens(|_, _| {})
+    }
+
+    fn drain_with_opens(&mut self, mut opened: impl FnMut(Sequence, bool)) -> Option<Revision> {
         let_or_return!(Some(ref worker) = self.worker => None);
         #[cfg(all(exact_host_appkit, exact_native))]
         {
@@ -835,8 +839,11 @@ impl WorkerSession {
                         self.error = format!("worker turn {v:?}");
                     }
                 },
-                Notification::Opened { result: Err(r), .. } => {
-                    self.error = format!("open refused: {r:?}");
+                Notification::Opened { sequence, result } => {
+                    opened(sequence, result.is_ok());
+                    if let Err(r) = result {
+                        self.error = format!("open refused: {r:?}");
+                    }
                 }
                 Notification::Stopped { panicked: true, .. } => {
                     if let Some(err) = self.meta.0.lock().unwrap().error.take() {
@@ -1277,6 +1284,8 @@ impl WorkerSession {
         };
         #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
         let geometry = geometry_observation(&input);
+        #[cfg(exact_mac_reader)]
+        let reader = mac::reader_target(&input);
         let event = Event::Shown {
             revision: target.revision,
             generation: target.generation,
@@ -1319,6 +1328,9 @@ impl WorkerSession {
             // The observer keeps the unposted reading and reports it on a later pass.
             #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
             Err(Verdict::QueueFull | Verdict::Dropped) if geometry => false,
+            // Only a live reader retains these events for retry.
+            #[cfg(exact_mac_reader)]
+            Err(Verdict::QueueFull) if reader.is_some_and(|t| meta.appkit.has_reader(t)) => false,
             Err(v) => {
                 self.error = format!("worker input {v:?}");
                 false

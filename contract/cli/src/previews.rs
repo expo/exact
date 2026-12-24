@@ -491,10 +491,12 @@ fn build_preview_file(base_file: &File, base_types: Option<&Types>, p: &PreviewD
     let root = Component {
         name: "__PreviewRoot".to_string(),
         props: Vec::new(),
+        binding: None,
         injects: Vec::new(),
         provides,
         exposes: Vec::new(),
         slot: false,
+        unnamed_slot: false,
         states: Vec::new(),
         persist: Vec::new(),
         derives: Vec::new(),
@@ -676,31 +678,33 @@ fn compile_preview_plan(
     let mut normalized = synth.clone();
     contract_syntax::normalize_merged(&mut normalized)
         .map_err(|e| vec![srcs.resolve(CompileError::from(e))])?;
-    let checked =
-        contract_types::check_all(&normalized, false, style, strings).map_err(|errs| {
+    contract_syntax::inline::or_shared(&normalized, |file| {
+        let checked =
+            contract_types::check_all(file, false, style, strings.clone()).map_err(|errs| {
+                errs.into_iter()
+                    .map(|e| srcs.resolve(CompileError::from(e)))
+                    .collect::<Vec<_>>()
+            })?;
+        let analyzed = contract_analyze::check_all(&checked).map_err(|errs| {
             errs.into_iter()
                 .map(|e| srcs.resolve(CompileError::from(e)))
                 .collect::<Vec<_>>()
         })?;
-    let analyzed = contract_analyze::check_all(&checked).map_err(|errs| {
-        errs.into_iter()
-            .map(|e| srcs.resolve(CompileError::from(e)))
-            .collect::<Vec<_>>()
-    })?;
-    let (plan, _) = contract_lower::lower_all(
-        &checked,
-        &analyzed,
-        None,
-        contract_lower::CaptureSites::None,
-        contract_lower::Profile::Web,
-        None,
-    )
-    .map_err(|errs| {
-        errs.into_iter()
-            .map(|e| srcs.resolve(CompileError::from(e)))
-            .collect::<Vec<_>>()
-    })?;
-    Ok(plan)
+        let (plan, _) = contract_lower::lower_all(
+            &checked,
+            &analyzed,
+            None,
+            contract_lower::CaptureSites::None,
+            contract_lower::Profile::Web,
+            None,
+        )
+        .map_err(|errs| {
+            errs.into_iter()
+                .map(|e| srcs.resolve(CompileError::from(e)))
+                .collect::<Vec<_>>()
+        })?;
+        Ok(plan)
+    })
 }
 
 fn read_text_runs(tree: &StyleTree, id: ViewId) -> String {

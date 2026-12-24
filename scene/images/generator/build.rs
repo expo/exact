@@ -305,6 +305,8 @@ fn raises(table: &Value, rust: &mut String, swift: &mut String) {
         named_bit("ContextMenu"),
         named_bit("PointerTarget"),
     );
+    let display_none = list(&table["states"]).iter().position(|st| s(st) == "displayNone");
+    let display_none = display_none.expect("the `displayNone` state");
     for (idx, t) in all_tables.iter().enumerate().filter(|(_, t)| raises_tier(t)) {
         let (name, rows, r) = (s(t), s(&t["rows"]), &t["raises"]);
         let (low, up) = (name.to_lowercase(), s(&r["uikit"]).to_lowercase());
@@ -390,6 +392,8 @@ fn raises(table: &Value, rust: &mut String, swift: &mut String) {
         static let contextMenuBit: UInt64 = 0x{menu_bit:x}\n    \
         static let pointerTargetBit: UInt64 = 0x{pointer_bit:x}\n    \
         @inline(__always)\n    func raisesTier(_ raw: UnsafeRawPointer?) -> Bool {{\n        guard let raw else {{ return false }}\n        switch self {{\n{conditions}        default: return false\n        }}\n    }}\n}}\n\
+        extension ExactSceneAuthored {{\n    /// The `state` bit of a `display: none` node, for apps without `SceneState`.\n    \
+        static let displayNone: UInt32 = 1 << {display_none}\n}}\n\
         extension ExactSceneNode {{\n    /// The node's UIKit tier, raised by its active rows.\n    @inline(__always)\n    func tier(_ has: (SceneTable) -> Bool) -> SceneTier {{\n        {tier_bind}\n        if t == .view {{ return .view }}\n{uikit}        return t\n    }}\n    \
         /// The node's UIKit tier, probing only tables present in `activeTables`.\n    @inline(__always)\n    func tier(activeTables: UInt64, row: (SceneTable) -> UnsafeRawPointer?) -> SceneTier {{\n{active_tier_body}    }}\n}}\n");
 }
@@ -759,7 +763,9 @@ fn main() {
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
     native_build::select_fields(&mut table);
+    codegen_layout::select_keyboard_text(&mut table);
     select_geometry(&mut table, env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some());
+    native_build::select_interest(&mut table);
     table["uikit_styles"]["native"] =
         table["native_style_groups"].as_object().unwrap().keys().cloned().collect();
     if !images && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
@@ -1361,20 +1367,10 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     for (r, layout) in rows().zip(layouts) {
         let extra = r["native_fields"].as_array().filter(|_| native);
         let extra = extra.map_or(&[][..], Vec::as_slice);
-        let geometry = r["geometry_fields"].as_array().filter(|_| native);
-        if let Some(fields) = geometry {
-            w!(c, "#ifdef EXACT_GEOMETRY_OBSERVERS\n");
-            let expanded = [extra, fields.as_slice()].concat();
-            record(&mut String::new(), &mut c, s(r), list(&r["fields"]), &expanded, &[]);
-            for event in list(&table["geometry_events"]) {
-                let name = s(&event[0]).to_uppercase();
-                w!(c, "#define EXACT_GEOMETRY_{name} {}U\n", event[1]);
-            }
-            w!(c, "#else\n");
-        }
+        let conditional = native && codegen_layout::optional_record(&mut c, table, r, extra);
         let defaults = r["default_fields"].as_array().map_or(&[][..], Vec::as_slice);
         record(&mut rust, &mut c, s(r), list(&r["fields"]), extra, defaults);
-        if geometry.is_some() {
+        if conditional {
             w!(c, "#endif\n");
         }
         layout.rust(&mut layout_code);

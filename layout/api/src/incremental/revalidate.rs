@@ -267,6 +267,11 @@ impl LayoutJob {
                         // A flex parent may consume sizing keywords that are
                         // invalid when this child is asked as a root.
                         || self.tree.has_unread_keywords(node)
+                        // Its parent measured no content of a box without children.
+                        || !self.tree.children(node).is_empty()
+                            && obs.accepted().is_some_and(|id| {
+                                self.state.arena.with(id, |f| f.children.is_empty())
+                            })
                         // The parent asks for it at a given height as well, now that its
                         // content can be another there.
                         || breaks_at_content_height(&self.tree, &self.state.arena, node)
@@ -437,19 +442,27 @@ impl LayoutJob {
                             }
                         }
                     }
-                    self.state.save_observed_for_txn(node);
+                    // The record as it was keeps its references for a rollback.
+                    let moved = self.state.txn.saves_observed(node);
                     let obs = self.state.caches.observation_mut(&node).unwrap();
+                    if moved {
+                        let old = Some(Box::new(obs.clone()));
+                        let undo = TxnUndo::Observed { key: node, old };
+                        self.state.txn.undo.push(undo);
+                    }
                     // Replay replaces each answer in order, including the standing prefix.
-                    updated.install_into(&mut obs.questions);
+                    updated.install_into(&mut obs.questions, moved);
                     if layout_run_serial != 0 {
-                        obs.run_serial = layout_run_serial;
+                        obs.set_run(layout_run_serial, true);
                         obs.set_mixed(false);
                     }
                     if let Some((_, new_frag)) = layout_diff {
                         self.state.arena.retain(new_frag);
-                        if let Some(old) = obs.replace_accepted(Some(new_frag)) {
+                        if let Some(old) = obs.replace_accepted(Some(new_frag)).filter(|_| !moved) {
                             self.state.arena.release(old);
                         }
+                    } else if let Some(accepted) = obs.accepted().filter(|_| moved) {
+                        self.state.arena.retain(accepted);
                     }
                     self.mark_patched_ancestors(node, Some(parent), slices)
                         .await;
@@ -506,12 +519,14 @@ impl HeldAnswers {
             held: 0,
         }
     }
-    fn install_into(mut self, target: &mut ObservedQuestions) {
+    /// `moved`: the answers replaced still belong to the turn's record.
+    fn install_into(mut self, target: &mut ObservedQuestions, moved: bool) {
         debug_assert_eq!(self.held as usize, target.len());
         for (i, slot) in self.answers[..self.held as usize].iter_mut().enumerate() {
-            target
-                .replace_at(i, slot.take().unwrap())
-                .release(&self.arena);
+            let old = target.replace_at(i, slot.take().unwrap());
+            if !moved {
+                old.release(&self.arena);
+            }
         }
     }
 }
