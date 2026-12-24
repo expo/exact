@@ -395,31 +395,48 @@ fn an_equal_request_owes_one_read_per_visit_after_a_context_change() {
   url "https://chat.example/state"
 routes nav:
   home "/" Other
-  chat "/chat" Chat
+  chat "/chat" ?tab: string = "" Chat
 component App:
+  action another:
+    nav = push(nav, "/chat?tab=other")
   action exitChat:
     nav = back(nav)
   view:
     column:
+      button "Open" press=another testId="push"
       button "Leave" press=exitChat testId="leave"
       outlet
 component Other:
   view:
     text "Away"
 component Chat:
+  props:
+    tab: string
   state seq = 0
   resource messages = load() with seq as shape number
   action advance:
     seq = seq + 1
   view:
     column:
-      text messages.toString()
+      text `${messages} ${pending(messages)} ${failed(messages)}` testId="status"
       button "Event" press=advance testId="advance"
 "#;
     let plan = contract::compile(source).unwrap();
     assert_eq!(plan.resources[0].context, 1);
     assert!(!plan.resources[0].each.is_empty());
-    for leave in [false, true] {
+    let status = |session: &Session| {
+        let id = session.target("status").unwrap();
+        session.reader().get(id).unwrap().text.try_string().unwrap()
+    };
+    enum Case {
+        Leave,
+        Success,
+        EditRoute,
+        FailFirst,
+        FailNext,
+    }
+    use Case::*;
+    for case in [Leave, Success, EditRoute, FailFirst, FailNext] {
         let mut session = boot_selected(
             &plan,
             7,
@@ -435,35 +452,60 @@ component Chat:
         let [first] = session.take_http().try_into().ok().unwrap();
         let first_view = session.take_revision().unwrap();
         session.acknowledge(first_view.epoch).unwrap();
-        for id in ["advance"; 3].into_iter().chain(leave.then_some("leave")) {
+        assert_eq!(status(&session), "0 true false");
+        for id in ["advance"; 3]
+            .into_iter()
+            .chain(matches!(case, Leave).then_some("leave"))
+        {
             let target = session.target(id).unwrap();
             session.dispatch(target, EventKind::Press, None).unwrap();
             assert!(session.take_http().is_empty(), "{id}");
         }
-        if leave {
+        if matches!(case, Leave) {
             assert!(session.target("advance").is_none());
             assert_eq!(session.take_cancelled(), [first.capability.ticket()]);
             assert!(session
                 .settle_work(first.capability, Some(Value::Number(1.)))
                 .is_err());
         } else {
+            let mut cancelled = vec![];
+            if matches!(case, EditRoute) {
+                // Remove a second visit in the turn that accepts the first visit's reply.
+                let router = plan.router.unwrap();
+                let original = session.slot(router).unwrap().clone();
+                let push = session.target("push").unwrap();
+                session.dispatch(push, EventKind::Press, None).unwrap();
+                let [other] = session.take_http().try_into().ok().unwrap();
+                cancelled.push(other.capability.ticket());
+                session.set_slots_direct(&[(router, original)]);
+            }
+            let fail_first = matches!(case, FailFirst);
+            let fail_next = matches!(case, FailNext);
             session
-                .settle_work(first.capability, Some(Value::Number(1.)))
+                .settle_work(first.capability, (!fail_first).then_some(Value::Number(1.)))
                 .unwrap();
             assert_eq!(
-                session.resource_value(0),
-                Some(&Value::list(vec![Value::Number(1.)]))
+                status(&session),
+                if fail_first {
+                    "0 true false"
+                } else {
+                    "1 true false"
+                }
             );
             let [second] = session.take_http().try_into().ok().expect("one follow-up");
             assert!(second.work.request == first.work.request);
             session
-                .settle_work(second.capability, Some(Value::Number(3.)))
+                .settle_work(second.capability, (!fail_next).then_some(Value::Number(3.)))
                 .unwrap();
             assert_eq!(
-                session.resource_value(0),
-                Some(&Value::list(vec![Value::Number(3.)]))
+                status(&session),
+                if fail_next {
+                    "1 false true"
+                } else {
+                    "3 false false"
+                }
             );
-            assert!(session.take_cancelled().is_empty());
+            assert_eq!(session.take_cancelled(), cancelled);
         }
         assert!(session.take_http().is_empty());
     }

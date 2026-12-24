@@ -152,6 +152,9 @@ fn steps() -> Value {
       {"reply":2,"body":"late","late":true},{"reply":3,"body":"A"}])
 }
 fn hostless(input: &Value) -> Result<Value, String> {
+    hostless_with_log(input).map(|(page, _)| page)
+}
+fn hostless_with_log(input: &Value) -> Result<(Value, String), String> {
     let mut child = std::process::Command::new("bun")
         .arg(root().join("web/tests/source-state-page.mjs"))
         .stdin(std::process::Stdio::piped())
@@ -169,7 +172,8 @@ fn hostless(input: &Value) -> Result<Value, String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into());
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    let page = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    Ok((page, String::from_utf8_lossy(&out.stderr).into_owned()))
 }
 #[test]
 #[ignore = "hourly: item resources match runner"]
@@ -1431,4 +1435,25 @@ component App:
         let page = json!({"html":html,"steps":steps,"ids":ids});
         assert_eq!(hostless(&page).unwrap(), result);
     }
+}
+
+#[test]
+fn development_logs_only_the_failure_that_settles_a_read() {
+    let source = CHAT.replace("failed(view)", "false");
+    let html = mounted_html(&source, MOUNTED_APP, true);
+    let steps = json!([
+        {"press":"advance"},
+        {"reply":0,"status":500,"body":""},
+        {"reply":1,"status":404,"body":""}
+    ]);
+    let (page, log) =
+        hostless_with_log(&json!({"html":html,"steps":steps,"ids":["pending"]})).unwrap();
+    assert_eq!(page["frames"][2]["pending"], "true");
+    assert_eq!(page["frames"][3]["pending"], "false");
+    assert_eq!(
+        log.matches("unhandled resource failure").count(),
+        1,
+        "{log}"
+    );
+    assert!(log.contains("404"), "{log}");
 }

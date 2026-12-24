@@ -284,12 +284,13 @@ const MARK_FAILURE: &str = "function failedTurn(entry,error){const row=entry.mut
 fn spent(
     plan: &Plan,
     mut runtime: String,
-    reuse: bool,
+    recovery_gates: Option<&str>,
     instances: &crate::routes::InstanceSlots<'_>,
     late: bool,
 ) -> Checked<String> {
     // A refused answer can leave a queued send ready. The ordinary turn scans it.
     let recovery = retry_turn(plan);
+    let reuse = recovery_gates.is_some();
     let clock = pick(
         crate::admission::clock::enabled(plan) && reuse,
         "/*clock.release*/",
@@ -374,8 +375,8 @@ fn spent(
         // Keyed gates speculatively gather refreshed families after the spent
         // mutation has settled.
         let (before, after) = if family { (sync, "") } else { ("", sync) };
-        let (gates, release, verdict) = if reuse {
-            ("gates();", ";release()", "saved?'CommitRefused':'Accepted'")
+        let (gates, release, verdict) = if let Some(gates) = recovery_gates {
+            (gates, ";release()", "saved?'CommitRefused':'Accepted'")
         } else {
             ("", "", "'CommitRefused'")
         };
@@ -600,14 +601,14 @@ pub(crate) fn wire(
             )?;
         }
     }
-    // Both the normal and recovery turns use routeGates on a scalar routed read.
+    let context = has_context(plan);
+    // Both turns must notice a change to a sibling's request URL.
     let routed_reads = crate::routes::activated(plan, development)
         && plan.resource_pages.is_empty()
-        && retry_turn(plan)
+        && (retry_turn(plan) || context)
         && !keyed(plan)
         && !crate::app_data::esm::enabled(plan)
         && !plan.facts.worlds.enabled();
-    let context = has_context(plan);
     let inputs = context || !plan.resource_pages.is_empty();
     if keyed(plan) {
         let head = "function gates(){";
@@ -714,7 +715,8 @@ pub(crate) fn wire(
         || keyed(plan)
         || !plan.resource_pages.is_empty()
         || read_only(plan) && retry_turn(plan);
-    runtime = spent(plan, runtime, reuse, instances, late)?;
+    let gates = reuse.then_some(choose(routed_reads, "routeGates();", "gates();"));
+    runtime = spent(plan, runtime, gates, instances, late)?;
     // Replaying a failed read through apply also runs the development log.
     let handled = if development && reuse && crate::expr::Helper::InvalidLength.needed(plan) {
         "if(entry.mutation===undefined)turn.error?.handleLength?.();".into()
@@ -826,8 +828,9 @@ fn wire_unhandled_failure_log(plan: &Plan, mut runtime: String) -> Checked<Strin
     }
     let indices = crate::resource::comma(silent.iter());
     let id_expr = choose(keyed(plan), "row.family??entry.resource", "entry.resource");
+    let visible = pick(has_context(plan), "&&!row.reread");
     let log = format!(
-        "{anchor}if(!success&&[{indices}].includes({id_expr}))console.error('exact: unhandled resource failure ['+answer.failure[0]+'] '+answer.failure[1]);"
+        "{anchor}if(!success{visible}&&[{indices}].includes({id_expr}))console.error('exact: unhandled resource failure ['+answer.failure[0]+'] '+answer.failure[1]);"
     );
     Ok(runtime.replacen(anchor, &log, 1))
 }
