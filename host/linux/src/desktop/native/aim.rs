@@ -391,7 +391,7 @@ pub(super) fn button_release(button: &Button) -> Result<impl Fn(Target) -> Optio
     use gdk::{EventType, ModifierType as M};
     let gesture = button
         .observe_controllers()
-        .iter::<gtk4::EventController>()
+        .iter::<glib::Object>()
         .find_map(|controller| controller.ok()?.downcast::<gtk4::GestureClick>().ok())
         .ok_or("button has no click gesture")?;
     let count = Rc::new(Cell::new(1));
