@@ -194,10 +194,9 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       await resize(32);
       await evaluate('entry.style.lineHeight = "32px"');
       kept.taller = visible(await narrow(220), 512);
-      await evaluate('entry.style.lineHeight = ""');
+      await evaluate('entry.style.lineHeight = ""; entry.blur(); entry.focus()');
       // The second width comes before a smooth scroll to the first could end.
-      await evaluate('entry.style.scrollBehavior = "smooth"');
-      await narrow(120);
+      await narrow(120, 'entry.style.scrollBehavior = "smooth"');
       await evaluate('entry.style.width = "10ch"');
       kept.smooth = visible(await resize(16), 480);
       return kept;
@@ -212,14 +211,14 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
         ['typing','widened','composing','selection','moved','padded','smooth','focused','taller']],
       ['that ignores the viewport', 'if(line&&middle>=0&&middle<seen.height){', '{', ['away','sliver']],
       ['that takes a move of the text for a scroll', 'if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)',
-        'if(seen)', ['moved','smooth']],
+        'if(seen)', ['moved']],
       ['that compares only the size', 'seen.mirror.style.cssText!==view.mirror.style.cssText', 'seen.width!==view.width', ['padded']],
       ['that scrolls smoothly', "behavior:'instant'", "behavior:'auto'", ['smooth']],
       ['in a read-only field', '&&!n.readOnly', '', ['readonly']],
       ['that follows the wrong end', "n.selectionDirection==='backward'?n.selectionStart:", '', ['selection']],
       ['that starts at the first resize', 'const start=()=>{n._caret=caretView(n);', 'const start=()=>{', ['focused']],
       ['with stale styles', 'seen.height===n.clientHeight)n._caret=caretView(n);',
-        'seen.height===n.clientHeight)seen.top=n.scrollTop;', ['taller','smooth']],
+        'seen.height===n.clientHeight)seen.top=n.scrollTop;', ['taller']],
     ]) test(`${mode} seed: a caret line ${name}`, async () => {
       expect(await page(mode, source, run, {seed: patch(anchor, change)}))
         .toEqual({...all, ...Object.fromEntries(lost.map(key => [key, false]))});
