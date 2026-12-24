@@ -307,9 +307,11 @@ fn prepare_for(
     };
     // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
     if let Some(unpruned) = source.1.unpruned() {
+        let mut check = census::Census::default();
+        check.embed.clone_from(&census.embed);
         prepare_for(
             options,
-            &mut census::Census::default(),
+            &mut check,
             None,
             cold_entries,
             drawing_transport,
@@ -737,11 +739,12 @@ fn prepare_inner(
     let viewport_meta =
         projection::props::viewport_meta(&plan, options.fragment.is_some(), document_fit).map_err(
             |(site, why)| {
-                let mut diagnostic = refusal(
-                diagnostic::STATIC,
-                why,
-                "Use one constant policy. For a root that computes its fit, set web_viewport_fit",
-            );
+                let fix = if standalone {
+                    "Use one constant fit. If the root's fit reads state or a resource, set web_viewport_fit"
+                } else {
+                    "Give the standalone document one constant viewport policy"
+                };
+                let mut diagnostic = refusal(diagnostic::STATIC, why, fix);
                 diagnostic.range = provenance::range(map, site, app).ok();
                 diagnostic
             },

@@ -544,6 +544,38 @@ fn a_document_fit_only_overrides_a_dynamic_root_binding() {
             let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
             assert!(html.contains(&format!(r#"viewport-fit={fit}""#)));
         }
+        // A resource that only the fit reads leaves the page.
+        for (resources, facts, text) in [
+            ("page = exactPage() as shape Page", "page.hasFocus", ""),
+            (
+                "clock = exactTime() as shape Clock\n  resource device = exactViewport() as shape Device",
+                r#"device.pointer == "coarse""#,
+                "clock.locale",
+            ),
+        ] {
+            let text = if text.is_empty() { r#""Title""# } else { text };
+            let contract = format!(
+                r#"type Page = {{hasFocus: bool}}
+type Clock = {{locale: string}}
+type Device = {{pointer: string}}
+component App:
+  resource {resources}
+  view:
+    main viewport-fit=({facts} ? "cover" : "auto"):
+      text {text}
+"#
+            );
+            let (_, result) = build(None, &contract);
+            assert_ne!(result.exit_code, 0, "{facts}");
+            let (dir, result) = build(Some("cover"), &contract);
+            assert_eq!(result.exit_code, 0, "{facts}: {:?}", result.findings);
+            let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+            assert!(html.contains(r#"viewport-fit=cover""#));
+            if !development {
+                assert_eq!(html.contains("<script"), text != r#""Title""#, "{html}");
+                assert!(!html.contains("matchMedia"), "{html}");
+            }
+        }
         for (setting, root, child, reason) in [
             (None, dynamic, "", "viewport-fit"),
             (Some("stretch"), dynamic, "", "web_viewport_fit"),
@@ -571,6 +603,24 @@ fn a_document_fit_only_overrides_a_dynamic_root_binding() {
             );
         }
 
+        // An embedded module takes no setting, also in an arm that a caller excludes.
+        let fixed = r#"component Card(shown: bool):
+  view:
+    column:
+      if shown:
+        text "Shown"
+component App:
+  view:
+    main viewport-fit="cover":
+      Card shown=false
+"#;
+        let (_dir, mut request) = crate::regressions_tests::fixture(fixed);
+        let manifest =
+            r#"{"app":{"id":"dev.exact.shared","name":"Shared"},"web_viewport_fit":"auto"}"#;
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+        request.development = development;
+        let result = crate::build_embed(&request, &Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         // The page that mounts a fragment or a module owns the tag.
         for (setting, fragment) in [(None, true), (Some("auto"), true), (Some("auto"), false)] {
             let mut manifest = serde_json::json!({"app":{"id":"dev.exact.shared","name":"Shared"}});

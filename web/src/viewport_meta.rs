@@ -15,7 +15,10 @@ pub(crate) fn settle_fits(compiled: &mut exact_plan::Plan, document_fit: &str) {
     for node in plan.nodes.iter() {
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
-            if binding.kind != BindingKind::Prop || binding.id != PropId::ViewportFit as u16 {
+            if binding.kind != BindingKind::Prop
+                || binding.id != PropId::ViewportFit as u16
+                || crate::plan::literal_string(&plan, binding.expr).is_some()
+            {
                 continue;
             }
             let value = known(&plan, binding.expr).or_else(|| {
@@ -27,7 +30,15 @@ pub(crate) fn settle_fits(compiled: &mut exact_plan::Plan, document_fit: &str) {
     }
     for (id, value) in settled {
         let expr = crate::viewport_pointer::literal(compiled, &value);
-        compiled.bindings.to_mut()[id.0 as usize].expr = expr;
+        let row = &mut compiled.bindings.to_mut()[id.0 as usize];
+        let old = std::mem::replace(&mut row.expr, expr);
+        let mut shared = false;
+        compiled.each_code(&mut |code| shared |= code == old);
+        if !shared {
+            // Later passes look for resource reads in all the code of a plan.
+            let body = old.offset as usize..(old.offset + old.len) as usize;
+            compiled.code_mut()[body].fill(Opcode::Return as u8);
+        }
     }
 }
 
@@ -36,7 +47,7 @@ fn known(plan: &Plan, code: Code) -> Option<Value> {
     let printed = lower(plan, code, &Scope::default()).ok();
     printed
         .and_then(|text| serde_json::from_str::<String>(&text).ok())
-        .map(Value::str)
+        .map(|value| Value::str(&value))
         .or_else(|| constant_value(plan, code))
 }
 
