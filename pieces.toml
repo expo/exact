@@ -5507,6 +5507,7 @@ grow = [
   [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
   [120, "Keeps the line a person is reading in place when a list changes width."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
+  [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
 ]
 
 [[piece]]
