@@ -1083,6 +1083,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 localized: false,
                 paged_code: false,
                 tables: 0,
+                rereads: false,
             },
             &Default::default(),
         ),

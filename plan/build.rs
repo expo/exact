@@ -531,6 +531,7 @@ fn main() {
         live,
         zones,
         scalars,
+        ..
     } = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");

@@ -364,7 +364,7 @@ pub(crate) fn staged_hello_command(
     // Hello uses paged code and generates its registry inside the Cargo build.
     command.env(
         "EXACT_ORIGIN_CODE",
-        exact_plan::archive_code(true, plan.populated_tables_mask()),
+        exact_plan::archive_code(true, plan.populated_tables_mask(), plan.has_http_context()),
     );
     Ok(command)
 }

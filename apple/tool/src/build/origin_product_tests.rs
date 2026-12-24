@@ -49,6 +49,7 @@ fn origin_archive_matches_the_swift_press_reader() {
             paged_code: false,
             localized: false,
             tables: 0,
+            rereads: false,
         };
         let catalogue = if press_detail { "rust-native" } else { "rust" };
         let (_, args) = origin_product::command(

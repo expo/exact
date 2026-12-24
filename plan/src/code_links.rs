@@ -18,7 +18,7 @@ pub const FUNCTIONS: &str = ".with_functions()";
 /// Archive marker for the arithmetic table and opcode.
 pub const FUNCTION_SUFFIX: &str = "+functions";
 
-/// Archive marker for scalar counting, after the marker for live reads.
+/// Archive marker for scalar counting, after the optional HTTP reread marker.
 pub const SCALAR_SUFFIX: &str = "+scalars";
 
 /// The engine's build input for a plan with a `live` source. Without it a product holds
@@ -26,6 +26,11 @@ pub const SCALAR_SUFFIX: &str = "+scalars";
 pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
+
+/// Select coalesced HTTP reads for a fixed product or a session archive.
+pub const REREADS: &str = "// HTTP rereads\n";
+/// Marker after the optional live source marker in an archive.
+pub const REREAD_SUFFIX: &str = "+rereads";
 
 /// Archives select their reader before the product links are available.
 pub const fn archive(paged: bool, defaults: bool) -> &'static str {

@@ -430,6 +430,10 @@ fn scalar_counts_require_their_extension_and_leave_unused_digests_alone() {
     let code = b.code(asm);
     b.slot("count", ty, code);
     let mut plan = b.finish().unwrap();
+    assert_eq!(
+        exact_plan::archive_code(false, plan.populated_tables_mask(), true),
+        "flat+rereads+scalars"
+    );
     let bytes = plan.encode();
     assert_eq!(Plan::decode(&bytes).unwrap(), plan);
     const WITHOUT: u128 = table_id::ALL_MASK & !(1 << table_id::SCALAR_COUNTS);

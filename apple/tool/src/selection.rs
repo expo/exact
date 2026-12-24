@@ -219,6 +219,7 @@ pub(crate) struct OriginArchive {
     pub collection: OriginCollection,
     pub paged_code: bool,
     pub tables: u128,
+    pub rereads: bool,
     pub localized: bool,
 }
 
@@ -229,14 +230,10 @@ impl OriginArchive {
         Ok(Self {
             localized: opened.plan().locale.is_some(),
             tables: opened.plan().populated_tables_mask(),
+            rereads: opened.plan().has_http_context(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
             paged_code,
         })
-    }
-
-    pub(crate) fn with_updates(mut self, updates: bool) -> Self {
-        self.paged_code |= updates;
-        self
     }
 }
 
