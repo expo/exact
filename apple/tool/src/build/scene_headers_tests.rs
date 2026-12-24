@@ -211,7 +211,7 @@ fn only_decorated_fields_link_the_span_reader_and_scene_rows() {
         );
         for audio in [false, true] {
             for hatches in [false, true] {
-                own.config.audio = audio;
+                own.config.playback.audio = audio;
                 own.config.hatches = hatches;
                 let (header, swift) = own.scene_headers(false, false, true, true, false);
                 assert_eq!(header.contains("ExactSceneFieldDecorations"), decorated);
