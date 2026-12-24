@@ -441,7 +441,8 @@ impl<'a> NodeContext<'a> {
         let (mut presentation, mut modal_key) = (None, String::from("''"));
         let level = shape.map(|(_, site)| site.level);
         let site_expr = || level.map_or_else(|| id.to_string(), |level| format!("s[{level}]"));
-        if let Some(name) = census.pointer.marker(id as u32) {
+        if let Some((name, paint)) = census.pointer.marker(id as u32) {
+            census.paired_paint |= paint.paired;
             attrs.push(format!("'{name}':{}", site_expr()));
         }
         let mut pin = String::new();
@@ -483,6 +484,10 @@ impl<'a> NodeContext<'a> {
             attrs.push("'data-route-frame':k".into());
         }
         let mut scroll_frame = String::new();
+        let fixed = crate::css_sheet::fixed_context(plan, NodesId(id as u32));
+        if !fixed.is_empty() {
+            style_parts.static_css.push(quote(fixed));
+        }
         let default_css = crate::projection::nodes::default_css(
             NodeType::from_wire(node.node_type).ok_or("node kind beyond the schema")?,
             tag,
