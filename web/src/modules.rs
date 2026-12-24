@@ -320,6 +320,9 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
+        if files {
+            runtime = runtime.replace("$recordStart", exact_module_schema::local::media::START);
+        }
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         if local {
