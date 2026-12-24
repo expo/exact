@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {webPublisher} from './support/browser.mjs';
+import {site} from './adoption/sites.mjs';
 
 const cli=webPublisher(process.env.EXACT_WEB_PUBLISHER);
 
@@ -315,6 +316,112 @@ component App:
       expect(await quote()).toBe(start+'/'+end+' '+article.slice(start,end));
     }
   }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},30000);
+
+test('Markdown block handle moves whole source ranges with one Undo',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-handles-')),out=join(app,'site');
+  const title='# Weekly review',note='Two runs failed on Tuesday.',plan='Onboarding plan';
+  const source=[title,note,plan].join('\n\n');
+  let browser,server;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'}}));
+    const file=join(app,'app.contract'),code=`component App:
+  state body = ${JSON.stringify(source)}
+  view:
+    column:
+      textarea aria-label="Draft" markup="markdown" bind=body width=420 height=224 overflow="auto" -exact-block-handles=true
+      text body testId="out"
+`;
+    writeFileSync(file,code);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
+    for(const host of ['ios','android','macos','linux','windows']){
+      const check=Bun.spawnSync([cli,'check',host,'--json'],{cwd:app});
+      expect(check.exitCode).toBe(1);
+      expect(check.stdout.toString()).toContain('Remove `-exact-block-handles`');
+    }
+    server=site(out);
+    browser=await suiteBrowser();
+    const page=await browser.newPage(),errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(4000);
+    await page.goto(server.url);
+    const field=page.getByLabel('Draft'),button=page.getByRole('button',{name:'Move block',exact:true});
+    const up=page.getByRole('menuitem',{name:'Move block up'}),down=page.getByRole('menuitem',{name:'Move block down'});
+    const selected=()=>field.evaluate(n=>n.value.slice(n.selectionStart,n.selectionEnd));
+    const model=()=>page.getByTestId('out').textContent();
+    await field.locator('span').first().waitFor();
+    await field.focus();
+    await field.evaluate(n=>n.setSelectionRange(0,0));
+    await button.waitFor();
+    expect(await button.getAttribute('aria-haspopup')).toBe('menu');
+    expect(await field.locator('button').count()).toBe(0);
+    await field.getByText(plan,{exact:true}).hover();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    expect(await up.isDisabled()).toBe(true);
+    expect(await selected()).toBe(title);
+    await page.keyboard.press('Escape');
+    expect(await button.evaluate(n=>n===document.activeElement)).toBe(true);
+    const hover=async offset=>{
+      const [x,y]=await field.evaluate((n,i)=>{
+        const rect=n.createValueRange(i,i+1).getBoundingClientRect();
+        return [rect.left+1,rect.top+rect.height/2];
+      },offset);
+      await page.mouse.move(x,y);
+      return y;
+    };
+    await field.evaluate(n=>n.dir='rtl');
+    await hover(source.indexOf(note));
+    expect((await button.boundingBox()).x).toBeGreaterThan(380);
+    await field.evaluate(n=>n.dir='ltr');
+    await button.click();
+    expect(await selected()).toBe(note);
+    await page.keyboard.press('Enter');
+    expect(await model()).toBe([note,title,plan].join('\n\n'));
+    expect(await page.getByRole('status').textContent()).toBe('Moved above Weekly review');
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await model()).toBe(source);
+    await field.dispatchEvent('compositionstart',{data:'あ'});
+    await hover(source.indexOf(plan));
+    expect(await button.isVisible()).toBe(false);
+    await field.dispatchEvent('compositionend',{data:''});
+    expect(await model()).toBe(source);
+    for(const block of ['- one\n- two','> first\n> second','```\ncode\n```']){
+      await field.evaluate(n=>n.select());
+      await field.evaluate((n,s)=>{
+        const clipboardData=new DataTransfer();
+        clipboardData.setData('text/plain',s);
+        n.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+      },title+'\n\n'+block);
+      await hover(title.length+2+block.indexOf('\n')+1);
+      await button.click();
+      expect(await selected()).toBe(block);
+      expect(await down.isDisabled()).toBe(true);
+      await up.click();
+      expect(await model()).toBe(block+'\n\n'+title);
+      await page.keyboard.press('ControlOrMeta+z');
+      expect(await model()).toBe(title+'\n\n'+block);
+    }
+    const mobile=await browser.newPage({isMobile:true,hasTouch:true});
+    await mobile.goto(server.url);
+    const draft=mobile.getByLabel('Draft');
+    await draft.locator('span').first().waitFor();
+    const [x,y]=await draft.evaluate(n=>{
+      const box=n.createValueRange(3,4).getBoundingClientRect();
+      return [box.left+1,box.top+4];
+    });
+    await mobile.touchscreen.tap(x,y);
+    await mobile.touchscreen.tap(x,y);
+    expect(await mobile.evaluate(()=>getSelection().toString())).toBe('Weekly');
+    expect(await mobile.getByRole('button',{name:'Move block'}).count()).toBe(0);
+    expect(await draft.evaluate(n=>n.value)).toBe(source);
+    expect(errors).toEqual([]);
+  }finally{
+    server?.close();
     await browser?.close();
     rmSync(app,{recursive:true,force:true});
   }

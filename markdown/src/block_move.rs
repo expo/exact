@@ -95,7 +95,7 @@ impl BlockMove {
 // The scanner emits one group per fence, one record per list item and
 // no record for an empty quoted line. Keep those lines inside their quote.
 #[inline]
-fn top_level(source: &str) -> (Vec<B>, bool) {
+pub(crate) fn top_level(source: &str) -> (Vec<B>, bool) {
     use BlockKind::*;
     let blocks = block::scan(source);
     let unclosed = blocks

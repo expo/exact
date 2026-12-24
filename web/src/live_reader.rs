@@ -103,6 +103,8 @@ pub extern "C" fn edit(start: u32, end: u32, split: usize, argument: usize) -> *
                 .collect();
             pairs.sort_unstable_by_key(|p| p[3] - p[0]);
             format!("[{},{pairs:?}]", exact_markdown::wire::styled(&styled))
+        } else if cfg!(handles) && name == "blocks" {
+            exact_markdown::wire::blocks(source)
         } else if name.is_empty() {
             exact_markdown::wire::selection(source, range)
         } else {
@@ -182,6 +184,7 @@ pub extern "C" fn move_block(start: u32, end: u32, down: bool) -> *const u8 {
             return std::ptr::null();
         };
         OUTPUT.with_borrow_mut(|out| {
+            // Four UTF-16 offsets precede the single UTF-8 replacement.
             let positions = [
                 span.start,
                 span.end,
