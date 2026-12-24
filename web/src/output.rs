@@ -186,7 +186,7 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
         let clip = "clip-path:polygon(0 0)!important";
         let mut panel = String::new();
         if plan_has_tabpanel(plan) {
-            let place = pick(flow, &format!("{out}{clip};")).to_owned();
+            let place = pick(flow, format!("{out}{clip};"));
             panel = format!("{inactive}{{{place}pointer-events:none!important}}");
         }
         if flow && overlay {
