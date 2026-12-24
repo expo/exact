@@ -9,7 +9,7 @@
 // written for its guard fails.
 import { afterAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { tool } from "../../../tools/browser/paths.mjs";
@@ -192,7 +192,7 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 125;
+const EXPECTED_CHECKS = 128;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
@@ -500,6 +500,8 @@ component App:
     const result = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"]);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     writeFileSync(site + ".json", result.stdout);
+    expect(existsSync(join(site, "exact-modules.mjs"))).toBe(false);
+    expect(readFileSync(join(site, "index.html"), "utf8")).not.toContain("$modReady");
     await withStaticHandler(site, async origin => {
       const page = await browser.newPage();
       await page.context().route("https://example.org/article", route => route.fulfill({body: "Source"}));

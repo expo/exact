@@ -634,7 +634,17 @@ fn build_target(request: &Request) -> Outcome {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
     let ios_development = host_str == "ios" && !request.flag("release");
-    if contract::Manifest::needs_standalone_build(&request.cwd, ios_development) {
+    // Apple development packs and Android host packs can bypass source admission.
+    let manifest = contract::Manifest::read_diagnostics(&request.cwd);
+    let standalone = match &manifest {
+        Ok(m) => m.data_actor().is_some() || (ios_development && m.frame_health_core()),
+        Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
+    };
+    let check_reader = (ios_development
+        || host_str == "macos"
+        || (host_str == "android" && request.string("host-pack").is_some()))
+        && manifest.is_ok_and(|m| m.lists_package(exact_module_schema::local::browser::PACKAGE_ID));
+    if standalone || check_reader {
         let direct = request.string("profile").unwrap_or("direct") == "direct";
         if cfg!(windows) && ios_development && direct && !request.flag("plan") {
             return host_unavailable(Refusal::new("setup.remote-ios-required", WINDOWS_IOS));
@@ -647,7 +657,7 @@ fn build_target(request: &Request) -> Outcome {
         {
             return Outcome::refused(checked.findings);
         }
-        if host_str == "ios" {
+        if standalone && host_str == "ios" {
             let mut result = exact_apple_tool::build::actor::link(request)
                 .unwrap_or_else(exact_apple_tool::Failure::outcome);
             if cfg!(windows) && result.result["state"] == "prepared" {

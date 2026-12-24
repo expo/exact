@@ -601,7 +601,7 @@ pub(super) fn check_source(
             if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
                 refuse(message, Some("exact:http".into()), None, Default::default());
             }
-            if request.verb == "build" && request.string("host-pack").is_some() {
+            if request.args.get("host-pack").is_some_and(Option::is_some) {
                 let mut unsupported = |feature: &str| {
                     refuse(
                         format!("Android host packs do not support {feature}."),
@@ -615,6 +615,14 @@ pub(super) fn check_source(
                 }
                 if exact_core_link::plan_uses_native_views(&plan) {
                     unsupported("native views");
+                }
+                for row in &plan.modules {
+                    let id = plan.str(row.package);
+                    if id.starts_with("local/") {
+                        let name = plan.str(row.declared);
+                        let package = exact_module_schema::local::provider_interface(id);
+                        unsupported(&format!("{name} from {package}"));
+                    }
                 }
             }
             if plan.account_call().is_some() {

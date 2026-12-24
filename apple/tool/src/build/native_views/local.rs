@@ -228,16 +228,10 @@ fn resolve_packages(
     mut result: Packages,
 ) -> Result<Packages, ViewRefusal> {
     let mut seen = BTreeMap::new();
-    if let Some(id) = plan
-        .package_extensions()
+    for id in local::native_packages(plan)?
         .into_values()
-        .find(|id| *id == local::browser::PACKAGE_ID)
+        .filter(|id| id.starts_with("local/"))
     {
-        return Err(
-            format!("Use openBrowser from {id} in a standalone app without collections.").into(),
-        );
-    }
-    for id in local::provider_ids(plan) {
         let schemas = (
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,

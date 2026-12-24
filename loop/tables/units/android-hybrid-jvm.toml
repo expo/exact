@@ -2,6 +2,7 @@ check = '''
 set -e
 unset CARGO_ENCODED_RUSTFLAGS
 export RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url'
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact custom_tab_selection_and_cancellation
 cargo build -p exact-android --lib --target-dir target
 EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact open_url_across_jni
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions
@@ -17,6 +18,6 @@ platform = "macos"
 
 package = "exact-android"
 
-paths = ["android/hybrid", "android/shell/java", "scene/tables/scene.json", "modules/packages/clipboard/android/ClipboardText.kt"]
+paths = ["modules/packages/in-app-browser/android", "modules/packages/in-app-browser/tests/android", "android/hybrid", "android/shell/java", "scene/tables/scene.json", "modules/packages/clipboard/android/ClipboardText.kt"]
 
 reason = "Exercise URL delivery through JNI and compile the full and stub Kotlin hosts against Android 36. Run each JVM probe alone so missing tools report exit 77."

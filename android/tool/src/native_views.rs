@@ -217,7 +217,7 @@ fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let mut libraries = libraries::Libraries::default();
-    let packages = plan.package_extensions();
+    let packages = local::native_packages(plan)?;
     for id in packages.into_values().filter(|id| local::app_owned(id)) {
         let module = root.join("modules").join(local::slug(id)?);
         let mut schema = local::load(&root, id, Target::Android)?;
@@ -242,7 +242,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let config = crate::hybrid_verify::app_config(app)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
     let min_sdk = crate::hybrid_verify::minimum_sdk(&config, world.is_some())?;
-    let packages = plan.package_extensions();
+    let packages = local::native_packages(plan)?;
     let mut providers = String::new();
     let mut views = String::new();
     let mut calls = String::new();

@@ -220,6 +220,13 @@ pub fn apple_provider(
     } else if provider_interface(id) == browser::PACKAGE_ID {
         let schema = browser_provider(plan, id, browser_schema())?;
         let folder = root.join("modules/packages/in-app-browser");
+        if fs::read(folder.join("swift/Browser.swift")).as_deref().ok()
+            != Some(
+                include_bytes!("../../../packages/in-app-browser/swift/Browser.swift").as_slice(),
+            )
+        {
+            return Err(format!("openBrowser needs the matching Browser.swift. Reinstall the Apple toolchain with {}.", browser::PACKAGE_ID).into());
+        }
         let paths = schema.slices[0]
             .adapter_sources(target)
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;

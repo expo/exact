@@ -10,9 +10,6 @@ fn plan(app: &Path, host: &str, extra: &str, worlds: bool) -> exact_plan::Plan {
     let source = fs::read_to_string(reader.join("app.contract")).unwrap();
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(reader.join("app.json")).unwrap()).unwrap();
-    if worlds {
-        manifest["worlds"] = serde_json::json!({"world":"exact-game-plant-life"});
-    }
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
     let entry = app.join("app.contract");
     fs::write(&entry, format!("{source}{extra}")).unwrap();
@@ -21,6 +18,10 @@ fn plan(app: &Path, host: &str, extra: &str, worlds: bool) -> exact_plan::Plan {
     else {
         panic!("expected an ordinary app")
     };
+    if worlds {
+        manifest["worlds"] = serde_json::json!({"world":"exact-game-plant-life"});
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    }
     plan
 }
 
@@ -124,7 +125,7 @@ fn macos_browser_arguments() {
 
 #[test]
 #[ignore = "runs the generated Safari provider in a foreground simulator scene"]
-fn ios_browser_dismissal_and_cancellation() -> exact_apple_tool::Result<()> {
+fn ios_browser_delegate_replies_and_cancellation() -> exact_apple_tool::Result<()> {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("reader-{}", std::process::id()));
     let product = compile(
         "ios",

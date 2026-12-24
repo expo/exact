@@ -82,12 +82,9 @@ impl Manifest {
         self.json["frame_health"]["mode"] == "core"
     }
 
-    /// Select a local source build before resolving a prebuilt host pack.
-    pub fn needs_standalone_build(dir: &Path, ios_development: bool) -> bool {
-        match Self::read_diagnostics(dir) {
-            Ok(m) => m.data_actor().is_some() || (ios_development && m.frame_health_core()),
-            Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
-        }
+    /// True for either the list or the configured object form of packages.
+    pub fn lists_package(&self, name: &str) -> bool {
+        crate::preflight::lists_package(self, name)
     }
 
     /// Shared UIKit hosts have no per-window frame observer.
