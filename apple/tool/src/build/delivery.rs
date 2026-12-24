@@ -407,6 +407,7 @@ pub(super) fn build_archive(
         flags.extend(cfgs([
             (account.button_hints, "exact_advisory"),
             (account.live_options, "exact_live_options"),
+            (account.archive.localized, "exact_localized"),
         ]));
         let clipboard = app.account_clipboard;
         for feature in selected([

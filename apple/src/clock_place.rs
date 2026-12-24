@@ -22,10 +22,10 @@ pub(crate) fn apply(
         facts.format_locale = format;
         facts.resolved_locale = locale.clone();
         facts.locale = locale;
-        #[cfg(all(exact_localized, target_vendor = "apple"))]
-        {
-            facts.preferred_languages = cf::languages();
-        }
+    }
+    #[cfg(all(exact_localized, target_vendor = "apple"))]
+    {
+        facts.preferred_languages = cf::languages();
     }
 }
 
@@ -46,7 +46,12 @@ fn locales(identifier: &str) -> Option<(String, String)> {
 pub fn collection_place() -> (String, Option<(String, String, Vec<String>)>) {
     let (zone, _identifier) = device();
     #[cfg(exact_localized)]
-    let pair = locales(&_identifier).map(|(tag, format)| (tag, format, cf::languages()));
+    let pair = {
+        let languages = cf::languages();
+        locales(&_identifier)
+            .or_else(|| Some((languages.first()?.clone(), String::new())))
+            .map(|(tag, format)| (tag, format, languages))
+    };
     #[cfg(not(exact_localized))]
     let pair = None;
     (zone, pair)
@@ -191,4 +196,17 @@ fn mac_locale_requires_both_tags() {
         assert_eq!(locale_pair(bad, good), None);
         assert_eq!(locale_pair("de-AT", bad), None);
     }
+}
+
+#[cfg(all(test, target_vendor = "apple", exact_localized))]
+#[test]
+fn preferred_languages_survive_an_invalid_locale() {
+    let mut facts = exact_core_plan::host_facts::HostFacts::default();
+    let languages = cf::languages();
+    assert!(!languages.is_empty());
+    for identifier in ["", "en_JP"] {
+        apply(&mut facts, "UTC", identifier);
+        assert_eq!(facts.preferred_languages, languages);
+    }
+    assert_eq!(facts.locale, "en-JP");
 }

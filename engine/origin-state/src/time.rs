@@ -47,7 +47,10 @@ pub fn agent_seed(value: Option<String>) -> Result<f64, String> {
 /// POSIX message and date locales as BCP 47 (LLP 1101.003 D6).
 /// Each category takes the first non-empty of `LC_ALL`, its variable, and
 /// `LANG`. An absent date locale leaves `formatLocale` following `locale`.
-pub fn posix_locales(env: impl Fn(&str) -> Option<String>) -> (String, String) {
+pub fn posix_locales(
+    localized: bool,
+    env: impl Fn(&str) -> Option<String>,
+) -> (String, String, Vec<String>) {
     let category = |name| {
         ["LC_ALL", name, "LANG"]
             .into_iter()
@@ -57,11 +60,16 @@ pub fn posix_locales(env: impl Fn(&str) -> Option<String>) -> (String, String) {
     (
         category("LC_MESSAGES").unwrap_or_else(|| "en-US".into()),
         category("LC_TIME").unwrap_or_default(),
+        localized
+            .then(|| env("LANGUAGE"))
+            .flatten()
+            .map(|tags| posix_languages(&tags))
+            .unwrap_or_default(),
     )
 }
 
 /// Ordered message languages, independent of the regional format.
-pub fn posix_languages(value: &str) -> Vec<String> {
+fn posix_languages(value: &str) -> Vec<String> {
     value
         .split(':')
         .filter(|s| !s.is_empty())
@@ -160,6 +168,15 @@ impl WallPoll {
             .get_or_insert_default()
             .time_zone
             .clone_from(&self.sample.zone);
+        launch
+    }
+
+    /// A local collection opens with the same language order as a standalone session.
+    pub fn posix_launch(&self, localized: bool, env: impl Fn(&str) -> Option<String>) -> Launch {
+        let mut launch = self.launch();
+        let place = launch.place.get_or_insert_default();
+        (place.locale, place.format_locale, place.preferred_languages) =
+            posix_locales(localized, env);
         launch
     }
 
@@ -451,7 +468,19 @@ mod tests {
         assert_eq!(poll.deadline(None), Some(13_500.));
         let launch = poll.launch();
         assert_eq!(launch.time, Some(sample.time));
-        assert_eq!(launch.place.unwrap().time_zone, sample.zone);
+        let place = launch.place.unwrap();
+        assert_eq!(place.time_zone, sample.zone);
+        assert!(place.preferred_languages.is_empty());
+        let env = |key: &str| match key {
+            "LANGUAGE" => Some("de_DE.UTF-8::ja_JP".into()),
+            "LANG" => Some("de_CH".into()),
+            _ => None,
+        };
+        let place = poll.posix_launch(true, env).place.unwrap();
+        assert_eq!(place.preferred_languages, ["de-DE", "ja-JP"]);
+        assert_eq!(place.format_locale, "de-CH");
+        assert_eq!(place.time_zone, sample.zone);
+        assert!(posix_locales(false, env).2.is_empty());
         sample.time.epoch_at_zero -= 30_000.;
         assert!(poll.changed(13_500., |_| Ok(sample.clone())).unwrap());
         assert_eq!(poll.launch().time, Some(sample.time));
@@ -466,7 +495,6 @@ mod tests {
 
     #[test]
     fn posix_locales_drop_codesets_and_modifiers() {
-        assert_eq!(posix_languages("de_DE.UTF-8::ja_JP"), ["de-DE", "ja-JP"]);
         for (value, expected) in [
             ("sr_RS@latin", "sr-Latn-RS"),
             ("sr_RS.UTF-8@cyrillic", "sr-Cyrl-RS"),
@@ -494,7 +522,7 @@ mod tests {
             ("", "", "", "en-US"),
         ] {
             assert_eq!(
-                posix_locales(|key| Some(
+                posix_locales(false, |key| Some(
                     match key {
                         "LC_ALL" => all,
                         "LC_MESSAGES" => messages,

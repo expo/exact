@@ -975,3 +975,30 @@ component Panel(shown: bool)
     let error = build_preparing(OPTIONS, &app.source(), no_catalogue).unwrap_err();
     assert!(error.to_string().contains("checkbox"), "{error}");
 }
+
+#[test]
+fn origin_archive_selects_the_catalog_reader_from_the_envelope() -> Result<()> {
+    let app = App::new(
+        "languages",
+        &ORIGIN.replace("    column:", "    column:\n      text t(\"title\")"),
+    );
+    let strings = app.0.join("strings");
+    fs::create_dir(&strings)?;
+    for (tag, text) in [("en", "Notes"), ("ja", "メモ")] {
+        fs::write(
+            strings.join(format!("{tag}.json")),
+            format!(r#"{{"title":"{text}"}}"#),
+        )?;
+    }
+    let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+    assert!(compiled.plan.plan().locale.is_some());
+    let archive = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
+    let (_, args) = origin_product::command(
+        &app.0,
+        catalogue::target(true),
+        ("rust", "shown"),
+        (false, archive, false),
+    )?;
+    assert!(args.iter().any(|s| s.contains("exact_localized")));
+    Ok(())
+}

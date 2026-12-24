@@ -71,6 +71,15 @@ fn the_clock_reports_the_same_table_as_t() {
         session.reader().node_at(0).unwrap().text,
         "fr-CA (fr) Sans paramètres"
     );
+    let mut next = place("fr-CA");
+    next.preferred_languages = vec!["es".into(), "fr-FR".into()];
+    let epoch = session.reader().epoch();
+    assert!(!session.update_host_facts(next).unwrap());
+    assert_eq!(session.reader().epoch(), epoch);
+    assert_eq!(
+        session.host_facts().unwrap().preferred_languages,
+        ["es", "fr-FR"]
+    );
     let limit = session.limits().outcome_records;
     session.limits().outcome_records = session.core().outcomes().len();
     assert!(session.update_host_facts(place("de")).is_err());

@@ -616,6 +616,15 @@ fn a_changed_second_language_and_clock_reach_the_same_frame() {
     assert_eq!(read_text(&mirror, "epoch"), "3000");
     assert!(session.take_and_acknowledge_delta().is_none());
     assert!(!session.refresh_wall_clock(clock(3500., "de-DE,de-DE,en-GB,fr"), 500));
+    for (tags, expected) in [
+        (",de-DE,,fr_CA@calendar=gregorian", "fr"),
+        (",,und,@", "en"),
+    ] {
+        assert!(session.refresh_wall_clock(clock(3500., tags), 500));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(read_text(&mirror, "locale"), "de-DE");
+        assert_eq!(read_text(&mirror, "resolved"), expected);
+    }
 }
 
 #[test]

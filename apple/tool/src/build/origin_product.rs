@@ -196,6 +196,9 @@ pub(super) fn command(
     if probe {
         args.extend(strings(&["--features", "startup-probe"]));
     }
+    if selected.localized {
+        push_rustflags(&mut args, &["--cfg", "exact_localized"]);
+    }
     args.extend(strings(selected.collection.features()));
     if timer {
         args.extend(strings(&["--features", "timer"]));

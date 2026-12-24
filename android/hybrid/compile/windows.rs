@@ -13,6 +13,7 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 
 #[derive(Default)]
 pub(crate) struct Features {
+    localized: bool,
     stub_inputs: bool,
     field_length: bool,
     field_scheme: bool,
@@ -63,6 +64,10 @@ impl Features {
         let scheme = link::plan_uses_color_scheme(plan);
         let admission = scheme || link::plan_uses_accent_color(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
+        let localized = plan.locale.is_some();
+        if localized {
+            flags.extend(["--cfg=exact_localized", "--cfg=exact_wall_clock"]);
+        }
         flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
         flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
@@ -71,6 +76,7 @@ impl Features {
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
         Self {
+            localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
@@ -99,6 +105,9 @@ impl Features {
 
     pub(crate) fn jni_map(&self) -> String {
         let mut map = String::from("{ global: Java_exact_android_Native_*;");
+        if self.localized {
+            map.push_str(" Java_exact_android_WallClockNative_*;");
+        }
         if self.viewport_scheme {
             map.push_str(" Java_exact_android_WindowScheme_setDark;");
         }
@@ -124,8 +133,14 @@ impl Features {
         } else if src.join("Tier2HostStub.kt").is_file() {
             sources.retain(|p| !p.ends_with("Tier2Shaper.kt"));
         }
+        if self.localized {
+            sources.push(src.join("clock/OffsetWakeStub.kt"));
+            sources.push(src.join("clock/InstalledVersionStub.kt"));
+            sources.push(src.join("clock/PreferredLanguages.kt"));
+        }
         let hit_test = self.inline_controls || self.rounded_clips;
         for (selected, directory, name) in [
+            (self.localized, "clock", "ExactWallClock"),
             (self.overflow, "scroll", "WheelScroll"),
             (self.overflow, "scroll", "SceneOverflow"),
             (self.scroll_snap, "scroll", "ScrollSnap"),
