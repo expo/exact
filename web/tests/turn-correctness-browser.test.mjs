@@ -806,7 +806,7 @@ test('a refused reset keeps the settled guard and the next redirect depth',async
   const {pushState,replaceState}=history;
   if(after)history.pushState=history.replaceState=()=>{throw new DOMException('refused','SecurityError')};
   const read=()=>[location.pathname,navigation.currentEntry.getState().router.stack.length,
-   ['home','waiting','detail','login'].filter(get),pageErrors];
+   ['home','waiting','detail','login'].filter(get).map(id=>get(id).closest('[inert]')?id+' below':id),pageErrors];
   get('sign-out').focus();
   click('visit');
   const first=read();
@@ -818,13 +818,13 @@ test('a refused reset keeps the settled guard and the next redirect depth',async
  const run=(after,mutate)=>page('blur-guard-session',e=>e(`(${visit})(${JSON.stringify(after)})`),mutate,
   "document.querySelector('[data-testid=allowed]')?.textContent==='true'",
   "window.fetch=async()=>Response.json({ok:true})");
- const home=['/',1,['home'],[]],detail=['/detail',2,['home','detail'],[]];
+ const home=['/',1,['home'],[]],detail=['/detail',2,['home below','detail'],[]];
  expect(await run('visit')).toEqual([home,detail]);
- expect(await run('leave')).toEqual([home,['/welcome/login',3,['home','login'],[]]]);
+ expect(await run('leave')).toEqual([home,['/welcome/login',3,['home below','login'],[]]]);
  expect(await run('')).toEqual(['/detail',2,['waiting'],[]]);
  expect(await run('',s=>once(s,'routeFenceNext||!g[3].every','!g[3].every'))).toEqual(detail);
  const held=await run('leave',s=>once(s,'routeHolding=saved.holding;',''));
- expect(held).toEqual([home,['/welcome/login',2,['home','login'],[]]]);
+ expect(held).toEqual([home,['/welcome/login',2,['home below','login'],[]]]);
 });
 
 function modeOnBlur(refuse){
