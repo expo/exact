@@ -30,7 +30,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) drag: bool,
     pub(crate) literal_mode: bool,
     pub(crate) base_live: bool,
-    pub(crate) style_candidate: bool,
+    pub(crate) turn_candidate: bool,
     pub(crate) development_view: bool,
     pub(crate) snapshot_data: bool,
     pub(crate) tx_split: bool,
@@ -277,6 +277,7 @@ pub(crate) fn project(
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
                 let native = proof.as_ref().is_some_and(native_route::Proof::is_static);
                 census.native = native && !options.development;
+                census.mixed |= census.native;
                 let independent = census.native || !shared.routed && !options.development;
                 let drawless_plan = without_drawing.filter(|_| independent && !route_draws);
                 let document_plan = drawless_plan.unwrap_or(plan);
@@ -332,14 +333,7 @@ pub(crate) fn project(
                 );
                 let live_page = shared.development_view || activates && base_live;
                 let split = shared.tx_split && activates && base_live;
-                let style_candidate = shared.style_candidate
-                    && (shared.development_view || activates && snapshot.is_none());
-                if local_actions && style_candidate {
-                    projection::select_styles(&mut projection_plan, &runner);
-                }
-                // A changing style already selects turns with the original view.
-                let select_actions = local_actions && !projection_plan.facts.local_style_turn();
-                let arms = if split || select_actions {
+                let arms = if split || local_actions {
                     Some(route_arms.clone())
                 } else {
                     (census.shared_region_url && !out.region_scripts.is_empty())
@@ -358,23 +352,15 @@ pub(crate) fn project(
                 if own_selection {
                     control::admission::hand(plan, &projection_plan);
                     projection_plan.facts.route_arms = arms;
-                    projection_plan
-                        .facts
-                        .name_guards
-                        .clone_from(&plan.facts.name_guards);
+                    projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
                 if local_actions {
+                    projection_plan.facts.local_actions = true;
                     out.local_sites.resize(plan.nodes.len(), false);
                     for (seen, node) in out.local_sites.iter_mut().zip(plan.nodes.iter()) {
                         *seen = *seen || regions::emitted_node(&projection_plan, &node);
                     }
                 }
-                let direct = select_actions && !active::needs_turns(&projection_plan);
-                if direct {
-                    admission::admit_static(&projection_plan, map, app, census)?;
-                }
-                let live_page = live_page && !direct;
-                census.mixed |= census.native || direct;
                 projection_plan.facts.release_single_session =
                     shared.release_single_session || split;
                 let mut tx_doc = None;
@@ -421,7 +407,11 @@ pub(crate) fn project(
                     Some((map, app)),
                     shared.routes,
                     census,
-                    (live_page, style_candidate && !local_actions),
+                    (
+                        live_page && !local_actions,
+                        shared.turn_candidate
+                            && (shared.development_view || activates && snapshot.is_none()),
+                    ),
                 )?;
                 census.css_sheet.enabled = classes;
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
