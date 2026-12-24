@@ -165,6 +165,27 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
     })
 }
 
+pub fn plan_uses_android_progress(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        n.node_type == NodeType::Control as u8
+            && node_bindings(p, &n)
+                .any(|b| b.is_prop(PropId::Type) && b.direct_text(p) == Some("progress"))
+    })
+}
+
+/// Native control defaults read the same palette as authored colour roles.
+pub fn plan_uses_android_palette(p: &Plan) -> bool {
+    plan_uses_colour_roles(p)
+        || plan_uses_android_progress(p)
+        || p.bindings.iter().any(|b| {
+            b.is_prop(PropId::ButtonStyle)
+                && word_binding_active(p, &b, |name| {
+                    exact_kernel_style::generated::button_style(name)
+                        .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
+                })
+        })
+}
+
 /// A clip and its corners must belong to the same node. A bound overflow can change at runtime.
 pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
     use crate::paint::PaintValue::{Em, Percent, Points, Rem};
@@ -583,19 +604,7 @@ pub fn plan_uses_vectors(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
-/// Select the launcher for any possible external destination, regardless of role.
-/// A persisted string can restore a URL even when every local write is an app path.
-pub fn plan_uses_hrefs(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| {
-        if !b.is_prop(PropId::Href) {
-            return false;
-        }
-        let mut external = false;
-        !exact_core_plan::closed_string_words(p, &b, |url| {
-            external |= !url.is_empty() && (!url.starts_with('/') || url.starts_with("//"));
-        }) || external
-    })
-}
+pub use exact_core_plan::{plan_uses_hrefs, plan_uses_link_role};
 
 /// The only member of a constant gesture dataset. Conditional values and
 /// additional properties require a host that can rebind the whole program.
