@@ -834,6 +834,7 @@ fn style_entries(
     let mut open_srgb = false;
     let mut open_numbers = false;
     let mut line_height = None;
+    let mut linked_heights = false;
     let mut open_edge = false;
     let mut paints = false;
     let mut bound_paint = false;
@@ -1079,11 +1080,20 @@ fn style_entries(
                 baked = true;
                 continue 'bindings;
             }
+            if height && !closed && decided {
+                linked_heights = true;
+            }
             if height && !decided {
-                let Some(decl) = parse_fn(p, &b, v) else {
-                    return Some(Err(exact_core_plan::style_refusal(p, binding.0)));
+                let decl = match parse_fn(p, &b, v) {
+                    // An open slot can hold a sentinel that never reaches this binding.
+                    None | Some(Declaration::Invalid(_)) if !closed => {
+                        Declaration::Invalid(String::new())
+                    }
+                    Some(d) => d,
+                    None => return Some(Err(exact_core_plan::style_refusal(p, binding.0))),
                 };
                 if closed || exact_core_plan::open_line_height(v).as_ref() != Some(&decl) {
+                    linked_heights |= !closed && !matches!(decl, Declaration::Invalid(_));
                     emit(v, decl, None)?;
                 }
             }
@@ -1095,7 +1105,7 @@ fn style_entries(
                 line_height.get_or_insert("Some(exact_core_plan::LineHeights::FIXED)");
             } else {
                 body |= exact_core_plan::may_return_unit(p, &b, "rem");
-                line_height = Some(style::line_height_reader(p));
+                line_height = Some(style::line_height_reader(p, linked_heights));
             }
             continue;
         }

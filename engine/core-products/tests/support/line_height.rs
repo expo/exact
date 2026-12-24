@@ -103,7 +103,19 @@ fn pixel_line_height_mounts_without_other_style_tables() {
     .unwrap();
     let sizes = [(30.015625, 15.0096), (40., 20.), (40.5, 20.25)];
     check(CoreEngine::new(&plan, 7, host()).unwrap(), None, sizes);
-    check(product!(plan, LINKS), None, sizes);
+    // The initializer never reaches the hidden row. Product admission must not
+    // interpret the action bodies and offer every candidate to the live reader.
+    const LIVE: Links = Links {
+        styles: Some(&exact_core_plan::StyleUnit {
+            parse: |p, b, v| {
+                assert_ne!(v.as_str(), Some("0px"));
+                (LINKS.styles.unwrap().parse)(p, b, v)
+            },
+            ..*LINKS.styles.unwrap()
+        }),
+        ..LINKS
+    };
+    check(product!(plan, LIVE), None, sizes);
     assert_ne!(LINKS.selection() & MOUNTED_STYLE, 0);
     assert_eq!(WITHOUT.selection() & MOUNTED_STYLE, 0);
     const MISSING_READER: Links = Links {
@@ -430,7 +442,7 @@ fn live_line_height_keeps_linked_calculations_and_theme_tokens() {
         "/linked-leading.plan"
     )))
     .unwrap();
-    fn check(mut engine: impl Engine, generated: bool) {
+    fn check(mut engine: impl Engine) {
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
         drain_scene(&mut engine, &mut scene);
@@ -445,7 +457,7 @@ fn live_line_height_keeps_linked_calculations_and_theme_tokens() {
                     Verdict::Accepted
                 );
             } else if i > 1 {
-                if generated && i == 5 {
+                if i == 5 {
                     let node = find(&mut engine, "broken");
                     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
                     assert_eq!(engine.run(), Verdict::CommitRefused);
@@ -464,8 +476,8 @@ fn live_line_height_keeps_linked_calculations_and_theme_tokens() {
             }
         }
     }
-    check(CoreEngine::new(&plan, 7, host()).unwrap(), false);
-    check(product!(plan, LINKS), true);
+    check(CoreEngine::new(&plan, 7, host()).unwrap());
+    check(product!(plan, LINKS));
 }
 
 #[test]
@@ -753,4 +765,46 @@ fn action_only_fragments_and_captured_choices_reach_direct_and_mounted_text() {
     }
     const STALE: Links = include!(concat!(env!("OUT_DIR"), "/fragment-leading.without.rs"));
     refuses_incomplete::<{ LINKS.selection() }>(&plan, STALE);
+}
+
+#[test]
+fn invalid_live_height_refuses_only_when_published() {
+    use exact_core_plan::{boot_linked, style_refusal, ActionError};
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/invalid-leading.with.rs"));
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/invalid-leading.plan"
+    )))
+    .unwrap();
+    let space = exact_core::layout_seam::Constraints::new(320 * 64, 640 * 64);
+    let generated = boot_linked::<{ LINKS.data.is_some() }, { LINKS.selection() }>(
+        &plan, 1, space, "/", 0., LINKS,
+    )
+    .unwrap();
+    verify(&plan, generated);
+    verify(
+        &plan,
+        exact_core_link::boot(&plan, 1, space, StyleColumn::Ios).unwrap(),
+    );
+
+    fn verify<const DATA: bool, const SELECT: u32>(
+        plan: &Plan,
+        mut session: exact_core_plan::Session<DATA, SELECT>,
+    ) {
+        let initial = session.reader().epoch();
+        for (action, target) in [(0, "direct"), (1, "row")] {
+            let error = session
+                .action(exact_plan::ActionsId(action), &[])
+                .unwrap_err();
+            let ActionError::MalformedStyle { binding } = error else {
+                panic!("{target}: {error:?}")
+            };
+            let message = style_refusal(plan, binding);
+            assert!(
+                message.contains("line-height") && message.contains(target),
+                "{message}"
+            );
+            assert_eq!(session.reader().epoch(), initial);
+        }
+    }
 }

@@ -413,6 +413,24 @@ component App:
         "width=`${size}px`",
     ),
     (
+        "invalid-leading",
+        r#"component App:
+  state h = "33554432px" persist
+  state show = false
+  action direct:
+    h = "40.px"
+  action reveal:
+    show = true
+  view:
+    column:
+      text "Direct" testId="direct" line-height=(h == "33554432px" ? "20px" : h)
+      if show:
+        text "Hidden" testId="row" line-height=h
+"#,
+        "40.px",
+        "20px",
+    ),
+    (
         "fragment-leading",
         r#"fn leading(prefix: string, tall: bool) -> string = prefix + (tall ? "md" : "lg")
 component App:

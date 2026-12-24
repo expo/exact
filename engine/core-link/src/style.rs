@@ -24,8 +24,15 @@ pub(crate) mod paint_values;
 #[path = "theme_batch.rs"]
 pub(crate) mod theme_batch;
 
-pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
-    if exact_core_plan::LineHeights::needs_theme(p) {
+pub(crate) fn line_height_reader(p: &Plan, linked: bool) -> &'static str {
+    let themed = exact_core_plan::LineHeights::needs_theme(p);
+    if linked {
+        if themed {
+            "Some(exact_core_plan::LineHeights::linked::<true>())"
+        } else {
+            "Some(exact_core_plan::LineHeights::linked::<false>())"
+        }
+    } else if themed {
         "Some(exact_core_plan::LineHeights::with_theme(exact_core_plan::themed_line_height))"
     } else {
         "Some(exact_core_plan::LineHeights::PLAIN)"

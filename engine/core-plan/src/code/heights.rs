@@ -18,7 +18,7 @@ impl crate::LineHeights {
         Self::collect::<true>(p, b)
     }
 
-    pub(crate) fn collect<const OPEN: bool>(p: &Plan, b: &BindingsRow) -> (Vec<Value>, bool) {
+    pub(crate) fn collect<const LINKED: bool>(p: &Plan, b: &BindingsRow) -> (Vec<Value>, bool) {
         let mut values = Vec::new();
         if super::guarded_values::<{ crate::GUARD_CALLS }>(p, b, |v| {
             values.push(v);
@@ -31,7 +31,7 @@ impl crate::LineHeights {
         if let Some(v) = crate::fixed_template(p, b) {
             return (vec![v], true);
         }
-        let known = if OPEN {
+        let known = if LINKED {
             Self::fragments(p, b).0
         } else {
             Vec::new()
@@ -235,10 +235,8 @@ impl Reads {
                     let right = self.resolve(p, stack.pop()?)?;
                     let left = self.resolve(p, stack.pop()?)?;
                     let mut joined = Vec::new();
-                    if left.len() != 1 && right.len() != 1 {
-                        stack.push(Input::Unknown);
-                        continue;
-                    }
+                    // Charge every outer iteration even when the other option has no payload.
+                    self.charge(left.len())?;
                     for a in left.iter() {
                         for b in right.iter() {
                             let len = a.text_len() + b.text_len();

@@ -87,33 +87,35 @@ fn action_only_fragments_supply_both_height_choices_after_mount() {
 }
 
 #[test]
-fn unrepresentable_saved_height_names_the_binding_without_exposing_its_value() {
-    let source = r#"component App:
-  state height = "20px" persist
-  action change:
-    height = "33554432px"
-  view:
-    text "A" line-height=height
+fn optional_prefixes_join_each_suffix_only_when_present() {
+    let writes = r#"  action first:
+    piece = some("calc(2rem + ")
+  action second:
+    piece = some("calc(3rem + ")
+    tall = !tall
 "#;
-    let plan = contract::compile(source).unwrap();
-    let id = plan
-        .bindings
-        .iter()
-        .position(|b| b.is_style(StyleId::LineHeight))
+    for actions in [writes, ""] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state piece: string? = none
+  state tall = false
+{actions}  view:
+    text "A" line-height=(match piece {{ case some(p) => p + (tall ? "4px)" : "6px)"), case none => "20px" }})
+"#
+        ))
         .unwrap();
-    for result in [
-        exact_core_link::emit(&plan),
-        exact_core_link::emit_tier2(&plan),
-    ] {
-        let reason = result.unwrap_err();
-        assert!(
-            reason.contains(&format!("binding {id}")) && reason.contains("line-height"),
-            "{reason}"
-        );
-        assert!(!reason.contains("33554432"), "{reason}");
+        let (values, complete) = LineHeights::fragments(&plan, &height(&plan));
+        assert!(complete);
+        if actions.is_empty() {
+            assert_eq!(values, [Value::str("20px")]);
+            continue;
+        }
+        let linked = exact_core_link::emit(&plan).unwrap();
+        for rem in [2, 3] {
+            for px in [4, 6] {
+                let word = format!("calc({rem}rem + {px}px)");
+                assert!(linked.contains(&word), "missing {word}");
+            }
+        }
     }
-    let valid = contract::compile(&source.replace("33554432px", "20px")).unwrap();
-    assert!(exact_core_link::emit(&valid)
-        .unwrap()
-        .contains("LineHeights::PLAIN"));
 }

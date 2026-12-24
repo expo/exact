@@ -83,7 +83,8 @@ pub struct StyleUnit {
 }
 
 /// The function pointer keeps template evaluation and dynamic binding out of
-/// products without non-enumerated line heights. Only open bindings need the unit scan.
+/// products without non-enumerated line heights. Only products with special
+/// height readers need to check their authored alternatives at admission.
 #[derive(Clone, Copy)]
 pub struct LineHeights {
     pub(crate) open: Option<StyleLink>,
@@ -93,16 +94,26 @@ pub struct LineHeights {
 impl LineHeights {
     pub const FIXED: Self = Self {
         open: None,
-        prepare: StyleUnit::prepare_height::<false, false>,
+        prepare: StyleUnit::prepare_height::<false, false, false>,
     };
     pub const PLAIN: Self = Self {
         open: Some(|_, _, v| open_line_height(v)),
-        prepare: StyleUnit::prepare_height::<true, false>,
+        prepare: StyleUnit::prepare_height::<true, false, false>,
     };
     pub const fn with_theme(reader: StyleLink) -> Self {
         Self {
             open: Some(reader),
-            prepare: StyleUnit::prepare_height::<true, true>,
+            prepare: StyleUnit::prepare_height::<true, true, false>,
+        }
+    }
+    pub const fn linked<const THEMED: bool>() -> Self {
+        Self {
+            open: if THEMED {
+                Some(themed_line_height)
+            } else {
+                Self::PLAIN.open
+            },
+            prepare: StyleUnit::prepare_height::<true, THEMED, true>,
         }
     }
     pub fn needs_theme(p: &Plan) -> bool {
@@ -187,29 +198,20 @@ impl StyleUnit {
         }
     }
 
-    fn prepare_height<const OPEN: bool, const THEMED: bool>(
+    fn prepare_height<const OPEN: bool, const THEMED: bool, const LINKED: bool>(
         &self,
         p: &Plan,
         b: &BindingsRow,
         site: StyleSite<'_>,
     ) -> Option<Binding> {
-        let (known, closed) = LineHeights::collect::<OPEN>(p, b);
+        let (known, closed) = LineHeights::collect::<LINKED>(p, b);
         let parse = self.reader(match site {
             StyleSite::Direct(links) => links.style_column,
             StyleSite::Mounted(column) => column,
         });
         let mut forms = Alternatives::default();
         for value in known {
-            let Some(d) = parse(p, b, &value) else {
-                // Dynamic publication reports a malformed value at its binding.
-                if OPEN
-                    && !closed
-                    && matches!(site, StyleSite::Direct(links) if links.product.is_none())
-                {
-                    continue;
-                }
-                return None;
-            };
+            let d = parse(p, b, &value)?;
             match d {
                 Declaration::Set(v) if self.missing_environment(P::LINE_HEIGHT, v).is_none() => {}
                 Declaration::Clear => {}
@@ -232,7 +234,9 @@ impl StyleUnit {
         }
         Some(Box::new(DynamicStyle {
             binding: *b,
-            parse,
+            parse: move |p: &Plan, b: &BindingsRow, v: &Value| {
+                parse(p, b, v).filter(|d| !matches!(d, Declaration::Invalid(_)))
+            },
             tracked: None,
         }))
     }
