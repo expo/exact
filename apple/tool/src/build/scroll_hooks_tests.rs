@@ -377,7 +377,7 @@ fn only_generated_grouped_deletes_claim_the_next_swipe() {
     );
     let pin = 256 | 512 | (1 << 11);
     for (source, flags) in [
-        (generated, vec![16, pin, pin]),
+        (generated, vec![16, pin, pin, pin]),
         (authored, vec![0]),
         (&groups, vec![256]),
     ] {
