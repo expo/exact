@@ -141,6 +141,7 @@ mod publication;
 mod scene_headers;
 mod session_archive;
 use session_archive::SessionArchive;
+pub(crate) mod share_target;
 pub(crate) mod sharing;
 mod swift_hooks;
 mod swift_link;
@@ -308,6 +309,8 @@ fn build_at(
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
     let compiled = if reference {
+        reject_if!(manifest.json.get("share_target").is_some() =>
+            Failure::check("Remove share_target from the reference app or build a standalone app."));
         None
     } else {
         let fix = build_fix(platform);
@@ -330,15 +333,13 @@ fn build_at(
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
+        let standalone = !shared_host
+            && origin.is_none()
+            && selected_canvas.is_none()
+            && app_worlds.is_empty()
+            && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
         manifest
-            .admit_data_actor(
-                resident.is_none()
-                    && !own.is_shared_host()
-                    && selected_canvas.is_none()
-                    && app_worlds.is_empty()
-                    && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only),
-                development,
-            )
+            .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor().map(str::to_owned);
         let bytes = compiled.0.encode();
@@ -352,8 +353,8 @@ fn build_at(
             )
             .map_err(|why| Failure::finding(why, &fix))?;
         }
-        if !compile_only && resident.is_none() {
-            publication::check_extensions(&manifest.json)?;
+        if resident.is_none() && (!compile_only || manifest.json.get("share_target").is_some()) {
+            publication::check_extensions(&manifest.json, &compiled.0, standalone)?;
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>
@@ -565,7 +566,7 @@ fn build_at(
         hooks.appearance_acceptance = (development || simulator) && app == "apple-appearance";
         let accessibility_fixture = matches!(
             app,
-            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints"
+            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints" | "editor-hints"
         );
         hooks.notes_acceptance = development && app == "notes" && !is_resident;
         hooks.captured_input_acceptance = simulator
@@ -632,7 +633,7 @@ fn build_at(
         flags.nav_chrome |= (own.config.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search
-            || selection::navigation_chrome(&plan)
+            || selection::uikit_navigation_chrome(&plan)
             || hooks.native_tab_bar
             || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
@@ -647,6 +648,9 @@ fn build_at(
             sources.push(fold_sdk_source(&sdk)?);
         }
         sources.swift(flags.nav_chrome, "swift/Chrome");
+        own.config.leading_titles =
+            flags.nav_chrome && (reloadable || selection::leading_titles(&plan));
+        sources.swift(own.config.leading_titles, "swift/LeadingTitle");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
             sources.group(
@@ -666,6 +670,7 @@ fn build_at(
         hooks.accessibility |= hooks.alerts;
         let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
+        own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         hooks.field = commands.field;
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
@@ -1314,6 +1319,7 @@ fn build_at(
             simulator_checks,
         );
         if let Some(target) = app_target {
+            share_target::link(&target.json, &identifier, &mut registry, &mut sources);
             if let Some(entry) = crate::admit::fresh_entry(&plan, &target.json)? {
                 registry += &format!(
                     "func freshWindowLocation(_: ScreenController) -> String {{ {entry:?} }}\n"

@@ -272,7 +272,8 @@ impl Server {
             insets,
             self.paired,
             None,
-        );
+        )
+        .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(
             &self.title,
             &self.lang,
