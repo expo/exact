@@ -75,15 +75,11 @@ pub fn counted_source(source: &Path, out: &Path) -> Result<()> {
         "  action save:\n",
         "  action submitQuantity:\n    submitInvocations = submitInvocations + 1\n    save()\n  action save:\n",
     )?;
+    let variant = replace_once(&variant, "submit=save", "submit=submitQuantity")?;
     let variant = replace_once(
         &variant,
-        "input=editQuantity\n                        submit=save\n",
-        "input=editQuantity\n                        submit=submitQuantity\n",
-    )?;
-    let variant = replace_once(
-        &variant,
-        "                      text \"Quantity\"",
-        "                      text `Submits: ${submitInvocations}`\n                      text \"Quantity\"",
+        "                        text \"Quantity\"",
+        "                        text `Submits: ${submitInvocations}`\n                        text \"Quantity\"",
     )?;
     fs::write(out.join("app.contract"), variant).map_err(|error| error.to_string())?;
     Ok(())
@@ -129,7 +125,7 @@ pub fn seeded_source(source: &Path, out: &Path) -> Result<()> {
     let variant = replace_once(
         &variant,
         "input=editTitle\n",
-        "input=editTitle\n                        submit=save\n                        enterkeyhint=\"done\"\n",
+        "input=editTitle\n                          submit=save\n                          enterkeyhint=\"done\"\n",
     )?;
     let variant = replace_once(
         &variant,
@@ -148,8 +144,8 @@ pub fn without_submit_source(source: &Path, out: &Path) -> Result<()> {
         fs::read_to_string(source.join("app.contract")).map_err(|error| error.to_string())?;
     let variant = replace_once(
         &original,
-        "input=editQuantity\n                        submit=submitQuantity\n",
-        "input=editQuantity\n",
+        "\n                          submit=submitQuantity",
+        "",
     )?;
     let variant = replace_once(
         &variant,

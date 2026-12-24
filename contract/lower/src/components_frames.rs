@@ -258,6 +258,40 @@ pub(crate) fn direct_use_targets(c: &Component) -> Vec<&str> {
     out
 }
 
+/// A shared body passes the enclosing condition on to its own calls.
+pub(crate) fn grouped_calls<'a>(
+    root: &'a Component,
+    components: &BTreeMap<&'a str, (usize, &'a Component)>,
+) -> BTreeSet<&'a str> {
+    let mut seen = BTreeSet::new();
+    let mut pending = Vec::new();
+    for n in Node::walk(&root.view) {
+        if let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = n
+        {
+            if tag == "fieldset" && attrs.iter().any(|a| a.name == "disabled") {
+                for child in Node::walk(children) {
+                    if let Node::Use { name, .. } = child {
+                        pending.push(name.as_str());
+                    }
+                }
+            }
+        }
+    }
+    while let Some(name) = pending.pop() {
+        if seen.insert(name) {
+            if let Some((_, c)) = components.get(name) {
+                pending.extend(direct_use_targets(c));
+            }
+        }
+    }
+    seen
+}
+
 /// Filter `keep` to a valid acyclic DAG of depth <= 16.
 ///
 /// A kept component may reference either:
