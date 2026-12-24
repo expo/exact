@@ -355,7 +355,7 @@ Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They chan
 - Text without a text style stands 0 points below other text. A SwiftUI `Text` without a font has the body style, so write `font="-exact-body"` for the same distance.
 - Text with a height counts as a box that is not text. Text with padding or a border counts as one on the side that has it. A nested `column` or `row` is always one, whatever it contains.
 - The distance adds to the margins of the two boxes. A box with `display="none"` or `position="absolute"` takes none.
-- The value belongs to a `column` or a `row` that does not wrap, not to a grid.
+- The value belongs to a `column` or a `row` that does not wrap, not to a grid. Write it in the attribute or in a style, where the compiler sees it. It does not work as the value of a state or a `derive`.
 - On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.
 
 ## Pin a header or button on the web

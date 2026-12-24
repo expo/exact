@@ -17,7 +17,7 @@ fn a_covered_box_leaves_no_distance() {
     };
     let space = Constraints::new(300 * 64, 400 * 64);
     let spaced = ComputedStyle {
-        display: Display::Flex,
+        display: exact_core::style_ir::Display::Flex,
         flex_direction: FlexDirection::Column,
         gap: [StyleValue::SYSTEM_GAP; 2],
         ..Default::default()
