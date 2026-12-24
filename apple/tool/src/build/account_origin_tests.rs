@@ -1049,6 +1049,7 @@ fn account_origin_keeps_the_authored_profile_photo() -> Result<()> {
     ]);
     let dir = app.path();
     let ((plan, _), origin) = origin::compile_for_build(
+        None,
         &dir.join("app.contract"),
         origin::Target::Standalone(dir, false),
         false,

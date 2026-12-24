@@ -80,7 +80,11 @@ fn authored_inert_is_selected_from_the_compiled_prop() {
         let recipe = Recipe::new(kind);
         let flags: Vec<_> = recipe.swift_defines().collect();
         for markdown in [false, true] {
-            let cfgs = recipe.rust_flags(true, markdown);
+            let app = Configuration {
+                markdown,
+                ..Default::default()
+            };
+            let cfgs = recipe.rust_flags(true, Some(app));
             assert_eq!(cfgs.contains("exact_tab_images"), !kind.draws());
             assert_eq!(cfgs.contains("exact_apple_markdown"), markdown);
         }
