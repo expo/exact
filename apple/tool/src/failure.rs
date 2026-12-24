@@ -155,7 +155,7 @@ impl fmt::Display for Failure {
             | Failure::Check(m)
             | Failure::Internal(m) => f.write_str(m),
             Failure::ResidentSwift { provider, .. } => write!(f,
-                "The prebuilt iOS development host cannot load app-owned Swift `{provider}`. Build a standalone simulator app."),
+                "The prebuilt iOS development host cannot load Swift provider `{provider}`. Build a standalone simulator app."),
             Failure::Compile(error) => write!(f, "app compilation refused: {error:?}"),
             Failure::Findings(findings) | Failure::Admission(findings) => {
                 let separator = if matches!(self, Failure::Admission(_)) {
@@ -175,6 +175,18 @@ impl fmt::Display for Failure {
                 Ok(())
             }
         }
+    }
+}
+
+impl From<std::io::Error> for Failure {
+    fn from(error: std::io::Error) -> Self {
+        Self::Internal(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for Failure {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Internal(error.to_string())
     }
 }
 
