@@ -579,6 +579,7 @@ fn mobile(app: &Path, args: &str, sdk: bool) -> serde_json::Value {
     command
         .current_dir(app)
         .env("HOME", app)
+        .env("EXACT_TS_TOOLS_DIR", app)
         .env("PATH", "")
         .env_remove("EXACT_TOOLCHAIN_ROOT")
         .env("EXACT_TOOLCHAIN_ORIGIN", "http://127.0.0.1:1")

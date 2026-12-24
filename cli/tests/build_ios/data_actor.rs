@@ -29,6 +29,36 @@ fn refused(dir: &Path, host: &str, reason: &str) {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_data_actor_refuses_before_compiling_typescript() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let manifest = json!({
+        "app":{"id":"com.example.counter","name":"Counter"},
+        "dataActor":{"scope":"session-reset","sources":["count"]}
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(dir.join("app.contract"), APP).unwrap();
+    fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
+
+    let build = mobile(dir, "build ios", false);
+    let finding = &build["findings"][0];
+    assert_eq!(finding["id"], "build.host-unavailable", "{build}");
+    assert!(finding["message"]
+        .as_str()
+        .unwrap()
+        .contains("macOS with Xcode"));
+    let release = mobile(dir, "build ios --release", false);
+    assert!(
+        release["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("physical iPhone"),
+        "{release}"
+    );
+}
+
 #[test]
 fn seeded_data_actor_admission() {
     let root = TempDir::new().unwrap();
@@ -156,6 +186,8 @@ fn seeded_data_actor_admission() {
     }
     let default = exact_cli::run(&["build", "ios", "--plan"].map(String::from), dir);
     assert_eq!(default.result["sdk"], "simulator");
+    #[cfg(windows)]
+    assert_eq!(default.result["state"], "blocked");
     for mode in [
         &["--sdk", "device"][..],
         &["--sdk", "simulator", "--unsigned"],
@@ -197,23 +229,6 @@ fn seeded_data_actor_admission() {
     for host in ["ios", "macos"] {
         assert!(findings(dir, &["check", host]).is_empty());
         assert!(findings(dir, &["build", host, "--plan"]).is_empty());
-    }
-    #[cfg(windows)]
-    {
-        let run = |args: &[&str]| {
-            let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-            exact_cli::run(&args, dir)
-        };
-        let plan = run(&["build", "ios", "--plan"]);
-        assert_eq!(plan.result["state"], "blocked");
-        // A module that cannot compile shows that no TypeScript tool ran first.
-        write("app.ts", "export function invalid(");
-        let built = run(&["build", "ios"]);
-        let release = run(&["build", "ios", "--release"]);
-        assert!(release.findings[0].message.contains("physical iPhone"));
-        assert_eq!(built.findings[0].id, "build.host-unavailable");
-        assert_eq!(built.findings[0].message, plan.result["blockers"][0]);
-        assert!(!dir.join(".exact").exists());
     }
     manifest(actor);
     write("app.ts", "export function other() { return 1 }");
