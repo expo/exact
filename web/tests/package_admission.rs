@@ -175,12 +175,17 @@ fn an_installed_package_keeps_its_provider_when_it_shares_a_standard_name() {
         fragment: None,
     });
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    // Each provider lies in a folder named after its contents.
     let files: Vec<_> = fs::read_dir(out.join("exact-pkg"))
         .unwrap()
+        .flat_map(|folder| fs::read_dir(folder.unwrap().path()).unwrap())
         .map(|f| f.unwrap().path())
         .collect();
     assert!(!out.join("exact-pkg/location").exists(), "{files:?}");
-    let host = fs::read_to_string(out.join("exact-modules.mjs")).unwrap();
+    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    let (_, rest) = html.split_once("import(\"./exact-modules.").unwrap();
+    let digest = rest.split('"').next().unwrap();
+    let host = fs::read_to_string(out.join(format!("exact-modules.{digest}"))).unwrap();
     assert!(!host.contains("extension === \"location\""));
     assert!(
         files
