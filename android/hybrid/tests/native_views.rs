@@ -1154,6 +1154,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ScenePositions.kt"))
             .arg(root.join("app/src/main/java/exact/android/order/ChildOrder.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactControlsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ProgressStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WheelScrollStub.kt"))
@@ -1224,10 +1225,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .args(["--release", "17", "-cp"])
             .arg(&android_jar)
             .arg("-d")
-            .arg(&stub_classes);
-        for s in &java_stubs {
-            javac.arg(s);
-        }
+            .arg(&stub_classes)
+            .args(&java_stubs);
         let stub_out = javac.output().expect("invoke javac for JVM stubs");
         assert!(
             stub_out.status.success(),
