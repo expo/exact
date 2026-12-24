@@ -113,6 +113,8 @@ impl Motion {
             let limit = exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES;
             module = module.replace("REORDER_DROP_MAX_PAYLOAD_BYTES", &limit.to_string());
         }
+        let tiles = motion.reorder && contract::has_mounted_reorder(plan);
+        let module = crate::routes::select_template(&module, "tiles", tiles);
         let module = crate::routes::select_template(&module, "order", motion.reorder);
         let module = crate::routes::select_template(&module, "release", motion.photo_release);
         assets.insert("exact-motion.mjs".into(), module.into_bytes());

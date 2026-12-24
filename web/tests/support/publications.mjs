@@ -863,9 +863,16 @@ component App:
         headers: { 'content-type': 'text/html', 'content-security-policy': "script-src 'none'" },
       }) : undefined);
     });
-    test(`grouped reorder keeps both fixed sections (dev=${dev})`, async () => {
+    test(`grouped reorder keeps both fixed sections beside a tile grid (dev=${dev})`, async () => {
       const source = readFileSync(join(import.meta.dir,
-        '../../../contract/tests/fixtures/section-reorder.contract'), 'utf8');
+        '../../../contract/tests/fixtures/section-reorder.contract'), 'utf8')
+        .replace('  view:', `  action move(item: string, before: string?):
+    result = item + " moved"
+  view:`) + `      list id="tiles" width=208 display="flex" flex-wrap="wrap" gap=8 reorderdrop=move:
+        for tile in ["x", "y"] key=tile:
+          column width=100 height=44:
+            button "Move" reorderFor="tiles" touch-action="none" aria-label=tile
+`;
       const {result,out} = build(`grouped-order-${dev}`,source,dev);
       expect(result.exitCode,result.stdout.toString()).toBe(0);
       await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
@@ -905,6 +912,9 @@ component App:
         await alpha.evaluate(n => n.setAttribute('aria-disabled','true'));
         await page.keyboard.press('Enter');
         await check('Beta','AlphaBetaGamma');
+        await page.getByRole('button',{name:'x',exact:true}).focus();
+        for (const key of ['Space','ArrowRight','Enter']) await page.keyboard.press(key);
+        await page.getByTestId('result').filter({hasText:'x moved'}).waitFor();
       }, path => ['/motion.wasm','/exact-motion.mjs'].includes(path) ? new Response(Bun.file(join(out,path))) : undefined);
     });
     test(`a keyed list can reorder without a virtual rail (dev=${dev})`, async () => {
