@@ -104,14 +104,8 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   // The shared focus-out check requires a DOM container.
   if (options.keyTarget === window) options = { ...options, keyTarget: document };
   const ready = Promise.withResolvers();
-  // Keep percentages and parent selectors on the original canvas. Only the
-  // presentation surface is out of flow.
-  const anchor = CSS.supports('width: anchor-size(width)') && `--game-${crypto.randomUUID()}`;
-  const previousAnchor = authorCanvas.style.anchorName;
-  if (anchor) {
-    const names = getComputedStyle(authorCanvas).anchorName;
-    authorCanvas.style.anchorName = names === 'none' ? anchor : `${names}, ${anchor}`;
-  }
+  const background = [];
+  let frame;
 
   const statusBar = document.createElement('div');
   statusBar.dataset.exactReloadStatus = 'true';
@@ -180,32 +174,42 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     close: () => shell.close(),
   };
   const scale = () => Math.min(devicePixelRatio || 1, options.maxPixelRatio ?? Infinity) * (options.renderScale ?? 1);
-  // Sample again on completion so a slow surface skips intermediate sizes.
-  function resized() {
+  // Read the whole box before writing. Local offsets and dimensions let the
+  // browser apply the canvas and ancestor transforms exactly once.
+  function syncPicture() {
+    frame = requestAnimationFrame(syncPicture);
     const view = active;
-    if (!view || hold || view.resizing) return;
+    const source = getComputedStyle(authorCanvas);
     const { width, height } = authorCanvas.getBoundingClientRect();
-    if (!anchor) {
-      Object.assign(view.canvas.style, {
-        left: `${authorCanvas.offsetLeft}px`, top: `${authorCanvas.offsetTop}px`,
-        width: `${width}px`, height: `${height}px`,
-      });
+    const next = {
+      display: source.display === 'none' ? 'none' : 'block',
+      left: authorCanvas.offsetLeft + 'px',
+      top: authorCanvas.offsetTop + 'px',
+    };
+    for (const key of [
+      'boxSizing', 'width', 'height', 'borderWidth', 'borderRadius', 'padding',
+      'transformOrigin', 'transform', 'translate', 'rotate', 'scale',
+      'visibility', 'zIndex', 'opacity', 'filter', 'clipPath', 'imageRendering',
+    ]) next[key] = source[key];
+    for (const key in next) {
+      if (next[key] !== view.style?.[key]) view.canvas.style[key] = next[key];
     }
-    const size = { width, height, scale: scale() };
-    if (!width || !height || JSON.stringify(size) === JSON.stringify(view.size)) return;
-    view.size = size;
+    view.style = next;
+
+    // A busy worker gets the latest size on the next free frame.
+    if (hold || view.resizing || !width || !height) return;
+    const ratio = scale();
+    if (width === view.size?.width && height === view.size.height && ratio === view.size.scale) return;
+    view.size = { width, height, scale: ratio };
     view.resizing = true;
-    view.client.call('resize', size).catch(view.report).finally(() => {
+    view.client.call('resize', view.size).catch(view.report).finally(() => {
       view.resizing = false;
-      if (active === view) resized();
     });
   }
-  const resize = new ResizeObserver(resized);
-  resize.observe(authorCanvas);
+
   function resumeInput(swapped) {
     const queued = hold;
     hold = null;
-    resized();
     if (!queued) return;
     // Adoption already cancelled the saved contact. Keep only a new stroke
     // that began inside the hold. On refusal the old worker still owns both.
@@ -231,13 +235,6 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     const controller = new AbortController();
     const listen = (target, type, handler) =>
       target.addEventListener(type, handler, { signal: controller.signal });
-    function ratioChanged() {
-      const query = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
-      query.addEventListener('change', ratioChanged, { once: true, signal: controller.signal });
-      resized();
-    }
-    ratioChanged();
-    if (!anchor) listen(window, 'resize', resized);
     bind({
       canvas: authorCanvas, options, keys: keyMap, BRIDGE: bridge,
       held: heldCodes, contacts, buttons, listen, request, failure,
@@ -277,37 +274,39 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       }
     });
     if (warmed.shapes) read();
-    canvas.style.visibility = 'visible';
     if (old) {
+      cancelAnimationFrame(frame);
       old.canvas.remove();
       old.client.call('end').catch(() => {}).finally(() => old.client.terminate());
     } else {
+      // Only the picture should composite over the page when opacity is below one.
+      const style = authorCanvas.style;
+      for (const [key, value] of [['background-color', 'transparent'], ['background-image', 'none']]) {
+        background.push([key, style.getPropertyValue(key), style.getPropertyPriority(key)]);
+        style.setProperty(key, value, 'important');
+      }
       // Startup may span a failed build. Only live holds cross the first draw.
       for (const { action } of stillHeldActions()) send({ name: 'Pressed', 0: action }).catch(failure);
       for (const pointer of contacts.values()) {
         send({ name: 'Pointer', 0: { ...pointer, phase: { name: 'Down' } } }).catch(failure);
       }
     }
+    syncPicture();
     ready.resolve(handle);
     resumeInput(true);
   }
 
-  authorCanvas.tabIndex = authorCanvas.tabIndex < 0 ? 0 : authorCanvas.tabIndex;
+  const previousTabIndex = authorCanvas.getAttribute('tabindex');
+  if (authorCanvas.tabIndex < 0) authorCanvas.tabIndex = 0;
 
   async function warmCandidate(genInfo) {
     const { gen, wasmUrl, schemaUrl } = genInfo;
     const canvas = document.createElement('canvas');
     canvas.dataset.exactReloadGen = String(gen);
     Object.assign(canvas.style, {
-      all: 'initial', position: 'absolute', pointerEvents: 'none', visibility: 'hidden',
-      zIndex: getComputedStyle(authorCanvas).zIndex,
+      all: 'initial', position: 'absolute', pointerEvents: 'none', display: 'none',
+      borderStyle: 'solid', borderColor: 'transparent',
     });
-    if (anchor) {
-      canvas.style.positionAnchor = anchor;
-      canvas.style.inset = 'anchor(top) auto auto anchor(left)';
-      canvas.style.width = 'anchor-size(width)';
-      canvas.style.height = 'anchor-size(height)';
-    }
     authorCanvas.after(canvas);
     const offscreen = canvas.transferControlToOffscreen();
     const client = createWorkerClient('/dev/web-worker.mjs');
@@ -472,7 +471,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       heldCodes.clear();
       buttons.clear();
       contacts.clear();
-      resize.disconnect();
+      cancelAnimationFrame(frame);
       listeners.abort();
       ready.reject(new Error('session closed; fix: open a new game'));
       sse.removeEventListener('generation', onGeneration);
@@ -482,7 +481,16 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       active?.canvas?.remove();
       active = null;
       statusBar.remove();
-      if (anchor) authorCanvas.style.anchorName = previousAnchor;
+      for (const saved of background) authorCanvas.style.setProperty(...saved);
+      if (authorCanvas.getAttribute('tabindex') !== '0' || previousTabIndex === '0') return;
+      if (previousTabIndex === null && document.activeElement === authorCanvas) {
+        // Removing the temporary tab stop immediately would also drop focus.
+        authorCanvas.tabIndex = -1;
+        authorCanvas.addEventListener('blur', () => {
+          if (authorCanvas.tabIndex === -1) authorCanvas.removeAttribute('tabindex');
+        }, { once: true });
+      } else if (previousTabIndex === null) authorCanvas.removeAttribute('tabindex');
+      else authorCanvas.setAttribute('tabindex', previousTabIndex);
     },
   };
   return shell;

@@ -108,6 +108,7 @@ try {
     args: ['--headless=new', ...chromiumSandboxArgs()],
   });
   const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  const nextFrame = page => page.evaluate(() => new Promise(requestAnimationFrame));
   // A missing page file can leave the first tab on the fallback canvas.
   for (const [initial, width] of [['  ', 100], [undefined, 50]]) {
     const startup = startWebReloadServer({
@@ -142,16 +143,17 @@ try {
       await waiting.waitForFunction(() => window.__exactReload?.activeGen() === 1);
       assert.equal(await waiting.title(), 'Ready', 'the repaired entry must replace the fallback page');
       await waiting.setViewportSize({ width: 680, height: 500 });
+      await nextFrame(waiting);
       const boxes = await waiting.locator('canvas').evaluateAll(canvases => canvases.map(c => {
         const { x, y, width, height } = c.getBoundingClientRect();
         return [x, y, width, height];
       }));
       assert.deepEqual(boxes[0].slice(2), [680 * width / 100, 200], 'the canvas width must resolve against its original parent');
       assert.deepEqual(boxes[1], boxes[0], 'the presentation must cover exactly the input canvas');
-      // The page's own background shows through only if its canvas is above the picture.
+      // Check the drawn game against both the white page and the magenta placeholder.
       const { rgba } = decodePng(await waiting.locator('canvas').first().screenshot());
       const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4);
-      assert(!pixels.includes(0xffff00ff), 'the picture must cover the background of the input canvas');
+      assert(!pixels.includes(0xffff00ff) && pixels.some(c => c !== 0xffffffff), 'the picture must cover the input canvas');
     } finally {
       await waiting.close();
       startup.stop();
@@ -581,8 +583,8 @@ try {
     return surface.width === w && surface.height === h;
   }, [width, height], { timeout: 5000 });
   await hud.setViewportSize({ width: 680, height: 430 });
-  assert.deepEqual(await bounds(), [[680, 430], [680, 430]]);
   await surfaceAt(680, 430);
+  assert.deepEqual(await bounds(), [[680, 430], [680, 430]]);
   const metrics = await context.newCDPSession(hud);
   await metrics.send('Emulation.setDeviceMetricsOverride', {
     width: 680, height: 430, deviceScaleFactor: 2, mobile: false,
@@ -603,13 +605,7 @@ try {
     };
     for (const width of [630, 600, 560]) {
       document.body.style.width = width + 'px';
-      await new Promise(resolve => {
-        const observer = new ResizeObserver(() => {
-          observer.disconnect();
-          resolve();
-        });
-        observer.observe(document.querySelector('canvas'));
-      });
+      await new Promise(requestAnimationFrame);
     }
     Worker.prototype.postMessage = send;
     for (const call of held) call.send();
@@ -728,6 +724,7 @@ try {
       document.body.style.width = '660px';
       document.body.style.height = '430px';
     });
+    await nextFrame(hud);
     const next = axis === 'width' ? 660 : 430;
     assert.deepEqual(await bounds(), [[next, next / ratio], [next, next / ratio]]);
     await hud.evaluate(() => window.__exactReload.close());
@@ -745,6 +742,135 @@ try {
     document.body.style.height = '430px';
   });
   assert.deepEqual(await bounds(), [[300, 150], [300, 150]]);
+  // A grid item keeps its place, focus and pointer handlers. Only the picture is out of flow.
+  await hud.mouse.move(670, 420);
+  await hud.evaluate(async () => {
+    window.__exactReload.close();
+    const input = document.querySelector('canvas');
+    Object.assign(input, { id: 'player', width: 640, height: 360 });
+    input.style.cssText = 'anchor-name:--player; background-image:linear-gradient(magenta, magenta) !important';
+    document.body.style.cssText = 'display:grid;align-content:start;background:white';
+    const sheet = document.createElement('style');
+    sheet.textContent = `
+      body > #player { width:640px; height:auto; margin:auto; transform-origin:0 0;
+        background-color:lime; z-index:1; image-rendering:pixelated }
+      @media(max-width:500px) { body > #player { width:100% } }
+      .capped #player { width:100%; max-width:640px }
+      .framed #player { box-sizing:border-box; height:360px; border:20px solid white; padding:10px; border-radius:24px }
+      .small #player { transform:scale(.5) }
+      .moving #player { transition:width 1s linear, opacity 500ms linear }
+      .collapsed #player { display:none }
+      .covered { visibility:hidden }
+      .opening { transition:visibility 500ms 500ms }
+      [aria-hidden=true] #player { visibility:hidden; filter:blur(2px); clip-path:inset(5px) }
+      #player:focus { z-index:3 }
+      #player:hover { z-index:4; opacity:.35 }`;
+    document.head.append(sheet);
+    const { open } = await import('./host.mjs');
+    const supports = CSS.supports;
+    CSS.supports = () => false;
+    try { await open(input); } finally { CSS.supports = supports; }
+  });
+  const player = hud.locator('#player');
+  const panel = name => hud.evaluate(name => { document.body.className = name; }, name);
+  const checkPicture = async expected => {
+    await nextFrame(hud);
+    if (expected.width) await surfaceAt(expected.width * 2, expected.height * 2);
+    const [input, picture] = await hud.evaluate(() => [...document.querySelectorAll('canvas')].map(canvas => {
+      const { x, y, width, height } = canvas.getBoundingClientRect();
+      const { visibility, zIndex, opacity, imageRendering, filter, clipPath, paddingTop, borderRadius } = getComputedStyle(canvas);
+      return {
+        x, y, width, height, clientWidth: canvas.clientWidth, clientHeight: canvas.clientHeight,
+        boxes: canvas.getClientRects().length, visibility, zIndex, opacity, imageRendering, filter, clipPath,
+        paddingTop, borderRadius,
+      };
+    }));
+    for (const [key, value] of Object.entries(expected)) assert.equal(input[key], value, key);
+    assert.deepEqual(picture, input);
+  };
+  await player.focus();
+  await checkPicture({ zIndex: '3', imageRendering: 'pixelated' });
+  await player.blur();
+  await checkPicture({ zIndex: '1' });
+  await panel('collapsed');
+  await checkPicture({ boxes: 0 });
+  await hud.evaluate(() => { document.body.ariaHidden = 'true'; });
+  await panel('');
+  await checkPicture({ boxes: 1, visibility: 'hidden', filter: 'blur(2px)', clipPath: 'inset(5px)' });
+  await hud.evaluate(() => { document.body.ariaHidden = null; });
+  await checkPicture({ visibility: 'visible', filter: 'none', clipPath: 'none' });
+  await panel('covered');
+  await checkPicture({ visibility: 'hidden' });
+  await hud.evaluate(async () => {
+    document.body.className = 'opening';
+    const [reveal] = document.body.getAnimations();
+    await reveal.ready;
+    reveal.finish();
+  });
+  await checkPicture({ visibility: 'visible' });
+  const pixel = async () => {
+    const clip = { x: 200, y: 120, width: 1, height: 1, scale: 0.5 };
+    const { data } = await metrics.send('Page.captureScreenshot', { clip });
+    return [...decodePng(Buffer.from(data, 'base64')).rgba.slice(0, 3)];
+  };
+  const opaque = await pixel();
+  await player.hover();
+  await checkPicture({ zIndex: '4', opacity: '0.35' });
+  const hover = await pixel();
+  assert(opaque.some(c => c < 240) && hover.every((c, i) => Math.abs(c - (opaque[i] * .35 + 255 * .65)) <= 2),
+    `expected one layer at 35% over white, got ${hover} from ${opaque}`);
+  await hud.mouse.move(670, 420);
+  await checkPicture({ zIndex: '1', opacity: '1' });
+  const frame = (width, height) => checkPicture({ width, height });
+  for (const width of [680, 320, 800]) {
+    await metrics.send('Emulation.setDeviceMetricsOverride', { width, height: 430, deviceScaleFactor: 2, mobile: false });
+    await frame(Math.min(640, width), width === 320 ? 180 : 360);
+  }
+  await panel('capped');
+  await checkPicture({ width: 640, height: 360, x: 80 });
+  await panel('framed');
+  await checkPicture({ width: 640, height: 360, clientWidth: 600, clientHeight: 320, paddingTop: '10px', borderRadius: '24px' });
+  await panel('framed small');
+  await frame(320, 180);
+  await panel('small');
+  await frame(320, 180);
+  await hud.evaluate(() => { document.body.style.transform = 'scale(.5)'; });
+  await frame(160, 90);
+  await hud.evaluate(() => { document.body.style.transform = ''; });
+  await panel('moving');
+  const halfway = (key, value, time) => player.evaluate(async (input, [key, value, time]) => {
+    input.getBoundingClientRect();
+    input.style[key] = value;
+    const transition = input.getAnimations().find(a => a.transitionProperty === key);
+    transition.pause();
+    await transition.ready;
+    transition.currentTime = time;
+  }, [key, value, time]);
+  await halfway('width', '320px', 500);
+  await frame(480, 270);
+  await player.evaluate(input => input.getAnimations()[0].finish());
+  await frame(320, 180);
+  await halfway('opacity', '0', 250);
+  await checkPicture({ zIndex: '1', opacity: '0.5' });
+  await player.focus();
+  await checkPicture({ zIndex: '3', opacity: '0.5' });
+  const restored = await player.evaluate(input => {
+    window.__exactReload.close();
+    const focused = document.activeElement === input;
+    const index = input.tabIndex;
+    input.blur();
+    return [focused, index, input.hasAttribute('tabindex'), input.parentElement === document.body,
+      input.style.anchorName, document.querySelectorAll('canvas').length];
+  });
+  assert.deepEqual(restored, [true, -1, false, true, '--player', 1]);
+  await panel('');
+  await player.evaluate(input => { input.style.opacity = input.style.width = ''; });
+  assert.deepEqual(await pixel(), [255, 0, 255]);
+  await player.evaluate(async input => {
+    input.tabIndex = -1;
+    const { open } = await import('./host.mjs');
+    await open(input);
+  });
   // Closing while a replacement finishes its draw also cancels the navigation.
   await hud.evaluate(() => {
     const send = Worker.prototype.postMessage;
@@ -757,6 +883,7 @@ try {
   server.broadcast('generation', { ...info, gen: 12, digest: 'closing', pageDigest: 'new' });
   await hud.waitForFunction(() => !window.original || window.__exactReload.events.some(e => e.gen === 12));
   assert(await hud.evaluate(() => window.original && !window.__exactReload.events.at(-1).ok));
+  assert.equal(await player.getAttribute('tabindex'), '-1');
   await hud.close();
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(consoleErrors, []);
