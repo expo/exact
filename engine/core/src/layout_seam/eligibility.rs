@@ -404,9 +404,6 @@ pub fn solver_gaps(
     for (node, b) in boxes.iter().enumerate() {
         let parent = layout_parent(node);
         let choices = positions(node);
-        let absolute = choices.map_or(b.position == 2 || b.position == 4, |mask| {
-            mask & (4 | 16) != 0
-        });
         if choices.map_or(b.position == 1, |mask| mask & 2 != 0)
             && b.has(BLOCK_OFFSET)
             && parent.is_some_and(|p| boxes[p].has(AUTO_HEIGHT))
@@ -414,7 +411,8 @@ pub fn solver_gaps(
             gap("layout.positioned-percent-block-offset");
         }
         if has_grid {
-            let may_flow = choices.map_or(!absolute, |mask| mask != 4);
+            // Absolute and fixed boxes take no grid track.
+            let may_flow = choices.unwrap_or(1 << b.position) & !(4 | 16) != 0;
             if let Some(p) = parent.filter(|_| may_flow && b.display != Display::None) {
                 in_flow[p] += 1;
             }
