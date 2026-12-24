@@ -8,10 +8,23 @@ use std::collections::BTreeMap;
 
 const DIR: &str = "exact-texts";
 
-// The compiler bakes only keys used by runtime calls. A clock alone can
-// select locale names without contributing any messages.
+// Only standalone names follow the format slot in live expressions. Keep
+// other constant formats in the initial document.
+pub(crate) fn writes(plan: &Plan) -> impl Iterator<Item = u32> {
+    let locale = plan.locale.filter(|_| !plan.texts.is_empty());
+    let format = plan.format.filter(|_| {
+        plan.locales.len() > 1
+            && (!plan.date_styles.is_empty()
+                || plan
+                    .strings
+                    .iter()
+                    .any(|s| s == "weekday" || s == "weekday-narrow"))
+    });
+    locale.into_iter().chain(format).map(|id| id.0)
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    !plan.texts.is_empty() || plan.format.is_some()
+    writes(plan).next().is_some()
 }
 
 pub(crate) fn document<'a>(plan: &'a Plan, declared: Option<&'a str>) -> (&'a str, bool) {
@@ -26,10 +39,7 @@ pub(crate) fn loads(plan: &Plan) -> bool {
 }
 
 fn slots<'a>(plan: &'a Plan) -> impl Iterator<Item = usize> + 'a {
-    let ids = [plan.locale.filter(|_| !plan.texts.is_empty()), plan.format];
-    ids.into_iter()
-        .flatten()
-        .filter_map(|id| crate::resource::slots(plan).iter().position(|&s| s == id.0))
+    writes(plan).filter_map(|id| crate::resource::slots(plan).iter().position(|&s| s == id))
 }
 
 fn slot(plan: &Plan) -> Option<usize> {
