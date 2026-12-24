@@ -269,10 +269,6 @@ pub(crate) fn android_command(plan: &Plan) -> Option<String> {
                             "cannot receive `postMessage`. Remove the call or name a canvas".into(),
                         )
                     }
-                    name @ ("navigate" | "stopLoading" | "traverseHistory" | "openDevTools"
-                    | "captureScreenshot") => {
-                        return Some(format!("cannot run `{name}`. Remove the call"))
-                    }
                     _ => {}
                 }
             }

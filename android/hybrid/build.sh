@@ -1191,6 +1191,10 @@ compile_host() {
             InputEditTextStubKt.class GrowingFieldStubKt.class FieldLengthStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class
     )
+    if [ "$has_frames" = 0 ]; then
+        rm -f "$stage/classes/exact/android/ExactFrameHostStubKt.class" \
+            "$stage/classes/exact/android/ExactFrameHost.class"
+    fi
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi

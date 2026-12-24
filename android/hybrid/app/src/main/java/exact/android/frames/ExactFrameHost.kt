@@ -18,17 +18,21 @@ import kotlin.math.roundToInt
 internal const val WEB_FRAMES = true
 private const val KIND_FRAME = 11
 
+internal val SceneState.frames get() = videoTailHook as? ExactFrameHost
+
 internal class ExactFrameHost(
     private val root: FrameLayout,
     private val scene: SceneState,
     private val canvas: ExactCanvasView,
     private val loaded: (Long, Int, Int, String) -> Unit,
-) {
+) : (ByteBuffer) -> Unit {
+    private val applyVideo = scene.videoTailHook
     private val pages = mutableMapOf<Int, FrameDocument>()
     private val mounts = mutableMapOf<Int, Mount>()
     private val reloads = mutableListOf<Int>()
 
-    fun read(buf: ByteBuffer) {
+    override fun invoke(buf: ByteBuffer) {
+        applyVideo?.invoke(buf)
         while (buf.remaining() >= 4) {
             when (buf.getInt(buf.position())) {
                 0x46575845 -> { // EXWF

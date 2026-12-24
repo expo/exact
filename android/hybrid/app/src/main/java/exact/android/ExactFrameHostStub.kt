@@ -4,13 +4,14 @@ import android.widget.FrameLayout
 import java.nio.ByteBuffer
 
 internal const val WEB_FRAMES = false
+internal val SceneState.frames: ExactFrameHost? get() = null
 
 @Suppress("UNUSED_PARAMETER")
 internal class ExactFrameHost(
     root: FrameLayout, scene: SceneState, canvas: ExactCanvasView,
     loaded: (Long, Int, Int, String) -> Unit,
-) {
-    fun read(buf: ByteBuffer) {}
+) : (ByteBuffer) -> Unit {
+    override fun invoke(buf: ByteBuffer) {}
     fun clear(hard: Boolean) {}
     fun pause(paused: Boolean) {}
     fun sync() {}

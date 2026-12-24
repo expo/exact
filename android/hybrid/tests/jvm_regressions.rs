@@ -582,6 +582,7 @@ object PlainStubParityTest {
                 "getTextSelectHandle",
                 "syncSelection",
                 "fieldTheme",
+                "ExactFrameHost",
                 "FieldSchemeStubKt",
                 "caretColor",
                 "ProgressStubKt",
