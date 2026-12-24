@@ -123,22 +123,39 @@ MainActor.assumeIsolated {
     shown, selector: #selector(Observer.shown),
     name: NSPopover.didShowNotification, object: nil)
   defer { NotificationCenter.default.removeObserver(shown) }
-  @MainActor func open() -> (NSDatePicker, NSButton) {
+  @MainActor func open(button title: String = String(localized: "Done")) -> (NSDatePicker, NSButton)
+  {
     shown.panel = nil
     tap(time)
     wait { shown.panel != nil }
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
     let all = views(shown.panel!.contentViewController!.view)
     let field = all.compactMap { $0 as? NSDatePicker }.first!
-    let done = all.compactMap { $0 as? NSButton }.first { $0.title == "Done" }!
+    let button = all.compactMap { $0 as? NSButton }.first { $0.title == title }!
     precondition(field.datePickerElements == .hourMinute && field.timeZone == .gmt)
-    return (field, done)
+    return (field, button)
   }
   @MainActor func tap(_ button: NSButton) {
     button.sendAction(button.action, to: button.target)
   }
   update("")
   empty()
+  let (edited, cancel) = open(button: String(localized: "Cancel"))
+  let editor = edited.window!
+  precondition(editor.firstResponder === edited)
+  edited.dateValue = Date(timeIntervalSince1970: 3660)
+  tap(cancel)
+  wait { !editor.isVisible }
+  empty()
+  for anchor in [time as NSView, window.contentView!] {
+    let (field, hidden) = open()
+    let popover = field.window!
+    anchor.isHidden = true
+    tap(hidden)
+    empty()
+    wait { !popover.isVisible }
+    anchor.isHidden = false
+  }
   let (draft, cancelled) = open()
   let panel = draft.window!
   draft.dateValue = Date(timeIntervalSince1970: 3660)
@@ -181,9 +198,12 @@ MainActor.assumeIsolated {
   host.events.removeAll()
   empty()
   update(minute)
-  precondition(
-    !time.title.isEmpty && time.image == nil && time.cell?.accessibilityValue() as? String == minute
-  )
+  precondition(!time.title.isEmpty && time.cell?.accessibilityValue() as? String == time.title)
+  update("13:30")
+  let title = Date(timeIntervalSince1970: 48600).formatted(
+    Date.FormatStyle(date: .omitted, time: .shortened, timeZone: .gmt))
+  precondition(time.image == nil && time.title == title)
+  precondition(time.cell?.accessibilityValue() as? String == title)
   let (_, saved) = open()
   update("")
   empty()

@@ -1415,8 +1415,20 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
         .status()
         .unwrap()
         .success());
-    for zone in ["America/Los_Angeles", "Pacific/Kiritimati"] {
+    let french = dir.path().join("fr.lproj");
+    std::fs::create_dir(&french).unwrap();
+    std::fs::create_dir(dir.path().join("en.lproj")).unwrap();
+    std::fs::write(
+        french.join("Localizable.strings"),
+        r#""Cancel" = "Annuler"; "Done" = "Terminé";"#,
+    )
+    .unwrap();
+    for (zone, language) in [
+        ("America/Los_Angeles", "(en)"),
+        ("Pacific/Kiritimati", "(fr)"),
+    ] {
         assert!(Command::new(&bin)
+            .args(["-AppleLanguages", language, "-AppleLocale", "en_US"])
             .env("TZ", zone)
             .status()
             .unwrap()

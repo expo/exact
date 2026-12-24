@@ -19,6 +19,11 @@ final class MacTimePicker: NSButton, NSPopoverDelegate {
     super.viewWillMove(toWindow: newWindow)
   }
 
+  override func viewDidHide() {
+    super.viewDidHide()
+    close()
+  }
+
   func configure(
     _ view: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ disabled: Bool, _ label: String,
     _ testId: String?
@@ -39,18 +44,20 @@ final class MacTimePicker: NSButton, NSPopoverDelegate {
     generation = node.generation
     value = time
     isEnabled = !disabled && !time.emptyRange
-    title = time.timeTitle ?? ""
+    let caption = time.timeTitle
+    title = caption ?? ""
     image = time.valid ? nil : NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
     imagePosition = time.valid ? .noImage : .imageOnly
     setAccessibilityLabel(label)
     setAccessibilityIdentifier(testId ?? "")
     cell?.setAccessibilityLabel(label)
     cell?.setAccessibilityIdentifier(testId ?? "")
-    cell?.setAccessibilityValue(time.valid ? PickerValue.display(time.chosen, isTime: true) : nil)
+    cell?.setAccessibilityValue(caption)
   }
 
   private var activeHost: SessionView? {
-    guard isEnabled, window != nil, let host, host.views[nodeId] === self,
+    guard isEnabled, window != nil, !isHiddenOrHasHiddenAncestor, let host,
+      host.views[nodeId] === self,
       let snapshot = host.snapshot, !snapshot.inert(nodeId),
       snapshot.acceptsTarget(nodeId, generation: generation)
     else { return nil }
@@ -71,9 +78,10 @@ final class MacTimePicker: NSButton, NSPopoverDelegate {
 
     let panel = NSPopover()
     let cancel = NSButton(
-      title: "Cancel", target: panel, action: #selector(NSPopover.performClose(_:)))
+      title: String(localized: "Cancel"), target: panel,
+      action: #selector(NSPopover.performClose(_:)))
     cancel.keyEquivalent = "\u{1b}"
-    let done = NSButton(title: "Done", target: self, action: #selector(accept))
+    let done = NSButton(title: String(localized: "Done"), target: self, action: #selector(accept))
     done.keyEquivalent = "\r"
     let content = NSStackView(views: [field, NSStackView(views: [cancel, done])])
     content.orientation = .vertical
