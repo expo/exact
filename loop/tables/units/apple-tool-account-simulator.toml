@@ -22,6 +22,7 @@ paths = [
   "contract/corpus/segments.contract",
   "contract/tests/fixtures/account",
   "contract/tests/fixtures/section-reorder.contract",
+  "contract/tests/fixtures/tap-positions.contract",
   "delivery/tests/common",
   "host/macos/tests/mail/clip.mp4",
   "kernel/tables/schema.json",
