@@ -242,7 +242,18 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
                 probe.slots.insert(id as u32, Expr::Unit);
             }
         }
-        crate::regions::emitted_handlers(plan).any(|id| probe.handler(plan, id).is_err())
+        if plan.facts.route_arms.is_none() {
+            return crate::regions::emitted_handlers(plan)
+                .any(|id| probe.handler(plan, id).is_err());
+        }
+        // A sibling can have a scalar action but a label only turns can update.
+        let mut census = crate::census::Census::default();
+        plan.view_nodes()
+            .filter(|(_, node)| crate::regions::emitted_node(plan, node))
+            .any(|(site, _)| {
+                probe.node(plan, NodesId(site as u32), "", None, false, &mut census);
+                !census.refusals.is_empty()
+            })
     })
 }
 
@@ -270,7 +281,9 @@ impl Active {
         let mut marked = false;
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
-            if crate::projection::props::fixed_markup(plan, &node, &binding) {
+            if crate::projection::props::fixed_markup(plan, &node, &binding)
+                || plan.facts.route_arms.is_some() && !depends_on_route(plan, binding.expr)
+            {
                 census.record(format!("binding {}", id.0), "markup");
                 continue;
             }
@@ -1331,6 +1344,15 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
 pub(crate) fn depends(plan: &Plan, code: Code) -> bool {
     !access(plan, code, Opcode::LoadSlot).is_disjoint(writable(plan))
 }
+
+pub(crate) fn depends_on_route(plan: &Plan, code: Code) -> bool {
+    let writes = plan
+        .facts
+        .validation_writes
+        .get_or_init(|| stores(plan, crate::regions::codes(plan), false));
+    !access(plan, code, Opcode::LoadSlot).is_disjoint(writes)
+}
+
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.

@@ -372,10 +372,6 @@ pub(crate) fn project(
                 let direct = select_actions && !active::needs_turns(&projection_plan);
                 if direct {
                     admission::admit_static(&projection_plan, map, app, census)?;
-                    // Only a sibling can write the state shown by a read-only page.
-                    census.native = regions::handler_count(&projection_plan) == 0
-                        && !projection::nodes::controlled(&projection_plan)
-                        && plan.timers.is_empty();
                 }
                 let live_page = live_page && !direct;
                 census.mixed |= census.native || direct;

@@ -204,6 +204,73 @@ require('node:assert/strict').deepEqual(walk(root), ['Run', '1']);
     );
 }
 
+fn sibling_read(init: &str, action: &str, label: &str) -> String {
+    let source = MIXED
+        .replace(
+            "  action run:",
+            &format!("  state other = {init}\n  action run:"),
+        )
+        .replace("if count < 3:\n      count = count + 1", action)
+        .replace("      else:", &format!("        text {label}\n      else:"));
+    format!("type P = {{ n: number }}\n{source}")
+}
+
+fn check_fixed_label(app: &str) {
+    let (_temp, mut request) = fixture(app);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["counter/index.html"]).unwrap();
+    assert!(html.contains(">7<"));
+    assert_eq!(
+        component_dom::extract_scripts(html),
+        script(MIXED, "/counter/", false)
+    );
+}
+
+const RECORD_WRITE: &str = "other = other with { n: other.n + 1 }";
+
+#[test]
+fn a_direct_sibling_keeps_a_record_field_in_markup() {
+    check_fixed_label(&sibling_read("P(n=7)", RECORD_WRITE, "other.n.toString()"));
+}
+
+#[test]
+fn a_direct_sibling_keeps_a_scalar_written_elsewhere_in_markup() {
+    check_fixed_label(&sibling_read(
+        "7",
+        "if other < 9:\n      other = other + 1",
+        "other.toString()",
+    ));
+}
+
+#[test]
+fn a_sibling_can_need_turns_for_its_label() {
+    for (app, before, after) in [
+        (
+            MIXED.replace("      else:", "        text count.toFixed(2)\n      else:"),
+            "0.00",
+            "1.00",
+        ),
+        (
+            sibling_read("P(n=7)", RECORD_WRITE, "(other.n + count).toString()"),
+            "7",
+            "8",
+        ),
+    ] {
+        component_dom::run(
+            &page(&app, "/counter/", false),
+            &format!(
+                r#"
+const assert = require('node:assert/strict');
+assert.deepEqual(walk(root), ['Add', '0', '{before}']);
+buttons(root)[0].onclick(ev());
+assert.deepEqual(walk(root), ['Add', '1', '{after}']);
+"#
+            ),
+        );
+    }
+}
+
 #[test]
 fn direct_siblings_still_refuse_repeated_buttons() {
     let button = r#"button "Add" press=add"#;
