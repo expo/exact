@@ -307,7 +307,9 @@ extension SessionView {
         let route = UInt32(exactly: parent.tag), let row = chrome(route)
       else { return original }
       let id = node == route ? row.scroll : node
-      guard row.large == 1, row.scroll == id, row.bar != 2, row.mode != 2 else { return original }
+      guard row.title_mode == 1, row.scroll == id, row.bar != 2, row.mode != 2 else {
+        return original
+      }
       let rect = box == nil ? original : placement(route)?.1 ?? .zero
       guard rect.minY > 0, rect.minY == parent.safeAreaInsets.top,
         let clip: ExactSceneClipRect = snapshot?.row(id, .cliprect),
@@ -341,7 +343,7 @@ extension SessionView {
     // The choice of a navigation list and its clip can change with no layout delta.
     func addTitleFrames(_ revision: Revision, _ frames: inout [UInt32]) {
       func select(_ row: ExactSceneChrome?) {
-        guard let row, row.large == 1, row.scroll != 0 else { return }
+        guard let row, row.title_mode == 1, row.scroll != 0 else { return }
         frames.append(row.scroll)
         if views[row.node] is SceneBox {
           frames.append(row.node)
@@ -360,8 +362,8 @@ extension SessionView {
       for row in revision.chrome {
         let old = chrome(row.node)
         if let old,
-          (old.large, old.bar, old.mode, old.scroll, old.header) == (
-            row.large, row.bar, row.mode, row.scroll, row.header
+          (old.title_mode, old.bar, old.mode, old.scroll, old.header) == (
+            row.title_mode, row.bar, row.mode, row.scroll, row.header
           )
         {
           continue

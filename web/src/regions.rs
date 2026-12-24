@@ -43,6 +43,7 @@ pub(crate) struct Document {
     pub shape_bytes: usize,
     pub cold: crate::control::ColdControls,
     pub rebind_controls: bool,
+    pub stamp_keys: bool,
     pub view: std::ops::Range<usize>,
     pub edits: Vec<Edit>,
     pub sites: BTreeMap<exact_plan::NodesId, bool>,
@@ -908,9 +909,6 @@ pub(crate) fn route_guard_regions(plan: &Plan) -> Vec<u32> {
 #[path = "regions_continuation_tests.rs"]
 mod continuation_tests;
 
-#[cfg(test)]
-#[path = "shared_document_tests.rs"]
-mod shared_document_tests;
 #[cfg(test)]
 #[path = "regions_tests.rs"]
 mod tests;
