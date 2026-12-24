@@ -457,6 +457,7 @@ grow = [
   [4, "The web publisher leaves the position of a dialog to the browser, also under a progressive blur."],
   [16, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [46, "Apps can disable a group of controls while keeping the first legend usable and applying each control’s enabled state to styles, keyboard navigation and submission."],
+  [17, "Routed pages share removed row paths when they have no local state and include the saved reply scan only when a cold patch needs it."],
 ]
 
 [[piece]]
