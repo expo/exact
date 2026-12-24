@@ -751,17 +751,26 @@ fn seeded_scoped_rules_and_jar_metadata() {
             "{error}"
         );
     }
-    library(b"-keep class sdk.Bridge { *; }");
+    library(b"-keep, allowoptimization class sdk.Bridge, sdk.Model { *; }");
     crate::check_manifests(&plan, &root, 29).unwrap();
     stage_android_native_views(&plan, &root, &out).unwrap();
     let inventory: serde_json::Value =
         serde_json::from_slice(&fs::read(out.join("ExactLibraries.json")).unwrap()).unwrap();
     let groups = inventory["rules"].as_array().unwrap();
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("ExactKeep.json")).unwrap()).unwrap();
+    assert_eq!(receipt[1], serde_json::json!(["sdk.Bridge", "sdk.Model"]));
+    let archive = inventory["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["path"] == "lib.aar")
+        .unwrap();
     assert_eq!(groups.len(), 2);
     for group in groups {
         assert_eq!(
             group["scope"],
-            serde_json::json!([inventory["artifacts"][0]["jars"]["classes.jar"]])
+            serde_json::json!([archive["jars"]["classes.jar"]])
         );
     }
     let rules = groups
@@ -771,7 +780,7 @@ fn seeded_scoped_rules_and_jar_metadata() {
         .collect::<Vec<_>>()
         .join("\n");
     for text in [
-        "-keep class sdk.Bridge { *; }",
+        "class sdk.Bridge, sdk.Model { *; }",
         "allowoptimization",
         "sdk.Model",
         "extends sdk.Model",

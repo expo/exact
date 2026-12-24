@@ -55,20 +55,34 @@ impl Runtime {
         let mut required = BTreeSet::new();
         for group in &self.rules {
             for (head, spec) in &group.directives {
-                let mut words = head.split_whitespace();
-                if !matches!(words.next(), Some("-keep" | "-keep,allowoptimization"))
-                    || !matches!(words.next(), Some("class" | "interface" | "enum"))
-                    || words.next().is_some()
+                let Some((options, kind)) = head.trim_end().rsplit_once(char::is_whitespace) else {
+                    continue;
+                };
+                let mut options = options.split(',').map(str::trim);
+                let names = spec.split('{').next().unwrap();
+                if !matches!(kind, "class" | "interface" | "enum")
+                    || options.next() != Some("-keep")
+                    || !options.all(|s| {
+                        matches!(
+                            s,
+                            "allowoptimization" | "allowaccessmodification" | "includecode"
+                        )
+                    })
+                    || names.contains('!')
+                    || names
+                        .split_whitespace()
+                        .any(|s| matches!(s, "extends" | "implements"))
                 {
                     continue;
                 }
-                let name = spec.split('{').next().unwrap().trim();
-                if group
-                    .scope
-                    .iter()
-                    .any(|id| self.classes[id].iter().any(|class| class == name))
-                {
-                    required.insert(name);
+                for name in names.split(',').map(str::trim) {
+                    if group.scope.iter().any(|id| {
+                        self.classes[id]
+                            .binary_search_by(|class| class.as_str().cmp(name))
+                            .is_ok()
+                    }) {
+                        required.insert(name);
+                    }
                 }
             }
         }
