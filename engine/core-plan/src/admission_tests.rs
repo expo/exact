@@ -1248,3 +1248,38 @@ component App:
             .is_err()
     );
 }
+
+pub(super) fn clip_rows() -> [&'static str; 5] {
+    let clip_keys = [
+        "node.SvgDefs",
+        "node.SvgClipPath",
+        "style.clip_path",
+        "style.svg_mask",
+        "node.SvgMask",
+    ];
+    let clip = contract::compile(
+        r##"component App:
+  view:
+    svg width=12 height=12:
+      defs:
+        clipPath id="c":
+          circle r=2
+      g clip-path="url(#c)"
+      mask id="m":
+        rect width=4 height=4 fill="#fff"
+      circle r=2 mask="url(#m)"
+"##,
+    )
+    .unwrap();
+    let clip = DYNAMIC
+        .admit_on(AdmissionHost::UIKit, &clip, |_, _| {})
+        .unwrap();
+    for key in clip_keys {
+        assert_eq!(clip.used[key], 1);
+        assert_eq!(
+            clip.missing.contains_key(key),
+            cfg!(all(exact_core_product, not(exact_vector_clips)))
+        );
+    }
+    clip_keys
+}
