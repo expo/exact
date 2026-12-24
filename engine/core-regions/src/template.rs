@@ -697,7 +697,7 @@ fn arm_flags(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsId)
         .visit_inputs
         .iter()
         .filter_map(|input| p.slot(input.slot).owner);
-    for start in roots.chain(visits).chain(p.timed_arms()) {
+    for start in roots.chain(visits) {
         for arm in core::iter::successors(Some(start), |&a| p.region(p.arm(a).region).arm) {
             if !arms.mark(arm.0 as usize, ArmFlags::SCOPED) {
                 break;
@@ -734,6 +734,13 @@ fn sole(tree: &Topology, p: &Plan, group: Group) -> Option<u32> {
 }
 
 impl Forest {
+    /// Retain the enclosing row positions for component timer callbacks.
+    pub fn scope_timed_arms(&self, p: &Plan) {
+        for arm in p.timed_arms() {
+            self.arms.mark(arm.0 as usize, ArmFlags::SCOPED);
+        }
+    }
+
     pub(super) fn scoped(&self, arm: usize) -> bool {
         self.arms.has(arm, ArmFlags::SCOPED)
     }

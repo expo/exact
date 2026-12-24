@@ -197,20 +197,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         };
         let rows = &self.plan.component_def_timers;
-        let at = rows.partition_point(|r| r.timers.start as usize <= i);
-        let row = rows.get(at.checked_sub(1)?)?;
+        // A popover can have a separate definition for the same authored task.
+        let task = |index: usize| {
+            let at = rows.partition_point(|r| r.timers.start as usize <= index);
+            let row = rows.get(at.checked_sub(1)?)?;
+            Some((
+                self.plan.component_name(row.def),
+                self.plan.str(self.plan.timers[index].name),
+            ))
+        };
+        let name = task(i)?;
         let instances = self
             .state
             .as_ref()?
             .instance_timers
             .keys()
-            .filter(|(id, _)| *id == i)
+            .filter(|(id, _)| task(*id) == Some(name))
             .count();
-        Some((
-            self.plan.component_name(row.def),
-            self.plan.str(self.plan.timers[i].name),
-            instances,
-        ))
+        Some((name.0, name.1, instances))
     }
 
     /// Armed timers and their next firing timestamp in milliseconds.

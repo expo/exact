@@ -84,23 +84,33 @@ test('one wake runs all 200 row turns in Chrome',()=>withClock(async(build,run)=
 
 test('offscreen rows keep their timers with their state in Chrome',()=>withClock(async(build,run)=>{
   const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/bells.contract'),'utf8');
-  const html=build('window',source.replace('column:', 'list virtualized=true height=144 estimated-item-height=48 testId="port":').replace('testId="bell"', 'height=48 testId="bell"'));
-  const trace=await run(html,[
-    'const box=document.querySelector("[data-testid=port]")','frame(0)','frame(100)',
-    'box.scrollTop=3000','box.dispatchEvent(new Event("scroll"))','frame(105)',
-    'out.push(box.scrollTop,box.innerText.split("\\n")[0])',
-  ],'port');
-  expect(JSON.parse(trace)).toEqual([3000,'yes']);
+  const list=source.replace('column:', 'list virtualized=true height=144 estimated-item-height=48 testId="port":');
+  const rows=[
+    list.replace('testId="bell"', 'height=48 testId="bell"'),
+    list.replace('        Bell()', '        column height=48:\n          Bell()\n          text "label"'),
+  ];
+  for(const [i,row] of rows.entries()){
+    const html=build('window'+i,row);
+    const trace=await run(html,[
+      'const box=document.querySelector("[data-testid=port]")','frame(0)','frame(100)',
+      'box.scrollTop=3000','box.dispatchEvent(new Event("scroll"))','frame(105)',
+      'out.push(box.scrollTop,box.innerText.split("\\n")[0])',
+    ],'port');
+    expect(JSON.parse(trace)).toEqual([3000,'yes']);
+  }
 }),120000);
 
 test('the fire limit names the component task and its mounts in Chrome',()=>withClock(async(build,run)=>{
   const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/bells.contract'),'utf8');
   const html=build('many',source
-    .replace('column:', 'view id="tip" popover="manual":')
-    .replace('range(200)', 'range(5000)')
+    .replace('      for id in range(200) key=id:\n        Bell()', `      for id in range(1) key=id:
+        Bell()
+      view id="tip" popover="manual":
+        for id in range(5000) key=id:
+          Bell()`)
     .replace('(rang ? "yes" : "no")', '"row"'));
   const trace=await run(html,['try { wake(100); } catch(e) { out.push(e.message); }'],'bell');
-  expect(JSON.parse(trace)[0]).toMatch(/4096.*Bell\.bell.*5000 mounted instances/);
+  expect(JSON.parse(trace)[0]).toMatch(/4096.*Bell\.bell.*5001 mounted instances/);
 }),120000);
 
 test('a keyed card owns its hint deadline in Chrome',()=>withClock(async(build,run)=>{

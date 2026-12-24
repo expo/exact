@@ -515,12 +515,45 @@ fn simultaneous_row_turns_present_once() {
 }
 
 #[test]
+fn row_timers_follow_the_order_of_calls_and_loops() {
+    let source = ROWS.replace(
+        "        Avatar(name=name, report=log)",
+        "        Avatar(name=name, report=log)\n      Avatar(name=\"end\", report=log)",
+    );
+    let mut r = boot(contract::compile(&source).unwrap()).unwrap();
+    r.advance(600.).unwrap();
+    assert_eq!(texts(&r, ["log"])[0].as_deref(), Some("zend"));
+}
+
+#[test]
 fn a_manual_route_stack_is_not_a_data_row() {
-    let source = format!(
-        "routes nav:\n  home \"/\"\n  detail \"/detail\"\n{}",
-        include_str!("bells.contract")
-    )
-    .replace("id in range(200) key=id", "e in stack(nav) key=e.id");
+    for list in ["stack(nav)", "stack(nav).slice(0, 1)"] {
+        let source = format!(
+            "routes nav:\n  home \"/\"\n  detail \"/detail\"\n{}",
+            include_str!("bells.contract")
+        )
+        .replace("id in range(200) key=id", &format!("e in {list} key=e.id"))
+        .replace(
+            "        Bell()",
+            "        column navigationKey=`${e.id}`:\n          Bell()",
+        );
+        assert_eq!(
+            contract::compile(&source).unwrap_err().id,
+            "syntax-child-request-place"
+        );
+    }
+}
+
+#[test]
+fn a_virtualized_tab_panel_is_not_a_data_row() {
+    let source = include_str!("bells.contract")
+        .replace(
+            "    column:",
+            r#"    column navigationKey="none" navigationBack="back":
+      list role="tabpanel" id="panel" virtualized=true height=144 estimated-item-height=48:"#,
+        )
+        .replace("      for id", "        for id")
+        .replace("        Bell()", "          Bell()");
     assert_eq!(
         contract::compile(&source).unwrap_err().id,
         "syntax-child-request-place"

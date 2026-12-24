@@ -543,6 +543,7 @@ fn expand_once(
         gates: Vec::new(),
         row: None,
         row_blocked: false,
+        virtual_panel: false,
         binders: Vec::new(),
         first_root: true,
         declared_router: routes::declared_router(file).map(|r| r.slot.as_str()),
@@ -682,6 +683,8 @@ struct Ctx<'a> {
     row: Option<Box<owned::Row>>,
     /// An enclosing list can omit a row while its key is still present.
     row_blocked: bool,
+    /// A virtualized panel has no synthetic arm to mark its lifetime.
+    virtual_panel: bool,
     /// Names bound by enclosing view arms and local declarations.
     binders: Vec<String>,
     /// The first emitted element or region consumes the app's root position.

@@ -399,6 +399,34 @@ pub(super) fn mount<const DATA: bool>(
     )
 }
 
+// A region and a call use separate ID spaces. Their sibling orders share
+// one space, including the ordinary elements enclosing either site.
+fn mount_path(p: &Plan, context: &Context<Value>) -> Vec<(u32, usize)> {
+    use exact_core::keyed::schedule::Site;
+    let mut path = Vec::new();
+    for (site, index) in context.mount_sites() {
+        let (mut parent, order) = match site {
+            Site::Use(i) => {
+                let site = &p.component_uses[i as usize];
+                (site.parent, site.order)
+            }
+            Site::Branch(i) => {
+                let site = &p.regions[i as usize];
+                (site.parent, site.order)
+            }
+            _ => unreachable!(),
+        };
+        path.push((order, index));
+        while let Some(id) = parent {
+            let node = p.node(id);
+            path.push((node.order, 0));
+            parent = node.parent;
+        }
+    }
+    path.reverse();
+    path
+}
+
 /// The instance timers a turn leaves, staged inside it as [`gate_step`] stages the root's:
 /// an instance that mounts arms its def's timers (from `now_ms`, as the root's arm at
 /// boot), one that unmounts drops them, and every gated or keyed one re-reads its gate,
@@ -441,7 +469,7 @@ pub(super) fn reconcile<const DATA: bool>(
                             false => Ok(Vec::new()),
                         };
                         let immediate = !(t.gated || t.keyed || t.change);
-                        mounted.push((context.mount_path(), key.clone()));
+                        mounted.push((mount_path(p, &context), key.clone()));
                         Instance {
                             order: 0,
                             slot: TimerSlot {

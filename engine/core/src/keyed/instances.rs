@@ -168,18 +168,16 @@ impl<V> Context<V> {
         }
         right.next().is_none()
     }
-    /// Order of newly mounted calls, from the outermost row to the use site.
-    pub fn mount_path(&self) -> Vec<(u32, usize)> {
-        let mut path = Vec::new();
-        for f in core::iter::successors(self.0.as_deref(), |f| f.outer.0.as_deref()) {
+    /// Enclosing calls and branches from this occurrence out to the root.
+    pub fn mount_sites(&self) -> impl Iterator<Item = (super::schedule::Site, usize)> + '_ {
+        use super::schedule::Site;
+        core::iter::successors(self.0.as_deref(), |f| f.outer.0.as_deref()).filter_map(|f| {
             if let Some((id, ..)) = f.component_use {
-                path.push((id, 0));
-            } else if let Some(index) = f.index {
-                path.push((f.region.unwrap_or_default(), index));
+                Some((Site::Use(id), 0))
+            } else {
+                Some((Site::Branch(f.region?), f.index.unwrap_or_default()))
             }
-        }
-        path.reverse();
-        path
+        })
     }
     /// Look up the nearest captured value prop (LLP 1243.002 D2).
     pub fn component_prop(&self, derive: u32) -> Option<&V> {

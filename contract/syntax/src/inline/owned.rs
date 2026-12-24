@@ -50,11 +50,18 @@ pub(super) fn inline_each(
     let tag = ctx.tag();
     let list = subst_expr(list, subst);
     let tabs = ctx.tabs;
+    let mut source = &list;
+    while let Expr::Call(name, args, _) = source {
+        if name != "slice" || args.is_empty() {
+            break;
+        }
+        source = &args[0];
+    }
     let stack = ctx
         .file
         .routes
         .as_ref()
-        .is_some_and(|r| routes::is_stack_list(&list, &r.slot));
+        .is_some_and(|r| routes::is_stack_list(source, &r.slot));
     if stack && ctx.declared_router.is_some() {
         ctx.tabs = false;
     }
@@ -74,7 +81,7 @@ pub(super) fn inline_each(
     }
     let gate = if keyed_use {
         Gate::Keyed
-    } else if stack {
+    } else if stack || ctx.virtual_panel {
         Gate::Local
     } else {
         Gate::Row

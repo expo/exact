@@ -135,6 +135,8 @@ pub(super) fn inline_element(
     ctx.popover_child = ctx.compiled_sites.is_some() && is_popover(attrs);
     let blocked = ctx.row_blocked;
     ctx.row_blocked |= has_virtualized;
+    let virtual_panel = ctx.virtual_panel;
+    ctx.virtual_panel |= has_tabpanel_role && has_virtualized;
     // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
     // when its tab is first selected: they are one arm, which
     // owns the state of the children used in it, as an `if`'s
@@ -174,6 +176,7 @@ pub(super) fn inline_element(
             }
         }
     }
+    ctx.virtual_panel = virtual_panel;
     ctx.row_blocked = blocked;
     ctx.popover_child = popover;
     ctx.tabs = tabs;

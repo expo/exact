@@ -104,10 +104,28 @@ impl crate::CompileSession {
                 .filter(|e| e.id == "syntax-child-request-place")
                 .map(|e| e.span)
                 .collect();
-            // Lowering can keep an earlier call to the same component and refuse a later one.
+            let misplaced = |sites: &BTreeSet<Span>| -> BTreeSet<_> {
+                expanded
+                    .instances
+                    .iter()
+                    .filter(|i| i.span.is_some_and(|span| sites.contains(&span)))
+                    .map(|i| &i.component)
+                    .collect()
+            };
+            // A known placement error would stop type checking before other rows
+            // reach the frame checks. Omit only the tasks already diagnosed.
             if !expanded.task_frames.is_empty() {
+                let known = misplaced(&sites);
+                let mut check = std::borrow::Cow::Borrowed(&file);
+                if !known.is_empty() {
+                    for child in check.to_mut().components.iter_mut().skip(1) {
+                        if known.contains(&child.name) {
+                            child.tasks.clear();
+                        }
+                    }
+                }
                 if let Err(errors) = crate::compile_file_output(
-                    &file,
+                    &check,
                     None,
                     None,
                     true,
@@ -127,12 +145,7 @@ impl crate::CompileSession {
                     );
                 }
             }
-            let misplaced: BTreeSet<_> = expanded
-                .instances
-                .iter()
-                .filter(|i| i.span.is_some_and(|span| sites.contains(&span)))
-                .map(|i| &i.component)
-                .collect();
+            let misplaced = misplaced(&sites);
             let mut warnings = Vec::new();
             for child in children.iter().filter(|c| misplaced.contains(&c.name)) {
                 for task in &child.tasks {
