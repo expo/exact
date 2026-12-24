@@ -273,6 +273,23 @@ fn capped_bodies(
     Ok(())
 }
 
+pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
+    let failures = !p.mutation_failures.is_empty();
+    let mut decoder = if !p.has_timer_delays() {
+        let name = if failures { "with_failures" } else { "new" };
+        format!("{name}({property_mask}, PAGED_CODE)")
+    } else {
+        format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
+    };
+    if !p.functions.is_empty() {
+        decoder.push_str(".with_functions()");
+    }
+    if !p.refusals.is_empty() {
+        decoder.push_str(".with_refusals()");
+    }
+    decoder
+}
+
 pub(super) fn clipboard_admission_link(plan: &Plan) -> &'static str {
     if plan
         .modules
