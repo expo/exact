@@ -589,6 +589,36 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
 }
 
 #[test]
+fn a_changed_second_language_and_clock_reach_the_same_frame() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let plan = contract::compile_path_source(&file, WALL_CLOCK_APP).unwrap();
+    let clock = |epoch, tags| sample(epoch, 0., "UTC", tags, "de-CH");
+    let mut session = Session::boot_with_inputs(
+        &plan.encode(),
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        launch(clock(1000., "de-DE,de-DE,fr-CA")),
+    )
+    .unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(read_text(&mirror, "resolved"), "fr");
+    assert_eq!(read_text(&mirror, "locale"), "de-DE");
+    assert_eq!(read_text(&mirror, "format"), "de-CH");
+
+    session.set_test_clock_ms(500.);
+    assert!(session.refresh_wall_clock(clock(3500., "de-DE,de-DE,en-GB,fr"), 500));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(read_text(&mirror, "resolved"), "en");
+    assert_eq!(read_text(&mirror, "epoch"), "3000");
+    assert!(session.take_and_acknowledge_delta().is_none());
+    assert!(!session.refresh_wall_clock(clock(3500., "de-DE,de-DE,en-GB,fr"), 500));
+}
+
+#[test]
 fn translations_use_the_device_place_without_exact_time() {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../semantics/corpus/localized/texts.contract");

@@ -42,6 +42,7 @@ fn place(day: f64, offset: f64, zone: &str) -> Place {
         offset,
         zone: zone.into(),
         locale: "ja-JP".into(),
+        preferred_languages: Vec::new(),
         format_locale: "ja-JP".into(),
     }
 }

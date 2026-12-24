@@ -451,6 +451,7 @@ impl Selected {
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.key_routes = crate::selection::window_keys(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
+            self.config.localized = plan.locale.is_some();
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.root_settings = plan.root_settings_required();
             let mut gaps = exact_core_link::ProductGaps::default();
@@ -504,6 +505,14 @@ impl Selected {
         if self.config.wall_clock || self.is_dynamic_core() || archive.is_some_and(|a| a.wall_clock)
         {
             link_wall_clock(header, registry, worker, false);
+            let localized = self.config.localized
+                || self.is_dynamic_core()
+                || archive.is_some_and(|a| a.localized);
+            *registry += "private let wallClockNotifications: [Notification.Name] = [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange";
+            if localized {
+                *registry += ", NSLocale.currentLocaleDidChangeNotification";
+            }
+            *registry += "]\n";
             *registry += include_str!("../../../swift/WallClock.swift");
         }
     }
@@ -814,6 +823,7 @@ fn dynamic_recipe(
         (true, "exact_date_input"),
         (true, "exact_field_length"),
         (true, "exact_wall_clock"),
+        (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
         (ios, "exact_modal_blur"),

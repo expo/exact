@@ -39,6 +39,16 @@ pub fn refresh_collection(
     Ok(())
 }
 
+pub(super) fn locales(plan: &exact_plan::Plan) -> (String, String, Vec<String>) {
+    let (locale, format) = exact_origin_state::time::posix_locales(|key| std::env::var(key).ok());
+    let languages = plan
+        .locale
+        .and_then(|_| std::env::var("LANGUAGE").ok())
+        .map(|tags| exact_origin_state::time::posix_languages(&tags))
+        .unwrap_or_default();
+    (locale, format, languages)
+}
+
 #[cfg(feature = "wall-clock")]
 pub(crate) struct Clock {
     pub poll: WallPoll,
@@ -64,10 +74,10 @@ impl Clock {
     }
 
     pub fn boot(&self, engine: &mut exact_core_engine::CoreEngine) {
-        let (locale, format) =
-            exact_origin_state::time::posix_locales(|key| std::env::var(key).ok());
+        let (locale, format, languages) = locales(engine.plan());
         engine.update_host_facts(|facts| {
             self.apply(facts);
+            facts.preferred_languages = languages;
             facts.seed = f64::from(self.seed);
             facts.resolved_locale.clone_from(&locale);
             facts.locale = locale;

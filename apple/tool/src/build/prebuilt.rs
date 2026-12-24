@@ -194,6 +194,7 @@ impl Recipe {
             (!canvas, "exact_grouped_rows"),
             (!canvas, "exact_key_routes"),
             (!canvas, "exact_wall_clock"),
+            (!canvas, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
             (shared || app.markdown, "exact_apple_markdown"),
             (development && canvas, "exact_canvas_measure"),

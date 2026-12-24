@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
@@ -66,6 +66,44 @@ test('only the selected table loads and both labels survive a press', async () =
   }
 }, 60000);
 
+test('empty catalogs resolve ordered language preferences without loading messages', async () => {
+  const app = join(work, 'languages');
+  mkdirSync(join(app, 'strings'), { recursive: true });
+  cpSync(join(fixture, 'app.json'), join(app, 'app.json'));
+  writeFileSync(join(app, 'app.contract'), `component App:
+  resource clock = exactTime()
+  view:
+    column:
+      text clock.locale testId="raw"
+      text clock.resolvedLocale testId="table"
+`);
+  for (const tag of ['en', 'ja', 'zh-Hans']) writeFileSync(join(app, 'strings', tag + '.json'), '{}');
+  const server = publish(app, 'language-site');
+  const page = await browser.newPage({ locale: 'fr-FR' });
+  const requests = [];
+  page.on('request', request => { if (request.resourceType() === 'fetch') requests.push(request.url()); });
+  try {
+    const cases = [
+      [['fr-FR', 'ja-JP', 'zh-Hans'], 'ja'],
+      [['fr-FR', 'ZH-hans-CN', 'ja-JP'], 'zh-Hans'],
+      [['fr-FR', 'en-JP', 'ja'], 'en'],
+      [['fr-FR', 'ja-' + 'a-'.repeat(100000), 'zh-Hans'], 'zh-Hans'],
+      [['fr-FR', 'it'], 'en'],
+    ];
+    await page.addInitScript(lists => {
+      Object.defineProperty(navigator, 'languages', { value: lists[location.search.slice(1)] });
+    }, cases.map(([languages]) => languages));
+    for (const [i, [, table]] of cases.entries()) {
+      await page.goto(server.url.href + '?' + i);
+      expect(await texts(page)).toEqual(['fr-FR', table]);
+    }
+    expect(requests).toEqual([]);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
 test('a pending translation leaves the clock and text in the same locale', async () => {
   const app = join(work, 'clock');
   cpSync(fixture, app, { recursive: true });
@@ -97,10 +135,11 @@ test('a pending translation leaves the clock and text in the same locale', async
     if (path.endsWith('/de.json')) await pending.promise;
     await route.continue();
   });
-  const change = tag => page.evaluate(language => {
-    Object.defineProperty(navigator, 'language', { value: language, configurable: true });
+  const change = (...tags) => page.evaluate(languages => {
+    Object.defineProperty(navigator, 'language', { value: languages[0], configurable: true });
+    Object.defineProperty(navigator, 'languages', { value: languages, configurable: true });
     dispatchEvent(new Event('languagechange'));
-  }, tag);
+  }, tags);
   const shown = async (locale, count) => {
     await page.getByText(locale, { exact: true }).waitFor();
     expect(await texts(page)).toEqual([locale, count, 'Label </script>', 'Build']);
@@ -111,10 +150,10 @@ test('a pending translation leaves the clock and text in the same locale', async
     await started;
     await shown('en', '2 items {n}');
     await change('de-CH');
-    await change('de-AT');
+    await change('fr', 'de-AT');
     await shown('de-AT', '2 Sachen');
     pending.resolve();
-    await change('DE-de');
+    await change('fr', 'DE-de', 'de-AT');
     await shown('de', '2 Dinge');
     await change('fr');
     await shown('en', '2 items {n}');

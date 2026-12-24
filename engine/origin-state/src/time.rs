@@ -60,6 +60,15 @@ pub fn posix_locales(env: impl Fn(&str) -> Option<String>) -> (String, String) {
     )
 }
 
+/// Ordered message languages, independent of the regional format.
+pub fn posix_languages(value: &str) -> Vec<String> {
+    value
+        .split(':')
+        .filter(|s| !s.is_empty())
+        .map(posix_locale)
+        .collect()
+}
+
 fn posix_locale(value: &str) -> String {
     let (head, modifier) = value.split_once('@').unwrap_or((value, ""));
     let tag = head.split('.').next().unwrap_or("");
@@ -313,6 +322,7 @@ impl WallTime {
 pub struct Place {
     /// BCP 47, the device's first preferred language.
     pub locale: String,
+    pub preferred_languages: Vec<String>,
     /// IANA, the device's current zone.
     pub time_zone: String,
     /// A whole number below 2^32 ([`SEED_LIMIT`]) from the platform's
@@ -327,6 +337,7 @@ impl Default for Place {
     fn default() -> Self {
         Self {
             locale: "en-US".into(),
+            preferred_languages: Vec::new(),
             time_zone: "UTC".into(),
             seed: 0.0,
             format_locale: String::new(),
@@ -343,6 +354,7 @@ impl Place {
         let seed = exact_num::parse_f64(fields.next()?).ok()?;
         let place = Place {
             locale: locale.into(),
+            preferred_languages: Vec::new(),
             time_zone: time_zone.into(),
             seed,
             format_locale: fields.next().unwrap_or("").into(),
@@ -391,7 +403,7 @@ impl Place {
 
 /// The same host sample supplies the display locale for `t` and the fields of `exactTime`.
 pub fn reads_wall_clock(plan: &exact_plan::Plan) -> bool {
-    !plan.texts.is_empty()
+    plan.locale.is_some()
         || plan
             .resources
             .iter()
@@ -453,6 +465,7 @@ mod tests {
 
     #[test]
     fn posix_locales_drop_codesets_and_modifiers() {
+        assert_eq!(posix_languages("de_DE.UTF-8::ja_JP"), ["de-DE", "ja-JP"]);
         for (value, expected) in [
             ("sr_RS@latin", "sr-Latn-RS"),
             ("sr_RS.UTF-8@cyrillic", "sr-Cyrl-RS"),

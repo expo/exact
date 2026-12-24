@@ -86,7 +86,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    for mask in 1..4096 {
+    for mask in 1..8192 {
         let selected = SessionArchive {
             field_defaults: mask & 2048 != 0,
             app_http: mask & 1024 != 0,
@@ -102,6 +102,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             key_routes: mask & 16 != 0,
             shortcuts: false,
             button_hints: false,
+            localized: mask & 4096 != 0,
             wall_clock: mask & 8 != 0,
         };
         let (_, _, args) = selected.recipe(
@@ -157,6 +158,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             selected.markdown_runs
         );
         assert_eq!(flags.contains("exact_key_routes"), selected.key_routes);
+        assert_eq!(flags.contains("exact_localized"), selected.localized);
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
         assert_eq!(
             flags.contains("exact_bundle_version"),

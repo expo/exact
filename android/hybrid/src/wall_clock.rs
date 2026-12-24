@@ -25,7 +25,7 @@ pub struct WallClockSample {
     pub utc_offset_minutes: f64,
     /// IANA time zone identifier (`TimeZone.getDefault().id`, e.g. `"Asia/Singapore"`).
     pub time_zone: String,
-    /// BCP 47 display locale tag (`Locale.getDefault(Category.DISPLAY).toLanguageTag()`).
+    /// Display tag followed, for a localized plan, by the comma-separated LocaleList.
     pub locale: String,
     /// BCP 47 formatting locale tag (`Locale.getDefault(Category.FORMAT).toLanguageTag()`).
     pub format_locale: String,
@@ -60,7 +60,15 @@ impl WallClockSample {
         if valid_time_zone(&self.time_zone) {
             facts.time_zone.clone_from(&self.time_zone);
         }
-        let locale = normalize_locale_tag(&self.locale);
+        let display = self.locale.as_str();
+        #[cfg(any(not(exact_core_product), exact_localized))]
+        let display = {
+            let mut tags = display.split(',');
+            let first = tags.next().unwrap_or_default();
+            facts.preferred_languages = tags.filter_map(normalize_locale_tag).collect();
+            first
+        };
+        let locale = normalize_locale_tag(display);
         if let Some(loc) = &locale {
             facts.locale.clone_from(loc);
             facts.resolved_locale.clone_from(loc);
@@ -106,6 +114,8 @@ fn copy_wall_clock_facts(dst: &mut HostFacts, src: &HostFacts) {
     dst.utc_offset = src.utc_offset;
     dst.time_zone.clone_from(&src.time_zone);
     dst.locale.clone_from(&src.locale);
+    #[cfg(any(not(exact_core_product), exact_localized))]
+    dst.preferred_languages.clone_from(&src.preferred_languages);
     dst.format_locale.clone_from(&src.format_locale);
     dst.resolved_locale.clone_from(&src.resolved_locale);
 }
