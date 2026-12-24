@@ -838,6 +838,17 @@ component Detail:
             "input id=fieldID aria-label=title\n      button \"Edit\" press=edit",
             r#"Frame():
         input id=fieldID aria-label=title
+      button "Edit" press=edit
+component Frame:
+  slot
+  view:
+    text "Loading""#,
+            "id=fieldID",
+        ),
+        (
+            "input id=fieldID aria-label=title\n      button \"Edit\" press=edit",
+            r#"Frame():
+        input id=fieldID aria-label=title
 component Frame:
   slot
   view:
@@ -908,4 +919,76 @@ component Entry(title: string):
 "#;
     let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
     assert!(plan.strings.iter().any(|s| s == "exact-swipe-delete"));
+}
+
+#[test]
+fn local_id_keeps_a_keyed_wrapper_and_independent_slots() {
+    let src = r#"component App:
+  state selected = "a"
+  view:
+    column:
+      Frame() key=selected:
+        Entry()
+component Frame:
+  slot
+  view:
+    column:
+      children
+component Entry:
+  derive fieldID = localId("field")
+  view:
+    Layout():
+      @head:
+        text "Title"
+      @body:
+        input id=fieldID aria-label="Title"
+component Layout(@head: view, @body: view):
+  view:
+    column:
+      @head
+      @body
+"#;
+    lower_with_census(src, None, crate::ComponentTier::Frames, false);
+    for change in ["", "      @body\n      @body\n"] {
+        let err = contract_syntax::parse(&src.replace("      @body\n", change)).unwrap_err();
+        assert_eq!(err.id, "syntax-local-id");
+    }
+}
+
+#[test]
+fn local_id_does_not_capture_an_action_or_record() {
+    for src in [
+        r#"component App:
+  state label = ""
+  action localId(x: string):
+    label = x
+  view:
+    button "Save" press=localId("x")
+"#,
+        r#"type localId = { value: string }
+component App:
+  derive item = localId(value="hello")
+  view:
+    text item.value
+"#,
+    ] {
+        lower_with_census(src, None, crate::ComponentTier::Frames, false);
+    }
+}
+
+#[test]
+fn preview_checks_the_key_in_the_row_scope() {
+    for key in ["missing", "[row]"] {
+        let src = format!(
+            r#"component App:
+  view:
+    text "Here"
+preview "List":
+  for row in ["a"] key={key}:
+    text row
+"#
+        );
+        let file = contract_syntax::parse(&src).unwrap();
+        assert!(contract_types::check(&file, crate::is_module_tag).is_err());
+    }
 }

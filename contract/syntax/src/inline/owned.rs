@@ -58,6 +58,24 @@ pub(super) fn inline_each(
     }
     let key = subst_expr(key, subst);
     let mut index = index.clone();
+    let receiver = ctx.fill.as_ref().is_some_and(|fill| fill.local_ids);
+    let (capture, source) = if receiver {
+        let (segment, source) = local_ids::row_key(
+            &key,
+            keyed_use,
+            &list,
+            var,
+            &mut index,
+            ctx.slot_keys.len(),
+            *span,
+        );
+        (
+            local_ids::push_key(&mut ctx.slot_keys, segment, body, keyed_use, *span),
+            source,
+        )
+    } else {
+        (None, None)
+    };
     let can_own = !keyed_use && ctx.gates.is_empty() && !ctx.row_blocked && vnext::mounts(body);
     if can_own {
         ctx.row = Some(Box::new(Row {
@@ -71,12 +89,6 @@ pub(super) fn inline_each(
         }));
     }
     let gate = if keyed_use { Gate::Keyed } else { Gate::Local };
-    let receiver = ctx.fill.as_ref().is_some_and(|fill| fill.local_ids);
-    let capture = if receiver {
-        local_ids::push_key(&mut ctx.slot_keys, &key, body, keyed_use, *span)
-    } else {
-        None
-    };
     let body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
     if receiver {
         ctx.slot_keys.pop();
@@ -87,7 +99,7 @@ pub(super) fn inline_each(
     ctx.tabs = tabs;
     let mut body = body?;
     local_ids::bind_key(&mut body, capture);
-    out.push(Node::Each {
+    let mut each = Node::Each {
         tag,
         var: var.clone(),
         index,
@@ -95,7 +107,9 @@ pub(super) fn inline_each(
         key,
         body,
         span: *span,
-    });
+    };
+    local_ids::bind_source(&mut each, source);
+    out.push(each);
     Ok(())
 }
 
@@ -198,14 +212,8 @@ pub fn inlines_shared_calls(file: &File) -> bool {
 
 /// The slot components that pass [`parts_fill`].
 fn parted_slots(file: &File) -> BTreeSet<&str> {
-    split_slots(file, true)
-}
-
-/// A private target needs a separate owner at each repetition. Requests
-/// also need an owner inside a conditional arm, even if it mounts once.
-pub(crate) fn split_slots(file: &File, include_conditions: bool) -> BTreeSet<&str> {
     use_node::slot_components(file, |view, parted| {
-        parts_fill(view, false, parted, &mut false, include_conditions)
+        parts_fill(view, false, parted, &mut false)
     })
 }
 
@@ -216,27 +224,20 @@ fn parts_fill(
     in_region: bool,
     parted: &BTreeSet<&str>,
     mounted: &mut bool,
-    include_conditions: bool,
 ) -> bool {
     nodes.iter().any(|node| {
         let region = match node {
             Node::Children { .. } | Node::Slot { .. } => {
                 return std::mem::replace(mounted, true) || in_region
             }
-            Node::Each { .. } => true,
-            Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. } => include_conditions,
+            Node::When { .. } | Node::Each { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
+                true
+            }
             Node::Use { name, .. } => parted.contains(name.as_str()),
             _ => false,
         };
-        node.child_lists().any(|list| {
-            parts_fill(
-                list,
-                in_region || region,
-                parted,
-                mounted,
-                include_conditions,
-            )
-        })
+        node.child_lists()
+            .any(|list| parts_fill(list, in_region || region, parted, mounted))
     })
 }
 
@@ -250,6 +251,12 @@ impl Ctx<'_> {
         !self.unshared.is_empty() && self.sites > MAX_SITES
     }
 
+    pub(super) fn parts_fill(&self, name: &str) -> bool {
+        self.parted_slots
+            .get_or_init(|| parted_slots(self.file))
+            .contains(name)
+    }
+
     /// Check the fill of the retained call of `name` at `span`, inlined since `before`.
     /// Work it lifted has one row, which lasts as long as the call. The body needs more
     /// if it mounts the fill in a region, which starts and stops the work, or twice.
@@ -257,8 +264,7 @@ impl Ctx<'_> {
         if self.lifted_work() == before {
             return;
         }
-        let parted = (self.parted_slots).get_or_init(|| parted_slots(self.file));
-        if parted.contains(name) {
+        if self.parts_fill(name) {
             self.misplaced.insert(span);
         }
     }

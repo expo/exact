@@ -23,12 +23,15 @@ export function registerPublishedRows({mode, page, press, publish}) {
     rows = ["b", "a"]
   action reset:
     rows = ["a", "b"]
+  action duplicate:
+    rows = ["a", "a"]
   action remove:
     rows = ["a"]
   view:
     column:
       button "Swap" press=swap testId="swap"
       button "Reset" press=reset testId="reset"
+      button "Duplicate" press=duplicate testId="duplicate"
       for row in rows key=(row == "a" ? "x:k%" : "x"):
         for part in [1] key=(row == "a" ? "z" : "%:kz"):
           Pair(tag=row, remove=remove)
@@ -78,6 +81,14 @@ component Entry(title: string, tag: string, remove: action()):
         await p.evaluate('focusCalls.length=0;retired.click()');
         expect(await p.evaluate('focusCalls')).toEqual([]);
         await check(['a1','a2','b1','b2']);
+        await press(p, '[data-testid=duplicate]');
+        const repeated = (await fields(p)).map(([, id]) => id);
+        expect(new Set(repeated).size).toBe(4);
+        await p.evaluate("document.querySelectorAll('[data-testid=edita2]')[1].click()");
+        expect(await p.evaluate('document.activeElement.id')).toBe(repeated[3]);
+        await p.evaluate("focusCalls.length=0;document.querySelectorAll('[data-testid=discarda2]')[1].click()");
+        expect(await p.evaluate('focusCalls')).toEqual([]);
+        await check(['a1','a2']);
       });
     }
   }, 30000);

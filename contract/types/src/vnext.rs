@@ -921,6 +921,7 @@ fn check_preview_nodes(nodes: &[Node], scope: &Scope, types: &Types, file: &File
                 var,
                 index,
                 list,
+                key,
                 body,
                 ..
             } => {
@@ -930,6 +931,7 @@ fn check_preview_nodes(nodes: &[Node], scope: &Scope, types: &Types, file: &File
                     index.as_deref(),
                     sink.keep(infer(list, scope, &types.shapes)),
                 );
+                crate::match_arms::check_each_key(key, &inner, &types.shapes, sink);
                 check_preview_nodes(body, &inner, types, file, sink);
             }
             Node::Match {

@@ -393,3 +393,42 @@ component Entry:
         }
     }
 }
+
+#[test]
+fn local_id_distinguishes_equal_keys() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state rows = ["a", "a"]
+  action remove:
+    rows = ["a"]
+  view:
+    column:
+      for row, i in rows key=row:
+        Entry(tag=`${i}`, remove=remove)
+component Entry(tag: string, remove: action()):
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  action discard:
+    remove()
+    focus(fieldID)
+  view:
+    column:
+      input id=fieldID aria-label="Same" testId=tag
+      button "Edit" press=edit testId=`edit${tag}`
+      button "Discard" press=discard testId=`discard${tag}`
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    let second = host.node("1");
+    host.apply(&Op::Press("edit1"));
+    let focus = host.engine.take_host_commands();
+    host.apply(&Op::Press("discard1"));
+    host.apply(&Op::Present);
+    let stale = host.engine.take_host_commands();
+    assert_eq!((focus, stale), (vec![HostCommand::Focus(second)], vec![]));
+}

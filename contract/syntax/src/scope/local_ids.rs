@@ -10,21 +10,79 @@ fn error(span: Span, message: impl Into<String>) -> SyntaxError {
     }
 }
 
+// Count placements per slot, including forwarded fills. Two means many.
+// Counts only increase, even when the file contains a component cycle.
+type Slots = BTreeMap<String, BTreeMap<String, u8>>;
+
+fn placements(slots: &Slots, receiver: &str, child: &Node) -> u8 {
+    let slot = match child {
+        Node::Section { name, .. } => name.as_str(),
+        _ => "",
+    };
+    slots
+        .get(receiver)
+        .and_then(|m| m.get(slot))
+        .copied()
+        .unwrap_or(0)
+}
+
+fn slot_counts(file: &File) -> Slots {
+    fn visit(node: &Node, count: u8, slots: &Slots, out: &mut BTreeMap<String, u8>) {
+        let slot = match node {
+            Node::Children { .. } => "",
+            Node::Slot { name, .. } => name.as_deref().unwrap_or_default(),
+            _ => {
+                for child in node.child_lists().flatten() {
+                    let copies = match node {
+                        Node::Use { name, .. } => placements(slots, name, child),
+                        Node::Each { .. } if !node.is_keyed_use() => 2,
+                        _ => 1,
+                    };
+                    if copies != 0 {
+                        visit(child, (count * copies).min(2), slots, out);
+                    }
+                }
+                return;
+            }
+        };
+        let n = out.entry(slot.to_owned()).or_default();
+        *n = (*n + count).min(2);
+    }
+    let mut slots = Slots::new();
+    loop {
+        let mut next = Slots::new();
+        for c in file.components.iter().filter(|c| c.slot) {
+            let mut counts = BTreeMap::new();
+            for node in &c.view {
+                visit(node, 1, &slots, &mut counts);
+            }
+            next.insert(c.name.clone(), counts);
+        }
+        if next == slots {
+            return slots;
+        }
+        slots = next;
+    }
+}
+
 pub(super) struct Targets<'a> {
     ids: BTreeMap<String, (Span, bool)>,
-    slots: &'a BTreeSet<String>,
-    repeated: bool,
+    slots: &'a Slots,
+    copies: u8,
 }
 
 impl Rewriter<'_> {
-    pub(super) fn region_nodes(&mut self, slot: Option<&str>, nodes: &mut [Node]) -> R {
-        let Some(targets) = &mut self.targets else {
+    pub(super) fn region_nodes(&mut self, receiver: Option<&str>, nodes: &mut [Node]) -> R {
+        let Some(targets) = &self.targets else {
             return self.nodes(nodes);
         };
-        let outer = targets.repeated;
-        targets.repeated |= slot.is_none_or(|name| targets.slots.contains(name));
-        self.nodes(nodes)?;
-        self.targets.as_mut().unwrap().repeated = outer;
+        let (outer, slots) = (targets.copies, targets.slots);
+        for node in nodes {
+            let copies = receiver.map_or(2, |name| placements(slots, name, node));
+            self.targets.as_mut().unwrap().copies = (outer * copies).min(2);
+            self.nodes(std::slice::from_mut(node))?;
+        }
+        self.targets.as_mut().unwrap().copies = outer;
         Ok(())
     }
 
@@ -45,7 +103,10 @@ impl Rewriter<'_> {
         if self.bound.get(name) != Some(&1) {
             return Ok(false);
         }
-        if declare && targets.repeated {
+        if declare && targets.copies == 0 {
+            return Ok(true);
+        }
+        if declare && targets.copies > 1 {
             return Err(error(*span, "A localId needs one element per instance. Declare it in a component inside the loop or repeated slot."));
         }
         if declare && std::mem::replace(seen, true) {
@@ -70,11 +131,13 @@ fn path(root: bool, at: Span, suffix: String) -> Expr {
 }
 
 pub(crate) fn expand(file: &mut File) -> R {
-    if file.fns.iter().any(|f| f.name == "localId") {
+    if file.fns.iter().any(|f| f.name == "localId")
+        || file.shapes.iter().any(|s| s.name == "localId")
+    {
         return Ok(());
     }
     let mut needed = BTreeSet::new();
-    let repeated = std::cell::OnceCell::new();
+    let slots = std::cell::OnceCell::new();
     for i in 0..file.components.len() {
         let c = &mut file.components[i];
         let mut names = BTreeSet::new();
@@ -106,19 +169,17 @@ pub(crate) fn expand(file: &mut File) -> R {
         }
         let scope = Scope::default();
         let mut check = Rewriter::new(&scope, None);
-        let slots = repeated.get_or_init(|| {
-            crate::inline::split_slots(file, false)
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
-        });
         check.targets = Some(Targets {
             ids,
-            slots,
-            repeated: false,
+            slots: slots.get_or_init(|| slot_counts(file)),
+            copies: 1,
         });
         let c = &mut file.components[i];
-        check.component(c, true, None, &c.name.clone())?;
+        // The loader has spliced these names into the declarations already.
+        let outer = std::mem::take(&mut c.members.outer);
+        let result = check.component(c, true, None, &c.name.clone());
+        c.members.outer = outer;
+        result?;
         for (name, (at, seen)) in check.targets.unwrap().ids {
             if !seen {
                 return Err(error(
@@ -196,15 +257,26 @@ fn calls(
     for node in nodes {
         let keyed_call = node.is_keyed_use();
         if let Node::Each {
-            key, body, span, ..
+            key,
+            var,
+            index,
+            list,
+            body,
+            span,
+            ..
         } = node
         {
             let before = *site;
-            let capture = push_key(keys, key, body, keyed_call, *span);
+            let old_index = index.clone();
+            let (segment, source) = row_key(key, keyed_call, list, var, index, keys.len(), *span);
+            let capture = push_key(keys, segment, body, keyed_call, *span);
             calls(body, needed, root, site, keys);
             keys.pop();
             if *site != before {
                 bind_key(body, capture);
+                bind_source(node, source);
+            } else {
+                *index = old_index;
             }
             continue;
         }
@@ -229,21 +301,105 @@ fn calls(
     }
 }
 
+// Equal keys are numbered in list order. Only earlier rows with the same
+// key count, so moving a different key past the editor keeps its identity.
+pub(crate) fn row_key(
+    key: &Expr,
+    keyed_call: bool,
+    list: &Expr,
+    var: &str,
+    index: &mut Option<String>,
+    depth: usize,
+    span: Span,
+) -> (Expr, Option<String>) {
+    use crate::inline::routes::{ROUTE_ENTRY_VAR, ROUTE_TAB_VAR};
+    let encoded = Expr::Call(LOCAL_ID_KEY.into(), vec![key.clone()], span);
+    if keyed_call
+        || matches!(var, ROUTE_ENTRY_VAR | ROUTE_TAB_VAR)
+        || matches!(list, Expr::List(items, _) if items.len() <= 1)
+        || matches!(key, Expr::Ident(id, _) if index.as_ref() == Some(id))
+    {
+        return (encoded, None);
+    }
+    let position = index.get_or_insert_with(|| format!("@ordinal{depth}"));
+    // In `for row in row.children` the list reads the outer row.
+    let source = list
+        .walk()
+        .any(|e| matches!(e, Expr::Ident(name, _) if name == var || name == position))
+        .then(|| format!("@source{depth}"));
+    let list = source
+        .as_ref()
+        .map_or_else(|| list.clone(), |name| Expr::Ident(name.clone(), span));
+    let prefix = Expr::Call(
+        "slice".into(),
+        vec![
+            list,
+            Expr::Number(0., span),
+            Expr::Ident(position.clone(), span),
+        ],
+        span,
+    );
+    let prior = crate::inline::subst_values(
+        key,
+        &BTreeMap::from([
+            (var.to_owned(), Expr::Ident("@prior".into(), span)),
+            (position.clone(), Expr::Ident("@at".into(), span)),
+        ]),
+    );
+    let matches = Expr::Arrow {
+        params: vec!["@prior".into(), "@at".into()],
+        body: Box::new(Expr::Binary(
+            BinOp::Eq,
+            Box::new(prior),
+            Box::new(key.clone()),
+            span,
+        )),
+        span,
+    };
+    let same = Expr::Call("filter".into(), vec![prefix, matches], span);
+    let ordinal = Expr::Call("length".into(), vec![same], span);
+    (
+        Expr::Template(
+            vec![
+                TemplatePart::Expr(encoded),
+                TemplatePart::Text(":d".into()),
+                TemplatePart::Expr(ordinal),
+            ],
+            span,
+        ),
+        source,
+    )
+}
+
+pub(crate) fn bind_source(node: &mut Node, source: Option<String>) {
+    let (Some(name), Node::Each { list, span, .. }) = (source, &mut *node) else {
+        return;
+    };
+    let span = *span;
+    let value = std::mem::replace(list, Expr::Ident(name.clone(), span));
+    let body = vec![std::mem::replace(node, Node::Empty(span))];
+    *node = Node::Let {
+        name,
+        value,
+        body,
+        span,
+    };
+}
+
 // Keep the direct row element visible to collection and swipe lowering.
 // Only a name shadowed on the way to a target needs a separate binding.
 pub(crate) fn push_key(
     keys: &mut Vec<Expr>,
-    key: &Expr,
+    value: Expr,
     body: &[Node],
     keyed_call: bool,
     span: Span,
 ) -> Option<Binding> {
-    let value = Expr::Call(LOCAL_ID_KEY.into(), vec![key.clone()], span);
     let shadowed = !keyed_call
         && Node::walk(body).any(|n| {
             n.scoped_child_lists().any(|(_, binds)| {
                 !binds.is_empty()
-                    && key
+                    && value
                         .walk()
                         .any(|e| matches!(e, Expr::Ident(id, _) if binds.contains(id)))
             })

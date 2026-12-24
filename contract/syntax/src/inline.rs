@@ -31,7 +31,6 @@ mod use_node;
 mod vnext;
 
 pub use derives::resolved_derives;
-pub(crate) use owned::split_slots;
 use owned::Gate;
 pub use owned::{inlines_shared_calls, or_shared};
 pub use subst::subst_values;
@@ -968,7 +967,7 @@ fn inline_nodes(
                 children,
                 span,
             } if ctx.retained(name, *span, ctx.popover_child)
-                && !Node::has_local_id_calls(children)
+                && !(Node::has_local_id_calls(children) && ctx.parts_fill(name))
                 && !ctx.lifts_state(children) =>
             {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
