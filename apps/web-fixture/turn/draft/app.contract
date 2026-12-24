@@ -39,10 +39,8 @@ component Editor:
     label: string
     first: action()
     second: action()
-  action clean:
-    edit()
   action edit:
     first()
     second()
   view:
-    button "Trim" press=clean testId=label
+    button "Trim" press=edit testId=label

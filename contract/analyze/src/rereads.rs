@@ -31,6 +31,7 @@ struct Walk<'a> {
     calls: Vec<(&'a str, Span)>,
     binders: Vec<(&'a str, Span)>,
     statement: Span,
+    updating: Option<&'a str>,
     /// Substituted child derives retain their declaration spans.
     origins: &'a BTreeMap<Span, String>,
     uses: &'a BTreeMap<(Span, Span), Span>,
@@ -63,6 +64,7 @@ impl<'a> Walk<'a> {
         let bind_depth = self.binders.len();
         for stmt in stmts {
             self.statement = stmt.span();
+            self.updating = None;
             self.derived.clear();
             match stmt {
                 Stmt::Let { name, expr, span } => {
@@ -84,6 +86,7 @@ impl<'a> Walk<'a> {
                     let fields = if let Some((base, args)) = self_update(target, expr, |n| {
                         self.slots.contains(n) && !bound.contains(&n)
                     }) {
+                        self.updating = Some(target);
                         let names = args
                             .iter()
                             .map(|arg| {
@@ -361,6 +364,7 @@ impl<'a> Walk<'a> {
         {
             return;
         }
+        let combining = self.updating == Some(slot);
         let slot = shown(slot);
         let via = self
             .calls
@@ -391,11 +395,16 @@ impl<'a> Walk<'a> {
             .map(|(n, _)| format!(" through action `{}`", shown(n)))
             .collect::<String>();
         let message = if w.fields.is_some() {
+            let hint = if combining {
+                " To combine field edits, list them in a single `with`."
+            } else {
+                ""
+            };
             format!(
                 "`{slot}` is read{via} after its assignment at line {}{writer}. \
                  Reads see the starting record. For the new value, bind `let next = {slot} with {{ … }}` \
                  before assigning `{slot} = next` and read `next`. For the original, bind `let was = {slot}` \
-                 before the first edit. To combine field edits, list them in a single `with`.",
+                 before the first edit.{hint}",
                 w.span.line
             )
         } else {
@@ -658,6 +667,7 @@ fn check_component_rereads(
             calls: Vec::new(),
             binders: Vec::new(),
             statement: a.span,
+            updating: None,
             origins: &origins,
             uses: &uses,
             out: Vec::new(),

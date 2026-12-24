@@ -4,6 +4,33 @@ use exact_plan::{bytecode::instructions, Opcode};
 const DRAFT: &str = include_str!("../../../../../apps/web-fixture/turn/draft/app.contract");
 
 #[test]
+fn nested_edits_keep_locals_in_their_own_component() {
+    let mut runner = boot(include_str!(
+        "../../../../../semantics/corpus/actions/calls/record-locals.contract"
+    ));
+    press(&mut runner, "go");
+    assert_eq!(text_of(&runner, "result"), "[FRONT][BACK]");
+}
+
+#[test]
+fn exclusive_edits_share_one_component_frame() {
+    for choice in [
+        "if label == \"one\":\n      first()\n    else:\n      second()",
+        "match selected:\n      some(value):\n        first()\n      none:\n        second()",
+    ] {
+        let source = DRAFT
+            .replace(
+                "  action edit:",
+                "  state selected: string? = none\n  action edit:",
+            )
+            .replace("first()\n    second()", choice);
+        let plan = contract::compile_at_tier(&source, contract::ComponentTier::Frames).unwrap();
+        assert_eq!(plan.component_def_frames.len(), 1, "{choice}");
+        assert_eq!(plan.component_uses.len(), 2);
+    }
+}
+
+#[test]
 fn helpers_publish_one_record_on_the_taken_path() {
     for button in ["clean", "reverse", "nested", "one", "two"] {
         let mut runner = boot(DRAFT);

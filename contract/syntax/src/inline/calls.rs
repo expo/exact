@@ -319,24 +319,28 @@ fn any_call(body: &[Stmt], want: &mut dyn FnMut(&Stmt) -> bool) -> bool {
 /// A frame dispatches each action prop separately. Keep the caller inline
 /// if different calls can supply fields of one record store.
 pub fn joins_record_edits(action: &Action) -> bool {
-    let mut updates = BTreeSet::new();
-    any_call(&action.body, &mut |stmt| {
-        if let Stmt::Assign { target, expr, span } = stmt {
-            if self_update(target, expr, |_| true).is_some() {
-                updates.insert(*span);
+    fn walk<'a>(body: &'a [Stmt], call: Option<Span>, first: &mut BTreeMap<&'a str, Span>) -> bool {
+        let arm = |body| walk(body, call, &mut BTreeMap::new());
+        body.iter().any(|stmt| match stmt {
+            Stmt::Call { body, span, .. } => walk(body, call.or(Some(*span)), first),
+            Stmt::Assign { target, expr, .. } => call.is_some_and(|site| {
+                self_update(target, expr, |_| true).is_some()
+                    && *first.entry(target).or_insert(site) != site
+            }),
+            // A field choice contributes one edit to this block. Either arm
+            // represents it. All other arms merge only within their own block.
+            Stmt::If { then, .. } if field_choice(stmt, |_| true).is_some() => {
+                walk(then, call, first)
             }
-        }
-        false
-    });
-    if updates.len() < 2 {
-        return false;
+            Stmt::If {
+                then, otherwise, ..
+            } => arm(then) || arm(otherwise),
+            Stmt::Match { some, none, .. } => arm(&some.1) || arm(none),
+            Stmt::MatchArms { arms, .. } => arms.iter().any(|a| arm(&a.body)),
+            _ => false,
+        })
     }
-    let mut first = BTreeMap::new();
-    action.effects().into_iter().any(|e| {
-        updates.contains(&e.span)
-            && e.call.is_some()
-            && *first.entry(e.target).or_insert(e.call) != e.call
-    })
+    walk(&action.body, None, &mut BTreeMap::new())
 }
 
 /// The file with every same-component call expanded, each component's in
@@ -948,11 +952,25 @@ impl<'a> Cx<'a> {
                     );
                 }
                 Stmt::Call { body, .. } if !self.local => {
+                    // Local expansion numbers each component independently.
+                    // Give its bindings fresh names in the lifted caller before
+                    // a record merge can put two components in the same block.
+                    self.rename_locals(body);
                     self.block(body);
                 }
                 _ => {}
             }
         }
+    }
+
+    fn rename_locals(&mut self, body: &mut [Stmt]) {
+        apart(
+            body,
+            self.tags.1,
+            self.records,
+            &mut self.fresh,
+            BTreeMap::new(),
+        );
     }
 
     /// The call of `target` with `args` (`authored` of them the call's own,
@@ -1033,13 +1051,7 @@ impl<'a> Cx<'a> {
             &mut Subst::values(&map, self.records),
             &BTreeMap::new(),
         );
-        apart(
-            &mut own,
-            self.tags.1,
-            self.records,
-            &mut self.fresh,
-            BTreeMap::new(),
-        );
+        self.rename_locals(&mut own);
         self.block(&mut own);
         let mut body: Vec<Stmt> = callee
             .params

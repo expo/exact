@@ -116,13 +116,15 @@ Unrelated hourly ledger repairs (`gpu/ring/tests/replay.test.mjs`, `web/tests/*`
    the starting snapshot. A complete set of fields needs no base read.
 
    Follow expanded calls in the same block, keeping argument and local
-   bindings in evaluation order. Calls outside the merge keep their own
+   bindings in evaluation order. Give each call distinct local names
+   across component boundaries so an inner helper cannot hide a caller's
+   local after the call returns. Calls outside the merge keep their own
    scope and release their locals on return. Check each branch separately.
    When each arm of an `if` binds values and updates the same single
    field, choose the value with the condition and evaluate only the
    chosen arm. Keep the original call sites for diagnostics. If the
    writes cannot share a copy safely, suggest a single `with` listing
-   the changed fields.
+   the changed fields only for a second update of that record.
 
    `difftest expansion` compares the two expansions before lowering and runs
    the lowered actions against the original components. The component

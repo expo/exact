@@ -26,7 +26,7 @@ fn every_read_after_write_shape_has_a_positive_and_negative_fixture() {
             (true, Err(e)) if e.id == "analyze-read-after-assign" => {
                 assert!(!e.is_warning());
                 if name == "field.refuse.contract" {
-                    assert!(!e.message.contains("both edits"), "{e}");
+                    assert!(!e.message.contains("single `with`"), "{e}");
                 }
                 assert!(!e.related.is_empty(), "{name}: {e}");
                 assert!(
