@@ -767,10 +767,7 @@ impl MountedRegion {
         let mut hook = borrowed
             .as_mut()
             .map(|s| &mut **s as &mut dyn exact_core_regions::template::Sole);
-        let (mut nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
-        if let Some(theme) = &image.state.theme {
-            theme.rows(p, &mut nodes);
-        }
+        let (nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
         Ok((nodes, live, None))
     }
 
