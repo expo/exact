@@ -72,8 +72,8 @@ const PLACES: &str = r#"component App
       row width=300 height=60 position="relative"
         view flex-basis="2lh" flex-grow=0 flex-shrink=0 testId="basis"
         view position="absolute" top="1lh" left="2lh" width=10 height=10 testId="offset"
-      view padding-inline="1lh" margin-inline-start="1lh"
-        view height=10 testId="inline"
+      view padding-inline="1lh" margin-inline-start="1lh" testId="inline"
+        view height=10 testId="inside"
       view height=10 margin-top="calc(space.md + 1lh)" testId="token"
       view height=10 margin-top="space.md" testId="after"
 "#;
@@ -86,15 +86,16 @@ fn a_line_is_the_elements_own_in_every_place() {
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     present(&mut engine, &mut scene);
-    let [basis, offset, inline, token, after] = ["basis", "offset", "inline", "token", "after"]
-        .map(|id| {
+    let [basis, offset, inline, inside, token, after] =
+        ["basis", "offset", "inline", "inside", "token", "after"].map(|id| {
             let node = find(&mut engine, id).unwrap();
             let node = scene.item(node).unwrap().node;
             [node.x, node.y, node.width]
         });
     assert_eq!(basis[2], 48.);
     assert_eq!(offset[..2], [basis[0] + 48., basis[1] + 24.]);
-    assert_eq!([inline[0] - basis[0], inline[2]], [48., 300. - 72.]);
+    assert_eq!([inline[0], inline[2]], [24., 300. - 24.]);
+    assert_eq!([inside[0], inside[2]], [24., 300. - 24. - 48.]);
     let token_alone = after[1] - (token[1] + 10.);
     assert_eq!(token[1] - (inline[1] + 10.), token_alone + 24.);
 }
@@ -120,7 +121,7 @@ fn a_line_follows_the_font_and_not_the_editor() {
     let source = r#"component App
   view
     column align-items="start"
-      input value="" font-size=10 width="10lh" testId="field"
+      input value="" aria-label="Code" font-size=10 width="10lh" testId="field"
       text "Named" font="-exact-body" min-height="3lh" testId="named"
 "#;
     let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));

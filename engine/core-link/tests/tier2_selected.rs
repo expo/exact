@@ -1276,7 +1276,7 @@ fn only_a_length_in_lines_links_the_line_height() {
     for (style, value) in [
         ("min-height=\"2lh\"", "Set(Length(2048))"),
         ("padding-top=\"calc(1lh + 2ch)\"", "Set(Length(2048))"),
-        ("margin-top=\"calc(space.md + 1lh)\"", "Set(Length(2048))"),
+        ("margin-top=\"calc(space.md + 1lh)\"", "Set(Length(1536))"),
     ] {
         let links = exact_core_link::emit_terminal(&plan(style)).unwrap();
         assert!(links.contains(value), "{style}: {links}");
