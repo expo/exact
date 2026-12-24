@@ -118,6 +118,11 @@ struct MacInlineRuns: Hashable {
         } else {
             include_str!("../../../apple/selection/NoParagraphLinks.swift")
         },
+        if selected.archive_plan.mac_paragraph_menus {
+            include_str!("../swift/ParagraphMenu.swift")
+        } else {
+            "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindMenu(_ host: SessionView, _ id: UInt32) {} }\n"
+        },
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
 @MainActor enum MacParagraph {
@@ -382,6 +387,7 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     if selected.form_controls && selected.native_hints {
         swift_sources! { swift;
+            selected.archive_plan.control_label => [include_str!("../swift/ControlLabel.swift")];
             selected.archive_plan.date_picker => [PICKER_VALUE];
             selected.day_picker => [
                 include_str!("../swift/MacDatePicker.swift"),
@@ -417,9 +423,14 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
   switch kind {
 "#,
         );
-        swift_sources!(swift; selected.search_controls => [r#"  case SceneKind.select.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?)?.flags == 256:
+        swift_sources! { swift;
+            selected.archive_plan.control_label => [r#"  case SceneKind.box.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?) != nil:
+    return old as? MacControlLabel ?? MacControlLabel(nodeId: id, frame: .zero)
+"#];
+            selected.search_controls => [r#"  case SceneKind.select.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?)?.flags == 256:
     return old as? MacSearchScopes ?? MacSearchScopes()
-"#]);
+"#];
+        }
         for (_, kind, view, args) in controls {
             let case = format_args!("  case SceneKind.{kind}.rawValue");
             writeln!(swift, "{case}: return old as? {view} ?? {view}({args})").unwrap();
@@ -476,6 +487,17 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }"#], "false";
     }
 
+    hooks! { swift, selected.archive_plan.mac_paragraph_menus;
+        "appContextHandler(_ scene: Snapshot, _ owner: UInt32?, _ listener: UInt32?) -> UInt32?" => [r#"{
+  if let owner, let listener, listener != owner, let node = scene.node(owner),
+    node.flags & SceneFlag.nativeContextMenu == 0,
+    let text: ExactSceneText = scene.row(listener, .text), text.selectable != 0
+  {
+    return listener
+  }
+  return owner ?? listener
+}"#], "owner ?? listener";
+    }
     hooks! { swift, selected.context_menus && selected.native_hints;
         "snapshotContextMenuTarget(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   let row: ExactSceneContextMenu? = snapshot.row(id, .contextmenu)

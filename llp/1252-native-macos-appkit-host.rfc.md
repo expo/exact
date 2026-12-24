@@ -158,6 +158,13 @@ An acknowledged event can enqueue another delivery. Keep both turns covered
 by the same five second limit. The module fixture checks the label sent by
 a factory and refuses events from removed views without adding a delay.
 
+Before creating the application, register the fallback preferences of each
+`ExactLaunchDefaults` part in manifest order. Stored preferences take precedence.
+After document review approves quitting, keep sessions alive for the longest
+finite positive delay requested by a started `ExactQuitDelay` part, up to one
+second. Reply to AppKit from its modal run loop so a quit on the main queue
+can complete.
+
 Launch parts belong to the application delegate. Start them once on the main actor
 after installing the SIGTERM handler and before building menus or reading the plan.
 This lets helpers run while the host prepares the window. If a part throws or the host
@@ -362,7 +369,7 @@ release window and a virtualized list on the worker.
    - A scripted `blur` counts only when the named control holds focus and AppKit accepts the change. Use the input window and deliver the same event as the app’s `blur()`. On refusal, record the step in `script.missed`, preserve the edit and continue. Use the same focus owner for `focused_test_id`. A native module owns its editor and a segmented control represents the selected item. A box, scroll view or game canvas owns focus only as first responder. `seeded_probe_waits_only_for_the_named_mount` checks an uncommitted draft, a module that can refuse to end editing and a tab row. `seeded_worker_probe_misses_text_a_person_cannot_type` checks refused, accepted and repeated blurs on the worker. The Plant Life probe checks focus on the canvas and on a button inside it.
    - A scripted `type` step and the control socket’s `type` command require a mounted field, date input or time input. A worker can accept a post before the engine drops the edit, so the host checks the displayed target first. Reject disabled and read-only targets. Apply the editor’s field policy and allow only the installed toolbar search through its own header cover. Refuse a field with no `input` or `change` handler, since nothing would receive the text. UIKit writes scripted text into the editor and accepts it there. A successful post counts and contributes a timing even when the value is empty or unchanged. On refusal, return `ok: false` on the socket or add the step to `script.missed` and continue. `seeded_probe_waits_only_for_the_named_mount` checks both paths, including clearing a field, repeating its value and setting a date and time. `seeded_worker_probe_misses_text_a_person_cannot_type` checks disabled, read-only, inert, display-only and unbound fields and a label, then a successful edit in a release app.
      Before posting a date or time to a worker, check the text against the displayed `FormControl` limits with Core’s parser. The script and socket can then report an unreadable value immediately. A missed step contributes no timing. Only worker apps with pickers link this check. If the bounds change before dispatch, Core drops a choice outside the new range. A handler failure still ends the worker session.
-     Both packaged probes check unreadable dates and times. The worker probe also checks both bounds and a following edit. A read-only time input can still count because the scene omits its read-only flag.
+     Both packaged probes check unreadable dates and times. The worker probe also checks both bounds, a read-only date and time, and a following edit.
    - A scripted `submit` step and the control socket’s `submit` command use the same mounted field and Return handler. Refuse while the editor holds marked text. Otherwise commit its draft, even when the field has no submit handler. Check that the original field generation still has an enabled single-line submit handler and that the scene accepts the target. The same editor policy as for `type` applies to disabled and inert fields, including toolbar search.
      Count and time an accepted post even when its handler leaves the scene unchanged. Record a refusal in `script.missed` and continue, or return `ok: false` on the socket. A worker can accept a post before applying a draft that removes the field. That submit counts even if the engine later drops it.
      `seeded_probe_waits_only_for_the_named_mount` checks six refusals and two handlers through both paths. It also checks draft commits with no handler and with a field that disappears. `seeded_worker_probe_misses_text_a_person_cannot_type` checks five refusals and a following submit in a release app on a worker.
@@ -1552,6 +1559,10 @@ Keep eligible grouped headers at the adjusted leading edge of their own clip vie
 
 Placement returns the absolute origin of the child, including offsets from flattened boxes. Snap the absolute leading and trailing edges. Subtract the snapped parent origin for local placement. Adjacent boxes must agree at a fractional boundary on both 1× and 2× displays.
 
+On `SceneBoxView`, give a visible uniform border a minimum width of one device pixel. Limit the minimum to half the shorter side so the stroke of a one-pixel rounded box stays visible. Preserve wider authored strokes. Keep layout and hit bounds in points. A display scale change requests a repaint only when the visible width changes.
+
+Check both the backing layer and the rounded fill across display changes and at 25%, 200% and 100% page zoom. Sample each edge of an opaque half-point border at its midpoint for full opacity at 1× and 2×. Shrink a rounded box to one pixel, change scales and restore its size. Check that a transparent border and a one-point border require no repaint between 2× and 1× at normal zoom.
+
 #### Scroll indicators
 
 For a scroll view or list with `scrollbar-width`, use AppKit’s own scrollers on both axes. Choose the small control size for `thin`, the regular size for `auto` and remove the scrollers for `none`. Keep the document, scroll range, automatic inset policy and scroller insets intact. Let AppKit keep auto-hiding visible scrollers. Check the clip bounds before and after each switch and scroll an offscreen rectangle into view with and without indicators. The worker list check restores thin scrollers on the same view after a button press.
@@ -2381,6 +2392,26 @@ At the minimum frame it checks for 820 by 540 points of content with and
 without a title bar and after reopening Settings.
 `mail::list_windows_on_appkit` and `mail::list_windows_on_main` check page
 names, navigation of an existing window and sign-out on both engine paths.
+
+For a window with a custom title bar, set `host.macos.window.hiddenTitle` to
+true. The main and named windows open with a hidden title and an empty unified
+toolbar so the window buttons keep their position when the scene appears.
+Restore the requested content size after attaching the toolbar. AppKit can
+otherwise add the old title bar's height to the content. Store a named
+window's frame with a plain title bar. On reopening, recover the content
+size and top edge with the current toolbar. Keep the title bar transparent
+when the page leaves cover mode. When the last toolbar action goes away,
+leave the empty toolbar in place.
+
+`menus::hidden_title_survives_reopening_and_toolbar_changes` checks two
+reopenings with and without cover, then removes the last toolbar item and
+checks all three window buttons in both toolbar styles.
+
+Set `host.macos.window.background` to a pair of `light` and `dark` colors in
+`#rrggbb` form to match the page before the first scene. The default is the
+system window background. Both choices follow changes in appearance. Select
+the two options independently at build time. The shared development host
+reads both from the installed bundle.
 
 Set `host.macos.window.compactToolbar` to true for AppKit’s unified compact toolbar. Document windows use the system style by default. Route sheets keep their own style.
 
