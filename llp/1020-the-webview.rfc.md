@@ -89,10 +89,13 @@ A normal `Browser` accepts no automation commands.
 Each check owns a tab through `makeBrowser`. It accepts one HTTP loopback
 form at the origin root. The app targets a field by ID on that mount. A
 fixed script in an isolated content world receives the ID, operation and
-text as WebKit arguments. It can click a plain button, edit a text input
-with autocomplete off or read up to 4,096 code units of rendered text.
-It cannot accept a script from the page or the app. One action runs at a
-time. Navigation and destruction cancel pending replies.
+text as WebKit arguments. It can click an enabled plain button, edit a
+writable text input with autocomplete off or read up to 4,096 UTF-16 code
+units of rendered text. It accepts no script from the page or the app.
+WebKit can give the script call transient user activation. Dispatch input
+and click events in a separate task and refuse the action if activation
+is still present. One action runs at a time. Navigation and destruction
+cancel pending replies.
 
 An isolated listener forwards main-frame messages from that document.
 It accepts at most eight strings a second and 512 UTF-8 bytes per string.
