@@ -1064,7 +1064,7 @@ fn style_entries(
             Default::default()
         };
         // A computed name needs the same column-specific answers as a literal.
-        for v in literal.iter().chain(known.iter().map(|(v, _)| v)) {
+        for v in literal.iter().chain(&known) {
             let mut decided = false;
             for &col in metric_cols {
                 if let Some(decl) = metric(p, &b, v, col) {

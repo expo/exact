@@ -199,7 +199,7 @@ impl StyleUnit {
             StyleSite::Mounted(column) => column,
         });
         let mut forms = Alternatives::default();
-        for (value, initial) in known {
+        for value in known {
             let Some(d) = parse(p, b, &value) else {
                 // Dynamic publication reports a malformed value at its binding.
                 if OPEN
@@ -213,9 +213,8 @@ impl StyleUnit {
             match d {
                 Declaration::Set(v) if self.missing_environment(P::LINE_HEIGHT, v).is_none() => {}
                 Declaration::Clear => {}
-                // A row must mount with its initializer. An invalid action can roll back.
-                Declaration::Invalid(_)
-                    if matches!(site, StyleSite::Direct(_)) || (!closed && !initial) => {}
+                // An open row can stay hidden until an action selects it.
+                Declaration::Invalid(_) if !closed || matches!(site, StyleSite::Direct(_)) => {}
                 _ => return None,
             }
             if closed {

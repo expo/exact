@@ -10,23 +10,18 @@ use alloc::{
 };
 use exact_plan::{BindingsRow, Code, Opcode as Op, Plan, SlotsId, Stdlib, Value};
 
-// The flag records whether a value can arrive before any action runs.
-type Choices = Rc<Vec<(Value, bool)>>;
+type Choices = Rc<Vec<Value>>;
 
 impl crate::LineHeights {
-    /// Each value carries whether it can precede the first action. The final
-    /// flag says whether the list covers every possible live value.
-    pub fn known(p: &Plan, b: &BindingsRow) -> (Vec<(Value, bool)>, bool) {
+    /// Authored alternatives and whether they cover every possible live value.
+    pub fn known(p: &Plan, b: &BindingsRow) -> (Vec<Value>, bool) {
         Self::collect::<true>(p, b)
     }
 
-    pub(crate) fn collect<const OPEN: bool>(
-        p: &Plan,
-        b: &BindingsRow,
-    ) -> (Vec<(Value, bool)>, bool) {
+    pub(crate) fn collect<const OPEN: bool>(p: &Plan, b: &BindingsRow) -> (Vec<Value>, bool) {
         let mut values = Vec::new();
         if super::guarded_values::<{ crate::GUARD_CALLS }>(p, b, |v| {
-            values.push((v, true));
+            values.push(v);
             Some(())
         })
         .is_some()
@@ -34,7 +29,7 @@ impl crate::LineHeights {
             return (values, true);
         }
         if let Some(v) = crate::fixed_template(p, b) {
-            return (vec![(v, true)], true);
+            return (vec![v], true);
         }
         let known = if OPEN {
             Self::fragments(p, b).0
@@ -46,7 +41,7 @@ impl crate::LineHeights {
 
     /// Only a scan that resolved every operand can account for partial words
     /// in the source. This does not close the live binding.
-    pub fn fragments(p: &Plan, b: &BindingsRow) -> (Vec<(Value, bool)>, bool) {
+    pub fn fragments(p: &Plan, b: &BindingsRow) -> (Vec<Value>, bool) {
         let mut reads = Reads {
             remaining: (p.code_len() + p.actions.len() + p.writes.len()).saturating_mul(8),
             ..Reads::default()
@@ -157,12 +152,12 @@ impl Reads {
     }
 
     // Identical writes still give a single prefix or suffix for concatenation.
-    fn distinct<'a>(&mut self, values: impl Iterator<Item = &'a (Value, bool)>) -> Option<Choices> {
+    fn distinct<'a>(&mut self, values: impl Iterator<Item = &'a Value>) -> Option<Choices> {
         let mut seen = BTreeMap::new();
-        for (v, initial) in values {
+        for v in values {
             self.charge(1 + v.text_len() / 32)?;
             let key = (v.as_str(), v.as_number().map(f64::to_bits));
-            seen.entry(key).or_insert_with(|| (v.clone(), false)).1 |= *initial;
+            seen.entry(key).or_insert_with(|| v.clone());
         }
         Some(Rc::new(seen.into_values().collect()))
     }
@@ -172,7 +167,7 @@ impl Reads {
         let mut locals = Vec::<Input>::new();
         let mut stack = Vec::<Input>::new();
         let mut branches = BTreeMap::new();
-        let mut joins = BTreeMap::<usize, Vec<(Value, bool)>>::new();
+        let mut joins = BTreeMap::<usize, Vec<Value>>::new();
         let mut output = Vec::new();
         let bytes = p.code_at(code);
         let mut reader = exact_plan::bytes::Reader::new(&bytes);
@@ -193,7 +188,7 @@ impl Reads {
                 Op::Str | Op::Number => {
                     let v = domain::literal(p, op, arg)?;
                     self.charge(v.text_len() / 32)?;
-                    stack.push(Input::Values(Rc::new(vec![(v, true)])));
+                    stack.push(Input::Values(Rc::new(vec![v])));
                 }
                 Op::LoadSlot | Op::LoadDerive => {
                     stack.push(Input::Load(op == Op::LoadSlot, id as u32))
@@ -223,7 +218,7 @@ impl Reads {
                 Op::StoreSlot if writer == Some(id as u32) => {
                     let writes = self.resolve(p, stack.pop()?)?;
                     self.charge(writes.len())?;
-                    output.extend(writes.iter().map(|(v, _)| (v.clone(), false)));
+                    output.extend_from_slice(&writes);
                 }
                 Op::StoreSlot | Op::Pop => {
                     stack.pop()?;
@@ -244,15 +239,15 @@ impl Reads {
                         stack.push(Input::Unknown);
                         continue;
                     }
-                    for (a, a_init) in left.iter() {
-                        for (b, b_init) in right.iter() {
+                    for a in left.iter() {
+                        for b in right.iter() {
                             let len = a.text_len() + b.text_len();
                             self.charge(1 + len / 32)?;
                             if len > exact_plan::strings::MAX_STRING {
                                 return None;
                             }
                             let text = format!("{}{}", a.as_str()?, b.as_str()?);
-                            joined.push((Value::from(text), *a_init && *b_init));
+                            joined.push(Value::from(text));
                         }
                     }
                     stack.push(Input::Values(Rc::new(joined)));
@@ -260,7 +255,7 @@ impl Reads {
                 op if op == Op::Neg || op == Op::Call && arg == Stdlib::ToString as u64 => {
                     let mut values = self.resolve(p, stack.pop()?)?;
                     self.charge(values.len())?;
-                    for (v, _) in Rc::make_mut(&mut values) {
+                    for v in Rc::make_mut(&mut values) {
                         if let Value::Number(n) = v {
                             *v = if op == Op::Neg {
                                 Value::Number(-*n)

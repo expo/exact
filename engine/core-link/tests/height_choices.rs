@@ -49,7 +49,7 @@ fn shared_write_ranges_retain_closed_calculated_heights() {
     let plan = Plan::decode(&plan.encode()).unwrap();
     let (choices, closed) = LineHeights::known(&plan, &height(&plan));
     assert!(!closed);
-    assert!(choices.contains(&(Value::str("calc(3rem + 2px)"), false)));
+    assert!(choices.contains(&Value::str("calc(3rem + 2px)")));
 }
 
 #[test]
@@ -77,10 +77,10 @@ fn action_only_fragments_supply_both_height_choices_after_mount() {
         .unwrap();
         let (values, closed) = LineHeights::known(&plan, &height(&plan));
         assert!(!closed);
-        assert!(values.contains(&(Value::str("20px"), true)));
+        assert!(values.contains(&Value::str("20px")));
         let linked = exact_core_link::emit(&plan).unwrap();
         for word in ["calc(2rem + 6px)", "calc(2rem + 2px)"] {
-            assert!(values.contains(&(Value::str(word), false)), "{expr}");
+            assert!(values.contains(&Value::str(word)), "{expr}");
             assert!(linked.contains(word), "missing {word}");
         }
     }

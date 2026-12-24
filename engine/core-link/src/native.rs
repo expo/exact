@@ -553,10 +553,10 @@ pub(super) fn length_refusals(
         let offset = b.expr.offset;
         if b.is_style(StyleId::LineHeight) {
             let (values, complete) = match exact_core_plan::literal_value(p, &b) {
-                Some(v) => (vec![(v, true)], true),
+                Some(v) => (vec![v], true),
                 None => exact_core_plan::LineHeights::fragments(p, &b),
             };
-            for (v, _) in values {
+            for v in values {
                 let Some(text) = v.as_str() else { continue };
                 if parse(p, &b, &v)
                     .or_else(|| super::style::metric(p, &b, &v, StyleColumn::Web))
