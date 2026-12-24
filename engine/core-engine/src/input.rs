@@ -56,7 +56,7 @@ fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'s
 }
 
 /// Clear a secure field's captured value from the recorded cause and its turn's writes.
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_engine_development))]
 pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
     match event {
         Event::Text { text, .. } | Event::Paste { text, .. } => text.clear(),
@@ -68,7 +68,12 @@ pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
             record.value_count = 0;
             value.clear();
         }
+        #[cfg(exact_native)]
         Event::Native { value, .. } => value.clear(),
+        Event::Field {
+            action: FieldAction::Change(text),
+            ..
+        } => text.clear(),
         _ => {}
     }
     for write in writes {
@@ -174,19 +179,27 @@ where
     }
 
     /// The event types into a password field.
-    #[cfg(exact_native)]
+    #[cfg(any(exact_native, exact_engine_development))]
     pub(super) fn secure(&self, event: &Event) -> bool {
+        #[cfg(exact_native)]
         use exact_scene::NativeEvent as E;
         let node = match event {
-            Event::Text { node, .. } | Event::Paste { node, .. } => *node,
+            Event::Text { node, .. }
+            | Event::Paste { node, .. }
+            | Event::Field {
+                node,
+                action: FieldAction::Change(_),
+            } => *node,
             #[cfg(not(any(exact_core_no_std, exact_core_product)))]
             Event::Key { node, .. } => *node,
             Event::Shown { input, .. } => return self.secure(input),
+            #[cfg(exact_native)]
             Event::Native {
                 kind: E::MarkedInput | E::CompositionEnd,
                 request,
                 ..
             } if *request & 1 != 0 => return true,
+            #[cfg(exact_native)]
             Event::Native {
                 target,
                 kind:
@@ -198,6 +211,7 @@ where
                     | E::CompositionEnd,
                 ..
             } => target.node,
+            #[cfg(exact_native)]
             Event::Observed { record, .. }
                 if matches!(
                     Observed::of(record.kind),

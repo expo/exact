@@ -63,6 +63,20 @@ fn an_option_from_another_verb_can_be_literal_text() {
 }
 
 #[test]
+fn typing_receipts_omit_the_value_even_on_refusal() {
+    for args in [
+        &["type", "pin", "--text", "sample secret", "--json"][..],
+        &["type", "pin", "--text=sample secret", "--json"],
+    ] {
+        let envelope = exact(args);
+        assert!(
+            !envelope.to_string().contains("sample secret"),
+            "{envelope}"
+        );
+    }
+}
+
+#[test]
 fn signing_values_reach_the_handler_but_stay_out_of_public_output() {
     let args = [
         "build",

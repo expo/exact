@@ -48,7 +48,7 @@ where
             row
         }));
         // The next handler can move or clear a password this one just set.
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_engine_development))]
         self.sample_passwords();
     }
 
@@ -77,13 +77,13 @@ where
     ) -> Verdict {
         #[cfg(any(exact_native, exact_engine_development))]
         let mut writes = writes;
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         #[cfg(exact_mac_focus)]
         let verdict = self.flush_removed_focus(verdict, &mut writes);
         #[cfg(exact_engine_development)]
         let verdict = self.present_authored(verdict, &mut writes);
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_engine_development))]
         self.mask_passwords(&mut writes);
         // Observe every committed interval, even if a later turn undoes it before the host reads.
         #[cfg(any(exact_orientationlock, feature = "development"))]

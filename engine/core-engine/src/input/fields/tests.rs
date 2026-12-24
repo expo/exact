@@ -403,7 +403,7 @@ fn screen_and_target_mask_the_same_password() {
     check(&mut fields, "sample secret");
 }
 
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_engine_development))]
 #[test]
 fn a_password_hidden_between_turns_stays_out_of_the_timer_record() {
     let mut fields = Fields::open(
@@ -436,6 +436,7 @@ fn a_password_hidden_between_turns_stays_out_of_the_timer_record() {
     let turn = fields.engine.latest_turn().unwrap();
     let sent = turn.writes.iter().find(|w| w.slot == "sent").unwrap();
     assert_eq!(sent.value, "\"•••\"", "{turn:?}");
+    assert!(!format!("{turn:?}").contains("secret"));
     #[cfg(exact_engine_development)]
     assert!(!format!("{:?}", fields.engine.detail(turn.index)).contains("secret"));
 }
@@ -470,11 +471,12 @@ fn a_password_trimmed_and_sent_in_one_turn_stays_out_of_the_record() {
     let turn = fields.engine.latest_turn().unwrap();
     let sent = turn.writes.iter().find(|w| w.slot == "sent").unwrap();
     assert_eq!(sent.value, "\"•••\"", "{turn:?}");
+    assert!(!format!("{turn:?}").contains("secret"));
     #[cfg(exact_engine_development)]
     assert!(!format!("{:?}", fields.engine.detail(turn.index)).contains("secret"));
 }
 
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_engine_development))]
 #[test]
 fn an_unmounted_email_or_text_field_keeps_its_value_readable() {
     let fields = Fields::open(

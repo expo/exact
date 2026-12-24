@@ -17,15 +17,13 @@ where
     }
 }
 
-#[cfg(all(exact_native, exact_engine_development))]
-pub(crate) use passwords::hide;
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_engine_development))]
 pub(crate) use passwords::{declared, Passwords};
 
 #[cfg(test)]
 pub(crate) mod tests;
 
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_engine_development))]
 mod passwords {
     use super::*;
     use exact_core_plan::{BindingKey, CARRIED, PROPERTY_WORDS};
@@ -108,33 +106,35 @@ mod passwords {
     pub(crate) struct Passwords {
         fields: Vec<Password>,
         /// Whole strings in the record's spelling, including values a handler replaced.
-        pub(crate) texts: Vec<String>,
+        texts: Vec<String>,
         recording: bool,
     }
 
-    /// Mask whole strings only: a password can be a comma.
-    pub(crate) fn hide(texts: &[String], value: &mut String) {
-        if !texts.iter().any(|text| value.contains(text.as_str())) {
-            return;
+    impl Passwords {
+        /// Match whole strings because a password can be a comma.
+        pub(crate) fn hide(&self, value: &mut String) {
+            if !self.texts.iter().any(|text| value.contains(text.as_str())) {
+                return;
+            }
+            let shown = core::mem::take(value);
+            let mut rest = shown.as_str();
+            while let Some(start) = rest.find('"') {
+                let mut escaped = false;
+                let end = rest[start + 1..].find(|c| {
+                    let closes = c == '"' && !escaped;
+                    escaped = c == '\\' && !escaped;
+                    closes
+                });
+                let Some(end) = end else { break };
+                let (before, string) = rest.split_at(start);
+                let (string, after) = string.split_at(end + 2);
+                value.push_str(before);
+                let private = self.texts.iter().any(|text| text == string);
+                value.push_str(if private { "\"•••\"" } else { string });
+                rest = after;
+            }
+            value.push_str(rest);
         }
-        let shown = core::mem::take(value);
-        let mut rest = shown.as_str();
-        while let Some(start) = rest.find('"') {
-            let mut escaped = false;
-            let end = rest[start + 1..].find(|c| {
-                let closes = c == '"' && !escaped;
-                escaped = c == '\\' && !escaped;
-                closes
-            });
-            let Some(end) = end else { break };
-            let (before, string) = rest.split_at(start);
-            let (string, after) = string.split_at(end + 2);
-            value.push_str(before);
-            let private = texts.iter().any(|text| text == string);
-            value.push_str(if private { "\"•••\"" } else { string });
-            rest = after;
-        }
-        value.push_str(rest);
     }
 
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -144,13 +144,13 @@ mod passwords {
     {
         /// An unrecorded callback can change a field's type between turns.
         pub(crate) fn start_password_turn(&mut self) {
-            if const { !typed(SELECT) } || self.session.is_none() {
+            if const { !typed(SELECT) } {
                 return;
             }
-            if let Some(p) = &mut self.view.sites.passwords {
-                if !p.recording {
-                    p.texts.clear();
-                    p.recording = true;
+            if let Some(passwords) = &mut self.view.sites.passwords {
+                if !passwords.recording && self.session.is_some() {
+                    passwords.texts.clear();
+                    passwords.recording = true;
                     self.sample_passwords();
                 }
             }
@@ -160,29 +160,30 @@ mod passwords {
             if const { !typed(SELECT) } {
                 return;
             }
-            let Some(mut p) = self.view.sites.passwords.take() else {
+            let Some(mut passwords) = self.view.sites.passwords.take() else {
                 return;
             };
-            if p.recording {
-                p.texts.extend(
-                    p.fields
+            if passwords.recording {
+                passwords.texts.extend(
+                    passwords
+                        .fields
                         .iter()
                         .filter_map(|field| self.password_text(field)),
                 );
             }
-            self.view.sites.passwords = Some(p);
+            self.view.sites.passwords = Some(passwords);
         }
 
         pub(crate) fn mask_passwords(&mut self, writes: &mut [Write]) {
             if const { !typed(SELECT) } {
                 return;
             }
-            if let Some(p) = &mut self.view.sites.passwords {
-                p.recording = false;
-                if !p.texts.is_empty() {
-                    writes.iter_mut().for_each(|w| hide(&p.texts, &mut w.value));
+            if let Some(passwords) = &mut self.view.sites.passwords {
+                passwords.recording = false;
+                if !passwords.texts.is_empty() {
+                    writes.iter_mut().for_each(|w| passwords.hide(&mut w.value));
                     if !cfg!(exact_engine_development) {
-                        p.texts.clear();
+                        passwords.texts.clear();
                     }
                 }
             }

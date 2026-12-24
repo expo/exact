@@ -32,6 +32,8 @@ fn mount(row: &TextNode, style: &Reader<'_>) -> Mount {
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detail {
+    /// The cause omits secure text and cannot be replayed.
+    pub secure_input: bool,
     /// The test id of the node the input was aimed at.
     pub target: Option<String>,
     /// The action the node's handler for the input names.
@@ -795,19 +797,21 @@ where
         };
         detail.target = target;
         detail.handler = handler;
-        let mask = cfg!(exact_native) && secure;
+        detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
-                #[cfg_attr(not(exact_native), allow(unused_mut))]
                 let mut value = value.clone();
-                #[cfg(exact_native)]
-                if let Some(p) = &self.view.sites.passwords {
-                    input::fields::hide(&p.texts, &mut value);
+                if let Some(passwords) = &self.view.sites.passwords {
+                    passwords.hide(&mut value);
                 }
-                *old = Some(if mask { "\"•••\"".into() } else { value });
+                *old = Some(if secure {
+                    "\"•••\"".into()
+                } else {
+                    value
+                });
             }
         }
-        if mask && detail.refusal.is_some() {
+        if secure && detail.refusal.is_some() {
             detail.refusal = Some("secure input was refused".into());
         }
     }

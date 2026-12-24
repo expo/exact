@@ -121,7 +121,7 @@ where
         }
         let shared = shared.clone();
         *shared.adopting.lock().unwrap() = writes.iter().map(|(id, _)| *id).collect();
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         let session = self.session.as_mut().expect("open session");
         let settled = session.write_slots(writes, Vec::new());
@@ -138,7 +138,7 @@ where
         if writes.is_empty() {
             return Verdict::Idle;
         }
-        #[cfg(exact_native)]
+        #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         let session = self.session.as_mut().expect("open session");
         let settled = session.write_slots(writes, Vec::new());
@@ -149,7 +149,7 @@ where
         let cause = Cause::Open(self.url.clone());
         match settled {
             Ok(changed) => {
-                #[cfg(exact_native)]
+                #[cfg(any(exact_native, exact_engine_development))]
                 self.sample_passwords();
                 let windows = self.project_changes(&changed, false);
                 let session = self.session.as_ref().expect("committed session");
