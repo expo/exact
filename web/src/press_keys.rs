@@ -4,7 +4,7 @@ use crate::{
     projection::{nodes, props},
 };
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::{EventKind, NodesId, NodesRow};
+use exact_plan::{Code, EventKind, NodesId, NodesRow};
 
 pub(crate) fn widget(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type != NodeType::Pressable as u8
@@ -50,6 +50,22 @@ pub(crate) fn auto_index(plan: &Plan, site: usize) -> bool {
 
 pub(crate) fn tab_stop(role: Option<&str>) -> bool {
     role.is_some_and(|r| STOPS.contains(&r))
+}
+
+pub(crate) fn role_props(plan: &Plan, site: usize, code: Code, value: &str) -> Option<String> {
+    // A grouped list puts listitem on the wrapper, even when the inner role changes.
+    let wrapped = crate::grouped::part(plan, site).wrapper.is_some();
+    if let Some(role) = crate::plan::literal_string(plan, code) {
+        return (wrapped && role == "listitem").then(|| "...{}".into());
+    }
+    let inner = wrapped.then(|| format!("(v=>v==='listitem'?null:v)({value})"));
+    if !widget(plan, &plan.node(NodesId(site as u32))) {
+        return inner.map(|role| format!("role:{role}"));
+    }
+    crate::expr::Helper::PressRole.require(plan);
+    let role = inner.as_deref().unwrap_or(value);
+    let index = !props::has_prop(plan, site, PropId::TabIndex);
+    Some(format!("...$pressRole({role},{index})"))
 }
 
 // Only a live role needs the lookup table in the page.

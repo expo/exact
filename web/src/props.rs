@@ -1051,25 +1051,8 @@ pub(crate) fn expression_scoped(
     };
     let value = value.as_str();
     if id == PropId::AccessibilityRole {
-        let wrapped = crate::grouped::part(plan, site).wrapper.is_some();
-        match crate::plan::literal_string(plan, code) {
-            Some("listitem") if wrapped => return Ok("...{}".into()),
-            None => {
-                let role = if wrapped {
-                    format!("(v=>v==='listitem'?null:v)({value})")
-                } else {
-                    value.to_owned()
-                };
-                if crate::press_keys::widget(plan, &plan.node(exact_plan::NodesId(site as u32))) {
-                    crate::expr::Helper::PressRole.require(plan);
-                    let index = !has_prop(plan, site, PropId::TabIndex);
-                    return Ok(format!("...$pressRole({role},{index})"));
-                }
-                if wrapped {
-                    return Ok(format!("role:{role}"));
-                }
-            }
-            _ => {}
+        if let Some(role) = crate::press_keys::role_props(plan, site, code, value) {
+            return Ok(role);
         }
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;
