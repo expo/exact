@@ -40,7 +40,7 @@ struct WorkspaceRulesTests {
     library.save(restored)
     precondition(saved("library").load().widths["source"] == 380)
     let unnamed = saved("")
-    precondition(unnamed.load().widths["source"] == 260)
+    precondition(unnamed.load().widths["source"] == 260 && unnamed.load().table)
     unnamed.save(restored)
     precondition(unnamed.tableName("rows") == nil)
     precondition(first.tableName("rows") == "rows")

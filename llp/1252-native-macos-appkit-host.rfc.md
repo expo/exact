@@ -2372,7 +2372,8 @@ For `host.macos.workspace`, read the name after the window registry has
 recorded its target. The main window keeps `ExactWorkspace.Layout.1`.
 Append a period and the target name for each named window. Use the same
 suffix for the table's column autosave name. An unnamed window reads the
-main layout and writes neither setting. Save each chosen width even when
+main pane widths and table visibility. It uses no column autosave name
+and writes neither setting. Save each chosen width even when
 the window can only display a narrower pane.
 
 The four dimensions in `host.macos.window` measure content in points.
