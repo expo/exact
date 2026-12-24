@@ -16,10 +16,12 @@ pub mod jni_agent;
 
 #[path = "jni_bytes.rs"]
 mod byte_arrays;
-pub use byte_arrays::{bytes, utf8};
+pub use byte_arrays::{bytes, material_sp, utf8};
 
 #[path = "jni_frames.rs"]
 mod frames;
+#[path = "jni_crashes.rs"]
+mod jni_crashes;
 #[path = "jni_drop.rs"]
 mod jni_drop;
 #[path = "jni_extensions.rs"]
@@ -117,18 +119,12 @@ macro_rules! canvas_jni {
             /// modified UTF-8, which writes a character beyond the first plane
             /// as two surrogates and a NUL as two bytes.
             unsafe fn string(env: *mut JNIEnv, s: jstring) -> String {
-                let get = (**env).GetStringChars.expect("jni");
-                let release = (**env).ReleaseStringChars.expect("jni");
-                let length = (**env).GetStringLength.expect("jni")(env, s);
-                let p = get(env, s, std::ptr::null_mut());
-                let units = std::slice::from_raw_parts(p, length.max(0) as usize);
-                let out = String::from_utf16_lossy(units);
-                release(env, s, p);
-                out
+                $crate::canvas::field::text(env, s)
             }
 
             $crate::canvas_jni_extensions!();
             $crate::canvas_jni_keys!();
+            $crate::canvas_jni_crashes!();
 
             fn flag(b: bool) -> jboolean {
                 if b {
@@ -155,22 +151,20 @@ macro_rules! canvas_jni {
                     return false;
                 }
                 STREAM.with(|s| s.borrow_mut().clear());
-                PRIMED.with(|p| *p.borrow_mut() = None);
                 true
             }
 
             $crate::canvas_jni_start!();
 
-            /// The device's settings, whole (LLP 1115.001 D3.1): before
-            /// `start`, from any thread, and on the host's thread again
-            /// whenever one changes. A host that runs on the calling thread
-            /// takes them now; one that boots later starts with them.
+            /// Device settings (LLP 1115.001 D3.1), before start from any thread,
+            /// and on the host's thread whenever they change.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_configure(
                 env: *mut JNIEnv,
                 _class: jclass,
                 night: jboolean,
                 font_scale: jfloat,
+                root_font_size: jfloat,
                 locale: jstring,
                 rtl: jboolean,
                 hour24: jboolean,
@@ -184,10 +178,14 @@ macro_rules! canvas_jni {
                 format_locale: jstring,
                 screen_reader: jint,
                 orientation: jint,
-            ) {
+                fine_pointer: jint,
+                sizes: $crate::canvas::jni_sys::jfloatArray,
+            ) -> jboolean {
                 let device = $crate::presenter::Device {
                     night: night == JNI_TRUE,
                     font_scale,
+                    root_font_size,
+                    material_sp: $crate::canvas::jni::material_sp(env, sizes),
                     orientation: $crate::presenter::ScreenOrientation::from_code(orientation as u32),
                     screen_reader: $crate::presenter::ScreenReader::from_bits(screen_reader as u32),
                     locale: string(env, locale),
@@ -202,10 +200,11 @@ macro_rules! canvas_jni {
                     dates: string(env, dates),
                     format_locale: string(env, format_locale),
                 };
-                $crate::canvas::configure(&device);
+                let extra = fine_pointer as u8;
+                $crate::canvas::configure(&device, extra);
                 // What a hosted field measured was under the old settings.
                 $crate::canvas::field::forget();
-                with(|h| h.configure(&device));
+                flag(with(|h| h.configure(&device, extra)).unwrap_or(true))
             }
 
             /// The window (LLP 1115.001 D3.3): its size in pixels, the
@@ -338,18 +337,18 @@ macro_rules! canvas_jni {
                 arr
             }
 
-            /// A new op stream as a direct ByteBuffer over Rust memory (valid until
-            /// the next call), or null when nothing changed.
+            /// A new op stream copied directly into a Java `IntArray`, or null
+            /// when nothing changed.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_frame(
                 env: *mut JNIEnv,
                 _class: jclass,
                 vsync: jboolean,
-            ) -> jobject {
+            ) -> jintArray {
                 // The first frame the booting thread painted; then what a driver's
                 // request painted and the reader has not taken (`canvas/agent.rs`);
                 // then the host's own turn.
-                let primed = PRIMED.with(|p| p.borrow_mut().take());
+                let primed = with(|h| h.take_primed()).flatten();
                 let waiting = if ADMIT_AGENT { primed.or_else($crate::canvas::agent::next_stream) } else { primed };
                 // The host's own turn is the frame a scrub frame's trace waits
                 // for (EXACT_SCRUB_TRACE), its stream or none (a view of the
@@ -362,14 +361,19 @@ macro_rules! canvas_jni {
                 if own {
                     $crate::presenter::preferences::scrub_frame_drawn();
                 }
-                let Some(ops) = ops else {
+                let Some(stream) = ops else {
                     return std::ptr::null_mut();
                 };
-                let new = (**env).NewDirectByteBuffer.expect("jni");
                 STREAM.with(|s| {
                     let mut s = s.borrow_mut();
-                    match with(|h| h.reader_stream(&mut s, ops)).flatten() {
-                        Some(buf) => new(env, buf.as_mut_ptr().cast(), (buf.len() * 4) as i64),
+                    match with(|h| h.reader_stream(&mut s, stream)).flatten() {
+                        Some(buf) => {
+                            let words = std::slice::from_raw_parts(
+                                buf.as_ptr().cast::<i32>(),
+                                buf.len(),
+                            );
+                            ints(env, words)
+                        }
                         None => std::ptr::null_mut(),
                     }
                 })
@@ -473,13 +477,15 @@ macro_rules! canvas_jni {
                 env: *mut JNIEnv,
                 _class: jclass,
             ) -> jintArray {
-                let mut fds = with(|h| h.fds()).unwrap_or([-1, -1]).to_vec();
-                fds.push(with(|h| h.acquire_fd()).unwrap_or(-1));
-                fds.push(with(|h| h.update_fd()).unwrap_or(-1));
-                fds.push(with(|h| h.surface_wake_fd()).unwrap_or(-1));
-                let arr = ((**env).NewIntArray.expect("jni"))(env, fds.len() as i32);
-                ((**env).SetIntArrayRegion.expect("jni"))(env, arr, 0, fds.len() as i32, fds.as_ptr());
-                arr
+                let [a, b] = with(|h| h.fds()).unwrap_or([-1, -1]);
+                let fds = [
+                    a,
+                    b,
+                    with(|h| h.acquire_fd()).unwrap_or(-1),
+                    with(|h| h.update_fd()).unwrap_or(-1),
+                    with(|h| h.surface_wake_fd()).unwrap_or(-1),
+                ];
+                ints(env, &fds)
             }
 
             #[no_mangle]
@@ -495,13 +501,15 @@ macro_rules! canvas_jni {
                 // SAFETY: `env` is the JNI call's; the region is `words`.
                 unsafe {
                     let arr = ((**env).NewIntArray.expect("jni"))(env, words.len() as i32);
-                    ((**env).SetIntArrayRegion.expect("jni"))(
-                        env,
-                        arr,
-                        0,
-                        words.len() as i32,
-                        words.as_ptr(),
-                    );
+                    if !arr.is_null() && !words.is_empty() {
+                        ((**env).SetIntArrayRegion.expect("jni"))(
+                            env,
+                            arr,
+                            0,
+                            words.len() as i32,
+                            words.as_ptr(),
+                        );
+                    }
                     arr
                 }
             }
@@ -518,8 +526,9 @@ macro_rules! canvas_jni {
                 _class: jclass,
                 x: jfloat,
                 y: jfloat,
+                tool: jint,
             ) -> jintArray {
-                let words = with(|h| h.under(x, y)).unwrap_or_else(|| vec![0, 0, 0]);
+                let words = with(|h| h.under(x, y, tool)).unwrap_or_else(|| vec![0, 0, 0]);
                 ints(env, &words)
             }
 
@@ -573,7 +582,8 @@ macro_rules! canvas_jni {
 
             /// The reader's field `id` holds `value` after its edit number
             /// `seq`, with its selection at `start` to `end` (UTF-16
-            /// units): the person's edit, composing text included.
+            /// units): the person's edit, composing text included, and
+            /// `composing` when the field composes after it.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_fieldEdited(
                 env: *mut JNIEnv,
@@ -584,18 +594,20 @@ macro_rules! canvas_jni {
                 value: jstring,
                 start: jint,
                 end: jint,
+                composing: jboolean,
             ) {
                 let value = $crate::canvas::field::text(env, value);
                 let (edit, selection) = (
                     (generation as u32, seq as u32),
                     (start.max(0) as u32, end.max(0) as u32),
                 );
-                with(|h| h.field_edited(id as u32, edit, &value, selection));
+                let composing = composing == JNI_TRUE;
+                with(|h| h.field_edited(id as u32, edit, &value, selection, composing));
             }
 
             /// The reader's field `id` began to compose, holding `value`,
-            /// or its composition ended: told before the edit that began
-            /// or ended it (`Presenter::reader_field_composing`).
+            /// or its composition ended: told before the edit that began it,
+            /// or after any edit that ended it (`Presenter::reader_field_composing`).
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_fieldComposing(
                 env: *mut JNIEnv,
@@ -718,19 +730,22 @@ macro_rules! canvas_jni {
                 y: jfloat,
                 tool: jint,
                 at: jlong,
+                crossing: jint,
             ) -> jintArray {
-                with(|h| h.touch(action, x, y, tool, at)).flatten().map_or(std::ptr::null_mut(), |words| ints(env, &words))
+                with(|h| h.touch(action, x, y, tool, at, crossing)).flatten().map_or(std::ptr::null_mut(), |words| ints(env, &words))
             }
 
             /// Whether a touch is down on the view, before the reader routes
-            /// it (`touching`). Whether a replacement waited for the lift.
+            /// it, and the tool type of its down (`touching`). Whether a turn
+            /// is wanted.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_touching(
                 _env: *mut JNIEnv,
                 _class: jclass,
                 on: jboolean,
+                tool: jint,
             ) -> jboolean {
-                flag(with(|h| h.touching(on == JNI_TRUE)).unwrap_or(false))
+                flag(with(|h| h.touching(on == JNI_TRUE, tool)).unwrap_or(false))
             }
 
             /// A finger past the touch's first (0 down, 1 up, 2 move, 3
@@ -765,8 +780,9 @@ macro_rules! canvas_jni {
                 what: jint,
                 x: jfloat,
                 y: jfloat,
+                tool: jint,
             ) {
-                with(|h| h.surface(serial as u32, what, x, y));
+                with(|h| h.surface(serial as u32, what, x, y, tool));
             }
 
             /// What the reader is told of the app's bars (LLP 1115.001
@@ -794,8 +810,9 @@ macro_rules! canvas_jni {
                 what: jint,
                 x: jfloat,
                 y: jfloat,
+                tool: jint,
             ) {
-                with(|h| h.bar(which, what, x, y));
+                with(|h| h.bar(which, what, x, y, tool));
             }
 
             /// What the reader is told of the accessibility tree (LLP
@@ -1043,28 +1060,24 @@ macro_rules! canvas_jni {
             $crate::canvas_jni_pad!();
             $crate::canvas_jni_frames!();
 
-            /// Pictures announced and not yet fetched, as id, width, height triples:
-            /// a reader on its own thread makes them before the stream that draws
-            /// them reaches its main thread.
+            /// Pictures announced and not yet fetched, as id, width, height triples,
+            /// or null when none are pending: a reader on its own thread makes them
+            /// before the stream that draws them reaches its main thread.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_canvas_Native_pendingPictures(
                 env: *mut JNIEnv,
                 _class: jclass,
             ) -> jintArray {
-                let flat: Vec<i32> = $crate::canvas::pending_pictures()
-                    .into_iter()
-                    .flatten()
-                    .map(|n| n as i32)
-                    .collect();
-                let arr = ((**env).NewIntArray.expect("jni"))(env, flat.len() as i32);
-                ((**env).SetIntArrayRegion.expect("jni"))(
-                    env,
-                    arr,
-                    0,
-                    flat.len() as i32,
-                    flat.as_ptr(),
+                let pending = $crate::canvas::pending_pictures();
+                if pending.is_empty() {
+                    return std::ptr::null_mut();
+                }
+                // SAFETY: `[u32; 3]` is tightly packed with the same layout as `[i32; 3]`.
+                let words = std::slice::from_raw_parts(
+                    pending.as_ptr().cast::<i32>(),
+                    pending.len() * 3,
                 );
-                arr
+                ints(env, words)
             }
 
             /// Run the calling thread on the cores outside the slowest cluster

@@ -81,6 +81,104 @@ fn the_command_is_checked_by_name() {
     }
 }
 
+/// A literal list `id` is checked against the expanded view: one that no
+/// `list virtualized=true` can carry where the runner looks for it is
+/// refused at build, which would otherwise only refuse into the journal.
+#[test]
+fn a_literal_list_id_names_a_virtualized_list_where_the_command_looks() {
+    for (scroller, message) in [
+        (
+            "scroll",
+            "`id=\"feed\"` is a `scroll`: give the row's element an `id`",
+        ),
+        (
+            "list",
+            "`id=\"feed\"` is a `list` without `virtualized=true`",
+        ),
+    ] {
+        let source = format!(
+            r#"component App
+  action go
+    scrollIntoView("feed", 3)
+  view
+    column
+      button "go" press=go
+      {scroller} id="feed" height=100
+        for n in range(10) key=n
+          text `${{n}}` height=20
+"#
+        );
+        let error = contract::compile(&source).unwrap_err().to_string();
+        assert!(
+            error.contains("type-scroll-into-view") && error.contains(message),
+            "{scroller}: {error}"
+        );
+    }
+    for (find, replace, message) in [
+        (
+            r#"scrollIntoView("feed", n, block="end")"#,
+            r#"scrollIntoView("fed", n, block="end")"#,
+            "names no virtualized list: nothing in the view is a `list virtualized=true` with `id=\"fed\"`",
+        ),
+        (
+            "row=post, ",
+            "",
+            "`id=\"strip\"` is in another virtualized list's rows: name the row that holds it",
+        ),
+        (
+            r#"scrollIntoView("feed", n, block="end")"#,
+            r#"scrollIntoView("feed", n, row=7)"#,
+            "the virtualized list `id=\"feed\"` is in no virtualized list's rows: remove `row=`",
+        ),
+    ] {
+        let source = APP.replace(find, replace);
+        assert_ne!(source, APP, "{find}");
+        let error = contract::compile(&source).unwrap_err().to_string();
+        assert!(
+            error.contains("type-scroll-into-view") && error.contains(message),
+            "{replace}: {error}"
+        );
+    }
+    // `row=none` names no outer row, and a computed `row=` may be none.
+    for row in ["none", "(n > 0 ? some(n) : none)"] {
+        contract::compile(&APP.replace(
+            r#"scrollIntoView("feed", n, block="end")"#,
+            &format!(r#"scrollIntoView("feed", n, row={row})"#),
+        ))
+        .unwrap_or_else(|e| panic!("{row}: {e}"));
+    }
+    // A template's id may name the list; a list a component's slot places is
+    // found where it is expanded.
+    contract::compile(
+        &APP.replace(r#"list id="strip""#, r#"list id=`strip-${p.id}`"#)
+            .replace(
+                r#"scrollIntoView("strip", n, row=post"#,
+                r#"scrollIntoView("strip-10", n, row=post"#,
+            ),
+    )
+    .unwrap();
+    contract::compile(
+        r#"component App
+  action go
+    scrollIntoView("feed", 3)
+  view
+    column
+      button "go" press=go
+      Frame()
+        list id="feed" virtualized=true height=100 estimated-item-height=20
+          for n in range(10) key=n
+            text `${n}` height=20
+
+component Frame
+  slot
+  view
+    column
+      children
+"#,
+    )
+    .unwrap();
+}
+
 /// One positional argument is `Element.scrollIntoView()` on any element by
 /// its `id`, as `focus("id")` names one (minesweeper F3): the runner hands
 /// it to the host with its options, `none` where the web's default holds.
@@ -121,6 +219,90 @@ fn an_elements_scroll_into_view_is_the_hosts() {
             Value::NONE
         ]
     );
+}
+
+#[test]
+fn a_list_id_can_come_from_a_prop_and_a_computed_miss_leaves_scrollers_in_place() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    Picker(listId="options", activeKey=90)
+
+component Picker
+  props
+    listId: string
+    activeKey: number
+  action reveal
+    scrollIntoView(listId, activeKey, block="nearest")
+  action miss
+    scrollIntoView(`${listId}-missing`, activeKey)
+  action missNested
+    scrollIntoView(`${listId}-missing`, activeKey, row=80)
+  view
+    column
+      button "Reveal" press=reveal testId="reveal"
+      button "Missing" press=miss testId="miss"
+      button "Missing nested" press=missNested testId="nested"
+      scroll height=50
+        box id="options-missing" height=250
+      list id=listId virtualized=true height=100 estimated-item-height=20 testId="options"
+        for n in range(100) key=n
+          row height=20
+            list id=`cards-${n}` virtualized=true height=20 estimated-item-height=20
+              for key in range(100) key=key
+                text `${key}` height=20
+"#,
+    )
+    .unwrap();
+    let mut r = Runner::boot(
+        plan,
+        boxed(Data),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let press = |r: &mut Runner<Source>, test_id| {
+        let key = r.kernel().find_by_test_id(test_id)[0];
+        r.dispatch(
+            r.kernel().node_by_key(key).unwrap().id,
+            exact_runner::Event::Press,
+        )
+        .unwrap();
+    };
+    let view = list(&r, false).unwrap().view;
+    let row_size = |_| 20.0;
+    host(&mut r, view, 0.0, 100.0, row_size);
+    press(&mut r, "reveal");
+    let offset = host(&mut r, view, 0.0, 100.0, row_size);
+    assert_eq!(offset, 1720.0);
+    assert!(r
+        .into_view_json()
+        .contains(r#""key":"n:90","status":"done""#));
+
+    let offsets = |r: &Runner<Source>| {
+        let mut offsets = vec![r.scroll_offset(None)];
+        for key in r.kernel().scrollers() {
+            let view = r.kernel().node_by_key(key).unwrap().id;
+            offsets.push(r.scroll_offset(Some(view)));
+        }
+        offsets
+    };
+    for (button, why) in [
+        ("miss", "no virtualized list has id options-missing"),
+        ("nested", "the row holds no list with id options-missing"),
+    ] {
+        let before = offsets(&r);
+        press(&mut r, button);
+        assert!(r.take_commands().is_empty());
+        assert_eq!(host(&mut r, view, offset, 100.0, row_size), offset);
+        assert_eq!(offsets(&r), before);
+        let refusal = format!("refused: {why}");
+        assert!(r.into_view_json().contains(&refusal));
+        assert!(r
+            .journal()
+            .any(|line| line.ends_with(&format!("scrollIntoView options-missing {refusal}"))));
+    }
 }
 
 struct Data;
@@ -771,6 +953,36 @@ fn a_card_whose_strip_goes_during_the_wait_is_refused_where_the_wait_ends() {
     assert!(state(&r).contains(entry), "{}", state(&r));
     r.act("go", vec![Value::Number(3.0)]).unwrap();
     assert!(state(&r).contains(entry), "{}", state(&r));
+}
+
+#[test]
+fn a_card_whose_outer_key_becomes_ambiguous_is_refused_where_the_wait_ends() {
+    let app = APP
+        .replace("key=p.id", "key=(p.id == 999 and bare == 500 ? 500 : p.id)")
+        .replace(" and p.id != bare", "");
+    let mut r = Runner::boot(
+        contract::compile(&app).unwrap(),
+        boxed(Data),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let feed = list(&r, false).unwrap().view;
+    host(&mut r, feed, 0.0, 600.0, feed_size);
+    feed_report(&mut r, 800.0, fling(3000.0));
+    r.act("card", vec![Value::Number(500.0), Value::Number(150.0)])
+        .unwrap();
+    assert!(r.into_view_json().contains(r#""status":"pending""#));
+    r.act("strip", vec![Value::Number(500.0)]).unwrap();
+    feed_report(&mut r, 800.0, Default::default());
+    let status = r.into_view_json();
+    assert!(
+        status
+            .contains(r#""list":"strip","status":"refused: the list holds n:500 more than once""#),
+        "{status}"
+    );
+    assert_eq!(host(&mut r, feed, 800.0, 600.0, feed_size), 800.0);
 }
 
 /// A nested request whose inner part is refused reads the same in `state` at

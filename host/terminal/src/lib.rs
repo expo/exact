@@ -43,3 +43,17 @@ pub mod term;
 mod top_layer;
 pub mod vt;
 mod zone;
+
+/// Refuses plan features the terminal cannot run.
+pub(crate) fn admit_plan(plan: &exact_plan::Plan) -> Result<(), String> {
+    if exact_runner::uses::uses_plain_atoms(plan) {
+        return Err("`atoms` without `markup=\"markdown\"` is unavailable on the terminal".into());
+    }
+    if exact_runner::uses::runs_document_scroll_by(plan) {
+        return Err(
+            "the terminal has no page scroller for `scrollBy(x, y)`; `scrollBy(\"id\", x, y)` scrolls a named one"
+                .into(),
+        );
+    }
+    Ok(())
+}

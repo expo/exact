@@ -42,7 +42,7 @@ use trapped::Evaluated;
 
 use crate::bridge;
 use crate::vm::{self, Env, Frame, RowSlots, Trap};
-pub use anchors::Anchors;
+pub use anchors::{Anchor, Anchors};
 use children::{update_all, Children};
 use deps::{Bits, Reads, Seen};
 pub(crate) use deps::{Deps, Reads as DepReads};
@@ -57,11 +57,11 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// List engine entries (LLP 1047 D3; LLP 1047.000 §9), reached only through
-/// [`LISTS`]. `RunnerLinks::ALL` and the web collections capability name it;
-/// artifacts without virtualized lists carry no engine. Admission (D6)
+/// List engine entries (LLP 1047 D3; LLP 1047.000 §9).
+/// Artifacts without virtualized lists carry no engine. Admission (D6)
 /// refuses virtualized lists when this table is absent.
 pub struct ListLinks {
+    pub(crate) browser_into_view_target: Option<collection::IntoViewTargetLink>,
     create: CreateList,
     update: UpdateList,
     typography: ListTypography,
@@ -85,7 +85,6 @@ type IntoViewLink = fn(
     &collection::IntoView,
     &mut Option<collection::IntoView>,
 ) -> Result<collection::IntoViewStatus, InstanceError>;
-
 type ScrollAnchorLink = fn(&Tree, &Kernel, ViewId, f64, f64, f64, f64) -> Option<(Value, f64)>;
 type RevealIndexLink = fn(&mut Tree, &mut Update<'_>, ViewId, usize) -> Result<bool, InstanceError>;
 
@@ -105,6 +104,7 @@ type ListTypography = fn(&mut [Child], &mut Update<'_>, &[Frame]) -> Result<(), 
 
 /// The list engine.
 pub static LISTS: ListLinks = ListLinks {
+    browser_into_view_target: None,
     create: collection::create_state,
     update: collection::update_state,
     typography: collection::invalidate_typography,
@@ -116,12 +116,17 @@ pub static LISTS: ListLinks = ListLinks {
     kept_json: Tree::kept_positions_json,
     covered: Tree::set_list_covered,
 };
+/// The browser applies relative scrolls before starting a later keyed reveal.
+pub static BROWSER_LISTS: ListLinks = ListLinks {
+    browser_into_view_target: Some(Tree::resolve_into_view_target),
+    ..LISTS
+};
 
 /// A list engine's state where the plan has no way to reach it: admission
 /// refused the plan, so this is the runner's defect, named rather than trapped on.
 fn unlinked() -> InstanceError {
-    InstanceError::Collection(
-        "a list engine is in use but this artifact doesn't link lists (LLP 1047 D6)".into(),
+    InstanceError::collection(
+        "a list engine is in use but this artifact doesn't link lists (LLP 1047 D6)",
     )
 }
 
@@ -261,6 +266,8 @@ pub struct Ids {
     /// Instance views whose site handles `EventKind::Intersect`, pruned by
     /// [`Ids::retain`] and [`crate::Runner::intersect_due`].
     intersect: Vec<ViewId>,
+    /// New resize subscriptions awaiting the kernel commit that mounts them.
+    pub(crate) resize_mounts: Vec<ViewId>,
     /// Each plan site's work across its instances' lifetimes, by node
     /// index; empty while nothing is measured (LLP 1079 D1).
     pub(crate) work: crate::perf::Work,
@@ -269,6 +276,8 @@ pub struct Ids {
     pub(crate) tabs: tabs::Tabs, // tab panels waiting for their first selection (tabs.rs)
     /// Viewport width crossed a `Plan.media` breakpoint since the last commit (LLP 1048.003 D3).
     pub(crate) media_changed: bool,
+    /// Display scale moved a display-dependent length (`-exact-hairline` or snapped border): invalidate cached collection extents on this commit.
+    pub(crate) scale_changed: bool,
     /// `Plan.media` rules are evaluated by the page's stylesheet (`data-exact-media`), not overlaid inline.
     pub(crate) defer_media: bool,
 }
@@ -278,9 +287,11 @@ pub struct Ids {
 pub(crate) struct IdsCheckpoint {
     sites: exact_kernel::id::IdMap<ViewId, NodesId>,
     intersect: Vec<ViewId>,
+    resize_mounts: Vec<ViewId>,
     theme: theme::ThemeIndex,
     tabs: tabs::Tabs,
     media_changed: bool,
+    scale_changed: bool,
 }
 
 impl Ids {
@@ -288,31 +299,22 @@ impl Ids {
         IdsCheckpoint {
             sites: self.sites.clone(),
             intersect: self.intersect.clone(),
+            resize_mounts: self.resize_mounts.clone(),
             theme: self.theme.clone(),
             tabs: self.tabs.clone(),
             media_changed: self.media_changed,
+            scale_changed: self.scale_changed,
         }
     }
 
     pub(crate) fn restore(&mut self, saved: IdsCheckpoint) {
         self.sites = saved.sites;
         self.intersect = saved.intersect;
+        self.resize_mounts = saved.resize_mounts;
         self.theme = saved.theme;
         self.tabs = saved.tabs;
         self.media_changed = saved.media_changed;
-    }
-
-    pub(crate) fn from_last(last: ViewId) -> Self {
-        Self {
-            next: last,
-            tabs: tabs::Tabs::for_boot(),
-            defer_media: crate::page::defer_media_at_boot(),
-            ..Self::default()
-        }
-    }
-
-    pub(crate) fn last_issued(&self) -> ViewId {
-        self.next
+        self.scale_changed = saved.scale_changed;
     }
 
     fn fresh(&mut self) -> Result<ViewId, InstanceError> {
@@ -482,10 +484,17 @@ pub struct InstanceWork {
     /// Retiring list rows rebound to another item instead of building one
     /// (LLP 1078).
     pub rows_rebound: usize,
+    /// Newly constructed list rows (`Collection::build_row`).
+    pub rows_built: usize,
+}
+
+pub(crate) trait InitializerFacts {
+    fn provenance(&self, code: exact_plan::Code, frames: &[crate::vm::Frame]) -> u8;
 }
 
 /// Per-commit evaluation context and deterministic work counters.
 pub struct Update<'a> {
+    pub(crate) initializer_facts: Option<&'a dyn InitializerFacts>,
     pub(crate) list_seeds: Option<&'a CandidateLists>,
     /// The environment every expression sees.
     pub env: Env<'a>,
@@ -542,10 +551,10 @@ pub struct Update<'a> {
     /// 1048.004): bindings are evaluated and kept, and no style or prop op
     /// is built. The document is written from the tree ([`Tree::document`]).
     pub discard: bool,
-    /// A discarded update changed a text row (`StyleMask::TEXT`), which a
-    /// kept update would have written as a style op: what tells a list its
-    /// rows' typography changed ([`Tree::update`]).
-    text_styled: bool,
+    /// A discarded update changed a text row (`StyleMask::TEXT`), or the display
+    /// scale moved a display-dependent length: invalidate cached collection
+    /// extents and restore scroll anchors in [`Tree::update`].
+    invalidate_extents: bool,
     /// The views of list rows rebound to another item (LLP 1078), every one
     /// a fresh mount to motion and to the host: the commit's receipt names
     /// them `renewed`.
@@ -555,6 +564,8 @@ pub struct Update<'a> {
     /// Rebind retiring list rows to new items (LLP 1078), as the runner was
     /// told ([`crate::Runner::set_row_reuse`]).
     pub reuse: bool,
+    /// And rows whose items left the data ([`crate::Runner::set_row_reuse_on_update`]).
+    pub reuse_on_update: bool,
     /// Reuse operand and local storage while visiting this update's bindings.
     scratch: vm::Scratch,
     /// Empty lexical-frame buffers, reused within this update only.
@@ -565,8 +576,10 @@ pub struct Update<'a> {
     pub scroll_padding: Option<&'a dyn Fn(ViewId, [f64; 2]) -> [f64; 4]>,
     /// Resolved CSS target outsets, top/right/bottom/left.
     pub scroll_margin: Option<&'a dyn Fn(ViewId) -> [f64; 4]>,
-    /// Row margins as the kernel lays them out, under a terminal's rule.
-    pub cell_margins: Option<&'a dyn Fn(ViewId) -> [f64; 4]>,
+    /// Row margins resolved by the kernel for a keyed list jump.
+    pub row_margins: Option<&'a dyn Fn(ViewId) -> Option<[f64; 4]>>,
+    /// The reporting list's laid-out border-box height as the host measured its port.
+    pub port_box: Option<f32>,
     /// The app modes around the nodes being visited (LLP 1121 D5).
     pub theme: theme::Around,
     /// Layout viewport width in CSS px for `Plan.media` evaluation (LLP 1048.003 D3).
@@ -584,7 +597,9 @@ impl<'a> Update<'a> {
             ..Default::default()
         };
         let media_changed = std::mem::take(&mut ids.media_changed);
+        let invalidate_extents = std::mem::take(&mut ids.scale_changed);
         Update {
+            initializer_facts: None,
             env,
             fonts: None,
             roles: None,
@@ -606,17 +621,19 @@ impl<'a> Update<'a> {
             notes: Vec::new(),
             refused: Vec::new(),
             discard: false,
-            text_styled: false,
+            invalidate_extents,
             renewed: Vec::new(),
             shown: Default::default(),
             reuse: false,
+            reuse_on_update: false,
             scratch: vm::Scratch::default(),
             frame_buffers: Vec::new(),
             child_buffer: Vec::new(),
             list_seeds: None,
             scroll_padding: None,
             scroll_margin: None,
-            cell_margins: None,
+            row_margins: None,
+            port_box: None,
             theme,
             viewport_width: 0.0,
             media_changed,
@@ -894,6 +911,9 @@ impl NodeInst {
         if u.sites.has_intersect(node) {
             u.ids.intersect.push(view);
         }
+        if !u.discard && u.sites.has_resize(node) {
+            u.ids.resize_mounts.push(view);
+        }
         if let Some(w) = u.ids.work.sites.get_mut(node.0 as usize) {
             w.created += 1;
         }
@@ -969,9 +989,20 @@ impl NodeInst {
         let mut dirty_layered = exact_kernel::StyleMask::default();
         let mut changed_layered = Vec::new();
         let mut dup_last: Option<(u32, Value)> = None;
+        let static_key =
+            (fresh && !themed_plan && layered.is_empty() && !u.discard && u.fonts.is_none())
+                .then(|| self.static_style_key(plan, u.sites, &row))
+                .flatten();
+        let skip_styles = static_key
+            .as_deref()
+            .is_some_and(|key| self.try_cached_static_styles(u, &row, key, &mut patch));
+        let mut style_clean = static_key.is_some() && !skip_styles;
         let order = Self::binding_order(u.sites, self.node, &row, mode, fresh || force || u.full);
         for i in order {
             let b = exact_plan::BindingsId(row.bindings.start + i as u32);
+            if skip_styles && plan.binding(b).kind == BindingKind::Style {
+                continue;
+            }
             if !tuned && Some(i) != mode {
                 let pin = mode.and_then(|m| self.emitted(plan, u.sites, m));
                 self.tuple = theme::tuple_of(plan, pin.as_ref(), around);
@@ -1048,7 +1079,7 @@ impl NodeInst {
                     && exact_kernel::StyleId::from_bit(binding.id as u32)
                         .is_some_and(|style| exact_kernel::StyleMask::TEXT.has(style))
                 {
-                    u.text_styled = true;
+                    u.invalidate_extents = true;
                 }
                 if let Some(slot) = slot {
                     self.set_emitted(slot, Some(value));
@@ -1068,46 +1099,26 @@ impl NodeInst {
             // Properties §3.1): the row is unset and a journal line says so (a `BridgeError::Unset`
             // unsets it silently). Not CSSOM's `setProperty`, which keeps the earlier value: the
             // view would then depend on history, not state. Unknown rows are plan defects.
+            let node_type = exact_kernel::NodeType::from_wire(row.node_type)
+                .unwrap_or(exact_kernel::NodeType::View);
             match binding.kind {
-                BindingKind::Prop => match bridge::prop_value(binding.id, &value) {
-                    Ok((prop, pv)) => {
-                        let id = self.view;
-                        let pv = bridge::icon_source(plan, prop, pv);
-                        let value = match prop {
-                            exact_kernel::PropId::AtomFaces => self.faces(u, i, pv),
-                            exact_kernel::PropId::DecorationStyles => {
-                                Some(self.decoration_styles(u, i, pv))
-                            }
-                            _ => Some(pv),
-                        };
-                        if let Some(value) = value {
-                            u.ops.push(Op::SetProp { value, id, prop })
-                        }
-                    }
-                    Err(
-                        e @ (bridge::BridgeError::PropKind { prop, .. }
-                        | bridge::BridgeError::Unset(prop)),
-                    ) => {
-                        let id = self.view;
-                        if prop == exact_kernel::PropId::AtomFaces {
-                            self.unthemed_faces(u, i);
-                        }
-                        u.ops.push(Op::ClearProp { id, prop });
-                        if matches!(e, bridge::BridgeError::PropKind { .. }) {
-                            u.notes.push(invalid(id, prop.name(), &value));
-                        }
-                    }
-                    Err(e) => return Err(InstanceError::Bridge(e)),
-                },
+                BindingKind::Prop => self.apply_prop_binding(u, i, node_type, &binding, &value)?,
                 BindingKind::Style => {
                     let redo = fresh || forced;
                     if !self.skip_zero_translate(redo, meta, patch.as_deref(), &value, slot) {
+                        let (ops_s, notes_s) = (u.ops.len(), u.notes.len());
                         self.apply_style_binding(u, i, &binding, &value, themed_plan, &mut patch)?;
+                        style_clean &= u.ops.len() == ops_s && u.notes.len() == notes_s;
                     }
                 }
             }
             if let Some(slot) = slot {
                 self.set_emitted(slot, Some(value));
+            }
+        }
+        if style_clean {
+            if let (Some(key), Some(p)) = (static_key, patch.as_deref()) {
+                self.cache_static_styles(u, &row, key, p);
             }
         }
         if !dirty_layered.is_empty() {
@@ -1291,7 +1302,7 @@ pub(crate) fn invalid_face(view: ViewId, text: String, then: &str) -> String {
 pub struct Tree {
     #[cfg(test)]
     pub(crate) collection_walks: usize,
-    has_collections: bool,
+    pub(crate) has_collections: bool,
     children: Vec<Child>,
     last_roots: Vec<ViewId>,
     /// The inputs the kernel shows, as of the last create or update.
@@ -1350,7 +1361,7 @@ impl Tree {
         }
         self.open_tabs(u)?;
         if self.has_collections
-            && (u.text_styled
+            && (u.invalidate_extents
                 || u.ops.iter().any(|op| {
                     let (id, mask) = match op {
                         Op::SetStyle { id, patch } => (id, &patch.mask),
@@ -1448,33 +1459,24 @@ impl NodeInst {
 impl RegionInst {
     fn site(&self, view: ViewId, path: &mut Vec<InstanceStep>) -> Option<(NodesId, u32)> {
         let walk = |roots: &[Child], path: &mut Vec<InstanceStep>| -> Option<(NodesId, u32)> {
-            for c in roots {
-                let found = match c {
-                    Child::Node(n) => n.site(view, path),
-                    Child::Region(r) => r.site(view, path),
-                };
-                if found.is_some() {
-                    return found;
-                }
-            }
-            None
+            roots.iter().find_map(|c| match c {
+                Child::Node(n) => n.site(view, path),
+                Child::Region(r) => r.site(view, path),
+            })
         };
+        let region = self.region;
         match &self.active {
             Active::Arm { roots, arm, .. } => {
-                path.push(InstanceStep::Arm {
-                    region: self.region,
-                    arm: *arm,
-                });
-                if let Some(found) = walk(roots, path) {
-                    return Some(found);
-                }
-                path.pop();
-                None
+                path.push(InstanceStep::Arm { region, arm: *arm });
+                walk(roots, path).or_else(|| {
+                    path.pop();
+                    None
+                })
             }
             Active::Rows { rows } => {
                 for r in rows {
                     path.push(InstanceStep::Row {
-                        region: self.region,
+                        region,
                         key: r.key.clone(),
                     });
                     if let Some(found) = walk(&r.roots, path) {
@@ -1490,6 +1492,7 @@ impl RegionInst {
 
 #[cfg(test)]
 mod order_tests;
-
 #[cfg(test)]
 mod site_tests;
+#[cfg(test)]
+pub(crate) use site_tests::{count_allocations, peak_allocation_bytes};

@@ -261,15 +261,71 @@ fn shortcuts_are_the_last_list_and_a_pin_is_requested() {
     );
 }
 
-/// Where the platform has no shortcut list, the send is refused
-/// `NotSupportedError` (D17).
 #[test]
-fn shortcuts_are_refused_where_the_platform_has_none() {
-    let (_app, mut r) = boot("web");
-    r.set_module_target("web");
+fn only_shortcuts_that_open_a_route_reach_the_windows_package() {
+    let (app, mut r) = boot("windows-shortcuts");
+    let bound = contract::native::bound(&app.0, &["quick-actions"], "windows").unwrap();
+    assert_eq!(bound.len(), 1);
+    r.set_module_target("windows");
+    let (send, received) = std::sync::mpsc::channel();
+    r.native_slot().host(Some(std::sync::Arc::new(
+        move |body: Vec<u8>, reply: exact_runner::Reply| {
+            let call: Json = serde_json::from_slice(&body).unwrap();
+            if call["send"].is_string() {
+                send.send(call).unwrap();
+            }
+            reply.send(exact_runner::Outcome::Response(exact_runner::Response {
+                status: 200,
+                headers: vec![],
+                body: b"{}".to_vec(),
+            }));
+        },
+    )));
+    r.bind_extensions(&[&bound[0].extension], &[]);
     act(&mut r, "shortcut", vec![s("/book/1")]);
-    assert_eq!(extension(&r, "quick-actions")["shortcuts"], json!([]));
-    assert!(logs(&r).contains("NotSupportedError"), "{}", logs(&r));
+    act(&mut r, "shortcut", vec![s("/elsewhere")]);
+    act(&mut r, "clear", vec![]);
+    let calls: Vec<_> = received.try_iter().collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0]["args"]["shortcuts"][0]["url"], "/book/1");
+    assert_eq!(calls[1]["send"], "clearAppShortcuts");
+    assert!(logs(&r).contains("matches none of the routes"));
+}
+
+/// Where the platform has no shortcut list (`web`, `linux`, `tvos`, `terminal`),
+/// `setAppShortcuts` and `clearAppShortcuts` do nothing, leave shortcuts empty,
+/// note the absence once per send in the journal, and never log a refusal
+/// (D3, D17, LLP 1133.004 D5).
+#[test]
+fn shortcuts_do_nothing_where_the_platform_has_none() {
+    for target in ["web", "linux", "tvos", "terminal"] {
+        let (_app, mut r) = boot(target);
+        r.set_module_target(target);
+        act(&mut r, "shortcut", vec![s("/book/1")]);
+        act(&mut r, "shortcut", vec![s("/book/2")]);
+        assert_eq!(
+            extension(&r, "quick-actions")["shortcuts"],
+            json!([]),
+            "{target}"
+        );
+        let set_note =
+            format!("setAppShortcuts: not supported on {target}, where each call does nothing");
+        let journal = logs(&r);
+        assert_eq!(journal.matches(&set_note).count(), 1, "{target}: {journal}");
+        assert!(!journal.contains("refused"), "{target}: {journal}");
+
+        act(&mut r, "clear", vec![]);
+        act(&mut r, "clear", vec![]);
+        let clear_note =
+            format!("clearAppShortcuts: not supported on {target}, where each call does nothing");
+        let journal = logs(&r);
+        assert_eq!(
+            journal.matches(&clear_note).count(),
+            1,
+            "{target}: {journal}"
+        );
+        assert!(!journal.contains("refused"), "{target}: {journal}");
+    }
 }
 
 #[test]
@@ -562,12 +618,29 @@ component App
     assert_eq!(
         signature["parameters"],
         json!([
-            ["item", r#"Item{name:string,aisle:enum<"produce","dairy">}"#],
+            ["item", r#"Item{name:string,aisle:enum<"dairy","produce">}"#],
             ["note", "option<string>"]
         ]),
-        "an enum's cases are in the signature"
+        "an enum's cases are sorted in the signature"
     );
     assert_eq!(signature["sends"], false);
+    let add_digest = face("add")["digest"].clone();
+    std::fs::write(
+        app.0.join("app.contract"),
+        source.replace(r#""produce", "dairy""#, r#""dairy", "produce""#),
+    )
+    .unwrap();
+    let reordered = write(json!({
+        "add": { "title": "Add", "doors": ["mcp"] },
+        "drop": { "title": "Drop", "doors": ["apple", "mcp"] },
+    }))
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(contract::faces::tool_signature(&reordered, 0), signature);
+    assert_eq!(
+        serde_json::from_str::<Json>(reordered.str(reordered.tools[0].face)).unwrap()["digest"],
+        add_digest
+    );
+    std::fs::write(app.0.join("app.contract"), source).unwrap();
 
     refused(
         json!({ "add": { "title": "Add", "doors": ["mcp", "apple"] } }),
@@ -593,4 +666,138 @@ component App
         json!({ "drop": { "title": "Drop", "doors": ["mcp", "android"] } }),
         "intents-destroys-door",
     );
+}
+
+#[test]
+fn an_alternate_entry_still_checks_reach_modules_it_uses() {
+    let app = App::new("alt-modules", SOURCE);
+    std::fs::write(
+        app.0.join("app.json"),
+        json!({ "app": { "id": "com.exact.alt", "name": "Alt" }, "lang": "pt-BR" }).to_string(),
+    )
+    .unwrap();
+    let alt_quick = app.0.join("alt-quick.contract");
+    std::fs::write(
+        &alt_quick,
+        "use clearAppShortcuts from \"@exact/quick-actions\"\ncomponent Alt\n  action clear\n    clearAppShortcuts()\n  view\n    text \"Alt\"\n",
+    )
+    .unwrap();
+    let without_app = contract::compile_path_all_with_warnings(&alt_quick, false)
+        .0
+        .err()
+        .expect("without --app must refuse quick-actions without navigate=");
+    assert!(
+        format!("{without_app:?}").contains("quick-actions-root"),
+        "without --app: {without_app:?}"
+    );
+    let with_app = contract::compile_path_in_app_with_warnings(&alt_quick, &app.0, false)
+        .0
+        .err()
+        .expect("with --app must refuse quick-actions without navigate=");
+    assert!(
+        format!("{with_app:?}").contains("quick-actions-root"),
+        "with --app: {with_app:?}"
+    );
+    let alt_search = app.0.join("alt-search.contract");
+    std::fs::write(
+        &alt_search,
+        "use deleteContentIndexEntry from \"@exact/search-index\"\ncomponent Alt\n  action remove\n    deleteContentIndexEntry(id=\"a\")\n  view\n    text \"Alt\"\n",
+    )
+    .unwrap();
+    let with_app_search = contract::compile_path_in_app_with_warnings(&alt_search, &app.0, false)
+        .0
+        .err()
+        .expect("with --app must refuse search-index without navigate=");
+    assert!(
+        format!("{with_app_search:?}").contains("search-index-root"),
+        "with --app: {with_app_search:?}"
+    );
+}
+
+#[test]
+fn an_alternate_entry_ignores_main_entry_manifest_declarations() {
+    let main_source = "routes nav\n  home \"/\"\ncomponent App\n  derive current = top(nav)\n  state n = 0\n  tool log writes \"Log.\" = log\n  action log\n    n = n + 1\n  action follow(url: string)\n    nav = go(nav, url)\n  view\n    main navigationKey=`${current.id}` navigate=follow\n      text `${n}`\n";
+    let app = App::new("alt-main-only", main_source);
+    std::fs::write(
+        app.0.join("app.json"),
+        json!({
+            "app": { "id": "com.exact.altmain", "name": "Alt Main" },
+            "lang": "pt-BR",
+            "shortcuts": [{ "name": "Home", "url": "/" }],
+            "intents": { "tools": { "log": { "title": "Log", "doors": ["apple"] } } },
+            "controls": [{ "kind": "log", "title": "Log", "symbol": "plus", "tool": "log" }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let alt = app.0.join("alt.contract");
+    std::fs::write(&alt, "component Alt\n  view\n    text \"Alt\"\n").unwrap();
+    let (alt_plan, _) = contract::compile_path_in_app_with_warnings(&alt, &app.0, false)
+        .0
+        .unwrap_or_else(|e| panic!("alternate entry should ignore main-only declarations: {e:?}"));
+    assert_eq!(alt_plan.manifest_lang(), "pt-BR");
+    assert_eq!(alt_plan.app_id, "com.exact.altmain");
+    assert!(alt_plan.controls.is_empty());
+
+    let main_path = app.0.join("app.contract");
+    let (main_plan, _) = contract::compile_path_in_app_with_warnings(&main_path, &app.0, false)
+        .0
+        .unwrap_or_else(|e| panic!("main entry: {e:?}"));
+    assert_eq!(main_plan.manifest_lang(), "pt-BR");
+    assert!(!main_plan.str(main_plan.tools[0].face).is_empty());
+    assert_eq!(main_plan.controls.len(), 1);
+
+    std::fs::write(&main_path, main_source.replace(" navigate=follow", "")).unwrap();
+    let refused = contract::compile_path_in_app_with_warnings(&main_path, &app.0, false)
+        .0
+        .err()
+        .expect("main entry without navigate= must be refused");
+    assert!(
+        format!("{refused:?}").contains("quick-actions-root"),
+        "main entry without navigate=: {refused:?}"
+    );
+}
+
+#[test]
+fn watch_and_terminal_entries_ignore_main_entry_shortcuts_and_intents() {
+    let main_source = "routes nav\n  home \"/\"\ncomponent App\n  derive current = top(nav)\n  state n = 0\n  tool log writes \"Log.\" = log\n  action log\n    n = n + 1\n  action follow(url: string)\n    nav = go(nav, url)\n  view\n    main navigationKey=`${current.id}` navigate=follow\n      text `${n}`\n";
+    let app = App::new("watch-terminal-reach", main_source);
+    std::fs::write(
+        app.0.join("app.json"),
+        json!({
+            "app": { "id": "com.exact.wt", "name": "WatchTerminal" },
+            "lang": "en",
+            "shortcuts": [{ "name": "Home", "url": "/" }],
+            "intents": { "tools": { "log": { "title": "Log", "doors": ["apple"] } } },
+            "controls": [{ "kind": "log", "title": "Log", "symbol": "plus", "tool": "log" }],
+            "watch": { "source": "watch.contract", "component": "WatchApp" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let watch_path = app.0.join("watch.contract");
+    std::fs::write(
+        &watch_path,
+        "component WatchApp\n  view\n    text \"Watch\"\n",
+    )
+    .unwrap();
+    let manifest = contract::Manifest::read(&app.0).unwrap();
+    let watch_entry = manifest.watch().unwrap().expect("watch entry");
+    let watch_plan = contract::compile_watch(&app.0, &watch_entry)
+        .unwrap_or_else(|e| panic!("watch entry should ignore main shortcuts/intents: {e:?}"));
+    assert_eq!(watch_plan.app_id, "com.exact.wt");
+    assert_eq!(watch_plan.manifest_lang(), "en");
+    assert!(watch_plan.controls.is_empty());
+
+    let terminal_path = app.0.join("terminal.contract");
+    std::fs::write(
+        &terminal_path,
+        "component TerminalApp\n  view\n    text \"Term\"\n",
+    )
+    .unwrap();
+    let terminal_plan = contract::compile_path_terminal(&terminal_path)
+        .unwrap_or_else(|e| panic!("terminal entry should ignore main shortcuts/intents: {e:?}"));
+    assert_eq!(terminal_plan.app_id, "com.exact.wt");
+    assert_eq!(terminal_plan.manifest_lang(), "en");
+    assert!(terminal_plan.controls.is_empty());
 }

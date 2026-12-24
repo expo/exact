@@ -249,3 +249,42 @@ fn rank_orders_queued_decodes_and_updates_in_place_through_abi() {
     charge_release(w3.charge);
     session_control(session, 3);
 }
+
+#[test]
+fn take_ready_without_a_request_pops_the_next_delivery() {
+    let _serial = SERIAL.lock().unwrap();
+    let session = session_create(0);
+    let wanted = request(
+        session,
+        RasterDemand {
+            view: 1,
+            view_generation: 1,
+            source: 1,
+            generation: 1,
+            width: 1,
+            height: 1,
+            natural_width: 1,
+            natural_height: 1,
+            encoded_bytes: 20,
+            header_bytes: 20,
+            stride: 4,
+            scratch_bytes: 4,
+            priority: 0,
+            variant: variant::OWN8,
+            rank: 0,
+        },
+    );
+    assert_ne!(wanted, 0);
+    extern "C" fn noop_release(_: u64) {}
+    let w = next_decode(0, 0);
+    assert_eq!(w.source, 1);
+    assert_eq!(complete(w.permit, 42, Some(noop_release), 4), 1);
+
+    let popped = take_ready(session, 0);
+    assert_eq!(popped.request, wanted);
+    assert_eq!(popped.payload, 42);
+    assert_eq!(stats(session).delivery_cells, 0);
+    lease_release(popped.lease);
+    charge_release(w.charge);
+    session_control(session, 3);
+}

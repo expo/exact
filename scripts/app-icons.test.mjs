@@ -2,13 +2,16 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { alternateIcons, appIconProblems, mediaArtworkProblems, iconDigests, iconFile, opaque, pickIcon, pickWindowsIcons, placeRgba, pngAlpha, readPng, resize, webIconLinks, webThemeColors, WINDOWS_ICON_SIZES, windowsIconRes, writeTinted } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
-import { validate } from './app.mjs';
+import { classifyArtifacts, readManifest, validate } from './app.mjs';
+import { need } from './coverage.mjs';
+import { EXE } from './paths.mjs';
 
 // An async body's directory goes when its promise settles, not when it returns one.
 const inDir = (body) => {
@@ -54,7 +57,7 @@ const png = (dir, src, side, { hole = false } = {}) => {
 const rect = (dir, src, width, height) => put(dir, src, encodePng(image(width, height)));
 const svg = (dir, src, box = '0 0 24 24') => put(dir, src, `<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}"/>`);
 /** A PNG of any form from its header fields, chunks and unfiltered rows, as no encoder here writes. */
-const raw = (width, height, depth, colour, rows, { interlace = 0, chunks = [] } = {}) => {
+const raw = (width, height, depth, colour, rows, { interlace = 0, chunks = [], filters = [] } = {}) => {
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type, 'latin1'), data]), length = Buffer.alloc(4), crc = Buffer.alloc(4);
     length.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(body));
@@ -63,7 +66,7 @@ const raw = (width, height, depth, colour, rows, { interlace = 0, chunks = [] } 
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width); ihdr.writeUInt32BE(height, 4); ihdr[8] = depth; ihdr[9] = colour; ihdr[12] = interlace;
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), ...chunks.map(([type, data]) => chunk(type, Buffer.from(data))),
-    chunk('IDAT', deflateSync(Buffer.from(rows.flatMap((row) => [0, ...row])))), chunk('IEND', Buffer.alloc(0))]);
+    chunk('IDAT', deflateSync(Buffer.from(rows.flatMap((row, i) => [filters[i] ?? 0, ...row])))), chunk('IEND', Buffer.alloc(0))]);
 };
 const IOS = { purposes: ['maskable', 'any'], px: 1024, formats: ['png'], native: true, opaque: 'refuse', name: 'the iOS icon' };
 
@@ -138,6 +141,9 @@ test("each alternate icon is checked as the app's icons are, under its own name 
 
 test('PNG decodes every form to RGBA, opacity and the tinted icon read its alpha, resizing premultiplies, and compositing is over', () => inDir((dir) => {
   const at = (bytes) => [...readPng(put(dir, 'x.png', bytes)).data];
+  // The Up predictor reads the decoded row above, even after removing its filter byte.
+  const up = raw(1, 2, 8, 6, [[3, 2, 1, 255], [7, 6, 5, 1]], { filters: [0, 2] });
+  assert.deepEqual(decodePng(up, { checkOpacity: true }), { width: 1, height: 2, data: Uint8Array.of(3, 2, 1, 255, 10, 8, 6, 0), opaque: false });
   // A palette with transparency, 16-bit grey with alpha, 1-bit grey, and an interlaced 2×2 RGB image.
   assert.deepEqual(at(raw(2, 1, 8, 3, [[0, 1]], { chunks: [['PLTE', [255, 0, 0, 0, 0, 255]], ['tRNS', [128]]] })), [255, 0, 0, 128, 0, 0, 255, 255]);
   assert.deepEqual(at(raw(1, 1, 16, 4, [[0x80, 0, 0xff, 0xff]])), [128, 128, 128, 255]);
@@ -346,6 +352,56 @@ test('the published manifest fills sizes and type and keeps color_scheme_dark\'s
   assert.deepEqual(colours({ background_color: '#fff', theme_color: '#336699' }), { background_color: '#ffffff', theme_color: '#336699', color_scheme_dark: undefined });
 }));
 
+const bake = resolve(import.meta.dir, '..', process.env.CARGO_TARGET_DIR || 'target', 'debug', `exact-bake${EXE}`);
+need('fixture', !existsSync(bake) && 'cargo build -p exact-bake')('replacing a selected app icon at the same path requires a new Apple binary', () => inDir(dir => {
+  const src = 'assets/icon.png', dark = 'assets/dark.png', unused = 'assets/other.png', glyph = 'assets/glyph.png';
+  const manifest = {
+    app: { id: 'com.example.icons', name: 'Icons' },
+    icons: [{ src }, { src: unused }, { src: glyph, purpose: 'monochrome' }],
+    color_scheme_dark: { icons: [{ src: dark }] },
+  };
+  put(dir, 'app.json', JSON.stringify(manifest));
+  const white = encodePng(placeRgba(1024, 1024, null, 0, 0, [255, 255, 255, 255]));
+  const black = encodePng(placeRgba(1024, 1024, null, 0, 0, [0, 0, 0, 255]));
+  for (const name of [src, dark, unused]) put(dir, name, white);
+  png(dir, glyph, 1024, { hole: true });
+  const targets = { ios: 'aarch64-apple-ios', macos: 'aarch64-apple-darwin', web: 'wasm32-unknown-unknown' };
+  const read = platform => {
+    const r = spawnSync(bake, ['compat', dir, '--platform', platform, '--target', targets[platform], '--json'],
+      { encoding: 'utf8', env: { ...process.env, EXACT_UPDATE_TRUST: 'development' } });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const ios = read('ios'), mac = read('macos'), web = read('web');
+  const digest = name => createHash('sha256').update(readFileSync(resolve(dir, name))).digest('hex');
+  const check = compat => {
+    const graph = { artifacts: [{ name: src, sha256: digest(src), requires: {} }], sources: {} };
+    return classifyArtifacts({ compat, binary: { sha256: 'new' }, graph }, { compat: ios, binary: 'old', sources: {} });
+  };
+  put(dir, src, black);
+  const changed = read('ios');
+  assert.notEqual(changed.id, ios.id, 'iOS embeds the primary PNG');
+  assert.notEqual(read('macos').id, mac.id, 'macOS builds the icns from the same PNG');
+  assert.equal(read('web').id, web.id);
+  assert.deepEqual(ios.inputs.appIcon.tinted, { src: glyph, sha256: digest(glyph) });
+  assert.deepEqual(Object.keys(mac.inputs.appIcon), ['light']);
+  assert.equal(check(ios).bundle, false, 'the captured bytes changed after the query');
+  put(dir, src, white);
+  const refused = check(changed);
+  assert.equal(refused.bundle, false);
+  assert.match(refused.needsBinary.join(), /assets\/icon\.png/);
+  put(dir, unused, black);
+  const restored = read('ios');
+  assert.equal(restored.id, ios.id);
+  assert.equal(check(restored).bundle, true);
+  put(dir, dark, black);
+  assert.notEqual(read('ios').id, ios.id);
+  assert.equal(read('macos').id, mac.id);
+  manifest.host = { ios: { icon: 'Primary.icon' } };
+  put(dir, 'app.json', JSON.stringify(manifest));
+  assert.equal(read('ios').inputs.appIcon, undefined, 'Icon Composer replaces the manifest PNGs');
+}));
+
 test.skipIf(process.platform !== 'darwin')('the iOS icon compiles its light, dark and tinted appearances in a development build', () => inDir((dir) => {
   const { useXcode } = require('../host/apple/devices.mjs');
   const { appIcon, iosAssets } = require('../host/apple/assets.mjs');
@@ -445,3 +501,22 @@ test.skipIf(process.platform !== 'darwin')('the watch icon is the square icon, o
   assert.ok(assets.some((asset) => asset.Name === 'Primary' && asset.AssetType === 'IconImageStack' && asset.Idiom === 'watch'));
   assert.ok(!assets.some((asset) => asset.Name === 'AppIcon'), "the manifest's icon is not compiled beside it");
 }), 60000);
+
+test('launchImageProblems accepts relative app directories while still refusing symlinks outside the app', () => inDir((dir) => {
+  const appDir = resolve(dir, 'app'), outside = resolve(dir, 'outside-launch.png');
+  mkdirSync(appDir, { recursive: true });
+  writeFileSync(resolve(appDir, 'launch.png'), 'png');
+  writeFileSync(outside, 'png');
+  symlinkSync(outside, resolve(appDir, 'escape.png'));
+  const write = (src) => writeFileSync(resolve(appDir, 'app.json'), JSON.stringify({
+    name: 'Launch', app: { id: 'dev.exact.launch', name: 'Launch' },
+    host: { ios: { launchImage: { src, width: 128 } } },
+  }));
+  const rel = relative(process.cwd(), appDir);
+  write('launch.png');
+  assert.equal(readManifest(appDir, 'launch').host.ios.launchImage.src, 'launch.png');
+  assert.equal(readManifest(rel, 'launch').host.ios.launchImage.src, 'launch.png');
+  write('escape.png');
+  assert.throws(() => readManifest(appDir, 'launch'), /must name a PNG inside the app directory/);
+  assert.throws(() => readManifest(rel, 'launch'), /must name a PNG inside the app directory/);
+}));

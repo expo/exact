@@ -13,7 +13,7 @@ extension ExactSession {
     /// `UIView.transition(with: window, options: .transitionCrossDissolve)`, its own navigation unanimated.
     /// `closing`: the dialogs the batch's `close(id)` commands name, which are delivered after it.
     func crossFade(_ fades: Bool, closing: [String], _ apply: @escaping () -> Void) {
-        guard fades, !ExactEnv.agentFreezes, let window = presenter.root.window else { return apply() }
+        guard fades, !ExactEnv.agentFreezes, !PageFacts.hidden, let window = presenter.root.window else { return apply() }
         presenter.navigation.crossFading = true
         defer { presenter.navigation.crossFading = false }
         #if os(macOS)
@@ -33,7 +33,7 @@ extension ExactSession {
         // none leaves, the whole window fades, sheets and all.
         var chain = [root]
         while let next = chain[chain.count - 1].presentedViewController { chain.append(next) }
-        let dialogs = closing.compactMap { id in presenter.views.values.first { $0.props["id"] == id } }
+        let dialogs = closing.compactMap(presenter.element(named:))
             .filter { presenter.dialogs.isOpen($0) }.flatMap { presenter.dialogs.controllers(holding: $0) }
         apply()
         let leaving = chain.indices.dropFirst().first { i in

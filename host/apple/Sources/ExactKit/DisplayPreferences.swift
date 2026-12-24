@@ -116,9 +116,10 @@ package enum DisplayPreferences {
     }
     /// `pointer` and `hover` (LLP 1132 D10): the device class's, except that
     /// an iPad with a trackpad or mouse attached points with it, as Safari on
-    /// iPadOS answers.
+    /// iPadOS answers, while keeping its touch screen in `anyPointer` (LLP
+    /// 1069.000 D1).
     static var input: Preferences {
-        if let agentInput { return agentInput }
+        if let agentInput { return agentInput.normalizedInput }
         #if os(iOS)
         return touchScreenInput(mouse: mouse.flatMap { ($0 as AnyObject).perform(NSSelectorFromString("current"))?.takeUnretainedValue() })
         #else
@@ -127,8 +128,8 @@ package enum DisplayPreferences {
     }
     /// A touch screen's input given the mouse GameController reports
     /// attached (`GCMouse.current`, a trackpad too), or none.
-    static func touchScreenInput(mouse: AnyObject?) -> Preferences {
-        .primaryInput(touchScreen: true, pointingDevice: mouse != nil)
+    static func touchScreenInput(mouse: AnyObject?, touchScreenPresent: Bool = hasTouchScreen) -> Preferences {
+        .primaryInput(touchScreen: true, pointingDevice: mouse != nil, touchScreenPresent: touchScreenPresent)
     }
     /// `color-gamut` (LLP 1100 D9). Neither platform reports a rec2020 panel.
     static var gamut: String {
@@ -181,10 +182,11 @@ package enum DisplayPreferences {
         let displayGamut = agentGamut ?? ((view?.window?.screen ?? UIScreen.main).traitCollection.displayGamut == .P3 ? "p3" : "srgb")
         #endif
         let high = view.map { DisplayRange.headroom($0) > 1 } ?? highDynamicRange
+        // The window's full screen is the reading that selects its display mode (LLP 1039 D7)
+        let mode = Preferences.DisplayMode(rawValue: displayMode(view)) ?? .standalone
         return Preferences(reducedMotion: reducedMotion, reducedTransparency: reducedTransparency,
             contrast: contrast, dark: systemDark, input: input, gamut: displayGamut, highDynamicRange: high,
-            displayMode: Preferences.DisplayMode(rawValue: displayMode(view)) ?? .standalone, boldText: boldText,
-            screenReader: screenReader).rawValue | orientationBits(view)
+            displayMode: mode, boldText: boldText, screenReader: screenReader, fullscreen: mode == .fullscreen).rawValue | orientationBits(view)
     }
 
     /// Bits 20–24 carry the screen reading (runner/src/viewport.rs).
@@ -229,8 +231,7 @@ package enum DisplayPreferences {
     static let displayModes = ["standalone", "browser", "fullscreen", "minimal-ui", "window-controls-overlay", "picture-in-picture", "tabbed"]
     static func displayMode(_ view: PlatformView?) -> UInt32 {
         #if os(macOS)
-        if view?.window?.styleMask.contains(.fullScreen) == true { return 2 }
-        return (view as? ExactView)?.controlsOverlay == true ? 4 : 0
+        return (view as? ExactView)?.published ?? 0
         #else
         return 0
         #endif
@@ -259,6 +260,16 @@ package enum DisplayPreferences {
         return names.map { center.addObserver(forName: $0, object: nil, queue: .main) { _ in changed() } }
         #endif
     }
+    /// Whether this device has a touch screen: true on an iPhone or iPad,
+    /// false under Mac Catalyst, for an iPad app running on a Mac, and on
+    /// non-iOS platforms.
+    static let hasTouchScreen: Bool = {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        return !ProcessInfo.processInfo.isiOSAppOnMac
+        #else
+        return false
+        #endif
+    }()
     #if os(iOS)
     /// Whether a trackpad or mouse can point in this app: on an iPad, or on
     /// a Mac (an iPad app there, or Catalyst in either idiom). An iPhone's
@@ -304,12 +315,16 @@ package enum DisplayPreferences {
 extension TextEngine {
     /// Whether Bold Text weights a run in stack `family` (LLP 1115.000
     /// D12.3), as the kernel weights its runs: the setting on, and the
-    /// stack the system's, a generic one or a list whose first member is a
+    /// stack the system's, a generic one, a list whose first member is a
     /// generic family (the catalog's first face, as a compiled or runtime
-    /// list registered it). A Markdown piece's own weight takes the step its
-    /// run's took.
+    /// list registered it), or the platform control font's. A Markdown
+    /// piece's own weight takes the step its run's took, and under the
+    /// control font's id every run took it: the kernel steps a hosted
+    /// readout's weight and one an author wrote, and UIKit reads its body
+    /// font at Bold Text's weight.
     package func boldTextSteps(_ family: Int) -> Bool {
         guard DisplayPreferences.boldText else { return false }
+        if family == platformControlID.map(Int.init) { return true }
         guard let faces = catalog[family] else { return family < 8 }
         return faces.first?.generic != nil
     }

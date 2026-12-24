@@ -26,17 +26,75 @@ test('an argument with a reserved character is quoted, `%` doubled, and the line
   expect(desktopEntry({ id: 'x', displayName: 'X', manifest: {} }, '/a b\\c')).toContain('Exec="/a b\\\\\\\\c"\n');
 });
 
+test('the working directory is the app\'s, where the host finds its assets', () => {
+  const entry = desktopEntry({ id: 'x', displayName: 'X', dir: '/src/my app', manifest: { shortcuts: [{ name: 'Add', url: '/add' }] } }, '/x');
+  // A string key, so not quoted as an Exec argument is (the spec's "Recognized desktop entry keys").
+  expect(entry.split('\n\n')[0]).toContain('\nPath=/src/my app\n');
+  expect(entry.match(/^Path=/gm)).toHaveLength(1);
+  // Trailing spaces are escaped with `\s` so parsers like KDE's KConfigIni do not trim them.
+  const trailing = desktopEntry({ id: 'x', displayName: 'X', dir: '/src/my app ', manifest: {} }, '/x');
+  expect(trailing).toContain('\nPath=/src/my app\\s\n');
+});
+
 test('no shortcuts, no Actions key', () => {
   expect(desktopEntry({ id: 'x', displayName: 'X', manifest: {} }, '/x')).not.toContain('Actions=');
+});
+
+test('file_handlers add %U to the main Exec line and emit unique MimeType entries', () => {
+  const reader = {
+    id: 'com.exact.markdown',
+    displayName: 'Markdown',
+    manifest: {
+      file_handlers: [
+        { action: '/', accept: { 'text/markdown': ['.md'], 'text/plain': ['.txt'] } },
+        { action: '/dir', accept: { 'text/markdown': ['.markdown'], 'inode/directory': [] } },
+      ],
+      shortcuts: [{ name: 'New Note', url: '/new' }],
+    },
+  };
+  const entry = desktopEntry(reader, '/opt/my apps/markdown');
+  expect(entry).toBe([
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=Markdown',
+    'Exec="/opt/my apps/markdown" %U',
+    'Terminal=false',
+    'StartupNotify=true',
+    'StartupWMClass=com.exact.markdown',
+    'MimeType=text/markdown;text/plain;inode/directory;',
+    'Actions=new-note;',
+    '',
+    '[Desktop Action new-note]',
+    'Name=New Note',
+    'Exec="/opt/my apps/markdown" /new',
+    '',
+  ].join('\n'));
+  // Empty file_handlers or handlers with empty accept omit %U and MimeType.
+  for (const file_handlers of [[], [{ action: '/', accept: {} }]]) {
+    const plain = desktopEntry({ id: 'x', displayName: 'X', manifest: { file_handlers } }, '/x');
+    expect(plain).toContain('\nExec=/x\n');
+    expect(plain).not.toContain('MimeType=');
+  }
 });
 
 test('desktop-file-validate accepts it, where installed', () => {
   if (spawnSync('desktop-file-validate', ['--help']).error) return;
   const dir = mkdtempSync(resolve(tmpdir(), 'desktop-entry-')), file = resolve(dir, 'com.exact.shelf.desktop');
-  writeFileSync(file, desktopEntry(shelf, '/opt/shelf/shelf'));
+  writeFileSync(file, desktopEntry({ ...shelf, dir: '/opt/shelf' }, '/opt/shelf/shelf'));
   const r = spawnSync('desktop-file-validate', [file], { encoding: 'utf8' });
   expect(r.stdout + r.stderr).toBe('');
   expect(r.status).toBe(0);
+
+  const readerFile = resolve(dir, 'com.exact.reader.desktop');
+  writeFileSync(readerFile, desktopEntry({
+    id: 'com.exact.reader',
+    displayName: 'Reader',
+    dir: '/opt/reader',
+    manifest: { file_handlers: [{ action: '/', accept: { 'text/markdown': ['.md'], 'inode/directory': [] } }] },
+  }, '/opt/reader/reader'));
+  const r2 = spawnSync('desktop-file-validate', [readerFile], { encoding: 'utf8' });
+  expect(r2.stdout + r2.stderr).toBe('');
+  expect(r2.status).toBe(0);
 });
 
 test('host.linux.window accepts size bounds and keepRunning, and refuses invalid types (#2660)', async () => {

@@ -223,12 +223,22 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// Android's visibility and execution eligibility, composed by `Exact.executionEligible`
     /// from Activity and promoted service ownership. Release gated streams before returning.
     pub fn page_hidden(&mut self, hidden: bool, eligible: bool) {
-        if !hidden && self.p.host().runner().page().hidden {
+        let was = self.p.host().runner().page().hidden;
+        if !hidden && was {
             ibex2::transport::retire_idle_http_pools();
         }
-        self.force |= self
-            .p
-            .page_execution(hidden, eligible, super::agent::seekable());
+        if hidden && !was {
+            // Launch modules' services send what they hold (`modules/observe`), as on Apple.
+            crate::journal::record("background", Default::default());
+        }
+        let seekable = super::agent::seekable();
+        self.force |= if !hidden && was {
+            let now = self.now();
+            self.p
+                .person_changed(now, |p| p.page_execution(hidden, eligible, seekable))
+        } else {
+            self.p.page_execution(hidden, eligible, seekable)
+        };
     }
 
     /// Whether the data module is active (`Native.dataActive`): 1, 0 while
@@ -338,6 +348,42 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.force = true;
     }
 
+    /// An AppFunctions caller's call of a tool, through the `android` door
+    /// (`Native.tool`, LLP 1133.023 D7, D8): `{"op":"call","tool","args",
+    /// "digest","cold","hidden"}` answers the call's id, `{"op":"called",
+    /// "id"}` its envelope once it ends, `{"op":"cancel","id"}` its
+    /// caller's cancellation. Any other op, or an error, is `{"error"}`.
+    pub fn tool(&mut self, request: &str) -> String {
+        let mut v: Json = serde_json::from_str(request).unwrap_or_default();
+        let op = v["op"].as_str().unwrap_or_default().to_owned();
+        if !matches!(op.as_str(), "call" | "called" | "cancel") {
+            return serde_json::json!({ "error": format!("unknown op: {op}") }).to_string();
+        }
+        v["door"] = "android".into();
+        let runner = self.p.host_mut().runner_mut();
+        let reply = match runner.call_agent(&op, &v.to_string()) {
+            Some(Ok(reply)) => reply,
+            Some(Err(e)) => serde_json::json!({ "error": e }).to_string(),
+            None => serde_json::json!({ "error": format!("unknown op: {op}") }).to_string(),
+        };
+        self.force = true;
+        reply
+    }
+
+    /// The tools the `android` door offers whose `available when` is false,
+    /// a JSON array of names, when that changed since the reader last
+    /// asked; the reader asks after each turn and sets their AppFunctions'
+    /// enabled state (`Native.toolsWithdrawn`).
+    pub fn tools_withdrawn(&mut self) -> Option<String> {
+        // Android persists disabled states. Publish even an empty first set
+        // when an update removes the last availability condition.
+        self.p
+            .host_mut()
+            .runner_mut()
+            .tools_withdrawn_changed("android")
+            .map(|names| serde_json::json!(names).to_string())
+    }
+
     /// Whether press `id` still runs (`Native.pressLive`).
     pub fn press_live(&mut self, id: u64) -> bool {
         self.p.host_mut().runner_mut().press_live(id)
@@ -356,11 +402,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// agent, which answer only an interface that is its own substitute
     /// (LLP 1124 D7, LLP 1133.006 D8).
     pub fn bind_extensions(&mut self, names: &str) {
-        let under_agent = crate::canvas::jni::jni_extensions::under_agent;
-        let (under, real): (Vec<String>, Vec<String>) = (names.lines())
-            .filter(|n| !n.is_empty())
-            .map(str::to_owned)
-            .partition(|n| under_agent(n));
+        let (real, under) = crate::presenter::requests::packages::partition_extensions(
+            names.lines().filter(|n| !n.is_empty()),
+            crate::canvas::jni::jni_extensions::agent(),
+        );
         // An interface's `owned` and `images.owned` are by target (LLP
         // 1133.019 D11 item 4).
         self.p.say_target("android");
@@ -368,10 +413,14 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.p.bind_pictures();
     }
 
-    /// A package's picture for request `id` (`Native.picture`): its pixels,
-    /// or the implementation's error.
-    pub fn picture_answer(&mut self, id: u32, answer: Result<tiny_skia::Pixmap, String>) {
-        self.force |= self.p.picture_answered(id, answer);
+    /// A package's picture for request `id` (`Native.picture`): its pixels and
+    /// optional natural dimensions, or the implementation's error.
+    pub fn picture_answer(
+        &mut self,
+        id: u32,
+        answer: Result<crate::image::PackagePicture, String>,
+    ) {
+        self.force |= self.p.picture_answered_sized(id, answer);
     }
 
     /// An extension announced picture `source` changed or revoked it

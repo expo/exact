@@ -72,6 +72,39 @@ fn a_button_invokes_what_it_names_after_its_press() {
 }
 
 #[test]
+fn focus_prevent_scroll_skips_terminal_scroller_reveal() {
+    let source = r#"component App
+  action stay
+    focus("far", preventScroll=true)
+  action reveal
+    focus("far")
+  action unfocus
+    blur()
+  view
+    column
+      button "Stay" id="stay" press=stay
+      button "Reveal" id="reveal" press=reveal
+      button "Blur" id="unfocus" press=unfocus
+      scroll id="port" height=80
+        column height=800
+          text "spacer"
+        button "Far" id="far"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 80, 24).unwrap();
+    let port = node(&host, "port");
+    let far = node(&host, "far");
+    assert_eq!(host.scroll.get(&port).copied().unwrap_or(0.0), 0.0);
+    press(&mut host, "stay");
+    assert_eq!(host.focus, Some(far));
+    assert_eq!(host.scroll.get(&port).copied().unwrap_or(0.0), 0.0);
+    press(&mut host, "unfocus");
+    press(&mut host, "reveal");
+    assert_eq!(host.focus, Some(far));
+    assert!(host.scroll.get(&port).copied().unwrap_or(0.0) > 0.0);
+}
+
+#[test]
 fn a_commandfor_that_names_nothing_falls_back_and_hide_is_any_case() {
     let mut host = boot();
     press(&mut host, "dangling");
@@ -215,6 +248,23 @@ fn a_unicode_url_is_checked_without_slicing_a_character() {
         assert!(host.open_url(url), "{url}");
     }
     assert_eq!(host.outbound, handed);
+}
+
+#[test]
+fn the_terminal_refuses_window_full_screen_by_name() {
+    let plan = contract::compile(
+        "component App\n  action enter\n    requestFullscreen()\n    exitFullscreen()\n  view\n    button press=enter id=\"full\"\n      text \"Full Screen\"\n",
+    )
+    .unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 80, 24).unwrap();
+    press(&mut host, "full");
+    for name in ["requestFullscreen", "exitFullscreen"] {
+        let refusal = format!("{name} refused: this host has no window");
+        assert!(
+            host.runner.journal().any(|line| line.contains(&refusal)),
+            "{refusal}"
+        );
+    }
 }
 
 #[test]

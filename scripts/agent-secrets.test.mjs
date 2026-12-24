@@ -1,8 +1,8 @@
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, toNamespacedPath } from 'node:path';
 import { appleArtifacts } from '../host/apple/build.mjs';
 import { macAppGroup } from './agent-build.mjs';
 import { resolveApp } from './app.mjs';
@@ -85,13 +85,44 @@ test('storedScript seeds #secret.<name> and enforces plainSecrets allowlist with
   expect(local.get('exact.state.theme')).toBe('"dark"');
   expect(g.__exactSeedStored).toBeUndefined();
 
-  // Ungranted secret refuses without echoing the secret value.
-  const g2 = {};
-  fn(win, { origin: 'http://127.0.0.1:4000' }, { setItem: () => {} }, { setItem: () => {} }, g2);
+  // Ungranted secret refuses without echoing the secret value or writing earlier entries.
+  const g2 = {}, written = new Map();
+  const multi = storedScript({
+    EXACT_AGENT_STORAGE_FRESH: '1',
+    EXACT_AGENT_STORED: JSON.stringify([['#secret.ok.token', 'ok-1'], ['#secret.api.token', 'tok-42'], ['theme', '"dark"']]),
+  }, 'http://127.0.0.1:4000');
+  const fn2 = new Function('window', 'location', 'localStorage', 'sessionStorage', 'globalThis', multi);
+  fn2(win, { origin: 'http://127.0.0.1:4000' }, { setItem: (k, v) => written.set(k, v) }, { setItem: (k, v) => written.set(k, v) }, g2);
   let err = '';
-  try { g2.__exactSeedStored('exact.state.', 'exact.secret.', []); } catch (e) { err = e.message; }
+  try { g2.__exactSeedStored('exact.state.', 'exact.secret.', ['ok.token']); } catch (e) { err = e.message; }
   expect(err).toContain('api.token');
   expect(err).not.toContain('tok-42');
+  expect(g2.__exactSeedError).toBe(err);
+  expect(written.size).toBe(0);
+
+  // Missing allowlist fails closed for secret entries while still allowing ordinary stored slots.
+  const g3 = {}, written3 = new Map();
+  fn2(win, { origin: 'http://127.0.0.1:4000' }, { setItem: (k, v) => written3.set(k, v) }, { setItem: (k, v) => written3.set(k, v) }, g3);
+  let missingErr = '';
+  try { g3.__exactSeedStored('exact.state.', 'exact.secret.'); } catch (e) { missingErr = e.message; }
+  expect(missingErr).toContain('ok.token');
+  expect(g3.__exactSeedError).toBe(missingErr);
+  expect(written3.size).toBe(0);
+
+  // Wasm boot extracts plain secret.keep grants from compat.inputs.grantCeiling and passes them to __exactSeedStored.
+  const bootText = readFileSync(resolve(import.meta.dir, '../host/web/wasm/boot.js'), 'utf8');
+  expect(bootText).toContain('__exactSeedStored?.(statePrefix(), "exact.secret.", plainSecretGrants(globalThis.exact.compat?.inputs?.grantCeiling))');
+  const fnStart = bootText.indexOf('export function plainSecretGrants(');
+  const fnEnd = bootText.indexOf('\n}\n', fnStart) + 2;
+  const plainSecretGrants = new Function(`${bootText.slice(fnStart, fnEnd).replace(/^export /, '')}; return plainSecretGrants;`)();
+  expect(plainSecretGrants([
+    'secret.keep castle.session',
+    'development secret.keep dev.token',
+    'secret.keep vault.key user-presence',
+    'secret.keep castle.session user-presence',
+    'net.fetch https://api.example.com',
+  ].join('\n'))).toEqual(['dev.token']);
+  expect(plainSecretGrants(null)).toEqual([]);
 });
 
 test('withSeedTempFile removes temporary seed file even when staging throws', () => {
@@ -176,3 +207,126 @@ test('contract test parses secret launch step, inherits top-level secret, and re
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Through `runTests` itself, its session stubbed. The page is served elsewhere, so this copy of the app may be no build
+// of it: app.ts's grants are the page's once a build here recorded them and they read, and a web output's only when
+// its marker names this app. An app named in the checkout shares that output with the app built there last.
+test('a served page\'s secret step is checked against the grants a build of this app recorded, and by the page alone with none', () => {
+  const root = resolve(import.meta.dir, '..');
+  mkdirSync(join(root, 'target'), { recursive: true });
+  const dir = mkdtempSync(join(root, 'target/secret-step-test-'));
+  const file = join(dir, 'app.test.contract'), named = join(dir, 'named.test.contract'), script = join(dir, 'check.mjs'), agent = JSON.stringify(join(root, 'scripts/agent.mjs'));
+  const granting = "export const api = import.meta.env.API_URL ?? 'https://api.example.test';\nexport const grants = 'secret.keep castle.session';\n";
+  writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Test', app: { id: 'com.exact.test', name: 'Test' }, env: ['API_URL'] }));
+  writeFileSync(join(dir, 'app.contract'), 'component App\n  view\n    text "ok" testId="a"\n');
+  writeFileSync(join(dir, 'app.ts'), granting);
+  writeFileSync(file, 'test "granted"\n  secret "castle.session" "token"\n  expect tree has "a"\ntest "not granted"\n  secret "castle.other" "token"\n  expect tree has "a"\n');
+  writeFileSync(named, 'test "granted"\n  secret "fieldnotes.revision" "token"\n');
+  // A web output as a build of the app `id` leaves it, granting `name`.
+  const output = (at, id, name) => {
+    mkdirSync(join(dir, at, '.gen'), { recursive: true });
+    writeFileSync(join(dir, at, '.exact-build.json'), JSON.stringify({ exactBuild: 1, app: { id } }));
+    writeFileSync(join(dir, at, '.gen/admission-data.js'), `export const plainSecretGrants=${JSON.stringify([name])};\nexport const grants=["secret.keep ${name}"];\n`);
+    return join(dir, at);
+  };
+  const other = output('other', 'com.exact.other', 'some.name'), own = output('own', 'com.exact.test', 'castle.session');
+  const record = JSON.stringify({ modules: [['app.ts', toNamespacedPath(join(dir, 'app.ts'))]], types: [], edges: [] });
+  writeFileSync(script, `
+    import assert from 'node:assert/strict';
+    import { mock } from 'bun:test';
+    import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+    import * as agent from ${agent};
+    let seeds = [];
+    mock.module(${agent}, () => ({...agent, open: async ({env}) => {
+      seeds.push(env.EXACT_AGENT_STORED);
+      const s = {
+        host: 'web', now: 0, session: 'main',
+        tree: async () => ({nodes: [{id: 1, depth: 0, type: 'Text', props: {testId: 'a', text: 'ok'}}]}),
+        state: async () => ({slots: {}, failures: {}, failed: {}, mutationRequests: 0, pending: []}),
+        op: async (req) => req.op === 'state' ? s.state() : {lines: [], next: 0, clock: 0},
+        clock: async () => ({settled: true}),
+        landed: (r) => r, declaration: async () => null, logs: async () => ({lines: []}), close: async () => {},
+      };
+      return s;
+    }}));
+    const {runTests} = await import(${JSON.stringify(join(root, 'scripts/agent-test.mjs'))});
+    const run = async (options) => { seeds = []; return (await runTests({host: 'web', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(file)}, url: 'http://127.0.0.1:9/', webDist: ${JSON.stringify(other)}, ...options})).results.map((t) => t.failures); };
+    const seed = (name) => JSON.stringify([['#secret.' + name, 'token']]);
+    const both = [seed('castle.session'), seed('castle.other')], refused = [[], ['not granted: line 5: secret requires a plain secret.keep grant for castle.other']];
+    const source = (text) => writeFileSync(${JSON.stringify(join(dir, 'app.ts'))}, text);
+    // No build here, beside another app's web output: the page opens with each seed, and its own build refuses a
+    // name it does not grant.
+    assert.deepEqual([await run(), seeds], [[[], []], both]);
+    // The same for an app the checkout names, whose web output is the one every such app is built into.
+    process.env.EXACT_WEB_DIST = ${JSON.stringify(other)};
+    assert.deepEqual([await run({app: 'fieldnotes', file: ${JSON.stringify(named)}, webDist: undefined, env: {HOME: ${JSON.stringify(dir)}}}), seeds], [[[]], [seed('fieldnotes.revision')]]);
+    delete process.env.EXACT_WEB_DIST;
+    // A module list a build here recorded: app.ts's grants are the page's.
+    mkdirSync(${JSON.stringify(join(dir, '.exact'))}, {recursive: true});
+    writeFileSync(${JSON.stringify(join(dir, '.exact/typescript-inputs.json'))}, ${JSON.stringify(record)});
+    assert.deepEqual([await run(), seeds], [refused, [seed('castle.session')]]);
+    // An app.ts that does not parse, and one whose setting has no value, say nothing of the page's grants.
+    source('export const grants = ;\\n');
+    assert.deepEqual([await run(), seeds], [[[], []], both]);
+    source(${JSON.stringify(granting.replace(" ?? 'https://api.example.test'", ''))});
+    assert.deepEqual([await run(), seeds], [[[], []], both]);
+    // With no module list, a web output whose marker names this app gives its grants.
+    rmSync(${JSON.stringify(join(dir, '.exact'))}, {recursive: true});
+    assert.deepEqual([await run({webDist: ${JSON.stringify(own)}}), seeds], [refused, [seed('castle.session')]]);
+  `);
+  try {
+    const r = spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8', timeout: 110_000 });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120_000);
+
+// An ungranted secret on a served JS page (absolute --url, no local grant record) fails only its test and lets later tests run.
+test('an ungranted secret on a served JS page fails only its test and continues the run', async () => {
+  const { webCompiler } = await import('../host/web-js/module.mjs');
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const { runTests } = await import('./agent-test.mjs');
+  const root = resolve(import.meta.dir, '..');
+  mkdirSync(join(root, 'target'), { recursive: true });
+  const dir = mkdtempSync(join(root, 'target/served-secret-test-'));
+  const remote = join(dir, 'remote'), local = join(dir, 'local'), dist = join(dir, 'dist');
+  let server;
+  try {
+    mkdirSync(remote, { recursive: true });
+    mkdirSync(local, { recursive: true });
+    writeFileSync(join(remote, 'app.json'), JSON.stringify({ name: 'Served Secret', app: { id: 'com.exact.served-secret', name: 'Served Secret' }, host: { web: {} } }));
+    writeFileSync(join(remote, 'app.contract'), 'component App\n  resource who = who() as shape string else empty()\n  view\n    text who testId="a"\n');
+    writeFileSync(join(remote, 'app.ts'), "export const grants = 'secret.keep castle.session';\nexport function answer(_source: string, _args: unknown[], store: { get(k: string): string | null }): any { return store.get('castle.session') ?? 'none'; }\n");
+    const built = spawnSync(process.execPath, ['host/web-js/build.mjs', 'served-secret', '--out', dist, '--render', 'none'], {
+      cwd: root, env: { ...process.env, EXACT_APP_DIR: remote }, encoding: 'utf8',
+    });
+    expect(built.status, built.stdout + built.stderr).toBe(0);
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+      const path = new URL(req.url).pathname;
+      const file = Bun.file(resolve(dist, /\.\w+$/.test(path) ? path.slice(1) : 'index.html'));
+      return await file.exists() ? new Response(file) : new Response('not found', { status: 404 });
+    } });
+    // Local copy has no app.ts or local web output marker, so grants are unknown locally and enforced by the served page.
+    writeFileSync(join(local, 'app.json'), JSON.stringify({ name: 'Served Secret', app: { id: 'com.exact.served-secret', name: 'Served Secret' }, host: { web: {} } }));
+    writeFileSync(join(local, 'app.contract'), 'component App\n  resource who = who() as shape string else empty()\n  view\n    text who testId="a"\n');
+    const file = join(local, 'app.test.contract');
+    writeFileSync(file, [
+      'test "ungranted secret"',
+      '  secret "castle.other" "super-secret-value"',
+      '  expect text "a" == "none"',
+      'test "granted secret continues"',
+      '  secret "castle.session" "good-token"',
+      '  expect text "a" == "good-token"',
+    ].join('\n') + '\n');
+    const started = Date.now();
+    const res = await runTests({ host: 'web', app: local, file, url: server.url.href, webDist: join(dir, 'unused-dist'), noCache: true });
+    expect(Date.now() - started).toBeLessThan(25_000);
+    expect(res.passed).toBe(1);
+    expect(res.failed).toBe(1);
+    expect(res.results.map((r) => [r.name, r.failures.length])).toEqual([['ungranted secret', 1], ['granted secret continues', 0]]);
+    expect(res.results[0].failures[0]).toContain('stored: secret "castle.other" requires a plain secret.keep grant');
+    expect(res.results[0].failures[0]).not.toContain('super-secret-value');
+  } finally {
+    server?.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);

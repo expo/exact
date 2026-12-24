@@ -59,17 +59,60 @@ final class TextCSSTests: XCTestCase {
         let controlID: UInt16 = 9
         engine.registerControlFont(base, family: controlID)
         let family = Int(controlID)
-        var peak = 0
-        for i in 0..<1024 {
-            autoreleasepool {
-                let size = 14 + CGFloat(i) * 0.005
-                let font = engine.font(size: size, weight: 400, family: family, italic: false)
-                XCTAssertEqual(CTFontGetSize(font as CTFont), size, accuracy: 0.00001)
-                peak = max(peak, engine.fonts.count)
+        for axes in [false, true] {
+            var peak = 0
+            for i in 0..<1024 {
+                autoreleasepool {
+                    let size = 14 + CGFloat(i) * 0.005
+                    let font = engine.font(size: size, weight: 400, family: family, italic: false,
+                                           stretch: axes ? 75 + CGFloat(i % 501) * 0.1 : 100)
+                    XCTAssertEqual(CTFontGetSize(font as CTFont), size, accuracy: 0.00001)
+                    peak = max(peak, engine.fonts.count)
+                }
+            }
+            XCTAssertLessThanOrEqual(peak, 256, "axes: \(axes)")
+        }
+        XCTAssertTrue(engine.font(size: 16, weight: 400, family: family, italic: false) === base)
+    }
+
+    func testTheControlFontUsesAuthoredWidth() {
+        let family = UInt16.max
+        let base = FieldChromeCache().body
+        engine.registerControlFont(base, family: family)
+        let weight = TextEngine.controlWeight(base)
+        let wdth: UInt32 = 0x77647468
+        func width(_ font: PlatformFont) -> Double {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Handgloves", attributes: [.font: font]))
+            return CTLineGetTypographicBounds(line, nil, nil, nil)
+        }
+        for (stretch, axes) in [(CGFloat(75), []), (100, [FontAxis(tag: wdth, value: 75)])] {
+            let font = engine.font(size: base.pointSize, weight: weight, family: Int(family), italic: false,
+                                   stretch: stretch, variations: axes)
+            let drawn = CTFontCopyVariation(font as CTFont) as? [NSNumber: NSNumber]
+            XCTAssertEqual(drawn?[wdth as NSNumber]?.doubleValue, 75)
+            XCTAssertLessThan(width(font), width(base))
+        }
+    }
+
+    func testTheControlFontKeepsItsItalicWeight() throws {
+        let family = UInt16.max
+        let weights = Array(stride(from: 100, through: 900, by: 100)) + [550]
+        let bold = PlatformFont.boldSystemFont(ofSize: 17)
+        for (base, weights) in [(FieldChromeCache().body, weights), (bold, [300])] {
+            engine.registerControlFont(base, family: family)
+            for weight in weights {
+                let font = engine.font(size: 17, weight: weight, family: Int(family), italic: true)
+                let upright = engine.font(size: 17, weight: weight, family: Int(family), italic: false)
+                let detail = "Base \(base.fontName), weight \(weight), italic \(font.fontName), upright \(upright.fontName)"
+                let traits = CTFontGetSymbolicTraits(font as CTFont)
+                XCTAssertTrue(traits.contains(.traitItalic), detail)
+                let slantedWeight = try XCTUnwrap(TextEngine.cssWeight(of: font), detail)
+                let uprightWeight = try XCTUnwrap(TextEngine.cssWeight(of: upright), detail)
+                // The italic and upright faces can round the interpolated weight differently.
+                XCTAssertLessThanOrEqual(abs(slantedWeight - uprightWeight), weight.isMultiple(of: 100) ? 0 : 1, detail)
+                if weight == 300 { XCTAssertFalse(traits.contains(.traitBold), detail) }
             }
         }
-        XCTAssertLessThanOrEqual(peak, 256)
-        XCTAssertTrue(engine.font(size: 16, weight: 400, family: family, italic: false) === base)
     }
 
     func testFontCacheEvictionAndPressurePreserveLiveTextAndCheckpoints() {
@@ -389,6 +432,51 @@ final class TextCSSTests: XCTestCase {
         XCTAssertEqual(drawn(400) ?? 400, 400)
         XCTAssertEqual(drawn(600), 600)
         XCTAssertEqual(drawn(700), 600, "700 matches the 600 face, drawn at its declared weight")
+    }
+
+    /// LLP 1019 D5: a declared WOFF2 face draws as the font it compresses,
+    /// and a WOFF2 file that does not decode (here a collection) leaves its
+    /// family absent.
+    func testADeclaredWOFF2FaceIsTheFontItCompresses() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../")
+        let fixture = { (name: String) in try Data(contentsOf: root.appendingPathComponent("host/woff2/fixtures/\(name)").standardized) }
+        let ttf = try fixture("DejaVuSans-Hi.ttf"), woff2 = try fixture("DejaVuSans-Hi.woff2")
+        var collection = woff2
+        collection.replaceSubrange(4..<8, with: Data("ttcf".utf8))
+        let names = ["face.ttf", "face.woff2", "pair.woff2"]
+        let files = [names[0]: ttf, names[1]: woff2, names[2]: collection]
+        let engine = TextEngine(resolve: { _ in nil }, read: { files[$0] })
+        let text = Array(("Face" + names.joined()).utf8)
+        text.withUnsafeBufferPointer { bytes in
+            var at = 4
+            var faces = names.enumerated().map { i, name -> ExactFontFace in
+                var face = ExactFontFace()
+                face.family = bytes.baseAddress; face.family_len = 4
+                face.source = bytes.baseAddress! + at; face.source_len = name.utf8.count
+                at += name.utf8.count
+                face.stack = UInt16(8 + i); face.weight = 400; face.weight_max = 400
+                face.stretch_min = 1000; face.stretch_max = 1000; face.italic = 0
+                return face
+            }
+            faces.withUnsafeMutableBufferPointer { rows in
+                var catalog = ExactFontCatalog()
+                catalog.faces = UnsafePointer(rows.baseAddress); catalog.count = rows.count
+                engine.install(TextEngine.FontCatalog(catalog))
+            }
+        }
+        func font(_ stack: Int) -> CTFont { engine.font(size: 32, weight: 400, family: stack, italic: false) as CTFont }
+        func advances(_ stack: Int) -> [CGSize] {
+            let f = font(stack)
+            let characters = Array("Hi éÅ".utf16), count = characters.count
+            var glyphs = [CGGlyph](repeating: 0, count: count), sizes = [CGSize](repeating: .zero, count: count)
+            XCTAssertTrue(CTFontGetGlyphsForCharacters(f, characters, &glyphs, count))
+            _ = CTFontGetAdvancesForGlyphs(f, .horizontal, glyphs, &sizes, count)
+            return sizes
+        }
+        XCTAssertEqual(engine.catalog[9]?.count, 1, "the WOFF2 face registers")
+        XCTAssertEqual(CTFontCopyPostScriptName(font(9)) as String, CTFontCopyPostScriptName(font(8)) as String)
+        XCTAssertEqual(advances(9), advances(8))
+        XCTAssertNil(engine.catalog[10], "a WOFF2 collection leaves its family absent")
     }
 
     func testInlineOpticalSizingSurvivesEitherKeyOrder() throws {

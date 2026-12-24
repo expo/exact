@@ -7,7 +7,7 @@
 use crate::grid::Rgb;
 use exact_kernel::{Kernel, NodeKey, NodeType, PropId, ViewId};
 use exact_plan::EventKind;
-use exact_runner::Event;
+use exact_runner::{Event, NaturalSize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -238,12 +238,16 @@ fn decode(png: Vec<u8>) -> Option<Decoded> {
             buf
         }
         png::ColorType::Rgb => buf[..len]
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect(),
         png::ColorType::Grayscale => buf[..len].iter().flat_map(|v| [*v, *v, *v, 255]).collect(),
         png::ColorType::GrayscaleAlpha => buf[..len]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
         png::ColorType::Indexed => return None,
@@ -349,8 +353,10 @@ pub struct Images {
     /// Each node whose `load` or `error` is decided, by the node and the
     /// source it was for: HTML's once per source.
     heard: HashMap<ViewId, (NodeKey, String)>,
-    /// `load` (`None`) or `error` (the reason) owed to a node, oldest first.
-    pub(crate) events: Vec<(ViewId, NodeKey, String, Option<String>)>,
+    /// `load` (the picture's size in pixels, its `ImageLoadEvent`, since
+    /// this host reports none to layout) or `error` (the reason) owed to a
+    /// node, oldest first.
+    pub(crate) events: Vec<(ViewId, NodeKey, String, Result<NaturalSize, String>)>,
     delivering: bool,
 }
 
@@ -563,8 +569,14 @@ impl Images {
                 continue;
             }
             self.heard.insert(*id, (*key, src.clone()));
-            let error = read.value.as_ref().err().cloned();
-            self.events.push((*id, *key, src.clone(), error));
+            let loaded = match &read.value {
+                Ok(d) => Ok(NaturalSize {
+                    width: d.width.into(),
+                    height: d.height.into(),
+                }),
+                Err(why) => Err(why.clone()),
+            };
+            self.events.push((*id, *key, src.clone(), loaded));
         }
     }
 
@@ -614,13 +626,13 @@ impl<D: exact_runner::DataSource> crate::host::Host<D> {
         if std::mem::replace(&mut self.images.delivering, true) {
             return;
         }
-        for (id, key, src, error) in std::mem::take(&mut self.images.events) {
+        for (id, key, src, loaded) in std::mem::take(&mut self.images.events) {
             let same = self.kernel().node(id).is_some_and(|n| {
                 n.key == key && n.props.str(PropId::ImageSource) == Some(src.as_str())
             });
-            let (kind, event) = match error {
-                None => (EventKind::Load, Event::Load),
-                Some(why) => (EventKind::Error, Event::Media(EventKind::Error, why)),
+            let (kind, event) = match loaded {
+                Ok(size) => (EventKind::Load, Event::Load(Some(size))),
+                Err(why) => (EventKind::Error, Event::Media(EventKind::Error, why)),
             };
             if same && self.runner.handlers_of(id).contains(&kind) {
                 self.dispatch(id, event);

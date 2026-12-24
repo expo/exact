@@ -13,9 +13,23 @@
   "session": "6f1e4d2c-8b3a-4c5d-9e7f-0a1b2c3d4e5f",
   "sessionStart": 1700000000,
   "clientId": "0d9c8b7a-6e5f-4a3b-8c2d-1e0f9a8b7c6d",
-  "app": {"id":"com.example.wire","name":"Wire"},
+  "app": {"id":"com.example.wire","name":"Wire","version":"1.2.0"},
   "environment": "production",
   "device": {"expo.network.connected":true,"expo.network.type":"wifi"},
+  "markers": ["e-123", "q-42", "row-c15", "row-i25", "row-t88", "row-b72", "e-789", "EXC_872", "e-330", "e-554"],
+  "redaction": [
+    {"kind":"app.attributes","attributes":{"tier":"gold"}},
+    {"kind":"navigation.launch","route":"/entry/:id","routeParams":{"id":"e-123"},"url":"/entry/e-123?q=q-42"},
+    {"kind":"startup","metrics":{"timeToInteractive":0.2,"row-t88":1},"marks":{"boot":4,"present":104,"interactive":204},
+     "changes":["180 row-c15"],"items":[{"item":"row-i25","from":11,"to":85}],"trace":["11 [busy:row-t88]"],
+     "boot":{"parts":"row-b72"},"bootPath":"row-b72","tti":"row-t88","presentMethod":"row-t88"},
+    {"kind":"navigation","name":"tti","value":0.1,"route":"/entry/e-123/old","notfound":true,"url":"/entry/e-123/old","exact.other":"e-789","exact.nav.cause":"q-42"},
+    {"kind":"app.error","source":"global","type":"EXC_872","message":"GET /entry/e-789 failed","stack":"at /entry/e-789"},
+    {"kind":"app.error","source":"SIG31","type":"SIG31","message":"e-330","stack":"e-554"},
+    {"kind":"app.event","name":"chosen","attributes":{"count":7},"body":"e-789","displayName":"e-789"},
+    {"kind":"app.feedback","id":"messageOnly","message":"e-789"},
+    {"kind":"app.feedback","id":"rated","message":"e-789","rating":0}
+  ],
   "events": [
     {"kind":"app.attributes","wall":1700000000.1,"attributes":{"tier":"gold","count":2,"expo.plan":"dropped"}},
     {"kind":"navigation.launch","wall":1700000000.2,"route":"/stations/[id]","routeParams":{"id":"sf"},"url":"/stations/sf"},
@@ -25,7 +39,7 @@
       "tti": "failed",
       "presentMethod": "raf",
       "metrics": {"coldLaunchTime":0.25,"timeToFirstRender":0.1,"timeToInteractive":0.2},
-      "marks": {"process":0,"didFinishLaunching":2,"scene":3,"activation":4,"boot":4,"commit":50,"activated":60,"present":104,"interactive":204},
+      "marks": {"process":0,"didFinishLaunching":2,"scene":3,"activation":4,"boot":4,"commit":50,"activated":60,"present":104,"interactive":204,"reported":210},
       "trace": ["110.0 [requests:stations, activation]", "180.0 [requests:stations]", "204.0 []"]
     },
     {
@@ -82,6 +96,7 @@
               {"key":"telemetry.sdk.version","value":{"stringValue":"0.1.0"}},
               {"key":"expo.eas_client.id","value":{"stringValue":"0d9c8b7a-6e5f-4a3b-8c2d-1e0f9a8b7c6d"}},
               {"key":"service.name","value":{"stringValue":"com.example.wire"}},
+              {"key":"service.version","value":{"stringValue":"1.2.0"}},
               {"key":"expo.app.name","value":{"stringValue":"Wire"}},
               {"key":"expo.environment","value":{"stringValue":"production"}}
             ]
@@ -96,7 +111,7 @@
                   "gauge": {
                     "dataPoints": [
                       {
-                        "timeUnixNano": 1700000001000000000,
+                        "timeUnixNano": 1700000000792000000,
                         "asDouble": 0.25,
                         "attributes": [
                           {"key":"session.id","value":{"stringValue":"6f1e4d2c-8b3a-4c5d-9e7f-0a1b2c3d4e5f"}},
@@ -112,7 +127,7 @@
                   "gauge": {
                     "dataPoints": [
                       {
-                        "timeUnixNano": 1700000001000000000,
+                        "timeUnixNano": 1700000000994000000,
                         "asDouble": 0.2,
                         "attributes": [
                           {"key":"session.id","value":{"stringValue":"6f1e4d2c-8b3a-4c5d-9e7f-0a1b2c3d4e5f"}},
@@ -133,7 +148,7 @@
                   "gauge": {
                     "dataPoints": [
                       {
-                        "timeUnixNano": 1700000001000000000,
+                        "timeUnixNano": 1700000000894000000,
                         "asDouble": 0.1,
                         "attributes": [
                           {"key":"session.id","value":{"stringValue":"6f1e4d2c-8b3a-4c5d-9e7f-0a1b2c3d4e5f"}},
@@ -247,6 +262,7 @@
               {"key":"telemetry.sdk.version","value":{"stringValue":"0.1.0"}},
               {"key":"expo.eas_client.id","value":{"stringValue":"0d9c8b7a-6e5f-4a3b-8c2d-1e0f9a8b7c6d"}},
               {"key":"service.name","value":{"stringValue":"com.example.wire"}},
+              {"key":"service.version","value":{"stringValue":"1.2.0"}},
               {"key":"expo.app.name","value":{"stringValue":"Wire"}},
               {"key":"expo.environment","value":{"stringValue":"production"}}
             ]

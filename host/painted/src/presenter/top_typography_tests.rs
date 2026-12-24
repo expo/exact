@@ -7,6 +7,29 @@ fn near(a: f32, b: f32) -> bool {
 }
 
 #[test]
+fn measured_material_lines_refresh_an_open_dialog_and_menu_at_the_same_root() {
+    if !crate::presenter::control::material_tests::material_process() {
+        return;
+    }
+    let large = Device::large_text();
+    for (trigger, line) in [("ask", 39.771_43), ("more", 34.)] {
+        let (mut p, _) = windowed();
+        assert_eq!(p.set_text_scale(1.75), None);
+        tap(&mut p, trigger).unwrap();
+        let first = p.surface().unwrap().serial;
+        assert_eq!(p.set_device(&large), None);
+        let shown = p.surface().unwrap();
+        assert_eq!(shown.serial, first);
+        let (_, (_, _, _, h)) = shown.texts[0];
+        assert!(near(h, line), "{trigger} height {h}");
+        assert!(near(
+            shown.targets[0].rect.3,
+            if trigger == "ask" { 54. } else { 50. }
+        ));
+    }
+}
+
+#[test]
 fn a_surface_follows_the_scheme_the_font_scale_and_a_reader_made_again() {
     let (mut p, pictures) = windowed();
     tap(&mut p, "ask").unwrap();
@@ -16,20 +39,7 @@ fn a_surface_follows_the_scheme_the_font_scale_and_a_reader_made_again() {
     // Night mode with the alert open: the same surface, painted again.
     let phone = Device {
         night: true,
-        font_scale: 1.0,
-        orientation: None,
-        screen_reader: exact_runner::ScreenReader::Unknown,
-        locale: "en-US".into(),
-        rtl: false,
-        hour24: false,
-        reduced_motion: false,
-        bold_text: false,
-        high_contrast: false,
-        touch: true,
-        tv: false,
-        touch_slop: 8.0,
-        dates: String::new(),
-        format_locale: String::new(),
+        ..Device::phone()
     };
     assert!(p.set_device(&phone).is_none());
     let dark = told(&mut p);
@@ -43,6 +53,7 @@ fn a_surface_follows_the_scheme_the_font_scale_and_a_reader_made_again() {
     assert!(p
         .set_device(&Device {
             font_scale: 2.0,
+            root_font_size: 32.0,
             ..phone.clone()
         })
         .is_none());
@@ -54,7 +65,7 @@ fn a_surface_follows_the_scheme_the_font_scale_and_a_reader_made_again() {
     let again = told(&mut p);
     assert_eq!((again.len(), again[0].0, again[0].1), (1, serial, 1));
     // The shell could not make it: it closes, the page is live again.
-    p.surface_event(serial, event::REFUSED, 0.0, 0.0, 0.0);
+    p.surface_tool(serial, event::REFUSED, (0.0, 0.0), 0, 0.0);
     assert!(p.surface().is_none());
     assert_eq!(says(&p, "was refused"), 1);
     tap(&mut p, "poke").unwrap();
@@ -65,23 +76,7 @@ fn a_surface_follows_the_scheme_the_font_scale_and_a_reader_made_again() {
 fn material_surfaces_refresh_when_bold_text_changes_in_both_directions() {
     for trigger in ["ask", "more"] {
         let (mut p, pictures) = windowed();
-        let mut device = Device {
-            night: false,
-            font_scale: 1.0,
-            orientation: None,
-            screen_reader: exact_runner::ScreenReader::Unknown,
-            locale: "en-US".into(),
-            rtl: false,
-            hour24: false,
-            reduced_motion: false,
-            bold_text: false,
-            high_contrast: false,
-            touch: true,
-            tv: false,
-            touch_slop: 8.0,
-            dates: String::new(),
-            format_locale: String::new(),
-        };
+        let mut device = Device::phone();
         assert!(p.set_device(&device).is_none());
         tap(&mut p, trigger).unwrap();
         let first = told(&mut p)[0];
@@ -122,7 +117,7 @@ fn the_dialog_and_the_menu_keep_materials_metrics() {
         contrast: None,
         bold_text: false,
         dark: false,
-        font_scale: 1.0,
+        font_scale: 1.0.into(),
         window: (width, 800.0),
         room: 792.0,
     };
@@ -144,8 +139,10 @@ fn the_dialog_and_the_menu_keep_materials_metrics() {
     let alert = |rows: Vec<Row>| Plan::Alert {
         font_family: None,
         title: Some("Title".into()),
+        title_node: None,
         title_direction: exact_kernel::Direction::Ltr,
         message: Some("Message".into()),
+        message_nodes: Vec::new(),
         message_directions: vec![exact_kernel::Direction::Ltr],
         rows,
         cancellable: true,
@@ -315,7 +312,7 @@ fn alert_horizontal_keys_follow_visual_order_without_changing_tab_order() {
                 ("ArrowLeft", visual[0].node),
                 ("ArrowRight", visual[2].node),
             ] {
-                assert!(p.surface_focus(visual[1].node));
+                assert!(p.surface_focus(visual[1].node, true));
                 assert!(p.surface_key(key, 1.));
                 let open = p.top.open.as_ref().unwrap();
                 assert_eq!(
@@ -324,7 +321,7 @@ fn alert_horizontal_keys_follow_visual_order_without_changing_tab_order() {
                     "{direction}, desktop={desktop}, {key}"
                 );
             }
-            assert!(p.surface_focus(id(&p, "three-save")));
+            assert!(p.surface_focus(id(&p, "three-save"), true));
             assert!(p.surface_key("Tab", 2.));
             let open = p.top.open.as_ref().unwrap();
             assert_eq!(
@@ -425,7 +422,7 @@ fn a_menu_row_and_an_alert_button_ripple_and_are_told_at_each_instant() {
         let serial = shown.serial;
         let (x, y, w, h) = shown.targets.iter().find(|t| t.node == node).unwrap().rect;
         p.clock(1000.);
-        p.surface_event(serial, 0, x + w / 2.0, y + h / 2.0, 1000.);
+        p.surface_tool(serial, 0, (x + w / 2.0, y + h / 2.0), 1, 1000.);
         assert_eq!(told(&mut p).len(), 1, "{trigger}: pressed");
         assert_eq!(last().data(), rest.data(), "{trigger}: nothing at first");
         assert!(
@@ -439,8 +436,8 @@ fn a_menu_row_and_an_alert_button_ripple_and_are_told_at_each_instant() {
         assert_ne!(held.data(), rest.data(), "{trigger}: the wave at rest");
         assert!(!p.needs_animation_frame(), "{trigger}: at rest");
         // Lifted outside the row: it chooses nothing, and the wave leaves.
-        p.surface_event(serial, 2, 0.5, 0.5, 1500.);
-        p.surface_event(serial, 1, 0.5, 0.5, 1500.);
+        p.surface_tool(serial, 2, (0.5, 0.5), 1, 1500.);
+        p.surface_tool(serial, 1, (0.5, 0.5), 1, 1500.);
         assert!(p.surface().is_some(), "{trigger}: nothing chosen");
         assert!(p.needs_animation_frame());
         p.clock(1700.);

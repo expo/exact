@@ -14,11 +14,21 @@ pub use controls::{Control, ControlAction};
 mod watch;
 pub use watch::{WatchEntry, WatchSync, WATCH_KIND};
 mod variant;
+// Both packages are publish=false and consumed by workspace path; vendoring
+// Exact requires the workspace tree. Share exact-update's literal JSON reader
+// without linking its crypto crates into the compiler (same pattern as
+// `update/src/envelope.rs` sharing `plan/src/entry.rs`).
+#[path = "../../../update/src/document_read.rs"]
+mod document_read;
 
 /// The unsuffixed id of the selected variant whose id is `id` (LLP 1030.008
 /// D2), for a check that admits a data source naming its product.
 pub fn selected_base(id: &str) -> Option<String> {
     variant::base_of(id)
+}
+
+pub(crate) fn cargo_directives_enabled() -> bool {
+    variant::cargo_directives_enabled()
 }
 
 /// The app manifest (`app.json`, LLP 1030 D2; 1030.000 D7) as the bake
@@ -37,11 +47,37 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// Suppress `cargo:` stdout directives emitted by manifest/watch helpers in
+    /// standalone CLI subcommands (`exact-bake compat`) when `OUT_DIR` is set.
+    pub fn suppress_cargo_directives() {
+        variant::suppress_cargo_directives();
+    }
+
+    /// Parse JSON bytes literally, refusing repeated member names at any depth
+    /// and never interpreting `$serde_json::private::RawValue` as a wrapper
+    /// (LLP 1026 D11).
+    pub fn read_json(bytes: &[u8]) -> Result<serde_json::Value, serde_json::Error> {
+        document_read::read(bytes)
+    }
+
     /// The unsuffixed `app.id` when a variant is selected (LLP 1030.008 D2).
     pub fn variant_base(&self) -> Option<&str> {
         self.json
             .pointer("/variant/base")
             .and_then(serde_json::Value::as_str)
+    }
+
+    /// The app's declared BCP 47 language (`app.json`'s `lang`), validated
+    /// against `scripts/app.schema.json`'s pattern.
+    pub fn lang(&self) -> Result<Option<&str>, String> {
+        let Some(value) = self.json.get("lang") else {
+            return Ok(None);
+        };
+        value
+            .as_str()
+            .filter(|tag| exact_plan::strings::is_manifest_lang(tag))
+            .map(Some)
+            .ok_or_else(|| "`lang` is a BCP 47 tag, as in \"en\" or \"pt-BR\"".into())
     }
     /// Resolve the replacement executor baked into a platform/environment.
     /// Matches `scripts/app.mjs::rustPolicy` (LLP 1029.000 §2): global,
@@ -138,6 +174,31 @@ impl Manifest {
         Ok(placement)
     }
 
+    /// Path to `app_dir`'s declared manifest: the first of
+    /// [`Manifest::paths_in`] that is a file, or `None` when `app_dir`
+    /// declares neither.
+    pub fn file_in(app_dir: &Path) -> Option<std::path::PathBuf> {
+        Self::paths_in(app_dir).into_iter().find(|path| {
+            crate::observe_file(path);
+            path.is_file()
+        })
+    }
+
+    /// Where `app_dir`'s manifest is looked for, first to last: a game's
+    /// resolved `.shells/app.json`, then `app.json`.
+    pub fn paths_in(app_dir: &Path) -> [std::path::PathBuf; 2] {
+        [app_dir.join(".shells/app.json"), app_dir.join("app.json")]
+    }
+
+    /// Read `app_dir`'s declared manifest (`.shells/app.json` or `app.json`),
+    /// returning `Ok(None)` when `app_dir` declares neither.
+    pub fn find(app_dir: &Path) -> Result<Option<Manifest>, String> {
+        if Self::file_in(app_dir).is_none() {
+            return Ok(None);
+        }
+        Self::read(app_dir).map(Some)
+    }
+
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`
     /// and the directory's name capitalized.
     pub fn read(app_dir: &Path) -> Result<Manifest, String> {
@@ -164,13 +225,7 @@ impl Manifest {
             }
         };
         // Game bakes resolve authored defaults once; the compiler reads that same dialect.
-        let resolved = app_dir.join(".shells/app.json");
-        let path = if resolved.is_file() {
-            resolved
-        } else {
-            app_dir.join("app.json")
-        };
-        if !path.exists() {
+        let Some(path) = Self::file_in(app_dir) else {
             if let Some(name) = selected {
                 variant::resolve(&mut serde_json::json!({}), name)?;
             }
@@ -180,11 +235,11 @@ impl Manifest {
                 name: display,
                 declared: false,
             });
-        }
+        };
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut json: serde_json::Value =
-            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            document_read::read(text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         if let Some(name) = selected {
             variant::resolve(&mut json, name).map_err(|e| format!("{}: {e}", path.display()))?;
         }
@@ -213,6 +268,7 @@ impl Manifest {
         };
         manifest.widgets()?;
         manifest.live_activities()?;
+        manifest.share_target_on("")?;
         Ok(manifest)
     }
 
@@ -222,15 +278,20 @@ impl Manifest {
     /// (`game/app/shells.mjs`); a missing record counts as another.
     pub fn generated_stale(app_dir: &Path) -> bool {
         use sha2::{Digest, Sha256};
-        if !app_dir.join(".shells/app.json").is_file() {
+        let resolved = app_dir.join(".shells/app.json");
+        crate::observe_file(&resolved);
+        if !resolved.is_file() {
             return false;
         }
-        let authored = std::fs::read(app_dir.join("app.json")).map_or_else(
+        let authored_path = app_dir.join("app.json");
+        crate::observe_file(&authored_path);
+        let authored = std::fs::read(&authored_path).map_or_else(
             |_| "none".to_owned(),
             |bytes| format!("{:x}", Sha256::digest(bytes)),
         );
-        std::fs::read_to_string(app_dir.join(".shells/app-source.sha256"))
-            .map_or(true, |recorded| recorded.trim() != authored)
+        let stamp = app_dir.join(".shells/app-source.sha256");
+        crate::observe_file(&stamp);
+        std::fs::read_to_string(&stamp).map_or(true, |recorded| recorded.trim() != authored)
     }
 
     /// `host.<platform>` as an object (empty when absent).
@@ -305,44 +366,23 @@ impl Manifest {
         Ok(format!("exact_windows::Window {{ {fields}{rest}}}"))
     }
 
-    /// `deploy.signing.keys`: canonical base64 of 32 raw Ed25519 bytes.
-    /// Missing keys remain absent; malformed configured keys are refused.
-    pub fn keys(&self) -> Result<serde_json::Value, String> {
-        let value = self.json.pointer("/deploy/signing/keys");
-        let keys = match value {
-            Some(serde_json::Value::Object(keys)) => keys,
-            None | Some(serde_json::Value::Null) => return Ok(serde_json::Value::Null),
-            _ => return Err("deploy.signing.keys must be an object".into()),
-        };
-        const ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        for (id, value) in keys {
-            let valid = value.as_str().is_some_and(|key| {
-                key.len() == 44
-                    && key.ends_with('=')
-                    && key
-                        .bytes()
-                        .take(43)
-                        .all(|b| ALPHABET.as_bytes().contains(&b))
-                    && ALPHABET
-                        .find(key.as_bytes()[42] as char)
-                        .is_some_and(|n| n % 4 == 0)
-            });
-            if id.is_empty() || !valid {
-                return Err(format!(
-                    "deploy.signing.keys[{id:?}] must name a base64 Ed25519 public key (32 bytes)"
-                ));
-            }
+    /// `deploy.signing.keys` as declared, without judging key bytes or kinds;
+    /// `exact_update::TrustRoot` parses and validates each entry (LLP 1026 D11).
+    pub fn keys(&self) -> Result<Option<&serde_json::Map<String, serde_json::Value>>, String> {
+        match self.json.pointer("/deploy/signing/keys") {
+            Some(serde_json::Value::Object(keys)) => Ok(Some(keys)),
+            None | Some(serde_json::Value::Null) => Ok(None),
+            _ => Err("deploy.signing.keys must be an object".into()),
         }
-        Ok(serde_json::Value::Object(keys.clone()))
     }
 
     /// The channel this build bakes in (`deploy.channel`; else the only key
-    /// of `deploy.channels`; else `prod`) and its origin (`deploy.channels.
-    /// <channel>`, else `app.origin`): where the binary's update store checks
-    /// (LLP 1030.000 D4). A stream is `(channel, compatibility id)`; the
-    /// channel is not part of the id. The origin `"appdrop"` is AppDrop's
-    /// origin for the signing key (`appdrop_origin`).
-    pub fn channel(&self) -> Result<(String, Option<String>), String> {
+    /// of `deploy.channels`; else `prod`) and its declared origin
+    /// (`deploy.channels.<channel>`, else `app.origin`; LLP 1030.000 D4).
+    /// `"appdrop"` stays unresolved here so `exact-bake` resolves it against
+    /// the parsed trust root. A stream is `(channel, compatibility id)`; the
+    /// channel is not part of the id.
+    pub fn channel(&self) -> (String, Option<String>) {
         let deploy = self.json.get("deploy");
         let channels = deploy
             .and_then(|d| d.get("channels"))
@@ -366,48 +406,7 @@ impl Manifest {
                     .and_then(|v| v.as_str())
             })
             .map(str::to_string);
-        let origin = match origin.as_deref() {
-            Some("appdrop") => Some(self.appdrop_origin()?),
-            _ => origin,
-        };
-        Ok((channel, origin))
-    }
-
-    /// AppDrop's update origin for this app: `<base>/u/<key id>`, the key id
-    /// being the first 32 hex digits of the sha256 of the raw public key
-    /// `deploy.signing.key` names (or the only one in `deploy.signing.keys`).
-    /// Only that key's holder can publish there, and no account is needed.
-    /// The base is `https://appdrop.app` unless `EXACT_APPDROP_ORIGIN` names
-    /// another (a local AppDrop, for testing). Matches `scripts/origin.mjs`.
-    pub fn appdrop_origin(&self) -> Result<String, String> {
-        use sha2::{Digest, Sha256};
-        let keys = self.keys()?;
-        let keys = keys.as_object().filter(|keys| !keys.is_empty()).ok_or(
-            "the origin \"appdrop\" is named after the update key: add deploy.signing.keys",
-        )?;
-        let named = self
-            .json
-            .pointer("/deploy/signing/key")
-            .and_then(|v| v.as_str());
-        let key = match named {
-            Some(id) => keys.get(id).ok_or_else(|| {
-                format!("deploy.signing.key names {id:?}, which deploy.signing.keys lacks")
-            })?,
-            None if keys.len() == 1 => keys.values().next().unwrap(),
-            None => {
-                return Err(
-                    "the origin \"appdrop\" needs deploy.signing.key to pick one of deploy.signing.keys"
-                        .into(),
-                )
-            }
-        };
-        let raw = base64_decode(key.as_str().unwrap_or_default())
-            .ok_or("deploy.signing.keys must be base64")?;
-        let digest = Sha256::digest(&raw);
-        let id: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
-        let base =
-            std::env::var("EXACT_APPDROP_ORIGIN").unwrap_or_else(|_| "https://appdrop.app".into());
-        Ok(format!("{}/u/{id}", base.trim_end_matches('/')))
+        (channel, origin)
     }
 
     /// `deploy.activate` (LLP 1030.000 D4): when a staged bundle applies —
@@ -430,6 +429,20 @@ impl Manifest {
             None => Ok(None),
             Some(value) => RustData::from_json(value).map(Some),
         }
+    }
+
+    /// `share_target` when it registers on `platform` (LLP 1133.024 D1); always
+    /// validates `share_target.hosts` when present.
+    pub fn share_target_on(&self, platform: &str) -> Result<Option<&serde_json::Value>, String> {
+        let Some(target) = self.json.get("share_target").filter(|t| !t.is_null()) else {
+            return Ok(None);
+        };
+        let allowed = &["ios", "macos", "android", "web"];
+        let Some(hosts) = target.get("hosts") else {
+            return Ok(allowed.contains(&platform).then_some(target));
+        };
+        let list = host_list(hosts, allowed, true, true, "share_target.hosts")?;
+        Ok(list.contains(&platform).then_some(target))
     }
 
     /// `deploy.store.<platform>`: `"A"` (an update store) or `"0"` (none);
@@ -533,6 +546,36 @@ impl RustData {
     }
 }
 
+/// Validate a manifest host/platform allowlist (`modules[].hosts`, `hatches`,
+/// `share_target.hosts`).
+pub(crate) fn host_list<'a>(
+    value: &'a serde_json::Value,
+    allowed: &[&str],
+    non_empty: bool,
+    unique: bool,
+    label: &str,
+) -> Result<Vec<&'a str>, String> {
+    let kind = if non_empty { " non-empty" } else { "" };
+    let items = value
+        .as_array()
+        .filter(|l| !non_empty || !l.is_empty())
+        .ok_or_else(|| format!("{label} names its platforms as a{kind} list"))?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(host) = item.as_str().filter(|p| allowed.contains(p)) else {
+            return Err(format!(
+                "{label} names {item}, which is not a platform ({})",
+                allowed.join(", ")
+            ));
+        };
+        if unique && out.contains(&host) {
+            return Err(format!("{label} lists `{host}` twice"));
+        }
+        out.push(host);
+    }
+    Ok(out)
+}
+
 fn valid_package_name(name: &str) -> bool {
     let seg = |s: &str| {
         !s.is_empty()
@@ -612,23 +655,6 @@ fn literal_arguments(args: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '+' | '-'))
     })
-}
-
-/// Standard base64 with padding, as `keys` validated it.
-fn base64_decode(text: &str) -> Option<Vec<u8>> {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut bits = 0u32;
-    let mut count = 0;
-    let mut out = Vec::new();
-    for byte in text.trim_end_matches('=').bytes() {
-        bits = bits << 6 | ALPHABET.iter().position(|&c| c == byte)? as u32;
-        count += 6;
-        if count >= 8 {
-            count -= 8;
-            out.push((bits >> count) as u8);
-        }
-    }
-    Some(out)
 }
 
 // Depth 2 is global (platform overrides and the module declaration), depth
@@ -807,12 +833,7 @@ fn canonicalize_document_handlers(json: &mut serde_json::Value) -> Result<(), St
                     if written.starts_with('.') { "" } else { "." },
                     written.to_ascii_lowercase()
                 );
-                let valid = canonical.len() <= 16
-                    && !canonical.ends_with('.')
-                    && canonical
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.'));
-                if !valid {
+                if !exact_plan::drag_accept::is_valid_file_ending(&canonical) {
                     return Err(format!(
                         "file_handlers[{handler_index}].accept.{mime}[{extension_index}]: {} is not a file suffix: use at most 16 ASCII alphanumeric, \"+\" or \".\" code points, with an optional leading dot and no trailing dot",
                         serde_json::to_string(&written).unwrap_or_default()
@@ -948,7 +969,7 @@ mod document_extension_tests {
 }
 
 #[cfg(test)]
-mod appdrop_tests {
+mod signing_manifest_tests {
     use super::Manifest;
 
     fn manifest(json: serde_json::Value) -> Manifest {
@@ -960,25 +981,39 @@ mod appdrop_tests {
         }
     }
 
-    /// "appdrop" names AppDrop's origin for the signing key; the build and
-    /// `scripts/origin.mjs` must agree on the key id.
     #[test]
-    fn appdrop_is_named_after_the_signing_key() {
+    fn keys_passes_objects_through_without_judging_key_bytes() {
+        assert_eq!(manifest(serde_json::json!({})).keys().unwrap(), None);
+        assert_eq!(
+            manifest(serde_json::json!({"deploy": {"signing": {"keys": null}}}))
+                .keys()
+                .unwrap(),
+            None
+        );
+        let table = serde_json::json!({
+            "comp": "MLDSA65-Ed25519-SHA512:not-judged-here",
+            "ed": "/dF36/m50wjVH0iDogmQB4FTDF6bx+qwAyD0seHMV70=",
+        });
+        let read = manifest(serde_json::json!({"deploy": {"signing": {"keys": table}}}))
+            .keys()
+            .unwrap()
+            .unwrap()
+            .clone();
+        assert_eq!(serde_json::Value::Object(read), table);
+        assert_eq!(
+            manifest(serde_json::json!({"deploy": {"signing": {"keys": []}}}))
+                .keys()
+                .unwrap_err(),
+            "deploy.signing.keys must be an object"
+        );
+    }
+
+    #[test]
+    fn channel_returns_declared_origin_for_bake_to_resolve() {
         let m = manifest(serde_json::json!({"deploy": {
             "channels": {"dogfood": "appdrop"},
-            "signing": {"key": "shelf", "keys": {"shelf": "/dF36/m50wjVH0iDogmQB4FTDF6bx+qwAyD0seHMV70="}},
         }}));
-        let (channel, origin) = m.channel().unwrap();
-        assert_eq!(channel, "dogfood");
-        assert!(origin
-            .unwrap()
-            .ends_with("/u/832cad2da443ed7c9e8948f16e5b137d"));
-        let unsigned =
-            manifest(serde_json::json!({"deploy": {"channels": {"dogfood": "appdrop"}}}));
-        assert!(unsigned
-            .channel()
-            .unwrap_err()
-            .contains("deploy.signing.keys"));
+        assert_eq!(m.channel(), ("dogfood".into(), Some("appdrop".into())));
     }
 }
 
@@ -1143,5 +1178,58 @@ mod rust_data_tests {
                 .unwrap(),
             "off"
         );
+    }
+}
+
+#[cfg(test)]
+mod share_target_tests {
+    use super::Manifest;
+    use serde_json::json;
+
+    fn manifest(hosts: Option<serde_json::Value>) -> Manifest {
+        let mut target = json!({"action": "/share", "params": {"text": "text"}});
+        if let Some(hosts) = hosts {
+            target["hosts"] = hosts;
+        }
+        Manifest {
+            json: json!({"share_target": target}),
+            id: "test.app".into(),
+            name: "Test".into(),
+            declared: true,
+        }
+    }
+
+    #[test]
+    fn share_target_on_validates_and_filters_supported_unique_host_lists() {
+        let implicit = manifest(None);
+        let all = manifest(Some(json!(["ios", "macos", "android", "web"])));
+        for host in ["ios", "macos", "android", "web"] {
+            assert!(implicit.share_target_on(host).unwrap().is_some(), "{host}");
+            assert!(all.share_target_on(host).unwrap().is_some(), "{host}");
+        }
+        for host in ["tvos", "watchos", "linux", "windows"] {
+            assert!(implicit.share_target_on(host).unwrap().is_none(), "{host}");
+            assert!(all.share_target_on(host).unwrap().is_none(), "{host}");
+        }
+        let ios_only = manifest(Some(json!(["ios"])));
+        assert!(ios_only.share_target_on("ios").unwrap().is_some());
+        assert!(ios_only.share_target_on("macos").unwrap().is_none());
+        for (bad, needle) in [
+            (json!("ios"), "non-empty list"),
+            (serde_json::Value::Null, "non-empty list"),
+            (json!([]), "non-empty list"),
+            (json!(["windows"]), "\"windows\""),
+            (json!(["tvos"]), "\"tvos\""),
+            (json!(["ios", "ios"]), "lists `ios` twice"),
+            (json!([1]), "is not a platform"),
+        ] {
+            let err = manifest(Some(bad.clone()))
+                .share_target_on("ios")
+                .unwrap_err();
+            assert!(
+                err.contains("share_target.hosts") && err.contains(needle),
+                "{bad}: {err}"
+            );
+        }
     }
 }

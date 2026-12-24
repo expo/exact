@@ -383,7 +383,7 @@ fn symbols(
         matches.extend(elements::lookup(sources, filters.unwrap_or_default(), file));
     };
     let visit = filters.map(|_| &mut collect as sources::ViewVisitor<'_>);
-    let loaded = sources::load_partial_with(path, &src, &root, &mut refused, visit, None);
+    let loaded = sources::load_partial_with(path, &src, &root, None, &mut refused, visit, None);
     let (file, sources) = match loaded {
         Ok(loaded) => loaded,
         Err(all) => {
@@ -410,9 +410,11 @@ fn symbols(
             contract_types::check_all(&file, false, contract_lower::tags::style, strings)
                 .map(|c| (c.types.shapes, c.types.components, Some(c.expanded)))
                 .map_err(|all| {
-                    (all.into_iter().take(crate::MAX_DIAGNOSTICS))
-                        .map(|e| sources.resolve(authored_action_hint(&file, e.into())))
-                        .collect()
+                    CompileError::distinct(
+                        all.into_iter()
+                            .map(|e| sources.resolve(authored_action_hint(&file, e.into()))),
+                        crate::MAX_DIAGNOSTICS,
+                    )
                 })
         }
     });
@@ -536,11 +538,8 @@ impl<'a> Resolver<'a> {
                 .graph
                 .define("enum", &e.name, names.name(e.span), None, None);
             if !self.left_out.contains(&e.span) {
-                if let Some(values) = self.types.shapes.enums.get(&e.name) {
-                    let ty = contract_types::Ty::Enum(contract_types::EnumTy::named(
-                        e.name.clone(),
-                        values.clone(),
-                    ));
+                if let Some(decl) = self.types.shapes.enums.get(&e.name) {
+                    let ty = contract_types::Ty::Enum(decl.clone());
                     self.graph.definitions[at].ty = self.typescript(&ty, None);
                 }
             }
@@ -902,7 +901,7 @@ impl<'a> Resolver<'a> {
             }
             // A provided name is a declaration; its value reads the
             // component's scope (a bare name reads the name it spells).
-            for b in &c.provides {
+            for b in c.provides.iter().chain(&c.exposes) {
                 self.graph
                     .define("provide", &b.name, b.span, Some(c.name.as_str()), None);
                 self.expr(&b.expr);
@@ -928,10 +927,10 @@ impl<'a> Resolver<'a> {
                     self.expr(expr);
                 }
                 Stmt::Command { name, args, span } => {
-                    if let ("focus" | "blur", [Expr::Str(id, span)]) =
-                        (name.as_str(), args.as_slice())
-                    {
-                        self.graph.id(id, *span);
+                    if matches!(name.as_str(), "focus" | "blur") {
+                        if let Some(Expr::Str(id, span)) = args.first() {
+                            self.graph.id(id, *span);
+                        }
                     }
                     // A call of an action, an action prop or an inject (LLP
                     // 1089 D1) refers to it; a host command keeps its name.
@@ -964,6 +963,9 @@ impl<'a> Resolver<'a> {
                         self.expr(arg);
                     }
                 }
+                Stmt::Forget { target, span } => {
+                    self.target(&["state"], target, self.file.names.name(*span))
+                }
                 Stmt::Refresh { target, span } => {
                     self.target(&["resource"], target, self.file.names.name(*span))
                 }
@@ -973,9 +975,26 @@ impl<'a> Resolver<'a> {
                     otherwise,
                     ..
                 } => {
-                    self.expr(cond);
-                    self.stmts(then);
-                    self.stmts(otherwise);
+                    let (mut cond, mut then, mut otherwise) =
+                        (cond, then.as_slice(), otherwise.as_slice());
+                    loop {
+                        self.expr(cond);
+                        self.stmts(then);
+                        if let [Stmt::If {
+                            cond: nc,
+                            then: nt,
+                            otherwise: no,
+                            ..
+                        }] = otherwise
+                        {
+                            cond = nc;
+                            then = nt.as_slice();
+                            otherwise = no.as_slice();
+                        } else {
+                            self.stmts(otherwise);
+                            break;
+                        }
+                    }
                 }
                 Stmt::Match {
                     subject,

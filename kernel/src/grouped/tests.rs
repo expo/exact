@@ -126,6 +126,29 @@ fn authored_row_and_subtitle_boxes_keep_their_views() {
 }
 
 #[test]
+fn a_column_rows_authored_edge_keeps_its_views_as_a_rows_does() {
+    for values in [
+        &[(StyleId::BorderWidthBottom, "1")][..],
+        &[(StyleId::BorderStyleTop, "solid")],
+        &[
+            (StyleId::BorderWidthLeft, "2"),
+            (StyleId::BorderStyleLeft, "solid"),
+        ],
+        &[(StyleId::BackgroundImage, "linear-gradient(red, blue)")],
+    ] {
+        for column in [false, true] {
+            let r = row(column, 2, 1, values, true);
+            assert!(r.custom, "{values:?}, column row={column}");
+            assert_eq!(
+                (r.title, r.subtitle, r.accessory),
+                (None, false, Accessory::None),
+                "{values:?}, column row={column}"
+            );
+        }
+    }
+}
+
+#[test]
 fn sheet_boxes_and_a_rows_minimum_height_keep_standard_cells() {
     for column in [false, true] {
         let r = row(column, 2, 1, &[(StyleId::MinHeight, "80")], true);
@@ -907,37 +930,33 @@ fn a_header_of_more_than_one_text_is_custom_and_named_by_its_texts() {
 }
 
 #[test]
-fn a_bar_on_a_lists_scrollport_is_no_section_where_the_kernel_lays_such_bars_out() {
+fn a_bar_on_a_lists_scrollport_is_no_section() {
     // 12 names the list's top edge; 11 is a section
-    for on in [false, true] {
-        let mut k = Kernel::with_monospace();
-        k.set_owner_layout(on);
-        let mut ops = vec![];
-        for (id, node_type) in [
-            (10, NodeType::List),
-            (11, NodeType::View),
-            (12, NodeType::View),
-        ] {
-            ops.push(Op::CreateView { id, node_type });
-        }
-        ops.push(Op::SetProp {
-            id: 10,
-            prop: PropId::ListStyle,
-            value: "inset-grouped".into(),
-        });
-        let bar = [(StyleId::SafeAreaBar, "top"), (StyleId::Height, "50")];
-        ops.push(style(12, &bar, true));
-        ops.push(Op::SetChildren {
-            id: 10,
-            children: vec![12, 11],
-        });
-        ops.push(Op::AttachRoot { id: 10 });
-        k.apply(0, 1, &ops).unwrap();
-        let list = k.grouped_list(10).unwrap();
-        let sections: Vec<ViewId> = list.sections.iter().map(|s| s.view).collect();
-        let expected = if on { vec![11] } else { vec![12, 11] };
-        assert_eq!(sections, expected, "scrollport bars {on}");
+    let mut k = Kernel::with_monospace();
+    let mut ops = vec![];
+    for (id, node_type) in [
+        (10, NodeType::List),
+        (11, NodeType::View),
+        (12, NodeType::View),
+    ] {
+        ops.push(Op::CreateView { id, node_type });
     }
+    ops.push(Op::SetProp {
+        id: 10,
+        prop: PropId::ListStyle,
+        value: "inset-grouped".into(),
+    });
+    let bar = [(StyleId::SafeAreaBar, "top"), (StyleId::Height, "50")];
+    ops.push(style(12, &bar, true));
+    ops.push(Op::SetChildren {
+        id: 10,
+        children: vec![12, 11],
+    });
+    ops.push(Op::AttachRoot { id: 10 });
+    k.apply(0, 1, &ops).unwrap();
+    let list = k.grouped_list(10).unwrap();
+    let sections: Vec<ViewId> = list.sections.iter().map(|s| s.view).collect();
+    assert_eq!(sections, vec![11]);
 }
 
 #[test]
@@ -1131,11 +1150,116 @@ fn a_header_its_author_made_sticky_is_said_so() {
     let section = k.grouped_list(1).unwrap().sections.remove(0);
     assert_eq!(section.header.as_deref(), Some("Landmarks"));
     assert!(!section.header_sticky, "unsaid: the host's own choice");
-    k.apply(
-        1,
-        2,
-        &[style(3, &[(StyleId::PositionType, "sticky")], true)],
-    )
-    .unwrap();
-    assert!(k.grouped_list(1).unwrap().sections[0].header_sticky);
+    let sticky = |authored| style(3, &[(StyleId::PositionType, "sticky")], authored);
+    let said = |k: &Kernel| k.grouped_list(1).unwrap().sections[0].header_sticky;
+    k.apply(1, 2, &[sticky(false)]).unwrap();
+    assert!(!said(&k), "a sticky row its author did not write");
+    k.apply(2, 3, &[sticky(true)]).unwrap();
+    assert!(said(&k));
+    // The sticky its author wrote is the one a popover keeps in layout.
+    k.apply(3, 4, &[prop(3, PropId::Popover, "auto")]).unwrap();
+    let layout = k.node(3).unwrap().layout_position();
+    assert_eq!((said(&k), layout), (true, crate::PositionType::Sticky));
+}
+
+#[test]
+fn grouped_separator_reads_row_disclosure_instead_of_chevron_symbol_name() {
+    let lead_for = |disclosure: Option<&str>, symbol: &str| {
+        let mut k = Kernel::with_monospace();
+        let mut ops = vec![
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::Image,
+            },
+            Op::CreateView {
+                id: 4,
+                node_type: NodeType::Text,
+            },
+            Op::CreateView {
+                id: 5,
+                node_type: NodeType::View,
+            },
+            Op::SetProp {
+                id: 2,
+                prop: PropId::GroupedRowSeparator,
+                value: true.into(),
+            },
+            Op::SetProp {
+                id: 3,
+                prop: PropId::ImageSource,
+                value: symbol.into(),
+            },
+            Op::SetProp {
+                id: 4,
+                prop: PropId::Text,
+                value: "Item".into(),
+            },
+            Op::SetProp {
+                id: 5,
+                prop: PropId::GroupedRowSeparator,
+                value: true.into(),
+            },
+            style(
+                1,
+                &[
+                    (StyleId::Display, "flex"),
+                    (StyleId::FlexDirection, "column"),
+                    (StyleId::Width, "320"),
+                ],
+                false,
+            ),
+            style(
+                2,
+                &[
+                    (StyleId::Display, "flex"),
+                    (StyleId::FlexDirection, "row"),
+                    (StyleId::PaddingLeft, "16"),
+                    (StyleId::ColumnGap, "12"),
+                ],
+                false,
+            ),
+            style(3, &[(StyleId::Width, "24"), (StyleId::Height, "24")], false),
+            style(5, &[(StyleId::Height, "44")], false),
+            Op::SetChildren {
+                id: 2,
+                children: vec![3, 4],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2, 5],
+            },
+            Op::AttachRoot { id: 1 },
+        ];
+        if let Some(mode) = disclosure {
+            ops.push(Op::SetProp {
+                id: 3,
+                prop: PropId::RowDisclosure,
+                value: mode.into(),
+            });
+        }
+        k.apply(0, 1, &ops).unwrap();
+        k.compute_layout(1, crate::Offer::definite(320.0, 200.0))
+            .unwrap();
+        k.grouped_separator(2).unwrap().rect.x
+    };
+    // An unmarked forward-chevron artwork is eligible as a leading symbol and insets the separator past it.
+    let unmarked = lead_for(None, "symbol:forward-chevron");
+    // A marked disclosure (semantic or always) is never a leading symbol, so the separator starts at the row's inset.
+    let semantic = lead_for(Some("semantic"), "symbol:forward-chevron");
+    let always = lead_for(Some("always"), "symbol:forward-chevron");
+    let check = lead_for(None, "symbol:checkmark");
+    assert!(
+        unmarked > semantic + 15.0,
+        "unmarked={unmarked} semantic={semantic}"
+    );
+    assert_eq!(semantic, always);
+    assert_eq!(semantic, check);
 }

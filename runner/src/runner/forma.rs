@@ -265,11 +265,39 @@ impl<D: DataSource> Forma<'_, D> {
             }
             Some((unit, n)) => {
                 let device = self.runner.kernel().device_pixel();
-                Some(f64::from(
-                    unit.basis(root, reference, device, &self.runner.kernel().env()) * n,
-                ))
+                Some(f64::from(unit.px(
+                    n,
+                    root,
+                    reference,
+                    device,
+                    &self.runner.kernel().env(),
+                )))
             }
-            None => exact_num::parse_f64(text.trim().trim_end_matches("px")).ok(),
+            None => {
+                if text.contains('(') {
+                    let mut probe = exact_kernel::StyleProps::default();
+                    if probe
+                        .set_dynamic(
+                            exact_kernel::StyleId::FontSize,
+                            &exact_kernel::StyleValue::Text(text.into()),
+                        )
+                        .is_ok()
+                    {
+                        return match probe.relative.get_spec(exact_kernel::StyleId::FontSize) {
+                            Some(spec) if !spec.is_container() => Some(f64::from(spec.px(
+                                exact_kernel::StyleId::FontSize,
+                                root,
+                                reference,
+                                self.runner.kernel().device_pixel(),
+                                &self.runner.kernel().env(),
+                            ))),
+                            Some(_) => None,
+                            None => Some(f64::from(probe.font_size)),
+                        };
+                    }
+                }
+                exact_num::parse_f64(text.trim().trim_end_matches("px")).ok()
+            }
         }
     }
 
@@ -303,7 +331,7 @@ impl<D: DataSource> Forma<'_, D> {
     /// Type token `name` at `place`: the font a host draws (stage 6 G).
     pub fn font(&mut self, name: &str, place: Place) -> Option<Font> {
         use exact_kernel::style::metrics::column;
-        use exact_kernel::style::relative::{text_style, text_style_leading, text_style_weight};
+        use exact_kernel::style::relative::{text_style, text_style_weight};
         use exact_kernel::style::theme::typeface;
         let text = self.entry(name, exact_kernel::style::theme::Kind::Type, place)?;
         let parts = typeface::parts(&text)?;
@@ -324,7 +352,11 @@ impl<D: DataSource> Forma<'_, D> {
         let line_height = match parts.leading {
             None => style
                 .and_then(|id| {
-                    text_style_leading(id, column, self.runner.root_font_size() as f32)
+                    self.runner
+                        .kernel()
+                        .arena()
+                        .env()
+                        .text_style_leading(id, self.runner.root_font_size() as f32)
                         .resolve(size as f32)
                 })
                 .map(f64::from),

@@ -11,6 +11,8 @@ use exact_runner::{
 };
 use sha2::{Digest, Sha256};
 
+mod writes;
+
 fn unavailable(message: impl Into<String>) -> DataError {
     DataError::Unavailable(message.into())
 }
@@ -296,7 +298,10 @@ impl Module {
                             ))
                         }
                         Outcome::Response(response) => response.body,
-                        Outcome::Message(_) | Outcome::Messages(_) | Outcome::Closed { .. } => {
+                        Outcome::FetchBody(_)
+                        | Outcome::Message(_)
+                        | Outcome::Messages(_)
+                        | Outcome::Closed { .. } => {
                             return Err(unavailable(
                                 "a stream message supplied to JavaScript checkpoint",
                             ))
@@ -376,34 +381,11 @@ impl Module {
         if let Some(reads) = response["reads"].as_array() {
             for name in reads {
                 if let Some(name) = name.as_str() {
-                    store.get(name);
+                    store.observe_secret_read(name);
                 }
             }
         }
-        // Match Hermes's store effects even when the answer subsequently
-        // throws or fails shape checking. Transaction rollback is the runner's.
-        if let Some(writes) = response["writes"].as_array() {
-            for write in writes {
-                let name = write[0]
-                    .as_str()
-                    .ok_or_else(|| unavailable("invalid store write"))?;
-                if let Some(value) = write[1].as_str() {
-                    if write[2].as_bool() == Some(true) {
-                        store.set_durable(name, value)?;
-                    } else {
-                        store.set(name, value)?;
-                    }
-                } else if write[1].is_null() {
-                    if write[2].as_bool() == Some(true) {
-                        store.forget_durable(name)?;
-                    } else {
-                        store.forget(name)?;
-                    }
-                } else {
-                    return Err(unavailable("invalid store value"));
-                }
-            }
-        }
+        writes::apply(store, &response)?;
         if let Some(error) = response["error"].as_str() {
             return Err(unavailable(error));
         }
@@ -491,6 +473,11 @@ impl Module {
             }
             // `exactHeld` (LLP 1016.000 D9): no clock waits on it.
             request.held = r["held"] == true;
+            request.keepalive = match &r["keepalive"] {
+                Json::Null => false,
+                Json::Bool(b) => *b,
+                _ => return Err(unavailable("keepalive is true or false")),
+            };
             // `exactUploadProgress`: the page sends it with XMLHttpRequest.
             request.upload_progress = r["upload_progress"] == true;
             // `exactStreamOpen` (LLP 1016.000 D12): the page delivers the 2xx head on open.
@@ -504,6 +491,14 @@ impl Module {
                 Json::Null => {}
                 Json::String(path) => request.body_from = Some(path.clone()),
                 _ => return Err(unavailable("exactBodyFrom must be an app:/ path")),
+            }
+            // The part of that file `{path, start, end}` names: `[start, end]`, `end` null for the file's end.
+            let pair = r["body_range"]
+                .as_array()
+                .filter(|p| p.len() == 2 && (p[1].is_null() || p[1].as_u64().is_some()));
+            request.body_range = pair.and_then(|p| Some((p[0].as_u64()?, p[1].as_u64())));
+            if request.body_range.is_none() && !r["body_range"].is_null() {
+                return Err(unavailable("invalid exactBodyFrom range"));
             }
             // `exactBodyTo`: the page writes a 2xx body to the file, at most
             // the ceiling the fetch names (else 1 GiB).
@@ -530,6 +525,8 @@ impl Module {
             if let Some(why) = request
                 .long_poll_refusal()
                 .or(request.stream_open_refusal())
+                .or(request.keepalive_refusal())
+                .or(request.body_from_refusal())
             {
                 return Err(unavailable(why));
             }
@@ -561,6 +558,9 @@ impl Module {
 /// A reply as the browser module's `resume` and `message` take it.
 fn outcome_json(outcome: Outcome) -> Result<Json, DataError> {
     Ok(match outcome {
+        Outcome::FetchBody(_) => {
+            return Err(unavailable("native response reader supplied to web fetch"))
+        }
         Outcome::Storage(_) => return Err(unavailable("storage result supplied to fetch")),
         Outcome::Surface(_) => return Err(unavailable("surface result supplied to fetch")),
         Outcome::Response(r) => object([(
@@ -585,7 +585,7 @@ fn outcome_json(outcome: Outcome) -> Result<Json, DataError> {
                 "message",
                 object([
                     ("event", m.event.into()),
-                    ("id", m.id.into()),
+                    ("id", String::from(m.id).into()),
                     ("data", "".into()),
                     ("coalesced", m.coalesced.into()),
                     ("protocol", m.protocol.to_string().into()),
@@ -603,7 +603,7 @@ fn outcome_json(outcome: Outcome) -> Result<Json, DataError> {
             "message",
             object([
                 ("event", m.event.into()),
-                ("id", m.id.into()),
+                ("id", String::from(m.id).into()),
                 ("data", m.data.into()),
                 ("coalesced", m.coalesced.into()),
                 ("protocol", m.protocol.to_string().into()),
@@ -1166,6 +1166,7 @@ mod tests {
                 args: &[Value::str("ab")],
                 fetch: None,
                 continuation: Some(1),
+                call: None,
             }],
         );
         assert_eq!(module.waiting.len(), 2);
@@ -1277,53 +1278,6 @@ mod tests {
     }
 
     /// LLP 1016.000: a turn that ends at a stream's `fetch` answers a stream
-    /// A fetch's `redirect`, `cache` and `exactLongPoll` reach the request
-    /// the page runs (`host/web/src/batch.rs`); a value no host runs is
-    /// refused, not dropped.
-    #[test]
-    fn a_fetch_keeps_its_redirect_cache_and_long_poll() {
-        let mut module = Module::new("test", "", "revision");
-        module.ready = true;
-        module
-            .signatures
-            .insert("feed".into(), (vec![], Shape::String));
-        let mut store = Store::new("", []);
-        let key = || call_key(&target_json(Some(Target::Resource(0))), "feed", &[]);
-        let turn =
-            |request: &str| format!(r#"{{"tag":1,"call":3,"ticket":1,"request":{request}}}"#);
-        let plain = turn(
-            r#"{"method":"GET","url":"https://example.test/r","headers":[],"body":"","redirect":"manual","cache":"no-store"}"#,
-        );
-        let Ok(Answer::Later(request)) = module.step(&mut store, "feed", key(), plain.as_bytes())
-        else {
-            panic!("a request")
-        };
-        assert_eq!(request.redirect, exact_runner::Redirect::Manual);
-        assert_eq!(request.cache, exact_runner::CacheMode::NoStore);
-        let poll = turn(
-            r#"{"method":"GET","url":"https://example.test/p","headers":[],"body":"","stream":true,"long_poll":{"cursor":"since","from":"seq","same_cursor_event":true}}"#,
-        );
-        let Ok(Answer::Later(request)) = module.step(&mut store, "feed", key(), poll.as_bytes())
-        else {
-            panic!("a long poll")
-        };
-        let terms = request.long_poll.as_deref().expect("its terms");
-        assert_eq!(
-            (
-                terms.cursor.as_str(),
-                terms.from.as_str(),
-                terms.same_cursor_event
-            ),
-            ("since", "seq", true)
-        );
-        let wrong = turn(
-            r#"{"method":"GET","url":"https://example.test/r","headers":[],"body":"","redirect":"sideways"}"#,
-        );
-        assert!(module
-            .step(&mut store, "feed", key(), wrong.as_bytes())
-            .is_err());
-    }
-
     /// request; its messages go to the realm's mapper, never back as turns.
     #[test]
     fn a_stream_answer_maps_its_messages_in_the_realm_until_it_ends() {
@@ -1482,3 +1436,11 @@ mod overlay_probe_tests {
         assert!(overlay_present(b"not json").is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "read_tests.rs"]
+mod read_tests;
+
+#[cfg(test)]
+#[path = "request_tests.rs"]
+mod request_tests;

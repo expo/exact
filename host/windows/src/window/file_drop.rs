@@ -552,7 +552,7 @@ impl Drop for Registration {
 }
 
 /// Winit and OLE both call the same STA. During a nested modal callback the window is busy.
-pub(super) struct Window<D: DataSource> {
+pub(super) struct Window<D: DataSource, const DEVELOPMENT: bool> {
     app: Rc<RefCell<App<D>>>,
     registration: Option<Registration>,
     /// A drag ended while the presenter was busy, so its leave waits for the next turn.
@@ -562,11 +562,14 @@ pub(super) struct Window<D: DataSource> {
     /// The lift id currently running inside `DoDragDrop`, so same-window drops
     /// preserve D16's `dragstart` -> `drop` -> `dragend` order.
     own_lift: Rc<Cell<Option<u32>>>,
+    /// Entered by each method, for the wake window (`super::wake`).
+    handler: super::wake::Handler,
 }
 
-impl<D: DataSource> Drop for Window<D> {
+impl<D: DataSource, const DEVELOPMENT: bool> Drop for Window<D, DEVELOPMENT> {
     fn drop(&mut self) {
         if let Ok(mut app) = self.app.try_borrow_mut() {
+            app.flush_wheel();
             if let Some(p) = app.presenter.as_mut() {
                 p.set_lifter(None);
             }
@@ -574,15 +577,17 @@ impl<D: DataSource> Drop for Window<D> {
     }
 }
 
-impl<D: DataSource + Default + 'static> Window<D> {
+impl<D: DataSource + Default + 'static, const DEVELOPMENT: bool> Window<D, DEVELOPMENT> {
     pub(super) fn new(app: Rc<RefCell<App<D>>>) -> Self {
         let wake = app.borrow().proxy.clone();
+        let handler = app.borrow().wakes.handler().clone();
         Self {
             app,
             registration: None,
             owed: Rc::default(),
             wake,
             own_lift: Rc::default(),
+            handler,
         }
     }
 
@@ -635,6 +640,7 @@ fn dispatch<D: DataSource>(
         }
         return Answer::default();
     };
+    app.flush_wheel_from_callback();
     let scale = app.scale as f32;
     let Some(p) = app.presenter.as_mut() else {
         return Answer::default();
@@ -663,10 +669,7 @@ fn dispatch<D: DataSource>(
             };
             match drag {
                 Drag::Drop(_, _, dropped) => {
-                    let takes = p
-                        .drop_released_lift(at, held, own_lift.get())
-                        .and_then(|id| p.drop_landed(id, &dropped))
-                        .is_some();
+                    let takes = p.dropped_lift(at, held, &dropped, own_lift.get()).is_some();
                     Answer {
                         takes,
                         scrolls: false,
@@ -697,11 +700,15 @@ fn dispatch<D: DataSource>(
     result
 }
 
-impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for Window<D> {
+impl<D: DataSource + Default + 'static, const DEVELOPMENT: bool> ApplicationHandler<Event>
+    for Window<D, DEVELOPMENT>
+{
     fn new_events(&mut self, events: &ActiveEventLoop, cause: StartCause) {
+        let _running = self.handler.enter();
         let mut app = self.app.borrow_mut();
-        app.new_events(events, cause);
+        app.new_events::<DEVELOPMENT>(events, cause);
         if self.owed.replace(false) {
+            app.flush_wheel_and_sync();
             if let Some(p) = app.presenter.as_mut() {
                 p.drag_left();
                 if p.dirty() {
@@ -713,7 +720,12 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for Window<D> 
         }
     }
     fn resumed(&mut self, events: &ActiveEventLoop) {
-        self.app.borrow_mut().resumed(events);
+        let _running = self.handler.enter();
+        {
+            let mut app = self.app.borrow_mut();
+            app.flush_wheel_and_sync();
+            app.resumed::<DEVELOPMENT>(events);
+        }
         let app = self.app.borrow();
         let Some(window) = &app.window else { return };
         let Some(RawWindowHandle::Win32(raw)) = window.window_handle().ok().map(|h| h.as_raw())
@@ -744,15 +756,19 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for Window<D> 
         }
     }
     fn user_event(&mut self, events: &ActiveEventLoop, event: Event) {
-        // Before the App is borrowed: an ended App hears nothing.
+        let _running = self.handler.enter();
         if matches!(event, Event::Exit) {
+            if let Ok(mut app) = self.app.try_borrow_mut() {
+                app.flush_wheel();
+            }
             return events.exit();
         }
         if let Event::PasteWarning(message) = &event {
-            let app = self.app.borrow();
+            let mut app = self.app.borrow_mut();
             if app.ended {
                 return;
             }
+            app.flush_wheel_and_sync();
             let raw = app
                 .window
                 .as_ref()
@@ -766,13 +782,37 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for Window<D> 
             crate::clipboard::show_paste_warning(raw.hwnd.get(), message);
             return;
         }
-        self.app.borrow_mut().user_event(events, event);
+        self.app
+            .borrow_mut()
+            .service_event::<DEVELOPMENT>(events, event);
+    }
+    fn device_event(
+        &mut self,
+        _: &ActiveEventLoop,
+        _: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseWheel {
+            delta: winit::event::MouseScrollDelta::LineDelta(x, y),
+        } = event
+        {
+            if let Ok(mut app) = self.app.try_borrow_mut() {
+                if !app.ended {
+                    let at_ms = app.now();
+                    app.wheel.record_raw_mouse_wheel(x, y, at_ms);
+                }
+            }
+        }
     }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        self.app.borrow_mut().window_event(events, id, event);
+        let _running = self.handler.enter();
+        self.app
+            .borrow_mut()
+            .window_event::<DEVELOPMENT>(events, id, event);
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        self.app.borrow_mut().about_to_wait(events);
+        let _running = self.handler.enter();
+        self.app.borrow_mut().about_to_wait::<DEVELOPMENT>(events);
     }
 }
 
@@ -829,7 +869,7 @@ pub(super) mod tests {
   state names = ""
   action received(e: DragEvent)
     calls = calls + 1
-    names = e.files.join("|")
+    names = e.files.map(f => f.path).join("|")
   view
     column drop=received width=140 height=70
       textarea testId="editor" value="Original text" width=100 height=40
@@ -871,7 +911,7 @@ pub(super) mod tests {
         assert!(unsafe { ClientToScreen(hwnd, &mut pt) }.as_bool());
         let point = POINTL { x: pt.x, y: pt.y };
         let app = Rc::new(RefCell::new(app));
-        let carrier = Window::new(app.clone());
+        let carrier = Window::<_, true>::new(app.clone());
         let target = carrier.target(hwnd);
         let _registered = Registration::new(hwnd, &target)?;
         let data = shell_selection()?;
@@ -933,7 +973,7 @@ pub(super) mod tests {
     drops = drops + 1
     lastText = e.text
     lastUrl = e.url
-    lastFiles = e.files.join("|")
+    lastFiles = e.files.map(f => f.path).join("|")
   view
     column dragenter=entered dragleave=left drop=received width=180 height=90
       textarea testId="editor" value="Keep me" width=120 height=50
@@ -974,7 +1014,7 @@ pub(super) mod tests {
         assert!(unsafe { ClientToScreen(hwnd, &mut pt) }.as_bool());
         let point = POINTL { x: pt.x, y: pt.y };
         let app = Rc::new(RefCell::new(app));
-        let carrier = Window::new(app.clone());
+        let carrier = Window::<_, true>::new(app.clone());
         let target = carrier.target(hwnd);
         let _registered = Registration::new(hwnd, &target)?;
 

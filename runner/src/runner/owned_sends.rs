@@ -20,6 +20,19 @@ use std::rc::{Rc, Weak};
 /// A `then`'s arguments and the frames it runs in.
 pub(super) type ThenCall = (Vec<Value>, Vec<Frame>);
 
+#[derive(Clone, Debug)]
+pub(super) struct LandedSend {
+    pub(super) mutation: usize,
+    pub(super) cause: provenance::Cause,
+    pub(super) reply: Option<Value>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ArmedThen {
+    pub(super) at_ms: f64,
+    pub(super) reply: Option<Value>,
+}
+
 /// The runner's row for one instance's sends to one mutation.
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug))]
@@ -33,6 +46,23 @@ pub(super) struct OwnedSend {
     pub(super) gone: bool,
     /// The `pending` flag and failure its readers last saw.
     shown: (bool, Option<crate::failure::Failure>),
+}
+
+type SlotUndo = (RowSlots, u32, Option<Value>, Option<u8>);
+
+pub(super) fn restore_slots(undo: Vec<SlotUndo>) {
+    for (rows, slot, old, fact) in undo.into_iter().rev() {
+        let mut rows = rows.borrow_mut();
+        match old {
+            Some(v) => rows.slots.insert(slot, v),
+            None => rows.slots.remove(&slot),
+        };
+        if let Some(fact) = fact {
+            rows.initializer_facts.insert(slot, fact);
+        } else {
+            rows.initializer_facts.remove(&slot);
+        }
+    }
 }
 
 impl<D: DataSource> Runner<D> {
@@ -111,7 +141,7 @@ impl<D: DataSource> Runner<D> {
             Some(r) => {
                 self.owned_sends[r] = Some(row);
                 self.failed_mut[r] = None;
-                self.then_due[r] = f64::INFINITY;
+                self.then_due[r] = None;
                 self.queues.reset(r);
                 r
             }
@@ -134,7 +164,7 @@ impl<D: DataSource> Runner<D> {
         self.owned_sends.resize(n, None);
         self.pending_mut.resize(n, false);
         self.failed_mut.resize(n, None);
-        self.then_due.resize(n, f64::INFINITY);
+        self.then_due.resize(n, None);
         self.queues.grow(n);
     }
 
@@ -172,7 +202,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// The frames of the live instance that holds `storage`.
-    fn owner_frames(&self, storage: &Rc<RefCell<vm::Owned>>) -> Option<Vec<Frame>> {
+    pub(super) fn owner_frames(&self, storage: &Rc<RefCell<vm::Owned>>) -> Option<Vec<Frame>> {
         let owners = self.tree.as_ref()?.owners();
         owners
             .into_iter()
@@ -180,20 +210,16 @@ impl<D: DataSource> Runner<D> {
             .map(|o| o.frames)
     }
 
-    /// Whether an action's row writes (`(row, slot, old)`) assigned row
+    /// Whether an action's row writes assigned row
     /// `m`'s slot: an assignment in its instance's action.
-    pub(super) fn assigned_in(
-        &self,
-        m: usize,
-        row_writes: &[(RowSlots, u32, Option<Value>)],
-    ) -> bool {
+    pub(super) fn assigned_in(&self, m: usize, row_writes: &[SlotUndo]) -> bool {
         let slot = self.mutation_row(m).slot.0;
         let Some(storage) = self.send_storage(m) else {
             return false;
         };
         row_writes
             .iter()
-            .any(|(rows, s, _)| *s == slot && Rc::ptr_eq(rows, &storage))
+            .any(|(rows, s, _, _)| *s == slot && Rc::ptr_eq(rows, &storage))
     }
 
     /// The resources a send of row `m` refreshes: the declared ones for the
@@ -212,10 +238,41 @@ impl<D: DataSource> Runner<D> {
             .collect()
     }
 
-    /// The arguments of row `m`'s `then`, read in the frames it runs in,
-    /// and those frames. `None` when its instance is gone.
-    pub(super) fn then_call(&self, m: usize) -> Result<Option<ThenCall>, RunnerError> {
+    /// Keep a reply at admission because a later write can change the slot.
+    pub(super) fn record_landing(&mut self, m: usize, reply: &Value) {
+        self.landed.push(LandedSend {
+            mutation: m,
+            cause: self.cause(),
+            reply: self.mutation_row(m).then_reply.then(|| reply.clone()),
+        });
+    }
+
+    /// The answer's commit stands on its own. Its `then` runs in a later
+    /// commit, even if the answer arrived synchronously (LLP 1016.001 D3).
+    pub(super) fn arm_then(&mut self, stood: bool) {
+        for LandedSend {
+            mutation,
+            cause,
+            reply,
+        } in std::mem::take(&mut self.landed)
+        {
+            if stood && self.mutation_row(mutation).then.is_some() {
+                let at_ms = self.armed_at();
+                debug_assert!(at_ms.is_finite());
+                self.then_due[mutation] = Some(ArmedThen { at_ms, reply });
+                self.note_then(mutation, cause);
+            }
+        }
+    }
+
+    /// The arguments and frames of row `m`'s `then`. `None` when its instance is gone.
+    pub(super) fn then_call(
+        &self,
+        m: usize,
+        reply: Option<Value>,
+    ) -> Result<Option<ThenCall>, RunnerError> {
         let row = self.mutation_row(m);
+        debug_assert_eq!(row.then_reply, reply.is_some());
         let frames = if m < self.plan.mutations.len() {
             Vec::new()
         } else {
@@ -224,13 +281,14 @@ impl<D: DataSource> Runner<D> {
             };
             frames
         };
-        let mut args = Vec::with_capacity(row.then_args.len as usize);
+        let mut args = Vec::with_capacity(row.then_args.len as usize + usize::from(row.then_reply));
         for a in row.then_args.iter() {
             let code = self.plan.arg(a).expr;
             args.push(self.eval(code, &[], &frames).map_err(|e| {
                 e.evaluated(|| format!("mutation {:?} then", self.mutation_name(m)))
             })?);
         }
+        args.extend(reply);
         Ok(Some((args, frames)))
     }
 
@@ -273,8 +331,8 @@ impl<D: DataSource> Runner<D> {
         }
         self.unsent.retain(|u| u.0.mutation() != Some(m));
         self.drop_waiting(m);
-        self.then_due[m] = f64::INFINITY;
-        self.landed.retain(|(l, _)| *l != m);
+        self.then_due[m] = None;
+        self.landed.retain(|l| l.mutation != m);
         self.writes.records.retain(|w| w.mutation != m);
         self.failed_mut[m] = None;
         if let Some(o) = self.owned_sends[m].as_mut() {

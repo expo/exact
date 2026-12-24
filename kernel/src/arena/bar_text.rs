@@ -1,10 +1,10 @@
 //! A readout a navigation bar hosts takes the bar's type for what it leaves
 //! unsaid (LLP 1141.004 D3): its text's face, size, weight and style are a
 //! plain bar item's title's, which its host gives (`Env::bar_item_font`), its
-//! line height the face's own, its colour the label's in the bar's scheme,
-//! with no spacing or case added. A row written on the readout or inside it
-//! wins; one it would only inherit from the header or the page does not
-//! reach it, as a native control's does not (LLP 1115 D4).
+//! width, axes and line height the face's own, its colour the label's in the
+//! bar's scheme, with no spacing or case added. A row written on the readout
+//! or inside it wins; one it would only inherit from the header or the page
+//! does not reach it, as a native control's does not (LLP 1115 D4).
 use super::*;
 
 /// A hosted readout's start, from `Env::bar_item_font`, and the readouts
@@ -23,21 +23,18 @@ pub(crate) fn bar_type_changed(
     arena: &mut NodeArena,
     layout: &mut dyn crate::layout::LayoutMirror,
     slot: u32,
+    touched: &mut Vec<crate::id::NodeKey>,
 ) {
-    crate::txn::control_env_changed(arena, layout, slot);
     let mut receipt = crate::CommitReceipt::default();
+    crate::txn::control_env_changed(arena, layout, slot, touched, &mut receipt);
     crate::txn::symbol_font_changed(arena, slot, StyleMask::TEXT, &mut receipt);
     arena.bar_text_flipped(slot);
 }
 
 /// The rows a hosted readout's start says.
 pub(crate) fn rows() -> StyleMask {
-    let mut rows = StyleMask::EMPTY;
+    let mut rows = super::control_text::face_rows();
     for id in [
-        StyleId::FontFamily,
-        StyleId::FontSize,
-        StyleId::FontWeight,
-        StyleId::FontStyle,
         StyleId::LineHeight,
         StyleId::LetterSpacing,
         StyleId::TextTransform,
@@ -86,5 +83,35 @@ impl NodeArena {
     pub(crate) fn bar_text_start(&self, slot: u32) -> Option<&StyleProps> {
         let start = self.bar_text.start.as_deref()?;
         self.hosted_readout(slot).then_some(start)
+    }
+
+    /// Whether an unwritten `color` row on `slot` (such as a theme boundary's
+    /// implied inherited token colour) would carry an ancestor's colour into a
+    /// hosted readout where the bar's label colour should win (LLP 1141.004 D3).
+    pub(crate) fn bar_overrides_implied_color(&self, slot: u32) -> bool {
+        if self.bar_text.start.is_none() {
+            return false;
+        }
+        let own = self.style(slot);
+        if !own.mask.has(StyleId::TextColor)
+            || own.written.has(StyleId::TextColor)
+            || !(own.mask.has(StyleId::ColorScheme)
+                || own.mask.has(StyleId::Mode)
+                || own.written.has(StyleId::ColorScheme)
+                || own.written.has(StyleId::Mode))
+        {
+            return false;
+        }
+        let mut cur = Some(slot);
+        while let Some(s) = cur {
+            if self.styles[s as usize].written.has(StyleId::TextColor) {
+                return false;
+            }
+            if self.hosted_readout(s) {
+                return true;
+            }
+            cur = self.parents[s as usize];
+        }
+        false
     }
 }

@@ -184,6 +184,7 @@ test('--reader and --headless name the Android carrier as drive flags', () => {
 // `-fp-contract=off` is in `build.rustflags`). A run for another target, or for the host, is left alone.
 test('the Android build links its libraries with 16 KB pages, beside the flags Cargo would use', async () => {
   const { ANDROID_PAGE_SIZE: page, ANDROID_RELR: relr, androidCargo } = await import('./cargo-check.mjs');
+  expect(relr).toBe('-Clink-arg=-Wl,--pack-dyn-relocs=android+relr,--use-android-relr-tags');
   const abi = '-Clink-arg=-lc++abi', config = ['--config', `build.rustflags=["${page}","${relr}","${abi}"]`];
   const run = (env, args = ['build', '-p', 'app', '--target', 'aarch64-linux-android']) => {
     const [, argv, { env: out }] = androidCargo('cargo', args, { env });
@@ -1471,7 +1472,7 @@ test('an Apple build is not stale for a Contract file it did not compile, edited
   const { receiptChanges } = await import('./agent-launch.mjs');
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'exact-contract-sources-')));
   try {
-    const files = ['app.contract', 'parts/row.contract', 'draft.contract', 'watch.contract', 'modules/apple/view.contract'];
+    const files = ['app.contract', 'parts/row.contract', 'draft.contract', 'watch.contract', 'parts/watch-row.contract', 'modules/apple/view.contract'];
     writeFileSync(join(dir, 'app.json'), '{"watch":{"source":"watch.contract"}}');
     for (const name of files) { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), ''); }
     const receipt = join(dir, 'receipt.json'), started = new Date(Date.now() - 60_000), edited = new Date(Date.now() - 30_000);
@@ -1482,6 +1483,10 @@ test('an Apple build is not stale for a Contract file it did not compile, edited
       return receiptChanges(receipt, app).map(path => path.slice(dir.length + 1)).filter(name => name.endsWith('.contract')).sort();
     };
     expect(changed({ contractSources: [join(dir, 'app.contract'), join(dir, 'parts/row.contract')] })).toEqual(['app.contract', 'modules/apple/view.contract', 'parts/row.contract', 'watch.contract']);
+    expect(changed({
+      contractSources: [join(dir, 'app.contract'), join(dir, 'parts/row.contract')],
+      watchContractSources: [join(dir, 'watch.contract'), join(dir, 'parts/watch-row.contract')],
+    })).toEqual(['app.contract', 'modules/apple/view.contract', 'parts/row.contract', 'parts/watch-row.contract', 'watch.contract']);
     // A receipt that does not list them keeps every one.
     expect(changed({})).toEqual([...files].sort());
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -8,8 +8,11 @@ fn empty_env<'a>(plan: &'a Plan, strings: &'a crate::vm::Strings) -> Env<'a> {
         plan,
         strings,
         router: None,
+        traversal: None,
         lists: None,
         format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
         geometry: None,
         slots: &[],
         derives: &[],
@@ -25,18 +28,34 @@ fn empty_env<'a>(plan: &'a Plan, strings: &'a crate::vm::Strings) -> Env<'a> {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     }
 }
 
 struct Counting;
 thread_local! {
-    static CHILD_ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+    static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+    static PEAK_BYTES: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
-fn count_allocation() {
-    let _ = CHILD_ALLOCATIONS.try_with(|count| {
+fn note_alloc(bytes: usize) {
+    let _ = ALLOCATIONS.try_with(|count| {
         if let Some(n) = count.get() {
             count.set(Some(n + 1));
+        }
+    });
+    let _ = PEAK_BYTES.try_with(|peak| {
+        if let Some((cur, max)) = peak.get() {
+            let next = cur.saturating_add(bytes);
+            peak.set(Some((next, max.max(next))));
+        }
+    });
+}
+
+fn note_dealloc(bytes: usize) {
+    let _ = PEAK_BYTES.try_with(|peak| {
+        if let Some((cur, max)) = peak.get() {
+            peak.set(Some((cur.saturating_sub(bytes), max)));
         }
     });
 }
@@ -44,20 +63,34 @@ fn count_allocation() {
 #[allow(unsafe_code)]
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
+        note_alloc(layout.size());
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        note_dealloc(layout.size());
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        count_allocation();
+        note_dealloc(layout.size());
+        note_alloc(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
 }
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
+
+pub(crate) fn count_allocations<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    assert_eq!(ALLOCATIONS.replace(Some(0)), None);
+    let result = run();
+    (result, ALLOCATIONS.replace(None).unwrap())
+}
+
+pub(crate) fn peak_allocation_bytes<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    assert_eq!(PEAK_BYTES.replace(Some((0, 0))), None);
+    let result = run();
+    (result, PEAK_BYTES.replace(None).unwrap().1)
+}
 
 #[test]
 fn child_array_construction_reuses_the_update_buffer() {
@@ -71,9 +104,8 @@ fn child_array_construction_reuses_the_update_buffer() {
     let child = Child::Node(NodeInst::create(&mut update, leaf, &[]).unwrap());
 
     let calls = [0, 1, 2, 3, 3].map(|width| {
-        CHILD_ALLOCATIONS.set(Some(0));
-        let children = Children::realize_n(&mut update, width, |_| Ok(child.clone()));
-        let calls = CHILD_ALLOCATIONS.replace(None).unwrap();
+        let (children, calls) =
+            count_allocations(|| Children::realize_n(&mut update, width, |_| Ok(child.clone())));
         assert_eq!(std::hint::black_box(children.unwrap()).len(), width);
         calls
     });
@@ -93,9 +125,7 @@ fn reused_frames_preserve_nested_scopes_and_release_rows_on_error() {
     let mut update = Update::new(env, &sites, &mut ids);
     let owned = |v: f64| crate::vm::Owned {
         slots: BTreeMap::from([(0, Value::Number(v))]),
-        requests: Vec::new(),
-        sends: Vec::new(),
-        tasks: Vec::new(),
+        ..Default::default()
     };
     let outer = Rc::new(RefCell::new(owned(7.0)));
     let inner = Rc::new(RefCell::new(owned(9.0)));

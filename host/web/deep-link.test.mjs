@@ -4,20 +4,21 @@
 // still finds nothing, and a file that exists is still that file.
 import {afterAll, afterEach, beforeAll, describe, test, expect, spyOn, mock} from 'bun:test';
 import { EXE } from '../../scripts/paths.mjs';
-import {mkdirSync, mkdtempSync, rmSync, readFileSync, realpathSync, renameSync, writeFileSync, symlinkSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, realpathSync, renameSync, writeFileSync, symlinkSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {createServer as httpServer} from 'node:http';
 import * as filesystem from '../../scripts/filesystem.mjs';
 import {spawnOwned, stopAll} from '../../scripts/test-children.mjs';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {Readable} from 'node:stream';
 import {createApp} from '../../game/new.mjs';
-import {HOST_DEV, developmentBuildEnv} from '../../scripts/app.mjs';
+import {developmentBuildEnv} from '../../scripts/app.mjs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {acceptsHTML, appDocumentPath, DirectoryOrigin, parseWebRoot, prefersMarkdown, sha256, webReleasePath, webRootPath} from '../../scripts/origin.mjs';
-import {publishRoot} from '../../scripts/deploy.mjs';
+import {canonicalBytes, publishRoot} from '../../scripts/deploy.mjs';
 import {canonical, locationOf, matchPattern} from '../web-js/route-pattern.js';
 import {buildTreeFile, buildTreeFileAsync, listPublicFiles, planRouteTable, readWebRequest, readModuleFile, serveBuildTree, serveStatic} from './serve.mjs';
 
@@ -165,6 +166,50 @@ test('declared routes disambiguate file extensions on both serving paths and fol
   } finally { rmSync(dist, {recursive: true, force: true}); }
 });
 
+test('a published page uses the visit address and its immutable HTML keeps the published bytes', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-published-link-'));
+  const web = resolve(dir, 'web'), published = resolve(dir, 'origin');
+  const origin = new DirectoryOrigin(published);
+  const server = httpServer((req, res) => serveStatic(published, req, res));
+  try {
+    mkdirSync(web);
+    writeFileSync(resolve(web, 'index.html'), '<base href="/"><a href="/#help" data-exact-href="#help">Help</a>');
+    await publishRoot({origin, row: {}, web});
+    const pointer = parseWebRoot(await origin.get(webRootPath));
+    const prefix = `/${webReleasePath(pointer.id)}/`;
+    await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+    const get = path => fetch(`http://127.0.0.1:${server.address().port}${path}`, {headers: {accept: 'text/html'}});
+    const page = await get('/?utm=x');
+    expect(await page.text()).toContain(`<base href="${prefix}"><a href="/?utm=x#help"`);
+    const file = await get(prefix + 'index.html?utm=x');
+    expect(file.headers.get('cache-control')).toContain('immutable');
+    expect(sha256(Buffer.from(await file.arrayBuffer()))).toBe(pointer.files.find(card => card.name === 'index.html').sha256);
+  } finally { server.close(); rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('prebuilt HTML rewritten for a visit stays out of the static compression cache', async () => {
+  const dist = mkdtempSync(resolve(tmpdir(), 'exact-visit-compression-'));
+  const warmed = [];
+  const compression = { get: () => null, warm: (_, body) => warmed.push(body.toString()) };
+  let send = serveBuildTree;
+  const server = httpServer((req, res) => send === serveBuildTree
+    ? serveBuildTree(dist, req, res, { compression }) : serveStatic(dist, req, res, undefined, compression));
+  try {
+    writeFileSync(resolve(dist, 'index.html'), '<base href="/"><a href="/#help" data-exact-href="#help">Help</a>');
+    await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+    const get = path => fetch(`http://127.0.0.1:${server.address().port}${path}`, {headers: {'accept-encoding': 'br'}});
+    for (send of [serveBuildTree, serveStatic]) {
+      warmed.length = 0;
+      const visit = await get('/?utm=x');
+      expect(await visit.text()).toContain('href="/?utm=x#help"');
+      expect(warmed).toEqual([]);
+      expect(visit.headers.get('content-encoding')).toBe('br');
+      await (await get('/')).text();
+      expect(warmed).toHaveLength(1);
+    }
+  } finally { server.close(); rmSync(dist, {recursive: true, force: true}); }
+});
+
 test('local and published roots serve the shell, the 404 page and exact files', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-static-pages-'));
   const dist = resolve(dir, 'dist'), published = resolve(dir, 'origin');
@@ -257,19 +302,19 @@ test('local and published roots serve the shell, the 404 page and exact files', 
       const absent = await get('/absent/index.html', envelope);
       expect([absent.status, absent.headers.get('content-type')], tree).toEqual([404, null]);
     }
-    // The shell is the release's whose route table matched, though a publish moves the head before it is read.
+    // The shell is the release's whose head was read, though a publish moves the head before it is read.
     writeFileSync(resolve(dist, 'shell.html'), shell);
     await publishRoot({origin, row: {}, web: dist});
     const first = `/${webReleasePath(parseWebRoot(await origin.get(webRootPath)).id)}/`, original = filesystem.filesystemRead;
-    let planRead = false, moved = false;
+    let headRead = false, moved = false;
     const reads = spyOn(filesystem, 'filesystemRead').mockImplementation(async request => {
-      // The head moves at the first read after the plan's, whatever that read asks for.
-      if (planRead && !moved) {
+      // The head moves at the first read after the pointer's, whatever that read asks for.
+      if (headRead && !moved) {
         moved = true;
         writeFileSync(resolve(dist, 'shell.html'), shell.replace('shell', 'next'));
         await publishRoot({origin, row: {}, web: dist});
       }
-      planRead ||= request.path.endsWith('/app.plan');
+      headRead ||= request.path === webRootPath;
       return original(request);
     });
     try {
@@ -398,38 +443,46 @@ test('the JS query reader agrees with the shared route corpus', async () => {
 });
 
 afterEach(() => stopAll());
-// Hold producer replies so navigation can be tested before admission and after a host rebuild.
+// Hold producer replies so navigation can be tested before admission and after a host rebuild. The loop
+// starts a producer when an asynchronous `cargo build` of it ends, which can be after it listens or says
+// `rebuilt`, so an `admit` may be typed before the producer it is for has started: the nth `admit` releases
+// the nth producer, in either order.
 const holdProducer = `
 import {ChildProcess} from 'node:child_process';
-const spawn = ChildProcess.prototype.spawn;
+const spawn = ChildProcess.prototype.spawn, releases = new Set();
+let admitted = 0, started = 0;
+process.stdin.on('data', input => {
+  admitted += String(input).split(/\\s+/).filter(word => word === 'admit').length;
+  for (const release of releases) release();
+});
 ChildProcess.prototype.spawn = function(options) {
   const result = spawn.call(this, options);
   if (options.file.endsWith('/exact-js-bake') && options.args.includes('--serve')) {
-    const stream = this.stdout, emit = stream.emit, buffered = [];
-    let held = true;
+    const stream = this.stdout, emit = stream.emit, buffered = [], turn = ++started;
     stream.emit = function(event, ...args) {
-      if (held && event === 'data') { buffered.push(args); return true; }
+      if (admitted < turn && event === 'data') { buffered.push(args); return true; }
       return emit.call(this, event, ...args);
     };
-    const admit = input => {
-      if (String(input).trim() !== 'admit') return;
-      held = false;
+    const release = () => {
+      if (admitted < turn) return;
+      releases.delete(release);
       for (const args of buffered.splice(0)) emit.call(stream, 'data', ...args);
     };
-    process.stdin.on('data', admit);
-    this.once('exit', () => process.stdin.off('data', admit));
+    releases.add(release);
+    this.once('exit', () => releases.delete(release));
   }
   return result;
 };
 `;
-// Fixture compilation is preparation; every wait on a running loop is bounded (30 s; the wasm loop's
-// stream waits 2 min). The wasm loop's case is in the slow lane (EXACT_SLOW_TESTS=1): its new app's
-// first start builds the module producer and the app's wasm crates cold (the warm-up below), and its
-// `r` rebuilds the wasm, which on a loaded machine runs past any cap the default lane can afford.
+// The wasm loop's case is in the slow lane (EXACT_SLOW_TESTS=1). A new app compiles its wasm crates cold, and
+// its loop's first start compiles the loop's tools cold: preparation, 7 to 10 minutes on a 36-core Mac at load
+// 300 to 600, which PREPARATION bounds at three times that. The test bounds each wait on the prepared loop.
 const SLOW = process.env.EXACT_SLOW_TESTS === '1';
+const PREPARATION = 1_800_000;
 for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm' : 'JS'} dev routes`, () => {
-  let dir, app, dist, source, env, preload;
+  let dir, app, dist, source, env, preload, built, generations;
   const root = resolve(import.meta.dir, '../..');
+  const sequence = frame => wasm ? frame.seq : frame.reload;
   beforeAll(async () => {
     dir = mkdtempSync(resolve(tmpdir(), 'exact-deep-link-dev-'));
     app = resolve(dir, 'deep-links'); dist = resolve(dir, 'dist');
@@ -438,6 +491,8 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
       writeFileSync(preload, holdProducer);
       createApp(app, {id: 'com.exact.deep-links', title: 'Deep links'});
       writeFileSync(resolve(app, 'app.ts'), "export const appId = 'com.exact.deep-links';\nexport const grants = '';\nexport const answer = () => { throw new Error('no sources'); };\n");
+      // The loop keeps the generations it publishes in the checkout's target, under dev.mjs's `generationCache` key.
+      generations = resolve(root, 'target/dev-generations', createHash('sha256').update(canonicalBytes({app: 'com.exact.deep-links', path: realpathSync(app), dist})).digest('hex'));
     } else {
       mkdirSync(app);
       writeFileSync(resolve(app, 'app.json'), JSON.stringify({name: 'Deep links', app: {id: 'com.exact.deep-links', name: 'Deep links'}}));
@@ -446,44 +501,34 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
     writeFileSync(source, sourceFor('/profile/:handle'));
     env = {...developmentBuildEnv(), EXACT_APP_DIR: app, EXACT_WEB_DIST: dist,
       EXACT_UPDATE_TRUST: 'development', EXACT_WEB_LINK: 'all', EXACT_DEV_BAKE: resolve(dist, 'bake.json')};
-    const prepare = (command, args) => new Promise((ok, no) => {
-      const child = spawnOwned(command, args, {cwd: root, env, stdio: ['ignore', 'pipe', 'pipe']});
+    const began = performance.now();
+    await new Promise((ok, no) => {
+      const child = spawnOwned(process.execPath, ['host/web/build.mjs', app, '--render', 'none', ...(wasm ? ['--wasm'] : [])], {cwd: root, env, stdio: ['ignore', 'pipe', 'pipe']});
       let said = '';
       const hear = data => { said = (said + data).slice(-12000); };
       child.stdout.on('data', hear); child.stderr.on('data', hear);
       child.once('error', no);
       child.once('exit', code => code === 0 ? ok() : no(new Error(`fixture preparation failed: ${said}`)));
     });
-    await prepare(process.execPath, ['host/web/build.mjs', app, '--render', 'none', ...(wasm ? ['--wasm'] : [])]);
-    if (wasm) {
-      await prepare('cargo', ['build', '-q', '--profile', HOST_DEV, '-p', 'exact-js-bake']);
-      // A loop's first start builds the module producer and the app's wasm crates into the app's own target
-      // (dev.mjs `toolingEnv`), minutes for a new app on a loaded machine: preparation too, so start it once
-      // here, past the 30-second waits, until it listens.
-      const listener = createServer();
-      await new Promise(ok => listener.listen(0, '127.0.0.1', ok));
-      const port = listener.address().port;
-      await new Promise(ok => listener.close(ok));
-      const warm = spawnOwned(process.execPath, ['--preload', preload, 'host/web/dev.mjs', '--app', app, '--port', String(port), '--wasm'],
-        {cwd: root, env, stdio: ['pipe', 'pipe', 'pipe']});
-      await new Promise((ok, no) => {
-        let said = '';
-        const hear = data => { said = (said + data).slice(-12000); if (said.includes(`http://127.0.0.1:${port}/`)) ok(); };
-        warm.stdout.on('data', hear); warm.stderr.on('data', hear);
-        warm.once('exit', code => no(new Error(`the warm-up loop exited ${code}: ${said}`)));
-      });
-      await warm.stop(30_000);
-    }
-  }, 900_000);
-  afterAll(async () => { await stopAll(); if (dir) rmSync(dir, {recursive: true, force: true}); });
+    built = performance.now() - began;
+    // A loop listens before its tools are built: it compiles the module producer into the app's own target
+    // (dev.mjs `toolingEnv`) while it serves, minutes for a new app. So the loop runs here once to its first
+    // generation, by which every tool is built where a later start finds it.
+    if (wasm) await withLoop({hold: false, listen: PREPARATION, wait: PREPARATION}, ({next}) => next(frame => sequence(frame) > 0));
+  }, PREPARATION);
+  // The wasm app's target is 4 GB in 11,000 files: up to 5 s to remove on a loaded machine, a hook's default cap.
+  afterAll(async () => { await stopAll(); for (const path of [dir, generations]) if (path) rmSync(path, {recursive: true, force: true}); }, 60_000);
 
-  test('serves admitted routes after an edit and reports a failed rebuild', async () => {
+  // Runs `use` on the app's loop and its event stream, then ends both. The loop says its address within
+  // `listen` ms. `next` resolves with the first frame its predicate takes and rejects with a frame's error;
+  // `wait` ms bounds each call and what follows it until the next.
+  const withLoop = async ({hold, listen, wait}, use) => {
     const listener = createServer();
     await new Promise(ok => listener.listen(0, '127.0.0.1', ok));
     const port = listener.address().port;
     await new Promise(ok => listener.close(ok));
     const url = `http://127.0.0.1:${port}`;
-    const dev = spawnOwned(process.execPath, [...(wasm ? ['--preload', preload] : []), 'host/web/dev.mjs', '--app', app, '--port', String(port), ...(wasm ? ['--wasm'] : [])],
+    const dev = spawnOwned(process.execPath, [...(hold ? ['--preload', preload] : []), 'host/web/dev.mjs', '--app', app, '--port', String(port), ...(wasm ? ['--wasm'] : [])],
       {cwd: root, env, stdio: ['pipe', 'pipe', 'pipe']});
     const controller = new AbortController();
     let streamTimer;
@@ -496,23 +541,21 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
           dev.stdout.resume(); dev.stderr.resume();
           error ? no(error) : ok();
         };
-        const timer = setTimeout(() => finish(new Error(`dev did not listen: ${said}`)), 30_000);
+        const timer = setTimeout(() => finish(new Error(`dev did not listen: ${said}`)), listen);
         const exited = code => finish(new Error(`dev exited ${code}: ${said}`));
         const hear = data => { said = (said + data).slice(-12000); if (said.includes(url + '/')) finish(); };
         dev.stdout.on('data', hear); dev.stderr.on('data', hear); dev.once('exit', exited);
       });
-      // Each wait on the stream gets its own bound; a loaded box takes longer than that for the whole
-      // sequence of rebuilds. The wasm loop's waits include a wasm rebuild (about 16 s by hand at load ~20):
-      // 2 minutes each, in the slow lane where it runs.
-      const wait = wasm ? 120_000 : 30_000;
       const bound = () => { clearTimeout(streamTimer); streamTimer = setTimeout(() => controller.abort(new Error('dev build notification did not arrive')), wait); };
       // An abort ends the fetch, but a line iterator over its body does not end with it: race the two.
       const aborted = new Promise((_, no) => controller.signal.addEventListener('abort', () => no(controller.signal.reason), {once: true}));
       aborted.catch(() => {});
       bound();
-      const response = await fetch(url + (wasm ? '/__dev' : '/__dev/page'), {signal: controller.signal});
+      // Bun's fetch gives up on a response that is quiet for 5 minutes, its default timeout, and a cold producer
+      // build can be quiet for longer: `timeout: false` leaves the deadline to `bound`.
+      const response = await fetch(url + (wasm ? '/__dev' : '/__dev/page'), {signal: controller.signal, timeout: false});
       const lines = createInterface({input: Readable.fromWeb(response.body)})[Symbol.asyncIterator]();
-      const nextBuild = async predicate => {
+      const next = async predicate => {
         bound();
         for (;;) {
           const {value: line, done} = await Promise.race([lines.next(), aborted]);
@@ -523,7 +566,18 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
           if (predicate(frame)) return frame;
         }
       };
-      const sequence = frame => wasm ? frame.seq : frame.reload;
+      return await use({dev, url, next});
+    } finally {
+      clearTimeout(streamTimer); controller.abort();
+      await dev.stop(30_000);
+    }
+  };
+  test('serves admitted routes after an edit and reports a failed rebuild', async () => {
+    // A wasm loop's longest step is `r`'s rebuild, the fixture's own build again with nothing changed (44 s
+    // where the build took 153 s): each wait on its stream is as long as that build took here, and no shorter
+    // than 2 minutes.
+    const wait = wasm ? Math.max(120_000, built) : 30_000;
+    await withLoop({hold: wasm, listen: 30_000, wait}, async ({dev, url, next: nextBuild}) => {
       const status = async (path, accept = 'text/html') => (await fetch(url + path, {headers: {accept}, signal: AbortSignal.timeout(30_000)})).status;
       let initial;
       if (wasm) {
@@ -554,6 +608,7 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
       if (wasm) {
         expect(changed.digest).not.toBe(initial.digest);
         expect(readFileSync(resolve(dist, 'app.plan')).equals(before)).toBe(true);
+        expect(existsSync(generations)).toBe(true); // `afterAll` removes what the loop wrote
       }
       expect(await status('/changed/photos.zip')).toBe(200);
       expect(await status('/profile/photos.zip')).toBe(404);
@@ -561,11 +616,8 @@ for (const wasm of [false, true]) describe.skipIf(wasm && !SLOW)(`${wasm ? 'wasm
       await expect(nextBuild(frame => sequence(frame) > sequence(changed))).rejects.toThrow('syntax-expected-declaration');
       expect(dev.exitCode).toBe(null);
       expect(await status('/changed/photos.zip')).toBe(200);
-    } finally {
-      clearTimeout(streamTimer); controller.abort();
-      await dev.stop(30_000);
-    }
-  }, wasm ? 900_000 : 300_000); // (the slow lane's cap for the wasm loop's rebuilds, above)
+    });
+  }, wasm ? 900_000 : 300_000);
 });
 
 test('HTTP route caches read each plan asynchronously once and refresh after edits', async () => {
@@ -613,7 +665,7 @@ test('HTTP route caches read each plan asynchronously once and refresh after edi
 });
 
 
-for (const failure of ['published plan', 'published head', 'published pointer', 'published shell', 'local plan', 'local shell', 'tree plan']) {
+for (const failure of ['published plan', 'published head', 'published shell', 'local plan', 'local shell', 'tree plan']) {
   test(`a failed ${failure} read is no answer yet, and is asked again without a file change`, async () => {
     const dist = mkdtempSync(resolve(tmpdir(), 'exact-route-read-failure-'));
     const original = filesystem.filesystemRead;
@@ -629,10 +681,9 @@ for (const failure of ['published plan', 'published head', 'published pointer', 
       await new Promise(ok => server.listen(0, '127.0.0.1', ok));
       // Local static reads and a build tree's route table retry four times inside one request; published reads fail
       // closed immediately.
-      let remaining = failure.startsWith('local') || failure === 'tree plan' ? 4 : 1, pointers = 0;
+      let remaining = failure.startsWith('local') || failure === 'tree plan' ? 4 : 1;
       reads = spyOn(filesystem, 'filesystemRead').mockImplementation(request => {
-        // The head's first read is the file's, its second the plan's.
-        const selected = failure === 'published head' || failure === 'published pointer' ? request.path === webRootPath && ++pointers === (failure === 'published head' ? 1 : 2)
+        const selected = failure === 'published head' ? request.path === webRootPath
           : failure === 'tree plan' ? request.path === 'routes.json'
             : failure.endsWith('shell') ? request.path.endsWith('shell.html')
               : request.path === 'app.plan' || request.path.endsWith('/app.plan');
@@ -668,6 +719,78 @@ for (const failure of ['published plan', 'published head', 'published pointer', 
   });
 }
 
+
+test('a published root reads its head once per request and keeps one release across a concurrent publish', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-published-single-head-'));
+  const dist = resolve(dir, 'dist'), published = resolve(dir, 'origin');
+  const origin = new DirectoryOrigin(published), original = filesystem.filesystemRead;
+  const envelope = 'application/vnd.exact.envelope+json';
+  let reads;
+  try {
+    const writeEnvelope = (release) => {
+      const bytes = readFileSync(resolve(dist, 'app.plan'));
+      writeFileSync(resolve(dist, 'exact.json'), JSON.stringify({release, plan: {url: './app.plan', bytes: bytes.length, sha256: sha256(bytes)}}));
+    };
+    mkdirSync(resolve(dist, 'assets'), {recursive: true});
+    writeFileSync(resolve(dist, 'index.html'), '<title>home</title>');
+    writeFileSync(resolve(dist, 'app.wasm'), 'wasm');
+    plan(dist, '/profile/:handle');
+    writeFileSync(resolve(dist, 'shell.html'), '<title>v1</title>');
+    writeEnvelope('v1');
+    await publishRoot({origin, row: {}, web: dist});
+
+    // Publish v2 (which turns /assets/item.pdf into a real file and changes shell.html) right after the head read.
+    let headReads = 0, publishedV2 = false;
+    reads = spyOn(filesystem, 'filesystemRead').mockImplementation(async request => {
+      if (request.path === webRootPath) headReads++;
+      if (headReads === 1 && !publishedV2 && request.path !== webRootPath) {
+        publishedV2 = true;
+        writeFileSync(resolve(dist, 'assets/item.pdf'), 'v2 file');
+        writeFileSync(resolve(dist, 'shell.html'), '<title>v2</title>');
+        await publishRoot({origin, row: {}, web: dist});
+      }
+      return original(request);
+    });
+    const first = await readWebRequest(published, '/assets/item.pdf', 'text/html');
+    expect([headReads, publishedV2, first.status, first.found?.body.toString()]).toEqual([1, true, 200, '<title>v1</title>']);
+    reads.mockRestore(); reads = null;
+    const afterV2 = await readWebRequest(published, '/assets/item.pdf', 'text/html');
+    expect([afterV2.status, afterV2.found?.body.toString()]).toEqual([200, 'v2 file']);
+
+    // Publish v4 (dropping /old/:name and replacing exact.json) right after v3's plan read, before exact.json is read.
+    plan(dist, '/old/:name');
+    writeEnvelope('v3');
+    await publishRoot({origin, row: {}, web: dist});
+    headReads = 0;
+    let sawPlan = false, publishedV4 = false;
+    reads = spyOn(filesystem, 'filesystemRead').mockImplementation(async request => {
+      if (request.path === webRootPath) headReads++;
+      if (sawPlan && !publishedV4) {
+        publishedV4 = true;
+        plan(dist, '/new/:name');
+        writeEnvelope('v4');
+        await publishRoot({origin, row: {}, web: dist});
+      }
+      sawPlan ||= request.path.endsWith('/app.plan');
+      return original(request);
+    });
+    const envFirst = await readWebRequest(published, '/old/item.zip', envelope);
+    expect([headReads, publishedV4, envFirst.status, JSON.parse(envFirst.found?.body.toString() ?? 'null')?.release])
+      .toEqual([1, true, 200, 'v3']);
+    reads.mockRestore(); reads = null;
+    expect((await readWebRequest(published, '/old/item.zip', envelope)).status).toBe(404);
+
+    // An unreadable exact.json listed in the captured release fails closed with 503.
+    reads = spyOn(filesystem, 'filesystemRead').mockImplementation(request => {
+      if (request.path.endsWith('/exact.json')) throw new Error('injected EMFILE');
+      return original(request);
+    });
+    expect((await readWebRequest(published, '/new/item.zip', envelope)).status).toBe(503);
+  } finally {
+    reads?.mockRestore();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
 
 test('the live module route refuses absolute slices, empty segments, traversal and escaping symlinks', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-module-path-'));

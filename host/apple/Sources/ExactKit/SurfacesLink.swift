@@ -105,6 +105,7 @@ package protocol Canvases: AnyObject {
     func ownsControl(_ node: UInt32) -> Bool
     func cancelControls(of node: UInt32)
     func control(_ node: NodeView, _ phase: String, id contact: Int, point: CGPoint, timestamp: Double?) -> Bool
+    func reconcileFocus(focused node: NodeView?)
     func refreshLifecycle()
     func lifecycleFrame()
     var lifecycleNeedsRetry: Bool { get }
@@ -143,11 +144,13 @@ extension Canvases {
 package protocol Canvas2DCanvases: AnyObject {
     var textEngine: (() -> TextEngine?)? { get set }
     var assetBytes: ((String) -> Data?)? { get set }
+    /// A guest app's canvases, which read no remote image and no `app:/` file (LLP 1217 D3)
+    var sandboxed: Bool { get set }
     var onImage: ((String, CGImage?) -> Void)? { get set }
     var onRelease: ((String) -> Void)? { get set }
     var onHeld: ((UInt32, Bool) -> Void)? { get set }
     var onScale: ((CGFloat) -> Void)? { get set }
-    var onReplayEnded: (() -> Void)? { get set }
+    var onReplayEnded: ((Bool) -> Void)? { get set }
     var loadingCount: Int { get }
     func apply(_ id: UInt32, _ payload: [String: Any], layer parent: CALayer?)
     /// Places the bitmap of `id` at `box`, its view's content box, clipped
@@ -192,7 +195,7 @@ package protocol CanvasInput: AnyObject {
     #if os(macOS)
     func pointer(_ event: NSEvent, phase: String) -> Bool
     func key(_ event: NSEvent, down: Bool, source: NodeView) -> Bool
-    func flags(_ event: NSEvent) -> Bool
+    func flags(_ event: NSEvent, source: NodeView) -> Bool
     func wheel(_ event: NSEvent) -> Bool
     #else
     func touches(_ values: Set<UITouch>, phase: String, source: NodeView, event: UIEvent?) -> Bool
@@ -251,6 +254,7 @@ final class NoCanvases: Canvases {
     func ownsControl(_ node: UInt32) -> Bool { false }
     func cancelControls(of node: UInt32) {}
     func control(_ node: NodeView, _ phase: String, id contact: Int, point: CGPoint, timestamp: Double?) -> Bool { false }
+    func reconcileFocus(focused node: NodeView?) {}
     func refreshLifecycle() {}
     func lifecycleFrame() {}
     var lifecycleNeedsRetry: Bool { false }
@@ -278,11 +282,12 @@ final class NoCanvases: Canvases {
 final class NoCanvas2D: Canvas2DCanvases {
     var textEngine: (() -> TextEngine?)?
     var assetBytes: ((String) -> Data?)?
+    var sandboxed = false
     var onImage: ((String, CGImage?) -> Void)?
     var onRelease: ((String) -> Void)?
     var onHeld: ((UInt32, Bool) -> Void)?
     var onScale: ((CGFloat) -> Void)?
-    var onReplayEnded: (() -> Void)?
+    var onReplayEnded: ((Bool) -> Void)?
     var loadingCount: Int { 0 }
     func apply(_ id: UInt32, _ payload: [String: Any], layer parent: CALayer?) {}
     func place(_ id: UInt32, in box: CGRect, radii: [CGSize], placement: @escaping (CGSize) -> CGRect) {}

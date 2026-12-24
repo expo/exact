@@ -740,6 +740,28 @@ impl<D: DataSource> Presenter<D> {
         assets: PathBuf,
         choice: PainterChoice,
     ) -> Result<(Presenter<D>, Option<String>), HostError> {
+        Self::boot_with_services(
+            plan,
+            data,
+            viewport,
+            scale,
+            assets,
+            choice,
+            crate::app::Services::default(),
+        )
+    }
+
+    /// Boot with a chosen painter and explicit native services.
+    #[allow(clippy::too_many_arguments)]
+    pub fn boot_with_services(
+        plan: &[u8],
+        data: D,
+        viewport: (f32, f32),
+        scale: f32,
+        assets: PathBuf,
+        choice: PainterChoice,
+        services: crate::app::Services,
+    ) -> Result<(Presenter<D>, Option<String>), HostError> {
         let (mut presenter, error) = Self::boot_with_assets(
             PlanBytes::Copied(plan),
             data,
@@ -751,7 +773,7 @@ impl<D: DataSource> Presenter<D> {
             None,
             "/",
             None,
-            crate::app::Services::default(),
+            services,
         )?;
         presenter.measure();
         Ok((presenter, error))
@@ -811,7 +833,9 @@ impl<D: DataSource> Presenter<D> {
 
     /// The pixels, as a PNG at `path`.
     pub fn screenshot(&mut self, path: &str) -> Result<String, String> {
+        let was_screenshot = std::mem::replace(&mut self.images.reveal.in_screenshot, true);
         let frame = self.frame();
+        self.images.reveal.in_screenshot = was_screenshot;
         let png = frame.encode_png().map_err(|e| format!("png: {e}"))?;
         std::fs::write(path, png).map_err(|e| format!("write {path}: {e}"))?;
         let mut s = String::from("{\"screenshot\":");
@@ -1018,6 +1042,7 @@ mod tests {
             explicit: true,
             entry: None,
             selected_assets: None,
+            selected_names: Vec::new(),
             selected_dir: None,
             module: Ok(None),
             updates: None,

@@ -9,9 +9,10 @@ use exact_runner::DataError;
 use ibex2::stdlib::app_fs::AppDirectories;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
-static ROOTS: Mutex<Option<[PathBuf; 3]>> = Mutex::new(None);
+static ROOTS: Mutex<BTreeMap<String, [PathBuf; 3]>> = Mutex::new(BTreeMap::new());
+static FALLBACK_CLEANUP: Once = Once::new();
 
 /// The app's `app:/data`, `app:/cache` and `app:/tmp` (LLP 1027.001): under
 /// the user's Library, or a scripted drive's scratch tree (`--storage`),
@@ -20,6 +21,14 @@ static ROOTS: Mutex<Option<[PathBuf; 3]>> = Mutex::new(None);
 /// or a drive with no scratch store, which has no storage.
 #[allow(clippy::type_complexity)]
 pub(crate) fn app_dirs(app_id: &str) -> Result<Option<([PathBuf; 3], Option<PathBuf>)>, DataError> {
+    app_dirs_in(app_id, crate::store::group_root(app_id))
+}
+
+#[allow(clippy::type_complexity)]
+pub(crate) fn app_dirs_in(
+    app_id: &str,
+    group: Option<PathBuf>,
+) -> Result<Option<([PathBuf; 3], Option<PathBuf>)>, DataError> {
     // Scripted drives must not read or write the developer's app files;
     // one that names a scratch tree gets storage there instead.
     let scratch = match std::env::var_os("EXACT_AGENT") {
@@ -32,14 +41,15 @@ pub(crate) fn app_dirs(app_id: &str) -> Result<Option<([PathBuf; 3], Option<Path
     if app_id.is_empty() {
         return Ok(None);
     }
-    if matches!(app_id, "." | "..")
-        || !app_id
+    let id = crate::install_id(app_id);
+    if matches!(id.as_str(), "." | "..")
+        || !id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
     {
         return Err(DataError::Unavailable("unsafe app storage identity".into()));
     }
-    let home = crate::store::group_root(app_id)
+    let home = group
         .map(|p| p.into_os_string())
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
@@ -47,9 +57,9 @@ pub(crate) fn app_dirs(app_id: &str) -> Result<Option<([PathBuf; 3], Option<Path
         .ok_or_else(|| DataError::Unavailable("app storage needs an absolute HOME".into()))?;
     let mut data = home
         .join("Library/Application Support/exact")
-        .join(app_id)
+        .join(&id)
         .join("data");
-    let mut cache = home.join("Library/Caches/exact").join(app_id);
+    let mut cache = home.join("Library/Caches/exact").join(&id);
     let mut fresh = None;
     if let Some(name) = scratch {
         cache = cache.join("agent").join(name);
@@ -80,6 +90,15 @@ pub(crate) fn agent_secret_root(app_id: &str) -> Option<PathBuf> {
     roots[0].parent().map(|path| path.to_path_buf())
 }
 
+/// A named drive's private storage survives changes to the app's widget configuration.
+pub(crate) fn agent_private_root(app_id: &str) -> Result<Option<PathBuf>, DataError> {
+    if std::env::var_os("EXACT_AGENT").is_none() {
+        return Ok(None);
+    }
+    Ok(app_dirs_in(app_id, None)?
+        .and_then(|(roots, _)| roots[0].parent().map(std::path::Path::to_path_buf)))
+}
+
 /// The scratch trees a fresh drive has emptied in this process.
 static EMPTIED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
@@ -97,18 +116,13 @@ pub(crate) fn empty_fresh_tree(app_id: &str, grants: &str) -> Result<(), DataErr
     if emptied.contains(&tree) {
         return Ok(());
     }
+    let private = agent_private_root(app_id)?;
     unlinked(&tree)?;
-    // `remove_dir_all` follows no link inside the tree; the directories
-    // above it were just checked.
-    match std::fs::remove_dir_all(&tree) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(DataError::Unavailable(format!(
-                "EXACT_AGENT_STORAGE_FRESH: could not empty {}: {e}",
-                tree.display()
-            )));
-        }
-        _ => {}
+    if let Some(private) = private.as_ref().filter(|private| **private != tree) {
+        unlinked(private)?;
+        remove_scratch_tree(private)?;
     }
+    remove_scratch_tree(&tree)?;
     let kv = ibex2::kv::FileStore::new(tree.join("kv"));
     exact_data::storage::seed_persisted(
         &tree,
@@ -128,6 +142,16 @@ pub(crate) fn empty_fresh_tree(app_id: &str, grants: &str) -> Result<(), DataErr
     Ok(())
 }
 
+fn remove_scratch_tree(tree: &std::path::Path) -> Result<(), DataError> {
+    match std::fs::remove_dir_all(tree) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(DataError::Unavailable(format!(
+            "EXACT_AGENT_STORAGE_FRESH: could not empty {}: {e}",
+            tree.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn seed_first_window(app_id: &str, snapshot: &mut Vec<(String, Vec<u8>)>) {
     if let Some(tree) = agent_secret_root(app_id) {
         snapshot.extend(exact_data::storage::take_window_seed(&tree));
@@ -135,11 +159,12 @@ pub(crate) fn seed_first_window(app_id: &str, snapshot: &mut Vec<(String, Vec<u8
 }
 
 /// Refuses to empty a scratch tree (`<cache base>/exact/<app id>/agent/<name>`)
-/// when it, or a directory between it and the cache base, is a symbolic link:
-/// emptying it through one would delete whatever the link points at, such as
-/// the app's real files.
+/// when it, or a directory below the machine's own `exact` directory, is a
+/// symbolic link: emptying it through one would delete whatever the link points
+/// at, such as the app's real files. The machine's own `exact` directory may
+/// itself link to another disk.
 fn unlinked(tree: &std::path::Path) -> Result<(), DataError> {
-    match first_link(tree, 4) {
+    match first_link(tree, 3) {
         Ok(None) => Ok(()),
         Ok(Some(at)) => Err(DataError::Unavailable(format!(
             "EXACT_AGENT_STORAGE_FRESH: {} is a symbolic link, so the scratch store under it is not emptied: remove the link, or name another store",
@@ -152,19 +177,39 @@ fn unlinked(tree: &std::path::Path) -> Result<(), DataError> {
     }
 }
 
-/// The first symbolic link among `path` and the directories between it and
-/// its ancestor `depth` levels up, looking down from that ancestor. `None`
-/// when there is none or a part does not exist yet; an error names the part
-/// that could not be inspected.
+/// The first symbolic link among `path` and the directories strictly below its
+/// ancestor `depth` levels up (`exact`), resolving that ancestor first so a
+/// machine whose own `exact` cache directory links to another disk still works.
+/// `None` when there is none or a part does not exist yet; an error names the
+/// part that could not be inspected.
 fn first_link(
     path: &std::path::Path,
     depth: usize,
 ) -> Result<Option<PathBuf>, (PathBuf, std::io::Error)> {
-    let Some(base) = path.ancestors().nth(depth) else {
+    let Some(base) = path
+        .ancestors()
+        .nth(depth)
+        .or_else(|| path.ancestors().last())
+    else {
         return Ok(None);
     };
-    let mut at = base.to_path_buf();
-    for part in path.strip_prefix(base).unwrap_or(path).components() {
+    first_link_below(path, base)
+}
+
+pub(crate) fn first_link_below(
+    path: &std::path::Path,
+    base: &std::path::Path,
+) -> Result<Option<PathBuf>, (PathBuf, std::io::Error)> {
+    match std::fs::symlink_metadata(base) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err((base.to_path_buf(), e)),
+        Ok(_) => {}
+    }
+    let mut at = std::fs::canonicalize(base).map_err(|e| (base.to_path_buf(), e))?;
+    let Ok(rest) = path.strip_prefix(base) else {
+        return Ok(None);
+    };
+    for part in rest.components() {
         at.push(part);
         match std::fs::symlink_metadata(&at) {
             Ok(meta) if meta.file_type().is_symlink() => return Ok(Some(at)),
@@ -204,22 +249,33 @@ fn agent_scratch() -> Result<Option<String>, DataError> {
 /// emptied until storage is configured ([`set_roots`]).
 pub fn know_roots(app_id: &str) {
     if let Ok(Some((roots, _))) = app_dirs(app_id) {
-        *ROOTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(roots);
+        ROOTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(app_id.to_owned(), roots);
     }
 }
 
-/// Record the app's directories, as storage is configured, and empty
+/// Record `app_id`'s directories, as storage is configured, and empty
 /// `app:/tmp/picked/` and `app:/tmp/shared/` ([`empty_landings`]). Their
 /// handles are pinned here for a share's reads ([`pin`]). Each root that
 /// exists gets this launch's staging directory, and loses those of launches
 /// that ended with a download or an atomic write unfinished (ibex2's
 /// `claim_staging`).
-pub fn set_roots(data: PathBuf, cache: PathBuf, temporary: PathBuf) {
+pub fn set_roots_for(app_id: &str, data: PathBuf, cache: PathBuf, temporary: PathBuf) {
     empty_landings(&temporary);
     ibex2::stdlib::app_fs::claim_staging(&[&data, &cache, &temporary]);
     let roots = [data, cache, temporary];
     pin(&roots);
-    *ROOTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(roots);
+    ROOTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(app_id.to_owned(), roots);
+}
+
+/// Record the default (anonymous) directories ([`set_roots_for`]).
+pub fn set_roots(data: PathBuf, cache: PathBuf, temporary: PathBuf) {
+    set_roots_for("", data, cache, temporary);
 }
 
 /// The `app:/tmp` roots whose `picked` and `shared` this process has emptied.
@@ -238,10 +294,11 @@ fn empty_landings(temporary: &std::path::Path) {
     emptied.push(temporary.to_path_buf());
     // `temporary` is `<cache base>/exact/<app id>/temporary`, or a drive's
     // `<cache base>/exact/<app id>/agent/<name>/temporary` ([`app_dirs`]).
+    // Resolve the machine's own `exact` directory first; inspect below it.
     let depth = if std::env::var_os("EXACT_AGENT").is_some() {
-        5
+        4
     } else {
-        3
+        2
     };
     empty_landings_below(temporary, depth);
 }
@@ -263,30 +320,44 @@ fn empty_landings_below(temporary: &std::path::Path, depth: usize) {
     eprintln!("exact: app:/tmp/picked and app:/tmp/shared are not emptied: {refused}");
 }
 
-pub(super) fn roots() -> [PathBuf; 3] {
+pub(super) fn roots_for(app_id: &str) -> [PathBuf; 3] {
     let mut held = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
-    held.get_or_insert_with(|| {
-        let base = std::env::temp_dir().join(format!("exact-agent-{}", std::process::id()));
-        // The process's own directory goes at its exit. `ibex2::process` is
-        // Unix's: on Windows this crate is compiled (a default member), never run.
-        #[cfg(unix)]
-        ibex2::process::wait_at_exit(|| {
-            let dir = std::env::temp_dir().join(format!("exact-agent-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(dir);
-        });
-        [
-            base.join("data"),
-            base.join("cache"),
-            base.join("temporary"),
-        ]
-    })
-    .clone()
+    held.entry(app_id.to_owned())
+        .or_insert_with(|| {
+            let root = std::env::temp_dir().join(format!("exact-agent-{}", std::process::id()));
+            // The process's own directory goes at its exit. `ibex2::process` is
+            // Unix's: on Windows this crate is compiled (a default member), never run.
+            #[cfg(unix)]
+            FALLBACK_CLEANUP.call_once(|| {
+                ibex2::process::wait_at_exit(|| {
+                    let dir =
+                        std::env::temp_dir().join(format!("exact-agent-{}", std::process::id()));
+                    let _ = std::fs::remove_dir_all(dir);
+                });
+            });
+            let base = if app_id.is_empty() {
+                root
+            } else {
+                let mut hex = String::with_capacity(app_id.len() * 2);
+                for b in app_id.as_bytes() {
+                    use std::fmt::Write as _;
+                    let _ = write!(&mut hex, "{b:02x}");
+                }
+                root.join(hex)
+            };
+            [
+                base.join("data"),
+                base.join("cache"),
+                base.join("temporary"),
+            ]
+        })
+        .clone()
 }
 
 /// A `pickedPath` reply (`{"path":"app:/tmp/picked/…"}`) with the file it
-/// names and the three roots, for the Swift host.
-pub fn with_files(reply: String) -> String {
-    let [_, _, temporary] = roots();
+/// names and `app_id`'s three roots, for the Swift host.
+pub fn with_files_for(app_id: &str, reply: String) -> String {
+    let [_, _, temporary] = roots_for(app_id);
     let Some(rest) = reply
         .find("app:/tmp/picked/")
         .map(|i| &reply[i + "app:/tmp/".len()..])
@@ -299,15 +370,24 @@ pub fn with_files(reply: String) -> String {
     s.push_str(",\"file\":");
     exact_runner::json::quote(&file.to_string_lossy(), &mut s);
     s.push(',');
-    s.push_str(&roots_reply()[1..]);
+    s.push_str(&roots_reply_for(app_id)[1..]);
     s
 }
 
-/// `{"roots":{"data":…,"cache":…,"tmp":…}}`, for the Swift host (`appRoots`,
-/// and beside each picked name).
-pub fn roots_reply() -> String {
+/// [`with_files_for`] for the anonymous fallback roots.
+pub fn with_files(reply: String) -> String {
+    with_files_for("", reply)
+}
+
+/// `{"roots":{"data":…,"cache":…,"tmp":…}}` for `app_id`, for the Swift host
+/// (`appRoots`, and beside each picked name).
+pub fn roots_reply_for(app_id: &str) -> String {
     let mut s = String::from("{\"roots\":{");
-    for (i, (name, root)) in ["data", "cache", "tmp"].iter().zip(roots()).enumerate() {
+    for (i, (name, root)) in ["data", "cache", "tmp"]
+        .iter()
+        .zip(roots_for(app_id))
+        .enumerate()
+    {
         s.push_str(if i == 0 { "\"" } else { ",\"" });
         s.push_str(name);
         s.push_str("\":");
@@ -315,6 +395,11 @@ pub fn roots_reply() -> String {
     }
     s.push_str("}}");
     s
+}
+
+/// [`roots_reply_for`] for the anonymous fallback roots.
+pub fn roots_reply() -> String {
+    roots_reply_for("")
 }
 
 /// The app-file roots and their policy, from the same directory decision.
@@ -333,7 +418,7 @@ pub(crate) fn app_roots_reply<D: exact_runner::DataSource>(data: &D) -> String {
             serde_json::json!({"available": false, "code": "storage", "message": format!("{error:?}")})
         }
     };
-    format!("{{\"storage\":{},{}", reply, &roots_reply()[1..])
+    format!("{{\"storage\":{},{}", reply, &roots_reply_for(app_id)[1..])
 }
 
 /// The agent's `shareFile` ([`share_copy`], the I/O link's `copy`), through
@@ -536,6 +621,29 @@ mod tests {
         std::fs::create_dir_all(&tree).unwrap();
         assert!(unlinked(&tree).is_ok());
         assert!(unlinked(&base.join("cache/exact/app.id/agent/absent")).is_ok());
+        // A symlinked machine-level `exact` cache directory (for example onto
+        // another disk) is resolved first, while links below it stay refused.
+        let disk = base.join("other-disk/exact");
+        std::fs::create_dir_all(disk.join("app.id/agent/s1")).unwrap();
+        let linked_exact = base.join("linked-cache/exact");
+        std::fs::create_dir_all(linked_exact.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&disk, &linked_exact).unwrap();
+        let linked_tree = linked_exact.join("app.id/agent/s1");
+        assert!(unlinked(&linked_tree).is_ok());
+        std::fs::remove_dir_all(disk.join("app.id/agent")).unwrap();
+        std::os::unix::fs::symlink(&real, disk.join("app.id/agent")).unwrap();
+        let below = unlinked(&linked_tree).unwrap_err();
+        assert!(
+            format!("{below:?}").contains("is a symbolic link"),
+            "{below:?}"
+        );
+        std::fs::remove_dir_all(disk.join("app.id")).unwrap();
+        std::os::unix::fs::symlink(&real, disk.join("app.id")).unwrap();
+        let app_link = unlinked(&linked_tree).unwrap_err();
+        assert!(
+            format!("{app_link:?}").contains("is a symbolic link"),
+            "{app_link:?}"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
     /// `app:/tmp` reached through a symbolic link, at it or above it, is
@@ -562,14 +670,14 @@ mod tests {
         let target = fill(&base.join("target"));
         std::fs::create_dir_all(&app).unwrap();
         symlink(base.join("target"), &temporary).unwrap();
-        empty_landings_below(&temporary, 3);
+        empty_landings_below(&temporary, 2);
         assert!(target.iter().all(|f| f.exists()), "through app:/tmp");
         // A directory above it a link.
         std::fs::remove_file(&temporary).unwrap();
         std::fs::remove_dir(&app).unwrap();
         let above = fill(&base.join("elsewhere/temporary"));
         symlink(base.join("elsewhere"), &app).unwrap();
-        empty_landings_below(&temporary, 3);
+        empty_landings_below(&temporary, 2);
         assert!(
             above.iter().all(|f| f.exists()),
             "through the app's directory"
@@ -577,8 +685,20 @@ mod tests {
         // No link.
         std::fs::remove_file(&app).unwrap();
         let own = fill(&temporary);
-        empty_landings_below(&temporary, 3);
+        empty_landings_below(&temporary, 2);
         assert!(own.iter().all(|f| !f.exists()), "an ordinary app:/tmp");
+        // Machine-level `exact` directory linked to another disk: still emptied.
+        let disk_exact = base.join("disk/exact");
+        let linked_exact = base.join("linked/exact");
+        std::fs::create_dir_all(linked_exact.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(disk_exact.join("app.id/temporary")).unwrap();
+        symlink(&disk_exact, &linked_exact).unwrap();
+        let via_disk = fill(&linked_exact.join("app.id/temporary"));
+        empty_landings_below(&linked_exact.join("app.id/temporary"), 2);
+        assert!(
+            via_disk.iter().all(|f| !f.exists()),
+            "through a symlinked exact cache directory"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -786,5 +906,84 @@ mod tests {
             Ok(())
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn two_apps_in_one_process_keep_independent_roots() {
+        struct AppSource(&'static str);
+        impl exact_runner::DataSource for AppSource {
+            fn app_id(&self) -> &str {
+                self.0
+            }
+            fn query(
+                &mut self,
+                source: &str,
+                _: &[exact_plan::Value],
+            ) -> Result<exact_plan::Value, DataError> {
+                Err(DataError::UnknownSource(source.into()))
+            }
+        }
+        let (a_base, roots_a) = tree("two-apps-a");
+        let (b_base, roots_b) = tree("two-apps-b");
+        let app_a = "com.exact.roots-a";
+        let app_b = "com.exact.roots-b";
+        set_roots_for(
+            app_a,
+            roots_a[0].clone(),
+            roots_a[1].clone(),
+            roots_a[2].clone(),
+        );
+        set_roots_for(
+            app_b,
+            roots_b[0].clone(),
+            roots_b[1].clone(),
+            roots_b[2].clone(),
+        );
+
+        assert_eq!(roots_for(app_a), roots_a);
+        assert_eq!(roots_for(app_b), roots_b);
+
+        let reply_a: serde_json::Value =
+            serde_json::from_str(&app_roots_reply(&AppSource(app_a))).unwrap();
+        let reply_b: serde_json::Value =
+            serde_json::from_str(&app_roots_reply(&AppSource(app_b))).unwrap();
+        assert_eq!(
+            reply_a["roots"]["data"],
+            roots_a[0].to_string_lossy().as_ref()
+        );
+        assert_eq!(
+            reply_b["roots"]["data"],
+            roots_b[0].to_string_lossy().as_ref()
+        );
+
+        let picked_a: serde_json::Value = serde_json::from_str(&with_files_for(
+            app_a,
+            r#"{"path":"app:/tmp/picked/1.txt"}"#.into(),
+        ))
+        .unwrap();
+        let picked_b: serde_json::Value = serde_json::from_str(&with_files_for(
+            app_b,
+            r#"{"path":"app:/tmp/picked/1.txt"}"#.into(),
+        ))
+        .unwrap();
+        assert_eq!(
+            picked_a["file"],
+            roots_a[2].join("picked/1.txt").to_string_lossy().as_ref()
+        );
+        assert_eq!(
+            picked_b["file"],
+            roots_b[2].join("picked/1.txt").to_string_lossy().as_ref()
+        );
+        assert_eq!(
+            picked_a["roots"]["tmp"],
+            roots_a[2].to_string_lossy().as_ref()
+        );
+        assert_eq!(
+            picked_b["roots"]["tmp"],
+            roots_b[2].to_string_lossy().as_ref()
+        );
+
+        let _ = std::fs::remove_dir_all(&a_base);
+        let _ = std::fs::remove_dir_all(&b_base);
     }
 }

@@ -8,9 +8,10 @@ import ExactKit
 /// one; so while the picker is empty it exposes these instead
 /// (`UIAccessibilityContainer`, `BoundDatePicker.accessibilityElements`).
 /// Each says what its UIKit element says, but for the value, which is the
-/// author's placeholder or none, and activating it activates that element,
-/// which opens the calendar or wheel; where that element leaves activation
-/// to VoiceOver, VoiceOver taps its activation point, on UIKit's content.
+/// author's placeholder or none. Activating it opens Exact's popover, as a
+/// tap does (`openEmpty`); one VoiceOver still holds after the picker is
+/// filled activates UIKit's element, and where that element leaves
+/// activation to VoiceOver, VoiceOver taps its activation point, on UIKit's content.
 final class EmptyDateElement: UIAccessibilityElement, InspectionOwned {
     private(set) weak var native: NSObject?
     private weak var picker: BoundDatePicker?
@@ -41,7 +42,10 @@ final class EmptyDateElement: UIAccessibilityElement, InspectionOwned {
     }
     override var accessibilityIdentifier: String? { get { (native as? UIAccessibilityIdentification)?.accessibilityIdentifier } set {} }
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? { get { native?.accessibilityCustomActions } set {} }
-    override func accessibilityActivate() -> Bool { ExactSession.personAct(at: native as? UIView) { native?.accessibilityActivate() ?? false } }
+    override func accessibilityActivate() -> Bool {
+        if let picker, picker.empty { return ExactSession.personAct(at: picker) { picker.openEmpty() } }
+        return ExactSession.personAct(at: native as? UIView) { native?.accessibilityActivate() ?? false }
+    }
 }
 
 #endif

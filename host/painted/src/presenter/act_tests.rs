@@ -4,6 +4,9 @@ use super::*;
 use exact_kernel::ViewId;
 use exact_plan::Value;
 
+#[path = "act_settle_tests.rs"]
+mod settle;
+
 /// `hero` is one wider than it last read, so every delivery moves it again; a press arms a
 /// timer that widens another box.
 const GROWING: &str = "shape Rect
@@ -892,4 +895,600 @@ fn on_a_live_clock_a_waited_timer_elsewhere_fires_no_timer_in_the_settlement() {
     let before = grows(&p);
     p.person(wall.get(), |_| ());
     assert!(grows(&p) - before <= 2., "{}", grows(&p) - before);
+}
+
+#[test]
+fn person_window_display_renews_only_on_an_installed_change() {
+    use exact_runner::viewport::DisplayMode;
+
+    let mut p = boot();
+    assert!(p.resize(400., 700.).is_none());
+    let spent = hero(&p);
+    assert!(p.resize(400., 600.).is_none());
+    assert_eq!(hero(&p), spent);
+
+    // Non-person display update (e.g. a queued full-screen command) never renews the budget.
+    assert!(p
+        .set_window_display((960., 540.), 1., DisplayMode::Fullscreen, true, None)
+        .is_none());
+    assert_eq!(hero(&p), spent);
+
+    // Refused and unchanged person updates renew nothing.
+    let now = p.host.now();
+    assert!(p
+        .person_window_display(now, (0., 540.), 1., DisplayMode::Fullscreen, true, None)
+        .is_some());
+    assert_eq!(hero(&p), spent);
+    assert!(p
+        .person_window_display(now, (960., 540.), 1., DisplayMode::Fullscreen, true, None)
+        .is_none());
+    assert_eq!(hero(&p), spent);
+
+    // An installed native scale-and-size change renews once even when mode and area stay equal.
+    assert!(p
+        .person_window_display(now, (640., 360.), 1.5, DisplayMode::Fullscreen, true, None)
+        .is_none());
+    assert_eq!(hero(&p), spent + 8.);
+}
+
+#[test]
+fn viewport_translate_starts_with_sibling_resize_transition_and_survives_layout_error() {
+    use crate::content_region::{test_service, ContentRegionRegistration};
+    use crate::presenter::PainterChoice;
+    use exact_kernel::style::relative::TranslateLength::{Points, Viewport};
+    use exact_kernel::{Op, StyleId, StyleProps, StyleValue, ViewportUnit};
+    use std::path::PathBuf;
+
+    // 1. Retained 50vh translate starts at the same moment as a sibling transition
+    //    started by the same resize, on both a driven resize and a marked idle
+    //    person_resized, while an unrelated due timer fade keeps main's order.
+    let src = r#"shape Viewport
+  width: number
+  height: number
+component App
+  resource v = exactViewport() as shape Viewport
+  state timer_faded = false
+  action fade_timer
+    timer_faded = true
+  task arm mount
+    after(100, fade_timer)
+  view
+    column width="100%" height="100%"
+      box testId="mover" width=20 height=20
+      box testId="peer" width=20 height=20 opacity=(v.height >= 500 ? 0 : 1) transition="opacity 1s linear"
+      box testId="timed" width=20 height=20 opacity=(timer_faded ? 0 : 1) transition="opacity 1s linear"
+"#;
+    let attach_vh50 = |p: &mut Presenter<()>| {
+        let mover = view(p, "mover");
+        let apply = |p: &mut Presenter<()>, patch: StyleProps| {
+            let (root, epoch) = (p.host.roots()[0], p.host.kernel().epoch() + 1);
+            let receipt = p
+                .host
+                .runner_mut()
+                .kernel_mut()
+                .apply(
+                    root,
+                    epoch,
+                    &[Op::SetStyle {
+                        id: mover,
+                        patch: Box::new(patch),
+                    }],
+                )
+                .unwrap();
+            assert_eq!(
+                p.host.commit(
+                    &[exact_runner::Timed {
+                        at_ms: p.host.now(),
+                        receipt,
+                    }],
+                    None
+                ),
+                None
+            );
+        };
+        let mut vh50 = StyleProps::default();
+        vh50.set_viewport_translate(
+            StyleId::Translate,
+            [Points(0.), Viewport(ViewportUnit::Vh, 50.)],
+        )
+        .unwrap();
+        apply(p, vh50);
+        let mut tr = StyleProps::default();
+        tr.set_dynamic(
+            StyleId::Transition,
+            &StyleValue::Text("translate 1s linear".into()),
+        )
+        .unwrap();
+        apply(p, tr);
+        mover
+    };
+
+    // Driven resize at current clock: both start together and end at restated targets.
+    let boot_200 = || {
+        let (mut p, err) = Presenter::boot_with(
+            &crate::test_plan(src),
+            (),
+            (400., 200.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(err.is_none(), "{err:?}");
+        p.host.pin_lowering(false);
+        p.host.mark_inputs();
+        p
+    };
+    let mut driven = boot_200();
+    let mover = attach_vh50(&mut driven);
+    let peer = view(&driven, "peer");
+    let _ = driven.clock(1000.);
+    assert_eq!(driven.host.presented(mover).translate, (0., 100.));
+    assert_eq!(driven.host.presented(peer).opacity, 1.);
+    assert_eq!(driven.resize(400., 600.), None);
+    for t in [1000., 1250., 1500., 1750., 2000.] {
+        let _ = driven.clock(t);
+        let tr_progress = (driven.host.presented(mover).translate.1 - 100.) / 200.;
+        let op_progress = 1. - driven.host.presented(peer).opacity;
+        assert!(
+            (tr_progress - op_progress).abs() < 1e-3,
+            "at {t} ms translate progress {tr_progress} differed from peer opacity progress {op_progress}"
+        );
+    }
+    assert_eq!(driven.host.presented(mover).translate, (0., 300.));
+    assert_eq!(driven.host.presented(peer).opacity, 0.);
+
+    // Marked idle person_resized at 600 ms: translate starts at the exact same moment as
+    // the sibling resize transition, and the 100 ms timer fade is already at 0.5 (main's order).
+    let mut marked = boot_200();
+    let mover = attach_vh50(&mut marked);
+    let peer = view(&marked, "peer");
+    let timed = view(&marked, "timed");
+    assert_eq!(marked.host.presented(mover).translate, (0., 100.));
+    assert_eq!(marked.host.presented(peer).opacity, 1.);
+    assert_eq!(marked.person_resized(600., (400., 600.), 1.), None);
+    assert!(
+        (marked.host.presented(timed).opacity - 0.5).abs() < 1e-2,
+        "unrelated 100 ms fade at 600 ms report must stay at 0.5, got {}",
+        marked.host.presented(timed).opacity
+    );
+    for (t, expected) in [(600., 0.), (800., 0.2), (1000., 0.4), (1600., 1.)] {
+        if t > 600. {
+            let _ = marked.clock(t);
+        }
+        let tr_progress = (marked.host.presented(mover).translate.1 - 100.) / 200.;
+        let op_progress = 1. - marked.host.presented(peer).opacity;
+        assert!(
+            (tr_progress - expected).abs() < 1e-3,
+            "at {t} ms marked translate progress {tr_progress} expected {expected}"
+        );
+        assert!(
+            (tr_progress - op_progress).abs() < 1e-3,
+            "at {t} ms marked translate progress {tr_progress} differed from peer opacity progress {op_progress}"
+        );
+    }
+    assert_eq!(marked.host.presented(mover).translate, (0., 300.));
+    assert_eq!(marked.host.presented(peer).opacity, 0.);
+
+    // 2. A layout error after an accepted resize (removing a content-region owner)
+    //    never panics, never rewinds the clock, and leaves restated_is_empty().
+    let _service = test_service();
+    let region_src = r#"shape Viewport
+  width: number
+  height: number
+component App
+  resource v = exactViewport() as shape Viewport
+  view
+    column width="100%" height="100%"
+      box testId="mover" width=20 height=20
+      if v.height < 600
+        view id="owner" width=400 height=200 overflow-x="hidden" overflow-y="hidden"
+          scroll id="content" width=400 height=200
+            view height=300
+              text "Body" font-size=20
+          text "Pending" id="pending" position="absolute"
+"#;
+    let (mut rp, err) = Presenter::boot_region_with_fixture_fonts(
+        &crate::test_plan(region_src),
+        (),
+        (400., 500.),
+        1.,
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),
+        PainterChoice::Cpu,
+        ContentRegionRegistration {
+            activate: None,
+            owner: "owner",
+            content: "content",
+            pending: "pending",
+        },
+    )
+    .unwrap();
+    assert!(err.is_none(), "{err:?}");
+    rp.host.pin_lowering(false);
+    rp.host.mark_inputs();
+    let rmover = attach_vh50(&mut rp);
+    let err = rp.person_resized(600., (400., 600.), 1.);
+    assert!(
+        err.is_some(),
+        "removing content-region owner must return layout error"
+    );
+    assert!(rp.host.kernel().restated_is_empty());
+    assert!(rp.host.now() >= rp.host.engine().now() * 1000. - 1e-6);
+    assert_eq!(
+        rp.host.kernel().node(rmover).unwrap().style.translate.y,
+        300.
+    );
+    assert_eq!(rp.host.presented(rmover).translate.1, 250.);
+    assert!(rp.host.motion());
+}
+
+#[test]
+fn deferred_held_tap_carries_act_lineage_and_person_window_ignores_keyboard_only() {
+    // A touch tap inside a zoomable container is held for DOUBLE_TAP_MS before firing `press`:
+    // when started inside `person`, the timer `press` arms carries lineage and renews the budget;
+    // an unmarked tap does not.
+    let zoom_src = GROWING.replace(
+        "      button \"Arm\" press=arm testId=\"arm\"\n",
+        "      scroll width=300 height=120 -exact-max-zoom=3\n        box testId=\"arm\" width=200 height=80 press=arm\n",
+    );
+    for person in [true, false] {
+        let mut p = boot_source(&zoom_src);
+        p.set_pointer_kind(crate::presenter::PointerKind::Touch);
+        assert!(p.resize(400., 700.).is_none());
+        let arm = view(&p, "arm");
+        let (x, y, w, h) = p.rect_of(arm).unwrap();
+        let (cx, cy) = (x + w / 2., y + h / 2.);
+        let t0 = p.host.now();
+        if person {
+            p.person(t0, |p| p.pointer_down(cx, cy, t0)).unwrap();
+            p.person(t0 + 10., |p| p.pointer_up(cx, cy, t0 + 10.))
+                .unwrap();
+        } else {
+            p.pointer_down(cx, cy, t0).unwrap();
+            p.pointer_up(cx, cy, t0 + 10.).unwrap();
+        }
+        assert_eq!(
+            p.host.runner().slot("armed"),
+            Some(&Value::Bool(false)),
+            "held for double tap"
+        );
+        assert!(p.advance(t0 + 400.).is_none());
+        assert_eq!(
+            p.host.runner().slot("armed"),
+            Some(&Value::Bool(true)),
+            "released after window"
+        );
+        let before = hero(&p);
+        assert!(p.advance(t0 + 1_000.).is_none());
+        assert_eq!(p.host.runner().slot("grows"), Some(&Value::Number(1.)));
+        assert_eq!(
+            hero(&p),
+            before + if person { 8. } else { 0. },
+            "person={person}"
+        );
+    }
+
+    // `person_window`: keyboard-only inset change renews nothing; resize/hinge change renews once
+    let mut p = boot();
+    let base = crate::presenter::Window {
+        size: (400., 800.),
+        bars: [0.; 4],
+        cutout: [0.; 4],
+        keyboard: [0.; 4],
+        gestures: [0.; 4],
+    };
+    assert!(p.set_window(base).is_none());
+    assert!(p.resize(400., 700.).is_none());
+    let spent = hero(&p);
+    let t = p.host.now();
+    // Keyboard-only change must NOT renew the spent budget
+    assert!(p
+        .person_window(
+            t,
+            None,
+            (0, 0, [0., 0.]),
+            crate::presenter::Window {
+                keyboard: [0., 0., 280., 0.],
+                ..base
+            },
+        )
+        .is_none());
+    assert_eq!(
+        hero(&p),
+        spent,
+        "keyboard-only window change must not renew"
+    );
+    // Size change renews the budget once
+    assert!(p
+        .person_window(
+            t + 10.,
+            None,
+            (0, 0, [0., 0.]),
+            crate::presenter::Window {
+                size: (400., 650.),
+                ..base
+            },
+        )
+        .is_none());
+    assert_eq!(hero(&p), spent + 8., "window resize renews budget");
+}
+
+#[test]
+fn authored_viewport_translate_and_press_follow_resize() {
+    let src = r#"component App
+  action go
+    let x = 1
+  view
+    column width="100%" height="100%"
+      view press=go testId="card" width=40 height=40 translate="1rem 50vh"
+        :active
+          translate = "5vw 10dvh"
+"#;
+    let (mut p, err) = Presenter::boot_with(
+        &crate::test_plan(src),
+        (),
+        (400., 200.),
+        1.,
+        std::path::PathBuf::new(),
+        crate::presenter::PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(err.is_none(), "{err:?}");
+    let card = view(&p, "card");
+    assert_eq!(p.host.presented(card).translate, (16., 100.));
+    assert_eq!(
+        p.host
+            .runner()
+            .kernel()
+            .node(card)
+            .unwrap()
+            .style
+            .press_translate,
+        exact_kernel::Vec2 { x: 20., y: 20. }
+    );
+    assert_eq!(p.resize(800., 600.), None);
+    assert_eq!(p.host.presented(card).translate, (16., 300.));
+    assert_eq!(
+        p.host
+            .runner()
+            .kernel()
+            .node(card)
+            .unwrap()
+            .style
+            .press_translate,
+        exact_kernel::Vec2 { x: 40., y: 60. }
+    );
+}
+
+#[test]
+fn scaled_resize_and_person_window_commit_scale_and_viewport_atomically() {
+    use crate::presenter::{PainterChoice, Presenter, Window};
+    let src = r#"shape Viewport
+  width: number
+  height: number
+  devicePixelRatio: option<number>
+component App
+  resource v = exactViewport() as shape Viewport
+  derive dpr = match v.devicePixelRatio { case some(d) => d, case none => 0 }
+  derive guard = 1 / (v.height - 500)
+  view
+    column width="100%" height="100%"
+      box testId="mover" width=20 height=20 translate=(v.height >= 400 ? "50vw 0" : "0 0") transition="translate 1s linear"
+      text `${v.width}:${v.height}:${dpr}:${guard}`
+"#;
+    let boot = || {
+        let (mut p, err) = Presenter::boot_with(
+            &crate::test_plan(src),
+            (),
+            (400., 200.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(err.is_none(), "{err:?}");
+        p.host.pin_lowering(false);
+        p
+    };
+
+    // 1. Desktop `resize_scaled` commits scale + viewport in ONE commit (no intermediate dpr=2 @ height=200),
+    //    and a refused viewport leaves `brush.scale` and `display_scale()` at 1.0.
+    let mut p = boot();
+    let mover = view(&p, "mover");
+    let epoch0 = p.host.kernel().epoch();
+    assert!(p.resize_scaled(400., 500., 2.).is_some());
+    assert_eq!(
+        p.brush.scale, 1.,
+        "refused resize_scaled must not leak scale"
+    );
+    assert_eq!(p.host.runner().display_scale(), 1.);
+    assert_eq!(p.viewport(), (400., 200.));
+    assert_eq!(p.host.kernel().epoch(), epoch0);
+
+    // Start a 50vw transition at 400×400 @1x -> mid-transition resize to 400×600 @2x keeps target 200px without snapping.
+    assert_eq!(p.resize(400., 400.), None);
+    let _ = p.clock(500.);
+    assert!((p.host.presented(mover).translate.0 - 100.).abs() < 1e-2);
+    let before = p.host.runner().journal().count();
+    assert_eq!(p.resize_scaled(400., 600., 2.), None);
+    assert_eq!(
+        p.host.runner().journal().count() - before,
+        1,
+        "resize_scaled must publish scale and viewport in one atomic commit"
+    );
+    assert_eq!(p.brush.scale, 2.);
+    assert!((p.host.presented(mover).translate.0 - 100.).abs() < 1e-2);
+    let _ = p.clock(750.);
+    assert!((p.host.presented(mover).translate.0 - 150.).abs() < 1e-2);
+
+    // 2. Android `person_window` commits scale + window atomically and leaves scale untouched on refusal.
+    let mut a = boot();
+    let base = Window {
+        size: (400., 200.),
+        ..Window::default()
+    };
+    assert_eq!(a.set_window(base), None);
+    assert!(a
+        .person_window(
+            100.,
+            Some(2.),
+            (0, 0, [0., 0.]),
+            Window {
+                size: (400., 500.),
+                ..base
+            }
+        )
+        .is_some());
+    assert_eq!(
+        a.brush.scale, 1.,
+        "refused person_window must not leak scale"
+    );
+    assert_eq!(a.host.runner().display_scale(), 1.);
+    assert_eq!(a.viewport(), (400., 200.));
+    let before = a.host.runner().journal().count();
+    assert_eq!(
+        a.person_window(
+            600.,
+            Some(2.),
+            (0, 0, [0., 0.]),
+            Window {
+                size: (400., 600.),
+                ..base
+            }
+        ),
+        None
+    );
+    assert_eq!(
+        a.host.runner().journal().count() - before,
+        1,
+        "person_window must publish scale and viewport in one atomic commit"
+    );
+    assert_eq!(a.brush.scale, 2.);
+    assert_eq!(a.viewport(), (400., 600.));
+    assert_eq!(a.host.now(), 600.);
+}
+
+#[test]
+fn refused_window_retries_with_fresh_timestamp_and_starts_transition_then() {
+    use crate::presenter::{PainterChoice, Presenter, Window};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let src = r#"shape Viewport
+  width: number
+  height: number
+  devicePixelRatio: option<number>
+component App
+  resource v = exactViewport() as shape Viewport
+  state block = true
+  action unblock
+    block = false
+  derive dpr = match v.devicePixelRatio { case some(d) => d, case none => 0 }
+  derive guard = block ? 1 / (v.height - 500) : 1
+  view
+    column width="100%" height="100%"
+      button "Unblock" testId="unblock" press=unblock
+      box testId="peer" width=20 height=20 opacity=(v.height >= 450 ? 0 : 1) transition="opacity 1s linear"
+      text `${v.height}:${dpr}:${guard}`
+"#;
+    let (mut p, err) = Presenter::boot_with(
+        &crate::test_plan(src),
+        (),
+        (400., 200.),
+        1.,
+        std::path::PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(err.is_none(), "{err:?}");
+    p.host.pin_lowering(false);
+    let wall = Rc::new(Cell::new(100.0_f64));
+    let w = wall.clone();
+    p.set_live_clock(Some(Rc::new(move || w.get())));
+    let peer = view(&p, "peer");
+    let refused = Window {
+        size: (400., 500.),
+        ..Window::default()
+    };
+    assert!(p
+        .person_window(100., Some(2.), (0, 0, [0., 0.]), refused)
+        .is_some());
+    assert_eq!(
+        p.host.now(),
+        0.,
+        "pre-commit refusal must not advance host clock"
+    );
+    assert_eq!(p.brush.scale, 1.);
+
+    // Unblock while still at t=200, then retry the refused window at fresh live timestamp t=600.
+    wall.set(200.);
+    p.tap(view(&p, "unblock")).unwrap();
+    wall.set(600.);
+    assert_eq!(p.fit_window(), None);
+    assert_eq!(p.viewport(), (400., 500.));
+    assert_eq!(p.brush.scale, 2.);
+    assert_eq!(p.host.now(), 600.);
+    assert!((p.host.presented(peer).opacity - 1.).abs() < 1e-3);
+    p.tick(1100.);
+    assert!(
+        (p.host.presented(peer).opacity - 0.5).abs() < 1e-2,
+        "retried window transition must start at 600 ms, got opacity {}",
+        p.host.presented(peer).opacity
+    );
+}
+
+#[test]
+fn person_window_display_separates_post_commit_layout_error_from_refusal() {
+    use crate::content_region::{test_service, ContentRegionRegistration};
+    use crate::presenter::PainterChoice;
+    use exact_runner::viewport::DisplayMode;
+    use std::path::PathBuf;
+    let _service = test_service();
+    let src = r#"shape Viewport
+  width: number
+  height: number
+component App
+  resource v = exactViewport() as shape Viewport
+  derive guard = 1 / (v.height - 550)
+  view
+    column width="100%" height="100%"
+      text `${guard}`
+      if v.height < 600
+        view id="owner" width=400 height=200 overflow-x="hidden" overflow-y="hidden"
+          scroll id="content" width=400 height=200
+            view height=300
+              text "Body" font-size=20
+          text "Pending" id="pending" position="absolute"
+"#;
+    let (mut p, err) = Presenter::boot_region_with_fixture_fonts(
+        &crate::test_plan(src),
+        (),
+        (400., 500.),
+        1.,
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/caltrain")),
+        PainterChoice::Cpu,
+        ContentRegionRegistration {
+            activate: None,
+            owner: "owner",
+            content: "content",
+            pending: "pending",
+        },
+    )
+    .unwrap();
+    assert!(err.is_none(), "{err:?}");
+    p.host.pin_lowering(false);
+    p.host.mark_inputs();
+    // Pre-commit refusal leaves viewport, scale, and clock untouched.
+    assert!(p
+        .person_window_display(500., (400., 550.), 2., DisplayMode::Fullscreen, true, None)
+        .is_some());
+    assert_eq!(p.viewport(), (400., 500.));
+    assert_eq!(p.brush.scale, 1.);
+    assert_eq!(p.host.now(), 0.);
+    // Post-commit layout error still installs viewport, scale, and report timestamp.
+    assert!(p
+        .person_window_display(600., (400., 600.), 2., DisplayMode::Fullscreen, true, None)
+        .is_some());
+    assert_eq!(p.viewport(), (400., 600.));
+    assert_eq!(p.brush.scale, 2.);
+    assert_eq!(p.host.now(), 600.);
 }

@@ -15,6 +15,8 @@ pub(super) struct Target {
     offset: Option<f64>,
 
     reports: u8,
+    /// Insets used to place the last destination.
+    margins: (f64, f64),
     /// Consecutive reports that found it aligned, everything to it measured.
     aligned: u8,
     /// A nested request whose outer list waits: its inner part, begun in the
@@ -92,13 +94,17 @@ impl Collection {
         u: &mut Update<'_>,
         frames: &[Frame],
     ) -> Result<(), InstanceError> {
-        let Some(request) = self.target.as_ref().and_then(|t| t.inner.clone()) else {
+        let (Some(target), Some(position)) = (&self.target, self.target_row()) else {
             return Ok(());
         };
-        let Some(position) = self.target_row() else {
+        let Some(request) = target.inner.clone() else {
             return Ok(());
         };
-        if let Err(why) = self.inner_target_at(u, frames, position, &request)? {
+        let result = match self.resolve_text(target.key.to_string()) {
+            Ok(_) => self.inner_target_at(u, frames, position, &request)?,
+            Err(why) => Err(why),
+        };
+        if let Err(why) = result {
             u.refused.push((request.list.clone(), why.clone()));
             self.end_into_view(IntoViewStatus::Refused(why));
         }
@@ -125,22 +131,38 @@ impl Collection {
         else {
             return (0.0, 0.0);
         };
-        let [a, b] = match self.axis {
-            ListAxis::Vertical => [StyleId::MarginTop, StyleId::MarginBottom],
-            ListAxis::Horizontal => [StyleId::MarginLeft, StyleId::MarginRight],
-        };
-        // As the kernel lays it out, under a terminal's rule (any length, in
-        // whole cells); else as the plan binds it.
-        let laid = u.cell_margins.map(|margins| margins(root.view));
-        let number = |id| match (laid, root.bound_style(u.env.plan, u.sites, id).as_ref()) {
-            (Some([t, r, b, l]), _) => match id {
-                StyleId::MarginTop => t,
-                StyleId::MarginRight => r,
-                StyleId::MarginBottom => b,
-                _ => l,
-            },
-            (None, Some(Value::Number(n))) if n.is_finite() => *n,
+        // A newly mounted row may still be waiting for its kernel node.
+        let value = |id| root.styled(u.env.plan, u.sites, id);
+        let bound = |id| match value(id) {
+            Some(Value::Number(n)) if n.is_finite() => n,
             _ => 0.0,
+        };
+        let laid = u.row_margins.and_then(|margins| margins(root.view));
+        let (before, after) = match (self.axis, laid) {
+            (ListAxis::Vertical, Some([top, _, bottom, _])) => (top, bottom),
+            (ListAxis::Horizontal, Some([_, right, _, left])) => (left, right),
+            (ListAxis::Vertical, None) => (bound(StyleId::MarginTop), bound(StyleId::MarginBottom)),
+            (ListAxis::Horizontal, None) => {
+                // The rows that hold its left and right margins under the
+                // direction it says (`StyleProps::physical_rows`). The list's
+                // own is not read: a virtualized row list is windowed left
+                // to right only (`lower-collection-flow`).
+                let pair = exact_kernel::style::sides::Pair::Margin;
+                let [left, right, mark] = pair.rows();
+                let mut said = exact_kernel::StyleProps::default();
+                if value(mark).is_some() {
+                    said.rare.margin_inline_sides = exact_kernel::InlineSides::Logical;
+                }
+                for side in [left, right].into_iter().filter(|s| value(*s).is_some()) {
+                    said.written.set(side);
+                }
+                let direction = match value(StyleId::Direction).as_ref().and_then(Value::as_str) {
+                    Some("rtl") => exact_kernel::Direction::Rtl,
+                    _ => exact_kernel::Direction::Ltr,
+                };
+                let [left, right] = said.physical_rows(pair, direction);
+                (bound(left), bound(right))
+            }
         };
         let [top, right, bottom, left] = u
             .scroll_margin
@@ -149,7 +171,7 @@ impl Collection {
             ListAxis::Vertical => (top, bottom),
             ListAxis::Horizontal => (left, right),
         };
-        (number(a) - start, number(b) - end)
+        (before - start, after - end)
     }
     /// The list's `scroll-padding` at each end along its axis, as its
     /// committed style resolves it now: CSSOM View reads it when
@@ -185,13 +207,14 @@ impl Collection {
         align: Align,
         current: f64,
         offset: Option<f64>,
-    ) -> f64 {
+    ) -> (f64, (f64, f64)) {
         if let Some(offset) = offset {
             let port = self.geometry.as_ref().map_or(0.0, |g| g.port_main);
-            return (self.index.prefix(position).unwrap_or(0.0) + offset)
+            let at = (self.index.prefix(position).unwrap_or(0.0) + offset)
                 .clamp(-self.index.leading(), self.index.max_offset(port));
+            return (at, (0.0, 0.0));
         }
-        let (before, after) = self.root_margins(u, position);
+        let margins @ (before, after) = self.root_margins(u, position);
         // The gap after the row is in its extent, not its box.
         let after = after + self.index.item_gap();
         let start = self.index.prefix(position).unwrap_or(0.0) + before;
@@ -199,8 +222,8 @@ impl Collection {
         let port = self.geometry.as_ref().map_or(0.0, |g| g.port_main);
         let [padding_start, padding_end] = self.scroll_padding(u);
         let (inset_start, inset_end) = (
-            padding_start + self.covered[0],
-            padding_end + self.covered[1],
+            padding_start + self.covered[0].max(0.0),
+            padding_end + self.covered[1].max(0.0),
         );
         // The snapport, as offsets from the port's start.
         let (low, high) = (inset_start, (port - inset_end).max(inset_start));
@@ -224,7 +247,10 @@ impl Collection {
                 }
             }
         };
-        at.clamp(-self.index.leading(), self.index.max_offset(port))
+        (
+            at.clamp(-self.index.leading(), self.index.max_offset(port)),
+            margins,
+        )
     }
     /// Start a request for the row keyed `key`: its window is built at the
     /// destination now, and the host is told to move there before it paints.
@@ -254,6 +280,7 @@ impl Collection {
             smooth,
             offset: within,
             reports: 0,
+            margins: (0.0, 0.0),
             aligned: 0,
             inner: None,
             moved: false,
@@ -303,7 +330,10 @@ impl Collection {
             .geometry
             .as_ref()
             .map_or(self.start_offset, |g| g.offset);
-        let offset = self.aligned(u, position, align, current, within);
+        let (offset, margins) = self.aligned(u, position, align, current, within);
+        if let Some(target) = &mut self.target {
+            target.margins = margins;
+        }
         match &mut self.geometry {
             Some(g) => {
                 g.offset = offset;
@@ -345,6 +375,7 @@ impl Collection {
     /// waits for the reader's scroll rides the scroll's reports.
     pub(super) fn asks_report(&self) -> bool {
         self.pending
+            || self.visible_range.pending
             || (self.at_end && self.index.len() > 0)
             || self.port_unknown
             || (self.target.is_some() && !self.request_waits())
@@ -465,7 +496,9 @@ impl Collection {
             Err(why) => return Ok(Err(why)),
         };
         let align = self.align_for(request);
-        self.begin_into_view(u, frames, &key, align, request.smooth, request.offset)?;
+        self.operate(|c| {
+            c.begin_into_view(u, frames, &key, align, request.smooth, request.offset)
+        })?;
         Ok(Ok(()))
     }
     /// A report while a request is under way: cancelled if the reader began
@@ -526,7 +559,7 @@ impl Collection {
         };
         let holds = |p: f64| {
             self.satisfies_measured(position, p)
-                && (self.aligned(u, position, align, p, within) - p).abs() <= 0.5
+                && (self.aligned(u, position, align, p, within).0 - p).abs() <= 0.5
         };
         holds(at) && (unshifted == at || holds(unshifted))
     }
@@ -603,8 +636,10 @@ impl Collection {
                 t.moved = true;
             }
         }
-        let desired = self.aligned(u, position, target.align, at, target.offset);
-        let satisfied = (desired - at).abs() <= 0.5;
+        let (desired, margins) = self.aligned(u, position, target.align, at, target.offset);
+        // A cold jump first places the wrapper. Send the border-box offset
+        // once its insets are known, even if they fit within host rounding.
+        let satisfied = desired == at || (margins == target.margins && (desired - at).abs() <= 0.5);
         let measured = self.alignment_measured(position);
         if satisfied {
             // Done when it holds for two reports: filling around it measures
@@ -626,6 +661,7 @@ impl Collection {
         }
         if let Some(t) = &mut self.target {
             t.aligned = 0;
+            t.margins = margins;
         }
         if target.reports >= CORRECTIONS {
             return Some(IntoViewStatus::Unconverged);
@@ -652,6 +688,7 @@ impl Collection {
 
 /// A collection, its node's `id`, and the frames in force at it.
 type Found<'a> = (&'a mut Collection, Option<exact_plan::Str>, Vec<Frame>);
+type ListTarget<'a> = (&'a mut Collection, Vec<Frame>);
 
 /// The collections under `children`, outside other collections' rows,
 /// each with its node's `id` and the frames in force at it.
@@ -698,7 +735,7 @@ fn by_view<'a>(
     children: &'a mut [Child],
     view: ViewId,
     frames: &[Frame],
-) -> Option<(&'a mut Collection, Vec<Frame>)> {
+) -> Option<ListTarget<'a>> {
     for child in children {
         match child {
             Child::Node(node) => {
@@ -764,6 +801,9 @@ impl Collection {
     }
     fn resolve_exactly(&self, key: &Value) -> Result<String, String> {
         let text = super::super::key_text(key).ok_or("the key is not a string, number or bool")?;
+        self.resolve_text(text)
+    }
+    fn resolve_text(&self, text: String) -> Result<String, String> {
         if self.index.position(&text).is_none() {
             return Err(format!("no row keyed {text} in the list"));
         }
@@ -784,7 +824,7 @@ impl Tree {
         let Some((list, _)) = by_view(&mut self.children, view, &[]) else {
             return false;
         };
-        list.covered = covered.map(|n| if n.is_finite() { n.max(0.0) } else { 0.0 });
+        list.covered = covered.map(|n| if n.is_finite() { n } else { 0.0 });
         true
     }
 
@@ -799,98 +839,114 @@ impl Tree {
         let Some((list, frames)) = by_view(&mut self.children, view, &[]) else {
             return Ok(false);
         };
-        if list.index.key(index).is_none() {
-            return Ok(false);
-        }
-        // Keyboard focus owns the next position. An earlier authored seek
-        // must not pull it back after a resize (including a zero-sized port).
-        let cancelled = list.end_into_view(IntoViewStatus::Cancelled);
-        if cancelled || list.correction.is_some() {
-            list.correction = None;
-            list.bump_revision()?;
-        }
-        if list.mounted.iter().any(|row| row.position == index) {
-            return Ok(true);
-        }
-        // This window is provisional. The host focuses its chosen descendant
-        // before reporting geometry; ordinary focus reveal sets the offset.
-        list.restored_at = None;
-        list.at_end = false;
-        list.admit(u, &frames, index, Align::Nearest, false, None)?;
-        list.correction = None;
-        list.bump_revision()?;
-        Ok(true)
+        list.operate(|c| {
+            if c.index.key(index).is_none() {
+                return Ok(false);
+            }
+            // Keyboard focus owns the next position through a resize.
+            if c.end_into_view(IntoViewStatus::Cancelled) || c.correction.is_some() {
+                c.correction = None;
+                c.bump_revision()?;
+            }
+            if !c.mounted.iter().any(|row| row.position == index) {
+                // This window is provisional until the host reports geometry.
+                c.restored_at = None;
+                c.at_end = false;
+                c.admit(u, &frames, index, Align::Nearest, false, None)?;
+                c.correction = None;
+                c.bump_revision()?;
+            }
+            Ok(true)
+        })
     }
 
-    /// Carry out one `scrollIntoView` (LLP 1070.000 §2): resolve the list,
-    /// and for an inner one its outer row, and begin the request on each
-    /// scroller between the target and the list.
-    pub(crate) fn scroll_into_view(
+    /// Resolve the port's list before its host has to apply an earlier scroll.
+    pub(crate) fn resolve_into_view_target(
         &mut self,
-        u: &mut Update<'_>,
+        u: &Update<'_>,
         request: &IntoView,
-        continuation: &mut Option<IntoView>,
-    ) -> Result<IntoViewStatus, InstanceError> {
-        let plan = u.env.plan;
-        if request.offset.is_some_and(|n| !n.is_finite()) {
-            return Ok(IntoViewStatus::Refused(
-                "offset must be a finite number of CSS pixels".into(),
-            ));
-        }
+    ) -> Result<Result<ViewId, String>, InstanceError> {
+        Ok(self
+            .find_into_view_target(u, request)?
+            .and_then(|(list, _)| match request.row {
+                None => list.resolve(&request.key).map(|_| list.view),
+                Some(_) => Ok(list.view),
+            }))
+    }
+
+    fn find_into_view_target(
+        &mut self,
+        u: &Update<'_>,
+        request: &IntoView,
+    ) -> Result<Result<ListTarget<'_>, String>, InstanceError> {
         if let Some(view) = request.view {
             let Some((list, frames)) = by_view(&mut self.children, view, &[]) else {
-                return Ok(IntoViewStatus::Refused(format!(
+                return Ok(Err(format!(
                     "view {view} is not a mounted virtualized list"
                 )));
             };
-            return Ok(list
-                .begin_request(u, &frames, request)?
-                .map_or_else(IntoViewStatus::Refused, |()| IntoViewStatus::Pending));
+            if let Some(row) = &request.row {
+                match list.operate(|c| c.inner_target(u, &frames, row, request))? {
+                    Some(Ok(())) => {}
+                    Some(Err(why)) => return Ok(Err(why)),
+                    None => return Ok(Err(missing_outer_row(row))),
+                }
+            }
+            return Ok(Ok((list, frames)));
         }
         let mut found = Vec::new();
-        lists(&mut self.children, (plan, u.sites), &[], &mut found);
+        lists(&mut self.children, (u.env.plan, u.sites), &[], &mut found);
         let Some(row) = &request.row else {
             let Some((list, _, frames)) = found
                 .into_iter()
                 .find(|(_, id, _)| id.as_deref() == Some(request.list.as_str()))
             else {
-                return Ok(IntoViewStatus::Refused(format!(
-                    "no virtualized list has id {}",
-                    request.list
-                )));
+                return Ok(Err(format!("no virtualized list has id {}", request.list)));
             };
-            return Ok(list
-                .begin_request(u, &frames, request)?
-                .map_or_else(IntoViewStatus::Refused, |()| IntoViewStatus::Pending));
+            return Ok(Ok((list, frames)));
         };
         // An inner list: the outer list whose rows hold lists with this id,
         // and which holds the row.
         // The first whose row holds the inner target; refused before anything
         // moves when none does, for the first reason found.
-        let (mut selected, mut why) = (None, None);
+        let mut why = None;
         for (outer, _, frames) in found {
-            match outer.inner_target(u, &frames, row, request)? {
-                Some(Ok(())) => {
-                    selected = Some((outer, frames));
-                    break;
-                }
+            match outer.operate(|c| c.inner_target(u, &frames, row, request))? {
+                Some(Ok(())) => return Ok(Ok((outer, frames))),
                 Some(Err(e)) => {
                     why.get_or_insert(e);
                 }
                 None => {}
             }
         }
-        let Some((outer, frames)) = selected else {
-            return Ok(IntoViewStatus::Refused(why.unwrap_or_else(|| {
-                format!(
-                    "no virtualized list holds a row keyed {}",
-                    super::super::key_text(row).unwrap_or_default()
-                )
-            })));
+        Ok(Err(why.unwrap_or_else(|| missing_outer_row(row))))
+    }
+
+    /// Carry out one `scrollIntoView` (LLP 1070.000 §2) on each scroller
+    /// between the target and the list.
+    pub(crate) fn scroll_into_view(
+        &mut self,
+        u: &mut Update<'_>,
+        request: &IntoView,
+        continuation: &mut Option<IntoView>,
+    ) -> Result<IntoViewStatus, InstanceError> {
+        if request.offset.is_some_and(|n| !n.is_finite()) {
+            return Ok(IntoViewStatus::Refused(
+                "offset must be a finite number of CSS pixels".into(),
+            ));
+        }
+        let (outer, frames) = match self.find_into_view_target(u, request)? {
+            Ok(target) => target,
+            Err(why) => return Ok(IntoViewStatus::Refused(why)),
+        };
+        let Some(row) = &request.row else {
+            return Ok(outer
+                .begin_request(u, &frames, request)?
+                .map_or_else(IntoViewStatus::Refused, |()| IntoViewStatus::Pending));
         };
         let row_key = outer.resolve(row).expect("resolved");
         let align = outer.align_for(request);
-        outer.begin_into_view(u, &frames, &row_key, align, request.smooth, None)?;
+        outer.operate(|c| c.begin_into_view(u, &frames, &row_key, align, request.smooth, None))?;
         // The outer list waits (§2.6): the inner part begins when the outer
         // row lands (`begin_inner`).
         if outer.request_waits() {
@@ -913,6 +969,13 @@ impl Tree {
         });
         Ok(IntoViewStatus::Pending)
     }
+}
+
+fn missing_outer_row(row: &Value) -> String {
+    format!(
+        "no virtualized list holds a row keyed {}",
+        super::super::key_text(row).unwrap_or_default()
+    )
 }
 
 impl Tree {

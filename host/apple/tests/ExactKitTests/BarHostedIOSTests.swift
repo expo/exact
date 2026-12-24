@@ -11,8 +11,8 @@ import XCTest
 /// presenters have no kernel, so nothing is laid out; the native fixture's
 /// readout, pushed and laid out, is NavigationBasicsIOSTests'.
 final class BarHostedIOSTests: XCTestCase {
-    private var window: UIWindow!
-    private var sessions: [ExactSession] = []
+    var window: UIWindow!
+    var sessions: [ExactSession] = []
 
     override func tearDown() {
         for session in sessions { session.destroy() }
@@ -25,7 +25,7 @@ final class BarHostedIOSTests: XCTestCase {
     /// A route whose header holds a level-2 heading "Log" (id 3) and then
     /// `rest`, created as given; `kids` are the header's children after the
     /// heading, `more` any further `children` ops.
-    private func route(_ rest: [[String: Any]], kids: [Int], more: [[String: Any]] = [], header: [Int]? = nil,
+    func route(_ rest: [[String: Any]], kids: [Int], more: [[String: Any]] = [], header: [Int]? = nil,
                        faces: [UInt32: ButtonFace] = [:]) -> Presenter {
         // A session's presenter: a face's texts are set by its text engine.
         let session = ExactApp.shared.makeSession(label: "hosted-\(UUID().uuidString)")
@@ -47,18 +47,18 @@ final class BarHostedIOSTests: XCTestCase {
         return p
     }
 
-    private func text(_ id: Int, _ words: String, _ props: [String: String] = [:], style: [String: Any] = [:]) -> [String: Any] {
+    func text(_ id: Int, _ words: String, _ props: [String: String] = [:], style: [String: Any] = [:]) -> [String: Any] {
         ["op": "create", "id": id, "kind": "text", "props": ["text": words].merging(props) { $1 }, "style": style]
     }
 
-    private func status(_ id: Int, _ props: [String: String] = [:], style: [String: Any] = [:]) -> [String: Any] {
+    func status(_ id: Int, _ props: [String: String] = [:], style: [String: Any] = [:]) -> [String: Any] {
         ["op": "create", "id": id, "kind": "view", "props": ["accessibilityRole": "status"].merging(props) { $1 }, "style": style]
     }
 
     private let dot: [String: Any] = ["background_color": [52, 199, 89, 255], "width": 7, "height": 7]
 
     private func progress(_ id: Int) -> [String: Any] { ["op": "create", "id": id, "kind": "control", "props": ["type": "progress"]] }
-    private func bar(_ p: Presenter) throws -> HeaderShape { try XCTUnwrap(HeaderShape(route: try XCTUnwrap(p.views[1]), back: nil, projected: true)) }
+    func bar(_ p: Presenter) throws -> HeaderShape { try XCTUnwrap(HeaderShape(route: try XCTUnwrap(p.views[1]), back: nil, projected: true)) }
 
     func testTheNavigationBarTitleKeepsTheHiddenRun() throws {
         let p = route([], kids: [])
@@ -333,6 +333,31 @@ final class BarHostedIOSTests: XCTestCase {
         XCTAssertTrue(shape.placed.contains { $0.id == 5 })
     }
 
+    /// What `display: none` hides keeps no part of its header: an element its author keeps, hidden so or in a
+    /// box hidden so, leaves the bar the header whole.
+    func testAKeptElementDisplayNoneHidesKeepsNoPartOfTheHeader() throws {
+        let kept: [String: Any] = ["appearance": "none", "written": ["appearance"]]
+        let p = route([["op": "create", "id": 4, "kind": "view", "style": ["display": "none"]], text(5, "Draft", style: kept)],
+                      kids: [4], more: [["op": "children", "id": 4, "ids": [5]]])
+        let c = RouteController(try XCTUnwrap(p.views[1])), nav = UINavigationController(rootViewController: c)
+        c.host = p.navigationHost
+        p.navigationHost.registerStack(nav)
+        func display(_ box: String, _ element: String) {
+            p.apply(wireBatch([["op": "style", "id": 4, "style": ["display": box]],
+                               ["op": "style", "id": 5, "style": kept.merging(["display": element]) { $1 }]]))
+            p.navigationHost.prepareRoutes([c], in: nav)
+        }
+        p.navigationHost.prepareRoutes([c], in: nav)
+        XCTAssertEqual(try bar(p).authored.map(\.id), [], "in a box `display: none` hides")
+        XCTAssertTrue(c.lifted === p.views[2], "the bar takes the header whole")
+        display("block", "none")
+        XCTAssertEqual(try bar(p).authored.map(\.id), [], "itself `display: none`")
+        XCTAssertTrue(c.lifted === p.views[2], "the bar takes the header whole")
+        display("block", "block")
+        XCTAssertEqual(try bar(p).authored.map(\.id), [5], "shown, it is kept")
+        XCTAssertNil(c.lifted, "and its header stays in the page")
+    }
+
     /// The item holds the readout's own view, lifted out of the header; the
     /// next projection finds it at its place, and a bar that stops showing it
     /// puts it back there.
@@ -354,6 +379,18 @@ final class BarHostedIOSTests: XCTestCase {
         p.navigationHost.barHosted.show([], in: route)
         XCTAssertTrue(element.superview === p.views[2]?.container, "back in the header")
         XCTAssertEqual(p.views[2]?.container.subviews.compactMap { ($0 as? NodeView)?.id }, [3, 4, 5], "at its place")
+    }
+
+    /// A readout takes no part in the bar's shared background: an item that
+    /// shares one still draws it while the item enters or leaves the bar, the
+    /// square flash behind a readout with none.
+    func testAReadoutTakesNoPartInTheBarsSharedBackground() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("shared backgrounds are the iOS 26 bar's") }
+        let p = route([status(4), text(5, "Syncing")], kids: [4, 5])
+        let route = RouteController(try XCTUnwrap(p.views[1]))
+        let item = try XCTUnwrap(p.navigationHost.barItems(try bar(p).trailing, route).first)
+        XCTAssertTrue(item.hidesSharedBackground, "a readout presses nothing: no glass")
+        XCTAssertFalse(item.sharesBackground, "and no part in the bar's shared background")
     }
 
     /// UIKit brings an item into the bar at the size its view has then, and
@@ -433,7 +470,7 @@ final class BarHostedIOSTests: XCTestCase {
     }
 
     /// A route over the hand-built presenter `p`, the root of a stack Exact keeps, shown in the app's window.
-    private func shownRoute(_ p: Presenter, in scene: UIWindowScene) throws -> (RouteController, UINavigationController) {
+    func shownRoute(_ p: Presenter, in scene: UIWindowScene) throws -> (RouteController, UINavigationController) {
         let c = RouteController(try XCTUnwrap(p.views[1])), nav = UINavigationController(rootViewController: c)
         c.host = p.navigationHost
         window.isHidden = true
@@ -644,7 +681,7 @@ final class BarHostedIOSTests: XCTestCase {
         for (got, want) in zip(try share(), [255.0, 0, 0, 51]) { XCTAssertEqual(got, want, accuracy: 2, "a fifth of the red tint, undimmed, while dimmed") }
     }
 
-    private func until(_ what: String, _ seconds: Double = 5, _ done: () -> Bool) {
+    func until(_ what: String, _ seconds: Double = 5, _ done: () -> Bool) {
         let deadline = Date().addingTimeInterval(seconds)
         while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
         XCTAssertTrue(done(), what)
@@ -725,7 +762,28 @@ final class BarHostedIOSTests: XCTestCase {
         waitFor("a release in the row's padding pressed the header", cap: 5) { presses.drawnContent == "2" }
     }
 
-    private func stops(in object: NSObject) -> [NSObject] {
+    /// A batch of presented values alone, a fade's ticks, runs no naming pass, so a fade that carries a button in a
+    /// readout across the opacity at which it stops being a stop of its own names the readout again as it lands.
+    func testAFadeAloneNamesAHostedReadoutAgain() throws {
+        let session = try session(), p = session.presenter
+        let readout = try node("sync-status", in: p), words = try node("sync-text", in: p)
+        let home = try XCTUnwrap(p.navigationHost.primaryNavigation?.topViewController)
+        // A Retry button comes into the readout after its words
+        p.apply(wireBatch([
+            ["op": "create", "id": 90_000, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 90_001, "kind": "text", "props": ["text": "Retry"]],
+            ["op": "children", "id": 90_000, "ids": [90_001]], ["op": "children", "id": Int(readout.id), "ids": [Int(words.id), 90_000]],
+        ]))
+        let view = try XCTUnwrap(item("sync-status", on: home).customView as? HostedItemView)
+        XCTAssertEqual(stops(in: view).map(\.accessibilityLabel), ["Ready", "Retry"])
+        for (opacity, said) in [(0.5, ["Ready", "Retry"]), (0.0, ["Ready Retry"]), (1.0, ["Ready", "Retry"])] {
+            let fade = wireBatch([["op": "present", "id": 90_000, "property": "opacity", "x": opacity]])
+            XCTAssertTrue(p.applyPresentOnly(fade, languageChanged: false), "a batch of presented values alone")
+            XCTAssertEqual(stops(in: view).map(\.accessibilityLabel), said, "at opacity \(opacity)")
+        }
+    }
+
+    func stops(in object: NSObject) -> [NSObject] {
         if let view = object as? UIView, view.isHidden || view.accessibilityElementsHidden { return [] }
         if object.isAccessibilityElement { return [object] }
         let children = object.accessibilityElements ?? (object as? UIView)?.subviews ?? []
@@ -974,11 +1032,15 @@ final class BarHostedIOSTests: XCTestCase {
         waitFor("the bar is laid out") { ready.isDescendant(of: nav.navigationBar) && !ready.bounds.isEmpty }
         p.press(try node("show-updating", in: p).id)
         waitFor("the readout has its item") { self.shown("updating", on: home) != nil }
-        let view = try XCTUnwrap(item("updating", on: home).customView as? HostedItemView)
-        waitFor("UIKit lays the readout out at its whole width") {
-            view.isDescendant(of: nav.navigationBar) && view.size.width > 0 && abs(view.bounds.width - view.size.width) < 0.5
+        let view = try XCTUnwrap(item("updating", on: home).customView as? HostedItemView), bar = nav.navigationBar
+        // UIKit brings a new item in enlarged and then draws it at its own size, a hand-built item too. In a 402 pt
+        // bar the 97.7 pt readout starts 117.2 pt wide at x 298.8 on iOS 26.5, past the bar's edge, and is its own
+        // width 0.16 s later; on iOS 27.0 it starts 113.7 pt wide at x 280.3, inside the bar.
+        waitFor("UIKit brings the readout in at its whole width") {
+            view.isDescendant(of: bar) && view.size.width > 0 && abs(view.bounds.width - view.size.width) < 0.5
+                && abs(view.convert(view.bounds, to: bar).width - view.size.width) < 0.5
         }
-        let slot = try XCTUnwrap(view.superview), bar = nav.navigationBar
+        let slot = try XCTUnwrap(view.superview)
         XCTAssertTrue(slot.bounds.insetBy(dx: -0.5, dy: -0.5).contains(view.convert(view.stand.frame, to: slot)), "drawn inside its item")
         let safe = bar.bounds.inset(by: UIEdgeInsets(top: 0, left: bar.safeAreaInsets.left, bottom: 0, right: bar.safeAreaInsets.right))
         XCTAssertTrue(safe.insetBy(dx: -0.5, dy: -0.5).contains(view.convert(view.stand.frame, to: bar)), "and inside the bar's safe area")

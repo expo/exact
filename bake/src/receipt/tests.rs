@@ -178,104 +178,6 @@ fn package_selection_keeps_event_only_packages() {
     );
 }
 
-#[test]
-#[cfg(unix)]
-fn plist_keys_ignore_translation_prose_and_keep_library_calls() {
-    let dir = crate::TempDir(
-        std::env::temp_dir().join(format!("exact-plist-sources-{}", std::process::id())),
-    );
-    let put = |path: &str, text: &str| {
-        let path = dir.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    };
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    put("node_modules/@exact/.keep", "");
-    std::os::unix::fs::symlink(
-        repo.join("packages/geolocation"),
-        dir.join("node_modules/@exact/geolocation"),
-    )
-    .unwrap();
-    put(
-        "package.json",
-        r#"{"dependencies":{"@exact/geolocation":"1.0.0","@repro/lib":"1.0.0"}}"#,
-    );
-    put(
-        "node_modules/@repro/lib/package.json",
-        r#"{"name":"@repro/lib","version":"1.0.0","exports":{".":"./index.contract"},"dependencies":{"@exact/geolocation":"1.0.0"}}"#,
-    );
-    put(
-        "node_modules/@repro/lib/index.contract",
-        "use requestPreciseLocation, GeolocationStatus from \"@exact/geolocation\"\ncomponent Locate\n  mutation precise as shape GeolocationStatus\n  action ask\n    send precise = requestPreciseLocation(purposeKey=\"nav\")\n  view\n    button press=ask\n      text \"Locate\"\n",
-    );
-    put("app.contract", "use Locate from \"@repro/lib\"\n");
-    put(
-        "strings/en.json",
-        r#"{"nav":"Precise location for navigation.","help":"Example: requestPreciseLocation(purposeKey='example')"}"#,
-    );
-    let out = dir.join("out");
-    std::fs::create_dir_all(&out).unwrap();
-    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
-    std::fs::write(out.join("app.plan"), plan.encode()).unwrap();
-    let manifest = Manifest::read(&dir).unwrap();
-    let mut compat = Compat {
-        id: String::new(),
-        inputs: json!({"store":{"L":"0"}}),
-        channel: String::new(),
-        origin: None,
-        activate: "next-launch".into(),
-        check_interval: None,
-        target: String::new(),
-        embedded: json!({"version":"2.3.4","buildNumber":"56"}),
-        reach: Value::Null,
-        painter: None,
-        window_controls_overlay: false,
-        game: false,
-        host_work: false,
-    };
-    emit(
-        &mut compat,
-        "development",
-        &dir,
-        ("macos", "aarch64-apple-darwin"),
-        &manifest,
-        &out,
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(compat.embedded["version"], "2.3.4");
-    assert_eq!(compat.embedded["buildNumber"], "56");
-    let result = crate::bun()
-        .args([
-            "--eval",
-            r#"
-        import assert from 'node:assert/strict';
-        import {readFileSync} from 'node:fs';
-        import {modulePlist} from './host/apple/plist.mjs';
-        import {infoPlist} from './host/apple/build.mjs';
-        const dir = process.argv[1];
-        const graph = JSON.parse(readFileSync(dir + '/out/artifacts.json', 'utf8'));
-        const app = {id:'com.example.plist', displayName:'Plist', dir, manifest:{host:{}}};
-        const reach = modulePlist(app, null, 'ios', graph.extensions, graph.contractSources);
-        const plist = infoPlist(app, false, {reach});
-        assert.match(plist, /<key>nav<\/key>/);
-        assert.doesNotMatch(plist, /<key>example<\/key>/);
-        assert.ok(graph.contractSources.every(p => p.endsWith('.contract')));
-    "#,
-        ])
-        .arg(&*dir)
-        .current_dir(repo)
-        .output()
-        .unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
-
 /// A plan pushed to an installed cohort is described by its own format, so a
 /// cohort whose binary reads another format is refused, not given a plan it
 /// cannot decode.
@@ -456,7 +358,11 @@ fn a_development_bake_leaves_its_plans_source_map() {
     let target = "aarch64-apple-darwin";
     let fallback =
         crate::compatibility_id(&app, "macos", target, &manifest, Some(""), false).unwrap();
-    let graph = contract::watch_sources(&path);
+    let (sources, Some(())) =
+        crate::host::watch_app(&app, &manifest, Some(&path), false, |_| ()).unwrap()
+    else {
+        panic!("the main entry was supplied");
+    };
     let reused_compat = crate::compat::compatibility_id_inner(
         &app,
         ("macos", target),
@@ -464,7 +370,7 @@ fn a_development_bake_leaves_its_plans_source_map() {
         Some(""),
         None,
         false,
-        crate::compat::Sources::compiled(&compiled, Some(&locations), graph),
+        crate::compat::Sources::compiled(&compiled, Some(&locations), sources),
     )
     .unwrap();
     assert_eq!(fallback.to_json(), reused_compat.to_json());
@@ -1156,7 +1062,7 @@ fn a_native_roster_holds_only_its_platforms_texture_family() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-fn signed_fixture() -> (Compat, Value, Vec<u8>) {
+pub(super) fn signed_fixture() -> (Compat, Value, Vec<u8>) {
     let raw = include_bytes!("../../../update/tests/it/fixtures/publisher/exact.json");
     let index = include_bytes!("../../../update/tests/it/fixtures/publisher/assets.json");
     let mut head = Envelope::parse(raw).unwrap();
@@ -1183,6 +1089,7 @@ fn signed_fixture() -> (Compat, Value, Vec<u8>) {
         window_controls_overlay: false,
         game: false,
         host_work: false,
+        data_crate_replay: Default::default(),
         embedded: json!({"seq":0,"genesis":true,"entryDigest":null,"plan":{"sha256":head.plan.sha256,"bytes":head.plan.bytes},"assets":assets}),
     };
     (
@@ -1390,7 +1297,7 @@ fn a_plan_requires_its_watch_policy_including_removal() {
 
 /// `artifact_graph`, `plan_graph`, and entry-plan cards must require
 /// `commands`, `iconFillRules` (including baked resource values), `atomFace`,
-/// `alternateIcons`, `faces`, and `controls` so older cohorts refuse
+/// `eventRecordFields`, `alternateIcons`, `faces`, and `controls` so older cohorts refuse
 /// incompatible bundles.
 #[test]
 fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_controls() {
@@ -1415,7 +1322,7 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
     .unwrap();
     std::fs::write(
         dir.join("app.contract"),
-        "shape Glyph\n  srcs: string[]\nshape Props\n  title: string\natom mention prefix=\"@\"\ncomponent App\n  state n = 0\n  resource glyph = glyph() as shape Glyph\n  derive faces = [AtomFace(source=\"@a\", label=\"\", icon=\"\", title=\"\", color=\"\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")]\n  tool bump writes \"Bump.\" = bump\n  action bump\n    n = n + 1\n  view\n    column\n      textarea value=\"@a \" markup=\"markdown\" atoms=\"mention\" atomFaces=faces\n      for s in glyph.srcs key = s\n        image s\ncomponent Card\n  props\n    title: string\n  view\n    column\n      image \"symbol:icon||0 0 24 24|evenodd:M2 2H22V22H2Z M8 8H16V16H8Z|\"\n",
+        "shape Glyph\n  srcs: string[]\nshape Viewport\n  fullscreen: bool\nshape Props\n  title: string\natom mention prefix=\"@\"\ncomponent App\n  state n = 0\n  resource glyph = glyph() as shape Glyph\n  resource viewport = exactViewport() as shape Viewport\n  derive faces = [AtomFace(source=\"@a\", label=\"\", icon=\"\", title=\"\", color=\"\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")]\n  tool bump writes \"Bump.\" = bump\n  action bump\n    n = n + 1\n  action pressCount(e: MouseEvent)\n    n = e.detail\n  view\n    column\n      button \"Count\" press=pressCount\n      textarea value=\"@a \" markup=\"markdown\" atoms=\"mention\" atomFaces=faces\n      for s in glyph.srcs key = s\n        image s\ncomponent Card\n  props\n    title: string\n  view\n    column\n      image \"symbol:icon||0 0 24 24|evenodd:M2 2H22V22H2Z M8 8H16V16H8Z|\"\n",
     )
     .unwrap();
     let manifest = Manifest::read(&dir).unwrap();
@@ -1431,7 +1338,6 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
     )
     .unwrap();
 
-    // `artifact_graph` on the baked plan catches all six requirements, including baked even-odd icons.
     let graph = artifact_graph(&baked, &compat.inputs, &[], false, "aarch64-apple-ios").unwrap();
     let req = &graph["artifacts"][0]["requires"];
     assert_eq!(req["commands"], json!(crate::compat::commands_digest()));
@@ -1441,10 +1347,12 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
         json!(exact_runner::decorations::ATOM_FACE_FIELDS)
     );
     assert_eq!(req["alternateIcons"], json!(["dark"]));
+    assert_eq!(req["viewportFullscreen"], json!(true));
     assert_eq!(req["faces"], compat.inputs["faces"]);
     assert_eq!(req["controls"], compat.inputs["controls"]);
+    assert_eq!(req["eventRecordFields"], json!(true));
 
-    // `plan_graph` enforces current `commands`, `iconFillRules`, `atomFace`, and `faces` even when given an older cohort's inputs.
+    // Requirements come from the plan even when the cohort predates them.
     let old_inputs = json!({"platform": "ios", "commands": "0000000000000000"});
     let pushed = plan_graph(&baked.encode(), &old_inputs, "aarch64-apple-ios", &dir).unwrap();
     let preq = &pushed["artifacts"][0]["requires"];
@@ -1454,9 +1362,10 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
         preq["atomFace"],
         json!(exact_runner::decorations::ATOM_FACE_FIELDS)
     );
+    assert_eq!(preq["viewportFullscreen"], json!(true));
     assert_eq!(preq["faces"], compat.inputs["faces"]);
+    assert_eq!(preq["eventRecordFields"], json!(true));
 
-    // Entry-plan cards in `receipt::emit` carry `iconFillRules` and `atomFace`.
     let mut entries = contract::snapshot::entries(&dir).unwrap();
     let mut atom_entry = entries["card"].clone();
     atom_entry.plan = baked.clone();
@@ -1485,6 +1394,7 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
         .find(|c| c["name"] == "plans/card.plan")
         .expect("widget entry card");
     assert_eq!(card["requires"]["iconFillRules"], json!(["evenodd"]));
+    assert!(card["requires"]["eventRecordFields"].is_null());
     let live = written["artifacts"]
         .as_array()
         .unwrap()
@@ -1492,9 +1402,98 @@ fn artifact_and_plan_graphs_require_commands_icons_atoms_alternates_faces_and_co
         .find(|c| c["name"] == "plans/live.plan")
         .expect("live entry card");
     assert_eq!(live["requires"]["iconFillRules"], json!(["evenodd"]));
+    assert_eq!(live["requires"]["eventRecordFields"], json!(true));
     assert_eq!(
         live["requires"]["atomFace"],
         json!(exact_runner::decorations::ATOM_FACE_FIELDS)
     );
+    assert_eq!(live["requires"]["viewportFullscreen"], json!(true));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn aliased_package_directory_records_each_sources_compiler_origin_name() {
+    let root = crate::TempDir(
+        std::env::temp_dir().join(format!("exact-bake-alias-{}", std::process::id())),
+    );
+    let app = root.join("app");
+    let shared = root.join("packages/shared");
+    let modules = app.join("node_modules");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::create_dir_all(&modules).unwrap();
+    std::fs::write(
+        shared.join("package.json"),
+        r#"{"name":"shared","version":"1.0.0","exports":{"./a":"./a.contract","./b":"./b.contract"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        shared.join("a.contract"),
+        "component Alpha\n  view\n    text \"a\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        shared.join("b.contract"),
+        "component Beta\n  view\n    text \"b\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&shared, modules.join("alpha")).unwrap();
+        std::os::unix::fs::symlink(&shared, modules.join("beta")).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(&shared, modules.join("alpha")).unwrap();
+        std::os::windows::fs::symlink_dir(&shared, modules.join("beta")).unwrap();
+    }
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.example.alias","name":"Alias"},"watch":{"source":"watch.contract","component":"Watch"}}"#,
+    )
+    .unwrap();
+    let main = app.join("app.contract");
+    std::fs::write(
+        &main,
+        "use Alpha from \"alpha/a\"\nuse Beta from \"beta/b\"\ncomponent App\n  view\n    column\n      Alpha()\n      Beta()\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("watch.contract"),
+        "use Alpha from \"beta/a\"\ncomponent Watch\n  view\n    Alpha()\n",
+    )
+    .unwrap();
+
+    let manifest = Manifest::read(&app).unwrap();
+    let baked = contract::compile_path(&main).unwrap();
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("app.plan"), baked.encode()).unwrap();
+    let mut compat =
+        crate::compatibility_id(&app, "ios", "aarch64-apple-ios", &manifest, None, false).unwrap();
+    emit(
+        &mut compat,
+        "production",
+        &app,
+        ("ios", "aarch64-apple-ios"),
+        &manifest,
+        &out,
+        &std::collections::BTreeMap::new(),
+        None,
+    )
+    .unwrap();
+    let graph: Value =
+        serde_json::from_slice(&std::fs::read(out.join("artifacts.json")).unwrap()).unwrap();
+    let a = shared.join("a.contract").canonicalize().unwrap();
+    let b = shared.join("b.contract").canonicalize().unwrap();
+    assert_eq!(
+        graph["contractSourceNames"],
+        json!({
+            a.to_string_lossy(): "node_modules/alpha/a.contract",
+            b.to_string_lossy(): "node_modules/beta/b.contract",
+        })
+    );
+    assert_eq!(
+        graph["watchContractSourceNames"],
+        json!({ a.to_string_lossy(): "node_modules/beta/a.contract" })
+    );
 }

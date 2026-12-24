@@ -51,7 +51,7 @@ write(swatches, {
     kind: 'interface', name: '@fixture/swatches', version: '1.0.0', grants: ['device.photos'], substitute: 'implementation',
     images: { scheme: 'swatch', grants: ['device.photos'], permission: 'swatches' },
     permission: [{ name: 'swatches', grants: ['device.photos'], status: 'swatchStatus', field: 'state', denied: 'NotAllowedError' }],
-    shapes: { SwatchStatus: { available: 'bool', state: 'enum<granted|prompt|denied|unknown>' }, Forgotten: { name: 'string' } },
+    shapes: { SwatchStatus: { available: 'bool', state: 'enum<unknown|granted|prompt|denied>' }, Forgotten: { name: 'string' } },
     names: [
       { source: 'swatchStatus', live: true, answers: 'SwatchStatus', substitute: { default: { available: true, state: 'prompt' } } },
       { send: 'forget', permission: false, options: { name: 'string' }, answers: 'Forgotten' },
@@ -277,8 +277,8 @@ if (engines.includes('macos')) {
     await s.tap('show');
     await s.clock('settle');
     const loads = (await s.state()).slots.loads, drawn = [...replaced, ...((await s.logs())?.lines ?? []).filter(l => /swatches: drew/.test(l))];
-    check(where, 'granted, the bound picture is asked at its device pixels and loads', loads === 2 && drawn.some(l => /drew swatch:blue at 100x40$/.test(l)), `${loads} ${drawn.join(' | ')}`);
-    check(where, 'the literal picture refused while prompt is drawn once granted', (await s.state()).slots.literalLoads === 1 && drawn.some(l => /drew swatch:red at 80x60$/.test(l)), `${(await s.state()).slots.literalLoads} ${drawn.join(' | ')}`);
+    check(where, 'granted, the bound picture is asked at its device pixels and loads', loads === 2 && drew(drawn, 'blue', 50, 20), `${loads} ${drawn.join(' | ')}`);
+    check(where, 'the literal picture refused while prompt is drawn once granted', (await s.state()).slots.literalLoads === 1 && drew(drawn, 'red', 40, 30), `${(await s.state()).slots.literalLoads} ${drawn.join(' | ')}`);
     const { extensions } = await s.state();
     check(where, 'state.extensions counts the admissions and refusals', extensions?.swatches?.pictures?.admitted === 3 && extensions.swatches.pictures.refused === 4, JSON.stringify(extensions?.swatches));
     await s.tap('forget');

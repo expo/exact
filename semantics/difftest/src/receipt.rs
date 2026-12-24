@@ -17,7 +17,12 @@ pub(crate) struct Identity {
     commit: String,
 }
 impl Identity {
-    pub fn new(file: &Path, source: &str, files: &[PathBuf]) -> Result<Self, String> {
+    pub fn new(
+        file: &Path,
+        source: &str,
+        files: &[PathBuf],
+        program: &contract_syntax::File,
+    ) -> Result<Self, String> {
         let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
         let mut tests = Vec::new();
         let mut files: Vec<_> = files.iter().filter(|p| *p != file && p.is_file()).collect();
@@ -25,10 +30,12 @@ impl Identity {
         for path in files {
             tests.extend(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
         }
-        let embedding = contract::lean::lean_path(file, "app")
+        let embedding = contract::lean::lean_loaded_file(file, program, "app")
             .map(|s| hash(s.as_bytes()))
             .unwrap_or_else(|e| format!("unavailable ({e})"));
         let commit = Command::new("git")
+            .arg("--git-dir")
+            .arg(contract::root::sdk_root().join(".git"))
             .args(["rev-parse", "HEAD"])
             .output()
             .ok()
@@ -186,7 +193,7 @@ impl Receipt<'_> {
         println!("  properties: {held} held, {false_} false, {counted} counted only, {idle} not exercised{}", if details.is_empty() { String::new() } else { format!(" ({})", details.join("; ")) });
         self.precision.print();
         let count = |class| c.classes.get(class).copied().unwrap_or(0);
-        println!("  refusals: {} of the app's own (above); {} of class T; {} of the world's; {} limit; {} poisoned; {} cycle; {} value; {} unclassified", count("app"), count("type"), count("world"), count("limit"), count("poisoned"), count("cycle"), count("value"), count("unclassified"));
+        println!("  refusals: {} of the app's own (above); {} list (above); {} of class T; {} of the world's; {} limit; {} poisoned; {} cycle; {} value; {} unclassified", count("app"), count("list"), count("type"), count("world"), count("limit"), count("poisoned"), count("cycle"), count("value"), count("unclassified"));
         println!("  world: seeded oracle answering at once and never failing; tap, type, directed key presses, answer source, land and clock events; host key defaults and reload require a device; {}", crate::settle::HOST_WORLD);
         let cost = format!(
             "runner {:.3}s; semantics {:.3}s; shrink candidates: {} runner, {} two-engine",

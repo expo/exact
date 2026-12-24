@@ -106,17 +106,21 @@ pub fn compile_path_for_rust(
         .flat_map(crate::modules::records)
         .map(|shape| shape.name)
         .collect();
-    let (plan, _) = crate::compile_loaded(
+    let mut refused = crate::sources::Refused::default();
+    let compiled = crate::compile_loaded(
         path,
         &app_root,
-        file,
-        sources,
+        &crate::reach::ManifestScope::main(&app_root),
+        &file,
+        &sources,
         false,
         false,
         contract_lower::Profile::Web,
         None,
         None,
-    )?;
+        &mut refused,
+    );
+    let (plan, _) = refused.join(compiled)?;
     Ok((plan, call_records))
 }
 
@@ -201,8 +205,7 @@ pub fn write_output(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// Pass the call-record names from [`compile_path_for_rust`], or an empty set
 /// for a plan from [`crate::compile`], which cannot import native modules.
 pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, String> {
-    plan.redecode()
-        .map_err(|e| format!("invalid plan: {e:?}"))?;
+    plan.redecode().map_err(|e| format!("invalid plan: {e}"))?;
     // One struct per shape name and one enum per named `enum` declaration;
     // the plan may hold a type more than once.
     let mut named = BTreeMap::new();
@@ -216,7 +219,7 @@ pub fn rust(plan: &Plan, call_records: &BTreeSet<String>) -> Result<String, Stri
     }
     for row in &plan.sources {
         let name = plan.str(row.name);
-        if exact_plan::runner_owned_source(name)
+        if !exact_plan::data_module_source(name)
             || plan.module_named(name).is_some()
             || plan.fetch_named(name).is_some()
         {

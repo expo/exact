@@ -44,6 +44,11 @@ extension NodeView {
     }
 }
 
+enum DeferredKeyViewLoop {
+    case nativeDelivery
+    case editor(NSTextView)
+}
+
 extension Presenter {
     /// The same editing descendant takes explicit, sequential and modal focus.
     func keyView(of v: NodeView) -> NSView {
@@ -54,21 +59,32 @@ extension Presenter {
         return v.textArea ?? v.field ?? v.nativeValueControl ?? v
     }
 
-    /// Plain text insertion doesn't read the key-view loop. If AppKit
-    /// interprets a text key as a command, the editor prepares it there.
-    /// Return the editor when preparation is deferred to it.
-    func prepareKeyViewLoop(for event: NSEvent, in window: NSWindow?) -> NSTextView? {
+    /// A printable key handled by the page never reaches AppKit traversal.
+    /// For native delivery, prepare the loop unless the same editor still
+    /// has focus. Its text commands prepare the loop when AppKit calls them.
+    func prepareKeyViewLoop(for event: NSEvent, in window: NSWindow?) -> DeferredKeyViewLoop? {
         guard event.type == .keyDown else { return nil }
         let editor = window?.firstResponder as? NSTextView
-        let owner = (editor as? TextArea)?.owner ?? (editor as? FieldEditor)?.owner
-        if owner?.presenter === self, editor?.hasMarkedText() == false,
-           event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift, .function]),
+        if event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift, .function]),
            let characters = event.characters, !characters.isEmpty,
            characters.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control && $0.properties.generalCategory != .privateUse }) {
-            return editor
+            guard let editor else { return .nativeDelivery }
+            let owner = (editor as? TextArea)?.owner ?? (editor as? FieldEditor)?.owner
+            if owner?.presenter === self, !editor.hasMarkedText() { return .editor(editor) }
         }
         flushKeyViewLoop()
         return nil
+    }
+
+    func finishKeyViewLoopPreparation(_ deferred: DeferredKeyViewLoop?, in window: NSWindow?) {
+        switch deferred {
+        case .nativeDelivery:
+            flushKeyViewLoop()
+        case .editor(let editor) where window?.firstResponder !== editor:
+            flushKeyViewLoop()
+        default:
+            break
+        }
     }
 
     /// Rebuild the key-view loop if a batch left it stale, or the Keyboard
@@ -90,7 +106,13 @@ extension Presenter {
     package func syncKeyViewLoop() {
         keyViewLoopMode = KeyboardNavigation.on
         keyViewBefore.removeAllObjects()
-        for scope in keyViewScopes { keyViewLoop(scope.tops, from: scope.start) }
+        // The walk asks each node whether it is inert, and a stop or start asks again: with the
+        // answers kept, each ancestor answers once, not once for every node under it. The pass
+        // changes nothing that decides them: it writes key-view links, and the batch that changed
+        // a paragraph's runs or an SVG's shapes has already removed their gone responders.
+        NodeView.askingInertOnce {
+            for scope in keyViewScopes { keyViewLoop(scope.tops, from: scope.start) }
+        }
     }
     /// Each loop: the nodes under it, and the view it is entered from. Under a
     /// full-screen route's cover the page's loop is the cover's routes.
@@ -134,6 +156,10 @@ extension Presenter {
             for run in v.syncInlineKeyViews() {
                 if run.canBecomeKeyView || inlineRoleTabStop(run.id) != nil { listed.append((run, run.tabOrder)) }
                 else if run.acceptsFirstResponder { starts.append((run, listed.count)) }
+            }
+            for shape in v.syncSvgKeyViews() {
+                if shape.canBecomeKeyView { listed.append((shape, shape.tabOrder)) }
+                else if shape.acceptsFirstResponder { starts.append((shape, listed.count)) }
             }
         }
         let tabbable = listed.enumerated().sorted { a, b in
@@ -193,9 +219,12 @@ extension Presenter {
         guard let member = keyTarget(view), keyView(of: member) === view, (member.explicitTabIndex ?? 0) < 0, member.paintedGroup != nil,
               let scope = keyViewScopes.first(where: { $0.start.window === view.window }) else { return nil }
         var views: [NSView] = [], at: Int?
-        inTabOrder(scope.tops) { v in
-            if v === member { at = views.count } else if Self.tabbable(v) || v.paintedGroup != nil { views.append(keyView(of: v)) }
-            views += v.syncInlineKeyViews() as [NSView]
+        NodeView.askingInertOnce {
+            inTabOrder(scope.tops) { v in
+                if v === member { at = views.count } else if Self.tabbable(v) || v.paintedGroup != nil { views.append(keyView(of: v)) }
+                views += v.syncInlineKeyViews() as [NSView]
+                views += v.syncSvgKeyViews() as [NSView]
+            }
         }
         guard let at else { return nil }
         let next = back ? views[..<at].last(where: \.canBecomeKeyView) : views[at...].first(where: \.canBecomeKeyView)
@@ -336,6 +365,7 @@ final class InlineKeyView: NSView {
     override func becomeFirstResponder() -> Bool {
         guard acceptsFirstResponder, super.becomeFirstResponder() else { return false }
         owner?.presenter?.collections.pinsChanged()
+        owner?.inputCanvas?.canvasInput?.focused()
         owner?.presenter?.focus(id)
         noteFocusRingMaskChanged()
         return true
@@ -343,6 +373,7 @@ final class InlineKeyView: NSView {
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
         owner?.presenter?.collections.pinsChanged()
+        owner?.inputCanvas?.canvasInput?.focusLeft()
         owner?.presenter?.blur(id)
         noteFocusRingMaskChanged()
         return true

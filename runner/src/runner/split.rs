@@ -26,7 +26,9 @@
 //! **Asked or found.** The answer says whether the root route asked
 //! (`StackSplit::asked`), and each host admits a stack by its own platform
 //! (LLP 1127 D22): the Mac and the painted hosts split one that asks or that
-//! this rule finds.
+//! this rule finds. An iPad outside a tab splits one that asks, or one this
+//! rule finds whose list is not written as a grid of columns
+//! (`StackSplit::grid`, D19).
 //!
 //! **Whose row a route is.** A route above the root whose location a row of
 //! the list links to is that row's detail: the row is the selected one while
@@ -40,12 +42,12 @@
 //! the web at 840 px.
 
 use super::{DataSource, Runner, RunnerError};
-use crate::instance::InstanceError;
+use crate::instance::{tabs, InstanceError};
 use exact_kernel::{
-    CommitReceipt, Display, FlexDirection, NodeType, Op, PropId, PropValue, StyleId, StyleProps,
-    ViewId,
+    CommitReceipt, Display, FlexDirection, GridAutoFlow, NodeType, Op, PropId, PropValue, StyleId,
+    StyleProps, ViewId,
 };
-use exact_plan::{EventKind, NodesId, Plan, Value};
+use exact_plan::{EventKind, NodesId, Plan, RegionsId, Value};
 
 /// The press handler's router write-set fact, shared with web projection.
 /// A handler that writes the router may push, go back or open a sheet.
@@ -90,6 +92,10 @@ pub struct StackSplit {
     /// The list whose row pushes; `None` where only the root route's ask (its
     /// `navigationSplit` or its placeholder box) splits the stack.
     pub list: Option<ViewId>,
+    /// Whether the list is written as a grid of columns (`grid_of_columns`),
+    /// which an iPad outside a tab leaves pushed unless the root route asks
+    /// (LLP 1127 D19). `false` with no list.
+    pub grid: bool,
     /// The first visible row whose outer press owner has a non-false `aria-current`.
     pub current: Option<ViewId>,
     /// The list column's width as `navigationSplit` names it, in CSS px.
@@ -204,6 +210,59 @@ impl<D: DataSource> Runner<D> {
         self.stack_split_excluding(route, retained, None)
     }
 
+    /// Whether `root`'s stack can hold three columns, read once from the plan (LLP 1127 D1).
+    pub fn stack_split_triple(&self, root: ViewId) -> bool {
+        let Some((n, s)) = self.kernel.node(root).zip(self.plan_site_of(root)) else {
+            return false;
+        };
+        let r = &self.split_middle_sites().0;
+        let ok = r
+            .binary_search_by_key(&s, |x| x.0)
+            .is_ok_and(|i| self.stack_row(root, r[i].1, 0) == Some(s));
+        debug_assert!(!ok || n.props.presentation().is_none());
+        ok
+    }
+
+    /// Whether mounted `route` is the middle column of a three-column split (LLP 1127 D1).
+    pub fn stack_split_middle(&self, route: ViewId) -> bool {
+        (|| {
+            let site = self.plan_site_of(route)?;
+            let &(each, n, p) = self.split_middle_sites().1.get(&site)?;
+            // Router { tab, tabs: Tab { name, stack: Entry[] }[] } (`runner/router.rs`).
+            fn list(v: &Value) -> Option<(&str, &[Value])> {
+                let Value::Record(r) = v else { return None };
+                let [a, Value::List(x), ..] = &r[..] else {
+                    return None;
+                };
+                Some((a.as_str()?, x))
+            }
+            let (tab, tabs) = list(self.slots.get(self.router.as_deref()?.slot().0 as usize)?)?;
+            let [Value::Record(r0), Value::Record(r1), ..] =
+                tabs.iter().find_map(|t| list(t).filter(|x| x.0 == tab))?.1
+            else {
+                return None;
+            };
+            let ok = r0.get(1)?.as_str()? == self.plan.str(p)
+                && r1.get(1)?.as_str()? == self.plan.str(n);
+            let found = ok.then(|| self.stack_row(route, each, 1))??;
+            debug_assert_eq!(found, site);
+            Some(())
+        })()
+        .is_some()
+    }
+
+    fn stack_row(&self, view: ViewId, each: RegionsId, pos: usize) -> Option<NodesId> {
+        self.kernel.node(view)?.props.str(PropId::NavigationKey)?;
+        let up = |v| self.kernel.node(v)?.parent;
+        let g = (&self.plan, |v| self.ids.site(v));
+        self.tree.as_ref()?.in_row(view, each, pos, up, g).0
+    }
+
+    fn split_middle_sites(&self) -> &tabs::SplitMiddleSites {
+        self.split_middle_sites
+            .get_or_init(|| tabs::split_middle_sites(&self.plan, self.sites.deps()))
+    }
+
     /// On iOS a header's results list does not qualify its sidebar as a split.
     pub fn stack_split_excluding(
         &self,
@@ -231,6 +290,9 @@ impl<D: DataSource> Runner<D> {
             Some((list, rows)) => (Some(list), rows),
             None => (None, ListRows::default()),
         };
+        let grid = list
+            .and_then(|list| self.kernel.node(list))
+            .is_some_and(|list| grid_of_columns(&list));
         let locations = self.pane_locations(route);
         // A route whose location a row's link names is that row's detail.
         let rows = locations
@@ -244,6 +306,7 @@ impl<D: DataSource> Runner<D> {
             asked,
             placeholder,
             list,
+            grid,
             current: found_rows.current,
             width,
             rows,
@@ -528,3 +591,27 @@ fn sideways(list: &exact_kernel::NodeRef<'_>) -> bool {
         Some(PropValue::Float(w)) if *w > 0.0
     )
 }
+
+/// Whether a list is written as a grid of columns: its `display` is `grid`,
+/// and its `grid-template-columns` can make two or more tracks
+/// (`GridTracks::several`) or its `grid-auto-flow` fills by column. It is
+/// read from what the author wrote, as `sideways` is, so it is known before
+/// any layout and is the same at every width: an `auto-fill` grid is one
+/// even where it is narrow enough to hold a single column, and a grid with
+/// one column or none (written for its `gap`) is not. A grouped list
+/// (`listStyle`) is its platform's own list whatever its `display` says. A
+/// row placed in a column of its own (`grid-column`) under a list that names
+/// none is not read.
+fn grid_of_columns(list: &exact_kernel::NodeRef<'_>) -> bool {
+    list.style.display == Display::Grid
+        && list.props.str(PropId::ListStyle).is_none()
+        && (list.style.rare.grid_template_columns.several()
+            || matches!(
+                list.style.grid_auto_flow,
+                GridAutoFlow::Column | GridAutoFlow::ColumnDense
+            ))
+}
+
+#[cfg(test)]
+#[path = "split_triple_tests.rs"]
+mod split_triple_tests;

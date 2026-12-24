@@ -186,12 +186,126 @@ if (process.argv.includes('--stress-url')) {
 // the sheet holds new file names: RealWorld's two were lowered by 44 and 54 B, Caltrain's raised by 23 and 28 B, and
 // the starter's, which links no head and differs in those names alone, by 16 and 10 B. Hello and the video player
 // name no sheet and do not move. These six moved by that change's own difference.
+// The build names the classes that tint a picture and the pictures a rule can fit by their box, so image-pass.js walks
+// no sheet and the entry runs no scan ahead of the first render (refs expo/exact#2652; symbols.rs `Sheet`), and
+// image-pass.js, reorder.js and ts-stream.js read the runtime link where they use a name (expo/exact#3281): the
+// starter's two were lowered by 198 and 197 B, Caltrain's by 213 and 220 B and RealWorld's eager closure, whose
+// symbols chunk holds image-pass.js, by 151 B. RealWorld's entry measured the same, and hello and the video player
+// link none. These five moved by the two changes' own difference.
+// While a route scrolls the page `#exact-root` stays a block (refs expo/exact#2652; index.html, two rules in the
+// page's sheet and none in an entry), so an entry that names the sheet holds new file names: RealWorld's two were
+// lowered by 151 and 146 B, and the starter's raised by 21 and 25 B and Caltrain's by 5 and 1 B. Hello and the video
+// player name no sheet and do not move. These six moved by that change's own difference.
+// A bound text's value is written into the element's first text node, so the runs and the regions' anchors the text
+// holds stay (fixes expo/exact#3485; tree.js `P`): the starter's two were raised by 24 and 22 B, RealWorld's by 120 and
+// 109 B and Caltrain's by 39 and 48 B. The video player's two measured smaller and do not move, and hello links none.
+// These six moved by that change's own difference.
+// In a page with no navigation root a link is a new visit, and a traversal returns to its entry's visit by id
+// (expo/exact#3491; router.js `visit_`, routes.js `popped`: 231 B before compression in the starter's and Caltrain's
+// entries and 235 B in RealWorld's): the starter's two were raised by 36 and 39 B, RealWorld's by 184 and 186 B and
+// Caltrain's by 154 and 154 B. Hello and the video player link no router and do not move, and none of the five loads
+// menu-rows.js, which closes such a page's popovers (expo/exact#3492). These six moved by that change's own difference.
+// A refused or poisoning action is named in the journal in release builds and `Refusal` poisonings stay journal-only
+// (Part of expo/exact#2783; `poison`, `namedActions`, `EvaluationTrap` and dirty-effect action tracking in rt.js):
+// hello (`commitTraps=false`) measured smaller (-18/-18 B) and does not move; the starter (`commitTraps=false`) rose
+// by 62 and 52 B; RealWorld (`commitTraps=true`) rose by 510 and 512 B; the video player (`commitTraps=false`) rose
+// by 16 and 15 B; and Caltrain (`commitTraps=true`) rose by 455 and 501 B. These eight moved by that change's own
+// difference (LLP 1047.002 D5.1).
+// Adopting a served text, a region's anchor is looked for after the text's own value (follows expo/exact#3485;
+// tree.js `mark`): RealWorld's two were raised by 40 and 32 B and the video player's by 5 and 3 B. The starter's and
+// Caltrain's measured smaller and do not move, and hello's did not change. These four moved by that change's own
+// difference.
+// While its content ends within the window the route that scrolls the page has the window's height, by a mark
+// page-scroll.js keeps, so a percentage height under it resolves (follows expo/exact#2652), and a traversal in a page
+// with no navigation root returns to a visit only at its entry's address (follows expo/exact#3491; router.js
+// `visit_`); page-checkpoint.js and the shell's sheet hold a line each beside them: the starter's two were raised by
+// 71 and 70 B, RealWorld's by 147 and 143 B and Caltrain's by 48 and 18 B. Hello and the video player link none of
+// it and measured the same. These six moved by the two changes' own difference.
+// After the commit that adopts a served page, symbols.js's pass hands its tinted rasters to the frame, and a
+// microtask asked for before that commit ended leaves the rasters' pass to its frame (refs expo/exact#2652;
+// image-pass.js `Served`, `later`): the starter's two were raised by 48 and 56 B, RealWorld's by 33 and 101 B and
+// Caltrain's by 47 and 15 B. Hello's and the video player's did not change. These six moved by that change's own
+// difference.
+// The tinted rasters a pass hands to the frame after a served page's adoption have a frame of their own, and the
+// rasters' pass hands its own over too (refs expo/exact#2652; image-pass.js `Late`): the starter's two were raised by
+// 20 and 22 B, RealWorld's lowered by 63 and 52 B and Caltrain's by 74 and 81 B. Hello's and the video player's did
+// not change. These six moved by that change's own difference.
+// `mark` leaves the adoption cursor after an anchor it makes (tree.js; follows expo/exact#3485): Caltrain's two were
+// raised by 20 and 13 B. The starter's, RealWorld's and the video player's shrank and Hello's did not change.
+// In a page with no navigation root one Back is told its entry and gives the visit the entry's fragment, a visit held
+// beneath the top at another address leaves a new visit, and a popover's served path is compared in the router's
+// form (follows expo/exact#3491 and expo/exact#3492; router.js `hostBack`, `visit_`, routes.js `canonical`): the
+// starter's two were raised by 54 and 59 B and Caltrain's by 148 and 154 B. RealWorld's measured smaller and do not
+// move, and hello's and the video player's did not change. These four moved by that change's own difference.
+// The scroll mark `<html>` is served with is the view's to keep or take away once no served row waits to be adopted,
+// and the route that scrolls the page keeps the mark that gives it the window's height against its own `min-height`,
+// observing its scroller and hearing the window's `resize` (refs expo/exact#2652; document-scroll.js `markDocument`,
+// page-scroll.js `fit`): the starter's two were raised by 36 and 32 B, RealWorld's by 67 and 80 B and Caltrain's
+// closure by 5 B. Caltrain's entry measured 1 B smaller and does not move, and hello's and the video player's did
+// not change. These five moved by that change's own difference.
+// The page's scroll marks are run when the last waiting row is adopted (refs expo/exact#2652; mount.js `lazyDone`):
+// the starter's two were raised by 28 and 33 B and RealWorld's by 33 and 35 B. Hello's, the video player's and
+// Caltrain's measured smaller and do not move. These four moved by that change's own difference.
+// Page-relative anchors (#2781), including empty queries, raise each ceiling by its measured increase.
+// Web Back and Forward resolve by history entry visit identity (LLP 1038 §3, D7; navigation/history.js, router.js
+// `traverse_`, and `data-exact-visit` route bindings via `PropId::NavigationVisit`): the starter's two were raised by
+// 1,821 and 1,833 B, RealWorld's by 1,867 and 1,890 B, Caltrain's by 1,811 and 1,834 B, and the video player's by 89
+// and 87 B for rt.js's delivery tag; hello did not change. Measured on `origin/main` (35ae4d9d18) against this change.
+// On the web `go` outside a traversal follows without popping (`follow_` and `answers` in router.js, reconstructed
+// reload entry keys, tab verification on traversal and app-Back echo, and full stamps in navigation/history.js,
+// `data-exact-visit` on router-backed navigation roots and visit-aware route selection in navigation/routes.js,
+// retiring the JS-only rootless `rooted()` split): the starter's two rose by 405 and 407 B, RealWorld's by 431 and
+// 444 B, the video player's by 138 and 139 B, and Caltrain's by 447 and 440 B; hello links neither router.js nor
+// navigation.js and did not change. Measured on `origin/main` (2fd439320c) against this change.
+// Indexing route-pattern matching via a `WeakMap` and caching `validRouter` in `check(r)` and internal callers
+// (expo/exact#3692; route-pattern.js `indexOf`, router.js `isValid`): the starter's two rose by 104 and 91 B,
+// RealWorld's by 43 and 38 B, and Caltrain's by 115 and 135 B; hello and the video player link neither and did not
+// change. These six moved by that change's own difference.
+// Mutation reply capture and event ordering (#3336): the ceilings match the measured production builds
+// after merging origin/main (61f6d03e71) (LLP 1047.002 D5.1). The commit finishes its command batch before
+// releasing queued sends. View-transition input replay lives in the lazy shared module.
+// Web-bytes cuts and D5.1 tripwire reset on 911c2a693: moved `NAV_ROOTS` local to input-glue.js and gated
+// `backButton` (fixing the cross-chunk navigation retention in video-player), made top-level DOM/TextEncoder
+// descriptors lazy in navigation/ and drag-accept.js, gated `AUTOFOCUS` (focus.js), `DOCUMENTS`/`LISTS`/
+// `TASK_REGIONS` (mount.js, tree.js, rt.js, document.js), `MARKUP_EDITOR` (commands.js), and remaining
+// `SPLITS`/`SHEETS`/`BARS` branches (routes.js). These cuts save 3,048 B on hello (below the prior 11,391 B
+// ceiling), 12,112 / 12,329 B on video-player, and 1,238–1,545 B on starter, realworld, and caltrain. Every
+// ceiling is reset to the measured production size per LLP 1047.002 D5.1, lowering hello and taking in the
+// features landed since e5edfe3b8d (`Origin` provenance #710, `treeWatch` index, sliced adoption and boundary
+// marks, unmarked arm scrubbing, menu focus/hover, share/checkpoint URL normalization, served autofocus /
+// early focus capture, `env(keyboard-inset-*)`, `fitVisualViewport`, keepalive, and reverse-scroller scroll lock).
+// The detail's Back beside a live inspector column goes back past both (navigation/routes.js `appBack`, with one
+// `refusal` it shares with `pressBack`): RealWorld's two rose by 43 and 33 B and Caltrain's by 72 and 58 B. The
+// starter's measured 46 and 36 B smaller, and hello's and the video player's did not change; they do not move.
+// Measured on `origin/main` (10619843c9) against this change. Main was over all ten then, which these do not take in.
+// Web-bytes audit and D5.1 tripwire reset on dba67140b8: gated `LISTS`/`SCROLL_COMMANDS`/`FULLSCREEN_COMMAND` (rt.js,
+// dropping `served-keys.js` and `navigation.js` from hello), `SCROLL_DOCUMENT`/`MENU_ROLES` and list adoption checks
+// (tree.js, mount.js), and dev-only source-fault injection and fault-row checkpoint decoding on `!__exactProduction`
+// (resources.js, page-checkpoint.js). These cuts save 548–987 B across all five entries, lowering hello (-611 B),
+// starter (-104 B), video-player (-137 B) and caltrain (-387 B) below prior ceilings and absorbing the remaining
+// irreducible feature deltas since bf2bf720b6 (nested-commit settling, page-scroll ResizeObserver deferral, reload
+// launch entry-to-visit map, `:target` fragment sync, `data-exact-visit` scroll restore, dynamic native roles,
+// `sameViewportFacts`, app-scoped release secrets, SVG 2 symbol `viewBox`, and batched `syncUndisplayed`).
+// LLP 1213 D1: split stable runtime into its own content-hashed `runtime-<hash>.js` chunk (with modulepreload)
+// for plans >= 2 KiB, cutting repeat-visit transfer after a copy edit by 90.3%–96.5% (entry drops 85%–96%;
+// eager rises ~1.05%–1.76% from brotli cross-file window and ES export boundary; `hello` stays unsplit).
+// Gate `Origin` provenance and `Store` write/peer paths on plans that can reach them:
+// `PROVENANCE` / `TOOL_PROVENANCE` (clock.js) drop unused cause/tool/wake helpers, and
+// `STORE_WRITES` (rt.js, resources.js) drops late store-write commit logic when no data module is linked.
+// `hello` drops 1,218 B (-11.8%), `video-player` eager drops 1,598 B (-3.3%), `starter` eager drops 433 B,
+// `realworld` eager drops 399 B, and `caltrain` entry/eager drop 30 / 380 B; `starter` and `realworld`
+// entry chunks move by +17 and +32 B from runtime chunk filename hash churn alone (LLP 1047.002 D5.1).
+// Gating dev `retainedAnswer` and agent entropy drops all five eager closures (-14 to -236 B); `caltrain`
+// entry moves +13 B from runtime chunk filename hash churn.
+// Web runtime fixes (#2788 media translate, #2778 pointerup/offsets, #2782 link roles, package-call lifecycle, #2292
+// app:/ roots/refresh): starter eager drops 43 B; realworld/caltrain eager rise +76/+45 B and caltrain entry +2 B.
+// Covered route hiding (#4057), advance-refusal preservation, kept-key handles, and commit-parity/permits fixes: net -756 B eager across apps (`caltrain` entry +8 B from chunk-hash churn, eager -87 B; LLP 1047.002 D5.1).
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58538, eager: 72451 },
-  realworld: { target: 45 * 1024, entry: 78917, eager: 101929 },
-  'video-player': { target: 17 * 1024, entry: 35236, eager: 44073 },
-  caltrain: { target: 25 * 1024, entry: 73703, eager: 111442 },
+  hello: { target: 14 * 1024, entry: 9054, eager: 9054 },
+  starter: { target: 45 * 1024, entry: 3142, eager: 88140 },
+  realworld: { target: 45 * 1024, entry: 11591, eager: 119007 },
+  'video-player': { target: 17 * 1024, entry: 4868, eager: 45591 },
+  caltrain: { target: 25 * 1024, entry: 10819, eager: 135180 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
@@ -205,15 +319,17 @@ const sizesOf = (file) => { const b = readFileSync(file); return { raw: b.length
 const jsTargetBytes = (name, target) => {
   const dist = resolve(ROOT, 'target/metrics-bytes', `${name}-js`), shipped = `${dist}-production`;
   const env = { ...process.env, EXACT_APP_DIR: target.dir, EXACT_WEB_DIST: dist };
-  const b = spawnSync(process.execPath, [resolve(ROOT, 'host/web/build.mjs'), target.crate('web')], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
+  const b = spawnSync(process.execPath, [resolve(ROOT, 'host/web/build.mjs'), target.crate('web'), '--render', 'none'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
   if (b.status !== 0 || !existsSync(resolve(dist, builtFile(dist, 'app.js')))) return { js: { failed: b.status !== 0 ? failure(b) : 'no app.js: not a JS target build' } };
   const measured = { js_dev: sizesOf(resolve(dist, builtFile(dist, 'app.js'))) };
-  const p = spawnSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), name, '--plan', resolve(dist, 'app.plan'), '--out', shipped, '--production'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
+  // The JS renderer keeps the shipped chunk graph and needs no app-native renderer build.
+  const p = spawnSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), name, '--plan', resolve(dist, 'app.plan'), '--out', shipped, '--production', '--render', 'js'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
   const entry = resolve(shipped, builtFile(shipped, 'app.js'));
   if (p.status !== 0 || !existsSync(entry)) return { ...measured, js: { failed: p.status !== 0 ? failure(p) : 'no production app.js' } };
   measured.js = sizesOf(entry);
   measured.module_brotli = JSON.parse(readFileSync(resolve(shipped, '.gen/module-bytes.json'), 'utf8'));
-  // The entry prepares every emitted chunk even when an interaction-activated document omits its head's preloads.
+  // `.gen/module-bytes.json` covers the launch closure (entry, static imports, and prepared build splits, excluding
+  // on-demand authored `import()` chunks), even when an interaction-activated document omits its head's preloads.
   const preloads = Object.keys(measured.module_brotli);
   measured.closure = preloads.map((f) => sizesOf(resolve(shipped, f))).reduce((sum, s) => ({ files: sum.files + 1, raw: sum.raw + s.raw, gzip: sum.gzip + s.gzip, brotli: sum.brotli + s.brotli }), { files: 0, raw: 0, gzip: 0, brotli: 0 });
   const modules = resolve(shipped, '.gen/modules.json');

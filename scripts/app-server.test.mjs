@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os';
 import { resolve, toNamespacedPath } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appServer, serverChoice, serverUrl } from './app-server.mjs';
+import { appServer, requestServer, serverChoice, serverUrl } from './app-server.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 // Rust records Windows source paths in the extended-length form.
 function sourceRecord(dir, modules = ['app.ts']) {
@@ -314,9 +315,10 @@ function stubServerRun(body) {
     writeFileSync(resolve(dir, 'server.ts'), serving);
     const record = () => JSON.parse(readFileSync(ready, 'utf8'));
     let taken = 0, given = 0;
-    mock.module(resolve(scripts, 'port-lock.mjs'), () => ({ holderOf: async () => null, takePort: async (port) => {
-      assert.equal(port, 4790); taken++; return () => { given++; };
-    } }));
+    // The port lock's stand-in: no holder, and the turn a case gives it; the module's other names stay real.
+    const portLockPath = resolve(scripts, 'port-lock.mjs'), portLock = { ...(await import(portLockPath)) };
+    const lockPort = (takePort) => mock.module(portLockPath, () => ({ ...portLock, holderOf: async () => null, takePort }));
+    lockPort(async (port) => { assert.equal(port, 4790); taken++; return () => { given++; }; });
     spyOn(globalThis, 'fetch').mockImplementation(async () => {
       if (!existsSync(ready)) throw new Error('not ready');
       return new Response('ready');
@@ -493,6 +495,105 @@ test('Android forwards the server an agent drive adopts or starts, and no app po
     assert.deepEqual(ports, [[port], [port], []]);
   } finally { await server.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+// LLP 1156.006.000 D16: the page uses the API its own build named, which may not be a build of this directory.
+test('a page served elsewhere needs no build of the app here: its drive and its tests start no server', async () => {
+  const { main } = await import('./agent.mjs');
+  const { serverRequest } = await import('./agent-test.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-elsewhere-')), page = 'http://127.0.0.1:9/', said = [], quiet = [console.log, console.error];
+  console.log = () => {}; console.error = line => said.push(line);
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Test', app: { id: 'com.exact.test', name: 'Test' } }));
+    writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    text "Test"\n');
+    writeFileSync(resolve(dir, 'app.ts'), "export const api = 'http://127.0.0.1:8787';");
+    writeFileSync(resolve(dir, 'server.ts'), "new Database(process.env.DB ?? 'data.db');");
+    assert.equal(await main(['web', '--url', page, '--app', dir, 'state'], { open: async () => ({ state: async () => ({}), close: async () => {} }) }), 0);
+    let handed;
+    const tests = async options => { handed = options; return { results: [], passed: 1, failed: 0 }; };
+    assert.equal(await main(['web', '--url', page, '--app', dir, '--test', resolve(dir, 'app.test.contract')], { runTests: tests }), 0);
+    assert.deepEqual([handed.running, handed.appServerUrl], [null, undefined]);
+    assert.deepEqual(said.filter(line => line.includes('server.ts')), [
+      `agent: the page at ${page} uses the API its build named; server.ts is not started for this drive`,
+      `test: the page at ${page} uses the API its build named; server.ts is not started, and the tests share the data of whatever answers there`,
+    ]);
+    assert.equal(existsSync(resolve(dir, '.exact/test')), false);
+    // A `request` path is under the backend named for the run, else the address a build here recorded, else nothing.
+    const why = "this app has no build here to read its server's address from", served = { dist: resolve(dir, 'dist'), id: 'com.exact.test' };
+    assert.deepEqual(requestServer(dir, {}, served), { url: null, why });
+    await assert.rejects(serverRequest(null, { method: 'GET', path: '/items' }, why), /^Error: request: this app has no build here to read its server's address from, so "\/items" is under nothing; name a server on this machine with --backend <url>, or write the whole URL$/);
+    assert.deepEqual(requestServer(dir, { EXACT_BACKEND_ORIGIN: 'http://127.0.0.1:8788/' }, served), { url: 'http://127.0.0.1:8788' });
+    assert.throws(() => requestServer(dir, {}), /build the app before discovering its server/);
+    // A recorded module list alone is a compile's (`contract build` checks without building); the marker a web build
+    // writes last is the build.
+    sourceRecord(dir);
+    const marker = id => { mkdirSync(served.dist, { recursive: true }); writeFileSync(resolve(served.dist, '.exact-build.json'), JSON.stringify({ exactBuild: 1, app: { id } })); };
+    assert.deepEqual(requestServer(dir, {}, served), { url: null, why });
+    marker('com.exact.other');
+    assert.deepEqual(requestServer(dir, {}, served), { url: null, why });
+    marker('com.exact.test');
+    assert.deepEqual(requestServer(dir, {}, served), { url: 'http://127.0.0.1:8787' });
+    // A fixture's port the run names wrongly is the `request` line's failure, as discovery's refusals are.
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Test', app: { id: 'com.exact.test', name: 'Test' }, commands: { server: ['bun', 'fixtures/server.ts'] } }));
+    writeFileSync(resolve(dir, 'app.ts'), "const origin = 'http://127.0.0.1:8787';\nexport const api = origin;");
+    assert.deepEqual(requestServer(dir, { PORT: '0' }, served), { url: null, why: 'PORT: a fixture port must be an integer from 1 to 65535' });
+    assert.throws(() => requestServer(dir, { PORT: '0' }), /a fixture port must be an integer/);
+  } finally { [console.log, console.error] = quiet; rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Through `runTests` itself, its session stubbed. The page is another checkout's build of a fixture app: this copy's
+// own fixture port (LLP 1142 D13) is not the page's, and its settings are no reason to keep the page shut.
+test('a served page\'s tests open whatever this directory\'s server settings are, and a path no named server holds fails at its line', () => {
+  const dir = mkdtempSync(resolve(import.meta.dir, '../target/elsewhere-run-')), agent = JSON.stringify(resolve(import.meta.dir, 'agent.mjs'));
+  const put = (path, text) => { mkdirSync(resolve(dir, path, '..'), { recursive: true }); writeFileSync(resolve(dir, path), text); };
+  try {
+    put('app.json', JSON.stringify({ name: 'Test', app: { id: 'com.exact.test', name: 'Test' }, env: ['A_URL', 'B_URL'], commands: { server: ['bun', 'fixtures/server.ts'] } }));
+    put('app.contract', 'component App\n  view\n    text "Test" testId="a"\n');
+    put('app.ts', "const origin = 'http://127.0.0.1:8787';\nexport const api = origin, a = import.meta.env.A_URL, b = import.meta.env.B_URL;\n");
+    put('fixtures/server.ts', 'Bun.serve({});\n');
+    put('app.test.contract', 'test "the page alone"\n  expect tree has "a"\ntest "a path"\n  request POST "/items" {"title": "x"}\n');
+    put('check.mjs', `
+      import assert from 'node:assert/strict';
+      import { mock } from 'bun:test';
+      import * as agent from ${agent};
+      const opened = [];
+      mock.module(${agent}, () => ({...agent, open: async ({url}) => {
+        opened.push(url);
+        const s = {
+          host: 'web', now: 0, session: 'main',
+          tree: async () => ({nodes: [{id: 1, depth: 0, type: 'Text', props: {testId: 'a', text: 'Test'}}]}),
+          state: async () => ({slots: {}, failures: {}, failed: {}, mutationRequests: 0, pending: []}),
+          op: async (req) => req.op === 'state' ? s.state() : {lines: [], next: 0, clock: 0},
+          clock: async () => ({settled: true}),
+          landed: (r) => r, declaration: async () => null, logs: async () => ({lines: []}), close: async () => {},
+        };
+        return s;
+      }}));
+      const {runTests} = await import(${JSON.stringify(resolve(import.meta.dir, 'agent-test.mjs'))});
+      const run = async (env) => (await runTests({host: 'web', env, app: ${JSON.stringify(dir)}, file: ${JSON.stringify(resolve(dir, 'app.test.contract'))}, url: 'HTTP://127.0.0.1:9/', webDist: ${JSON.stringify(resolve(dir, 'dist'))}})).results.map((t) => t.failures.join(' '));
+      const tail = ', so "/items" is under nothing; name a server on this machine with --backend <url>, or write the whole URL';
+      // No build here, then only a compile's module list: the fixture port this directory would get is not asked.
+      const none = ['', "a path: line 4: request: this app has no build here to read its server's address from" + tail];
+      assert.deepEqual(await run(), none);
+      const {mkdirSync, writeFileSync} = await import('node:fs');
+      mkdirSync(${JSON.stringify(resolve(dir, '.exact'))}, {recursive: true});
+      writeFileSync(${JSON.stringify(resolve(dir, '.exact/typescript-inputs.json'))}, ${JSON.stringify(JSON.stringify({ modules: [['app.ts', toNamespacedPath(resolve(dir, 'app.ts'))]], types: [], edges: [] }))});
+      assert.deepEqual(await run(), none);
+      mkdirSync(${JSON.stringify(resolve(dir, 'dist'))}, {recursive: true});
+      writeFileSync(${JSON.stringify(resolve(dir, 'dist/.exact-build.json'))}, ${JSON.stringify(JSON.stringify({ exactBuild: 1, app: { id: 'com.exact.test' } }))});
+      // A web build here whose fixture port the run names wrongly, then one whose app.ts reads two local settings: the
+      // page opens, and the path's line says why it has no server.
+      assert.deepEqual(await run({PORT: '0'}), ['', 'a path: line 4: request: PORT: a fixture port must be an integer from 1 to 65535' + tail]);
+      writeFileSync(${JSON.stringify(resolve(dir, '.env'))}, 'A_URL=http://127.0.0.1:8001\\nB_URL=http://127.0.0.1:8002\\n');
+      writeFileSync(${JSON.stringify(resolve(dir, 'app.json'))}, ${JSON.stringify(JSON.stringify({ name: 'Test', app: { id: 'com.exact.test', name: 'Test' }, env: ['A_URL', 'B_URL'] }))});
+      const [alone, path] = await run();
+      assert.equal(alone, '');
+      assert.match(path, /^a path: line 4: request: server discovery: equally first local settings in app\\.ts: .*, so "\\/items" is under nothing; name a server/);
+      assert.deepEqual(opened, Array(8).fill('HTTP://127.0.0.1:9/'));
+    `);
+    const r = spawnSync(process.execPath, [resolve(dir, 'check.mjs')], { cwd: resolve(import.meta.dir, '..'), encoding: 'utf8', timeout: 60_000 });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);
 
 test('an agent drive passes server arguments without DB or a scratch database', () => {
   stubServerRun(`
@@ -710,7 +811,7 @@ test.each(['127.0.0.1', '::1'])('shutdown keeps storage and ownership until the 
     const probe = Bun.serve({hostname:${JSON.stringify(host)}, port:0, fetch:()=>new Response('held')}), port = probe.port;
     const server = {...appServer(dir), port, url:'http://'+${JSON.stringify(host === '::1' ? '[::1]' : host)}+':'+port};
     // The lock and readiness are stubbed, but the port probe must observe this real listener.
-    mock.module(resolve(scripts, 'port-lock.mjs'), () => ({takePort:async()=>()=>{given++;}}));
+    lockPort(async () => () => { given++; });
     const running = await startServer(dir, server, 'test');
     const net = await import('node:net'), create = net.createServer;
     let checked; const probed = new Promise(done => {checked=done;});
@@ -775,7 +876,7 @@ test('shutdown probes only the managed address when another address holds the sa
     const other = Bun.serve({hostname:'::1', port:0, fetch:()=>new Response('other')});
     const managed = Bun.serve({hostname:'127.0.0.1', port:other.port, fetch:()=>new Response('managed')});
     managed.stop(true);
-    mock.module(resolve(scripts, 'port-lock.mjs'), () => ({takePort:async()=>()=>{given++;}}));
+    lockPort(async () => () => { given++; });
     const server = {...appServer(dir), port:other.port, url:'http://127.0.0.1:'+other.port};
     const running = await startServer(dir, server, 'test');
     try { await running.stop(); assert.equal(given, 1); }
@@ -1046,7 +1147,8 @@ const ownerProcess = `
     const ownerScript = (call) => [
       "import { mock, spyOn } from 'bun:test';",
       "import { existsSync, writeFileSync } from 'node:fs';",
-      "mock.module(" + JSON.stringify(scripts + '/port-lock.mjs') + ", () => ({ holderOf: async () => null, takePort: async () => () => {} }));",
+      "import * as portLock from " + JSON.stringify(scripts + '/port-lock.mjs') + ";",
+      "mock.module(" + JSON.stringify(scripts + '/port-lock.mjs') + ", () => ({ ...portLock, holderOf: async () => null, takePort: async () => () => {} }));",
       "spyOn(globalThis, 'fetch').mockImplementation(async () => { if (!existsSync('ready.json')) throw new Error('not ready'); return new Response('ready'); });",
       "const { appServer, startServer, driveServer } = await import(" + JSON.stringify(scripts + '/verify.mjs') + ");",
       "await " + call + ";",
@@ -1190,13 +1292,15 @@ test('agent --test reports a crash between passing tests on a replacement server
       return fn(running);
     },options)}));
     let opened=0;
-    mock.module(at('agent-session.mjs'),()=>({clockSpan(){},open:async()=>{
+    const session={...await import(at('agent-session.mjs'))};
+    mock.module(at('agent-session.mjs'),()=>({...session,open:async()=>{
       if(++opened===2){assert.equal(children.length,2);writeFileSync(dir+'/replacement','passed');}
       return {host:'web',now:0,carrier:{reset:async()=>{}},clock:async()=>({}),
         state:async()=>({mutationRequests:0,resources:{},background:{done:0,failed:0}}),
         op:async()=>({clock:0,nodes:[],lines:[]}),logs:async()=>({lines:[]}),close:async()=>{}};
     }}));
-    mock.module(at('evidence.mjs'),()=>({recordRun(){}}));
+    const evidence={...await import(at('evidence.mjs'))};
+    mock.module(at('evidence.mjs'),()=>({...evidence,recordRun(){}}));
   `);
   sourceRecord(dir);
   try {
@@ -1306,3 +1410,41 @@ Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response(process.en
     assert.equal(existsSync(resolve(dir, `.exact/test/p${p2}/owner`)), true);
   } finally { await a?.stop(); await b?.stop(); rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+test('requestServer pins a served page to the backend origin recorded in its web build marker and ignores stale .exact/backend-origin without a build', async () => {
+  const { builtSettings } = await import('../js/bake/src/__exact_env.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-server-pinned-'));
+  const put = (path, text) => { mkdirSync(resolve(dir, path, '..'), { recursive: true }); writeFileSync(resolve(dir, path), text); };
+  try {
+    const id = 'dev.exact.pinned';
+    const manifest = { name: 'Pinned', app: { id, name: 'Pinned' }, commands: { server: ['bun', 'fixtures/server.ts'] }, server: { database: false } };
+    put('app.json', JSON.stringify(manifest));
+    put('app.contract', 'component App\n  view\n    text "ok"\n');
+    put('fixtures/server.ts', 'Bun.serve({});\n');
+    const dist = resolve(dir, 'dist'), served = { dist, id };
+    mkdirSync(dist, { recursive: true });
+    // 1. With no app.ts and no build marker, a leftover .exact/backend-origin must not route relative requests.
+    put('.exact/backend-origin', 'http://127.0.0.1:9999\n');
+    assert.deepEqual(requestServer(dir, { PORT: '8788' }, served), { url: null, why: "this app has no build here to read its server's address from" });
+    // Even with a finished build marker that has no app.ts / null backendOrigin, a stale .exact/backend-origin is ignored.
+    put('dist/.exact-build.json', JSON.stringify({ exactBuild: 1, app: { id }, backendOrigin: null }));
+    assert.deepEqual(requestServer(dir, { PORT: '8788' }, served), { url: null });
+    // 2. With app.ts and a finished build marker recording backendOrigin, requestServer uses the built backend even when PORT changes.
+    put('app.ts', "const origin = 'http://127.0.0.1:8787';\nexport const api = origin;\n");
+    sourceRecord(dir);
+    put('dist/.gen/typescript/__exact_backend.json', JSON.stringify({ origin: 'http://127.0.0.1:8787' }));
+    assert.equal(builtSettings(dist).backendOrigin, 'http://127.0.0.1:8787');
+    put('dist/.exact-build.json', JSON.stringify({ exactBuild: 1, app: { id }, backendOrigin: 'http://127.0.0.1:8787' }));
+    assert.deepEqual(requestServer(dir, { PORT: '8788' }, served), { url: 'http://127.0.0.1:8787' });
+    // 3. Explicit EXACT_BACKEND_ORIGIN overrides the build's recorded backendOrigin.
+    assert.deepEqual(requestServer(dir, { PORT: '8788', EXACT_BACKEND_ORIGIN: 'http://127.0.0.1:8790' }, served), { url: 'http://127.0.0.1:8790' });
+    // 4. A remote recorded backendOrigin is not started locally.
+    put('dist/.exact-build.json', JSON.stringify({ exactBuild: 1, app: { id }, backendOrigin: 'https://api.example.com' }));
+    assert.deepEqual(requestServer(dir, { PORT: '8788' }, served), { url: null });
+    // 5. builtSettings falls back to app.module.json and returns null when neither exists.
+    rmSync(resolve(dir, 'dist/.gen'), { recursive: true, force: true });
+    assert.equal(builtSettings(dist).backendOrigin, null);
+    put('dist/app.module.json', JSON.stringify({ backendOrigin: 'http://localhost:8789' }));
+    assert.equal(builtSettings(dist).backendOrigin, 'http://localhost:8789');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

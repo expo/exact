@@ -12,12 +12,22 @@ final class FieldClipboardMacTests: XCTestCase {
     private var window: NSWindow!
     private var heard: [String] = []
     private var saved: String?
+    private var touchedGeneral = false
 
-    override func setUp() { saved = NSPasteboard.general.string(forType: .string) }
     override func tearDown() {
         window?.close(); window = nil
-        NSPasteboard.general.clearContents()
-        if let saved { NSPasteboard.general.setString(saved, forType: .string) }
+        if touchedGeneral {
+            touchedGeneral = false
+            NSPasteboard.general.clearContents()
+            if let saved { NSPasteboard.general.setString(saved, forType: .string) }
+            saved = nil
+        }
+    }
+
+    private func saveGeneralPasteboard() {
+        guard !touchedGeneral else { return }
+        touchedGeneral = true
+        saved = NSPasteboard.general.string(forType: .string)
     }
 
     private func presenter(textarea: [String], box: [String] = []) -> Presenter {
@@ -45,6 +55,7 @@ final class FieldClipboardMacTests: XCTestCase {
     }
 
     private func pasteboard(_ text: String) {
+        saveGeneralPasteboard()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
@@ -145,6 +156,7 @@ final class FieldClipboardMacTests: XCTestCase {
         let p = presenter(textarea: ["paste"])
         let editor = try XCTUnwrap(p.views[2]?.textArea)
         XCTAssertTrue(window.makeFirstResponder(editor))
+        saveGeneralPasteboard()
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setData(png(), forType: .png)
         XCTAssertTrue(editor.validateMenuItem(item(#selector(NSText.paste(_:)))))
@@ -156,6 +168,139 @@ final class FieldClipboardMacTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(field))
         let line = try XCTUnwrap(field.currentEditor() as? NSTextView)
         XCTAssertFalse(line.validateMenuItem(item(#selector(NSText.paste(_:)))), "no handler: AppKit's")
+    }
+
+    /// Validating Edit ▸ Paste (`holdsFiles`) checks declared types alone and never
+    /// fetches promised pasteboard data (#3476).
+    func testHoldsFilesReadsNoPromisedPasteboardData() {
+        final class SpyProvider: NSObject, NSPasteboardItemDataProvider {
+            var provided: [String] = []
+            func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+                provided.append(type.rawValue)
+            }
+        }
+        let board = NSPasteboard(name: .init("exact-test-holds-files-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let cases: [(NSPasteboard.PasteboardType, Bool)] = [
+            (.URL, false), (.string, false), (.fileURL, true), (.png, true), (.tiff, true),
+        ]
+        for (type, expected) in cases {
+            let spy = SpyProvider()
+            let item = NSPasteboardItem()
+            XCTAssertTrue(item.setDataProvider(spy, forTypes: [type]))
+            board.clearContents()
+            XCTAssertTrue(board.writeObjects([item]))
+            XCTAssertEqual(NodeView.holdsFiles(board), expected, type.rawValue)
+            XCTAssertEqual(spy.provided, [], "\(type.rawValue) must not materialize promised data")
+        }
+        XCTAssertFalse(touchedGeneral, "private-board test must not touch NSPasteboard.general")
+    }
+
+    /// The macOS agent driver's file paste on a private pasteboard reaches an
+    /// `editable="false"` input listening for `paste` (preserving `origin/main`).
+    func testDriverFilePasteReachesReadOnlyInputPasteListener() throws {
+        _ = NSApplication.shared
+        let session = ExactApp.shared.makeSession(label: "readonly-driver-paste")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(size: CGSize(width: 400, height: 300)).error)
+        let view = ExactView(session: session)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        let p = session.presenter
+        var received: [(UInt32, UInt32, String)] = []
+        p.onClipboard = { id, kind, payload in received.append((id, kind, payload)) }
+        session.apply(wireBatch([
+            ["op": "create", "id": 9201, "kind": "view", "handlers": []],
+            ["op": "create", "id": 9202, "kind": "input", "props": ["id": "line", "value": "hello", "editable": "false"], "handlers": ["paste"]],
+            ["op": "children", "id": 9201, "ids": [9202]],
+            ["op": "roots", "ids": [9201]],
+            ["op": "frame", "id": 9201, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0],
+            ["op": "frame", "id": 9202, "x": 0.0, "y": 20.0, "w": 300.0, "h": 24.0],
+        ]))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("exact-mac-paste-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("tint.png")
+        try png().write(to: file)
+        let reply = Agent(session: session).type(["id": 9202, "clipboard": "paste", "files": [file.path]])
+        XCTAssertNil(reply["error"], "unexpected driver error: \(reply)")
+        XCTAssertEqual(reply["delivery"] as? String, "recognized")
+        XCTAssertEqual(received.count, 1, "read-only input listening for paste must receive ABI 57: \(received)")
+        XCTAssertEqual(received.first?.0, 9202)
+        XCTAssertEqual(received.first?.1, 57)
+        XCTAssertEqual(received.first?.2, #"[["doc:/1/tint.png"],""]"#)
+        XCTAssertEqual(p.views[9202]?.field?.stringValue, "hello")
+        XCTAssertFalse(touchedGeneral, "driver private-board test must not touch NSPasteboard.general")
+    }
+
+    /// Pasting a file URL whose parent directory was removed journals the failed mint and skips
+    /// dispatch when no files or text survive, while preserving surviving text or sibling files.
+    func testPastingFileURLWithRemovedParentLogsAndSkipsEmptyDispatch() throws {
+        _ = NSApplication.shared
+        let session = ExactApp.shared.makeSession(label: "removed-parent-paste")
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(size: CGSize(width: 400, height: 300)).error)
+        let p = session.presenter
+        var received: [(UInt32, UInt32, String)] = []
+        p.onClipboard = { id, kind, payload in received.append((id, kind, payload)) }
+        session.apply(wireBatch([
+            ["op": "create", "id": 9211, "kind": "view", "handlers": ["paste"]],
+            ["op": "roots", "ids": [9211]],
+            ["op": "frame", "id": 9211, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0],
+        ]))
+        let node = try XCTUnwrap(p.views[9211])
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("exact-mac-gone-paste-\(UUID().uuidString)", isDirectory: true)
+        let removedDir = base.appendingPathComponent("gone", isDirectory: true)
+        let keepDir = base.appendingPathComponent("keep", isDirectory: true)
+        try FileManager.default.createDirectory(at: removedDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: keepDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let goneFile = removedDir.appendingPathComponent("gone.txt")
+        let goodFile = keepDir.appendingPathComponent("good.txt")
+        try Data("x".utf8).write(to: goneFile)
+        try Data("ok".utf8).write(to: goodFile)
+        try FileManager.default.removeItem(at: removedDir)
+
+        let board = NSPasteboard(name: .init("exact-test-gone-paste-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+
+        // Removed parent with no text: journals failed mint and refusal, dispatches nothing.
+        board.clearContents()
+        XCTAssertTrue(board.writeObjects([goneFile as NSURL]))
+        node.sendPaste(text: nil, board: board)
+        XCTAssertTrue(received.isEmpty, "failed file-only paste must not fall back to kind 34: \(received)")
+        let journal = session.agent(#"{"op":"logs","since":0}"#)
+        XCTAssertTrue(journal.contains("gone.txt could not be read"), journal)
+        XCTAssertTrue(journal.contains("paste: no file could be opened"), journal)
+
+        // Removed parent with surviving plain text: delivers kind 34 with that text.
+        node.sendPaste(text: "caption", board: board)
+        XCTAssertEqual(received.count, 1)
+        XCTAssertEqual(received.first?.0, 9211)
+        XCTAssertEqual(received.first?.1, 34)
+        XCTAssertEqual(received.first?.2, "caption")
+
+        // Removed parent alongside a valid file: delivers kind 57 with only the surviving file.
+        received = []
+        board.clearContents()
+        XCTAssertTrue(board.writeObjects([goneFile as NSURL, goodFile as NSURL]))
+        node.sendPaste(text: nil, board: board)
+        XCTAssertEqual(received.count, 1)
+        XCTAssertEqual(received.first?.0, 9211)
+        XCTAssertEqual(received.first?.1, 57)
+        let payload = try XCTUnwrap(received.first?.2)
+        XCTAssertTrue(payload.hasPrefix(#"[["doc:/"#) && payload.hasSuffix(#"/good.txt"],""]"#), payload)
+        XCTAssertFalse(payload.contains("gone.txt"), payload)
+
+        // Image data that does not decode, with no text: journaled, dispatches nothing.
+        received = []
+        board.clearContents()
+        board.setData(Data("not a tiff".utf8), forType: .tiff)
+        node.sendPaste(text: nil, board: board)
+        XCTAssertTrue(received.isEmpty, "an undecodable image is not an empty text paste: \(received)")
+        XCTAssertTrue(session.agent(#"{"op":"logs","since":0}"#).contains("paste: image.png could not be read"))
+        XCTAssertFalse(touchedGeneral, "private-board test must not touch NSPasteboard.general")
     }
 
     func testASheetWithNothingFocusedHearsTheRootsEditActions() throws {

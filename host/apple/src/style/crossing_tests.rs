@@ -7,7 +7,7 @@
 //! glass its author animates in does not also materialize.
 
 use super::*;
-use exact_runner::{DataError, DataSource, Runner};
+use exact_runner::Runner;
 
 #[test]
 fn line_height_ratios_round_trip_without_losing_precision() {
@@ -71,6 +71,65 @@ fn a_text_style_sends_its_computed_size_even_at_the_kernel_default() {
 }
 
 #[test]
+fn a_type_token_math_size_sends_points_for_ios_default_and_dynamic_type() {
+    use exact_kernel::style::theme::{bind, kinded, Kind};
+    use exact_kernel::{Kernel, Op};
+
+    let table = kinded([(
+        "type.section",
+        "max(23px, 1.3529rem)/1.2174 #0",
+        false,
+        Kind::Type,
+        false,
+    )]);
+    let _scope = bind(&table);
+    let mut patch = StyleProps::default();
+    patch
+        .set_dynamic(StyleId::FontSize, &StyleValue::Text("type.section".into()))
+        .unwrap();
+    patch
+        .set_dynamic(
+            StyleId::LineHeight,
+            &StyleValue::Text("type.section".into()),
+        )
+        .unwrap();
+    let mut kernel = Kernel::with_monospace();
+    kernel
+        .apply(
+            0,
+            0,
+            &[
+                Op::CreateView {
+                    id: 1,
+                    node_type: NodeType::Text,
+                },
+                Op::SetStyle {
+                    id: 1,
+                    patch: Box::new(patch),
+                },
+            ],
+        )
+        .unwrap();
+    for (epoch, (root, expected)) in [(17.0, 23.0), (20.0, 20.0 * 1.3529), (14.0, 23.0)]
+        .into_iter()
+        .enumerate()
+    {
+        kernel.set_root_font_size(root).unwrap();
+        kernel.apply(0, epoch as u64 + 1, &[]).unwrap();
+        let node = kernel.node(1).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&style_json_for(&node, &Env::default()).0).unwrap();
+        let sent = json["font_size"].as_f64().unwrap();
+        assert!(
+            (sent - expected).abs() < 1e-3,
+            "root={root}: got {sent}, expected {expected}"
+        );
+        let lh = json["line_height"].as_f64().unwrap();
+        assert!((lh - 1.2174).abs() < 1e-4, "root={root}: line_height={lh}");
+    }
+}
+
+#[test]
 fn video_fit_distinguishes_an_absent_declaration_from_an_authored_clear() {
     for (declaration, expected) in [
         ("", "contain"),
@@ -85,7 +144,7 @@ fn video_fit_distinguishes_an_absent_declaration_from_an_authored_clear() {
         let plan = contract::compile(&source).unwrap().encode();
         let (host, boot) = crate::Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             400.,
             800.,
@@ -161,7 +220,7 @@ fn object_position_resolves_viewport_lengths_before_serializing() {
 "#).unwrap().encode();
     let (mut host, boot) = crate::Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         400.,
         800.,
@@ -200,7 +259,7 @@ fn object_position_relative_units_follow_the_viewport_and_root_font() {
         let plan = contract::compile(&source).unwrap().encode();
         let (mut host, boot) = crate::Host::boot(
             &plan,
-            NoData,
+            (),
             Box::new(exact_kernel::MonospaceMeasurer::default()),
             400.,
             800.,
@@ -388,6 +447,150 @@ fn a_placed_popover_carries_its_margins() {
     assert_eq!(placed["margin_left"], "auto", "{placed}");
 }
 
+/// LLP 1021 D2: logical `position-area` values resolve in `exact_kernel::position_try::area::resolve`
+/// against the document's direction (not the popover's own) before crossing to Swift, and turning
+/// the document direction touches a popover with an explicit `direction` override so Swift sees the
+/// newly resolved physical area.
+#[test]
+fn logical_position_areas_cross_resolved_by_document_direction_not_popover_direction() {
+    use exact_kernel::{Direction, Kernel, MonospaceMeasurer, Op, PositionArea};
+    let mut kernel = Kernel::new(Box::new(MonospaceMeasurer::default()));
+    let mut style = StyleProps::default();
+    style
+        .set_dynamic(StyleId::MarginBottom, &StyleValue::Number(8.0))
+        .unwrap();
+    style
+        .set_dynamic(
+            StyleId::PositionArea,
+            &StyleValue::Text("block-end span-inline-end".into()),
+        )
+        .unwrap();
+    // Explicit LTR on the popover itself must not pin its plain logical area.
+    style
+        .set_dynamic(StyleId::Direction, &StyleValue::Text("ltr".into()))
+        .unwrap();
+    let create = [
+        Op::CreateView {
+            id: 1,
+            node_type: NodeType::View,
+        },
+        Op::SetStyle {
+            id: 1,
+            patch: Box::new(style),
+        },
+        Op::CreateView {
+            id: 2,
+            node_type: NodeType::View,
+        },
+    ];
+    kernel.apply(0, 1, &create).unwrap();
+    let json = |kernel: &Kernel, id: u32| -> serde_json::Value {
+        serde_json::from_str(&style_json_for(&kernel.node(id).unwrap(), &Env::default()).0).unwrap()
+    };
+    // Unstyled node omits position_area so native menus keep their default placement.
+    assert!(json(&kernel, 2).get("position_area").is_none());
+    assert!(json(&kernel, 2).get("position_area_authored").is_none());
+    assert_eq!(json(&kernel, 1)["position_area"], "bottom span-right");
+    assert_eq!(
+        json(&kernel, 1)["position_area_authored"],
+        "block-end span-inline-end"
+    );
+    assert_eq!(json(&kernel, 1)["margin_bottom"], 8);
+
+    // Changing only the popover's direction to RTL leaves the plain logical area at LTR's twin.
+    let mut pop_rtl = StyleProps::default();
+    pop_rtl
+        .set_dynamic(StyleId::Direction, &StyleValue::Text("rtl".into()))
+        .unwrap();
+    kernel
+        .apply(
+            0,
+            2,
+            &[Op::SetStyle {
+                id: 1,
+                patch: Box::new(pop_rtl),
+            }],
+        )
+        .unwrap();
+    assert_eq!(json(&kernel, 1)["position_area"], "bottom span-right");
+
+    // Flipping back to explicit LTR and turning the document to RTL touches node 1 and resolves RTL.
+    let mut pop_ltr = StyleProps::default();
+    pop_ltr
+        .set_dynamic(StyleId::Direction, &StyleValue::Text("ltr".into()))
+        .unwrap();
+    kernel
+        .apply(
+            0,
+            3,
+            &[Op::SetStyle {
+                id: 1,
+                patch: Box::new(pop_ltr),
+            }],
+        )
+        .unwrap();
+    let key1 = kernel.node(1).unwrap().key;
+    let receipt = kernel
+        .apply_document(0, 4, &[], Some(("ar", Direction::Rtl)))
+        .unwrap();
+    assert!(
+        receipt.touched.contains(&key1),
+        "turning document direction must touch a popover with a logical position-area"
+    );
+    assert_eq!(json(&kernel, 1)["position_area"], "bottom span-left");
+    assert_eq!(
+        json(&kernel, 1)["position_area_authored"],
+        "block-end span-inline-end"
+    );
+
+    // Every enum value crosses resolved to a physical (or neutral) area in both directions,
+    // with `position_area_authored` present if and only if the authored value is logical.
+    let mut batch = 5;
+    for dir in [Direction::Ltr, Direction::Rtl] {
+        let lang = if dir == Direction::Rtl { "ar" } else { "en" };
+        kernel
+            .apply_document(0, batch, &[], Some((lang, dir)))
+            .unwrap();
+        batch += 1;
+        for &name in StyleId::PositionArea.enum_names() {
+            let area = PositionArea::from_name(name).unwrap();
+            let mut patch = StyleProps::default();
+            patch
+                .set_dynamic(StyleId::PositionArea, &StyleValue::Text(name.into()))
+                .unwrap();
+            kernel
+                .apply(
+                    0,
+                    batch,
+                    &[Op::SetStyle {
+                        id: 1,
+                        patch: Box::new(patch),
+                    }],
+                )
+                .unwrap();
+            batch += 1;
+            let resolved = exact_kernel::position_try::area::resolve(area, dir);
+            let encoded = json(&kernel, 1);
+            assert_eq!(
+                encoded["position_area"],
+                resolved.name(),
+                "{name} in {dir:?}"
+            );
+            if resolved != area {
+                assert_eq!(
+                    encoded["position_area_authored"], name,
+                    "logical {name} carries authored identity"
+                );
+            } else {
+                assert!(
+                    encoded.get("position_area_authored").is_none(),
+                    "physical {name} omits position_area_authored"
+                );
+            }
+        }
+    }
+}
+
 /// LLP 1123 D7: a popover route's authored size in points is its popover's preferred size, so it
 /// crosses though the route holds children, where a sheet route's stays the kernel's.
 #[test]
@@ -446,17 +649,6 @@ fn a_popover_routes_size_crosses_and_a_sheets_does_not() {
     );
 }
 
-struct NoData;
-impl DataSource for NoData {
-    fn query(
-        &mut self,
-        source: &str,
-        _: &[exact_plan::Value],
-    ) -> Result<exact_plan::Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-}
-
 #[test]
 fn an_authored_size_is_named_written_and_a_sheets_is_not() {
     let source = r#"component App
@@ -471,10 +663,10 @@ fn an_authored_size_is_named_written_and_a_sheets_is_not() {
             image "symbol:star" width=32 height=32 testId="sized-star"
             text "Favorites"
 "#;
-    let plan = contract::bake(contract::compile(source).unwrap(), NoData).unwrap();
+    let plan = contract::bake(contract::compile(source).unwrap(), ()).unwrap();
     let r = Runner::boot(
         plan,
-        NoData,
+        (),
         exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default())),
         Default::default(),
         "/",
@@ -508,10 +700,10 @@ component App
       text "Badge" testId="moving" animation="rise 200ms ease-out"
       text "Still" testId="still"
 "#;
-    let plan = contract::bake(contract::compile(source).unwrap(), NoData).unwrap();
+    let plan = contract::bake(contract::compile(source).unwrap(), ()).unwrap();
     let r = Runner::boot(
         plan,
-        NoData,
+        (),
         exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default())),
         Default::default(),
         "/",
@@ -555,14 +747,13 @@ fn basic_clips_cross_as_relative_geometry() {
 
 #[test]
 fn an_edge_effect_form_crosses_only_while_it_is_set() {
-    // @ref LLP 1123 D14 — each form crosses only while the kernel holds it set, so one the author
-    // clears with `unset` leaves its aspect to the retired `-exact-scroll-edge-effect` until
-    // activation (§"What it replaces"); a written `automatic` or `none` is set, and crosses as no edge
-    let source = "component App\n  view\n    column\n      column testId=\"both\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect-style=\"top soft, bottom hard\" -exact-scroll-edge-effect-hidden=\"left start\"\n      column testId=\"written\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect-style=\"top automatic\" -exact-scroll-edge-effect-hidden=\"none\"\n      column testId=\"cleared\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect=\"none\" -exact-scroll-edge-effect-style=\"unset\" -exact-scroll-edge-effect-hidden=\"unset\"\n";
+    // @ref LLP 1123 D14 — each form crosses only while the kernel holds it set; a written
+    // `automatic` or `none` is set and crosses as 0, while `unset` leaves the rows absent.
+    let source = "component App\n  view\n    column\n      column testId=\"both\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect-style=\"top soft, bottom hard\" -exact-scroll-edge-effect-hidden=\"left start\"\n      column testId=\"written\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect-style=\"top automatic\" -exact-scroll-edge-effect-hidden=\"none\"\n      column testId=\"cleared\" height=100 overflow-y=\"scroll\" -exact-scroll-edge-effect-style=\"unset\" -exact-scroll-edge-effect-hidden=\"unset\"\n";
     let plan = contract::compile(source).unwrap().encode();
     let (host, boot) = crate::Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         400.,
         800.,
@@ -598,7 +789,6 @@ fn an_edge_effect_form_crosses_only_while_it_is_set() {
     assert_eq!(rows(&written), [Some(0), Some(0), Some(0)], "{written}");
     let cleared = style("cleared");
     assert_eq!(rows(&cleared), [None, None, None], "{cleared}");
-    assert_eq!(cleared["scroll_edge_effect"], "none", "{cleared}");
 }
 
 #[test]
@@ -609,7 +799,7 @@ fn a_scrollers_d14_rows_cross_by_name_in_points_and_words() {
     let plan = contract::compile(source).unwrap().encode();
     let (_host, boot) = crate::Host::boot(
         &plan,
-        NoData,
+        (),
         Box::new(exact_kernel::MonospaceMeasurer::default()),
         400.,
         800.,
@@ -649,4 +839,61 @@ fn a_scrollers_d14_rows_cross_by_name_in_points_and_words() {
         Some("scrollable-axes")
     );
     assert_eq!(style["scroll_indicator_adjustment"].as_str(), Some("none"));
+}
+
+#[test]
+fn anchor_insets_cross_to_apple_as_canonical_css() {
+    let mut style = StyleProps::default();
+    style
+        .set_dynamic(
+            StyleId::AnchorTop,
+            &StyleValue::Text("anchor(bottom)".into()),
+        )
+        .unwrap();
+    style
+        .set_dynamic(
+            StyleId::AnchorBottom,
+            &StyleValue::Text("anchor(top)".into()),
+        )
+        .unwrap();
+    let (json, skipped) = style_json(&style, &Env::default());
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed["anchor_top"], "anchor(bottom)", "{json}");
+    assert_eq!(parsed["anchor_bottom"], "anchor(top)", "{json}");
+    assert!(skipped.is_empty(), "{skipped:?}");
+}
+
+/// A cleared `outline` is no `outline_style`: the platform's focus ring stays,
+/// as it does where the author wrote none (LLP 1104 D6). Only an authored
+/// `none` takes it off.
+#[test]
+fn a_cleared_outline_keeps_the_platform_ring_and_an_authored_none_takes_it_off() {
+    let source = r#"component App
+  view
+    column
+      view testId="cleared" tabindex=0 outline="unset" width=40 height=40
+        :focus-visible
+          outline-offset = "4px"
+      view testId="none" tabindex=0 outline="none" width=40 height=40
+      view testId="unsaid" tabindex=0 width=40 height=40
+"#;
+    let plan = contract::bake(contract::compile(source).unwrap(), ()).unwrap();
+    let r = Runner::boot(
+        plan,
+        (),
+        exact_kernel::Kernel::new(Box::new(exact_kernel::MonospaceMeasurer::default())),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let outline = |t: &str| -> serde_json::Value {
+        let k = r.kernel();
+        let node = k.node_by_key(k.find_by_test_id(t)[0]).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&style_json_for(&node, &Env::default()).0).unwrap();
+        json.get("outline_style").cloned().unwrap_or_default()
+    };
+    assert_eq!(outline("cleared"), serde_json::Value::Null);
+    assert_eq!(outline("none"), serde_json::json!("none"));
+    assert_eq!(outline("unsaid"), serde_json::Value::Null);
 }

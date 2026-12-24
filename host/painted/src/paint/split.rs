@@ -88,10 +88,7 @@ impl Painter {
                 ground: None,
             };
             // A list in its column's block lies at its frame in the column, as a detail in its pane
-            let at = match s.list_block {
-                true => (-f64::from(list.rect.0), -f64::from(list.rect.1)),
-                false => offset,
-            };
+            let at = (-f64::from(list.rect.0), -f64::from(list.rect.1));
             self.route_node(walk, id, ts, at, clip, Some(list));
             self.backend.fill(
                 &Shape::rect((pane.0 - DIVIDER, pane.1, DIVIDER, pane.3)),
@@ -103,6 +100,8 @@ impl Painter {
                 .fill(&Shape::rect(pane), page_color(self.dark), ts);
             if let Some(placeholder) = s.placeholder {
                 self.note_native_pass(walk, placeholder, true);
+                let prev_field_clip = walk.field_clip;
+                walk.field_clip = grid::clip_rect_x(walk.field_clip, pane, ts);
                 self.node_at(
                     walk,
                     placeholder,
@@ -110,6 +109,7 @@ impl Painter {
                     (-f64::from(pane.0), -f64::from(pane.1)),
                     clipped,
                 );
+                walk.field_clip = prev_field_clip;
             } else if s.detail.is_none() {
                 self.split_empty(walk, &s, pane, ts);
             }

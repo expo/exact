@@ -156,14 +156,29 @@ fn outside(v: &exact_forma::Value, vocab: &exact_forma::Vocab) -> String {
         Length::Base(r) => r.fold(&named),
         _ => None,
     };
-    let text = |n: f64| Length::Px(n).css();
+    let size_outside = |l: &Length| match l {
+        Length::Capped(style, cap) => named(style).map(|n| {
+            format!(
+                "min({}, {})",
+                Length::Rem(n / 16.0).css(),
+                Length::Px(*cap).css()
+            )
+        }),
+        _ => px(l).map(|n| Length::Px(n).css()),
+    };
     match v {
-        Value::Length(l) => px(l).map_or_else(|| v.css(), text),
-        Value::Type(t) => match px(&t.size) {
-            Some(n) => {
-                let mut sized = t.clone();
-                sized.size = Length::Px(n);
-                sized.css()
+        Value::Length(l) => size_outside(l).unwrap_or_else(|| v.css()),
+        Value::Type(t) => match size_outside(&t.size) {
+            Some(size) => {
+                let mut out: Vec<String> = Vec::new();
+                out.extend(t.style.clone());
+                out.extend(t.weight.map(|w| w.to_string()));
+                out.push(match &t.leading {
+                    Some(l) => format!("{size}/{l}"),
+                    None => size,
+                });
+                out.extend(t.family.clone());
+                out.join(" ")
             }
             None => v.css(),
         },
@@ -481,23 +496,37 @@ pub(crate) fn swift_names(file: &contract_syntax::File) -> Option<String> {
     bindings.into_iter().next().map(|(_, text)| text)
 }
 
-/// Like [`crate::compile_path_all`], with optional Swift bindings derived from
-/// the same inputs. No bindings escape an unsuccessful compile.
-pub fn compile_path_swift(
+/// A compile's plan, source map and Swift bindings, or its refusals, with
+/// its warnings beside either, as [`crate::Warned`].
+pub type SwiftWarned = (
+    Result<(crate::Plan, Option<crate::SourceMap>, Option<String>), Vec<crate::CompileError>>,
+    Vec<crate::CompileError>,
+);
+
+/// Like [`crate::compile_path_all_with_warnings`], with optional Swift
+/// bindings derived from the same inputs. No bindings escape an
+/// unsuccessful compile.
+pub fn compile_path_swift(path: &Path, mapped: bool) -> SwiftWarned {
+    compile_path_swift_for_target(path, None, mapped)
+}
+
+/// [`compile_path_swift`] with the bake's actual host `target` added to the
+/// warning target mask when known.
+pub fn compile_path_swift_for_target(
     path: &Path,
+    target: Option<&str>,
     mapped: bool,
-) -> Result<(crate::Plan, Option<crate::SourceMap>, Option<String>), Vec<crate::CompileError>> {
-    let src = crate::read_source(path).map_err(|e| vec![e])?;
+) -> SwiftWarned {
     let mut swift = None;
-    let (plan, map) = crate::compile_path_warned(
+    let (compiled, warned) = crate::compile_path_all_warned_with(
         path,
-        &src,
+        None,
         mapped,
         true,
+        None,
         contract_lower::Profile::Web,
-        None,
-        None,
+        target,
         Some(crate::CompileCapture::Swift(&mut swift)),
-    )?;
-    Ok((plan, map, swift))
+    );
+    (compiled.map(|(plan, map)| (plan, map, swift)), warned)
 }

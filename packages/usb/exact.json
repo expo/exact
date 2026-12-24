@@ -32,7 +32,7 @@
     "USBStatus": {
       "available": "bool",
       "attachedList": "bool",
-      "state": "enum<granted|prompt|denied>"
+      "state": "enum<prompt|granted|denied>"
     },
     "USBEndpoint": {
       "endpointNumber": "number",
@@ -134,6 +134,8 @@
           "web": { "attachedList": false },
           "ios": { "available": false, "attachedList": false, "state": "denied" },
           "tvos": { "available": false, "attachedList": false, "state": "denied" },
+          "watchos": { "available": false, "attachedList": false, "state": "denied" },
+          "visionos": { "available": false, "attachedList": false, "state": "denied" },
           "terminal": { "available": false, "attachedList": false, "state": "denied" }
         }
       }

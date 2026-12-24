@@ -15,9 +15,9 @@ import XCTest
 ///   bun host/apple/build.mjs --test --ios
 final class NodePoolIOSTests: XCTestCase {
     override class func setUp() { super.setUp(); ExactSurfaces.install() } // LLP 1047.001 D4
-    private var window: UIWindow!
+    var window: UIWindow!
 
-    private func collections(_ rows: [(view: Int, root: Int)]) -> [String: Any] {
+    func collections(_ rows: [(view: Int, root: Int)]) -> [String: Any] {
         ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 50, "totalExtent": 2000,
             "rows": rows.map { ["view": $0.view, "root": $0.root, "epoch": 1] }, "correction": NSNull()]]]
     }
@@ -36,7 +36,7 @@ final class NodePoolIOSTests: XCTestCase {
             ["op": "frame", "id": base + 2, "x": 200.0, "y": 0.0, "w": 44.0, "h": 44.0],
         ]
     }
-    private func destroy(_ ids: [Int]) -> [[String: Any]] { ids.map { ["op": "destroy", "id": $0] } }
+    func destroy(_ ids: [Int]) -> [[String: Any]] { ids.map { ["op": "destroy", "id": $0] } }
     private func fixture() -> Presenter {
         let p = Presenter()
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
@@ -108,7 +108,8 @@ final class NodePoolIOSTests: XCTestCase {
     func testARetiredRowsViewsComeBackUnderTheNextRowsIds() throws {
         let p = fixture()
         let row = try XCTUnwrap(p.views[10]), glyph = try XCTUnwrap(p.views[11]), button = try XCTUnwrap(p.views[12])
-        let symbolView = try XCTUnwrap(glyph.symbolView)
+        let symbolLayer = try XCTUnwrap(glyph.symbolLayer)
+        XCTAssertNil(glyph.symbolView, "static pooled symbols render without a child UIImageView")
         button.alpha = 0.5
         row.fitContentHeight = 180
         XCTAssertEqual(p.chrome.named["row-10"], [10])
@@ -127,7 +128,7 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertEqual(button.accessibilityLabel, "Save 20")
         XCTAssertEqual(button.alpha, 1, "presentation is a fresh view's")
         XCTAssertNil(row.fitContentHeight)
-        XCTAssertTrue(glyph.symbolView === symbolView, "the same symbol keeps its glyph view")
+        XCTAssertTrue(glyph.symbolLayer === symbolLayer, "the same symbol keeps its glyph layer")
         XCTAssertFalse(p.pool.isParked(row))
         XCTAssertEqual(p.pool.count, 0)
     }
@@ -380,71 +381,106 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertNotNil(p.inlineText(22))
     }
 
-    /// A row whose text shows one-colour ink (`CoverageImageView`) parks, and the ink
-    /// does not come back with it; its empty UIKit hierarchy does.
-    func testARowWhoseTextShowsDrawnInkParks() throws {
-        let p = Presenter()
+    /// A list in `window` of one row (10) whose text (11) says "Hello"
+    private func listOfOneRow(_ p: Presenter) throws -> NodeView {
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
         p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
-        func row(_ base: Int, _ text: String) -> [[String: Any]] {
-            [["op": "create", "id": base, "kind": "view"],
-             ["op": "create", "id": base + 1, "kind": "text", "props": ["text": text], "style": ["font_size": 16.0]],
-             ["op": "children", "id": base, "ids": [base + 1]],
-             ["op": "frame", "id": base, "x": 0.0, "y": 0.0, "w": 300.0, "h": 44.0],
-             ["op": "frame", "id": base + 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 20.0]]
-        }
         p.apply(wireBatch([collections([(10, 10)]),
             ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]]]
-            + row(10, "Hello")
+            + paragraphRow(10, "Hello")
             + [["op": "children", "id": 1, "ids": [10]], ["op": "roots", "ids": [1]],
                ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
                ["op": "content", "id": 1, "w": 300.0, "h": 2000.0]]))
-        let text = try XCTUnwrap(p.views[11])
+        return try XCTUnwrap(p.views[11])
+    }
+
+    /// The list's row parked, and its views taken by a row (20) whose text (21) says "Bye"
+    private func parkTheRow(_ p: Presenter) {
+        p.apply(wireBatch([collections([(20, 20)])] + destroy([10, 11]) + paragraphRow(20, "Bye")
+            + [["op": "children", "id": 1, "ids": [20]]]))
+    }
+
+    private func paragraphRow(_ base: Int, _ text: String) -> [[String: Any]] {
+        [["op": "create", "id": base, "kind": "view"],
+         ["op": "create", "id": base + 1, "kind": "text", "props": ["text": text], "style": ["font_size": 16.0]],
+         ["op": "children", "id": base, "ids": [base + 1]],
+         ["op": "frame", "id": base, "x": 0.0, "y": 0.0, "w": 300.0, "h": 44.0],
+         ["op": "frame", "id": base + 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 20.0]]
+    }
+
+    /// A row whose text shows pixels in a text box parks with its ink, and a
+    /// context menu's cutout of a run (`ContextMenuHost.hideRun`) does not come
+    /// back with it.
+    func testARowWhoseTextShowsPixelsInABoxParksWithoutItsCutout() throws {
+        let p = Presenter()
+        let text = try listOfOneRow(p)
+        let key = TextRasterKey(spec: text.paragraphSpec(), size: text.bounds.size, box: text.paragraphBox(), scale: 1)
+        let pixels = try XCTUnwrap(TextDrawing("Ink", color: UIColor.red.cgColor, baseline: 14, frame: text.bounds).painted())
+        text.textRasterKey = key; text.textRasterReady = false
+        text.showTextRaster(TextRasterImage(pixels, frame: text.bounds, covered: text.bounds, headroom: 0), for: key)
+        let ink = try XCTUnwrap(text.textRasterLayer)
+        XCTAssertFalse(ink is CoverageLayer)
+        XCTAssertNotNil(text.specs?.rasterView, "pixels show in a text box")
+        ink.mask = CALayer()
+        parkTheRow(p)
+        XCTAssertTrue(p.views[21] === text, "the text's view came back")
+        XCTAssertTrue(text.textRasterLayer === ink, "with its ink")
+        XCTAssertNil(ink.mask, "without the cutout")
+    }
+
+    /// A row whose text shows one-colour ink (`CoverageLayer`) parks, and the ink
+    /// does not come back with it; its empty UIKit hierarchy does.
+    func testARowWhoseTextShowsDrawnInkParks() throws {
+        let p = Presenter()
+        let text = try listOfOneRow(p)
         let key = TextRasterKey(spec: text.paragraphSpec(), size: text.bounds.size, box: text.paragraphBox(), scale: 1)
         let ink = TextRasterImage(TextDrawing("Ink", color: UIColor.red.cgColor, baseline: 14, frame: text.bounds), covered: text.bounds)
         text.textRasterKey = key; text.textRasterReady = false
         text.showTextRaster(ink, for: key)
-        let view = try XCTUnwrap(text.textRasterLayer?.delegate as? CoverageImageView)
-        XCTAssertTrue(view.superview === text && text.specs?.rasterView == nil, "single-colour words in the paragraph's own view")
+        let inkLayer = try XCTUnwrap(text.textRasterLayer as? CoverageLayer)
+        XCTAssertTrue(inkLayer.superlayer === text.layer && text.specs?.rasterView == nil && text.subviews.isEmpty, "single-colour words as a bare layer in the paragraph's own view")
         // A resize UIKit animates puts them in a box, which parks with them
         text.promoteTextToBox()
         let holder = try XCTUnwrap(text.specs?.rasterView)
-        XCTAssertTrue(view.superview === holder.lines)
+        XCTAssertTrue(inkLayer.superlayer === holder.inks)
         let resize = CABasicAnimation(keyPath: "bounds.size")
         resize.duration = 1
         resize.isAdditive = true
         resize.fromValue = NSValue(cgSize: CGSize(width: 20, height: 0))
         resize.toValue = NSValue(cgSize: .zero)
         holder.box.add(resize, forKey: "bounds.size")
-        XCTAssertTrue(holder.lines.layer.masksToBounds)
-        view.layer.add(CATransition(), forKey: "exact.numeric")
-        TextShadowLayer.apply([1, 1, 2, 255, 0, 0, 255], to: view.layer)
-        view.layer.applyTextCast(view.coverage?.mask, headroom: 2, limit: nil)
-        p.apply(wireBatch([collections([(20, 20)])] + destroy([10, 11]) + row(20, "Bye")
-            + [["op": "children", "id": 1, "ids": [20]]]))
+        XCTAssertTrue(holder.lines.masksToBounds)
+        inkLayer.add(CATransition(), forKey: kCATransition)
+        TextShadowLayer.apply([1, 1, 2, 255, 0, 0, 255], to: inkLayer)
+        inkLayer.applyTextCast(inkLayer.coverage?.mask, headroom: 2, limit: nil)
+        // A context menu's cutout of a run (`ContextMenuHost.hideRun`)
+        inkLayer.mask = CALayer()
+        parkTheRow(p)
         XCTAssertTrue(p.views[21] === text, "the text's view came back")
-        XCTAssertTrue(text.textRasterLayer?.delegate === view)
+        XCTAssertTrue(text.textRasterLayer === inkLayer)
         XCTAssertTrue(text.specs?.rasterView === holder)
         XCTAssertTrue(holder.superview === text)
-        XCTAssertNil(view.image)
-        XCTAssertNil(view.coverage)
-        XCTAssertNil(view.drawing)
+        inkLayer.displayIfNeeded()
+        XCTAssertNil(inkLayer.contents, "no store, though a draw was asked of it before it parked")
+        XCTAssertNil(inkLayer.coverage)
+        XCTAssertNil(inkLayer.mask, "the cutout does not pass to the next paragraph")
         XCTAssertNil(text.textRaster)
-        XCTAssertNil(view.layer.textCast)
-        XCTAssertEqual(view.layer.shadowOpacity, 0)
-        XCTAssertFalse(view.layer.shouldRasterize)
+        XCTAssertNil(inkLayer.textCast)
+        XCTAssertEqual(inkLayer.shadowOpacity, 0)
+        XCTAssertFalse(inkLayer.shouldRasterize)
         XCTAssertTrue(holder.box.animationKeys()?.isEmpty ?? true)
-        XCTAssertTrue(holder.lines.layer.animationKeys()?.isEmpty ?? true)
-        XCTAssertTrue(view.layer.animationKeys()?.isEmpty ?? true)
-        XCTAssertFalse(holder.lines.layer.masksToBounds)
+        XCTAssertTrue(holder.lines.animationKeys()?.isEmpty ?? true)
+        XCTAssertTrue(inkLayer.animationKeys()?.isEmpty ?? true)
+        XCTAssertFalse(holder.lines.masksToBounds)
         XCTAssertEqual(text.textRasterFrame, .zero)
         let next = TextRasterKey(spec: text.paragraphSpec(), size: text.bounds.size, box: text.paragraphBox(), scale: 1)
         text.textRasterKey = next
         text.showTextRaster(TextRasterImage(TextDrawing("Bye", color: UIColor.blue.cgColor, baseline: 14, frame: text.bounds), covered: text.bounds), for: next)
         XCTAssertTrue(text.specs?.rasterView === holder)
-        XCTAssertTrue(text.textRasterLayer?.delegate === view)
-        XCTAssertNotNil(view.image)
-        XCTAssertEqual(view.coverage?.color, UIColor.blue.cgColor)
+        XCTAssertTrue(text.textRasterLayer === inkLayer)
+        inkLayer.displayIfNeeded()
+        XCTAssertNotNil(inkLayer.contents)
+        XCTAssertEqual(inkLayer.coverage?.color, UIColor.blue.cgColor)
         XCTAssertEqual(text.subviews.filter { $0 is TextBoxView }.count, 1)
         p.apply(wireBatch([["op": "create", "id": 30, "kind": "view"], ["op": "children", "id": 21, "ids": [30]]]))
         XCTAssertTrue(text.subviews.first === holder)
@@ -614,7 +650,7 @@ final class NodePoolIOSTests: XCTestCase {
             ["op": "frame", "id": base + 3, "x": 200.0, "y": 0.0, "w": 44.0, "h": 44.0],
         ]
     }
-    private func listFixture(_ rows: [[String: Any]], root: Int) -> Presenter {
+    func listFixture(_ rows: [[String: Any]], root: Int) -> Presenter {
         let p = Presenter()
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
         p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
@@ -1239,6 +1275,89 @@ final class NodePoolIOSTests: XCTestCase {
         XCTAssertNil(row.proseMarker)
         XCTAssertFalse(row.layer.sublayers?.contains(where: { $0 is CATextLayer }) == true)
         XCTAssertFalse(row.layer.sublayers?.contains(where: { $0 is GroupedSeparatorLayer }) == true)
+    }
+
+    func testRecycledFixedHiddenRowDoesNotStayHiddenAndDirectA11yHiddenClears() throws {
+        let p = fixture()
+        let row = try XCTUnwrap(p.views[10])
+        p.apply(wireBatch([["op": "props", "id": 10, "set": ["fixedHidden": "true"]]]))
+        XCTAssertTrue(row.isHidden)
+        row.accessibilityElementsHidden = true
+        XCTAssertTrue(row.storedAccessibilityElementsHidden)
+        p.apply(wireBatch([collections([(20, 20)])] + destroy([10, 11, 12]) + rowOps(20, y: 0, label: "Save 20")
+            + [["op": "children", "id": 1, "ids": [20]]]))
+        XCTAssertTrue(p.views[20] === row, "the parked row is reused")
+        XCTAssertFalse(row.isHidden, "clearing fixedHidden before unhiding leaves the recycled row visible")
+        XCTAssertFalse(row.storedAccessibilityElementsHidden, "direct accessibilityElementsHidden clears on reuse")
+    }
+
+    func testDeferredParkClearsUntakenCoverageAndHidesParkedRoot() throws {
+        let session = ExactApp.shared.makeSession(label: "pool-deferred-clear")
+        defer { session.destroy() }
+        let p = session.presenter
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
+        p.apply(wireBatch([collections([(10, 10)]),
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 10, "kind": "view"],
+            ["op": "create", "id": 11, "kind": "text", "props": ["text": "Deferred clear"], "style": ["font_size": 16.0]],
+            ["op": "children", "id": 10, "ids": [11]], ["op": "children", "id": 1, "ids": [10]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 300.0, "h": 44.0],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 0.0, "w": 200.0, "h": 24.0],
+            ["op": "content", "id": 1, "w": 300.0, "h": 2000.0]]))
+        let row = try XCTUnwrap(p.views[10]), label = try XCTUnwrap(p.views[11])
+        p.textRasters.ensureUrgent([label])
+        let coverageLayer = try XCTUnwrap(label.textRasterLayer as? CoverageLayer)
+        coverageLayer.displayIfNeeded()
+        XCTAssertNotNil(coverageLayer.contents)
+        p.apply(wireBatch([collections([(30, 30)])] + destroy([10, 11])
+            + [["op": "create", "id": 30, "kind": "view"], ["op": "children", "id": 1, "ids": [30]],
+               ["op": "frame", "id": 30, "x": 0.0, "y": 0.0, "w": 300.0, "h": 44.0]]))
+        XCTAssertTrue(row.isHidden, "unclaimed parked root is hidden by batch end")
+        XCTAssertNil(coverageLayer.contents, "unclaimed parked coverage layer is cleared by batch end")
+        XCTAssertNil(coverageLayer.coverage)
+    }
+
+    func testSvgRowRecyclesShapeLayerAndStaysInListRowsFastPath() throws {
+        let session = ExactApp.shared.makeSession(label: "pool-svg")
+        defer { session.destroy() }
+        let p = session.presenter
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        p.viewport.frame = window.bounds; window.addSubview(p.viewport); window.makeKeyAndVisible()
+        func svgOp(_ id: Int, uid: Int) -> [String: Any] {
+            ["op": "svg", "id": id, "scene": ["box": [0, 0, 16, 16], "t": [1, 0, 0, 1, 0, 0],
+             "els": [["id": uid, "o": 1, "n": id, "p": [0, 0, 0, 1, 16, 0, 1, 16, 16, 3],
+                      "f": [0, 128, 255, 255], "w": 0, "cap": 0, "join": 0, "ml": 4, "rule": 0, "dash": [Any](), "ph": 0]]]]
+        }
+        func firstShape(in layer: CALayer) -> CAShapeLayer? {
+            if let s = layer as? CAShapeLayer { return s }
+            for sub in layer.sublayers ?? [] { if let hit = firstShape(in: sub) { return hit } }
+            return nil
+        }
+        p.apply(wireBatch([collections([(10, 10)]),
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 10, "kind": "view"],
+            ["op": "create", "id": 11, "kind": "svg"],
+            ["op": "children", "id": 10, "ids": [11]], ["op": "children", "id": 1, "ids": [10]], ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 300.0, "h": 44.0],
+            ["op": "frame", "id": 11, "x": 0.0, "y": 0.0, "w": 16.0, "h": 16.0],
+            svgOp(11, uid: 101),
+            ["op": "content", "id": 1, "w": 300.0, "h": 2000.0]]))
+        let svgView = try XCTUnwrap(p.views[11])
+        let first = try XCTUnwrap(firstShape(in: svgView.layer))
+        let swap = wireBatch([collections([(20, 20)])] + destroy([10, 11])
+            + [["op": "create", "id": 20, "kind": "view"], ["op": "create", "id": 21, "kind": "svg"],
+               ["op": "children", "id": 20, "ids": [21]], ["op": "children", "id": 1, "ids": [20]],
+               ["op": "frame", "id": 20, "x": 0.0, "y": 44.0, "w": 300.0, "h": 44.0],
+               ["op": "frame", "id": 21, "x": 0.0, "y": 0.0, "w": 16.0, "h": 16.0],
+               svgOp(21, uid: 202)])
+        XCTAssertTrue(p.onlyListRows(swap), "row-local svg ops stay on the list-rows fast path")
+        p.apply(swap)
+        XCTAssertTrue(p.views[21] === svgView)
+        let second = try XCTUnwrap(firstShape(in: svgView.layer))
+        XCTAssertTrue(second === first, "identical recycled svg shape reuses its CAShapeLayer across fresh ids")
     }
 }
 

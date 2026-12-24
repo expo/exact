@@ -4,21 +4,22 @@
 import { streamed } from './http-body.js';
 import { answering, answers, isSignal, letGo, ownSignal, SOCKET_AND_FETCH } from './ts-fetch.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them: rt-link.js)
-const { clock, journal } = rt;
 import { failureCode, failureReason } from './shape.js';
-import { bodyFromRefusal, methodOf, readBodyFile } from './ts-body-from.js';
+import { bodyFile, bodyFromRefusal, methodOf, readBodyFile } from './ts-body-from.js';
 import { refuseStreamBody } from './uploads.js';
 
+// The runner's journal line (rt.js `say`).
+const say = line => rt.journal.push(`t=${rt.clock.now} ${line}`);
 const KINDS = ['Response', 'Network', 'Refused', 'Unsupported', 'Aborted', , , , , , 'Timeout'], said = new TextDecoder(), utf8 = new TextEncoder();
 // Hermes's checks and words on `init` (js/src/fetch.js `request`): a
 // refusal ends the stream with that message, which fails the answer.
-function request(input, init, redirect, protocols) {
+function request(input, init, from, redirect, protocols) {
   if (typeof init.exactStream !== 'function') throw new TypeError('exactStream maps each event to the answer: (event) => value');
   const independent = init.exactIndependentHttp?.maxResponseBytes;
   if (independent !== undefined && (!Number.isInteger(independent) || independent <= 0 || independent > 67108864))
     throw new TypeError('exactIndependentHttp.maxResponseBytes must be an integer from 1 to 67108864');
   // `exactBodyFrom` (LLP 1108 D6 R2): read as the stream opens (http-body.js).
-  const bodyFrom = init.exactBodyFrom === undefined ? undefined : init.exactBodyFrom, refusal = bodyFrom === undefined ? null : bodyFromRefusal(input, init);
+  const { path: bodyFrom, range: bodyRange } = bodyFile(from), refusal = from === undefined ? null : bodyFromRefusal(input, init, bodyFrom);
   if (refusal) throw new TypeError(refusal);
   // The transport takes a complete body, as Hermes's does.
   const body = init.body;
@@ -46,7 +47,7 @@ function request(input, init, redirect, protocols) {
   const streamOpen = init.exactStreamOpen; // LLP 1016.000 D12
   if (streamOpen !== undefined && streamOpen !== true && streamOpen !== false) throw new TypeError('exactStreamOpen is true or false');
   if (streamOpen && (upload || init.exactLongPoll !== undefined || (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)))) throw new TypeError('exactStreamOpen: only an HTTP event or byte stream takes exactStreamOpen');
-  return { method, url, signal, headers: [...new Headers(init.headers ?? request?.headers ?? [])], raw, bodyFrom, credentials: init.credentials ?? request?.credentials, cache: init.cache ?? request?.cache, mode: init.mode ?? request?.mode, redirect, maxResponseBytes: independent ?? 1048576, longPoll: longPollOf(init.exactLongPoll, method, url), upload, streamOpen: streamOpen === true, timeoutMs, idleTimeoutMs: idle, protocols };
+  return { method, url, signal, headers: [...new Headers(init.headers ?? request?.headers ?? [])], raw, bodyFrom, bodyRange, credentials: init.credentials ?? request?.credentials, cache: init.cache ?? request?.cache, mode: init.mode ?? request?.mode, redirect, maxResponseBytes: independent ?? 1048576, longPoll: longPollOf(init.exactLongPoll, method, url), upload, streamOpen: streamOpen === true, timeoutMs, idleTimeoutMs: idle, protocols };
 }
 // `exactUploadProgress` (LLP 1016.000 D10), as js/src/binary.js `uploadOf` checks it.
 function uploadOf(init, method, url, redirect) {
@@ -137,7 +138,7 @@ const publish = (operations, call) => onRefused => {
           transport.notifyWhenLow?.(x.data);
         } else {
           transport[x.op](x.data, x.reason);
-          journal.push(`t=${clock.now} socket ${x.op}: ${x.size} bytes (${x.owner.streamName})`);
+          say(`socket ${x.op}: ${x.size} bytes (${x.owner.streamName})`);
         }
       } catch (e) {
         if (hasData) transport.fail?.(e?.name === 'QuotaExceededError' || e?.name === 'InvalidStateError' ? 2 : 1, e?.message ?? String(e));
@@ -158,7 +159,7 @@ function later(call) {
   if (!batch) return; // the turn's end already took it
   call.laterOps = null;
   const go = publish(batch, call);
-  const said = why => journal.push(`t=${clock.now} answer ${call.name} failed: ${why}; socket frames were refused`);
+  const said = why => say(`answer ${call.name} failed: ${why}; socket frames were refused`);
   const refused = why => {
     if (call.unsent) call.unsent = call.unsent.filter(x => !batch.includes(x));
     discardSocketOps(batch, why);
@@ -248,9 +249,9 @@ function handle(transport, owner) {
 // (http-body.js `received`) through the mapper to the commit, and the stub
 // decode the mapper calls. A page with no agent has none of it.
 const gate = () => globalThis.exact?.streamGate;
-export function open({ input, init, redirect, protocols, origin }, conv, grantSet, deliver, controller, currentAsk) {
+export function open({ input, init, from, redirect, protocols, origin }, conv, grantSet, deliver, controller, currentAsk) {
   let req;
-  try { req = request(input, init, redirect, protocols); req.forced = !!controller.forced; req.origin = origin; } catch (e) { return Promise.resolve({ error: String(e?.message ?? e), code: failureCode(e), reason: failureReason(e) }); }
+  try { req = request(input, init, from, redirect, protocols); req.forced = !!controller.forced; req.origin = origin; } catch (e) { return Promise.resolve({ error: String(e?.message ?? e), code: failureCode(e), reason: failureReason(e) }); }
   // The caller's signal ends the stream too, before a body is read from a file
   // or after. The stream hears it, while it lasts, through a signal of its own
   // (ts-fetch.js `ownSignal`), whose abort event the app's listeners on the
@@ -264,7 +265,7 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
   // An HTTP body that is not events is a byte stream (http-body.js `readBytes`).
   const protocol = /^wss?:/i.test(req.url) ? { socket: transport => { socket = handle(transport, controller); controller.socket = transport; } } : { bytes: true };
   // A mapper call's replies are refused with the frame: the journal says so.
-  const refused = why => journal.push(`t=${clock.now} mapper ${controller.streamName} failed: ${why}; socket frames were refused`);
+  const refused = why => say(`mapper ${controller.streamName} failed: ${why}; socket frames were refused`);
   // `frame`: the socket's `open` or a `message`, which its mapper may answer
   // with replies on it (D7). They ride the frame's answer as effects
   // (rt.js `reply`), sent once its commit stands. A mapper that returns a
@@ -287,7 +288,7 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
     answering.call = null;
     // Settled once it has answered or its stream was let go: entropy is then refused (ts-fetch.js `answerOnly`).
     let ended = false;
-    const call = answering.mapperCall = { get settled() { return ended || frame && controller.dropped || controller.active?.() === false; } };
+    const call = answering.mapperCall = { mapper: true, get settled() { return ended || frame && controller.dropped || controller.active?.() === false; } };
     let ask;
     const withAsk = o => { if (ask) o.ask = ask; return o; };
     try {
@@ -365,7 +366,7 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
   const mapEnd = o => {
     gate()?.ended(controller.streamName);
     if (o.refused) return o;
-    if (o.close) journal.push(`t=${clock.now} socket close: ${o.close.code} ${o.close.reason} (${controller.streamName})`);
+    if (o.close) say(`socket close: ${o.close.code} ${o.close.reason} (${controller.streamName})`);
     const end = () => value(o.close ? { type: 'close', data: '', lastEventId: '', coalesced: 0, ...o.close } : o.kind
       ? { type: 'error', data: '', lastEventId: '', coalesced: 0, kind: KINDS[o.kind], message: said.decode(o.body), status: 0 }
       : req.upload ? { type: 'load', status: o.status, data: said.decode(o.body), lastEventId: '', coalesced: 0 }
@@ -384,7 +385,7 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
     if (!r || typeof r.then !== 'function') outerFinish(r);
     else controller.asyncMapper?.(r.then(v => outerFinish(v), e => outerFinish(failed(e))));
   };
-  return streamed(req, grantSet, timed, controller, (path, set) => readBodyFile(path, set, controller), protocol)
+  return streamed(req, grantSet, timed, controller, (path, set, range) => readBodyFile({ path, range }, set, controller), protocol)
     .then(o => finishEnd(o))
     .finally(() => heard?.removeEventListener('abort', abort));
 }

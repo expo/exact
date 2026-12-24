@@ -1,4 +1,4 @@
-//! AT-SPI for the Wayland window (LLP 1115.004 D11).
+//! AT-SPI for the desktop window (LLP 1115.004 D11).
 use super::Event;
 use accesskit::{ActivationHandler, TreeUpdate};
 use accesskit_winit::{Adapter, WindowEvent};
@@ -71,6 +71,7 @@ impl Access {
         window: &Window,
         title: &str,
         event: WindowEvent,
+        now_ms: f64,
     ) {
         match event {
             WindowEvent::InitialTreeRequested => {
@@ -85,7 +86,9 @@ impl Access {
             WindowEvent::ActionRequested(request) => {
                 self.sync(p, window, title);
                 if let Some(tree) = &self.tree {
-                    tree.action(p, request, super::input::SCROLL_LINE);
+                    p.person(now_ms, |p| {
+                        tree.action(p, request, super::input::SCROLL_LINE)
+                    });
                     self.sync(p, window, title);
                 }
             }

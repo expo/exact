@@ -1,6 +1,8 @@
 //! Finite strings: assignment admission differs from expression unification.
 use super::{checks, err, infer, Ref, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{EnumDecl, Expr};
+use exact_plan::Stdlib;
+use std::sync::Arc;
 
 /// A finite string vocabulary, optionally carrying the declared `enum Name`
 /// that introduced it (#2290).
@@ -17,16 +19,16 @@ pub struct EnumTy {
 
 impl EnumTy {
     /// An anonymous inline `enum<...>`.
-    pub fn unnamed(values: Vec<String>) -> Self {
-        Self { name: None, values }
+    pub fn unnamed(values: Vec<String>) -> Arc<Self> {
+        Arc::new(Self { name: None, values })
     }
 
     /// A top-level named `enum Name`.
-    pub fn named(name: String, values: Vec<String>) -> Self {
-        Self {
-            name: Some(name),
-            values,
-        }
+    pub fn named(decl: &EnumDecl) -> Arc<Self> {
+        Arc::new(Self {
+            name: Some(decl.name.clone()),
+            values: decl.values.iter().map(|(v, _)| v.clone()).collect(),
+        })
     }
 }
 
@@ -71,18 +73,15 @@ pub(super) fn declare(decls: &[EnumDecl], shapes: &mut Shapes) -> Result<(), Typ
                 decl.span,
             );
         }
-        shapes.enums.insert(
-            decl.name.clone(),
-            decl.values.iter().map(|(v, _)| v.clone()).collect(),
-        );
+        shapes.enums.insert(decl.name.clone(), EnumTy::named(decl));
     }
     Ok(())
 }
 
 /// Unify two finite vocabularies, preserving the declared name only when both
 /// sides carry the same name and member list.
-pub(super) fn unify(a: &EnumTy, b: &EnumTy) -> EnumTy {
-    if a.values == b.values && a.name == b.name {
+pub(super) fn unify(a: &Arc<EnumTy>, b: &Arc<EnumTy>) -> Arc<EnumTy> {
+    if a.name == b.name && a == b {
         return a.clone();
     }
     let mut values = a.values.clone();
@@ -120,9 +119,9 @@ pub(super) fn contains(ty: &Ty) -> bool {
     }
 }
 
-/// Check literal membership recursively, retaining declared constraints.
-/// Each child is inferred in its own context: mixed enum/literal lists may
-/// have widened during expression inference without becoming unsafe assignments.
+/// Only a widened literal can make an otherwise incompatible type fit an
+/// enum. Re-inferring every list item or `some` payload at each call would
+/// double the work per nesting level even for plain numbers.
 pub(super) fn accepts_expr(
     want: &Ty,
     expr: &Expr,
@@ -130,16 +129,20 @@ pub(super) fn accepts_expr(
     scope: &Scope,
     shapes: &Shapes,
 ) -> bool {
-    let child = |want: &Ty, expr: &Expr, scope: &Scope| {
-        infer(expr, scope, shapes).is_ok_and(|have| accepts_expr(want, expr, &have, scope, shapes))
-    };
+    checks::can_unify(want, have)
+        || (contains(want) && checks::can_unify(have, want) && narrows(want, expr, scope, shapes))
+}
+
+/// Inference checked every argument. Follow the values that widened to strings
+/// and use declared return types without checking those arguments again.
+fn narrows(want: &Ty, expr: &Expr, scope: &Scope, shapes: &Shapes) -> bool {
+    let fits = || infer(expr, scope, shapes).is_ok_and(|ty| checks::can_unify(want, &ty));
+    let child = |ty: &Ty, e: &Expr| narrows(ty, e, scope, shapes);
     match (want, expr) {
         (Ty::Enum(values), Expr::Str(value, _)) => values.contains(value),
-        (Ty::Option(inner), Expr::Some(value, _)) => child(inner, value, scope),
-        (Ty::List(inner), Expr::List(values, _)) => values.iter().all(|v| child(inner, v, scope)),
-        (_, Expr::Ternary(_, a, b, _)) if contains(want) => {
-            child(want, a, scope) && child(want, b, scope)
-        }
+        (Ty::Option(inner), Expr::Some(value, _)) => child(inner, value),
+        (Ty::List(inner), Expr::List(values, _)) => values.iter().all(|v| child(inner, v)),
+        (_, Expr::Ternary(_, a, b, _)) => child(want, a) && child(want, b),
         (
             _,
             Expr::Match {
@@ -149,28 +152,47 @@ pub(super) fn accepts_expr(
                 none,
                 ..
             },
-        ) if contains(want) => {
+        ) => {
             let Ok(Ty::Option(inner)) = infer(subject, scope, shapes) else {
                 return false;
             };
             let mut inner_scope = scope.clone();
             inner_scope.push(vec![(var.clone(), Ref::Local(0), *inner)]);
-            child(want, some, &inner_scope) && child(want, none, scope)
+            narrows(want, some, &inner_scope, shapes) && child(want, none)
         }
         (
             _,
             Expr::Let {
                 name, value, body, ..
             },
-        ) if contains(want) => {
+        ) => {
             let Ok(t) = infer(value, scope, shapes) else {
                 return false;
             };
             let mut inner_scope = scope.clone();
             inner_scope.push(vec![(name.clone(), Ref::Local(0), t)]);
-            child(want, body, &inner_scope)
+            narrows(want, body, &inner_scope, shapes)
         }
-        _ => checks::can_unify(want, have),
+        (_, Expr::Call(name, args, _)) if !args.is_empty() => {
+            if let Some((_, ty)) = shapes.fns.get(name) {
+                return checks::can_unify(want, ty);
+            }
+            // Only these list operations retain their input items.
+            match (want, Stdlib::from_name(name)) {
+                (Ty::List(_), Some(Stdlib::Concat)) => args.iter().all(|a| child(want, a)),
+                (Ty::List(_), Some(Stdlib::Slice | Stdlib::Filter | Stdlib::SortBy)) => {
+                    child(want, &args[0])
+                }
+                (Ty::List(_), Some(Stdlib::Flat)) => {
+                    child(&Ty::List(Box::new(want.clone())), &args[0])
+                }
+                (Ty::Option(inner), Some(Stdlib::First | Stdlib::At)) => {
+                    child(&Ty::List(inner.clone()), &args[0])
+                }
+                _ => fits(),
+            }
+        }
+        _ => fits(),
     }
 }
 
@@ -259,7 +281,7 @@ pub(super) fn check_authored_root(
         );
         let scope = types.component_scope(&expanded.root, &types.components[0]);
         super::uses::check_uses(&root.view, &scope, types, file, &mut source);
-        for b in &root.provides {
+        for b in root.provides.iter().chain(&root.exposes) {
             source.keep(infer(&b.expr, &scope, &types.shapes));
         }
         for error in source.errors {
@@ -272,26 +294,38 @@ pub(super) fn check_authored_root(
 }
 
 /// An assignment diagnostic keeps the rejected literal visible through wrappers.
-pub(super) fn assignment_error(target: &str, want: &Ty, expr: &Expr, have: &Ty) -> String {
+pub(super) fn assignment_error(
+    target: &str,
+    want: &Ty,
+    expr: &Expr,
+    have: &Ty,
+    shapes: &Shapes,
+) -> String {
     format!(
         "`{target}` is `{want}`, cannot assign `{have}`{}",
-        rejection(want, expr)
+        rejection(want, expr, shapes)
     )
 }
 
 /// A state's initializer that does not fit its declared type, worded as an
 /// assignment's refusal is.
-pub(super) fn initializer_error(state: &str, want: &Ty, expr: &Expr, have: &Ty) -> String {
+pub(super) fn initializer_error(
+    state: &str,
+    want: &Ty,
+    expr: &Expr,
+    have: &Ty,
+    shapes: &Shapes,
+) -> String {
     format!(
         "state `{state}` is declared `{want}`, and its initializer is `{have}`{}: start it from a value of the declared type, or declare the type it holds",
-        rejection(want, expr)
+        rejection(want, expr, shapes)
     )
 }
 
 /// The literal in `expr` that `want`'s enum refuses, and the member it most
 /// plausibly misspells, as a clause to append; empty when there is none.
-pub(super) fn rejection(want: &Ty, expr: &Expr) -> String {
-    let Some((value, members)) = rejected(want, expr) else {
+pub(super) fn rejection(want: &Ty, expr: &Expr, shapes: &Shapes) -> String {
+    let Some((value, members)) = rejected(want, expr, shapes) else {
         return String::new();
     };
     let mut clause = format!("; {value:?} is not a declared member");
@@ -301,16 +335,155 @@ pub(super) fn rejection(want: &Ty, expr: &Expr) -> String {
     clause
 }
 
-fn rejected<'a>(want: &'a Ty, expr: &'a Expr) -> Option<(&'a str, &'a [String])> {
+fn rejected<'a>(want: &'a Ty, expr: &'a Expr, shapes: &Shapes) -> Option<(&'a str, &'a [String])> {
     match (want, expr) {
         (Ty::Enum(values), Expr::Str(value, _)) if !values.contains(value) => Some((value, values)),
-        (Ty::Option(inner), Expr::Some(value, _)) => rejected(inner, value),
-        (Ty::List(inner), Expr::List(values, _)) => values.iter().find_map(|v| rejected(inner, v)),
-        (_, Expr::Ternary(_, a, b, _)) => rejected(want, a).or_else(|| rejected(want, b)),
-        (_, Expr::Match { some, none, .. }) => {
-            rejected(want, some).or_else(|| rejected(want, none))
+        (Ty::Option(inner), Expr::Some(value, _)) => rejected(inner, value, shapes),
+        (Ty::List(inner), Expr::List(..) | Expr::Call(..)) => rejected_item(inner, expr, shapes),
+        (Ty::Option(inner), Expr::Call(name, args, _))
+            if matches!(list_call(name, shapes), Some(Stdlib::First | Stdlib::At)) =>
+        {
+            rejected_item(inner, args.first()?, shapes)
         }
-        (_, Expr::Let { body, .. }) => rejected(want, body),
+        (_, Expr::Ternary(_, a, b, _)) => {
+            rejected(want, a, shapes).or_else(|| rejected(want, b, shapes))
+        }
+        (_, Expr::Match { some, none, .. }) => {
+            rejected(want, some, shapes).or_else(|| rejected(want, none, shapes))
+        }
+        (_, Expr::Let { body, .. }) => rejected(want, body, shapes),
         _ => None,
+    }
+}
+
+/// The refused literal among the items of the list `expr`, written out or
+/// kept by a list call, for a list of `item`s.
+fn rejected_item<'a>(
+    item: &'a Ty,
+    expr: &'a Expr,
+    shapes: &Shapes,
+) -> Option<(&'a str, &'a [String])> {
+    match expr {
+        Expr::List(values, _) => values.iter().find_map(|v| rejected(item, v, shapes)),
+        Expr::Call(name, args, _) => match list_call(name, shapes)? {
+            Stdlib::Concat => args.iter().find_map(|a| rejected_item(item, a, shapes)),
+            Stdlib::Slice | Stdlib::Filter | Stdlib::SortBy => {
+                rejected_item(item, args.first()?, shapes)
+            }
+            Stdlib::Flat => match args.first()? {
+                Expr::List(lists, _) => lists.iter().find_map(|l| rejected_item(item, l, shapes)),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The roster function `name(…)` calls, unless an app's `fn` takes the name.
+fn list_call(name: &str, shapes: &Shapes) -> Option<Stdlib> {
+    Stdlib::from_name(name).filter(|_| !shapes.fns.contains_key(name))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn nested_arguments_are_inferred_once() {
+        for (ty, v) in [("number", "0"), ("Kind", r#""a""#)] {
+            let expr = (0..8).fold(v.to_owned(), |x, _| format!("read(some([{x}, {v}]))"));
+            let source = format!("enum Kind\n  \"a\"\nfn read(xs: option<{ty}[]>): {ty} = {v}\ncomponent App\n  derive n = {expr}\n  view\n    text \"x\"\n");
+            let file = contract_syntax::parse(&source).unwrap();
+            let shapes = crate::Shapes::from_decls(&file);
+            let expr = &file.components[0].derives[0].expr;
+            crate::INFER_CALLS.set(0);
+            let result = crate::infer(expr, &crate::Scope::default(), &shapes).unwrap();
+            assert_eq!(result.to_string(), ty);
+            if let crate::Ty::Enum(kind) = result {
+                assert!(std::sync::Arc::ptr_eq(&kind, &shapes.enums["Kind"]));
+            }
+            assert_eq!(crate::INFER_CALLS.get(), expr.walk().count());
+        }
+    }
+
+    fn check(body: &str) -> Result<(), Vec<crate::TypeError>> {
+        let source = format!("enum Kind\n  \"apple\"\n  \"b\"\n{body}");
+        let file = contract_syntax::parse(&source).unwrap();
+        crate::check_all(&file, false, |_| false, None).map(|_| ())
+    }
+
+    fn component(states: &str) -> String {
+        format!("component App\n{states}  view\n    text \"x\"\n")
+    }
+
+    #[test]
+    fn a_list_call_keeping_member_literals_is_an_enum_list() {
+        let append = "  state ks: Kind[] = []\n  action add()\n    ks = ks.concat([\"apple\"])\n";
+        let fn_return = "fn withA(ks: Kind[]): Kind[] = ks.concat([\"apple\"])\n";
+        let mut sources = vec![component(append), fn_return.to_owned() + &component("")];
+        for init in [
+            r#"["apple", "b"].filter(x => x != "b")"#,
+            r#"sortBy(["b", "apple"], x => x)"#,
+            r#"["b", "apple"].slice(1)"#,
+            r#"["apple"].concat(["b"])"#,
+            r#"[].concat(["apple"])"#,
+            r#"[["apple"], ["b"]].flat()"#,
+        ] {
+            sources.push(component(&format!("  state ks: Kind[] = {init}\n")));
+        }
+        for init in [r#"first(["apple", "b"])"#, r#"["apple", "b"].at(1)"#] {
+            sources.push(component(&format!("  state k: option<Kind> = {init}\n")));
+        }
+        for source in sources {
+            assert!(check(&source).is_ok(), "{source}\n{:?}", check(&source));
+        }
+    }
+
+    #[test]
+    fn a_list_call_keeping_a_non_member_literal_names_it() {
+        // What is not a member literal stays refused: a computed string, a
+        // `string[]`, and an app's own `fn concat`, whose arguments are not
+        // what it returns and so are not named.
+        for (fns, init) in [
+            ("", r#"["apple"].concat(["apple" + "!"])"#),
+            ("", r#"["apple"].concat("a,b".split(","))"#),
+            (
+                "fn concat(xs: string[], ys: string[]): string[] = [\"apple\"]\n",
+                r#"concat(["aple"], [])"#,
+            ),
+        ] {
+            let source = fns.to_owned() + &component(&format!("  state ks: Kind[] = {init}\n"));
+            let errors = check(&source).expect_err(init);
+            assert_eq!(errors[0].id, "type-state-initializer", "{errors:?}");
+            assert!(
+                !errors[0].message.contains("not a declared member"),
+                "{errors:?}"
+            );
+        }
+        for (body, id) in [
+            (
+                "  state ks: Kind[] = []\n  action add()\n    ks = ks.concat([\"aple\"])\n",
+                "type-assign",
+            ),
+            (
+                "  state ks: Kind[] = [\"b\"].concat([\"aple\"]).slice(0)\n",
+                "type-state-initializer",
+            ),
+            (
+                "  state ks: Kind[] = [[\"b\"], [\"aple\"]].flat()\n",
+                "type-state-initializer",
+            ),
+            (
+                "  state k: option<Kind> = first([\"aple\"])\n",
+                "type-state-initializer",
+            ),
+        ] {
+            let errors = check(&component(body)).expect_err(body);
+            assert_eq!(errors[0].id, id, "{errors:?}");
+            let message = &errors[0].message;
+            assert!(
+                message.contains(r#""aple" is not a declared member; did you mean "apple"?"#),
+                "{message}"
+            );
+        }
     }
 }

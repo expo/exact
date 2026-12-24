@@ -3,21 +3,25 @@
 //! state as HTML's `input` then `change`.
 use super::*;
 
-/// Fixed geometry used by Linux's own painters. Text-bearing controls are
-/// measured from their painted labels in `size_controls` instead.
-fn fixed_painted_size(kind: exact_kernel::ControlKind) -> Option<(f32, f32)> {
+/// Fixed geometry used by painted non-neutral fallbacks. Text-bearing controls
+/// are measured from their painted labels in `size_controls` instead.
+fn fixed_painted_size(
+    kind: exact_kernel::ControlKind,
+    control_size: exact_kernel::ControlSize,
+) -> Option<(f32, f32)> {
     if kernel_sized(kind) {
         return None;
     }
+    let scale = exact_kernel::control::size_scale(control_size);
     match kind {
         exact_kernel::ControlKind::Checkbox | exact_kernel::ControlKind::Radio => {
-            Some((13.0, 13.0))
+            Some((13.0 * scale, 13.0 * scale))
         }
-        exact_kernel::ControlKind::Switch => Some((38.0, 22.0)),
+        exact_kernel::ControlKind::Switch => Some((38.0 * scale, 22.0 * scale)),
         // Linux's file picker activation is native, but its visible control
         // is the same painted square as a checkbox until the picker opens.
-        exact_kernel::ControlKind::File => Some((13.0, 13.0)),
-        exact_kernel::ControlKind::Range => Some((129.0, 16.0)),
+        exact_kernel::ControlKind::File => Some((13.0 * scale, 13.0 * scale)),
+        exact_kernel::ControlKind::Range => Some((129.0, 16.0 * scale)),
         _ => None,
     }
 }
@@ -38,13 +42,40 @@ impl<D: DataSource> Presenter<D> {
     /// refuses the toggle leaves it where it was; an unbound one keeps its
     /// own state here.
     pub(crate) fn toggle_control(&mut self, id: ViewId, now_ms: f64) -> bool {
-        let press = self
-            .host
+        let press = self.control_press_target(id);
+        self.toggle_control_with_press(id, now_ms, press, false)
+    }
+
+    fn control_press_target(&self, id: ViewId) -> Option<ViewId> {
+        self.host
             .runner()
             .handlers_of(id)
             .contains(&EventKind::Press)
-            .then_some(id);
-        self.toggle_control_with_press(id, now_ms, press, false)
+            .then_some(id)
+    }
+
+    pub(crate) fn press_control_at(
+        &mut self,
+        id: ViewId,
+        point: (f32, f32),
+        now_ms: f64,
+        click: Option<ViewId>,
+        mouse_click: bool,
+    ) -> bool {
+        let target = if mouse_click {
+            click
+        } else {
+            self.control_press_target(id)
+        };
+        let control = self.host.kernel().node(id).map(|node| node.key);
+        if self.press_range(id, point) {
+            if let Some(target) = target.filter(|_| control.is_some_and(|key| self.input_live(key)))
+            {
+                self.dispatch_press(target, now_ms, true);
+            }
+            return true;
+        }
+        self.click_control(id, now_ms, target, mouse_click)
     }
 
     /// Whether a date or time control's press opens the platform's picker:
@@ -78,26 +109,27 @@ impl<D: DataSource> Presenter<D> {
         if !clicks {
             return false;
         }
-        let press = (self.host.runner().handlers_of(id))
-            .contains(&EventKind::Press)
-            .then_some(id);
-        self.click_control(id, now_ms, press, false)
+        self.click_control(id, now_ms, self.control_press_target(id), false)
     }
 
-    /// A click at `id`, a control: its `press` (a pointer's when
-    /// `pointer`), then its default action.
+    /// Activate a control and deliver its `press`. Direct taps carry their release point.
     pub(crate) fn click_control(
         &mut self,
         id: ViewId,
         now_ms: f64,
         press: Option<ViewId>,
-        pointer: bool,
+        mouse_click: bool,
     ) -> bool {
         use exact_kernel::ControlKind;
         let Some(node) = self.host.kernel().node(id) else {
             return false;
         };
         let kind = ControlKind::of(node.node_type, node.props);
+        let pointed = mouse_click || self.press_point.is_some();
+        if kind == Some(ControlKind::Radio) {
+            self.activate_radio(id, now_ms, press, pointed);
+            return true;
+        }
         if matches!(
             kind,
             Some(
@@ -112,18 +144,20 @@ impl<D: DataSource> Presenter<D> {
                 return true;
             }
             let key = node.key;
-            self.dispatch_control_press(press, now_ms, pointer);
-            // Picker and menu defaults read the committed control, which its
-            // click may have removed, disabled or replaced.
-            let Some(node) = self.host.kernel().node_by_key(key).filter(|node| {
-                node.props.bool(PropId::Disabled) != Some(true)
-                    && ControlKind::of(node.node_type, node.props) == kind
-            }) else {
-                return true;
-            };
-            return self.toggle_control_with_press(node.id, now_ms, None, false);
+            return self.defer_role_recovery(|p| {
+                p.dispatch_control_press(press, now_ms, pointed);
+                // Picker and menu defaults read the committed control, which its
+                // click may have removed, disabled or replaced.
+                let Some(node) = p.host.kernel().node_by_key(key).filter(|node| {
+                    node.props.bool(PropId::Disabled) != Some(true)
+                        && ControlKind::of(node.node_type, node.props) == kind
+                }) else {
+                    return true;
+                };
+                p.toggle_control_with_press(node.id, now_ms, None, false)
+            });
         }
-        self.toggle_control_with_press(id, now_ms, press, pointer)
+        self.toggle_control_with_press(id, now_ms, press, mouse_click)
     }
 
     fn toggle_control_with_press(
@@ -133,6 +167,7 @@ impl<D: DataSource> Presenter<D> {
         press: Option<ViewId>,
         mouse_click: bool,
     ) -> bool {
+        self.advance_overdue(now_ms);
         let Some(node) = self.host.kernel().node(id) else {
             return false;
         };
@@ -180,7 +215,7 @@ impl<D: DataSource> Presenter<D> {
         if exact_kernel::ControlKind::of(node.node_type, node.props)
             == Some(exact_kernel::ControlKind::Radio)
         {
-            self.activate_radio(id, now_ms, if mouse_click { press } else { None });
+            self.check_radio(id, now_ms);
             return true;
         }
         let bound = node.props.bool(PropId::Checked);
@@ -192,26 +227,28 @@ impl<D: DataSource> Presenter<D> {
         }
         self.dirty = true;
         // HTML checks the control before click, then emits input and change.
-        let mut dispatched = self.dispatch_control_press(press, now_ms, mouse_click);
-        for (event, kind) in [
-            (Event::Input(on.into()), EventKind::Input),
-            (Event::Change(on.into()), EventKind::Change),
-        ] {
-            if let Some(e) = dispatched.then(|| self.blur_disabled_now()).flatten() {
-                eprintln!("exact: {e}");
-            }
-            if self.host.runner().handlers_of(id).contains(&kind) {
-                if let Some(e) = self.host.dispatch_at(id, event, now_ms) {
+        self.defer_role_recovery(|p| {
+            let mut dispatched = p.dispatch_control_press(press, now_ms, mouse_click);
+            for (event, kind) in [
+                (Event::Input(on.into()), EventKind::Input),
+                (Event::Change(on.into()), EventKind::Change),
+            ] {
+                if let Some(e) = dispatched.then(|| p.blur_disabled_now()).flatten() {
                     eprintln!("exact: {e}");
                 }
-                dispatched = true;
+                if p.host.runner().handlers_of(id).contains(&kind) {
+                    if let Some(e) = p.host.dispatch_at(id, event, now_ms) {
+                        eprintln!("exact: {e}");
+                    }
+                    dispatched = true;
+                }
             }
-        }
-        if dispatched {
-            if let Some(e) = self.after_commit() {
-                eprintln!("exact: {e}");
+            if dispatched {
+                if let Some(e) = p.after_commit() {
+                    eprintln!("exact: {e}");
+                }
             }
-        }
+        });
         true
     }
 
@@ -228,7 +265,8 @@ impl<D: DataSource> Presenter<D> {
             self.dispatch_press(target, now_ms, true);
             return true;
         }
-        let press = self.press_event(false);
+        let sample = self.press_point.take();
+        let press = pointer::press_event(sample, self.modifiers());
         if let Some(e) = self.host.dispatch_at(target, press, now_ms) {
             eprintln!("exact: {e}");
         }
@@ -333,34 +371,41 @@ impl<D: DataSource> Presenter<D> {
         value: &str,
         kinds: &[EventKind],
     ) -> Result<String, String> {
-        self.close_menu();
+        // A select's open list closes when the select commits a value; a
+        // value another control commits leaves it open.
+        if self.menu == Some(id) || self.select_surface() == Some(id) {
+            self.close_menu();
+        }
         let now = self.host.now();
+        self.advance_overdue(now);
         let before = self.chosen.get(&id).cloned();
         // Watched from here: a commit of these actions that writes the value ends the watch.
-        self.host.values.watch(id, Some(self.bound_text(id)));
-        let mut error = None;
-        let mut dispatched = false;
-        // What `change` carries: the value the control shows after its
-        // `input`, as the web's `change` reads the element that action left.
-        let mut carried = std::borrow::Cow::Borrowed(value);
-        for &kind in kinds {
-            let event = match kind {
-                EventKind::Input => Event::Input(value.into()),
-                _ => Event::Change((&*carried).into()),
-            };
-            // A control its input disabled loses the focus before its change.
-            if dispatched {
-                error = error.or(self.blur_disabled_now());
-            }
-            if self.host.runner().handlers_of(id).contains(&kind) {
-                error = error.or(self.host.dispatch_at(id, event, now));
-                dispatched = true;
-                if kind == EventKind::Input && !self.host.values.watching(id) {
-                    carried = self.bound_text(id).into();
+        self.host.watch_value(id);
+        let (error, after) = self.defer_role_recovery(|p| {
+            let mut error = None;
+            let mut dispatched = false;
+            // What `change` carries: the value the control shows after its
+            // `input`, as the web's `change` reads the element that action left.
+            let mut carried = std::borrow::Cow::Borrowed(value);
+            for &kind in kinds {
+                let event = match kind {
+                    EventKind::Input => Event::Input(value.into()),
+                    _ => Event::Change((&*carried).into()),
+                };
+                // A control its input disabled loses the focus before its change.
+                if dispatched {
+                    error = error.or(p.blur_disabled_now());
+                }
+                if p.host.runner().handlers_of(id).contains(&kind) {
+                    error = error.or(p.host.dispatch_at(id, event, now));
+                    dispatched = true;
+                    if kind == EventKind::Input && !p.host.values.watching(id) {
+                        carried = p.bound_text(id).into();
+                    }
                 }
             }
-        }
-        let after = self.after_commit();
+            (error, p.after_commit())
+        });
         let committed = !self.host.values.watching(id);
         if let Some(e) = error.or(after) {
             return Err(e);
@@ -370,11 +415,11 @@ impl<D: DataSource> Presenter<D> {
         // until its bound value changes, as the web build's does
         // (`paint::control::choice`; kanban2 #5).
         if shown != value && !committed {
-            self.host.values.watch(id, Some(shown.clone()));
+            self.host.watch_value(id);
             self.chosen.insert(id, (value.to_owned(), shown.clone()));
             shown = value.to_owned();
         } else {
-            self.host.values.watch(id, None);
+            self.host.unwatch_value(id);
             self.chosen.remove(&id);
         }
         // A choice nothing binds shows without a commit.
@@ -396,13 +441,19 @@ impl<D: DataSource> Presenter<D> {
     /// menu longer than the room on either side takes the roomier and
     /// scrolls, as WinUI's `ComboBox` and Android's `Spinner` hold theirs to
     /// the window.
-    fn menu_geometry(&self) -> Option<(ViewId, crate::paint::control::MenuPaint)> {
+    pub(super) fn menu_geometry(
+        &self,
+    ) -> Option<(crate::paint::control::MenuPaint, display_frame::WitnessMenu)> {
         use crate::paint::control::{accent, MenuPaint, MENU_PAD};
         let id = self.menu?;
-        let node = self.host.kernel().node(id)?;
+        if !self.select_list_allowed(id) {
+            return None;
+        }
+        let kernel = self.host.kernel();
+        let node = kernel.node(id)?;
         let b = self.boxes.iter().find(|b| b.id == id)?;
         let style = node.computed_style(exact_kernel::StyleMask::INHERITED);
-        let choices = self.host.kernel().select_choices(id);
+        let choices = kernel.select_choices(id);
         let mut text = self.text.borrow_mut();
         let mut width = b.rect.2;
         let mut row = 0f32;
@@ -434,46 +485,47 @@ impl<D: DataSource> Presenter<D> {
             height = full.min(self.viewport.1);
         }
         let top = top.clamp(0.0, (self.viewport.1 - height).max(0.0));
-        Some((
-            id,
-            MenuPaint {
-                rect: (x.min(self.viewport.0 - width).max(0.0), top, width, height),
-                row,
-                offset: self.menu_scroll.clamp(0.0, full - height),
-                chosen: self.menu_row.or_else(|| self.selected_row(id)),
-                rows: choices.into_iter().map(|c| (c.label, c.disabled)).collect(),
-                // In the select's scheme (LLP 1034 §8), else the app's.
-                accent: accent(&node, node.color_scheme_dark().unwrap_or(self.brush.dark)),
-                style,
-            },
-        ))
+        let left = x.min(self.viewport.0 - width).max(0.0);
+        let offset = self.menu_scroll.clamp(0.0, full - height);
+        let rect = (left, top, width, height);
+        let witness = display_frame::WitnessMenu {
+            select: id,
+            key: node.key,
+            serial: self.top.menu_serial,
+            rect,
+            row,
+            offset,
+            rows: choices
+                .iter()
+                .map(|c| (c.view, kernel.node(c.view).expect("choice node exists").key))
+                .collect(),
+        };
+        let paint = MenuPaint {
+            serial: self.top.menu_serial,
+            rect,
+            row,
+            offset,
+            chosen: self.menu_row.or_else(|| self.selected_row(id)),
+            rows: choices.into_iter().map(|c| (c.label, c.disabled)).collect(),
+            // In the select's scheme (LLP 1034 §8), else the app's.
+            accent: accent(&node, node.color_scheme_dark().unwrap_or(self.brush.dark)),
+            style,
+        };
+        Some((paint, witness))
     }
 
     pub(crate) fn menu_paint(&self) -> Option<crate::paint::control::MenuPaint> {
-        self.menu_geometry().map(|(_, m)| m)
+        self.menu_geometry().map(|(menu, _)| menu)
     }
 
-    /// A press while a menu is open: a row chooses it, anywhere else only
-    /// closes the menu, as a light-dismiss popup does. `None` when no menu
-    /// is open.
-    pub(crate) fn menu_press(&mut self, x: f32, y: f32) -> Option<ViewId> {
-        let (id, menu) = self.menu_geometry().or_else(|| {
-            self.close_menu();
-            None
-        })?;
+    /// Activate a painted option or dismiss its list.
+    pub(crate) fn menu_press(&mut self, choice: Option<exact_kernel::Choice>) -> Option<ViewId> {
+        let id = self.live_painted_menu()?;
         self.close_menu();
-        let (mx, my, mw, mh) = menu.rect;
-        let row = ((y - my - crate::paint::control::MENU_PAD + menu.offset) / menu.row).floor();
-        let inside = x >= mx && x < mx + mw && y >= my && y < my + mh;
-        if inside && row >= 0.0 && (row as usize) < menu.rows.len() {
-            let (_, disabled) = &menu.rows[row as usize];
-            if !disabled {
-                let value = self.host.kernel().select_choices(id)[row as usize]
-                    .value
-                    .clone();
-                if let Err(e) = self.set_control_value(id, &value) {
-                    self.host.log(format!("select: {e}"));
-                }
+        self.alert_close_hints(choice.as_ref().map(|_| id), 0, self.host.now());
+        if let Some(choice) = choice {
+            if let Err(e) = self.set_control_value(id, &choice.value) {
+                self.host.log(format!("select: {e}"));
             }
         }
         Some(id)
@@ -508,7 +560,7 @@ impl<D: DataSource> Presenter<D> {
                     sizes.push((id, crate::paint::neutral::file_size(&mut text, &node)));
                     continue;
                 }
-                if let Some(size) = fixed_painted_size(kind) {
+                if let Some(size) = fixed_painted_size(kind, node.style.control_size) {
                     sizes.push((id, size));
                     continue;
                 }
@@ -591,11 +643,13 @@ impl<D: DataSource> Presenter<D> {
                 if h == 0.0 {
                     h = style.font_size * 1.2;
                 }
-                let high = (h + 32.0).max(crate::paint::material::height());
+                let size = node.style.control_size;
+                let high = (h + 2.0 * crate::paint::material::inset_for(size))
+                    .max(crate::paint::material::height_for(size));
                 sizes.push((
                     id,
                     (
-                        (w + crate::paint::material::with_icon()).ceil(),
+                        (w + crate::paint::material::with_icon_for(size)).ceil(),
                         high.ceil(),
                     ),
                 ));
@@ -894,27 +948,48 @@ mod tests {
 
     #[test]
     fn fixed_controls_report_the_geometry_linux_paints() {
+        let medium = exact_kernel::ControlSize::Medium;
         assert_eq!(
-            fixed_painted_size(ControlKind::Checkbox),
+            fixed_painted_size(ControlKind::Checkbox, medium),
             Some((13.0, 13.0))
         );
-        assert_eq!(fixed_painted_size(ControlKind::Radio), Some((13.0, 13.0)));
-        assert_eq!(fixed_painted_size(ControlKind::Switch), Some((38.0, 22.0)));
-        assert_eq!(fixed_painted_size(ControlKind::File), Some((13.0, 13.0)));
-        assert_eq!(fixed_painted_size(ControlKind::Range), Some((129.0, 16.0)));
-        assert_eq!(fixed_painted_size(ControlKind::Select), None);
-        assert_eq!(fixed_painted_size(ControlKind::Date), None);
-        assert_eq!(fixed_painted_size(ControlKind::Time), None);
-        assert_eq!(fixed_painted_size(ControlKind::DateTimeLocal), None);
         assert_eq!(
-            fixed_painted_size(ControlKind::Progress),
+            fixed_painted_size(ControlKind::Radio, medium),
+            Some((13.0, 13.0))
+        );
+        assert_eq!(
+            fixed_painted_size(ControlKind::Switch, medium),
+            Some((38.0, 22.0))
+        );
+        assert_eq!(
+            fixed_painted_size(ControlKind::File, medium),
+            Some((13.0, 13.0))
+        );
+        assert_eq!(
+            fixed_painted_size(ControlKind::Range, medium),
+            Some((129.0, 16.0))
+        );
+        assert_eq!(fixed_painted_size(ControlKind::Select, medium), None);
+        assert_eq!(fixed_painted_size(ControlKind::Date, medium), None);
+        assert_eq!(fixed_painted_size(ControlKind::Time, medium), None);
+        assert_eq!(fixed_painted_size(ControlKind::DateTimeLocal, medium), None);
+        assert_eq!(
+            fixed_painted_size(ControlKind::Progress, medium),
             None,
             "the kernel's 20 × 20"
         );
         assert_eq!(
-            fixed_painted_size(ControlKind::ProgressBar),
+            fixed_painted_size(ControlKind::ProgressBar, medium),
             None,
             "the kernel's `10em` by `1em`, under the plan's `width: 100%`"
+        );
+        assert_eq!(
+            fixed_painted_size(ControlKind::Range, exact_kernel::ControlSize::Small),
+            Some((129.0, 14.0))
+        );
+        assert_eq!(
+            fixed_painted_size(ControlKind::Checkbox, exact_kernel::ControlSize::Large),
+            Some((14.625, 14.625))
         );
     }
 
@@ -1016,7 +1091,7 @@ mod material_type_tests;
 
 #[cfg(test)]
 #[path = "range_tests.rs"]
-mod range_tests;
+pub(super) mod range_tests;
 
 #[cfg(test)]
 #[path = "select_tests.rs"]

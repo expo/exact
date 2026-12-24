@@ -7,12 +7,12 @@
 //! `AlertDialog`, `DropdownMenu`, `DropdownMenuItem`), in the device's
 //! colours.
 //!
-//! Lengths are dp, which are this host's points. Type is sp, a point times
-//! the person's font scale, taken linearly: Android's own scaling is
-//! non-linear above 100%, and comes with the reported type ramp (D4, S2).
+//! Lengths are dp. Android converts text sizes and line heights from sp
+//! independently, including at nonlinear font scales (D4).
 //! An alert uses the platform face unless its own family is written (LLP 1104 D4).
 use super::shape::{Entry, MenuSurface, Plan, Row};
 use crate::paint::{rgba, Backend, Rect4, Shape};
+use crate::presenter::device::TextScale;
 use crate::text::{Paragraph, RunPaint, TextEngine};
 use exact_kernel::style::roles;
 use exact_kernel::{ColorValue, Direction, StyleProps, SymbolSet, TextAlign, ViewId, WhiteSpace};
@@ -118,7 +118,7 @@ const MENU_HEADER: f32 = 32.0;
 pub(in crate::presenter) const STATE_LAYER: f32 = 0.10;
 
 /// What a surface's look depends on besides what it says.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Inputs {
     /// The scheme is dark.
     pub dark: bool,
@@ -127,7 +127,7 @@ pub struct Inputs {
     /// The system contrast theme, independent of light or dark appearance.
     pub contrast: Option<crate::presenter::ContrastPalette>,
     /// The person's font scale.
-    pub font_scale: f32,
+    pub font_scale: TextScale,
     /// Bold Text applies to the surface's default system font.
     pub bold_text: bool,
     /// The window it is shown over, points.
@@ -139,7 +139,7 @@ pub struct Inputs {
 
 /// One thing a surface draws, in its own points.
 enum Item {
-    Text(Rc<Paragraph>, (f32, f32), [u8; 4], ViewId),
+    Text(Rc<Paragraph>, (f32, f32), [u8; 4], ViewId, Option<Rect4>),
     Rule(Rect4, [u8; 4]),
     Symbol(String, Rect4, [u8; 4], Direction),
 }
@@ -176,6 +176,19 @@ impl Target {
     }
 }
 
+/// What a translucent menu with a `backdrop-filter` blur stands on: the
+/// blur its window gives what is behind it, a standard deviation in points,
+/// and the opaque ground the shell puts under it where the window cannot
+/// blur (before Android 12, or with the system's cross-window blur off), so
+/// the menu then looks as it does without the blur.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Backdrop {
+    /// The blur's standard deviation, points.
+    pub blur: f32,
+    /// The ground under the container without the blur: `SurfaceContainer`.
+    pub ground: [u8; 4],
+}
+
 /// A surface measured: its size, its container and what it draws.
 pub struct Layout {
     /// Width and height, points.
@@ -198,13 +211,16 @@ pub struct Layout {
     symbol_weight: u16,
     /// Authored non-uniform or elliptical `border-radius` fell back to 4 dp.
     pub(in crate::presenter) non_uniform_radius: bool,
+    /// A translucent Android menu's `backdrop-filter` blur and the ground
+    /// under it where its window cannot blur; none for every other surface.
+    pub backdrop: Option<Backdrop>,
 }
 
 pub(in crate::presenter) fn paragraph(
     engine: &mut TextEngine,
     text: &str,
     Type(size, line, weight, tracking): Type,
-    scale: f32,
+    scale: &TextScale,
     width: Option<f32>,
 ) -> Rc<Paragraph> {
     directed_paragraph(
@@ -221,7 +237,7 @@ pub(in crate::presenter) fn directed_paragraph(
     engine: &mut TextEngine,
     text: &str,
     Type(size, line, weight, tracking): Type,
-    scale: f32,
+    scale: &TextScale,
     width: Option<f32>,
     direction: Direction,
 ) -> Rc<Paragraph> {
@@ -240,17 +256,20 @@ fn family_paragraph(
     engine: &mut TextEngine,
     text: &str,
     Type(size, line, weight, tracking): Type,
-    scale: f32,
+    scale: &TextScale,
     width: Option<f32>,
     direction: Direction,
     font_family: Option<u16>,
 ) -> Rc<Paragraph> {
+    let font_size = scale.dp(size);
+    let line = scale.dp(line);
     let style = StyleProps::default().with_rows(|rows| {
         rows.font_family = font_family.unwrap_or_default();
-        rows.font_size = size * scale;
+        rows.font_size = font_size;
         rows.font_weight = weight;
-        rows.line_height = exact_kernel::LineHeight::Length(line * scale);
-        rows.letter_spacing = tracking * scale;
+        rows.line_height = exact_kernel::LineHeight::Length(line);
+        // Material tracking is below 1 sp, on the linear segment from zero.
+        rows.letter_spacing = tracking * scale.dp(1.);
         rows.white_space = match width {
             Some(_) => WhiteSpace::Normal,
             None => WhiteSpace::Nowrap,
@@ -260,7 +279,7 @@ fn family_paragraph(
     });
     let mut spec = crate::paint::text_spec(&style, text);
     if font_family.is_some() {
-        let height = Some((line * scale).max(engine.normal_line_height(&spec.strut)));
+        let height = Some(line.max(engine.normal_line_height(&spec.strut)));
         spec.strut.line_height = height;
         for run in &mut spec.runs {
             run.line_height = height;
@@ -281,7 +300,7 @@ fn label(
         engine,
         &row.title,
         LABEL_LARGE.emboldened(inputs.bold_text),
-        inputs.font_scale,
+        &inputs.font_scale,
         None,
         row.direction,
         font_family,
@@ -316,7 +335,11 @@ impl Layout {
         self.items
             .iter()
             .filter_map(|item| match item {
-                Item::Text(p, at, _, source) => Some((*source, text_rect(p, *at))),
+                Item::Text(p, at, _, source, clip) => {
+                    let rect = text_rect(p, *at);
+                    let rect = clip.map_or(rect, |c| crate::paint::intersect(rect, c));
+                    Some((*source, rect))
+                }
                 _ => None,
             })
             .chain(self.windows.iter().flat_map(|content| content.texts()))
@@ -413,13 +436,26 @@ impl Layout {
             backend.push_clip(&Shape::rect(clip), ts);
         }
         let ripple = feedback.ripple.filter(|_| self.windows.is_none());
+        let hovered = feedback.hovered.filter(|i| {
+            self.windows.is_none()
+                && Some(*i) != feedback.focused
+                && Some(*i) != feedback.pressed
+                && ripple.map(|r| r.0) != Some(*i)
+        });
         let lit = feedback
             .focused
             .into_iter()
-            .chain(feedback.pressed.filter(|i| {
-                self.windows.is_none() && Some(*i) != feedback.focused && ripple.is_none()
-            }));
-        for target in lit.filter_map(|i| self.targets.get(i)) {
+            .map(|i| (i, STATE_LAYER))
+            .chain(
+                feedback
+                    .pressed
+                    .filter(|i| {
+                        self.windows.is_none() && Some(*i) != feedback.focused && ripple.is_none()
+                    })
+                    .map(|i| (i, STATE_LAYER)),
+            )
+            .chain(hovered.map(|i| (i, crate::paint::material::hover_opacity())));
+        for (target, opacity) in lit.filter_map(|(i, op)| Some((self.targets.get(i)?, op))) {
             let (shape, mut tint) = target.layer;
             if self.windows.is_some() {
                 let (x, y, w, h) = target.rect;
@@ -432,7 +468,7 @@ impl Layout {
             if let Some(palette) = self.contrast {
                 tint = palette.highlight;
             } else {
-                tint[3] = (f32::from(tint[3]) * STATE_LAYER).round() as u8;
+                tint[3] = (f32::from(tint[3]) * opacity).round() as u8;
             }
             backend.fill(&shape, tint, ts);
         }
@@ -445,7 +481,13 @@ impl Layout {
         }
         for item in &self.items {
             match item {
-                Item::Text(paragraph, at, color, source) => {
+                Item::Text(paragraph, at, color, source, clip) => {
+                    if let Some(rect) = clip {
+                        if rect.2 <= 0.0 || rect.3 <= 0.0 {
+                            continue;
+                        }
+                        backend.push_clip(&Shape::rect(*rect), ts);
+                    }
                     let color = self
                         .windows
                         .as_ref()
@@ -465,7 +507,8 @@ impl Layout {
                                             t.node == *source
                                                 && t.enabled
                                                 && (feedback.focused == Some(i)
-                                                    || feedback.pressed == Some(i))
+                                                    || feedback.pressed == Some(i)
+                                                    || feedback.hovered == Some(i))
                                         })
                                 })
                                 .map(|p| p.highlighted_text)
@@ -476,6 +519,9 @@ impl Layout {
                         source: *source,
                     }];
                     backend.text(engine, paragraph, &paint, *at, ts);
+                    if clip.is_some() {
+                        backend.pop_clip();
+                    }
                 }
                 Item::Rule(rect, color) => backend.fill(&Shape::rect(*rect), *color, ts),
                 Item::Symbol(role, rect, color, direction) => {
@@ -488,7 +534,8 @@ impl Layout {
                                         && rect.1 >= t.rect.1
                                         && rect.1 < t.rect.1 + t.rect.3
                                         && (feedback.focused == Some(i)
-                                            || feedback.pressed == Some(i))
+                                            || feedback.pressed == Some(i)
+                                            || feedback.hovered == Some(i))
                                 })
                         })
                         .map_or(*color, |p| p.highlighted_text);
@@ -528,7 +575,7 @@ fn alert(
     pop: ViewId,
     inputs: &Inputs,
 ) -> Layout {
-    let (dark, scale) = (inputs.dark, inputs.font_scale);
+    let (dark, scale) = (inputs.dark, &inputs.font_scale);
     let room = inputs.window.0 - 2.0 * DIALOG_MARGIN;
     let width = room.clamp(DIALOG_WIDTH.0.min(inputs.window.0), DIALOG_WIDTH.1);
     let inner = (width - 2.0 * DIALOG_PADDING).max(1.0);
@@ -574,7 +621,13 @@ fn alert(
             font_family,
         );
         let height = p.height;
-        items.push(Item::Text(p, (DIALOG_PADDING, y), role.color(dark), pop));
+        items.push(Item::Text(
+            p,
+            (DIALOG_PADDING, y),
+            role.color(dark),
+            pop,
+            None,
+        ));
         y += height + gap;
     }
     // Each button's label and its box's size, then lines of them.
@@ -629,7 +682,7 @@ fn alert(
                 label_x(p, rect.0 + w / 2.0, 0.5),
                 rect.1 + (h - p.height) / 2.0,
             );
-            items.push(Item::Text(p.clone(), at, ink, row.node));
+            items.push(Item::Text(p.clone(), at, ink, row.node, None));
             targets[i] = Some(Target {
                 rect,
                 node: row.node,
@@ -654,6 +707,7 @@ fn alert(
         symbols: SymbolSet::Material,
         symbol_weight: 400,
         non_uniform_radius: false,
+        backdrop: None,
     }
 }
 
@@ -665,7 +719,7 @@ fn menu(
     inputs: &Inputs,
     desktop: bool,
 ) -> Layout {
-    let (dark, scale) = (inputs.dark, inputs.font_scale);
+    let (dark, scale) = (inputs.dark, &inputs.font_scale);
     let palette = surface::MenuPalette::resolve(surface, dark, desktop);
     // WinUI's MenuFlyout_themeresources.xaml: narrow input padding, 16 px
     // icons, 28 px placeholder, and a 4,2,4,2 item margin.
@@ -684,7 +738,7 @@ fn menu(
     // role, whose path in a box of that size is the glyph's centre line. The
     // desktop flyout is not mirrored under `direction: rtl`, so its chevron
     // points right there too.
-    let chevron = 12. * scale;
+    let chevron = 12. * scale.factor;
     let submenu = |row: &Row| desktop && row.opens.is_some_and(|opens| opens.menu);
     let widest = range.1.min(inputs.window.0);
     let lead = |row: &Row| match (&row.symbol, row.checked) {
@@ -709,21 +763,18 @@ fn menu(
             0.
         }
     };
-    let has_symbols = rows().any(|r| lead(r).is_some());
-    // LLP 1115.001 D10 (#1956): reserve the leading slot across sibling rows
-    // whenever any item has a leading symbol or is checkable without a symbol.
-    let has_lead = has_symbols || (!desktop && rows().any(|r| r.checkable && r.symbol.is_none()));
+    // LLP 1115.001 D10 (#1956) and LLP 1115.004 D10.4: reserve the leading slot
+    // across sibling rows whenever any item has a leading symbol or is
+    // checkable without a symbol, so toggling selection or opening a select
+    // with an unmatched bound value never shifts label alignment.
+    let has_lead = rows().any(|r| lead(r).is_some() || (r.checkable && r.symbol.is_none()));
     let indent = |_row: &Row| {
-        if desktop {
-            if has_symbols {
-                28.
-            } else {
-                0.
-            }
-        } else if has_lead {
-            MENU_SYMBOL + MENU_INSET
-        } else {
+        if !has_lead {
             0.0
+        } else if desktop {
+            28.
+        } else {
+            MENU_SYMBOL + MENU_INSET
         }
     };
     // WinUI's MenuFlyout has no section title: one in its caption type.
@@ -802,7 +853,9 @@ fn menu(
                     label_x(&p, inset, 0.)
                 };
                 let at = (x, y + (tall - p.height) / 2.0);
-                items.push(Item::Text(p, at, ink, *node));
+                let slot_w = (width - 2.0 * inset).max(0.0);
+                let clip = (text_rect(&p, at).2 > slot_w).then_some((inset, y, slot_w, tall));
+                items.push(Item::Text(p, at, ink, *node, clip));
                 y += tall;
                 continue;
             }
@@ -888,10 +941,16 @@ fn menu(
                 label_x(p, start, 0.)
             }
         };
+        let slot_w = (width - 2.0 * inset - indent(row) - trailing(row)).max(0.0);
+        let clip_x = if rtl { inset + trailing(row) } else { start };
+        let clip_of = |p: &Paragraph, at: (f32, f32)| {
+            (text_rect(p, at).2 > slot_w).then_some((clip_x, y, slot_w, tall))
+        };
         let top = y + (tall - text_height) / 2.;
         let at = (x(&p), top);
         let detail_top = top + p.height;
-        items.push(Item::Text(p, at, ink, row.node));
+        let clip = clip_of(&p, at);
+        items.push(Item::Text(p, at, ink, row.node, clip));
         if let Some(p) = detail {
             let at = (x(&p), detail_top);
             let color = if row.enabled {
@@ -899,7 +958,8 @@ fn menu(
             } else {
                 palette.disabled
             };
-            items.push(Item::Text(p, at, color, row.node));
+            let clip = clip_of(&p, at);
+            items.push(Item::Text(p, at, color, row.node, clip));
         }
         let rect = if desktop {
             (4., y, width - 8., tall)
@@ -940,6 +1000,7 @@ fn menu(
         },
         symbol_weight: weight(400, inputs.bold_text && !desktop),
         non_uniform_radius,
+        backdrop: palette.backdrop,
     }
 }
 

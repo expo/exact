@@ -23,9 +23,11 @@ export type Outcome = { ok: true; value: Value } | { ok: false; message: string;
 /** A Convex function's failure: `message` is the server's, `data` a `ConvexError`'s payload. `again`: set on a
  *  mutation the connection ended before Convex answered, which `again(handle)` sends once more as the same request. */
 export class ConvexFailure extends Error {
+  /** What `failure(x).code` and `failure(x).reason` read when nonempty; `""` because Convex supplies no domain code. */
+  reason: string;
   data: Value | undefined;
   again: number | undefined;
-  constructor(message: string, data?: Value, again?: number) { super(message); this.name = 'ConvexFailure'; this.data = data; this.again = again; }
+  constructor(message: string, data?: Value, again?: number) { super(message); this.name = 'ConvexFailure'; this.reason = ''; this.data = data; this.again = again; }
 }
 
 type Query = {
@@ -421,13 +423,21 @@ export class Sync {
   }
 
   private dispatch(kind: 'Mutation' | 'Action', requestId: number, message: Frame, deliver: (frames: Frame[]) => void): { frames: Frame[]; outcome: Promise<Outcome> } {
-    const guarded = this.unconfirmed(), frames = guarded ? [this.authenticate(), message] : [message];
-    try { deliver(frames); }
-    catch (e) {
-      // A turn that may not send: nothing is in flight.
-      if (guarded) { this.identities.pop(); this.identitiesAt.pop(); }
-      throw e;
+    const guarded = this.unconfirmed();
+    const frames: Frame[] = [];
+    if (guarded) {
+      const auth = this.authenticate();
+      try { deliver([auth]); }
+      catch (e) {
+        // A turn that may not send, or a full socket buffer before `Authenticate`: nothing is in flight.
+        this.identities.pop(); this.identitiesAt.pop();
+        throw e;
+      }
+      frames.push(auth);
     }
+    // Once `Authenticate` is staged, a throw while sending `message` (e.g. a full buffer) leaves it in flight.
+    deliver([message]);
+    frames.push(message);
     const behind = this.identities.length - 1;
     const outcome = new Promise<Outcome>(settle => this.requests.set(requestId, { kind, behind, era: this.era, frame: message, settle }));
     return { frames, outcome };

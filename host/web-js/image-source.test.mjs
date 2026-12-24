@@ -3,12 +3,13 @@
 // in a browser, under the agent, and as served pages.
 import { afterAll, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { open } from '../../scripts/agent.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
+import { encodePng } from '../../scripts/png.mjs';
 import { builtFile } from './content-names.mjs';
 import { webCompiler } from './module.mjs';
 
@@ -159,7 +160,7 @@ test('the wait a first render began is symbols.js, and every role its sources as
 // data module's answer would be. `named` writes the same source as one string, as the plan of #2648 does; `drawn`
 // adds an image whose written source is a symbol, which links symbols.js into the entry; `second` is another file
 // while `n` is 1.
-const app = ({ n = 0, named = false, drawn = false, second = false, routes = '' } = {}) => `${routes}component App
+const app = ({ n = 0, named = false, drawn = false, second = false, routes = '', tint = '' } = {}) => `${routes}component App
   state n = ${n}
   state scheme = "symbol"
   state loads = 0
@@ -173,22 +174,51 @@ const app = ({ n = 0, named = false, drawn = false, second = false, routes = '' 
     column
       button "Next" press=next testId="next"
       button "Back" press=back testId="back"
-      image (n == 2 ? ${named ? '"symbol:share"' : '`${scheme}:share`'} : ${second ? 'n == 1 ? "assets/b.svg" : ' : ''}"assets/a.svg") width=16 height=16 alt="" load=loaded testId="pic"
+      image (n == 2 ? ${named ? '"symbol:share"' : '`${scheme}:share`'} : ${second ? 'n == 1 ? "assets/b.svg" : ' : ''}"assets/a.svg") width=16 height=16 alt="" load=loaded${tint} testId="pic"
       text \`\${loads}\` testId="loads"${drawn ? '\n      image "symbol:heart" width=16 height=16 alt=""' : ''}
 `;
-function build(name, contract, render) {
+function build(name, contract, render, assets = {}) {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   mkdirSync(resolve(ROOT, 'target'), { recursive: true });
   const dir = mkdtempSync(resolve(ROOT, `target/image-source-${name}-`)), dist = resolve(dir, 'dist');
   made.push(dir);
   mkdirSync(resolve(dir, 'assets'));
   for (const name of ['a', 'b']) writeFileSync(resolve(dir, `assets/${name}.svg`), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>');
+  for (const [file, text] of Object.entries(assets)) writeFileSync(resolve(dir, 'assets', file), text);
   writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Image Source', app: { id: `test.image-source.${name}`, name: 'Image Source' }, host: { web: {} } }));
   writeFileSync(resolve(dir, 'app.contract'), contract);
   const built = spawnSync(process.execPath, ['host/web-js/build.mjs', `image-source-${name}`, '--out', dist, '--render', render], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8' });
   expect({ status: built.status, error: built.status ? built.stdout + built.stderr : '' }).toEqual({ status: 0, error: '' });
   return dist;
 }
+// An image's `load` hands its action the size of the source that loaded, an `ImageLoadEvent`, and an action that takes
+// none still runs (LLP 1011 §2).
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: an image's load hands its action the natural size`, async () => {
+  const photo = Buffer.from(encodePng({ width: 4, height: 3, data: new Uint8Array(48).fill(255) }));
+  const dist = build('natural-size', `component App
+  state seen = ""
+  state bare = 0
+  action loaded(which: string, e: ImageLoadEvent)
+    seen = \`\${seen}\${which} \${e.naturalWidth}x\${e.naturalHeight};\`
+  action counted
+    bare = bare + 1
+  view
+    column
+      image "assets/photo.png" width=10 height=10 alt="" load=loaded("photo")
+      image "assets/a.svg" width=16 height=16 alt="" load=counted
+      text seen testId="seen"
+      text \`\${bare}\` testId="bare"
+`, 'none', { 'photo.png': photo });
+  const server = serve(dist), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    const said = () => ['seen', 'bare'].map(id => document.querySelector(`[data-testid="${id}"]`)?.textContent);
+    await page.waitForFunction(() => document.querySelector('[data-testid="bare"]')?.textContent === '1' && !!document.querySelector('[data-testid="seen"]')?.textContent);
+    expect([engine, await page.evaluate(said)]).toEqual([engine, ['photo 4x3;', '1']]);
+  } finally { await browser.close(); server.stop(true); }
+}, 90000);
+
 /** `dist` served, each request's path in `requests`. A path that matches one of `late` answers after 300 ms, or once
  * that one's `release()` is called where it has one; one that matches `gone` is not found. symbols.js says that it
  * ran: a preload fetches it and runs none of it. */
@@ -491,3 +521,288 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a se
     expect([await shown(page), await marks()]).toEqual([{ ...file, loads: '1', symbols: 'function' }, ['data-symbol-sized']]);
   } finally { late.release(); await browser.close(); server.stop(true); }
 }, 90000);
+
+// A served page that shows a symbol starts symbols.js's import while the app's modules load (image-source.js), so
+// the chunk can run before the first render, here held back by the plan's sheet. symbols.js reads the runtime link as
+// it loads (rt-link.test.js): the app has imported symbols-link.js by then, which filled it.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: symbols.js runs before the first render of a served page whose sheet is late, and the page draws its symbol`, async () => {
+  const sheet = heldChunk('style-'), server = serve(servedBuild(false), [], sheet), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => globalThis.symbolsRan);
+    expect([engine, await page.evaluate(() => document.getElementById('exact-root').dataset.bootMs ?? null), errors]).toEqual([engine, null, []]);
+    sheet.release();
+    await booted(page);
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-fit'));
+    expect([engine, errors]).toEqual([engine, []]);
+  } finally { sheet.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
+// A tinted picture links the rasters' pass, which the plan starts before it asks for its sources. A served symbol is
+// no raster to it, whichever of the two set its image hook last: the picture keeps the mask a renderer gave it while
+// the chunk, or every role (the plan's table has not got a role its source computes), is on its way.
+let tintedServed;
+for (const held of ['style-', 'symbols-', 'symbol-roles-']) for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served symbol with a tint keeps its mask while ${held}* is on its way`, async () => {
+  const dist = (tintedServed ??= build('served-tinted', app({ n: 2, routes: ROUTES, tint: ' -exact-tint-color="#ff0000"' }), 'js'));
+  const late = heldChunk(held), server = serve(dist, [], late), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    const mask = () => page.evaluate(() => {
+      const e = document.querySelector('[data-testid="pic"]');
+      return [e.hasAttribute('data-exact-tinted'), e.style.getPropertyValue('mask-image'), getComputedStyle(e).maskImage.includes('path')];
+    });
+    if (held === 'style-') {
+      await page.waitForFunction(() => globalThis.symbolsRan);
+      expect([engine, await mask()]).toEqual([engine, [false, '', true]]);
+      late.release();
+    }
+    await booted(page);
+    await twoFrames(page);
+    expect([engine, await mask()]).toEqual([engine, [false, '', true]]);
+    late.release();
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-fit') && exact.inflight.n === 0);
+    await page.evaluate(() => Promise.resolve(exact.ready));
+    await twoFrames(page);
+    expect([engine, await mask(), errors]).toEqual([engine, [false, '', true], []]);
+  } finally { late.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
+// GitHub #3281's app, as a development build: its plan binds a tinted picture's source and reads `exactTime()`, and
+// Rolldown gives image-pass.js a chunk of its own, which the browser runs before the entry has filled the runtime link.
+const OWN_CHUNK = `shape Now
+  epochAtZero: number
+
+component App
+  resource now = exactTime() as shape Now
+  view
+    image (now.epochAtZero > 0 ? "assets/a.svg" : "assets/b.svg") -exact-tint-color="currentcolor" width=16 height=16 testId="pic"
+`;
+let ownChunk;
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a page boots where image-pass.js is a chunk that runs before the entry`, async () => {
+  const dist = (ownChunk ??= build('own-chunk', OWN_CHUNK, 'js')), server = serve(dist), browser = await suiteBrowser(engine);
+  try {
+    // Without that chunk the page boots whatever the module reads as it loads.
+    expect(readdirSync(dist).filter(name => /^image-pass-.*\.js$/.test(name)).length).toBe(1);
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await page.goto(server.url.href);
+    await page.waitForFunction(() => globalThis.exact?.ready === true);
+    const template = await page.evaluate(() => {
+      const e = document.querySelector('[data-testid="pic"]');
+      return [e.hasAttribute('data-exact-tinted'), e.style.getPropertyValue('mask-image') === `url(${JSON.stringify(e.getAttribute('src'))})`];
+    });
+    expect([engine, template, errors]).toEqual([engine, [true, true], []]);
+  } finally { await browser.close(); server.stop(true); }
+}, 90000);
+
+// GitHub #2652: what the pictures cost a served page's start. The build tells the pass which classes tint and which
+// pictures a rule can fit by their box (symbols.rs `Sheet`), so the page reads no rule of its sheets; and the pass
+// over the tinted pictures that follows the adopting commit waits for the frame, so the start's task reads none's
+// computed style. `plain`'s mask is its class's and a class's rule can fit `boxed` by its box; `own`, whose source is
+// bound and whose mask is its own, is read only because a breakpoint's rule can fit it (image-pass.js `unfit`). (The
+// `load` handler is what starts the page before a reader's input.)
+const servedRasters = ({ before = '', after = '', states = '' } = {}) => `${ROUTES}component App
+  state loads = 0
+  state other = false
+${states}  action loaded
+    loads = loads + 1
+  view
+    column
+${before}      image "assets/a.svg" width=80 height=40 -exact-tint-color="#ff0000" load=loaded testId="plain"
+      image "assets/bar.svg" width=80 height=40 object-fit="scale-down" -exact-tint-color="#ff0000" testId="boxed"
+      image (other ? "assets/b.svg" : "assets/bar.svg") width=80 height=40 -exact-tint-color="#ff0000" testId="own"
+        @media (min-width: 600px)
+          object-fit="scale-down"
+${after}`;
+const BAR = { 'bar.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10" viewBox="0 0 40 10"><rect width="40" height="10"/></svg>' };
+const SERVED = {
+  'no symbol': [servedRasters(), ['plain', 'boxed', 'own']],
+  // The symbol links symbols.js into the entry, whose pass reads every tinted raster with its symbols.
+  'a symbol in an arm it does not show': [servedRasters({ after: '      if other\n        image "symbol:share" width=16 height=16 alt=""\n' }), ['plain', 'boxed', 'own']],
+  // The first row is not as the plan projects it, so the list builds it afresh while the page is adopted
+  // (mount.js `adoptRow`), and its picture is the first to ask for the pass.
+  'a row built afresh as the page is adopted': [servedRasters({ states: '  state rows = [1, 2, 3]\n', before: `      list virtualized=true height=100 appearance="none"
+        for row in rows key=row
+          image (other ? "assets/b.svg" : "assets/bar.svg") width=80 height=20 object-fit="scale-down" -exact-tint-color="#ff0000" testId="row"
+` }), ['row', 'plain', 'boxed', 'own'], html => html.replace(/(role="listitem"[^>]*>)/, '$1<i></i>')],
+};
+/** Before the page's scripts: `reads` takes each read of a picture's computed style in order, by whether a frame's
+ * callback made it, and `rules` counts each read of a sheet's rules. With `hold`, no frame's callback runs until
+ * `frames()` runs those asked for so far, and `hidden` makes the document say it is not visible. */
+const watchReads = (page, hold = false) => page.addInitScript(hold => {
+  globalThis.reads = []; globalThis.rules = 0; globalThis.hidden = false;
+  let inFrame = false, last = 0;
+  const computed = window.getComputedStyle, frame = window.requestAnimationFrame, held = new Map();
+  window.getComputedStyle = function (el, ...rest) { if (el?.localName === 'img' && el.dataset.testid) reads.push(`${el.dataset.testid} ${inFrame ? 'frame' : 'task'}`); return computed.call(this, el, ...rest); };
+  const run = f => t => { inFrame = true; try { f(t); } finally { inFrame = false; } };
+  if (hold) {
+    window.requestAnimationFrame = f => { held.set(++last, f); return last; };
+    window.cancelAnimationFrame = id => { held.delete(id); };
+    globalThis.frames = () => new Promise(done => frame.call(window, t => { const now = [...held.values()]; held.clear(); for (const f of now) run(f)(t); done(); }));
+    Object.defineProperty(document, 'visibilityState', { get: () => hidden ? 'hidden' : 'visible' });
+  } else window.requestAnimationFrame = f => frame.call(window, run(f));
+  const sheet = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules');
+  Object.defineProperty(CSSStyleSheet.prototype, 'cssRules', { ...sheet, get() { rules++; return sheet.get.call(this); } });
+}, hold);
+const maskSize = (page, id) => page.evaluate(id => getComputedStyle(document.querySelector(`[data-testid="${id}"]`)).maskSize, id);
+const servedDists = {};
+function servedDist(what, [contract, , served = html => html]) {
+  const dist = (servedDists[what] ??= build(`served-${what.replace(/\W+/g, '-')}`, contract, 'js', BAR));
+  const index = resolve(dist, 'index.html'), html = readFileSync(index, 'utf8');
+  if (served(html) !== html) writeFileSync(index, served(html));
+  return dist;
+}
+for (const [what, fixture] of Object.entries(SERVED)) for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served page's tinted pictures are fitted in the frame after it is adopted, and no sheet's rules are read (${what})`, async () => {
+  const read = fixture[1], server = serve(servedDist(what, fixture)), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage({ viewport: { width: 800, height: 900 } }), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await watchReads(page);
+    await page.goto(server.url.href);
+    await booted(page);
+    await twoFrames(page);
+    const seen = await page.evaluate(() => ({
+      first: [...new Set(reads.slice(0, reads.findIndex(read => !read.endsWith(' frame')) >>> 0))], rules,
+      masks: ['plain', 'boxed'].map(id => document.querySelector(`[data-testid="${id}"]`).style.getPropertyValue('mask-image')),
+    }));
+    // The reads that come before any task's are the first pass's. A later task's read, such as the one a picture's
+    // `load` makes, is not the start's.
+    expect([engine, seen, errors]).toEqual([engine, { first: read.map(id => `${id} frame`), rules: 0, masks: ['', ''] }, []]);
+    // The 40 by 10 file in an 80 by 40 box keeps its own size where a rule makes it `scale-down`, and fills the box
+    // on the other side of the breakpoint. Unread, a `scale-down` picture's mask is as large as its box allows.
+    const sizes = async () => { await twoFrames(page); return Promise.all(read.filter(id => id !== 'plain').map(id => maskSize(page, id))); };
+    await page.waitForFunction(() => [...document.querySelectorAll('img[data-testid]')].every(e => e.naturalWidth > 0));
+    const fitted = read.filter(id => id !== 'plain').map(() => 'auto');
+    expect([engine, await sizes()]).toEqual([engine, fitted]);
+    await page.setViewportSize({ width: 500, height: 900 });
+    expect([engine, await sizes()]).toEqual([engine, fitted.with(-1, '100% 100%')]);
+    await page.setViewportSize({ width: 800, height: 900 });
+    expect([engine, await sizes()]).toEqual([engine, fitted]);
+  } finally { await browser.close(); server.stop(true); }
+}, 90000);
+
+// A pass that draws a symbol writes its placeholder, which must not wait for a frame outside a reader's input
+// (image-pass.js `framed`), so only the tinted rasters wait after the adopting commit. Here no frame's callback runs
+// until the test says: the symbol is drawn meanwhile, and the rasters are read in the frame.
+const pollFor = (page, f) => page.waitForFunction(f, null, { polling: 20, timeout: 5000 }).then(() => true, () => false);
+const HELD = {
+  // symbols.js is a chunk that arrives after the page is adopted, while the rasters' pass waits for its frame.
+  'a served symbol whose symbols.js arrives before the frame': [servedRasters({ after: '      image (other ? "assets/b.svg" : "symbol:share") width=16 height=16 alt="" testId="pic"\n' }), true],
+  // symbols.js is in the entry (the arm's symbol), and a picture's `load` makes another picture a symbol after the
+  // adopting commit's pass has handed its rasters to the frame.
+  'a picture that becomes a symbol before the frame': [servedRasters({ after: '      image (loads > 0 ? "symbol:heart" : "assets/b.svg") width=16 height=16 alt="" testId="pic"\n      if other\n        image "symbol:share" width=16 height=16 alt=""\n' }), false],
+};
+for (const [what, fixture] of Object.entries(HELD)) for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a symbol is drawn in its commit's task while a served page's tinted pictures wait for the frame (${what})`, async () => {
+  const late = fixture[1] ? heldChunk() : { release() {} }, server = serve(servedDist(what, fixture), [], fixture[1] ? late : []), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage({ viewport: { width: 800, height: 900 } }), errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    await watchReads(page, true);
+    await page.goto(server.url.href, { waitUntil: 'domcontentloaded' });
+    expect([engine, await pollFor(page, () => document.getElementById('exact-root')?.dataset.bootMs != null)]).toEqual([engine, true]);
+    late.release();
+    const drawn = await pollFor(page, () => {
+      const e = document.querySelector('[data-testid="pic"]');
+      return e.getAttribute('src')?.startsWith('data:image/svg+xml') && !!e.style.getPropertyValue('--exact-symbol-fit');
+    });
+    const tasks = () => page.evaluate(() => [...new Set(reads.filter(read => read.endsWith(' task')))]);
+    expect([engine, drawn, await tasks()]).toEqual([engine, true, ['pic task']]);
+    await page.evaluate(() => frames().then(frames));
+    // A placeholder's load asks for its symbol's fit again in a frame (symbol-geometry.js), so the symbol is left out.
+    expect([engine, await page.evaluate(() => [...new Set(reads.filter(read => /^(?!pic ).* frame$/.test(read)))].sort()), errors]).toEqual([engine, ['boxed frame', 'own frame', 'plain frame'], []]);
+  } finally { late.release(); await browser.close(); server.stop(true); }
+}, 90000);
+
+// A hidden document gets no frame. A served page hidden before the frame after its adoption fits a picture in the
+// task of the resize that follows.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served page hidden before its first frame fits its tinted pictures in a later commit's task`, async () => {
+  const server = serve(servedDist('no symbol', SERVED['no symbol'])), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage({ viewport: { width: 800, height: 900 } });
+    await watchReads(page, true);
+    await page.goto(server.url.href);
+    expect([engine, await pollFor(page, () => document.getElementById('exact-root')?.dataset.bootMs != null && [...document.querySelectorAll('img[data-testid]')].every(e => e.naturalWidth > 0))]).toEqual([engine, true]);
+    expect([engine, await maskSize(page, 'own')]).toEqual([engine, 'contain']);
+    await page.evaluate(() => { hidden = true; });
+    await page.setViewportSize({ width: 700, height: 900 });
+    expect([engine, await pollFor(page, () => getComputedStyle(document.querySelector('[data-testid="own"]')).maskSize === 'auto')]).toEqual([engine, true]);
+  } finally { await browser.close(); server.stop(true); }
+}, 90000);
+
+// A served page hidden before its first frame drains Late into the hidden pass even when a commit only changes
+// a flex sibling's size, and drops a removed picture from Late when its scope ends.
+const HIDDEN_SIBLING = `${ROUTES}component App
+  state loads = 0
+  state narrow = false
+  action loaded
+    loads = loads + 1
+  action step
+    narrow = true
+  view
+    column
+      row width=100 height=40
+        view width=(narrow ? 20 : 10) height=40
+        image "assets/bar.svg" flex=1 height=40 object-fit="scale-down" -exact-tint-color="#ff0000" load=loaded testId="pic"
+      button "Step" press=step testId="step"
+`;
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served page hidden before its first frame fits a queued scale-down picture on a sibling-only layout change`, async () => {
+  const server = serve(servedDist('hidden-sibling', [HIDDEN_SIBLING])), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage({ viewport: { width: 800, height: 900 } });
+    await watchReads(page, true);
+    await page.goto(server.url.href);
+    expect([engine, await pollFor(page, () => document.getElementById('exact-root')?.dataset.bootMs != null && document.querySelector('[data-testid="pic"]')?.naturalWidth > 0)]).toEqual([engine, true]);
+    expect([engine, await maskSize(page, 'pic')]).toEqual([engine, 'contain']);
+    await page.evaluate(() => { hidden = true; document.querySelector('[data-testid="step"]').click(); });
+    expect([engine, await pollFor(page, () => getComputedStyle(document.querySelector('[data-testid="pic"]')).maskSize === 'auto')]).toEqual([engine, true]);
+  } finally { await browser.close(); server.stop(true); }
+}, 90000);
+
+test('a picture removed before its adoption frame is dropped from Late when its scope ends', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-image-pass-late-'));
+  made.push(dir);
+  mkdirSync(resolve(dir, 'web'), { recursive: true });
+  mkdirSync(resolve(dir, 'web-js'), { recursive: true });
+  const seen = [];
+  globalThis.__lateTestTint = els => seen.push(...els);
+  writeFileSync(resolve(dir, 'web/symbol-geometry.js'), 'export const symbolPlaceholder = () => ""; export const tintPass = els => globalThis.__lateTestTint(els);\n');
+  const ends = [];
+  globalThis.__lateTestRt = { After: [], Hooks: {}, clock: { agent: false }, adopting: () => true, isInputClick: () => false, onEnd: f => ends.push(f) };
+  writeFileSync(resolve(dir, 'web-js/rt-link.js'), 'export const rt = globalThis.__lateTestRt;\n');
+  copyFileSync(resolve(import.meta.dir, 'image-pass.js'), resolve(dir, 'web-js/image-pass.js'));
+  const frames = [];
+  const prev = { window: globalThis.window, document: globalThis.document, raf: globalThis.requestAnimationFrame, ui: globalThis.UIEvent, focus: globalThis.FocusEvent, mo: globalThis.MutationObserver };
+  try {
+    globalThis.window = globalThis;
+    globalThis.document = { visibilityState: 'visible', getElementById: () => null, documentElement: null, head: null };
+    globalThis.requestAnimationFrame = f => (frames.push(f), frames.length);
+    globalThis.UIEvent = class {};
+    globalThis.FocusEvent = class {};
+    globalThis.MutationObserver = class { observe() {} disconnect() {} takeRecords() { return []; } };
+    globalThis.addEventListener = () => {};
+    globalThis.matchMedia = () => ({ addEventListener() {} });
+    const { rasters } = await import(resolve(dir, 'web-js/image-pass.js'));
+    const template = rasters('', '');
+    const style = { getPropertyValue: k => (k === '--exact-tint' ? '#f00' : ''), setProperty() {}, removeProperty() {} };
+    const el = { localName: 'img', isConnected: true, style, classList: [], hasAttribute: () => false, setAttribute() {}, removeAttribute() {}, getAttribute: () => 'assets/a.svg' };
+    template(el, 'assets/a.svg', false);
+    await Promise.resolve();
+    expect(frames.length).toBeGreaterThan(0);
+    for (const end of ends) end();
+    for (const f of frames.splice(0)) f();
+    expect(seen).toEqual([]);
+  } finally {
+    delete globalThis.__lateTestTint;
+    delete globalThis.__lateTestRt;
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.requestAnimationFrame = prev.raf;
+    globalThis.UIEvent = prev.ui;
+    globalThis.FocusEvent = prev.focus;
+    globalThis.MutationObserver = prev.mo;
+  }
+});

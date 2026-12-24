@@ -3,9 +3,33 @@
 use super::*;
 
 impl Raster {
+    pub(crate) fn transparent() -> Self {
+        Self {
+            transparent: true,
+            ..Self::default()
+        }
+    }
+
+    /// A transparent picture whose top-left is device pixel `origin`.
+    pub(crate) fn transparent_at(origin: (f32, f32)) -> Self {
+        Self {
+            origin,
+            ..Self::transparent()
+        }
+    }
+
+    /// A transparent picture whose drawing transforms are pre-composed by `view`.
+    pub(crate) fn transparent_view(view: Transform) -> Self {
+        Self {
+            view: Some(view),
+            ..Self::transparent()
+        }
+    }
+
     pub(super) fn split_window(&mut self, dst: Rect4, clips: &[Shape], ts: Transform) -> bool {
         if self.window_underlay.is_some()
             || self.origin != (0., 0.)
+            || self.view.is_some()
             || !self.layers.is_empty()
             || !ts.is_identity()
             || dst
@@ -24,16 +48,11 @@ impl Raster {
         {
             return false;
         }
-        let Some((overlay, rows)) = self
-            .window_overlay
-            .take()
-            .filter(|(p, _)| p.width() == self.width && p.height() == self.height)
-            .or_else(|| Pixmap::new(self.width, self.height).map(|p| (p, 0..0)))
-        else {
+        let Some(overlay) = self.take_overlay() else {
             return false;
         };
         self.window_underlay = self.target.take_layer();
-        self.target = Target::overlay(overlay, rows);
+        self.target = overlay;
         self.window_underlay.is_some()
     }
 
@@ -43,6 +62,7 @@ impl Raster {
     pub(super) fn viewport_clip(&self, shape: &Shape, ts: Transform) -> bool {
         ts.is_identity()
             && self.origin == (0., 0.)
+            && self.view.is_none()
             && self.width <= 8191
             && self.height <= 8191
             && self.scale.is_finite()
@@ -80,6 +100,7 @@ impl Raster {
         if dst.0 != 0.
             || dst.1 != 0.
             || self.origin != (0., 0.)
+            || self.view.is_some()
             || dst.2 <= 0.
             || dst.3 <= 0.
             || image.width() != target.width()

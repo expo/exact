@@ -122,6 +122,32 @@ fn bundled_paths_urls_symbols_and_computed_sources_still_compile() {
     contract::compile(&app("      image \"public/logo.png\"\n")).unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// A tab's selected picture is a raster every host decodes, so a symbol, a
+/// `data:` URL, an SVG (with or without a query or fragment) or a remote URL
+/// names nothing its bar can draw.
+#[test]
+fn a_selected_image_must_be_a_bundled_raster() {
+    let dir = AppDir::new(&app(
+        "      image \"assets/outline.png\" selected-image=\"assets/icon.svg\"\n      image \"assets/outline.png\" selected-image=\"symbol:star.fill\"\n      image \"assets/outline.png\" selected-image=\"https://example.test/fill.png\"\n      image \"assets/outline.png\" selected-image=\"DATA:image/png;base64,AAAA\"\n      image \"assets/outline.png\" selected-image=\"assets/icon.svg?v=1\"\n      image \"assets/outline.png\" selected-image=\"assets/icon.svg#mark\"\n      image \"assets/outline.png\" selected-image=(on ? \"assets/fill.png\" : \"assets/fill.jpg\")\n",
+    ));
+    let Err(errors) = contract::compile_path_all(&dir.0.join("app.contract"), false) else {
+        panic!("a selected picture that is not a raster must be refused");
+    };
+    let found: Vec<_> = errors
+        .iter()
+        .filter(|e| e.id == "lower-selected-image")
+        .collect();
+    assert_eq!(
+        found.len(),
+        6,
+        "the two raster arms of a choice are not: {errors:?}"
+    );
+    assert_eq!(
+        found.iter().map(|e| e.span.line).collect::<Vec<_>>(),
+        [5, 6, 7, 8, 9, 10]
+    );
+}
+
 #[test]
 fn bundled_svg_refusals_and_drops_are_reported_at_the_image_source() {
     let source = app("      image \"assets/picture.svg\"\n");
@@ -462,7 +488,7 @@ fn native_build_watches_svg_paths_in_view_order() {
         assert_eq!(std::thread::current().id(), main);
         watch.compile(&root, false)
     });
-    result.unwrap();
+    result.0.unwrap();
     assert_eq!(graph.sources, expected.sources);
     assert_eq!(graph.consulted, expected.consulted);
     assert!(graph.errors.is_empty(), "{graph:?}");
@@ -478,7 +504,7 @@ fn native_build_watches_svg_paths_in_view_order() {
     contract::with_contract_texts(vec![(root.clone(), app("      text \"hello\"\n"))], || {
         let (graph, result) =
             contract::watch_native_build(&root, true, |watch| watch.compile(&root, false));
-        let (plan, _) = result.unwrap();
+        let (plan, _) = result.0.unwrap();
         assert!(plan.strings.iter().any(|s| s == "hello"));
         assert!(graph.errors.is_empty(), "{graph:?}");
         assert_eq!(
@@ -506,7 +532,7 @@ fn native_build_watches_image_paths_before_design_rewrites() {
     let expected = contract::source_graph(&root);
     let (graph, result) =
         contract::watch_native_build(&root, true, |watch| watch.compile(&root, false));
-    let (plan, _) = result.unwrap();
+    let (plan, _) = result.0.unwrap();
     assert!(plan.strings.iter().any(|s| s == "assets/ink.svg"));
     assert!(graph.errors.is_empty(), "{graph:?}");
     assert_eq!(graph.sources, expected.sources);

@@ -157,11 +157,13 @@ final class ElementScrollTests: XCTestCase {
         sv.contentSize.height = 500
         var lift: (velocity: CGPoint, target: CGPoint?)?
         p.onScrollDrag = { _, end in lift = end }
+        // UIKit's rest stays its own, so its coast keeps UIKit's deceleration; `bounds` keeps the hidden axis through it,
+        // and the rest the page hears is where that axis is
         var target = CGPoint(x: 200, y: 90)
         node.scrollViewWillEndDragging(sv, withVelocity: CGPoint(x: 1, y: 2), targetContentOffset: &target)
-        XCTAssertEqual(target, CGPoint(x: 120, y: 90))
+        XCTAssertEqual(target, CGPoint(x: 200, y: 90))
         XCTAssertEqual(lift?.velocity, CGPoint(x: 0, y: 2))
-        XCTAssertEqual(lift?.target, target)
+        XCTAssertEqual(lift?.target, CGPoint(x: 120, y: 90))
         #elseif os(macOS)
         let window = NSWindow(contentRect: p.viewport.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = p.viewport
@@ -782,6 +784,128 @@ final class ElementScrollTests: XCTestCase {
         p.reset()
         XCTAssertEqual(p.elementScrolls.names, [], "a new document holds none of the old one's")
     }
+
+    #if os(iOS)
+    /// `IntoView.elementPageInsets` aligns page reveals inside the kernel's `ownerCleared` clearance and
+    /// `implicitPortInsets` (excluding content-only `implicitRevealRoom`).
+    func testElementPageInsetsAlignsInsideOwnerClearedAndRespectsIgnore() throws {
+        let env = ProcessInfo.processInfo.environment
+        let path = try XCTUnwrap(env["EXACT_FIXTURE_PLAN"], "build.mjs --test --ios compiles EXACT_FIXTURE_PLAN")
+        let plan = try Data(contentsOf: URL(fileURLWithPath: path))
+        let session = ExactApp.shared.makeSession(label: "element-scroll-owner-cleared")
+        defer { session.destroy() }
+        let view = ExactView(session: session), host = UIViewController()
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        view.frame = host.view.bounds
+        defer { window.isHidden = true }
+        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+        view.layoutIfNeeded()
+        let deadline = Date().addingTimeInterval(5)
+        while session.presenter.owners.ownerCleared.isEmpty, Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        let p = session.presenter
+        let route = try XCTUnwrap(p.navigation.routeSurfaces.values.compactMap { $0 as? RouteController }.first { $0.surface.window != nil })
+        let cleared = try XCTUnwrap(p.owners.ownerCleared[route.node.id], "kernel sent ownerCleared for shown route")
+        XCTAssertGreaterThan(cleared.top, 20, "route clears the top bar")
+
+        // Mount `contentViewport` as the route's page scroller with a tall target below the fold.
+        let origOverflowY = route.node.style["overflow_y"]
+        let origContent = route.node.content
+        route.node.style["overflow_y"] = "visible"
+        route.node.content = CGSize(width: route.node.bounds.width, height: 2400)
+        route.usesPageViewport = true
+        route.mount()
+        route.surface.layoutIfNeeded()
+        route.fitContentViewport(in: route.surface.bounds)
+        let sv = try XCTUnwrap(route.contentViewport)
+        XCTAssertGreaterThan(sv.contentSize.height, 2000, "contentViewport has tall scrollable content")
+        let target = NodeView(id: 99_901, kind: "view", presenter: p)
+        target.props["id"] = "owner-cleared-target"
+        target.frame = CGRect(x: 0, y: 800, width: 200, height: 40)
+        route.node.container.addSubview(target)
+        p.views[target.id] = target
+        defer {
+            target.removeFromSuperview()
+            p.views[target.id] = nil
+            route.node.style["overflow_y"] = origOverflowY
+            route.node.content = origContent
+            route.usesPageViewport = false
+            route.mount()
+        }
+
+        // A transparent bar leaves the route's top uncleared, which `elementPageInsets` reads from `owners.ownerCleared`
+        route.node.props["navigationBar"] = "transparent"
+        let targetYInScroll = target.convert(target.bounds, to: sv).minY
+        sv.contentOffset = .zero
+        p.scrollElementIntoView(["owner-cleared-target", "start", "nearest", "instant"])
+        XCTAssertEqual(sv.contentOffset.y, targetYInScroll - cleared.top, accuracy: 1.0,
+                       "aligns target start below ownerCleared.top")
+
+        // Adding content-only `implicitRevealRoom` extends scroll range without shrinking the alignment port.
+        sv.implicitRevealRoom = 120
+        sv.contentInset.bottom = 120
+        let bottomTarget = NodeView(id: 99_902, kind: "view", presenter: p)
+        bottomTarget.props["id"] = "owner-cleared-end"
+        bottomTarget.frame = CGRect(x: 0, y: 1200, width: 200, height: 40)
+        route.node.container.addSubview(bottomTarget)
+        p.views[bottomTarget.id] = bottomTarget
+        defer {
+            bottomTarget.removeFromSuperview()
+            p.views[bottomTarget.id] = nil
+        }
+        let endMaxY = bottomTarget.convert(bottomTarget.bounds, to: sv).maxY
+        p.scrollElementIntoView(["owner-cleared-end", "end", "nearest", "instant"])
+        XCTAssertEqual(sv.contentOffset.y, endMaxY - (sv.bounds.height - cleared.bottom), accuracy: 1.0,
+                       "end alignment uses ownerCleared.bottom and ignores content-only implicitRevealRoom")
+        sv.implicitRevealRoom = 0
+        sv.contentInset.bottom = 0
+
+        // When the kernel withdraws top clearance (`ownerCleared` top == 0, e.g. container top ignored),
+        // start alignment places the target flush at y = 0.
+        p.apply(wireBatch([["op": "ownerCleared", "id": Int(route.node.id), "cleared": [0.0, Double(cleared.right), Double(cleared.bottom), Double(cleared.left)]]]))
+        XCTAssertEqual(p.owners.ownerCleared[route.node.id]?.top ?? -1, 0, accuracy: 0.5)
+        route.usesPageViewport = true
+        route.mount()
+        route.surface.layoutIfNeeded()
+        route.fitContentViewport(in: route.surface.bounds)
+        let sv2 = try XCTUnwrap(route.contentViewport)
+        let targetY2 = target.convert(target.bounds, to: sv2).minY
+        sv2.contentOffset = .zero
+        p.scrollElementIntoView(["owner-cleared-target", "start", "nearest", "instant"])
+        XCTAssertEqual(sv2.contentOffset.y, targetY2, accuracy: 1.0,
+                       "zero ownerCleared.top aligns target flush at top of contentViewport")
+    }
+
+    func testScrollIntoViewExplicitInlineAlignmentRespectsRTL() throws {
+        XCTAssertEqual(IntoView.aligned("start", target: 250, 300, port: 0, size: 200, reversed: true), 100)
+        XCTAssertEqual(IntoView.aligned("end", target: 250, 300, port: 0, size: 200, reversed: true), 250)
+        let p = Presenter()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        defer { p.reset(); window.isHidden = true }
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_x": "auto", "direction": "rtl"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["id": "rtl-target"]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 200.0, "h": 100.0],
+            ["op": "content", "id": 1, "w": 600.0, "h": 100.0],
+            ["op": "frame", "id": 2, "x": 250.0, "y": 0.0, "w": 50.0, "h": 40.0],
+        ]))
+        let sv = try XCTUnwrap(p.views[1]?.scroll)
+        p.scrollElementIntoView(["rtl-target", "nearest", "start", "instant"])
+        XCTAssertEqual(sv.contentOffset.x, 100, accuracy: 0.5, "RTL inline=start aligns target's right edge with port's right edge")
+        p.scrollElementIntoView(["rtl-target", "nearest", "end", "instant"])
+        XCTAssertEqual(sv.contentOffset.x, 250, accuracy: 0.5, "RTL inline=end aligns target's left edge with port's left edge")
+    }
+    #endif
     #endif
 }
 

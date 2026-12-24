@@ -12,6 +12,10 @@
 // without activation, so an output opened before its `exact:audio` request
 // mixes (and, under `playback-mix`, is already in the category the request
 // asks for: a change while that output plays interrupts other apps' audio).
+// A media player takes it too, when it is made. A muted video never holds the
+// session, but AVPlayer activates the session as it finds it once it plays,
+// and iOS's default category, `.soloAmbient`, does not mix: left there, a
+// silent background video would stop other apps' audio.
 //
 // A capture (a microphone, LLP 1133.009) claims the session: while any claim
 // is held the category is `.playAndRecord`, with the mode and options of the
@@ -86,11 +90,44 @@ package enum AudioSession {
         }
     }
     nonisolated(unsafe) static var session: any AudioSessionBackend = AVAudioSession.sharedInstance()
+    nonisolated(unsafe) static var notifications = NotificationCenter.default {
+        didSet {
+            guard notifications !== oldValue else { return }
+            observers.forEach(oldValue.removeObserver)
+            observers.removeAll()
+            invalidateBackend(clearApplied: true, clearActive: false)
+        }
+    }
     /// Where the session is changed, in order (file doc).
     static let queue = DispatchQueue(label: "exact.audio-session", qos: .userInitiated)
-    /// Tracks whether the latest deferred capture activation failed, shared by claims that join it.
-    private final class DeferredActivation { var failed = false }
+    /// Tracks cancellation and failure of a deferred capture activation shared with joining claims.
+    private final class DeferredActivation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _cancelled = false
+        private var _failed = false
+        var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return _cancelled }
+        var isFailed: Bool { lock.lock(); defer { lock.unlock() }; return _failed }
+        func cancel() { lock.lock(); _cancelled = true; lock.unlock() }
+        func markFailed() { lock.lock(); _failed = true; lock.unlock() }
+    }
     nonisolated(unsafe) private static var pendingActivation: DeferredActivation?
+    /// Last confirmed backend state of `AVAudioSession`: mutated ONLY on `queue` after each
+    /// session call succeeds (never optimistically before), and cleared on failure/deactivation/reset.
+    private struct BackendState: Equatable {
+        var applied: Configuration?
+        var active = false
+        var activatedConfiguration: Configuration?
+    }
+    /// Serial-queue-owned ground truth of `AVAudioSession`.
+    nonisolated(unsafe) private static var backend = BackendState()
+    /// Main-thread snapshot published once `queue` settles (and only when not superseded by a newer transition).
+    nonisolated(unsafe) private static var published = BackendState()
+    /// Monotonic counter incremented on main for every session transition or invalidation.
+    nonisolated(unsafe) private static var generation: UInt64 = 0
+    /// Read-only accessors for tests inspecting confirmed session state.
+    static var isActive: Bool { published.active }
+    static var appliedConfiguration: Configuration? { published.applied }
+    static var lastActivatedConfiguration: Configuration? { published.activatedConfiguration }
     /// `app.json`'s `audio_session`, baked into the Info.plist as
     /// `ExactAudioSession`. Both playback values ignore the ring/silent
     /// switch; `playback-mix` also leaves other apps' audio at its level.
@@ -107,10 +144,6 @@ package enum AudioSession {
             self.category = category; self.mode = mode; self.options = options
         }
     }
-    // This owner is the only category writer. A reset makes its last successful
-    // configuration unknown; joining holders otherwise need no media-server reads.
-    nonisolated(unsafe) private static var applied: Configuration?
-    nonisolated(unsafe) private static var activatedConfiguration: Configuration?
     /// The app's category and options, settable together for tests.
     nonisolated(unsafe) static var configuration = Configuration(Bundle.main.object(forInfoDictionaryKey: "ExactAudioSession") as? String)
     /// The session with nothing holding it. Returning to ambient exists to stop
@@ -126,7 +159,7 @@ package enum AudioSession {
     /// Every live media player, muted or not: deactivating the session would
     /// stop a running one, so the session is only given up when none is left.
     nonisolated(unsafe) private static var players: Set<ObjectIdentifier> = []
-    nonisolated(unsafe) private static var observing = false
+    nonisolated(unsafe) private static var observers: [NSObjectProtocol] = []
 
     /// A capture's claim: its mode, options, whether it may run in the
     /// background, and what it is told (1 interrupted, 2 the interruption
@@ -166,7 +199,6 @@ package enum AudioSession {
 
     /// Activation alone grants no background execution: an owner must be
     /// running, under a category and mode eligible for background audio.
-    nonisolated(unsafe) private static var active = false
     nonisolated(unsafe) private static var activated: Set<ObjectIdentifier> = []
     nonisolated(unsafe) private static var running: [ObjectIdentifier: () -> Bool] = [:]
     nonisolated(unsafe) private static var lastEligibility = false
@@ -181,8 +213,8 @@ package enum AudioSession {
     static func backgroundExecutionEligible() -> Bool {
         guard (Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []).contains("audio") else { return false }
         if callActive || callAlive { return true }
-        guard active, !inCall else { return false }
-        let category = applied?.category
+        guard published.active, !inCall else { return false }
+        let category = published.applied?.category
         guard category == .playback || category == .playAndRecord else { return false }
         return holders.contains { activated.contains($0) && running[$0]?() == true }
             || captures.values.contains { $0.background }
@@ -231,15 +263,17 @@ package enum AudioSession {
     }
     /// For tests: the next activation fails with this, as it can during a call.
     nonisolated(unsafe) static var nextHoldFailure: Error?
+    private static var unclaimed: Bool { holders.isEmpty && captures.isEmpty && configuring == nil && speeches.isEmpty && !inCall }
 
-    /// Prepare for a GPU module opening output before its `exact:audio`
-    /// request: the resting configuration. No activation, and no change to a
-    /// held or claimed session. The driver's frozen clock opens no output;
-    /// platform timing does.
-    package static func prepareForSurface() {
-        guard !ExactEnv.agentFreezes, holders.isEmpty, captures.isEmpty, configuring == nil,
-              speeches.isEmpty, spoken == nil, !inCall else { return }
-        try? apply(resting)
+    /// Prepare for output that can start before anything holds the session (a
+    /// GPU module's before its `exact:audio` request, a new media player's):
+    /// the resting configuration. No activation, and no change to a held or
+    /// claimed session. The driver's frozen clock opens no output; platform
+    /// timing does.
+    package static func prepareForOutput() {
+        guard !ExactEnv.agentFreezes else { return }
+        observe()
+        try? applyTarget(deriveTarget(for: .prepare))
     }
 
     /// `holder` plays sound: the session takes the app's category and options and is
@@ -250,7 +284,7 @@ package enum AudioSession {
         running[holder] = plays
         holders.insert(holder)
         observe()
-        try reconcile()
+        try applyTarget(deriveTarget(for: .reconcile()))
     }
 
     /// `holder` no longer plays sound. With nothing left wanting it, a
@@ -266,10 +300,8 @@ package enum AudioSession {
         activated.remove(holder)
         guard holders.remove(holder) != nil, holders.isEmpty, captures.isEmpty, !inCall else { return }
         // A boundary at which nothing may run: speech takes its configuration, or gives it up.
-        if !speeches.isEmpty || spoken != nil { return composeSpeech() }
-        guard configuration.category != .ambient else { return }
-        try? apply(resting)
-        giveUpIfIdle()
+        if !speeches.isEmpty || spoken != nil { return syncSpeechBoundary() }
+        try? applyTarget(deriveTarget(for: .reconcile()))
     }
 
     /// `holder` stops itself when the owner asks and it has nothing to play
@@ -277,14 +309,18 @@ package enum AudioSession {
     package static func stopsWhenIdle(_ holder: ObjectIdentifier, _ stop: @escaping () -> Bool) { idlers[holder] = stop }
     package static func forgetIdle(_ holder: ObjectIdentifier) { idlers[holder] = nil }
 
-    /// A media player exists, muted or not.
-    package static func playerCame(_ player: ObjectIdentifier) { players.insert(player) }
+    /// A media player exists, muted or not. It is made before it plays.
+    package static func playerCame(_ player: ObjectIdentifier) {
+        players.insert(player)
+        prepareForOutput()
+    }
     /// A media player is gone; with no player and no holder left, a
     /// playback app's session is given up unless a claim keeps it.
     package static func playerWent(_ player: ObjectIdentifier) {
         guard players.remove(player) != nil else { return }
-        if !speeches.isEmpty || spoken != nil { return composeSpeech() }
-        giveUpIfIdle()
+        if !speeches.isEmpty || spoken != nil { return syncSpeechBoundary() }
+        guard holders.isEmpty, players.isEmpty, captures.isEmpty, speeches.isEmpty, !inCall else { return }
+        try? applyTarget(deriveTarget(for: .reconcile()))
     }
 
     /// A queue's speech claim (LLP 1133.012 D4) of `type`, one of
@@ -295,9 +331,9 @@ package enum AudioSession {
         nextCapture += 1
         let id = nextCapture
         speeches[id] = Speech(type: type, events: events)
-        do { try composeSpeechThrowing() } catch {
+        do { try syncSpeechBoundaryThrowing() } catch {
             speeches[id] = nil
-            composeSpeech()
+            try? applyTarget(deriveTarget(for: .reconcile(askIdlers: true, deactivateIdleAmbient: true)))
             return 0
         }
         return id
@@ -308,7 +344,7 @@ package enum AudioSession {
     package static func releaseSpeech(_ id: UInt64) {
         defer { playbackChanged() }
         guard speeches.removeValue(forKey: id) != nil else { return }
-        composeSpeech()
+        syncSpeechBoundary()
     }
 
     /// Whether `id` is a speech claim (the claim and release hatches take both kinds).
@@ -336,62 +372,225 @@ package enum AudioSession {
         return !holders.isEmpty
     }
 
-    private static func composeSpeech() {
-        do { try composeSpeechThrowing() } catch {}
+    private static func syncSpeechBoundary() {
+        do { try syncSpeechBoundaryThrowing() } catch {}
     }
 
-    /// The speech configuration, at a boundary: applied, kept, or given up,
-    /// only while nothing else runs.
-    private static func composeSpeechThrowing() throws {
+    /// Applies the speech boundary derived from live claims while guarding against
+    /// re-entrant `release` calls from `stopsWhenIdle`.
+    private static func syncSpeechBoundaryThrowing() throws {
         guard !composing, !inCall else { return }
         composing = true
         defer { composing = false }
-        // A capture's configuration holds for its whole length; speech plays under it.
         guard captures.isEmpty else { return }
-        let want = strongestSpeech
-        if want == spoken {
-            if want != nil { try activate() }
-            return
-        }
-        if othersRun {
-            // Speech plays in the session as it stands; the next boundary applies it.
-            if want != nil { try activate() }
-            return
-        }
-        if let want {
-            if let failure = nextHoldFailure { nextHoldFailure = nil; throw failure }
-            let (mode, options) = speechConfiguration(want)
-            try apply(.init(category: .playback, mode: mode, options: options))
-            try activate()
-            spoken = want
-        } else {
-            spoken = nil
-            try? apply(resting)
-            deactivate()
+        try applyTarget(deriveTarget(for: .reconcile(askIdlers: true, deactivateIdleAmbient: true)))
+    }
+
+    /// Which session transition is deriving the target configuration and activity from claims.
+    private enum SyncKind {
+        /// Normal active reconciliation (`hold`, `release`, `playerWent`, speech boundaries, capture start/release, resume).
+        case reconcile(askIdlers: Bool = false, deactivateIdleAmbient: Bool = false)
+        /// Configure the call's category without activating (`claimCall`).
+        case configureCall
+        /// Restore configuration after a call ends without activating (`restoreAfterCall`).
+        case restoreAfterCall
+        /// Restore owning claim configuration after `mediaServicesWereReset` without activating.
+        case reset
+        /// Resting preparation for output before any claim (`prepareForOutput`).
+        case prepare
+    }
+
+    /// The desired `AVAudioSession` state derived from claims by `deriveTarget(for:)`.
+    private struct SessionTarget {
+        enum Activity { case keep, activate, deactivate }
+        var configuration: Configuration?
+        var spoken: String?
+        var updatesSpoken = false
+        var activity: Activity = .keep
+    }
+
+    /// Single source of truth deriving the target configuration, `spoken` state, and activation
+    /// action from live claims (`calls`, `captures`, `speeches`, `holders`, `players`).
+    private static func deriveTarget(for kind: SyncKind) -> SessionTarget? {
+        switch kind {
+        case .prepare:
+            guard !ExactEnv.agentFreezes, unclaimed, spoken == nil else { return nil }
+            return SessionTarget(configuration: resting, activity: .keep)
+
+        case .configureCall:
+            guard let callMode else { return nil }
+            return SessionTarget(configuration: .init(category: .playAndRecord, mode: callMode, options: [.allowBluetoothHFP]),
+                                 spoken: nil, updatesSpoken: true, activity: .keep)
+
+        case .reset:
+            if inCall {
+                guard let callMode else { return nil }
+                return SessionTarget(configuration: .init(category: .playAndRecord, mode: callMode, options: [.allowBluetoothHFP]),
+                                     activity: .keep)
+            }
+            if let claim = configuring {
+                return SessionTarget(configuration: .init(category: .playAndRecord, mode: claim.mode, options: claim.options),
+                                     activity: .keep)
+            }
+            if let type = spoken {
+                let (mode, options) = speechConfiguration(type)
+                return SessionTarget(configuration: .init(category: .playback, mode: mode, options: options), activity: .keep)
+            }
+            return nil
+
+        case .restoreAfterCall:
+            if !captures.isEmpty, let claim = configuring {
+                return SessionTarget(configuration: .init(category: .playAndRecord, mode: claim.mode, options: claim.options),
+                                     spoken: nil, updatesSpoken: true, activity: .keep)
+            }
+            if let type = strongestSpeech, holders.isEmpty, players.isEmpty {
+                let (mode, options) = speechConfiguration(type)
+                return SessionTarget(configuration: .init(category: .playback, mode: mode, options: options),
+                                     spoken: type, updatesSpoken: true, activity: .keep)
+            }
+            return SessionTarget(configuration: holders.isEmpty ? resting : configuration,
+                                 spoken: nil, updatesSpoken: true, activity: .keep)
+
+        case .reconcile(let askIdlers, let deactivateIdleAmbient):
+            guard !inCall else { return nil }
+            if !captures.isEmpty, let claim = configuring {
+                return SessionTarget(configuration: .init(category: .playAndRecord, mode: claim.mode, options: claim.options),
+                                     spoken: nil, updatesSpoken: true, activity: .activate)
+            }
+            if !speeches.isEmpty || spoken != nil {
+                let want = strongestSpeech
+                if want == spoken {
+                    guard let want else { return nil }
+                    let (mode, options) = speechConfiguration(want)
+                    return SessionTarget(configuration: .init(category: .playback, mode: mode, options: options), activity: .activate)
+                }
+                let otherIO = askIdlers ? othersRun : (!players.isEmpty || !holders.isEmpty)
+                if !otherIO {
+                    if let want {
+                        let (mode, options) = speechConfiguration(want)
+                        return SessionTarget(configuration: .init(category: .playback, mode: mode, options: options),
+                                             spoken: want, updatesSpoken: true, activity: .activate)
+                    }
+                    return SessionTarget(configuration: resting, spoken: nil, updatesSpoken: true, activity: .deactivate)
+                }
+                if !holders.isEmpty, spoken == nil {
+                    return SessionTarget(configuration: configuration, activity: .activate)
+                }
+                if want != nil {
+                    return SessionTarget(configuration: nil, activity: .activate)
+                }
+                if !holders.isEmpty, let type = spoken {
+                    let (mode, options) = speechConfiguration(type)
+                    return SessionTarget(configuration: .init(category: .playback, mode: mode, options: options), activity: .activate)
+                }
+                return nil
+            }
+            if !holders.isEmpty {
+                return SessionTarget(configuration: configuration, activity: .activate)
+            }
+            guard deactivateIdleAmbient || configuration.category != .ambient else { return nil }
+            return SessionTarget(configuration: resting, activity: players.isEmpty ? .deactivate : .keep)
         }
     }
 
-    private static func change(_ work: () throws -> Void) throws {
-        try queue.sync(execute: work)
-    }
-
-    private static func activate() throws {
-        if let failure = nextHoldFailure { nextHoldFailure = nil; throw failure }
-        if !active || activatedConfiguration != applied {
-            active = false
-            try change { try session.setActive(true, options: []) }
-            active = true
-            activatedConfiguration = applied
+    /// Must run on `queue`. Applies `configuration` if not already confirmed applied, updating
+    /// `backend.applied` strictly after `setCategory` succeeds (or readback matches).
+    private static func performApply(_ configuration: Configuration) throws {
+        guard backend.applied != configuration else { return }
+        if backend.applied == nil {
+            // Ambient mixes inherently; its implicit mix bit is not an app option.
+            let category = session.category
+            let options = category == .ambient ? session.categoryOptions.subtracting(.mixWithOthers) : session.categoryOptions
+            if category == configuration.category, options == configuration.options, session.mode == configuration.mode {
+                backend.applied = configuration
+                return
+            }
         }
-        activated = holders
+        do {
+            try session.setCategory(configuration.category, mode: configuration.mode, options: configuration.options)
+            backend.applied = configuration
+        } catch {
+            // A failed setter leaves no configuration we can safely reuse.
+            backend.applied = nil
+            throw error
+        }
     }
 
-    private static func deactivate() {
-        // Even a failed deactivation can leave the session inactive (isBusy):
-        // https://developer.apple.com/documentation/avfaudio/avaudiosession/setactive(_:options:)
-        active = false
-        activated.removeAll()
-        try? change { try session.setActive(false, options: .notifyOthersOnDeactivation) }
+    /// Must run on `queue`. Activates the session if not already confirmed active under `backend.applied`,
+    /// updating `backend.active` and `backend.activatedConfiguration` strictly after `setActive(true)` succeeds.
+    private static func performActivate() throws {
+        guard !backend.active || backend.activatedConfiguration != backend.applied else { return }
+        do {
+            try session.setActive(true, options: [])
+            backend.active = true
+            backend.activatedConfiguration = backend.applied
+        } catch {
+            backend.active = false
+            backend.activatedConfiguration = nil
+            throw error
+        }
+    }
+
+    /// Must run on `queue`. Even a failed deactivation can leave the session inactive (`isBusy`):
+    /// https://developer.apple.com/documentation/avfaudio/avaudiosession/setactive(_:options:)
+    private static func performDeactivate() {
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        backend.active = false
+        backend.activatedConfiguration = nil
+    }
+
+    /// Executes `target` synchronously on `queue` and publishes the confirmed backend snapshot to main.
+    private static func applyTarget(_ target: SessionTarget?) throws {
+        guard let target else { return }
+        if target.configuration != nil { observe() }
+        if target.activity == .activate, let failure = nextHoldFailure {
+            nextHoldFailure = nil
+            throw failure
+        }
+        generation &+= 1
+        var thrown: Error?
+        let snapshot: BackendState = queue.sync {
+            do {
+                if let config = target.configuration {
+                    try performApply(config)
+                }
+                switch target.activity {
+                case .keep: break
+                case .activate: try performActivate()
+                case .deactivate: performDeactivate()
+                }
+            } catch {
+                thrown = error
+            }
+            return backend
+        }
+        published = snapshot
+        if let thrown {
+            if !snapshot.active { activated.removeAll() }
+            throw thrown
+        }
+        if target.updatesSpoken { spoken = target.spoken }
+        switch target.activity {
+        case .activate: activated = holders
+        case .deactivate: activated.removeAll()
+        case .keep: break
+        }
+    }
+
+    /// Serializes a cache/activity invalidation through `queue` and bumps `generation` so no
+    /// in-flight deferred activation can overwrite the invalidated state.
+    private static func invalidateBackend(clearApplied: Bool, clearActive: Bool) {
+        generation &+= 1
+        let snapshot: BackendState = queue.sync {
+            if clearApplied { backend.applied = nil }
+            if clearActive {
+                backend.active = false
+                backend.activatedConfiguration = nil
+            }
+            return backend
+        }
+        published = snapshot
+        if clearActive { activated.removeAll() }
     }
 
     /// A capture claims the session (LLP 1133.009 D7): `.playAndRecord`
@@ -410,7 +609,6 @@ package enum AudioSession {
         var startedDeferred = false
         if captures.isEmpty {
             if !inCall {
-                let want = Configuration(category: .playAndRecord, mode: mode, options: options)
                 if deferred {
                     if let held = nextHoldFailure {
                         nextHoldFailure = nil
@@ -418,63 +616,68 @@ package enum AudioSession {
                         restoreAfterCaptures()
                         return 0
                     }
-                    let token = DeferredActivation()
-                    pendingActivation = token
-                    let checkCategory = applied == nil
-                    let needsApply = applied != want
-                    let needsActivate = !active || activatedConfiguration != want
-                    spoken = nil
-                    applied = want
-                    active = true
-                    activatedConfiguration = want
-                    activated = holders
                     configuring = claim
                     nextCapture = id
                     captures[id] = claim
+                    guard let target = deriveTarget(for: .reconcile()), let want = target.configuration else {
+                        captures[id] = nil
+                        configuring = nil
+                        return 0
+                    }
+                    let token = DeferredActivation()
+                    pendingActivation = token
+                    generation &+= 1
+                    let gen = generation
                     startedDeferred = true
                     queue.async {
+                        if token.isCancelled {
+                            DispatchQueue.main.async {
+                                if pendingActivation === token { pendingActivation = nil }
+                                if captures[id] != nil { events(5) }
+                            }
+                            return
+                        }
                         var caught: Error?
                         do {
-                            if needsApply {
-                                let matches = checkCategory && session.category == want.category && session.mode == want.mode
-                                    && (session.category == .ambient ? session.categoryOptions.subtracting(.mixWithOthers) : session.categoryOptions) == want.options
-                                if !matches {
-                                    try session.setCategory(want.category, mode: want.mode, options: want.options)
-                                }
-                            }
-                            if needsActivate {
-                                try session.setActive(true, options: [])
-                            }
+                            try performApply(want)
+                            try performActivate()
                         } catch {
+                            token.markFailed()
                             caught = error
                         }
+                        let snapshot = backend
                         DispatchQueue.main.async {
                             if pendingActivation === token { pendingActivation = nil }
                             if let caught {
-                                token.failed = true
-                                active = false
-                                applied = nil
-                                activatedConfiguration = nil
+                                if generation == gen {
+                                    published = snapshot
+                                    if !snapshot.active { activated.removeAll() }
+                                }
                                 failure(caught)
                                 if captures[id] != nil { events(6) }
-                            } else if captures[id] != nil {
-                                events(5)
+                            } else {
+                                if generation == gen {
+                                    published = snapshot
+                                    spoken = nil
+                                    activated = holders
+                                }
+                                if captures[id] != nil { events(5) }
                             }
+                            playbackChanged()
                         }
                     }
                 } else {
+                    configuring = claim
+                    captures[id] = claim
                     do {
-                        if let failure = nextHoldFailure { nextHoldFailure = nil; throw failure }
-                        // The session is the capture's now: speech after it applies its own configuration again.
-                        spoken = nil
-                        try apply(want)
-                        try activate()
+                        try applyTarget(deriveTarget(for: .reconcile()))
                     } catch {
+                        captures[id] = nil
+                        configuring = nil
                         failure(error)
                         restoreAfterCaptures()
                         return 0
                     }
-                    configuring = claim
                 }
             } else {
                 configuring = claim
@@ -486,10 +689,12 @@ package enum AudioSession {
             if deferred {
                 // After every change queued so far, so a claim joining one still activating hears the outcome once settled.
                 let token = pendingActivation
+                let duringCall = inCall
                 queue.async {
+                    let ok = duringCall || (!(token?.isFailed ?? false) && backend.active)
                     DispatchQueue.main.async {
                         guard captures[id] != nil else { return }
-                        events(token?.failed == true ? 6 : 5)
+                        events(ok ? 5 : 6)
                     }
                 }
             }
@@ -503,6 +708,7 @@ package enum AudioSession {
         defer { playbackChanged() }
         guard captures.removeValue(forKey: id) != nil, captures.isEmpty else { return }
         configuring = nil
+        pendingActivation?.cancel()
         pendingActivation = nil
         restoreAfterCaptures()
     }
@@ -510,14 +716,8 @@ package enum AudioSession {
     /// The configuration the app's own sound wants, or the session given up.
     private static func restoreAfterCaptures() {
         guard !inCall else { return }
-        if !speeches.isEmpty, holders.isEmpty { return composeSpeech() }
-        if holders.isEmpty {
-            try? apply(resting)
-            if players.isEmpty { deactivate() }
-        } else {
-            try? apply(configuration)
-            try? activate()
-        }
+        if !speeches.isEmpty, holders.isEmpty { return syncSpeechBoundary() }
+        try? applyTarget(deriveTarget(for: .reconcile(deactivateIdleAmbient: true)))
     }
 
     /// A call's claim (file doc): the call's category and mode, set now and
@@ -528,7 +728,9 @@ package enum AudioSession {
         if calls.isEmpty {
             callMode = video ? .videoChat : .voiceChat
             spoken = nil
-            configureCall()
+            pendingActivation?.cancel()
+            pendingActivation = nil
+            try? applyTarget(deriveTarget(for: .configureCall))
         }
         nextCapture += 1
         calls.insert(nextCapture)
@@ -536,11 +738,6 @@ package enum AudioSession {
         return nextCapture
     }
     nonisolated(unsafe) private static var callEvents: [UInt64: (UInt32) -> Void] = [:]
-
-    private static func configureCall() {
-        guard let callMode else { return }
-        try? apply(.init(category: .playAndRecord, mode: callMode, options: [.allowBluetoothHFP]))
-    }
 
     /// Whether `id` is a call's claim.
     package static func isCall(_ id: UInt64) -> Bool { calls.contains(id) }
@@ -570,7 +767,7 @@ package enum AudioSession {
     package static func callActivated(_ active: Bool) {
         defer { playbackChanged() }
         callActive = active
-        self.active = false
+        invalidateBackend(clearApplied: false, clearActive: true)
         tell(active ? 2 : 1)
         for e in Array(callEvents.values) { e(active ? 2 : 1) }
         if !active && calls.isEmpty { restoreAfterCall() }
@@ -581,22 +778,14 @@ package enum AudioSession {
     private static func restoreAfterCall() {
         callMode = nil
         spoken = nil
-        if !captures.isEmpty, let claim = configuring {
-            try? apply(.init(category: .playAndRecord, mode: claim.mode, options: claim.options))
-        } else if let type = strongestSpeech, holders.isEmpty, players.isEmpty {
-            let (mode, options) = speechConfiguration(type)
-            do {
-                try apply(.init(category: .playback, mode: mode, options: options))
-                spoken = type
-            } catch {}
-        } else {
-            try? apply(holders.isEmpty ? resting : configuration)
-        }
+        try? applyTarget(deriveTarget(for: .restoreAfterCall))
     }
 
     /// For tests: nothing held, no player, no capture, the category back to ambient.
     static func reset() {
-        active = false
+        pendingActivation?.cancel()
+        pendingActivation = nil
+        generation &+= 1
         activated.removeAll()
         running.removeAll()
         backgroundCheck?.cancel()
@@ -613,44 +802,14 @@ package enum AudioSession {
         configuring = nil
         speeches.removeAll()
         spoken = nil
-        pendingActivation = nil
         idlers.removeAll()
         listeners.removeAll()
         nextHoldFailure = nil
-        try? change { try session.setCategory(.ambient, mode: .default, options: []) }
-        applied = nil
-        activatedConfiguration = nil
-    }
-
-    private static func reconcile() throws {
-        guard !holders.isEmpty || !captures.isEmpty, !inCall else { return }
-        if let failure = nextHoldFailure { nextHoldFailure = nil; throw failure }
-        // A sound started during speech plays in the configuration in force (LLP 1133.012 D4).
-        if captures.isEmpty, spoken == nil { try apply(configuration) }
-        try activate()
-    }
-
-    private static func apply(_ configuration: Configuration) throws {
-        guard applied != configuration else { return }
-        if applied == nil {
-            // Ambient mixes inherently; its implicit mix bit is not an app option.
-            let category = session.category
-            let options = category == .ambient ? session.categoryOptions.subtracting(.mixWithOthers) : session.categoryOptions
-            if category == configuration.category, options == configuration.options, session.mode == configuration.mode {
-                applied = configuration
-                return
-            }
+        queue.sync {
+            try? session.setCategory(.ambient, mode: .default, options: [])
+            backend = BackendState()
         }
-        // A failed setter leaves no configuration we can safely reuse.
-        applied = nil
-        try change { try session.setCategory(configuration.category, mode: configuration.mode, options: configuration.options) }
-        applied = configuration
-    }
-
-    private static func giveUpIfIdle() {
-        guard holders.isEmpty, players.isEmpty, captures.isEmpty, speeches.isEmpty,
-              !inCall, configuration.category != .ambient else { return }
-        deactivate()
+        published = BackendState()
     }
 
     private static func tell(_ event: UInt32) {
@@ -689,7 +848,7 @@ package enum AudioSession {
 
     /// An interruption began (the session was deactivated by the system).
     static func interrupted() {
-        active = false
+        invalidateBackend(clearApplied: false, clearActive: true)
         defer { playbackChanged() }
         heard(.interruption(began: true, resume: false))
         tell(1)
@@ -701,7 +860,9 @@ package enum AudioSession {
     /// end either way, and its recorders stay paused for the app (D8).
     private static func resumable(_ resume: Bool) {
         defer { playbackChanged() }
-        if resume { try? reconcile() }
+        if resume, !holders.isEmpty || !captures.isEmpty {
+            try? applyTarget(deriveTarget(for: .reconcile()))
+        }
         heard(.interruption(began: false, resume: resume))
         tell(2)
     }
@@ -712,23 +873,24 @@ package enum AudioSession {
     /// replace the interruption notification
     /// ([AVAudioSession](https://developer.apple.com/documentation/avfaudio/avaudiosession)).
     /// A media-services reset restores the owning call, capture or speech
-    /// configuration without activating it (D7).
+    /// configuration, or the resting one for a live player, without activating (D7).
     private static func observe() {
-        guard !observing else { return }
-        observing = true
-        let center = NotificationCenter.default
+        guard observers.isEmpty else { return }
+        func add(_ name: Notification.Name, _ body: @escaping @Sendable (Notification) -> Void) {
+            observers.append(notifications.addObserver(forName: name, object: nil, queue: .main, using: body))
+        }
         if #available(iOS 27, tvOS 27, *) {
-            center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: .main) { note in
+            add(AVAudioSession.didBecomeInactiveNotification) { note in
                 // The app's own deactivation is not an interruption.
                 let context = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
                 if context?.source == .system { interrupted() }
             }
-            center.addObserver(forName: AVAudioSession.resumptionRecommendationNotification, object: nil, queue: .main) { note in
+            add(AVAudioSession.resumptionRecommendationNotification) { note in
                 let context = note.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
                 resumable(context?.recommendation == .shouldResume)
             }
         } else {
-            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+            add(AVAudioSession.interruptionNotification) { note in
                 guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                       let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
                 if type == .began { return interrupted() }
@@ -736,31 +898,24 @@ package enum AudioSession {
             }
         }
         for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification] {
-            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+            add(name) { _ in
                 AppBackground.heard(name)
                 playbackChanged()
             }
         }
-        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+        add(UIApplication.didBecomeActiveNotification) { _ in
             heard(.appActive(othersPlaying: session.secondaryAudioShouldBeSilencedHint))
         }
-        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in
-            active = false
-            applied = nil
-            activatedConfiguration = nil
+        add(AVAudioSession.mediaServicesWereResetNotification) { _ in
+            invalidateBackend(clearApplied: true, clearActive: true)
             defer { playbackChanged() }
-            if inCall { configureCall() }
-            else {
-                if let claim = configuring { try? apply(.init(category: .playAndRecord, mode: claim.mode, options: claim.options)) }
-                else if let type = spoken {
-                    let (mode, options) = speechConfiguration(type)
-                    try? apply(.init(category: .playback, mode: mode, options: options))
-                }
-            }
+            if speeches.isEmpty, holders.isEmpty { spoken = nil }
+            try? applyTarget(deriveTarget(for: .reset))
             heard(.reset)
             tell(3)
+            if !players.isEmpty, !ExactEnv.agentFreezes, unclaimed { spoken = nil; prepareForOutput() }
         }
-        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { _ in tell(4) }
+        add(AVAudioSession.routeChangeNotification) { _ in tell(4) }
     }
 }
 #endif

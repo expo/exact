@@ -24,9 +24,9 @@ extension NodeView {
         if clip == "text" { return nil }
         guard clip == "padding-box" || clip == "content-box" else { return border }
         // Clips to the content box layout sent, as content is placed, or inside the border the style paints
-        let uniform = number("border_width"), content = contentBox(), area = box ?? CGRect(origin: .zero, size: bounds.size)
+        let uniform = number("border_width"), content = contentBox(), own = ownBox, area = box ?? own
         let inset = clip == "content-box"
-            ? [content.minY - bounds.minY, bounds.maxX - content.maxX, bounds.maxY - content.maxY, content.minX - bounds.minX]
+            ? [content.minY - own.minY, own.maxX - content.maxX, own.maxY - content.maxY, content.minX - own.minX]
             : ["top", "right", "bottom", "left"].map { devicePixels(number("border_width_" + $0, uniform)) }
         return innerOutline(inset, in: area)
     }
@@ -49,7 +49,7 @@ extension NodeView {
     /// The background colour (when `color`) and gradients within the
     /// clip's outline.
     func paintBackground(_ ctx: CGContext, border: CGPath, color: Bool) {
-        guard let clip = backgroundOutline(border) else { return }
+        guard flightLook?.hideBoxFill != true, let clip = backgroundOutline(border) else { return }
         // A split column's ground leaves the compiler's fill out, as the layer does (`applyBoxLayer`)
         #if os(iOS)
         let authored = groundIsSplitColumns ? nil : cgColor("background_color")
@@ -70,7 +70,7 @@ extension NodeView {
     #if os(macOS)
     /// `draw(_:)`'s background colour and gradients, within the clip.
     func drawBackground(_ path: NSBezierPath, rounded: Bool) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard flightLook?.hideBoxFill != true, let ctx = NSGraphicsContext.current?.cgContext else { return }
         if standsOnPanelGround || backgroundClip != "border-box" {
             if surface == nil { paintBackground(ctx, border: path.cgPath, color: !standsOnPanelGround) }
             return

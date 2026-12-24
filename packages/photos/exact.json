@@ -55,6 +55,11 @@
     "deleted": "string[]"
   },
   "shapes": {
+    "PhotoLocation": {
+      "latitude": "number",
+      "longitude": "number",
+      "altitude": "option<number>"
+    },
     "PhotoAsset": {
       "id": "string",
       "mediaType": "enum<image>",
@@ -64,6 +69,7 @@
       "favorite": "bool",
       "picture": "string",
       "contentVersion": "option<string>",
+      "location": "option<PhotoLocation>",
       "apple": "option<ApplePhotoAsset>",
       "android": "option<AndroidPhotoAsset>"
     },
@@ -73,9 +79,9 @@
     },
     "PhotoLibraryStatus": {
       "available": "bool",
-      "state": "enum<granted|prompt|denied|unknown>",
-      "access": "enum<full|limited|none>",
-      "addState": "enum<granted|prompt|denied|unknown>",
+      "state": "enum<unknown|granted|prompt|denied>",
+      "access": "enum<none|full|limited>",
+      "addState": "enum<unknown|granted|prompt|denied>",
       "apple": "option<ApplePhotoLibraryStatus>",
       "android": "option<AndroidPhotoLibraryStatus>"
     },

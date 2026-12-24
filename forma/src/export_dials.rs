@@ -138,7 +138,9 @@ pub(crate) fn candidate(
                 continue;
             }
             let (dial, value) = (dial_of(branch(modes, dark))?, want(context)?);
-            if value.starts_with("light-dark(") || exact_color::parse(&value).is_none() {
+            if exact_color::function_args(value.trim(), "light-dark").is_some()
+                || exact_color::parse(&value).is_none()
+            {
                 return None;
             }
             match &found {
@@ -472,26 +474,8 @@ pub fn marks_of(current: &str, ops: &[Op], vocab: &Vocab) -> Option<(Vec<DialCha
 /// b)`'s, else the whole value on both.
 fn sides(text: &str) -> [String; 2] {
     let t = text.trim();
-    if let Some(inner) = t
-        .strip_prefix("light-dark(")
-        .and_then(|r| r.strip_suffix(')'))
-    {
-        let mut depth = 0;
-        for (i, c) in inner.char_indices() {
-            match c {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                ',' if depth == 0 => {
-                    return [
-                        inner[..i].trim().to_string(),
-                        inner[i + 1..].trim().to_string(),
-                    ]
-                }
-                _ => {}
-            }
-        }
-    }
-    [t.to_string(), t.to_string()]
+    let (light, dark) = exact_color::light_dark(t).unwrap_or((t, t));
+    [light.to_string(), dark.to_string()]
 }
 
 /// Whether `text` names `name` as a whole word (a dial or token reference),

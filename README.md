@@ -1,10 +1,8 @@
 # Exact
 
-**The all-platform app framework. Agent native. Built for speed. No compromises.**
+**Exact is an agent-native, all-platform app framework from Expo. Build fast, native apps for the web, iOS, macOS, Android, Linux, and more.**
 
 Documentation: [exact.expo.dev](https://exact.expo.dev)
-
-Exact is an **all-platform** framework for building real apps on the web, iOS, macOS, Android, and Linux — with Windows in active development, plus tvOS, watchOS, Android TV, and the terminal.
 
 Exact is not a "cross-platform" framework. Cross-platform tools usually trade away each platform's strengths to maintain a lowest common denominator. Exact takes the opposite approach: build something **excellent on every platform on its own terms** — real DOM on the web, real UIKit on iOS, real AppKit on macOS, hardware-accelerated Material 3 rendering with native Android views on Android, and direct GPU/CPU rendering on Linux and Windows. Being **all-platform** is simply the side effect of getting every platform right from one source.
 
@@ -44,7 +42,7 @@ Everything in Exact is built around three priorities:
 | **Web** | Works | Browser DOM (~20 KB runtime, zero layout engine shipped) |
 | **iOS** | Works (Simulator & device) | UIKit views, native controls, and system bars |
 | **macOS** | Works | AppKit views and native controls (no SwiftUI) |
-| **Linux** | Works | Exact's painter draws in a Wayland window, full-screen on a DRM/KMS console, or into a headless buffer. |
+| **Linux** | Works | Exact's painter draws in a Wayland window, full-screen on a DRM/KMS console, or into a headless buffer; an X11 window is checked under Xvfb: a window, painting, basic input. |
 | **Android** | [Works](#android) (Material 3 polish in progress) | Hardware-accelerated Android Canvas (`RenderNode`) with Material 3 styling, native `EditText`, dialogs, and Compose date pickers |
 | **Windows** | [Early](#early-windows) | DirectX 11 (`ink`) or CPU painter (neutral look + Fluent symbols) with native file dialogs, IME, and UI Automation |
 
@@ -77,7 +75,7 @@ Most frameworks bolt AI support on afterward with docs and wrapper scripts. Exac
 - **One driver operates every platform.** The same 10 operations (`tree`, `screenshot`, `tap`, `type`, `state`, `layout`, `logs`, `clock`, `prefer`, `perf`) drive the web, macOS, iOS Simulator, physical iPhones, Linux, Android, and Windows through `scripts/agent.mjs`.
 - **Deterministic, seekable time.** In driven mode, time only advances when the driver moves the clock (`clock +60000`, `clock settle`). Agents and tests never `sleep()` waiting for animations or network timers, and never flake on timing.
 - **One-command verification.** `bun exact.mjs verify` (and `verify ios`) builds the app, runs all authored tests, checks light and dark mode, multiple screen widths, accessibility trees, dynamic-type overflow, and scroll feel in a single structured report.
-- **Built to fit in context and fail clearly.** UI is declared in **Contract**, a compact, strictly typed language with no hidden side effects, no data races, and one explicit boundary to app logic. An entire app fits in a model's context window; development builds map every rendered node back to its declaring line; and the compiler reports up to 20 structured, actionable diagnostics per run.
+- **Built to fit in context and fail clearly.** UI is declared in **Contract**, a compact, strictly typed language with no hidden side effects, no data races, and one explicit boundary to app logic. An entire app fits in a model's context window, and development builds map every rendered node back to its declaring line. Text builds preview up to 20 ranked warnings and report how many they omitted. `contract build --json` lists every warning.
 
 ### 2. Speed is King
 
@@ -187,7 +185,7 @@ bun exact.mjs ios --run                     # iOS Simulator (--device --run for 
 bun host/web/dev.mjs                    # Web at http://127.0.0.1:8765/
 bun host/apple/build.mjs --run          # macOS
 bun host/apple/build.mjs --ios --run    # iOS Simulator
-bun scripts/build-linux.mjs caltrain    # Linux (Wayland window, DRM/KMS console, or headless)
+bun scripts/build-linux.mjs caltrain    # Linux (Wayland window, X11 window checked under Xvfb, DRM/KMS console, or headless)
 ```
 
 Add `--lan` to `dev.mjs` to open the page from a phone on your local network (unrecognized `Host` headers receive `421` against DNS rebinding; use `--allow-host <name>` for tunnels). For Linux KMS rotation (`EXACT_ROTATE`) and VNC (`EXACT_VNC`), see [`docs/reference.md`](docs/reference.md#linux-kms-rotation-and-vnc).
@@ -382,7 +380,7 @@ If a source is a single HTTP request, skip `app.ts` altogether: declare the `sou
 
 - **No JavaScript or I/O in views.** Expressions are pure. Effects occur only in actions (state writes, `send`, `refresh`, or commands like `focus()` and `share()`).
 - **No loops in actions, no `await`.** Lists belong in keyed `for` views, transforms in `derive` or `fn`, and async or heavy work in data sources. Because plans are static and pure, they bake cleanly, start fast, and run identically everywhere.
-- **Compiler that teaches back.** One `contract build` reports up to 20 independent errors with stable IDs and exact suggestions:
+- **Compiler that teaches back.** One `contract build` can report several independent errors with stable IDs and exact suggestions.
 
 ```sh
 $ cargo run -q -p contract -- build app.contract

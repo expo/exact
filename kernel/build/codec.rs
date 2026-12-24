@@ -1,4 +1,4 @@
-const CODEC_PATHS: [&str; 12] = [
+const CODEC_PATHS: [&str; 13] = [
     "../vendor/taffy/src/style/grid.rs",
     "build.rs",
     "build/codec.rs",
@@ -9,6 +9,7 @@ const CODEC_PATHS: [&str; 12] = [
     "src/style/viewport.rs",
     "src/style/grid.rs",
     "src/style/grid/parse.rs",
+    "src/wire/animation.rs",
     "src/wire/codec.rs",
     "src/wire/ops.rs",
 ];
@@ -83,6 +84,17 @@ fn emit_grid_seam(w: &mut String, id: &str, seam: GridSeam) -> bool {
 }
 
 fn emit_style_encoding(w: &mut String, schema: &Schema) {
+    let is_grid = |id: &str| {
+        matches!(
+            id,
+            "GridAutoFlow"
+                | "GridTemplateColumns"
+                | "GridTemplateRows"
+                | "GridColumn"
+                | "GridRow"
+                | "JustifyItems"
+        )
+    };
     w.push_str(
         "    /// Encode value rows and the resulting declaration mask, taking patched values from `patch`.\n\
          pub(crate) fn encode_overlaid(&self, mask: StyleMask, written: StyleMask, patch: &StyleProps, w: &mut Writer) {\n\
@@ -92,21 +104,36 @@ fn emit_style_encoding(w: &mut String, schema: &Schema) {
                  let source = if patch.mask.has(id) { patch } else { self };\n\
                  match id {\n",
     );
-    for row in &schema.styles {
+    for row in schema.styles.iter().filter(|r| !r.rare && !r.cold) {
         let id = pascal(&row.field);
         // Keep grid's optional wasm codec behind its existing linked seam.
-        let encode = if matches!(
-            id.as_str(),
-            "GridAutoFlow" | "GridTemplateColumns" | "GridTemplateRows"
-                | "GridColumn" | "GridRow" | "JustifyItems"
-        ) {
+        let encode = if is_grid(&id) {
             "crate::style::encode_grid_rows(source, StyleMask::of(id), w);".into()
         } else {
             parse_codec(&row.codec).encode_stmt(&format!("source.{}", at(row)))
         };
         writeln!(w, "                    StyleId::{id} => {{ {encode} }}").unwrap();
     }
-    w.push_str("                }\n            }\n        }\n");
+    w.push_str(
+        "                    _ => source.encode_rare_cold_row(id, w),\n\
+                 }\n\
+             }\n\
+         }\n\
+         #[cold]\n\
+         #[inline(never)]\n\
+         fn encode_rare_cold_row(&self, id: StyleId, w: &mut Writer) {\n\
+             match id {\n",
+    );
+    for row in schema.styles.iter().filter(|r| r.rare || r.cold) {
+        let id = pascal(&row.field);
+        let encode = if is_grid(&id) {
+            "crate::style::encode_grid_rows(self, StyleMask::of(id), w);".into()
+        } else {
+            parse_codec(&row.codec).encode_stmt(&format!("self.{}", at(row)))
+        };
+        writeln!(w, "                StyleId::{id} => {{ {encode} }}").unwrap();
+    }
+    w.push_str("                _ => unreachable!(),\n            }\n        }\n");
 }
 
 enum Codec {
@@ -309,6 +336,11 @@ fn parse_codec(s: &str) -> Codec {
             variant: "PositionTryFallbacks",
             error: "BadPositionTryFallbacks",
         },
+        "anchor-inset" => Codec::CssValue {
+            path: "crate::position_try::anchor::AnchorInset",
+            variant: "AnchorInset",
+            error: "BadAnchorInset",
+        },
         "timeline-scope" => Codec::CssValue {
             path: "crate::timeline::TimelineScope",
             variant: "TimelineScope",
@@ -500,7 +532,7 @@ impl Codec {
     }
     fn encode_stmt(&self, access: &str) -> String {
         match self {
-            Codec::Dimension => format!("w.dimension({access}.clone());"),
+            Codec::Dimension => format!("w.dimension_ref(&{access});"),
             Codec::LineHeight => format!("w.line_height({access});"),
             Codec::F32 => format!("w.f32({access});"),
             Codec::U8 => format!("w.u8({access});"),
@@ -688,6 +720,7 @@ pub fn write_text_styles(w: &mut String, bodies: &[f32], styles: &[TextStyleRow]
         "    /// Its leading as a ratio by metric column. iOS uses `ios_pitches`\n",
         "    /// instead; elsewhere `None` means `normal` (LLP 1115.000 D12.2).\n    pub leadings: [Option<f32>; 5],\n",
         "    /// Material's size at a root of 16, in sp (LLP 1115.001 D4).\n    pub material_size: f32,\n",
+        "    /// Material's line height in sp.\n    pub material_line: f32,\n",
         "}\n",
     ));
     w.push_str(&format!(
@@ -701,7 +734,7 @@ pub fn write_text_styles(w: &mut String, bodies: &[f32], styles: &[TextStyleRow]
         let weights = [weights[0], weights[1], weights[2], weights[3], *weight];
         let leadings = [*web, None, *mac, *neutral, Some(line / size)];
         w.push_str(&format!(
-            "TextStyle {{ name: {name:?}, alias: {alias:?}, ios: {ios:?}, macos: {macos:?}, weights: {weights:?}, sizes: &{sizes:?}, ios_pitches: &{pitches:?}, leadings: {leadings:?}, material_size: {size:?} }},\n"
+            "TextStyle {{ name: {name:?}, alias: {alias:?}, ios: {ios:?}, macos: {macos:?}, weights: {weights:?}, sizes: &{sizes:?}, ios_pitches: &{pitches:?}, leadings: {leadings:?}, material_size: {size:?}, material_line: {line:?} }},\n"
         ));
     }
     w.push_str("];\n");
@@ -1107,4 +1140,27 @@ fn write_controls(w: &mut String, rows: &[[String; 9]]) {
         );
     }
     w.push_str("];\n");
+}
+
+/// Host-known state look row lists generated from `tables/schema.json` (LLP 1121 D8).
+fn write_look_rows(w: &mut String, schema: &Schema) {
+    let list = |admit: fn(&str) -> bool| {
+        schema
+            .styles
+            .iter()
+            .filter(|r| r.look.as_deref().is_some_and(admit))
+            .map(|r| format!("StyleId::{}", pascal(&r.field)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let hover = list(|l| l == "all");
+    let focus = list(|l| matches!(l, "all" | "focus-visible"));
+    let _ = writeln!(
+        w,
+        "/// Style rows admitted in `:hover` looks, declared in `tables/schema.json` (LLP 1121 D8).\npub const LOOK_HOVER_ROWS: &[StyleId] = &[{hover}];"
+    );
+    let _ = writeln!(
+        w,
+        "/// Style rows admitted in `:focus-visible` looks, declared in `tables/schema.json` (LLP 1121 D8).\npub const LOOK_FOCUS_VISIBLE_ROWS: &[StyleId] = &[{focus}];"
+    );
 }

@@ -71,11 +71,22 @@ function launchLanguage(wanted, reveal = () => {}) {
   return page.languageLaunch = launch;
 }
 
-export function languageHead(rows, key, browserTag, entry) {
+// A release admits no agent mode (LLP 1069.007 D2): its build writes this false.
+const AGENT_ADMITTED = true;
+/** The language the host asks for: the browser's, or in agent mode the drive's `locale`, en-US where it names none,
+ * as the runtime's place is the drive's (host/web/navigation/environment.js `placeReporter`). Agent mode is the
+ * launch's, so the parameters are its navigation entry's (Navigation Timing). */
+function hostLanguage() {
+  // A function, so that a release, which asks nothing, parses no URL
+  const launched = () => new URL(globalThis.performance?.getEntriesByType?.('navigation')[0]?.name ?? location.href).searchParams;
+  return AGENT_ADMITTED && ['', '1'].includes(launched().get('agent')) ? launched().get('locale') ?? 'en-US' : navigator.language;
+}
+
+export function languageHead(rows, key, entry) {
   const page = globalThis.exact ??= {};
   page.languageDeadline = performance.now() + WAIT;
   const choice = key && storedLanguage(key);
-  const [lang, file] = lookupLanguage(rows, choice || browserTag);
+  const [lang, file] = lookupLanguage(rows, choice || hostLanguage());
   const html = document.documentElement;
   const hidden = html.dir && html.lang.toLowerCase() !== lang.toLowerCase();
   page.languageKey = key;
@@ -102,6 +113,7 @@ export function languageHead(rows, key, browserTag, entry) {
       const page = globalThis.exact;
       const ready = page.ready ??= import(url);
       Promise.resolve(ready).catch(error => {
+        if (page.ready === ready) page.ready = undefined;
         launch.finish();
         launch.report('adoption failed: ' + error, html.lang);
       });
@@ -208,7 +220,8 @@ export function prepareLanguages(rows, base) {
       Chosen.tag = shown[0];
       launch.finish();
       try {
-        mount();
+        const deferred = mount();
+        if (deferred?.then) await deferred;
         // A sliced list still has the server's text in its waiting rows.
         if (translating) adoptAll();
       } catch (error) {
@@ -266,9 +279,10 @@ export async function renderedAnswers(named) {
         if (!text) throw new Error('checkpoint unavailable');
         named.textContent = text;
       }
-      checkpoint();
+      checkpoint(!!named.dataset.src);
       return;
     } catch (error) {
+      if (error?.launchFault) throw error;
       launch.report('checkpoint read failed: ' + error, document.documentElement.lang);
       launch.reveal();
       await retryAdoption();

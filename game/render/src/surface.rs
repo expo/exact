@@ -152,6 +152,9 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
                 "asset `{name}`: this module has no model support; declare game.assets"
             ))
         };
+        if let Some(&name) = H::TEXTURES.first() {
+            return Err(missing(name));
+        }
         if let Some(name) = G::ASSETS.iter().copied().find(|name| {
             Some(*name) != G::LEVEL.map(|level| level.name) && !name.ends_with(".sound")
         }) {
@@ -382,14 +385,7 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> Surface
                 return exact_gpu::AssetChanges::default();
             }
         }
-        if let Some(sim) = &mut self.sim {
-            // What the renderer draws stays resident: a model an entity keeps
-            // drawing until the one its Mesh names can draw.
-            match &self.render {
-                Some((_, feed)) => sim.hold_assets(feed.drawn_assets()),
-                None => sim.hold_assets(&Default::default()),
-            }
-        }
+        self.hold_surface_assets();
         let requests = self.sim.as_mut().map_or_else(Vec::new, Sim::take_assets);
         let retired = self
             .sim
@@ -522,34 +518,7 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> Surface
         self.device = true;
     }
     fn device_lost(&mut self) -> bool {
-        self.hooks.device_lost();
-        self.hook_clock.reset();
-        self.gpu_timing = None;
-        self.look.retiered();
-        for child in &mut self.placed.children {
-            child.texture = None;
-        }
-        self.device = false;
-        self.render = None;
-        self.ready_work = None;
-        // The replacement device's textures are delivered again.
-        self.waiting.clear();
-        self.held_back = false;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.uploads = None;
-        }
-        self.format = None;
-        self.storage_limit = 0;
-        if ASSETS && !self.device_assets_invalidated {
-            if let Some(sim) = &mut self.sim {
-                sim.invalidate_device_assets();
-                self.device_assets_invalidated = true;
-            }
-        }
-        self.assets_dirty = true;
-        self.dirty = true;
-        true
+        self.reset_device()
     }
     fn take_error(&mut self) -> Option<SurfaceError> {
         if let Some(refusal) = self.refusal.take() {
@@ -570,13 +539,15 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> Surface
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) -> bool {
+        // Read before rendering: the host sized this frame with it and hooks may change it.
+        let scale = self.raster_scale();
         // Pipeline time a frame leaves unread (it stopped before encoding)
         // counts in this canvas's next drawn frame.
         self.perf.measure_frame = !frame.seekable || self.perf.armed();
         let timing = crate::perf::PipelineTiming::start(self.perf.measure_frame);
         self.perf.live = !frame.seekable;
         self.perf.rendering = true;
-        let wants = self.render_frame(frame, device, queue, encoder, target, format);
+        let wants = self.render_frame(frame, device, queue, encoder, (target, format), scale);
         // Natively the module draws an incomplete frame again (gpu/src/frame.rs);
         // the web's host draws only what the surface asks for.
         self.still = !wants && (cfg!(target_arch = "wasm32") || self.frame_ready);
@@ -590,7 +561,6 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> Surface
         };
         self.perf.rendering = false;
         if self.encoded.is_some() && self.perf.reporting.is_some() {
-            let scale = self.raster_scale();
             let samples = self.samples.map_or(1, exact_game::SceneSamples::count);
             let cap = self.frame_cap();
             if let Some(report) = &mut self.perf.reporting {
@@ -862,8 +832,8 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> Surface
             } else {
                 ",\"device\":false"
             });
-            let scale = G::render_scale(sim.args());
-            crate::quality::row(self.rung, G::samples(sim.args()), scale, &mut reply);
+            let (game, hook) = (G::render_scale(sim.args()), self.hooks.render_scale());
+            crate::quality::row(self.rung, G::samples(sim.args()), game, hook, &mut reply);
             self.perf.append(&mut reply);
             reply.pop();
             reply.push_str(",\"tickSpans\":");

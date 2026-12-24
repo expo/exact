@@ -683,3 +683,586 @@ fn same_name_across_namespaces_orders_symbols_and_collisions_deterministically()
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+fn write_files(root: &Path, files: &[(&str, &str)]) {
+    for (rel, text) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+#[cfg(unix)]
+fn link(from: impl AsRef<Path>, to: PathBuf) {
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    symlink_file(from, to).unwrap();
+}
+
+#[cfg(unix)]
+fn param_ids(entry: &Path) -> Vec<String> {
+    let p = contract::forma_params::params_of(entry);
+    p.tokens.into_iter().map(|t| t.identity).collect()
+}
+
+#[cfg(unix)]
+fn plan_bytes(entry: &Path) -> Vec<u8> {
+    contract::compile_path(entry).unwrap().encode()
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_forest_compiles_to_the_in_place_plan() {
+    let base = temp_dir("symlink-forest");
+    let (src, sb) = (base.join("src/app"), base.join("sb/app"));
+    let (hop, alt) = (base.join("sb/hop"), base.join("sb/alt"));
+    let miss = "use Sub from \"./parts/sub.contract\"\ncomponent App\n  view\n    column\n      Sub()\n      Extra()\n      Leaf()\n";
+    let forest = [
+        ("leaf.contract", "component Leaf\n  view\n    text \"leaf\"\n"),
+        ("parts/sub.contract", "use Leaf from \"../leaf.contract\"\ncomponent Sub\n  params\n    gap: length = \"4px\"\n  view\n    column gap=\"param.gap\"\n      Leaf()\ncomponent Extra\n  view\n    text \"extra\"\n"),
+        ("extra.contract", "members App\n  state count = 1\n"),
+        ("app.contract", "use Sub from \"./parts/sub.contract\"\ncomponent App\n  members \"./extra.contract\"\n  view\n    column\n      Sub()\n      text `${count}`\n"),
+        ("miss.contract", miss),
+        ("term.contract", "use Sub from \"./parts/sub.contract\"\ncomponent Term\n  view\n    Sub()\n"),
+    ];
+    write_files(&src, &forest);
+    for (rel, _) in &forest[..5] {
+        link(src.join(rel), sb.join(rel));
+    }
+    let outside = base.join("src/outside.contract");
+    std::fs::write(&outside, "component Out\n  view\n    text \"o\"\n").unwrap();
+    link(src.join("term.contract"), alt.join("term.contract"));
+    link(src.join("app.contract"), base.join("src/entry.contract"));
+    link(base.join("src/entry.contract"), hop.join("app.contract"));
+
+    let (orig, staged) = (src.join("app.contract"), sb.join("app.contract"));
+    let orig_plan = plan_bytes(&orig);
+    assert_eq!(plan_bytes(&staged), orig_plan);
+    let g = contract::source_graph(&staged);
+    let og = contract::source_graph(&orig);
+    assert!(g.errors.is_empty(), "{:?}", g.errors);
+    assert_eq!((&g.sources, &g.consulted), (&og.sources, &og.consulted));
+    let leaf_p = src.join("leaf.contract").canonicalize().unwrap();
+    assert!(g.consulted.contains(&leaf_p));
+    assert_eq!(param_ids(&staged), ["parts/sub.contract#Sub"]);
+    assert_eq!(param_ids(&staged), param_ids(&orig));
+
+    // Missing `use` suggests imports in `real`; `fix_uses` does not write outside `app_root`.
+    let fail = |s: &str| contract::compile_path_source(&staged, s).unwrap_err();
+    let err = fail(miss);
+    let ok = |m: &str| {
+        m.contains("use Sub, Extra from \"./parts/sub.contract\"")
+            && m.contains("use Leaf from \"./leaf.contract\"")
+            && !m.contains("no `use` here can reach")
+            && !m.contains("contract fmt --uses")
+    };
+    assert_eq!(err.id, "contract-use-missing");
+    assert!(ok(&err.message), "{err}");
+    let (written, refused) = contract::fix_uses(&sb.join("miss.contract")).unwrap();
+    assert!(written.is_empty() && refused.len() == 1 && ok(&refused[0].message));
+    let on_disk = std::fs::read_to_string(src.join("miss.contract")).unwrap();
+    assert_eq!(on_disk, miss);
+
+    // App-level `package.json`, two-hop entry, and alternate entry without `app.contract`.
+    write_files(&src, &[("package.json", r#"{"name": "demo-app"}"#)]);
+    link(src.join("package.json"), sb.join("package.json"));
+    assert_eq!(param_ids(&staged), ["parts/sub.contract#Sub"]);
+    assert_eq!(plan_bytes(&hop.join("app.contract")), orig_plan);
+    let (st_t, or_t) = (alt.join("term.contract"), src.join("term.contract"));
+    assert_eq!(plan_bytes(&st_t), plan_bytes(&or_t));
+
+    // Escapes out of the source tree (by `../` or by link) and staging-only links are refused.
+    link(&outside, src.join("parts/evil.contract"));
+    for spec in ["../outside.contract", "./parts/evil.contract"] {
+        let s = format!("use Out from \"{spec}\"\ncomponent App\n  view\n    Out()\n");
+        let err = fail(&s);
+        assert_eq!(err.id, "contract-use-path", "{spec}: {err}");
+        assert!(err.message.contains("leaves the app directory"), "{err}");
+    }
+    let bad = "component App\n  members \"../outside.contract\"\n  view\n    text \"x\"\n";
+    assert_eq!(fail(bad).id, "contract-use-path");
+    link(src.join("leaf.contract"), sb.join("staged_only.contract"));
+    let only = "use Leaf from \"./staged_only.contract\"\ncomponent App\n  view\n    Leaf()\n";
+    assert_eq!(fail(only).id, "contract-use-unreadable");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_entry_preserves_packages_identities_and_in_app_targets() {
+    let base = temp_dir("linked-invariants");
+    let p = |r: &str| base.join(r);
+    let svg = "<svg viewBox=\"0 0 16 16\"><path d=\"M2 2h12v12H2Z\"/></svg>\n";
+    let gap = |n, txt| {
+        format!("component {n}\n  params\n    gap: length = \"4px\"\n  view\n    column gap=\"param.gap\"\n      text \"{txt}\"\n")
+    };
+    write_files(
+        &base,
+        &[
+            ("pkg/app/node_modules/pkg/package.json", r#"{"name":"pkg","version":"1.0.0","exports":{".":"./ui/index.contract"}}"#),
+            ("pkg/app/node_modules/pkg/ui/leaf.contract", "component Leaf\n  view\n    text \"leaf\"\n"),
+            ("pkg/app/node_modules/pkg/ui/index.contract", "use Leaf from \"../ui/leaf.contract\"\ncomponent Card\n  view\n    Leaf()\n"),
+            ("pkg/app/app.contract", "use Card from \"pkg\"\ncomponent App\n  view\n    Card()\n"),
+            ("ver/shared/node_modules/demo/package.json", r#"{"name":"demo","version":"1.0.0"}"#),
+            ("ver/shared/node_modules/demo/index.contract", "component Btn\n  view\n    text \"v1\"\n"),
+            ("ver/app/node_modules/demo/package.json", r#"{"name":"demo","version":"2.0.0"}"#),
+            ("ver/app/node_modules/demo/index.contract", "component Btn\n  view\n    text \"v2\"\n"),
+            ("ver/shared/ui/main.contract", "use Btn from \"demo\"\ncomponent App\n  view\n    Btn()\n"),
+            ("tpl/app/package.json", r#"{"name":"@me/app"}"#),
+            ("tpl/shared/package.json", r#"{"name":"@me/template"}"#),
+            ("tpl/shared/app.contract", &gap("App", "tpl")),
+            ("tpl/shared/assets/pin.svg", svg),
+            ("tpl/shared/code/exact.json", "component App\n  params\n    pic: icon = \"icon(svg \\\"pin.svg\\\")\"\n  view\n    image \"symbol:param.pic\"\n"),
+            ("inapp/app/internal.contract", &gap("Leaf", "in")),
+            ("inapp/shared/template.contract", "use Leaf from \"./leaf.contract\"\ncomponent App\n  params\n    pad: length = \"8px\"\n  view\n    column padding=\"param.pad\"\n      Leaf()\n"),
+            ("nest/assets/a.svg", svg),
+            ("nest/row.contract", "component Row\n  params\n    gap: length = \"4px\"\n    pic: icon = \"icon(svg \\\"a.svg\\\")\"\n  view\n    column gap=\"param.gap\"\n      image \"symbol:param.pic\"\n"),
+            ("nest/stage/row.contract", &gap("Row", "r")),
+            ("nest/stage/pin.contract", "component Pin\n  params\n    pic: icon = \"icon(svg \\\"pin.svg\\\")\"\n  view\n    image \"symbol:param.pic\"\n"),
+            ("nest/stage/assets/pin.svg", svg),
+            ("nest/stage/node_modules/unm/package.json", "{}"),
+            ("nest/stage/node_modules/unm/index.contract", &gap("Card", "u")),
+            ("nest/stage/node_modules/unm/esc.contract", "use Row from \"../../../row.contract\"\ncomponent Esc\n  view\n    Row()\n"),
+            ("nest/stage/wrapper.contract", "use Card from \"unm\"\ncomponent Wrap\n  view\n    Card()\n"),
+            ("nest/stage/esc_wrap.contract", "use Esc from \"unm/esc.contract\"\ncomponent EscW\n  view\n    Esc()\n"),
+            ("nest/node_modules/pkg/package.json", r#"{"name":"pkg","version":"1.0.0"}"#),
+            ("nest/node_modules/pkg/index.contract", "component Card\n  view\n    text \"c\"\n"),
+            ("nest/only.contract", "use Row from \"./stage/row.contract\"\nuse Wrap from \"./stage/wrapper.contract\"\ncomponent App\n  view\n    column\n      Row()\n      Wrap()\n"),
+            ("nest/unm.contract", "use Row from \"./row.contract\"\nuse Wrap from \"./stage/wrapper.contract\"\ncomponent App\n  view\n    column\n      Row()\n      Wrap()\n"),
+            ("nest/unm_esc.contract", "use Row from \"./row.contract\"\nuse EscW from \"./stage/esc_wrap.contract\"\ncomponent App\n  view\n    column\n      Row()\n      EscW()\n"),
+            ("nest/app.contract", "use Row from \"./row.contract\"\nuse Row as S from \"./stage/row.contract\"\ncomponent App\n  view\n    column\n      Row()\n      S()\n"),
+            ("nest/rev.contract", "use Row as S from \"./stage/row.contract\"\nuse Row from \"./row.contract\"\ncomponent App\n  view\n    column\n      S()\n      Row()\n"),
+            ("nest/pkg_first.contract", "use Card from \"pkg\"\nuse Card as C2 from \"./node_modules/pkg/index.contract\"\nuse Row from \"./stage/row.contract\"\ncomponent App\n  view\n    column\n      Card()\n      C2()\n      Row()\n"),
+            ("nest/rel_first.contract", "use Card as C2 from \"./node_modules/pkg/index.contract\"\nuse Card from \"pkg\"\nuse Row from \"./stage/row.contract\"\ncomponent App\n  view\n    column\n      Card()\n      C2()\n      Row()\n"),
+            ("nest/vend.contract", "use Row from \"./row.contract\"\nuse Pin from \"./stage/pin.contract\"\ncomponent App\n  view\n    column\n      Row()\n      Pin()\n"),
+        ],
+    );
+    contract::compile_path(&p("pkg/app/app.contract")).unwrap();
+    for (from, to) in [
+        ("../shared/ui/main.contract", "ver/app/app.contract"),
+        ("../shared/app.contract", "tpl/app/app.contract"),
+        ("../shared/code/exact.json", "tpl/app/exact_entry.contract"),
+        ("../app/internal.contract", "inapp/shared/leaf.contract"),
+        ("../shared/template.contract", "inapp/app/app.contract"),
+        ("../../assets/a.svg", "nest/stage/assets/a.svg"),
+    ] {
+        link(from, p(to));
+    }
+    let (va, vs) = (p("ver/app/app.contract"), p("ver/shared/ui/main.contract"));
+    assert_eq!(plan_bytes(&va), plan_bytes(&vs));
+    let (tpl, ia) = (p("tpl/app/app.contract"), p("inapp/app/app.contract"));
+    assert_eq!(param_ids(&tpl), ["@me/template/app.contract#App"]);
+    assert_eq!(
+        param_ids(&ia),
+        ["app.contract#App", "internal.contract#Leaf"]
+    );
+    let has_c = |g: &contract::SourceGraph, end| g.consulted.iter().any(|x| x.ends_with(end));
+    // Entry linked to `exact.json` is still named as Contract source in build and source graph.
+    let ex = p("tpl/app/exact_entry.contract");
+    plan_bytes(&ex);
+    let eg = contract::source_graph(&ex);
+    let pin = p("tpl/shared/assets/pin.svg").canonicalize().unwrap();
+    assert!(eg.sources.iter().any(|x| x.path == pin) && !has_c(&eg, "code/assets/pin.svg"));
+
+    // Nested `app_root` inside `real`: in-place names (including unnamed packages) and assets
+    // iff a relative app import needed `real`, regardless of import order or package cache hits.
+    let (nest, stage) = (p("nest"), p("nest/stage"));
+    for n in "only unm unm_esc app rev pkg_first rel_first vend".split_whitespace() {
+        let f = format!("{n}.contract");
+        link(format!("../{f}"), stage.join(&f));
+    }
+    let (r, s) = ("row.contract#Row", "stage/row.contract#Row");
+    let unm = "node_modules/unm/index.contract#Card";
+    let u = "stage/node_modules/unm/index.contract#Card";
+    assert_eq!(param_ids(&stage.join("only.contract")), [r, unm]);
+    for (name, ids) in [
+        ("app.contract", &[r, r, s][..]),
+        ("rev.contract", &[s, r, r]),
+        ("unm.contract", &[r, r, u]),
+        ("pkg_first.contract", &[s]),
+        ("rel_first.contract", &[s]),
+    ] {
+        let (st, or) = (stage.join(name), nest.join(name));
+        assert_eq!(plan_bytes(&st), plan_bytes(&or), "{name}");
+        assert_eq!(param_ids(&st), ids, "{name}");
+    }
+    let esc = contract::compile_path(&stage.join("unm_esc.contract")).unwrap_err();
+    assert_eq!(esc.id, "contract-use-path", "{esc}");
+    assert!(esc.message.contains("leaves the package `unm`"), "{esc}");
+    // A link's graph is its target's, file for file, but names an app
+    // icon's SVG under the link's own `assets/`, where its build reads it:
+    // in the link's directory resolved, the SVG's own link not followed.
+    let real_stage = stage.canonicalize().unwrap();
+    let check_graph = |name: &str, svg: PathBuf| {
+        let real = |g: &contract::SourceGraph| {
+            let real = |s: &contract::Source| (s.path.canonicalize().unwrap(), s.origin.clone());
+            g.sources.iter().map(real).collect::<Vec<_>>()
+        };
+        let g = contract::source_graph(&stage.join(name));
+        assert_eq!(real(&g), real(&contract::source_graph(&nest.join(name))));
+        assert!(g.sources.iter().any(|x| x.path == svg), "{name}");
+        g
+    };
+    check_graph("app.contract", real_stage.join("assets/a.svg"));
+    // Named `stage/package.json`: `source_graph` reports `stage/assets/pin.svg`, not `nest/assets/pin.svg`.
+    write_files(&stage, &[("package.json", r#"{"name":"stage-pkg"}"#)]);
+    let (vs, vn) = (stage.join("vend.contract"), nest.join("vend.contract"));
+    assert_eq!(plan_bytes(&vs), plan_bytes(&vn));
+    let vg = check_graph("vend.contract", real_stage.join("assets/pin.svg"));
+    assert!(!has_c(&vg, "nest/assets/pin.svg"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_forma_params_and_linked_out_use_hints() {
+    let base = temp_dir("staged-forma-and-hints");
+    let (src, stage) = (base.join("real"), base.join("stage"));
+    let sub = |name, tok| {
+        format!(
+            "component {name}\n  params\n    {tok}: length = \"4px\"\n  view\n    column padding=\"param.{tok}\"\n      text \"{name}\"\n"
+        )
+    };
+    write_files(
+        &src,
+        &[
+            (
+                "a/sub.contract",
+                &format!("use SubB from \"../b/sub.contract\"\n{}", sub("SubA", "gapA")),
+            ),
+            ("b/sub.contract", &sub("SubB", "gapB")),
+            (
+                "app.contract",
+                "use SubA from \"./a/sub.contract\"\nuse SubB from \"./b/sub.contract\"\ncomponent App\n  view\n    column\n      SubA()\n      SubB()\n",
+            ),
+            (
+                "miss_one.contract",
+                "use SubA from \"./a/sub.contract\"\ncomponent App\n  view\n    column\n      SubA()\n      SubB()\n",
+            ),
+            (
+                "miss_in_app.contract",
+                "use Local from \"./local.contract\"\ncomponent App\n  view\n    column\n      Local()\n      Helper()\n",
+            ),
+        ],
+    );
+    write_files(
+        &stage,
+        &[
+            (
+                "local.contract",
+                "use Helper from \"./helper.contract\"\ncomponent Local\n  view\n    Helper()\n",
+            ),
+            ("helper.contract", "component Helper\n  view\n    text \"h\"\n"),
+            (
+                "in_app_miss.contract",
+                "use Local from \"./local.contract\"\ncomponent App\n  view\n    column\n      Local()\n      Helper()\n",
+            ),
+        ],
+    );
+    for name in ["app.contract", "miss_one.contract", "miss_in_app.contract"] {
+        std::os::unix::fs::symlink(src.join(name), stage.join(name)).unwrap();
+    }
+    std::os::unix::fs::symlink(stage.join("local.contract"), src.join("local.contract")).unwrap();
+
+    // `forma_params::params_of` reports staged real-dir imports relative to the entry's real dir.
+    let params = contract::forma_params::params_of(&stage.join("app.contract"));
+    assert!(!params.failed);
+    assert_eq!(
+        params.files,
+        vec!["app.contract", "a/sub.contract", "b/sub.contract"]
+    );
+
+    // Linked-out entries missing a single `use` (target in real dir or in `app_root`) suggest
+    // the `use` line without advertising `contract fmt --uses`, which `fix_uses` refuses.
+    for (entry, expected_use) in [
+        ("miss_one.contract", "use SubB from \"./b/sub.contract\""),
+        (
+            "miss_in_app.contract",
+            "use Helper from \"../stage/helper.contract\"",
+        ),
+    ] {
+        let path = stage.join(entry);
+        let err = contract::compile_path(&path).unwrap_err();
+        assert_eq!(err.id, "contract-use-missing", "{entry}: {err}");
+        assert!(err.message.contains(expected_use), "{entry}: {err}");
+        assert!(
+            !err.message.contains("contract fmt --uses"),
+            "{entry} should not suggest fmt --uses: {err}"
+        );
+        let (written, refused) = contract::fix_uses(&path).unwrap();
+        assert!(written.is_empty() && refused.len() == 1, "{entry}");
+    }
+
+    // An ordinary unlinked entry inside `app_root` still suggests `contract fmt --uses`.
+    let in_app_err = contract::compile_path(&stage.join("in_app_miss.contract")).unwrap_err();
+    assert_eq!(in_app_err.id, "contract-use-missing", "{in_app_err}");
+    assert!(
+        in_app_err
+            .message
+            .contains("`contract fmt --uses in_app_miss.contract` writes it"),
+        "{in_app_err}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_app_admits_frames_fonts_sounds_and_property_program() {
+    let base = temp_dir("staged-assets-frame-props");
+    let src = base.join("src");
+    let stage = base.join("stage");
+    let outside = base.join("outside");
+    let font_fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/fixtures/fonts/assets/DejaVuSans.ttf");
+    let minimal_wav = || {
+        let (rate, block, data): (u32, u16, u32) = (44_100, 2, 16);
+        let mut body = b"WAVEfmt ".to_vec();
+        body.extend_from_slice(&16u32.to_le_bytes());
+        for x in [1u16, 1] {
+            body.extend_from_slice(&x.to_le_bytes());
+        }
+        body.extend_from_slice(&rate.to_le_bytes());
+        body.extend_from_slice(&(rate * u32::from(block)).to_le_bytes());
+        for x in [block, 16u16] {
+            body.extend_from_slice(&x.to_le_bytes());
+        }
+        body.extend_from_slice(b"data");
+        body.extend_from_slice(&data.to_le_bytes());
+        body.resize(body.len() + data as usize, 0);
+        let mut out = b"RIFF".to_vec();
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&body);
+        out
+    };
+    let wav_bytes = minimal_wav();
+    let app_json = r#"{"app":{"id":"dev.test.staged","name":"Staged"},"host":{"web":{}}}"#;
+
+    write_files(
+        &src,
+        &[
+            ("app.json", app_json),
+            (
+                "shared.contract",
+                "component Badge\n  view\n    text \"real\"\n",
+            ),
+            (
+                "frame.contract",
+                "use Badge from \"./shared.contract\"\ncomponent Frame\n  view\n    column\n      Badge()\n",
+            ),
+            (
+                "node_modules/pkg/bad_frame.contract",
+                "component Bad\n  view\n    text \"bad\"\n",
+            ),
+            (
+                "app.contract",
+                "use Badge from \"./shared.contract\"\ncomponent App\n  state count = 0\n  action inc\n    count = count + 1\n  view\n    column\n      Badge()\n      button \"+\" press=inc\n",
+            ),
+        ],
+    );
+    write_files(
+        &stage,
+        &[
+            ("app.json", app_json),
+            (
+                "staged_frame.contract",
+                "component StagedFrame\n  view\n    text \"staged\"\n",
+            ),
+            (
+                "staged_only.contract",
+                "component Banner\n  view\n    text \"only-in-stage\"\n",
+            ),
+        ],
+    );
+    write_files(
+        &outside,
+        &[(
+            "escape.contract",
+            "component Esc\n  view\n    text \"esc\"\n",
+        )],
+    );
+    std::fs::create_dir_all(src.join("assets")).unwrap();
+    std::fs::create_dir_all(stage.join("assets")).unwrap();
+    std::fs::create_dir_all(outside.join("assets")).unwrap();
+
+    // Symlink forest entry and linked frame.
+    link(src.join("app.contract"), stage.join("app.contract"));
+    link(src.join("shared.contract"), stage.join("shared.contract"));
+    link(src.join("frame.contract"), stage.join("frame.contract"));
+    link(
+        outside.join("escape.contract"),
+        stage.join("escape.contract"),
+    );
+
+    // 1. Frames: linked frame in real dir matches in-place bytes; staged-only frame builds;
+    // escapes, real/node_modules, and self are refused with `contract-frame-path`.
+    let staged_frame_plan = contract::compile_frame_with_warnings(
+        &stage.join("app.contract"),
+        &stage.join("frame.contract"),
+        false,
+    )
+    .0
+    .expect("linked staged frame builds")
+    .0;
+    let inplace_frame_plan = contract::compile_frame_with_warnings(
+        &src.join("app.contract"),
+        &src.join("frame.contract"),
+        false,
+    )
+    .0
+    .expect("in-place frame builds")
+    .0;
+    assert_eq!(staged_frame_plan.encode(), inplace_frame_plan.encode());
+
+    let fg =
+        contract::frame_source_graph(&stage.join("app.contract"), &stage.join("frame.contract"));
+    assert!(fg
+        .sources
+        .iter()
+        .any(|s| s.path == src.join("frame.contract").canonicalize().unwrap()));
+
+    contract::compile_frame_with_warnings(
+        &stage.join("app.contract"),
+        &stage.join("staged_frame.contract"),
+        false,
+    )
+    .0
+    .expect("staged-only frame builds");
+
+    for (label, bad_frame) in [
+        ("escape", stage.join("escape.contract")),
+        (
+            "real-node-modules",
+            src.join("node_modules/pkg/bad_frame.contract"),
+        ),
+        ("same-as-entry", stage.join("app.contract")),
+    ] {
+        let errs =
+            contract::compile_frame_with_warnings(&stage.join("app.contract"), &bad_frame, false)
+                .0
+                .err()
+                .expect(label);
+        assert_eq!(errs[0].id, "contract-frame-path", "{label}: {errs:?}");
+    }
+
+    // 2. Fonts: staged-only, symlinked into real, and real-only all build; outside escapes and
+    // broken staged links are refused.
+    std::fs::copy(&font_fixture, stage.join("assets/StagedOnly.ttf")).unwrap();
+    std::fs::copy(&font_fixture, src.join("assets/Linked.ttf")).unwrap();
+    std::fs::copy(&font_fixture, src.join("assets/RealOnly.ttf")).unwrap();
+    std::fs::copy(&font_fixture, src.join("assets/Broken.ttf")).unwrap();
+    std::fs::copy(&font_fixture, outside.join("assets/Escape.ttf")).unwrap();
+    link(
+        src.join("assets/Linked.ttf"),
+        stage.join("assets/Linked.ttf"),
+    );
+    link(
+        outside.join("assets/Escape.ttf"),
+        stage.join("assets/Escape.ttf"),
+    );
+    link(base.join("missing.ttf"), stage.join("assets/Broken.ttf"));
+
+    write_files(
+        &src,
+        &[(
+            "fonts_app.contract",
+            "font \"Staged\" = \"assets/StagedOnly.ttf\"\nfont \"Linked\" = \"assets/Linked.ttf\"\nfont \"Real\" = \"assets/RealOnly.ttf\"\ncomponent App\n  view\n    column\n      text \"a\" font-family=\"Staged\"\n      text \"b\" font-family=\"Linked\"\n      text \"c\" font-family=\"Real\"\n",
+        )],
+    );
+    link(
+        src.join("fonts_app.contract"),
+        stage.join("fonts_app.contract"),
+    );
+    let font_plan =
+        contract::compile_path(&stage.join("fonts_app.contract")).expect("staged fonts build");
+    assert_eq!(font_plan.faces.len(), 3);
+
+    for (label, file_name, asset) in [
+        ("escape", "fonts_escape.contract", "assets/Escape.ttf"),
+        ("broken", "fonts_broken.contract", "assets/Broken.ttf"),
+    ] {
+        write_files(
+            &src,
+            &[(
+                file_name,
+                &format!(
+                    "font \"Bad\" = \"{asset}\"\ncomponent App\n  view\n    text \"x\" font-family=\"Bad\"\n"
+                ),
+            )],
+        );
+        link(src.join(file_name), stage.join(file_name));
+        let err = contract::compile_path(&stage.join(file_name)).expect_err(label);
+        assert_eq!(err.id, "lower-font-unreadable", "{label}: {err}");
+    }
+
+    // 3. Sounds: staged-only, symlinked into real, and real-only all build; outside escapes and
+    // broken staged links are refused.
+    std::fs::write(stage.join("assets/staged.wav"), &wav_bytes).unwrap();
+    std::fs::write(src.join("assets/linked.wav"), &wav_bytes).unwrap();
+    std::fs::write(src.join("assets/real.wav"), &wav_bytes).unwrap();
+    std::fs::write(src.join("assets/broken.wav"), &wav_bytes).unwrap();
+    std::fs::write(outside.join("assets/escape.wav"), &wav_bytes).unwrap();
+    link(
+        src.join("assets/linked.wav"),
+        stage.join("assets/linked.wav"),
+    );
+    link(
+        outside.join("assets/escape.wav"),
+        stage.join("assets/escape.wav"),
+    );
+    link(base.join("missing.wav"), stage.join("assets/broken.wav"));
+
+    write_files(
+        &src,
+        &[(
+            "sounds_app.contract",
+            "sound \"assets/staged.wav\"\nsound \"assets/linked.wav\"\nsound \"assets/real.wav\"\ncomponent App\n  action beep\n    playSound(\"assets/staged.wav\")\n    playSound(\"assets/linked.wav\")\n    playSound(\"assets/real.wav\")\n  view\n    button \"Beep\" press=beep\n",
+        )],
+    );
+    link(
+        src.join("sounds_app.contract"),
+        stage.join("sounds_app.contract"),
+    );
+    let sound_plan =
+        contract::compile_path(&stage.join("sounds_app.contract")).expect("staged sounds build");
+    assert_eq!(sound_plan.sounds.len(), 3);
+
+    for (label, file_name, asset) in [
+        ("escape", "sounds_escape.contract", "assets/escape.wav"),
+        ("broken", "sounds_broken.contract", "assets/broken.wav"),
+    ] {
+        write_files(
+            &src,
+            &[(
+                file_name,
+                &format!("sound \"{asset}\"\ncomponent App\n  view\n    text \"x\"\n"),
+            )],
+        );
+        link(src.join(file_name), stage.join(file_name));
+        let err = contract::compile_path(&stage.join(file_name)).expect_err(label);
+        assert_eq!(err.id, "lower-sound-unreadable", "{label}: {err}");
+    }
+
+    // 4. `property_program`: keeps the staging directory as `app_root` so staged-only files and
+    // `app.forma` load alongside files in the entry's real directory.
+    write_files(&stage, &[("app.forma", "forma Staged\n  space.sm = 4px\n")]);
+    link(
+        stage.join("staged_only.contract"),
+        src.join("staged_only.contract"),
+    );
+    write_files(
+        &src,
+        &[(
+            "app.contract",
+            "use Badge from \"./shared.contract\"\nuse Banner from \"./staged_only.contract\"\ncomponent App\n  state count = 0\n  action inc\n    count = count + 1\n  view\n    column padding=\"space.sm\"\n      Badge()\n      Banner()\n      button \"+\" press=inc\n",
+        )],
+    );
+    let (file, expanded) =
+        contract::property_program(&stage.join("app.contract")).expect("staged property_program");
+    assert!(file.design.is_some(), "reads staged-only app.forma");
+    assert!(expanded.root.states.iter().any(|s| s.name == "count"));
+    let props = contract::properties("always \"nonneg\"\n  expect state count >= 0\n").unwrap();
+    contract::check_properties_path(&stage.join("app.contract"), &props)
+        .expect("check_properties_path succeeds on staged app");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

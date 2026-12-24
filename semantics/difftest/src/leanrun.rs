@@ -425,4 +425,62 @@ example (env : Contract.Env) :
             String::from_utf8_lossy(&out.stderr)
         );
     }
+
+    #[test]
+    #[ignore = "async lane: needs the Lean toolchain"]
+    fn lean_agrees_with_runner_for_both_native_and_web_link_routing() {
+        build().unwrap();
+        let source = "\
+routes nav
+  home \"/\" render=build
+  other \"/other\" render=build
+
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main
+      text `${depth(nav)}` testId=\"depth\"
+      if top(nav).name == \"other\"
+        link href=\"/\" press=follow(\"/\") testId=\"to-home\"
+          text \"Home\"
+      else
+        link href=\"/other\" press=follow(\"/other\") testId=\"to-other\"
+          text \"Other\"
+";
+        let events = vec![
+            crate::script::Event::Tap("to-other".into()),
+            crate::script::Event::InputLand,
+            crate::script::Event::Tap("to-home".into()),
+            crate::script::Event::InputLand,
+        ];
+        for web_host in [false, true] {
+            let case = crate::script::Case {
+                name: format!("revisit-web-{web_host}"),
+                seed: Some(1),
+                source: source.into(),
+                events: events.clone(),
+                path: None,
+                stored: false,
+                prerendered: false,
+                web_host,
+                launch: Default::default(),
+                answers: Vec::new(),
+            };
+            let outcome = crate::check(vec![case], 1, "web-link-test")
+                .unwrap()
+                .remove(0);
+            assert!(
+                matches!(outcome.verdict, crate::Verdict::Agree),
+                "web_host={web_host}: {:?}",
+                outcome.verdict
+            );
+            let (rust, lean) = outcome.observations.unwrap();
+            let last_rust = crate::chunks(&rust).pop().unwrap();
+            let last_lean = crate::chunks(&lean).pop().unwrap();
+            let depth_line = String::from("view \"depth\" \"1\"");
+            assert!(last_rust.contains(&depth_line), "{last_rust:?}");
+            assert!(last_lean.contains(&depth_line), "{last_lean:?}");
+        }
+    }
 }

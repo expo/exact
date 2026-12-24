@@ -9,7 +9,7 @@ use contract_syntax::{Expr, Span, TemplatePart};
 mod ink;
 mod tint;
 use exact_kernel::generated::{symbol_role, SYMBOL_ROLES};
-pub(crate) use ink::symbol_ink;
+pub(crate) use ink::{symbol_ink, ROSTER_STARTS_WITH};
 pub(crate) use tint::tints;
 
 /// The role whose Apple name an SF Symbol is, exactly (LLP 1121 D10: `symbol:sf/chevron.backward`
@@ -138,7 +138,10 @@ pub(crate) fn image_source(
                     "symbol `{name}` is the role `{role}`: write `symbol:{role}`"
                 ))];
             }
-            let Some(sf) = s.strip_prefix("symbol:sf/").filter(|_| blank_too) else {
+            let Some(sf) = s
+                .strip_prefix("symbol:sf/")
+                .filter(|_| blank_too && selection.profile() != crate::Profile::Watch)
+            else {
                 return Vec::new();
             };
             let targets = crate::icons::non_apple_targets();

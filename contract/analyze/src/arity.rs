@@ -6,6 +6,7 @@ use contract_checking::{Checking, View};
 use contract_syntax::{Expr, Span};
 use contract_types::{Ref, Scope, Ty};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::rc::Rc;
 
 /// A non-action provider still shadows an outer action of the same name.
 type Providers = HashMap<String, Option<Binding>>;
@@ -117,18 +118,53 @@ pub(super) fn check(checking: &Checking<'_>) -> Result<(), AnalyzeError> {
     if graph.interfaces.is_empty() {
         return Ok(());
     }
+    // A component that never renders `children` never mounts its fill
+    // (LLP 1017 P4b). A `slot` line reads its own component's scope, as a
+    // `provide` line does, and joins the providers of each rendered fill
+    // (LLP 1006 §2).
+    let discarded = checking.discarded_slots();
+    debug_assert_eq!(discarded.len(), checking.declarations().len());
+    let exposures: Vec<Vec<(String, Option<Binding>)>> = checking
+        .declarations()
+        .enumerate()
+        .map(|(ci, c)| {
+            if c.exposes().is_empty() || discarded[ci] {
+                return Vec::new();
+            }
+            let view = checking.authored(ci);
+            let scope = view.scope();
+            c.exposes()
+                .iter()
+                .map(|b| (b.name.clone(), graph.binding(ci, &b.expr, scope, b.span)))
+                .collect()
+        })
+        .collect();
+    let count = checking.declarations().len();
+    let mut own_steps: Vec<Vec<Step>> = (0..count).map(|_| Vec::new()).collect();
+    let mut fill_steps: Vec<Vec<Step>> = (0..count).map(|_| Vec::new()).collect();
     for (ci, c) in checking.declarations().enumerate() {
         let view = checking.authored(ci);
         let scope = view.scope();
         // The component's `provide` section covers its whole view (LLP
-        // 1035.005.000 D9); a slot fill is walked in its caller's view.
+        // 1035.005.000 D9); a rendered slot fill is collected under its target
+        // slot and replayed at that component's `children` site so slot form
+        // orders diagnostics the same as its `provide` twin.
         let providers = c
             .provides()
             .iter()
             .map(|b| (b.name.clone(), graph.binding(ci, &b.expr, scope, b.span)))
             .collect();
-        graph.nodes(ci, &view, &providers)?;
+        graph.collect_steps(
+            ci,
+            &view,
+            providers,
+            &discarded,
+            &exposures,
+            &mut own_steps,
+            &mut fill_steps,
+        );
     }
+    graph.replay_steps(&own_steps, &fill_steps)?;
     while let Some(id) = graph.queue.pop_front() {
         let need = graph.interfaces[id]
             .need
@@ -254,6 +290,16 @@ fn refusal(
     }
 }
 
+/// One graph action collected during view traversal, replayed with slot fills
+/// spliced at their target component's `children` site.
+enum Step {
+    Error(AnalyzeError),
+    Require { id: usize, need: Need },
+    Connect { id: usize, binding: Binding },
+    Edge { from: usize, edge: Edge },
+    Children(usize),
+}
+
 impl Graph<'_> {
     fn interface(&mut self, name: String, declaration: Option<Span>) -> usize {
         let id = self.interfaces.len();
@@ -373,15 +419,46 @@ impl Graph<'_> {
         }
     }
 
-    fn nodes(
-        &mut self,
+    #[allow(clippy::too_many_arguments)]
+    fn collect_steps(
+        &self,
         ci: usize,
         nodes: &View<'_>,
-        providers: &Providers,
-    ) -> Result<(), AnalyzeError> {
-        for (node, scope) in nodes.scoped() {
+        providers: Providers,
+        discarded: &[bool],
+        exposures: &[Vec<(String, Option<Binding>)>],
+        own_steps: &mut [Vec<Step>],
+        fill_steps: &mut [Vec<Step>],
+    ) {
+        for (node, scope, (providers, slot_owner)) in nodes.scoped_pruning(
+            (Rc::new(providers), None::<usize>),
+            |visit, _, (active, slot_owner), _| {
+                let Some((Some(target), _, _)) = visit.component_use() else {
+                    return Some((Rc::clone(active), *slot_owner));
+                };
+                if discarded[target] {
+                    return None;
+                }
+                let inner = if exposures[target].is_empty() {
+                    Rc::clone(active)
+                } else {
+                    let mut map = (**active).clone();
+                    for (name, binding) in &exposures[target] {
+                        map.insert(name.clone(), binding.clone());
+                    }
+                    Rc::new(map)
+                };
+                Some((inner, Some(target)))
+            },
+        ) {
             let scope = &scope;
-            if let Some((tag, _, attrs)) = node.element() {
+            let dest = match slot_owner {
+                Some(target) => &mut fill_steps[target],
+                None => &mut own_steps[ci],
+            };
+            if node.is_slot() {
+                dest.push(Step::Children(ci));
+            } else if let Some((tag, _, attrs)) = node.element() {
                 let control = contract_syntax::payload_control(tag, attrs);
                 for attr in attrs {
                     if !HANDLERS.contains(&attr.name.as_str()) {
@@ -403,7 +480,7 @@ impl Graph<'_> {
                         .declaration
                         .expect("authored action parameter");
                     let Some(range) = handler_arity(event, given) else {
-                        return Err(refusal(
+                        dest.push(Step::Error(refusal(
                             format!(
                                 "`{}=` does not accept explicitly bound arguments",
                                 attr.name
@@ -412,23 +489,23 @@ impl Graph<'_> {
                             declaration,
                             attr.value.span(),
                             "remove the explicit arguments here".into(),
-                        ));
+                        )));
+                        continue;
                     };
                     let origin = Origin {
                         invocation: attr.value.span(),
                         declaration,
                     };
-                    self.require(
+                    dest.push(Step::Require {
                         id,
-                        Need {
+                        need: Need {
                             min: *range.start(),
                             max: *range.end(),
                             record: contract_types::event_record(event),
                             low: origin.clone(),
                             high: origin,
                         },
-                        None,
-                    )?;
+                    });
                 }
             } else if let Some((declaration, _, args)) = node.component_use() {
                 let target = declaration.expect("checked component invocation");
@@ -440,21 +517,70 @@ impl Graph<'_> {
                         continue;
                     };
                     if let Some(binding) = self.binding(ci, &arg.value, scope, arg.span) {
-                        self.connect(id, binding);
+                        dest.push(Step::Connect { id, binding });
                     }
                 }
-                for (name, id) in self.contexts[target].clone() {
-                    match providers.get(&name) {
-                        Some(Some(binding)) => self.connect(id, binding.clone()),
+                for (name, id) in &self.contexts[target] {
+                    match providers.get(name) {
+                        Some(Some(binding)) => dest.push(Step::Connect {
+                            id: *id,
+                            binding: binding.clone(),
+                        }),
                         Some(None) => {} // A non-action provider still shadows an outer one.
-                        None => self.edges[id].push(Edge {
-                            to: self.contexts[ci][&name],
-                            bound: 0,
-                            span: node.span(),
+                        None => dest.push(Step::Edge {
+                            from: *id,
+                            edge: Edge {
+                                to: self.contexts[ci][name],
+                                bound: 0,
+                                span: node.span(),
+                            },
                         }),
                     }
                 }
             }
+        }
+    }
+
+    fn replay_steps(
+        &mut self,
+        own_steps: &[Vec<Step>],
+        fill_steps: &[Vec<Step>],
+    ) -> Result<(), AnalyzeError> {
+        let mut spliced = vec![false; own_steps.len()];
+        let mut stack: Vec<(bool, usize, usize)> = Vec::new();
+        for ci in 0..own_steps.len() {
+            stack.push((false, ci, 0));
+            while let Some(top) = stack.last_mut() {
+                let steps = if top.0 {
+                    &fill_steps[top.1]
+                } else {
+                    &own_steps[top.1]
+                };
+                if top.2 >= steps.len() {
+                    stack.pop();
+                    continue;
+                }
+                let step = &steps[top.2];
+                top.2 += 1;
+                match step {
+                    Step::Children(owner) => {
+                        if !spliced[*owner] && !fill_steps[*owner].is_empty() {
+                            spliced[*owner] = true;
+                            stack.push((true, *owner, 0));
+                        }
+                    }
+                    Step::Error(error) => return Err(error.clone()),
+                    Step::Require { id, need } => self.require(*id, need.clone(), None)?,
+                    Step::Connect { id, binding } => self.connect(*id, binding.clone()),
+                    Step::Edge { from, edge } => self.edges[*from].push(edge.clone()),
+                }
+            }
+        }
+        for (i, fills) in fill_steps.iter().enumerate() {
+            debug_assert!(
+                spliced[i] || fills.is_empty(),
+                "non-discarded slot component {i} never reached a `children` site"
+            );
         }
         Ok(())
     }

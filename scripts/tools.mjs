@@ -56,6 +56,7 @@ const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const home = (env) => env.HOME ?? env.USERPROFILE ?? homedir();
 const cacheDir = (env = process.env, triple = hostTriple()) => resolve(home(env), '.cache/exact/tools', triple);
 const pin = () => Bun.TOML.parse(readFileSync(resolve(ROOT, 'rust-toolchain.toml'), 'utf8')).toolchain.channel;
+export { pin as pinnedToolchain };
 const short = (commit) => commit?.slice(0, 12) ?? 'an unknown commit';
 
 /** Whether this machine cannot build exact2's Rust: no `cargo`, or not the pinned toolchain (D5). */
@@ -189,12 +190,17 @@ export class RustMissing extends Error {
     super(`error [rust-missing]: ${name} builds with Rust, which this machine does not have (cargo, with the pinned toolchain ${pin()}), and ${why}${commit}. Install Rust with rustup (https://rustup.rs), then run bun ${resolve(ROOT, 'scripts/exact.mjs')} setup`);
     this.rustMissing = true;
   }
-  /** Says it on stderr, or, for `contract build --json`, as that reply's one diagnostic, at `file`. */
-  say(json = false, file = '') {
-    if (!json) console.error(this.message);
+  /** Fails the command and reports the diagnostic in the caller's output format. */
+  say(json = false, file = '', write = console.error) {
+    process.exitCode = 1;
+    if (!json) write(this.message);
     else process.stdout.write(`${JSON.stringify([{ id: 'rust-missing', severity: 'error', message: this.message.replace(/^error \[rust-missing\]: /, ''), file, line: 0, col: 0, end_col: 0, related: [] }])}\n`);
   }
 }
+
+/** Whether `env` carries developer build flags that prefer a fresh debug compiler over a tool set or lent copy. */
+export const hasDevFlags = (env = process.env) => env.RUSTFLAGS !== undefined || env.CARGO_ENCODED_RUSTFLAGS !== undefined
+  || Object.keys(env).some(key => key.startsWith('CARGO_PROFILE_DEV_') && env[key] !== undefined);
 
 /** The compiler and its set, if any (LLP 1174 D5). A set built here takes precedence over a fresh debug build when
  * it passed the build's committed-sources check and its inputs still match by content. Callers that need unwinding or supply dev
@@ -202,8 +208,7 @@ export class RustMissing extends Error {
  * A kept product comes next where the caller has one, then a fetched set where one may run. */
 export function compilerFrom(name, debug, env = process.env, { preferDebug = false, kept, rehash = false } = {}) {
   const local = freshCompiler(debug) ? { path: debug, set: null } : null;
-  if (local && (preferDebug || env.RUSTFLAGS !== undefined || env.CARGO_ENCODED_RUSTFLAGS !== undefined ||
-    Object.keys(env).some(key => key.startsWith('CARGO_PROFILE_DEV_') && env[key] !== undefined))) return local;
+  if (local && (preferDebug || hasDevFlags(env))) return local;
   const built = fromSet(name, 'built', env, { requireVerifiedBuild: !!local, rehash });
   if (built || local) return built ?? local;
   const path = kept?.();
@@ -217,12 +222,12 @@ export function builtContract(env = process.env, { preferDebug = false, debug = 
   return path ? launch(path, [], undefined, env) : null;
 }
 
-export function compilerCargo(verb, env = process.env, targetDir) {
+export function compilerCargo(verb, env = process.env, targetDir, { pkg = 'contract', extra = [] } = {}) {
   const clean = cargoEnvironment(env), channel = pin();
   delete clean.RUSTUP_TOOLCHAIN;
   if (targetDir) clean.CARGO_TARGET_DIR = resolve(ROOT, targetDir);
   else delete clean.CARGO_TARGET_DIR;
-  const args = [`+${channel}`, verb, '-q', '--manifest-path', resolve(ROOT, 'Cargo.toml'), '-p', 'contract'];
+  const args = [`+${channel}`, verb, '-q', '--manifest-path', resolve(ROOT, 'Cargo.toml'), ...extra, ...(pkg ? ['-p', pkg] : [])];
   if (verb === 'run') args.push('--');
   return { ...launch('cargo', args, undefined, clean), pin: channel };
 }
@@ -270,11 +275,11 @@ export function sweepCompilerTarget({ pin, env }) {
 
 /** Select a fresh Contract compiler, building with the pinned Cargo when needed (D5).
  * A Rust-less machine receives the diagnostic in the form requested by the caller. */
-export function contractTool({ env = process.env, json = false, file = '', preferDebug = false, targetDir,
+export function contractTool({ env = process.env, json = false, file = '', onMissing = error => error.say(json, file), preferDebug = false, targetDir,
   debug = targetDir ? resolve(ROOT, targetDir, 'debug', `contract${EXE}`) : CONTRACT } = {}) {
   const built = builtContract(env, { preferDebug, debug });
   if (built) return built;
-  if (rustMissing(env)) { new RustMissing('contract', env).say(json, file); return null; }
+  if (rustMissing(env)) { onMissing(new RustMissing('contract', env)); return null; }
   if (!existsSync(debug)) console.error('exact contract: building the Contract compiler once (about a minute on a cold checkout; `exact new` starts it in the background)…');
   // Built before and stale, as after a pull: Cargo runs quietly, so say why the wait (LLP 1156.006.000 D11).
   else console.error('exact contract: rebuilding the Contract compiler, since its sources changed (about a minute)…');

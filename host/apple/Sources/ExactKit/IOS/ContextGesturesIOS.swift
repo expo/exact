@@ -40,14 +40,15 @@ extension NodeView {
     @objc func openContext(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, !formDisabled else { return }
         let point = gesture.location(in: self)
+        let nodeRef = NodeRef(wrappedValue: self)
         #if os(iOS)
         let run = inlineContextTarget(at: point)
         guard run != nil || hasOwnContextMenu else { return }
         deliverContext(at: point, inline: run?.id)
-        presenter?.menus.agentContext(self, inline: run?.id)
+        if let node = nodeRef.wrappedValue { presenter?.menus.agentContext(node, inline: run?.id) }
         #else
         deliverContext(at: point)
-        presenter?.menus.agentContext(self)
+        if let node = nodeRef.wrappedValue { presenter?.menus.agentContext(node) }
         #endif
     }
 
@@ -93,10 +94,10 @@ extension NodeView {
     package func contextMenuSource(at point: CGPoint?) -> NodeView? {
         guard let presenter, presenter.menus.eligible(self, contextMenu: true) else { return nil }
         var next: UIView? = self
-        while let view = next {
+        while let view = next, !(view is ExactView) { // a guest app's menus stop at its view
             if let node = view as? NodeView,
                node.hasOwnContextMenu || point.map({ node.inlineContextTarget(at: node.convert($0, from: self)) != nil }) == true { return node }
-            next = presenter.listenerParent(of: view)
+            next = presenter.groupedLists?.logicalParent(of: view) ?? presenter.listenerParent(of: view)
         }
         return nil
     }
@@ -144,7 +145,7 @@ extension NodeView {
         return url
     }
 
-    func deliverContext(at point: CGPoint, inline inlineID: UInt32? = nil) {
+    package func deliverContext(at point: CGPoint, inline inlineID: UInt32? = nil) {
         guard let presenter else { return }
         if let inlineID {
             guard presenter.textHost(inlineID) === self, !presenter.inlineInert(inlineID) else { return }
@@ -156,7 +157,7 @@ extension NodeView {
         let box = run.flatMap { inlineRects($0).first } ?? contentBox()
         let client = presenter.client(convert(point, to: nil))
         let sample = PointerSample(x: Double(point.x - box.minX), y: Double(point.y - box.minY), buttons: 1, pressure: 0.5, type: "touch", id: 2,
-                                   clientX: Double(client.x), clientY: Double(client.y))
+                                   clientX: Double(client.x), clientY: Double(client.y), isPrimary: false)
         presenter.contextmenu(target, line: sample.line)
     }
 }

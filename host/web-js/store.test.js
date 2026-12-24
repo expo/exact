@@ -1,9 +1,13 @@
 // The web JS target's store, with its persistence (store.js), as a page with a data module links it. Run alone, `bun test ./host/web-js/store.test.js`: reorder.test.js mocks rt.js for its process.
 import { test, expect, mock } from "bun:test";
+import { need } from '../../scripts/coverage.mjs';
+import { chromium } from '../../scripts/agent-launch.mjs';
 import { runtimeSource } from '../web/tests/stand-ins.mjs';
+const chromeTest = need('chrome', chromium().unavailable);
 
 // The build copies navigation.js and prompt-glue.js in from host/web and writes names.js.
-mock.module("./navigation.js", () => import("../web/navigation.js"));
+const nav = await import("../web/navigation.js");
+mock.module("./navigation.js", () => nav);
 mock.module("./prompt-glue.js", () => ({}));
 mock.module("./alert-message.js", () => ({}));
 mock.module("./menu-rows.js", () => ({}));
@@ -210,6 +214,410 @@ test("the source facade keeps each name it reads, sets or forgets, and only a re
   expect(used).toEqual([['get', true, ['token']], ['locked', true, ['token']], ['set', false, ['token']], ['forget', false, ['token']]]);
 });
 
+const twoSecrets = { version: 1, entries: [[1, "secret.keep a", ["secret-keep", "a"], null], [2, "secret.keep b", ["secret-keep", "b"], null]], error: null, seal: "92a08a41bf5b6e3c" };
+
+test("createSecretFacade separates read secret names from written names without exposing read names on the facade", () => {
+  const backing = new Map();
+  const readNames = new Set();
+  const store = createSecretFacade(
+    { get: k => backing.get(k), set: (k, v) => (v == null ? backing.delete(k) : backing.set(k, v)) },
+    twoSecrets,
+    () => null,
+    null,
+    readNames,
+  );
+  const beforeKeys = Object.keys(store);
+  store.set("b", "written");
+  store.forget("b");
+  store.get("a");
+  store.get("ungranted");
+  expect([...readNames]).toEqual(["a"]);
+  expect([...store.names].sort()).toEqual(["a", "b", "ungranted"]);
+  expect(Object.keys(store)).toEqual(beforeKeys);
+  expect(Object.getOwnPropertySymbols(store)).toEqual([]);
+  expect("readNames" in store || "reads" in store).toBe(false);
+});
+
+test("web-js Store invalidates only resources that read the written secret name", async () => {
+  const { commit, data } = await import("./rt.js");
+  const { res, Resources } = await import("./resources.js");
+  const savedStore = Store.save();
+  const savedAnswer = data.answer;
+  const savedResources = Resources.splice(0);
+  let asks = { a: 0, b: 0 }, seq = 0;
+  data.answer = (source, _args, store) => {
+    const readNames = new Set();
+    const call = { reads: readNames };
+    const facade = createSecretFacade(store, twoSecrets, () => null, null, readNames, call);
+    asks[source]++;
+    if (source === "a") {
+      const prev = facade.get("a") ?? "none";
+      facade.set("a", `a${++seq}`);
+      return { v: prev, store: facade.read, reads: readNames, call };
+    }
+    return { v: facade.get("b") ?? "none", store: facade.read, reads: readNames, call };
+  };
+  Store.map = new Map();
+  Store.writes = [];
+  try {
+    let ra, rb;
+    commit(() => {
+      ra = res("a", "a", () => [], undefined, undefined, "s", "");
+      rb = res("b", "b", () => [], undefined, undefined, "s", "");
+      ra();
+      rb();
+    }, "boot");
+    // `a` read and wrote `"a"` during boot: neither `a` (self-write) nor `b` (disjoint) re-asks.
+    expect(asks).toEqual({ a: 1, b: 1 });
+    // In-commit write to `"a"` re-asks only `a`.
+    commit(() => { Store.set("a", "next-a"); }, "write a");
+    expect(asks).toEqual({ a: 2, b: 1 });
+    // Peer write to `"b"` re-asks only `b`.
+    Store.peer("b", "peer-b");
+    expect(asks).toEqual({ a: 2, b: 2 });
+    // Outside-commit write to `"a"` re-asks only `a`.
+    Store.set("a", "late-a");
+    await new Promise(r => queueMicrotask(r));
+    expect(asks).toEqual({ a: 3, b: 2 });
+  } finally {
+    data.answer = savedAnswer;
+    Resources.splice(0, Resources.length, ...savedResources);
+    Store.restore(savedStore);
+  }
+});
+
+// As natively (js/tests/it/continued.rs), LLP 1146 §2.3.
+test("an answer's write after its await stands when the answer then rejects, and asks the name's readers again", async () => {
+  const { commit, data } = await import("./rt.js");
+  const { res, Resources } = await import("./resources.js");
+  const savedStore = Store.save();
+  const savedAnswer = data.answer;
+  const savedResources = Resources.splice(0);
+  const asks = { refused: 0, marked: 0 };
+  let answer;
+  data.answer = (source, _args, store) => {
+    const readNames = new Set();
+    const call = { reads: readNames };
+    const facade = createSecretFacade(store, twoSecrets, () => null, null, readNames, call);
+    asks[source]++;
+    if (source === "refused") {
+      answer = (async () => {
+        await null;
+        facade.set("a", "marked");
+        throw new Error("refused");
+      })();
+      answer.call = call;
+      return answer;
+    }
+    return { v: facade.get("a") ?? "none", store: facade.read, reads: readNames, call };
+  };
+  Store.map = new Map();
+  Store.writes = [];
+  try {
+    let refused, marked;
+    commit(() => {
+      refused = res("refused", "refused", () => [], undefined, undefined, "s", "");
+      marked = res("marked", "marked", () => [], undefined, undefined, "s", "");
+      refused();
+      marked();
+    }, "boot");
+    // The runtime's handlers on the answer were added in the commit, so they run before this one: by then the write
+    // has asked its readers again and the failure has landed.
+    await expect(answer).rejects.toThrow("refused");
+    expect([refused.f(), refused.e()?.[1]]).toEqual([true, "refused"]);
+    expect(Store.get("a")).toBe("marked");
+    expect(asks).toEqual({ refused: 1, marked: 2 });
+    expect(marked()).toBe("marked");
+  } finally {
+    data.answer = savedAnswer;
+    Resources.splice(0, Resources.length, ...savedResources);
+    Store.restore(savedStore);
+  }
+});
+
+test("a refused adoption does not keep an answer whose source read and forgot a secret (Sol #6)", async () => {
+  const { commit, data, Refusal } = await import("./rt.js");
+  const { res, Resources } = await import("./resources.js");
+  const savedStore = Store.save();
+  const savedAnswer = data.answer;
+  const savedResources = Resources.splice(0);
+  const seenValues = [];
+  data.answer = (_source, _args, store) => {
+    const facade = createSecretFacade(store, twoSecrets, () => null);
+    const value = facade.get("a") ?? "absent";
+    seenValues.push(value);
+    facade.forget("a");
+    return { promise: Promise.resolve(value), store: facade.read, call: { seen: facade } };
+  };
+  Store.map = new Map();
+  Store.writes = [];
+  try {
+    const item = res("item", "item", () => [], undefined, undefined, "s", "");
+    expect(commit(() => {
+      Store.set("a", "taken-back");
+      item();
+      throw new Refusal("adoption: mismatch");
+    }, "adopt")).toBe(false);
+    expect(Store.get("a")).toBeUndefined();
+    expect(commit(() => { item(); }, "boot")).toBe(true);
+    await new Promise(done => setTimeout(done, 0));
+    expect(seenValues).toEqual(["taken-back", "absent"]);
+    expect(item()).toBe("absent");
+  } finally {
+    data.answer = savedAnswer;
+    Resources.splice(0, Resources.length, ...savedResources);
+    Store.restore(savedStore);
+  }
+});
+
+test("a refused adoption does not keep an answer that only forgot a peer-stored secret (Sol #7)", async () => {
+  const { commit, data, Refusal } = await import("./rt.js");
+  const { res, Resources } = await import("./resources.js");
+  const savedStore = Store.save();
+  const savedAnswer = data.answer;
+  const savedResources = Resources.splice(0);
+  const savedStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const disk = new Map([["exact.secret.a", "from-other-tab"]]);
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: k => disk.get(k) ?? null,
+      setItem: (k, v) => disk.set(k, v),
+      removeItem: k => disk.delete(k),
+    },
+  });
+  let asks = 0;
+  data.answer = (_source, _args, store) => {
+    asks++;
+    const facade = createSecretFacade(store, twoSecrets, () => null);
+    facade.forget("a");
+    return { promise: Promise.resolve(`run-${asks}`), store: facade.read, call: { seen: facade } };
+  };
+  Store.map = new Map();
+  Store.writes = [];
+  try {
+    const item = res("item", "item", () => [], undefined, undefined, "s", "");
+    expect(commit(() => {
+      item();
+      throw new Refusal("adoption: mismatch");
+    }, "adopt")).toBe(false);
+    expect(Store.writes).toEqual([]);
+    expect(disk.get("exact.secret.a")).toBe("from-other-tab");
+    expect(commit(() => { item(); }, "boot")).toBe(true);
+    await new Promise(done => setTimeout(done, 0));
+    Store.persist();
+    expect(asks).toBe(2);
+    expect(item()).toBe("run-2");
+    expect(disk.has("exact.secret.a")).toBe(false);
+  } finally {
+    data.answer = savedAnswer;
+    Resources.splice(0, Resources.length, ...savedResources);
+    Store.restore(savedStore);
+    if (savedStorage) Object.defineProperty(globalThis, "localStorage", savedStorage);
+    else delete globalThis.localStorage;
+  }
+});
+
+test("failed Rust parse with prior nameless read keeps wildcard invalidation and drains TS throw flags", async () => {
+  const { commit, data } = await import("./rt.js");
+  const { res, Resources } = await import("./resources.js");
+  const savedStore = Store.save();
+  const savedAnswer = data.answer, savedFetch = data.fetch, savedParse = data.parse;
+  const savedThrewRead = data.threwRead, savedThrewReads = data.threwReads;
+  const savedResources = Resources.splice(0);
+  let asks = 0, step = 0, drainedRead = 0, drainedReads = 0;
+  let pendingResolve = null;
+  data.answer = () => {
+    asks++;
+    return { req: { url: "https://example.test/1", method: "GET" } };
+  };
+  data.fetch = () => new Promise(resolve => { pendingResolve = resolve; });
+  data.parse = () => {
+    step++;
+    if (step === 1) return { store: true, req: { url: "https://example.test/2", method: "GET" } };
+    throw new Error("parse failed");
+  };
+  data.threwRead = () => { drainedRead++; return false; };
+  data.threwReads = () => { drainedReads++; return new Set(); };
+  Store.map = new Map();
+  Store.writes = [];
+  try {
+    let r;
+    commit(() => {
+      r = res("rust", "rust", () => [], undefined, undefined, "s", "");
+      r();
+    }, "boot");
+    expect(asks).toBe(1);
+    pendingResolve({ status: 200, headers: [], body: new Uint8Array() });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    pendingResolve({ status: 200, headers: [], body: new Uint8Array() });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect([drainedRead, drainedReads]).toEqual([1, 1]);
+    Store.set("b", "fresh");
+    await new Promise(resolve => queueMicrotask(resolve));
+    expect(asks).toBe(2);
+  } finally {
+    data.answer = savedAnswer;
+    data.fetch = savedFetch;
+    data.parse = savedParse;
+    data.threwRead = savedThrewRead;
+    data.threwReads = savedThrewReads;
+    Resources.splice(0, Resources.length, ...savedResources);
+    Store.restore(savedStore);
+  }
+});
+
+test("synchronously-opened TS stream does not re-ask itself on its own mapper write and tracks mapper secret reads", async () => {
+  const { commit, data } = await import("./rt.js");
+  const { res, Resources } = await import("./resources.js");
+  const savedStore = Store.save();
+  const savedAnswer = data.answer;
+  const savedResources = Resources.splice(0);
+  let asks = { writerStream: 0, reader: 0, mapperReader: 0 };
+  let deliverWriter = null, deliverMapperReader = null;
+  let writerFacade = null, mapperReaderFacade = null;
+  data.answer = (source, _args, store) => {
+    const readNames = new Set();
+    const call = { reads: readNames };
+    const facade = createSecretFacade(store, twoSecrets, () => null, null, readNames, call);
+    call.seen = facade;
+    asks[source]++;
+    if (source === "writerStream") {
+      facade.get("a");
+      writerFacade = facade;
+      // Exact shape returned by ts-data.js:746 for synchronously-opened streams (`madeBy: call`, no `call`).
+      return {
+        stream: emit => new Promise(() => { deliverWriter = emit; }),
+        store: facade.read,
+        madeBy: call,
+      };
+    }
+    if (source === "mapperReader") {
+      mapperReaderFacade = facade;
+      // Reads no secret in `answer()`; first reads `'b'` inside its stream mapper.
+      return {
+        stream: emit => new Promise(() => { deliverMapperReader = emit; }),
+        store: facade.read,
+        madeBy: call,
+      };
+    }
+    return { v: facade.get("a") ?? "none", store: facade.read, madeBy: call };
+  };
+  Store.map = new Map();
+  Store.writes = [];
+  try {
+    let rw, rr, rm;
+    commit(() => {
+      rw = res("writerStream", "writerStream", () => [], undefined, undefined, "s", "");
+      rr = res("reader", "reader", () => [], undefined, undefined, "s", "");
+      rm = res("mapperReader", "mapperReader", () => [], undefined, undefined, "s", "");
+      rw();
+      rr();
+      rm();
+    }, "boot");
+    expect(asks).toEqual({ writerStream: 1, reader: 1, mapperReader: 1 });
+    // Stream mapper writes `'a'` outside a commit: another reader of `'a'` re-asks, the stream itself does not.
+    writerFacade.set("a", "v1");
+    deliverWriter({ v: "v1" });
+    await new Promise(resolve => queueMicrotask(resolve));
+    expect(asks).toEqual({ writerStream: 1, reader: 2, mapperReader: 1 });
+    // Stream mapper first reads `'b'` on a message: writing `'a'` leaves it alone, writing `'b'` re-asks it.
+    const seenB = mapperReaderFacade.get("b") ?? "none";
+    deliverMapperReader({ v: seenB });
+    await new Promise(resolve => queueMicrotask(resolve));
+    Store.set("a", "v2");
+    await new Promise(resolve => queueMicrotask(resolve));
+    expect(asks).toEqual({ writerStream: 2, reader: 3, mapperReader: 1 });
+    Store.set("b", "b1");
+    await new Promise(resolve => queueMicrotask(resolve));
+    expect(asks).toEqual({ writerStream: 2, reader: 3, mapperReader: 2 });
+  } finally {
+    data.answer = savedAnswer;
+    Resources.splice(0, Resources.length, ...savedResources);
+    Store.restore(savedStore);
+  }
+});
+
+test("TS stream does not re-ask itself when its mapper writes and fails or ends synchronously", async () => {
+  const { commit, data } = await import("./rt.js");
+  const { res, Resources } = await import("./resources.js");
+  const savedStore = Store.save();
+  const savedAnswer = data.answer;
+  const savedResources = Resources.splice(0);
+  let asks = { failStream: 0, shapeStream: 0, endStream: 0, reader: 0 };
+  const handles = {};
+  data.answer = (source, _args, store) => {
+    const readNames = new Set();
+    const call = { reads: readNames };
+    const facade = createSecretFacade(store, twoSecrets, () => null, null, readNames, call);
+    call.seen = facade;
+    asks[source]++;
+    if (source !== "reader") {
+      facade.get("a");
+      return {
+        stream: (emit, ctl) => new Promise(() => { handles[source] = { emit, ctl, facade }; }),
+        store: facade.read,
+        madeBy: call,
+      };
+    }
+    return { v: facade.get("a") ?? "none", store: facade.read, madeBy: call };
+  };
+  Store.map = new Map();
+  Store.writes = [];
+  try {
+    let rf, rs, re, rr;
+    commit(() => {
+      rf = res("failStream", "failStream", () => [], undefined, undefined, "s", "");
+      rs = res("shapeStream", "shapeStream", () => [], undefined, undefined, "s", "");
+      re = res("endStream", "endStream", () => [], undefined, undefined, "s", "");
+      rr = res("reader", "reader", () => [], undefined, undefined, "s", "");
+      rf();
+      rs();
+      re();
+      rr();
+    }, "boot");
+    expect(asks).toEqual({ failStream: 1, shapeStream: 1, endStream: 1, reader: 1 });
+
+    // (a) Mapper writes `'a'` and throws synchronously (`gone` clears `r.ticket`): only the other readers re-ask.
+    handles.failStream.facade.set("a", "v1");
+    handles.failStream.emit({ error: "mapper threw", code: "error", reason: "" });
+    await new Promise(resolve => queueMicrotask(resolve));
+    expect(asks).toEqual({ failStream: 1, shapeStream: 2, endStream: 2, reader: 2 });
+    expect([rf.f(), rf.e()?.[1]]).toEqual([true, "mapper threw"]);
+
+    // (b) Mapper writes `'a'` and returns a non-conforming shape synchronously (`gone` clears `r.ticket`): does not self-re-ask.
+    handles.shapeStream.facade.set("a", "v2");
+    handles.shapeStream.emit({ v: 123 });
+    await new Promise(resolve => queueMicrotask(resolve));
+    expect(asks).toEqual({ failStream: 2, shapeStream: 2, endStream: 3, reader: 3 });
+    expect([rs.f(), rs.e()?.[0]]).toEqual([true, "shape"]);
+
+    // (c) Stream ends synchronously via `finishFixture` after writing `'a'` (`land` clears `r.ticket`): does not self-re-ask.
+    handles.endStream.facade.set("a", "v3");
+    handles.endStream.ctl.finishFixture({ v: "done" });
+    await new Promise(resolve => queueMicrotask(resolve));
+    expect(asks).toEqual({ failStream: 3, shapeStream: 3, endStream: 3, reader: 4 });
+    expect(re()).toBe("done");
+
+    // A later write by the same call after settlement (revision > `r.storeRev`) or by another writer still re-asks `endStream`.
+    handles.endStream.facade.set("a", "v4");
+    await new Promise(resolve => queueMicrotask(resolve));
+    expect(asks.endStream).toBe(4);
+
+    // If another writer overwrites `'a'` in the same turn before `flushLate` runs, the stream still re-asks.
+    const endedBeforeOther = handles.endStream;
+    endedBeforeOther.facade.set("a", "v5");
+    endedBeforeOther.ctl.finishFixture({ v: "done-2" });
+    Store.set("a", "v6");
+    await new Promise(resolve => queueMicrotask(resolve));
+    expect(asks.endStream).toBe(5);
+  } finally {
+    data.answer = savedAnswer;
+    Resources.splice(0, Resources.length, ...savedResources);
+    Store.restore(savedStore);
+  }
+});
+
 // The grant set is the Rust parser's normalized `secret.keep token`.
 test("a render's source facade reads no secret and refuses writes before calling its backing store", async () => {
   const saved = Object.getOwnPropertyDescriptor(globalThis, '__exactRender');
@@ -306,6 +714,56 @@ test("a kept key's name holds its new handle only once the pair is kept, and the
   writes.at(-2).ok();
   await older;
   expect(await store.key('token')).toBe(second);
+});
+
+test('a memory-only kept key stays live in this page, never persists to localStorage, and clears any older persisted entry', async () => {
+  const { keyStore, exclusiveSecret } = await import('../web/storage-environment.js');
+  const granted = { version: 1, entries: [[1, 'secret.keep token', ['secret-keep', 'token'], null]], error: null, seal: 'b22a759eedfe6bc2' };
+  const disk = new Map([['exact.secret.token', 'stale-persisted']]);
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const pair = { privateKey: { kind: 'priv' }, publicKey: { kind: 'pub' } };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    get length() { return disk.size; },
+    key: i => [...disk.keys()][i] ?? null,
+    getItem: k => disk.get(k) ?? null,
+    setItem: (k, v) => { disk.set(k, String(v)); },
+    removeItem: k => { disk.delete(k); },
+  } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request: (_k, fn) => Promise.resolve().then(fn) } } });
+  Store.map.clear(); Store.writes.length = 0; Store.pending.clear();
+  try {
+    Store.load();
+    expect(Store.get('token')).toBe('stale-persisted');
+    // No indexedDB -> memory-only keyStore (same non-persisted path as WebKit DataCloneError).
+    const service = keyStore('test-mem', null, () => {});
+    const facade = createSecretFacade(
+      { get: k => Store.get(k), set: (k, v) => Store.set(k, v), exclusive: (k, w) => exclusiveSecret(Store, 'exact.secret.', k, w) },
+      granted, () => Promise.resolve(service),
+    );
+    await facade.keepKey('token', pair);
+    await Store.persist();
+    expect(facade.has('token')).toBe(true);
+    expect(Store.get('token')).toMatch(/^exact\.key:mem:/);
+    expect(await facade.key('token')).toEqual(pair);
+    expect(disk.has('exact.secret.token')).toBe(false);
+    // An exclusive lease on the same page keeps the in-memory handle alive while recovery clears it.
+    expect(await facade.exclusive('token', () => facade.key('token'))).toEqual(pair);
+    expect(disk.has('exact.secret.token')).toBe(false);
+    disk.set('exact.exclusive.exact.secret.token', '1');
+    expect(await facade.exclusive('token', () => facade.has('token'))).toBe(false);
+    // After a reload (new page loading localStorage), neither has() nor key() sees the unpersisted handle.
+    await facade.keepKey('token', pair);
+    await Store.persist();
+    Store.map.clear(); Store.writes.length = 0; Store.pending.clear();
+    Store.load();
+    expect(facade.has('token')).toBe(false);
+    expect(await facade.key('token')).toBeNull();
+  } finally {
+    Store.map.clear(); Store.writes.length = 0; Store.pending.clear();
+    if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage); else delete globalThis.localStorage;
+    if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav); else delete globalThis.navigator;
+  }
 });
 
 test('secret names and values use the native string conversion', () => {
@@ -459,7 +917,7 @@ test('the web-session recipe selects cookies or native storage at run time', asy
   }
 });
 
-test('the web-session recipe uses an HttpOnly cookie through sign-in, rotation and logout', async () => {
+chromeTest('the web-session recipe uses an HttpOnly cookie through sign-in, rotation and logout', async () => {
   const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { resolve } = await import('node:path');
@@ -538,7 +996,7 @@ export const answer: Answer = async (_source, _args, store) => {
   }
 }, 120000);
 
-test.each(['TypeScript', 'Rust'])('a rendered %s page leaves session reads to the browser with its existing cookie', async language => {
+chromeTest.each(['TypeScript', 'Rust'])('a rendered %s page leaves session reads to the browser with its existing cookie', async language => {
   const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { resolve } = await import('node:path');
@@ -672,7 +1130,7 @@ component App
   }
 }, 120000);
 
-test('a render resolves data against its own URL and holds only its named network grants', async () => {
+test('a render resolves data against the shell base on its own origin and holds only its named network grants', async () => {
   const { renderer, pageServer } = await import('./render.mjs');
   const { renderedPages } = await import('./rendered-pages.mjs');
   const hits = [];
@@ -702,12 +1160,12 @@ component App
       await expect(render('about:blank')).rejects.toThrow('absolute HTTP(S) URL');
       const locations = [one, two, one].map(origin => origin + '/articles/entry');
       const pages = await Promise.all(locations.map(location => render(location)));
-      for (const [i, page] of pages.entries()) expect(page.html).toContain(new URL('data.json', locations[i]).href);
-      expect(new Set(hits)).toEqual(new Set([one + '/articles/data.json', two + '/articles/data.json']));
+      for (const [i, page] of pages.entries()) expect(page.html).toContain(new URL('/data.json', locations[i]).href);
+      expect(new Set(hits)).toEqual(new Set([one + '/data.json', two + '/data.json']));
       const before = hits.length;
-      expect((await render(locations[0])).html).toContain(one + '/articles/data.json');
+      expect((await render(locations[0])).html).toContain(one + '/data.json');
       expect(hits).toHaveLength(before);
-      expect((await render(one + '/articles/redirect')).html).toContain(one + '/articles/final.json cloned redirect');
+      expect((await render(one + '/articles/redirect')).html).toContain(one + '/final.json cloned redirect');
       for (const [id, text] of [['post303', 'GET:'], ['post307', 'POST:sample'], ['empty', 'status 302']]) {
         expect((await render(one + '/articles/' + id)).html).toContain(text);
       }
@@ -716,8 +1174,8 @@ component App
       expect(denied.html).toContain('redirected to https://ungranted.invalid');
       const stream = await render(two + '/articles/stream');
       expect(stream.html).toContain('from-stream');
-      expect(stream.html).toContain(JSON.stringify([[two + '/articles/events']]));
-      expect(hits).toContain(two + '/articles/events');
+      expect(stream.html).toContain(JSON.stringify([[two + '/events']]));
+      expect(hits).toContain(two + '/events');
       const header = name => ({ host: 'unused.example', 'x-forwarded-host': 'unused.example' })[name];
       const missing = await pageServer(dist, render, () => {})('/articles/entry', header);
       expect(missing.body).toContain('relative fetch has no page origin');
@@ -763,7 +1221,7 @@ component App
     text label
 `, async (_, html) => {
         expect(html('guides/one')).toContain(configured ? 'published' : 'relative fetch has no page origin: set app.origin');
-        expect(hits).toEqual(configured ? [site.url.origin + '/guides/data.json'] : []);
+        expect(hits).toEqual(configured ? [site.url.origin + '/data.json'] : []);
       }, { 'app.ts': `export const grants = 'net.fetch ${grant}';
 export const answer = async () => {
   try { return await (await fetch('data.json', {credentials: 'omit'})).text(); }
@@ -779,7 +1237,7 @@ test('one build with net.fetch self resolves data against each trusted render UR
   const hits = [];
   const sites = Array.from({ length: 3 }, () => Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     hits.push(request.url);
-    if (new URL(request.url).pathname === '/guides/redirect') return Response.redirect(sites[2].url.origin + '/api');
+    if (new URL(request.url).pathname === '/redirect') return Response.redirect(sites[2].url.origin + '/api');
     return new Response(request.url);
   }}));
   const [named, tenant, api] = sites.map(site => site.url.origin);
@@ -798,12 +1256,12 @@ component App
         const render = renderer(dist);
         for (const origin of [named, tenant]) {
           const page = await render(origin + '/guides/one');
-          expect(page.html).toContain(origin + '/guides/data.json');
+          expect(page.html).toContain(origin + '/data.json');
         }
         if (grants === 'net.fetch self') {
           expect((await render(tenant + '/guides/redirect')).html).toContain("outside the app's grants");
           expect((await render('/guides/one')).html).toContain('needs a trusted HTTP(S) page URL');
-          expect(hits).toEqual([named + '/guides/data.json', tenant + '/guides/data.json', tenant + '/guides/redirect']);
+          expect(hits).toEqual([named + '/data.json', tenant + '/data.json', tenant + '/redirect']);
           return;
         }
         expect((await render(named + '/guides/redirect')).html).toContain(api + '/api');
@@ -814,7 +1272,7 @@ component App
         expect((await render(tenant + '/guides/authority')).html).toContain('host predicate is private');
         const withoutPage = await render('/guides/one');
         expect(withoutPage.refused).toEqual([['label', "fetch() outside the render server's grants"]]);
-        expect(hits).toEqual([named + '/guides/data.json', tenant + '/guides/data.json', named + '/guides/redirect', api + '/api', named + '/guides/redirect', tenant + '/guides/redirect', tenant + '/guides/redirect']);
+        expect(hits).toEqual([named + '/data.json', tenant + '/data.json', named + '/redirect', api + '/api', named + '/redirect', tenant + '/redirect', tenant + '/redirect']);
       }, { 'app.ts': `export const grants = ${JSON.stringify(grants)};
 export const answer = async (_: string, [id]: string[]) => {
   try {

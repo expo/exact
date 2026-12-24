@@ -6,8 +6,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { constants, homedir, networkInterfaces, tmpdir } from 'node:os';
 import { createServer as createTCPServer } from 'node:net';
 import { basename, dirname, resolve } from 'node:path';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { decodePng, encodePng, pngDimensions } from '../../scripts/png.mjs';
+import { withSlot, withSlotSync } from '../../scripts/build-slots.mjs';
+import { signingIdentityKind } from './toolchain.mjs';
 
 /** Parse a CoreSimulator runtime identifier into an integer tuple `[major, minor, patch]`. */
 export function parseRuntimeVersion(runtime) {
@@ -114,6 +116,13 @@ export function olderVersion(have, need) {
   const a = have.split('.').map(Number), b = need.split('.').map(Number);
   for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0);
   return false;
+}
+
+/** What an installed Xcode lacks while its first-launch tasks have not run (after an install or an update): it reports
+ *  its version, then a build fails when a plugin cannot load ("try running 'xcodebuild -runFirstLaunch'"). */
+export function xcodeFirstLaunch(run = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' })) {
+  return run('xcodebuild', ['-checkFirstLaunchStatus']).status === 0 ? null
+    : 'Xcode has not finished its first-launch setup, so a build fails to load its plugins: run xcodebuild -runFirstLaunch (with sudo if it asks), then try again';
 }
 
 /** Why the selected Xcode cannot compile the Swift host with SDK `sdkName`
@@ -484,7 +493,10 @@ export function simulators(set) {
   // A set of thousands of devices lists more than spawnSync's default 1 MiB of output
   const r = read('xcrun', ['simctl', ...(set ? ['--set', set] : []), 'list', 'devices', 'available', '-j'], { maxBuffer: 32 * 1024 * 1024 });
   if (r.status !== 0) throw new Error('xcrun simctl list: ' + (r.stderr || r.error?.message || '').trim());
-  return Object.entries(JSON.parse(r.stdout).devices).flatMap(([runtime, list]) => list.map((d) => ({ udid: d.udid, name: d.name, runtime, state: d.state, type: d.deviceTypeIdentifier?.split('.').pop() ?? '' })));
+  return Object.entries(JSON.parse(r.stdout).devices).flatMap(([runtime, list]) => list.map((d) => ({
+    udid: d.udid, name: d.name, runtime, state: d.state, type: d.deviceTypeIdentifier?.split('.').pop() ?? '',
+    ...(d.dataPath ? { dataPath: d.dataPath } : {}),
+  })));
 }
 
 /** The simulator to use — `pick` (a udid or a name; EXACT_SIM by default), else the one booted iPhone, else the iPhone Pro on the newest iOS — booted and waited for. When several are booted, the one `app` (a bundle id) is installed on, and of several so, the one the app in `dir` last used (its `.exact/simulator`, written when a simulator is named or chosen so), said on stderr; refused when that is none or several, naming how to choose: `hint`, the caller's own way. With `tv`, the same choice among Apple TVs on tvOS. An iPhone is one by its device type, not its name: a simulator renamed `work-phone` is still one. */
@@ -540,15 +552,22 @@ const recentSimulators = () => (chosenFrom && Date.now() - chosenFrom.at < 5000 
 /** `simulator`'s choice, booting nothing: what a drive locks before it launches (agent.mjs `resolveDevice`).
  * `cached` keeps that choice for the runner's later launches, including a test's reloads. */
 export function chooseSimulator(pick = process.env.EXACT_SIM, { tv = false, hint = 'EXACT_SIM=<udid|name>', app, dir, cached = false, rememberChoice = true, exactUdid = false } = {}) {
-  const key = pick => JSON.stringify([pick, tv, app, dir, exactUdid]);
   const used = dir ? resolve(dir, '.exact', tv ? 'simulator-tv' : 'simulator') : null;
   const lastUsed = () => { try { return used && readFileSync(used, 'utf8').trim(); } catch { return null; } };
+  const key = (selected, remembered = null) => JSON.stringify([selected || null, tv, app, dir, exactUdid, ...(selected ? [] : [remembered])]);
   const remember = (dev, last) => {
-    if (rememberChoice && !process.env.EXACT_SIM_NO_REMEMBER && used && dev.udid !== last) try { mkdirSync(dirname(used), { recursive: true }); writeFileSync(used, `${dev.udid}\n`); } catch { /* remembered next time, if it can be */ }
+    if (rememberChoice && !process.env.EXACT_SIM_NO_REMEMBER && used && dev.udid !== last) {
+      try { mkdirSync(dirname(used), { recursive: true }); writeFileSync(used, `${dev.udid}\n`); } catch { /* remembered next time, if it can be */ }
+      for (const cachedKey of driveSimulators.keys()) {
+        const [cachedPick, cachedTv, , cachedDir] = JSON.parse(cachedKey);
+        if (!cachedPick && cachedTv === tv && cachedDir === dir) driveSimulators.delete(cachedKey);
+      }
+    }
   };
-  const kept = cached && driveSimulators.get(key(pick));
+  const last = lastUsed();
+  const kept = cached && driveSimulators.get(key(pick, last));
   if (kept) {
-    if (pick) remember(kept, lastUsed());
+    if (pick) remember(kept, last);
     return kept.state === 'Booted' ? { ...kept, cachedBooted: true } : kept;
   }
   const all = recentSimulators();
@@ -560,7 +579,6 @@ export function chooseSimulator(pick = process.env.EXACT_SIM, { tv = false, hint
   // Several booted: whose is which is not this process's to guess (an install onto another drive's simulator,
   // 2026-10-09: build.mjs --ios takes --sim, not --phone, for a simulator). One booted, or none, is still chosen.
   const booted = iphones.filter((d) => d.state === 'Booted');
-  const last = lastUsed();
   // What `used` remembers: a simulator named, or one the installed-app check chose.
   let chosen = Boolean(pick);
   if (!pick && booted.length > 1) {
@@ -577,7 +595,7 @@ export function chooseSimulator(pick = process.env.EXACT_SIM, { tv = false, hint
   dev ??= booted[0] ?? iphones.find((d) => /^iPhone-\d+-Pro$/.test(kind(d))) ?? iphones[0];
   if (!dev) throw new Error(`no ${tv ? 'Apple TV' : 'iPhone'} simulator on ${tv ? 'tvOS' : 'iOS'}; add one in Xcode, or name any simulator by udid or name with EXACT_SIM (or --sim)`);
   if (chosen) remember(dev, last);
-  if (cached) { driveSimulators.set(key(pick), dev); driveSimulators.set(key(dev.udid), dev); }
+  if (cached) { driveSimulators.set(key(pick, chosen ? lastUsed() : last), dev); driveSimulators.set(key(dev.udid), dev); }
   return dev;
 }
 /** How long `simctl bootstatus -b` may wait for a boot to finish. Under heavy load (2026-11-27) `simctl boot`
@@ -587,26 +605,28 @@ const BOOT_WAIT_MS = 600_000;
 function bootSimulator(dev, retryBoot, { timeoutMs = 120_000 } = {}) {
   // Booted is a boot finished (Booting is its own state): only another waits, which costs a booted one 0.2–0.5 s.
   if (dev.state === 'Booted') return dev;
-  chosenFrom = null;
-  const b = read('xcrun', ['simctl', 'boot', dev.udid], { timeout: timeoutMs });
-  // Leave a boot that outlasted its limit to `bootstatus -b`, which boots a device that is not booted and waits for it
-  const timedOut = b.error?.code === 'ETIMEDOUT';
-  if (b.status !== 0 && !timedOut && !/current state: Booted/.test(b.stderr)) {
-    const error = new Error('simctl boot: ' + (b.stderr || b.error?.message || 'failed'));
-    if (retryBoot) error.retrySimulator = true;
-    throw error;
-  }
-  const bootedHere = b.status === 0 || timedOut;
-  const s = read('xcrun', ['simctl', 'bootstatus', dev.udid, '-b'], { timeout: Math.max(timeoutMs, BOOT_WAIT_MS) });
-  // A simulator this call booted is not left running when its boot does not finish.
-  if (s.status !== 0) { if (bootedHere) read('xcrun', ['simctl', 'shutdown', dev.udid], { timeout: 15_000 }); throw bootstatusFailure(s.stderr || s.error?.message, timedOut, retryBoot); }
-  return bootedHere ? { ...dev, bootedHere: true } : dev;
+  return withSlotSync('sim-boot', { label: `${dev.name} (${dev.udid.slice(0, 8)})` }, () => {
+    chosenFrom = null;
+    const b = read('xcrun', ['simctl', 'boot', dev.udid], { timeout: timeoutMs });
+    // Leave a boot that outlasted its limit to `bootstatus -b`, which boots a device that is not booted and waits for it
+    const timedOut = b.error?.code === 'ETIMEDOUT';
+    if (b.status !== 0 && !timedOut && !/current state: Booted/.test(b.stderr)) {
+      const error = new Error('simctl boot: ' + (b.stderr || b.error?.message || 'failed'));
+      if (retryBoot) error.retrySimulator = true;
+      throw error;
+    }
+    const bootedHere = b.status === 0 || timedOut;
+    const s = read('xcrun', ['simctl', 'bootstatus', dev.udid, '-b'], { timeout: Math.max(timeoutMs, BOOT_WAIT_MS) });
+    // A simulator this call booted is not left running when its boot does not finish.
+    if (s.status !== 0) { if (bootedHere) read('xcrun', ['simctl', 'shutdown', dev.udid], { timeout: 15_000 }); throw bootstatusFailure(s.stderr || s.error?.message, timedOut, retryBoot); }
+    return bootedHere ? { ...dev, bootedHere: true } : dev;
+  });
 }
-/** A failed wait for a boot, saying that `simctl boot` had timed out before it when it had; such a boot is retried
- *  as a failed `simctl boot` is. */
+/** A failed wait for a boot, saying that `simctl boot` had timed out before it when it had; during shutdown recovery
+ *  (`retryBoot`) it is retried as a failed `simctl boot` is. */
 function bootstatusFailure(reason, timedOut, retryBoot) {
   const error = new Error('simctl bootstatus: ' + (reason || 'failed') + (timedOut ? ' (after `simctl boot` timed out, as it does when the Mac is short of memory or heavily loaded: free memory or wait for the load to fall, then run again)' : ''));
-  if (retryBoot && timedOut) error.retrySimulator = true;
+  if (retryBoot) error.retrySimulator = true;
   return error;
 }
 
@@ -641,27 +661,29 @@ function runCommandAsync(cmd, args, { timeoutMs = 120_000, signal } = {}) {
 
 async function bootSimulatorAsync(dev, retryBoot, { timeoutMs = 120_000, onBootStart, onBootCleared, onBooted, onShutdown, signal } = {}) {
   if (dev.state === 'Booted') return dev;
-  chosenFrom = null;
-  onBootStart?.();
-  const b = await runCommandAsync('xcrun', ['simctl', 'boot', dev.udid], { timeoutMs, signal });
-  // Leave a boot that outlasted its limit to `bootstatus -b`, as [bootSimulator] does
-  if (b.status !== 0 && !b.timedOut && !/current state: Booted/.test(b.stderr)) {
-    if (!signal?.aborted) onBootCleared?.();
-    const error = new Error('simctl boot: ' + (b.stderr || 'failed'));
-    if (retryBoot) error.retrySimulator = true;
-    throw error;
-  }
-  const bootedHere = b.status === 0 || b.timedOut;
-  if (bootedHere) onBooted?.(); else onBootCleared?.();
-  const s = await runCommandAsync('xcrun', ['simctl', 'bootstatus', dev.udid, '-b'], { timeoutMs: Math.max(timeoutMs, BOOT_WAIT_MS), signal });
-  if (s.status !== 0) {
-    if (bootedHere) {
-      const down = read('xcrun', ['simctl', 'shutdown', dev.udid], { timeout: 15_000 });
-      if (down.status === 0) onShutdown?.();
+  return withSlot('sim-boot', { label: `${dev.name} (${dev.udid.slice(0, 8)})`, signal }, async () => {
+    chosenFrom = null;
+    onBootStart?.();
+    const b = await runCommandAsync('xcrun', ['simctl', 'boot', dev.udid], { timeoutMs, signal });
+    // Leave a boot that outlasted its limit to `bootstatus -b`, as [bootSimulator] does
+    if (b.status !== 0 && !b.timedOut && !/current state: Booted/.test(b.stderr)) {
+      if (!signal?.aborted) onBootCleared?.();
+      const error = new Error('simctl boot: ' + (b.stderr || 'failed'));
+      if (retryBoot) error.retrySimulator = true;
+      throw error;
     }
-    throw bootstatusFailure(s.stderr, b.timedOut, retryBoot);
-  }
-  return bootedHere ? { ...dev, bootedHere: true } : dev;
+    const bootedHere = b.status === 0 || b.timedOut;
+    if (bootedHere) onBooted?.(); else onBootCleared?.();
+    const s = await runCommandAsync('xcrun', ['simctl', 'bootstatus', dev.udid, '-b'], { timeoutMs: Math.max(timeoutMs, BOOT_WAIT_MS), signal });
+    if (s.status !== 0) {
+      if (bootedHere) {
+        const down = read('xcrun', ['simctl', 'shutdown', dev.udid], { timeout: 15_000 });
+        if (down.status === 0) onShutdown?.();
+      }
+      throw bootstatusFailure(s.stderr, b.timedOut, retryBoot);
+    }
+    return bootedHere ? { ...dev, bootedHere: true } : dev;
+  });
 }
 
 /** Bring Simulator.app up showing `dev`, so a person watching sees what is
@@ -792,20 +814,27 @@ export async function withSoftwareKeyboard(dev, open, { records = resolve(homedi
     const record = resolve(records, `${dev.udid}.json`);
     if (existsSync(record)) keyboardNotes.delete(record);
     keyboardLeft(dev.udid, record, (verb) => read('xcrun', keyboardArgs(dev.udid, verb), { timeout: 20000 }));
-    const said = keyboardNotes.get(record) ?? new Promise((done) => {
-      useXcode();
-      let out = '';
-      const child = spawn('xcrun', keyboardArgs(dev.udid, 'read'), { stdio: ['ignore', 'pipe', 'ignore'] });
-      const bound = setTimeout(() => child.kill('SIGKILL'), 20000);
-      child.stdout.on('data', (d) => { out += d; });
-      child.on('error', () => { clearTimeout(bound); done(); });
-      child.on('close', (status) => {
-        clearTimeout(bound);
-        if (minimized({ status, stdout: out }) && !saidKeyboard.has(dev.udid)) { saidKeyboard.add(dev.udid); console.error(`note: ${minimizedNote(dev.udid)}`); }
-        done();
+    let said = keyboardNotes.get(record);
+    if (!said) {
+      let keep = true;
+      said = new Promise((done) => {
+        useXcode();
+        let out = '', err = '', failed = false;
+        const child = spawn('xcrun', keyboardArgs(dev.udid, 'read'), { stdio: ['ignore', 'pipe', 'pipe'] });
+        const bound = setTimeout(() => { failed = true; child.kill('SIGKILL'); }, 20000);
+        const drop = () => { keep = false; if (keyboardNotes.get(record) === said) keyboardNotes.delete(record); };
+        child.stdout?.on('data', (d) => { out += d; });
+        child.stderr?.on('data', (d) => { err += d; });
+        child.on('error', () => { clearTimeout(bound); drop(); done(); });
+        child.on('close', (status, signal) => {
+          clearTimeout(bound);
+          if (failed || signal || (status !== 0 && !/does not exist/i.test(err))) drop();
+          else if (minimized({ status, stdout: out }) && !saidKeyboard.has(dev.udid)) { saidKeyboard.add(dev.udid); console.error(`note: ${minimizedNote(dev.udid)}`); }
+          done();
+        });
       });
-    });
-    keyboardNotes.set(record, said);
+      if (keep) keyboardNotes.set(record, said);
+    }
     let carrier;
     try { carrier = await open(); } finally { if (!carrier) await said; }
     const close = carrier.close.bind(carrier);
@@ -831,6 +860,55 @@ export async function withSoftwareKeyboard(dev, open, { records = resolve(homedi
   return carrier;
 }
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const LAUNCH_CONSOLE_FIFO = /^launch_console-(\d+)-\d+$/;
+
+/** The simulator's `data/tmp` directory, where `simctl launch --console` creates its
+ *  `launch_console-<pid>-{1,2}` FIFOs: under `dataPath` when `simctl list` supplied it, else the
+ *  default CoreSimulator device set. */
+export function simulatorTmpDir(udid, { dataPath, devicesDir } = {}) {
+  if (dataPath) return resolve(dataPath, 'tmp');
+  if (typeof udid !== 'string' || !udid || udid.includes('/') || udid.includes('\\') || udid === '.' || udid === '..') return null;
+  return resolve(devicesDir ?? resolve(homedir(), 'Library/Developer/CoreSimulator/Devices'), udid, 'data', 'tmp');
+}
+
+function unlinkDeadConsoleFifo(file, pid, alive) {
+  if (!Number.isInteger(pid) || pid <= 0 || alive(pid)) return false;
+  try {
+    if (!lstatSync(file).isFIFO()) return false;
+    unlinkSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Remove `launch_console-<pid>-*` FIFOs in simulator `udid`'s `data/tmp` whose owning host PID is
+ *  no longer alive (expo/exact#3886). Leaves live processes' FIFOs and all non-FIFO entries alone. */
+export function pruneStaleConsoleFifos(udid, { dataPath, devicesDir, dir, alive = pidAlive } = {}) {
+  const target = dir ?? simulatorTmpDir(udid, { dataPath, devicesDir });
+  if (!target) return 0;
+  let entries;
+  try { entries = readdirSync(target); } catch { return 0; }
+  let removed = 0;
+  for (const name of entries) {
+    const match = LAUNCH_CONSOLE_FIFO.exec(name);
+    if (!match) continue;
+    if (unlinkDeadConsoleFifo(resolve(target, name), Number(match[1]), alive)) removed++;
+  }
+  return removed;
+}
+
+/** Remove the `launch_console-<pid>-{1,2}` FIFOs left by a completed `simctl launch --console`
+ *  process `pid` in simulator `udid`'s `data/tmp`, once that host PID has exited. */
+export function removeConsoleFifos(udid, pid, { dataPath, devicesDir, dir, alive = pidAlive } = {}) {
+  const target = dir ?? simulatorTmpDir(udid, { dataPath, devicesDir });
+  if (!target || !Number.isInteger(pid) || pid <= 0 || alive(pid)) return 0;
+  let removed = 0;
+  for (const fd of [1, 2]) {
+    if (unlinkDeadConsoleFifo(resolve(target, `launch_console-${pid}-${fd}`), pid, alive)) removed++;
+  }
+  return removed;
+}
 /** Crash reports macOS wrote since `since` (ms) for an executable named
  *  `name`, newest first — a simulator app crashes as a Mac process, reported
  *  here. The name is all the file names carry, and every simulator's copy of
@@ -1200,17 +1278,40 @@ export function developmentIdentities({ read: readSigning = read } = {}) {
   }).sort((a, b) => b.expires - a.expires || a.sha1.localeCompare(b.sha1));
 }
 
-/** Refuse a certificate excluded by any profile in the signed bundle. Selectors may name a keychain certificate
- * or, on a cross-builder, a PKCS#12 file; only the public certificate is read. */
-export function profileIdentity(selected, profiles, { env = process.env, read: readSigning = read, selector = 'EXACT_IDENTITY' } = {}) {
+const x509Sha1 = (pem, readSigning) => {
+  const x = pem ? readSigning('openssl', ['x509', '-noout', '-fingerprint', '-sha1'], { input: pem }).stdout : '';
+  return /Fingerprint=([0-9A-F:]+)/i.exec(x ?? '')?.[1].replace(/:/g, '').toUpperCase() ?? null;
+};
+
+/** SHA-1 fingerprint of a PKCS#12 file passed to `rcodesign`, or `null` when unreadable. */
+export function pkcs12Fingerprint(selected, { env = process.env, read: readSigning = read } = {}) {
+  if (typeof selected !== 'string' || !selected || !env.EXACT_APPLE_SIGN_PASSWORD_FILE) return null;
+  const file = resolve(selected), password = resolve(env.EXACT_APPLE_SIGN_PASSWORD_FILE);
+  try { if (!statSync(file).isFile()) return null; } catch { return null; }
+  return x509Sha1(readSigning('openssl', ['pkcs12', '-in', file, '-clcerts', '-nokeys', '-passin', `file:${password}`]).stdout, readSigning);
+}
+
+/** Portable signing identity for receipts: fingerprints only a PKCS#12 file passed to
+ * `rcodesign` (`kind === 'p12'`); macOS keychain selectors and ad-hoc signing pass through
+ * unchanged without probing the working directory or querying `security`. */
+export function receiptIdentity(selected, { env = process.env, read: readSigning = read, platform = process.platform, kind = signingIdentityKind(selected, platform) } = {}) {
+  if (kind !== 'p12') return selected;
+  const sha1 = pkcs12Fingerprint(selected, { env, read: readSigning });
+  if (!sha1) throw new Error(`host/apple: cannot read SHA-1 fingerprint from PKCS#12 signing file ${selected}`);
+  return sha1;
+}
+
+/** Refuse a certificate excluded by any profile in the signed bundle. Selectors name a keychain certificate
+ * on macOS or a PKCS#12 file on Linux (`rcodesign`); only the public certificate is read. */
+export function profileIdentity(selected, profiles, { env = process.env, read: readSigning = read, selector = 'EXACT_IDENTITY', platform = process.platform, kind = signingIdentityKind(selected, platform) } = {}) {
   if (!profiles.length) return selected;
   let fingerprint = selected?.toUpperCase();
-  if (!/^[0-9A-F]{40}$/.test(fingerprint ?? '')) {
-    const pem = existsSync(selected ?? '')
-      ? readSigning('openssl', ['pkcs12', '-in', selected, '-clcerts', '-nokeys', '-passin', `file:${env.EXACT_APPLE_SIGN_PASSWORD_FILE}`]).stdout
-      : readSigning('security', ['find-certificate', '-c', selected ?? '', '-p']).stdout;
-    const x = pem ? readSigning('openssl', ['x509', '-noout', '-fingerprint', '-sha1'], { input: pem }).stdout : '';
-    fingerprint = /Fingerprint=([0-9A-F:]+)/i.exec(x ?? '')?.[1].replace(/:/g, '').toUpperCase();
+  if (kind === 'ad-hoc') {
+    fingerprint = null;
+  } else if (kind === 'p12') {
+    fingerprint = pkcs12Fingerprint(selected, { env, read: readSigning }) ?? (/^[0-9A-F]{40}$/.test(fingerprint ?? '') ? fingerprint : null);
+  } else if (!/^[0-9A-F]{40}$/.test(fingerprint ?? '')) {
+    fingerprint = x509Sha1(readSigning('security', ['find-certificate', '-c', selected ?? '', '-p']).stdout, readSigning);
   }
   const excluded = profiles.find(p => !p.certificates?.includes(fingerprint));
   if (excluded) throw new Error(`host/apple: profile "${excluded.name}" does not authorize ${selected} in DeveloperCertificates; choose an authorized certificate with ${selector} or install matching profiles`);
@@ -1218,8 +1319,8 @@ export function profileIdentity(selected, profiles, { env = process.env, read: r
 }
 
 /** The team's newest valid Apple Development identity authorized by every profile; EXACT_IDENTITY is checked too. */
-export function identity(team, { env = process.env, read: readSigning = read, profiles = [] } = {}) {
-  if (env.EXACT_IDENTITY) return profileIdentity(env.EXACT_IDENTITY, profiles, { env, read: readSigning });
+export function identity(team, { env = process.env, read: readSigning = read, profiles = [], platform = process.platform } = {}) {
+  if (env.EXACT_IDENTITY) return profileIdentity(env.EXACT_IDENTITY, profiles, { env, read: readSigning, platform });
   const selected = developmentIdentities({ read: readSigning }).find(id => id.team === team && profiles.every(p => p.certificates?.includes(id.sha1)));
   if (selected) return selected.sha1;
   throw new Error(`no valid "Apple Development" identity for team ${team}${profiles.length ? ` authorized by profiles ${profiles.map(p => '"' + p.name + '"').join(', ')}` : ''} in the keychain (security find-identity -v -p codesigning); name one with EXACT_IDENTITY=<sha1>`);

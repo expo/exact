@@ -154,8 +154,22 @@ impl Walker<'_> {
                 Stmt::If {
                     then, otherwise, ..
                 } => {
-                    self.walk(then, reach, next);
-                    self.walk(otherwise, reach, next);
+                    let (mut then, mut otherwise) = (then.as_slice(), otherwise.as_slice());
+                    loop {
+                        self.walk(then, reach, next);
+                        if let [Stmt::If {
+                            then: nt,
+                            otherwise: no,
+                            ..
+                        }] = otherwise
+                        {
+                            then = nt.as_slice();
+                            otherwise = no.as_slice();
+                        } else {
+                            self.walk(otherwise, reach, next);
+                            break;
+                        }
+                    }
                 }
                 Stmt::Match { some, none, .. } => {
                     self.walk(&some.1, reach, next);
@@ -165,7 +179,7 @@ impl Walker<'_> {
                 Stmt::Let { name, expr, .. } => {
                     self.lets.insert(name.clone(), expr.clone());
                 }
-                Stmt::Assign { target, .. } => {
+                Stmt::Assign { target, .. } | Stmt::Forget { target, .. } => {
                     let slot = target.split(['.', '[']).next().unwrap_or(target);
                     self.assigned.insert(slot.to_owned());
                 }

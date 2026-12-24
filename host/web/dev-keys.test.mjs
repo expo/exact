@@ -30,7 +30,7 @@ function fakeChild() {
 
 test('parseDevLaunchFlags extracts all dev launcher flags', () => {
   expect(parseDevLaunchFlags(['--ios', '--sim', 'iPhone 17', '--open', '--no-interactive'])).toEqual({
-    ios: true, mac: false, android: false, open: true, sim: 'iPhone 17', noInteractive: true,
+    ios: true, mac: false, android: false, open: true, sim: 'iPhone 17', phone: null, noInteractive: true,
   });
 });
 
@@ -44,6 +44,9 @@ test('platformLaunchCommand routes external exact new apps through exact.mjs for
     const internal = { dir: '/repo/apps/caltrain', name: 'caltrain', outside: false, crate: () => 'caltrain-apple' };
     const inRepo = platformLaunchCommand('ios', { app: internal, root: '/repo', url: 'http://127.0.0.1:8765/', simUdid: 'U1' });
     expect(inRepo.args).toEqual(['/repo/host/apple/build.mjs', '--ios', 'caltrain-apple', '--run', '--url', 'http://127.0.0.1:8765/', '--sim', 'U1']);
+    // A phone cannot open the loop's loopback URL: it builds with --device for that phone at the URL it is given.
+    expect(platformLaunchCommand('ios', { app: outside, root: '/repo', url: 'https://mac.local:9443/', phone: 'iPhone' }).args).toEqual([resolve(dir, 'exact.mjs'), 'ios', '--device', '--run', '--url', 'https://mac.local:9443/', '--phone', 'iPhone']);
+    expect(platformLaunchCommand('ios', { app: internal, root: '/repo', url: 'https://mac.local:9443/', phone: 'iPhone' }).args).toEqual(['/repo/host/apple/build.mjs', '--device', 'caltrain-apple', '--run', '--url', 'https://mac.local:9443/', '--phone', 'iPhone']);
     // Android follows the loop as iOS does: a save reloads the installed APK.
     expect(platformLaunchCommand('android', { app: outside, root: '/repo', url: 'http://127.0.0.1:8765/' }).args).toEqual([resolve(dir, 'exact.mjs'), 'android', '--run', '--url', 'http://127.0.0.1:8765/']);
     expect(platformLaunchCommand('android', { app: internal, root: '/repo', url: 'http://127.0.0.1:8765/' }).args).toEqual(['/repo/scripts/agent-android.mjs', 'build', 'caltrain', '--apk', '--install', '--run', '--url', 'http://127.0.0.1:8765/']);
@@ -116,5 +119,27 @@ test('non-TTY wasm mode keeps legacy line commands without touching raw mode', a
   expect(stdin.rawHistory).toEqual([]);
   stdin.emit('data', 'r t f\n');
   expect([r, t, f]).toEqual([1, 1, 1]);
+  await controls.stop();
+});
+
+test("a launch from dev builds into the app's usual folders, not the loop's private web output", async () => {
+  const stdin = new FakeStdin(true);
+  const spawns = [];
+  const child = fakeChild();
+  const controls = attachDevControls({
+    app: { dir: '/repo/apps/caltrain', name: 'caltrain', displayName: 'Caltrain', id: 'com.exact.caltrain', outside: false, crate: () => 'caltrain-apple' },
+    root: '/repo',
+    url: 'http://127.0.0.1:8765/',
+    stdin, stdout: { isTTY: true, write() {} }, platform: 'darwin',
+    env: { PATH: '/bin', EXACT_WEB_DIST: '/repo/target/web-loops/1/js', EXACT_BAKE_OUTPUT: '/repo/target/web-loops/1/js-bake' },
+    spawnTool: (cmd, args, options) => { spawns.push(options.env); return child; },
+    log: () => {},
+  });
+  stdin.emit('data', 'm');
+  await new Promise((ok) => setTimeout(ok, 10));
+  expect(spawns).toHaveLength(1);
+  expect(spawns[0]).toMatchObject({ PATH: '/bin', EXACT_APP_DIR: '/repo/apps/caltrain' });
+  expect(spawns[0].EXACT_BAKE_OUTPUT).toBeUndefined();
+  expect(spawns[0].EXACT_WEB_DIST).toBeUndefined();
   await controls.stop();
 });

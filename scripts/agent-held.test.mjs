@@ -304,8 +304,8 @@ test('clock held counts each target\'s replies rising; a target let go is no rep
   expect(await attachedClock(none, 'held')).toMatchObject({ settled: true, diagnostic: 'clock held: no held request was in flight, so it waited for none' });
 });
 
-test('clock replies reports the first read with no data request in flight, not counting held, timer or device ones', async () => {
-  const waiting = [{ name: 'held', ticket: 1, held: true }, { name: 'later', ticket: 2, timer: 9000 }, { name: 'mic', ticket: 3, device: { capability: 'audio' } }];
+test('clock replies reports the first read with no data request in flight, not counting held, kept, timer or device ones', async () => {
+  const waiting = [{ name: 'held', ticket: 1, held: true }, { name: 'later', ticket: 2, timer: 9000 }, { name: 'mic', ticket: 3, device: { capability: 'audio' } }, { name: 'window', ticket: 5, hold: 'source' }];
   const { s } = attached((ms) => ({ clock: 100 + ms, pending: ms < 100 ? [{ name: 'board', ticket: 4 }, ...waiting] : waiting }));
   const r = await attachedClock(s, 'replies');
   expect(r).toMatchObject({ settled: true, pending: [] });
@@ -346,4 +346,77 @@ test('clock held refuses a state with no pending, counts own replies only, and t
 test('a wait reports the wall clock the observation took, where the state has one', async () => {
   const { s } = attached(() => ({ clock: 100, observation: { clock: 2500, wall: 2500 }, pending: [] }));
   expect(await attachedClock(s, 'replies')).toMatchObject({ clock: 2500, settled: true });
+});
+
+test('a held target named as an object\'s own key counts its replies from 0, as the attached wait does', async () => {
+  const { s } = session([{ pending: [held(1, 'constructor')] }, { pending: [], heldReplies: { constructor: 1 } }]);
+  expect(await heldClock(s, ['constructor', '1s'])).toMatchObject({ settled: true });
+});
+
+test('clock until state.<record> reads top-level reply records without shadowing by app state (#3527)', async () => {
+  const mk = (badgeRecord) => {
+    let calls = 0;
+    return {
+      now: 7, carrier: { host: 'web' },
+      async op(req) {
+        if (req.land) return { clock: 7 };
+        calls += 1;
+        return {
+          badge: calls >= 2 ? badgeRecord : 1,
+          notifications: [{ title: calls >= 2 ? 'Ready' : 'Pending' }],
+          slots: { badge: 'slot-value', onlySlot: 42 },
+          tasks: {},
+        };
+      },
+    };
+  };
+  // Dotted form reads the top-level reply record even when a slot has the same name.
+  expect(await untilClock(mk(3), 'until state.badge == 3 within 500')).toMatchObject({ until: 'met', value: 3 });
+  expect(await untilClock(mk(3), 'until state.notifications.0.title == "Ready" within 500')).toMatchObject({ until: 'met', value: 'Ready' });
+  // Undotted form still reads the slot when one shares the name.
+  expect(await untilClock(mk(3), 'until state badge == "slot-value" within 100')).toMatchObject({ until: 'met', value: 'slot-value' });
+  // Dotted form never falls back to app slots/resources/derives.
+  await expect(untilClock(mk(3), 'until state.onlySlot == 42 within 100')).rejects.toThrow(
+    'clock until state.onlySlot: no record named "onlySlot" in the state reply',
+  );
+  // Miss and missing field report `state.<record>`.
+  await expect(untilClock(mk(1), 'until state.badge == 9 within 60')).rejects.toThrow(
+    /^clock until state\.badge == 9 within 60: state\.badge was 1/,
+  );
+  await expect(untilClock(mk(3), 'until state.notifications.0.missing == 1 within 60')).rejects.toThrow(
+    'state.notifications.0 has no field "missing"',
+  );
+  for (const bad of [
+    'until state..badge == 3 within 100',
+    'until state. == 3 within 100',
+    'until state.0 == 3 within 100',
+  ]) {
+    await expect(untilClock(mk(3), bad)).rejects.toThrow('clock until state');
+  }
+  // Attached session supports `clock until state.<record>` identically.
+  const { s: att } = attached((ms) => ({ clock: 5, badge: ms >= 40 ? 3 : 1, slots: { badge: 'slot-value', onlySlot: 42 } }));
+  expect(await attachedClock(att, 'until state.badge == 3 within 500')).toMatchObject({ until: 'met', value: 3 });
+  await expect(attachedClock(att, 'until state.onlySlot == 42 within 100')).rejects.toThrow(
+    'clock until state.onlySlot: no record named "onlySlot" in the state reply',
+  );
+  // Bracketed non-identifier keys (including spaces, dots, quotes, and `==`) and reserved segments work in `until state.<record>`.
+  const rich = () => ({
+    carrier: { host: 'linux' }, now: 5,
+    async op(req) {
+      if (req.op === 'clock') return { clock: 5 };
+      return {
+        clock: 5,
+        failed: { 'fetch("a == b")': 'offline' },
+        extensions: { 'item-2': { bound: true } },
+        meta: { in: 7 },
+        slots: {}, derives: {}, resources: {},
+      };
+    },
+  });
+  expect(await untilClock(rich(), 'until state.failed["fetch(\\"a == b\\")"] == "offline" within 100')).toMatchObject({ until: 'met', value: 'offline' });
+  expect(await untilClock(rich(), 'until state.extensions["item-2"].bound == true within 100')).toMatchObject({ until: 'met', value: true });
+  expect(await untilClock(rich(), 'until state.meta.in == 7 within 100')).toMatchObject({ until: 'met', value: 7 });
+  await expect(untilClock(rich(), 'until state.failed["fetch(\\"a == b\\")"] == "ok" within 60')).rejects.toThrow(
+    'state.failed["fetch(\\"a == b\\")"] was "offline"',
+  );
 });

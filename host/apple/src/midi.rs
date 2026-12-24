@@ -28,11 +28,17 @@ impl<D: DataSource> Host<D> {
         self.commit(&timed, error)
     }
 
-    /// The agent's `prefer extension` (LLP 1124 D7), in one batch: a native
-    /// module source's preferred value, its readers asked again.
+    /// The agent's `prefer extension` (LLP 1124 D7) or `release source` (LLP 1103 D5a).
     pub fn extension(&mut self, json: &str) -> String {
+        if let Some(e) = exact_runner::agent::hold_conflict(json) {
+            return self.refused(Some(e.into()));
+        }
         let Some((receipts, reply)) = self.runner.extension_agent(json) else {
-            return self.finish(Batch::new(), Some("prefer extension: not a request".into()));
+            return match exact_runner::agent::release_source(&mut self.runner, json) {
+                Some(Ok(a)) => self.commit(&a.receipts, a.error.map(|e| format!("{e:?}"))),
+                Some(Err(e)) => self.refused(Some(e)),
+                None => self.finish(Batch::new(), Some("prefer extension: not a request".into())),
+            };
         };
         let error = reply.err();
         if receipts.is_empty() {
@@ -128,20 +134,19 @@ impl<D: DataSource> Host<D> {
     /// note it turned on given its note-off now, clock out's Stop sent, so
     /// nothing is left sounding when the new boot's `midi` op lets go of what
     /// the output held (LLP 1125 D4).
-    pub fn ending(old: Option<Self>, batch: String) -> String {
+    pub fn ending(old: Option<Self>, mut batch: String) -> String {
         let Some(mut old) = old else {
             return batch;
         };
         old.runner.end_sounds();
+        let _mode = crate::batch::bind_wire_mode_only(batch == crate::batch::BIN_MARKER);
         let mut last = Batch::new();
         last.timed(&mut old.runner, false);
-        let ops = last.into_ops();
-        match batch.strip_prefix("{\"ops\":[") {
-            Some(rest) if !ops.is_empty() => {
-                let sep = if rest.starts_with(']') { "" } else { "," };
-                format!("{{\"ops\":[{}{sep}{rest}", ops.join(","))
-            }
-            _ => batch,
+        if !last.is_empty()
+            && (batch == crate::batch::BIN_MARKER || batch.starts_with("{\"ops\":["))
+        {
+            last.prepend_to(&mut batch);
         }
+        batch
     }
 }

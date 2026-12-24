@@ -19,7 +19,7 @@ import androidx.core.content.ContextCompat
  * What exact2 asks of the platform, acted on (LLP 1115.001 D5): the one channel out. exact2 queues a request and
  * wakes the reader; whoever holds the host takes the queue ([Native.requests], on exact2's thread) and hands it to
  * the main thread, where [perform] reads it. A request with an answer (the share sheet) is answered later by its id
- * ([Exact.answer]). `host/android/README.md` has the kinds and their words; `host/painted/src/presenter/requests.rs`
+ * ([Exact.answer]). `host/android/REQUESTS.md` has the kinds and their words; `host/painted/src/presenter/requests.rs`
  * writes them.
  *
  * Everything here is the platform's own: an `Intent` for a link, `performHapticFeedback` for a haptic, the system's
@@ -111,14 +111,22 @@ internal class Requests(private val activity: ExactActivity) {
                     }
                     AUTH_END -> Auth.end(words[body])
                     HAPTIC -> haptic(words[body])
-                    COPY -> copy(string(words, body).first)
+                    COPY -> {
+                        val (text, next) = string(words, body)
+                        val order = if (i - next >= 2) {
+                            (words[next].toLong() and 0xffffffffL) or (words[next + 1].toLong() shl 32)
+                        } else 0L
+                        copy(text, order)
+                    }
                     SHARE -> share(id, words, body, i)
                     SHOW_FILE -> showFile(id, words, body)
                     BACK -> back(words[body] != 0)
                     PAD_INPUT -> padInput = words[body] != 0
                     // The second word, from D8 on: the hosted field the keyboard is for (0: one exact2 paints).
-                    KEYBOARD -> view?.keyboard(words[body], if (i - body > 1) words[body + 1] else 0)
-                    SURFACE -> surfaces?.told(words, body)
+                    KEYBOARD -> view?.keyboard(words[body], if (i - body > 1) words[body + 1] else 0,
+                        i - body > 2 && words[body + 2] != 0)
+                    // A menu with a backdrop says its blur and ground after its picture ([Surfaces.told]).
+                    SURFACE -> surfaces?.told(words, body, i)
                     // `wakelock="screen"` (LLP 1125 D11): the platform's own view attribute.
                     KEEP_SCREEN_ON -> view?.keepScreenOn = words[body] != 0
                     PICK -> pick(id, words, body)
@@ -201,7 +209,7 @@ internal class Requests(private val activity: ExactActivity) {
             at = next
             type
         }
-        FilePicker.show(activity, accept, words[body + 1] != 0) { Exact.answer(id, it) }
+        FilePicker.show(activity, accept, words[body + 1]) { Exact.answer(id, it) }
     }
 
     /** Web links open in a browser or the app that claims them. Mail and messages open a composer,
@@ -247,8 +255,8 @@ internal class Requests(private val activity: ExactActivity) {
     }
 
     /** The clipboard. From Android 13 the system shows what was copied itself. */
-    private fun copy(text: String) {
-        AgentClipboard.copy(activity, appTitle, text)
+    private fun copy(text: String, order: Long = 0L) {
+        AgentClipboard.copy(activity, appTitle, text, order)
         if (log) Log.i(TAG, "copied ${text.length} characters")
     }
 
@@ -346,8 +354,13 @@ internal class Requests(private val activity: ExactActivity) {
     }
 
     companion object {
-        /** No activity can open UI, but process-owned waits still receive their cleanup, and the extensions, which
-         * outlive the activity, still answer their calls: one that needs an activity says so in its answer. */
+        /**
+         * The requests in [words] with no activity to act on them. No UI can open, so a request that needs an activity
+         * is settled at once, by its id or by the call its kind answers through: nothing else would settle it.
+         * Process-owned waits still receive their cleanup, and the extensions, which outlive the activity, still answer
+         * their calls in their own time: one that needs an activity says so in its answer. What exact2 only tells is
+         * dropped. `DetachedRequestsTest` has a row for every kind.
+         */
         fun detached(words: IntArray, module: ModuleSession? = ModuleSession.current) {
             var i = 0
             while (i + 3 <= words.size) {
@@ -356,13 +369,17 @@ internal class Requests(private val activity: ExactActivity) {
                 if (i > words.size) return
                 when (kind) {
                     OPEN -> Exact.answer(id, "failed")
-                    FILES -> Exact.answer(id, "file picker: activity unavailable")
+                    SHARE, SHOW_FILE -> Exact.answer(id, UNAVAILABLE)
+                    // exact2 sets any text as the control's value: null leaves the control as it was.
+                    PICK -> Exact.answer(id, null)
+                    FILES -> Exact.answer(id, "file picker: $UNAVAILABLE")
                     AUTH -> Exact.answer(id, "cancelled")
                     AUTH_END -> Auth.end(words[body])
                     MODULE -> Extensions.call(id, string(words, body).first, module)
                     PRESENCE -> Presence.check(string(words, body).first)
-                    VIDEO_PICTURE -> if (i != body) pictureTarget(words, body).tell("pictureinpictureerror", "activity unavailable", "")
+                    VIDEO_PICTURE -> if (i != body) pictureTarget(words, body).tell("pictureinpictureerror", UNAVAILABLE, "")
                     ACTIVITY -> Activities.request(string(words, body).first)
+                    DRAG -> DragOut.refused(DragOut.read(words, body).lift, "drag: not begun: $UNAVAILABLE")
                     CANCEL_PICTURE -> if (i > body) Extensions.finishPictureCancel(words[body])
                 }
             }
@@ -406,6 +423,8 @@ internal class Requests(private val activity: ExactActivity) {
 
         private const val TAG = "exact"
         private const val ID = "id"
+        /** Why a request that needs an activity is refused when there is none ([detached]). */
+        private const val UNAVAILABLE = "activity unavailable"
         /** The kinds (`presenter::Request`). */
         const val OPEN = 1
         const val HAPTIC = 2

@@ -1,6 +1,9 @@
 //! The verified https links an app claims, as the compatibility identity records them (LLP 1038 D8).
 use serde_json::{json, Map, Value};
 
+type LinkScope = (String, Vec<String>, Vec<String>);
+type AndroidAppLink = (String, Vec<String>, Vec<String>, Vec<String>);
+
 fn sorted_strings(value: Option<&Value>) -> Vec<String> {
     let mut items: Vec<String> = value
         .and_then(Value::as_array)
@@ -22,9 +25,9 @@ fn normalize_origin(origin: &str) -> String {
         .to_owned()
 }
 
-fn canonical_link_scopes(json: &Value) -> Option<Vec<(String, Vec<String>, Vec<String>)>> {
+fn canonical_link_scopes(json: &Value) -> Option<Vec<LinkScope>> {
     let scopes = json.get("link_scopes")?.as_array()?;
-    let mut out: Vec<(String, Vec<String>, Vec<String>)> = scopes
+    let mut out: Vec<LinkScope> = scopes
         .iter()
         .filter_map(|entry| {
             let origin = normalize_origin(entry.get("origin")?.as_str()?);
@@ -38,7 +41,7 @@ fn canonical_link_scopes(json: &Value) -> Option<Vec<(String, Vec<String>, Vec<S
 }
 
 fn canonical_android_app_links(json: &Value) -> Vec<Value> {
-    let mut entries: Vec<(String, Vec<String>, Vec<String>)> = json
+    let mut entries: Vec<AndroidAppLink> = json
         .pointer("/host/android/appLinks")
         .and_then(Value::as_array)
         .into_iter()
@@ -47,23 +50,53 @@ fn canonical_android_app_links(json: &Value) -> Vec<Value> {
             let host = entry.get("host")?.as_str()?.trim().to_ascii_lowercase();
             let prefixes = sorted_strings(entry.get("pathPrefixes"));
             let paths = sorted_strings(entry.get("paths"));
-            Some((host, prefixes, paths))
+            let patterns = sorted_strings(entry.get("pathAdvancedPatterns"));
+            Some((host, prefixes, paths, patterns))
         })
         .collect();
     entries.sort();
     entries
         .into_iter()
-        .map(|(host, prefixes, paths)| {
-            json!({ "host": host, "pathPrefixes": prefixes, "paths": paths })
+        .map(|(host, prefixes, paths, patterns)| {
+            let mut obj = Map::new();
+            obj.insert("host".into(), json!(host));
+            obj.insert("pathPrefixes".into(), json!(prefixes));
+            obj.insert("paths".into(), json!(paths));
+            if !patterns.is_empty() {
+                obj.insert("pathAdvancedPatterns".into(), json!(patterns));
+            }
+            Value::Object(obj)
         })
         .collect()
+}
+
+fn normalize_host(raw: &str) -> String {
+    let trimmed = raw.trim();
+    url::Url::parse(&format!("https://{trimmed}"))
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| trimmed.to_ascii_lowercase())
+}
+
+fn canonical_android_web_credentials(json: &Value) -> Vec<String> {
+    let mut hosts: Vec<String> = json
+        .pointer("/host/android/webCredentials")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(normalize_host)
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
 }
 
 /// The link claims a binary bakes in (LLP 1038 D8, amended 2026-12-02): on Apple the claimed
 /// origins, which the entitlements sign as `applinks:` (a path change alone moves only the
 /// origin's AASA file); on Android the origins and claimed path matchers from `handle_links:
-/// "preferred"` (`scope` or `link_scopes`) and/or `host.android.appLinks`, which its manifest
-/// intent filters carry.
+/// "preferred"` (`scope` or `link_scopes`), `host.android.appLinks`, and
+/// `host.android.webCredentials`, which its manifest intent filters and `asset_statements` carry.
 pub(crate) fn claims(json: &Value, platform: &str) -> Option<Value> {
     let preferred = json.get("handle_links").and_then(Value::as_str) == Some("preferred");
     let link_scopes = preferred.then(|| canonical_link_scopes(json)).flatten();
@@ -88,7 +121,8 @@ pub(crate) fn claims(json: &Value, platform: &str) -> Option<Value> {
         "macos" | "ios" if preferred => Some(json!({ "origins": origins })),
         "android" => {
             let app_links = canonical_android_app_links(json);
-            if !preferred && app_links.is_empty() {
+            let web_credentials = canonical_android_web_credentials(json);
+            if !preferred && app_links.is_empty() && web_credentials.is_empty() {
                 return None;
             }
             let mut map = Map::new();
@@ -121,6 +155,9 @@ pub(crate) fn claims(json: &Value, platform: &str) -> Option<Value> {
             }
             if !app_links.is_empty() {
                 map.insert("appLinks".into(), Value::Array(app_links));
+            }
+            if !web_credentials.is_empty() {
+                map.insert("webCredentials".into(), json!(web_credentials));
             }
             Some(Value::Object(map))
         }

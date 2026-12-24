@@ -5,9 +5,11 @@
 //! language), Parley's layout scratch, swash's scaler and the glyph images.
 use super::fonts::{self, Registry};
 use super::*;
+#[cfg(test)]
+use fontique::Blob;
 use fontique::{
-    Attributes, Blob, FontStyle, FontWeight, FontWidth, GenericFamily, QueryFamily, QueryStatus,
-    SourceId, SourceInfo, SourceKind,
+    Attributes, FontStyle, FontWeight, FontWidth, GenericFamily, QueryFamily, QueryStatus,
+    SourceInfo, SourceKind,
 };
 use parley::{FontContext, FontData, LayoutContext};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
@@ -94,36 +96,15 @@ pub(super) struct Placement {
     pub height: u32,
 }
 
-#[derive(Default)]
-struct GlyphHasher(u64);
+use exact_ink::hash::FxMap;
 
-impl std::hash::Hasher for GlyphHasher {
-    #[inline(always)]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    #[inline(always)]
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517cc1b727220a95);
-        }
-    }
-    #[inline(always)]
-    fn write_u8(&mut self, i: u8) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517cc1b727220a95);
-    }
-    #[inline(always)]
-    fn write_u16(&mut self, i: u16) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517cc1b727220a95);
-    }
-    #[inline(always)]
-    fn write_u32(&mut self, i: u32) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517cc1b727220a95);
-    }
-    #[inline(always)]
-    fn write_u64(&mut self, i: u64) {
-        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517cc1b727220a95);
-    }
+pub(super) const DEFAULT_FAMILY: &[FamilyChoice] = &[FamilyChoice::SansSerif];
+
+#[inline]
+pub(super) fn family_slice(families: &[Vec<FamilyChoice>], family: u16) -> &[FamilyChoice] {
+    families
+        .get(family as usize)
+        .map_or(DEFAULT_FAMILY, Vec::as_slice)
 }
 
 pub(super) struct Catalog {
@@ -132,25 +113,25 @@ pub(super) struct Catalog {
     /// Each file-backed blob's path (LLP 1076 §3.3).
     pub(super) files: Arc<HashMap<u64, Arc<str>>>,
     /// In-memory blobs (declared APK/OTA app fonts) materialized once under `$HOME/.exact-fonts/`.
-    materialized: HashMap<u64, Option<Arc<str>>>,
+    materialized: FxMap<u64, Option<Arc<str>>>,
     pub(super) locale: String,
     #[cfg(target_os = "android")]
     pub(super) density: f32,
     scale: ScaleContext,
     pub(super) ink_catalog: Rc<()>,
     pub(super) envelopes: ink::Envelopes,
-    glyphs: HashMap<(GlyphKey, u32), Option<Rc<Glyph>>, std::hash::BuildHasherDefault<GlyphHasher>>,
-    placements: HashMap<GlyphKey, Option<Placement>>,
-    normal: HashMap<(u16, u32, u16, bool, u32), FontMetrics>,
-    raw: HashMap<FaceId, Option<shaping::RawFontMetrics>>,
-    slots: HashMap<FaceKey, u32>,
+    glyphs: FxMap<(GlyphKey, u32), Option<Rc<Glyph>>>,
+    placements: FxMap<GlyphKey, Option<Placement>>,
+    normal: FxMap<(u16, u32, u16, bool, u32), FontMetrics>,
+    raw: FxMap<FaceId, Option<shaping::RawFontMetrics>>,
+    slots: FxMap<FaceKey, u32>,
     faces: Vec<(FontData, FaceKey)>,
     pub(super) families: Vec<Vec<FamilyChoice>>,
     /// The stacks besides stack 0 (`system-ui`) that are the device's
     /// default family: a compiled `-apple-system` alone, and a run-time
     /// list that is either name alone.
     pub(super) system_alone: Vec<u16>,
-    pub(super) declared_faces: HashMap<(u16, u16, bool), FaceId>,
+    pub(super) declared_faces: FxMap<(u16, u16, bool), FaceId>,
     pub(super) sans: String,
 }
 
@@ -283,11 +264,11 @@ impl Catalog {
             scale: ScaleContext::new(),
             ink_catalog: Rc::new(()),
             envelopes: ink::Envelopes::default(),
-            glyphs: HashMap::default(),
-            placements: HashMap::new(),
-            normal: HashMap::new(),
-            raw: HashMap::new(),
-            slots: HashMap::new(),
+            glyphs: FxMap::default(),
+            placements: FxMap::default(),
+            normal: FxMap::default(),
+            raw: FxMap::default(),
+            slots: FxMap::default(),
             faces: Vec::new(),
             sans: String::new(),
             families: vec![
@@ -301,8 +282,8 @@ impl Catalog {
                 vec![FamilyChoice::SansSerif],
             ],
             system_alone: Vec::new(),
-            declared_faces: HashMap::new(),
-            materialized: HashMap::new(),
+            declared_faces: FxMap::default(),
+            materialized: FxMap::default(),
         }
     }
 
@@ -380,7 +361,11 @@ impl Catalog {
             fonts::set_generic(c, GenericFamily::UiSansSerif, name);
             fonts::set_generic(c, GenericFamily::UiRounded, name);
         }
-        if let Some(name) = monospace_family(c, &generics.mono) {
+        if let Some(name) = monospace_family(
+            c,
+            &generics.mono,
+            monospace_preference(std::env::consts::OS),
+        ) {
             fonts::set_generic(c, GenericFamily::Monospace, &name);
             fonts::set_generic(c, GenericFamily::UiMonospace, &name);
         }
@@ -429,6 +414,10 @@ impl Catalog {
         // Each declared family: its stack, alias, and faces (weight, italic).
         type Staged = Vec<(u16, bool, fontique::FontInfo)>;
         let mut declared: Vec<(usize, bool, String, Staged)> = Vec::new();
+        // A file read whole (a selected generation's, an APK's) is read, and
+        // decoded when WOFF2, once however many stacks name it.
+        type Read = Option<Result<SourceInfo, exact_woff2::Error>>;
+        let mut read: HashMap<&str, Read> = HashMap::new();
         for (stack_index, stack) in plan.stacks.iter().enumerate() {
             for member_id in stack.members.iter() {
                 let member = plan.stack_member(member_id);
@@ -453,21 +442,30 @@ impl Catalog {
                 let mut failed = false;
                 for face_id in family.faces.iter() {
                     let face = plan.face(face_id);
-                    let source = plan.str(face.source);
+                    let name = plan.str(face.source);
                     // A bundled file is mapped when it shapes, not read whole
                     // at boot; a selected generation's bytes are as verified.
-                    let source = match assets.path(source) {
-                        Some(path) => registry.source(&Arc::from(path.as_path())),
-                        None => match assets.read(source) {
-                            Some(bytes) => SourceInfo::new(
-                                SourceId::new(),
-                                SourceKind::Memory(Blob::new(Arc::new(bytes))),
-                            ),
+                    // A WOFF2 file is read and decoded (LLP 1019 D5).
+                    let source = match assets.path(name) {
+                        Some(path) => registry.declared(&Arc::from(path.as_path())),
+                        None => match read
+                            .entry(name)
+                            .or_insert_with(|| assets.read(name).map(fonts::bytes_source))
+                        {
+                            Some(source) => source.clone(),
                             None => {
                                 failed = true;
                                 break;
                             }
                         },
+                    };
+                    let source = match source {
+                        Ok(source) => source,
+                        Err(e) => {
+                            eprintln!("[Fonts] font source `{name}` is refused: {e}");
+                            failed = true;
+                            break;
+                        }
                     };
                     // One face per declared file; fontique admits it or not
                     // (a face no engine can scale is refused, LLP 1085.000 G2).
@@ -691,10 +689,6 @@ impl Catalog {
             _ => (0.0, 0.0, 0.0),
         }
     }
-    pub(super) fn line_height(&mut self, run: &Run) -> f32 {
-        run.line_height
-            .unwrap_or_else(|| self.normal_line_height(run))
-    }
     pub(super) fn choice(&self, family: u16) -> Vec<FamilyChoice> {
         self.families
             .get(family as usize)
@@ -718,7 +712,7 @@ impl Catalog {
         layout
     }
     /// A face's own vertical metrics, unscaled (swash's, as cosmic-text
-    /// read them), once per face.
+    /// read them), once per face. Negative line gaps clamp to zero, as Chrome does.
     pub(super) fn raw_metrics(&mut self, font: &FontData) -> Option<shaping::RawFontMetrics> {
         let id = FaceId::of(font);
         if let Some(m) = self.raw.get(&id) {
@@ -732,7 +726,7 @@ impl Catalog {
                 units_per_em: m.units_per_em,
                 ascent: m.ascent,
                 descent: m.descent,
-                leading: m.leading,
+                leading: m.leading.max(0.0),
                 cap_height: m.cap_height,
                 x_height: m.x_height,
                 underline_offset: m.underline_offset,
@@ -834,7 +828,7 @@ impl Catalog {
     }
     /// The kept placements (test inspection).
     #[cfg(test)]
-    pub(super) fn placements(&mut self) -> &mut HashMap<GlyphKey, Option<Placement>> {
+    pub(super) fn placements(&mut self) -> &mut FxMap<GlyphKey, Option<Placement>> {
         &mut self.placements
     }
     pub(super) fn has_placement(&self, key: &GlyphKey) -> bool {
@@ -1047,30 +1041,51 @@ fn sans_preference(os: &str) -> &'static [&'static str] {
 /// Otherwise choose a real monospace family before fallback: an absent
 /// `Courier New` on a minimal Linux image could select an oblique face even
 /// for normal code. Font matching within the family then owns style/weight.
-fn monospace_family(c: &mut fontique::Collection, configured: &str) -> Option<String> {
+fn monospace_family(
+    c: &mut fontique::Collection,
+    configured: &str,
+    preferred: &[&str],
+) -> Option<String> {
     if fonts::monospaced(c, configured) {
         return Some(configured.to_owned());
     }
-    [
-        #[cfg(windows)]
-        "Cascadia Mono",
-        #[cfg(windows)]
-        "Consolas",
-        "Noto Sans Mono",
-        "DejaVu Sans Mono",
-        "Liberation Mono",
-        "Menlo",
-        "Monaco",
-        "Courier New",
-    ]
-    .into_iter()
-    .find(|name| fonts::monospaced(c, name))
-    .map(str::to_owned)
-    .or_else(|| {
-        fonts::family_names(c)
-            .into_iter()
-            .find(|name| fonts::monospaced(c, name))
-    })
+    preferred
+        .iter()
+        .find(|name| fonts::monospaced(c, name))
+        .map(|name| name.to_string())
+        .or_else(|| {
+            fonts::family_names(c)
+                .into_iter()
+                .find(|name| fonts::monospaced(c, name))
+        })
+}
+
+/// The families `monospace` prefers on `os` (`std::env::consts::OS`), first
+/// fixed-pitch one present wins. Android's is Droid Sans Mono, the face its
+/// `fonts.xml` names `monospace` (`Typeface.MONOSPACE`); without it the scan
+/// of every family finds Cutive Mono, its `serif-monospace`, first.
+fn monospace_preference(os: &str) -> &'static [&'static str] {
+    match os {
+        "windows" => &[
+            "Cascadia Mono",
+            "Consolas",
+            "Noto Sans Mono",
+            "DejaVu Sans Mono",
+            "Liberation Mono",
+            "Menlo",
+            "Monaco",
+            "Courier New",
+        ],
+        "android" => &["Droid Sans Mono", "Noto Sans Mono"],
+        _ => &[
+            "Noto Sans Mono",
+            "DejaVu Sans Mono",
+            "Liberation Mono",
+            "Menlo",
+            "Monaco",
+            "Courier New",
+        ],
+    }
 }
 
 impl FamilyChoice {
@@ -1138,6 +1153,7 @@ mod tests {
     use super::*;
 
     const INTER: &[u8] = include_bytes!("../../tests/fonts/Inter-Regular.ttf");
+    const MONO: &[u8] = include_bytes!("../../tests/fonts/JetBrainsMono-Regular.ttf");
 
     #[test]
     fn windows_sans_is_its_ui_font_before_arial() {
@@ -1154,5 +1170,21 @@ mod tests {
         c.register_fonts(Blob::new(Arc::new(INTER.to_vec())), None);
         let sans = sans_family(&mut c, "", &["Segoe UI Variable", "Inter", "Arial"]);
         assert_eq!(sans.as_deref(), Some("Inter"));
+    }
+
+    #[test]
+    fn android_monospace_is_its_system_monospace() {
+        assert_eq!(monospace_preference("android")[0], "Droid Sans Mono");
+        assert_eq!(monospace_preference("windows")[0], "Cascadia Mono");
+        assert_eq!(monospace_preference("linux")[0], "Noto Sans Mono");
+    }
+
+    #[test]
+    fn monospace_is_the_first_fixed_pitch_preference() {
+        let mut c = fonts::empty_collection();
+        c.register_fonts(Blob::new(Arc::new(INTER.to_vec())), None);
+        c.register_fonts(Blob::new(Arc::new(MONO.to_vec())), None);
+        let mono = monospace_family(&mut c, "", &["Inter", "JetBrains Mono"]);
+        assert_eq!(mono.as_deref(), Some("JetBrains Mono"));
     }
 }

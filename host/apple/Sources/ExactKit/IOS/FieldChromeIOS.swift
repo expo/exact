@@ -198,8 +198,9 @@ extension TextEngine {
         let key = TextEngine.FontKey(family: family, size: size, weight: weight, italic: italic, control: true)
         if let font = fonts[key] { return font }
         let font = TextEngine.cssWeight(weight, size: size) { stop in
-            var descriptor = base.fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: TextEngine.namedWeight(stop).rawValue]])
-            if italic, let d = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitItalic)) { descriptor = d }
+            var traits: [UIFontDescriptor.TraitKey: Any] = [.weight: TextEngine.namedWeight(stop).rawValue]
+            if italic { traits[.symbolic] = base.fontDescriptor.symbolicTraits.subtracting(.traitBold).union(.traitItalic).rawValue }
+            let descriptor = base.fontDescriptor.addingAttributes([.traits: traits])
             return UIFont(descriptor: descriptor, size: size)
         }
         return cacheFont(font, for: key)
@@ -215,7 +216,9 @@ extension TextEngine {
         return weight >= UIFont.Weight.bold.rawValue ? 700 : weight >= UIFont.Weight.semibold.rawValue ? 600 : 400
     }
     static let controlText: ExactControlTextFn = { ctx, kind, family in
-        guard let ctx else { return ExactControlFont() }
+        // Kinds 6–9 ask for per-size single-line field fonts; UIKit UITextField
+        // keeps Dynamic Type .body across every control size (LLP 1069.011.001 D8).
+        guard let ctx, kind <= 5 else { return ExactControlFont() }
         let engine = Unmanaged<TextEngine>.fromOpaque(ctx).takeUnretainedValue()
         guard let cache = engine.fieldChrome else { return ExactControlFont() }
         // The body and bar item fonts are the cache's; a button's is read from UIKit's button, on main

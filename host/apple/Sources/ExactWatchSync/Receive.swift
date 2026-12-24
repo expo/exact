@@ -1,3 +1,5 @@
+import Foundation
+
 // The watch app's side of replication as one transition function.
 //
 // `step` takes the process's state and one event. It answers the effects to perform, in
@@ -25,6 +27,42 @@ enum WatchReceive {
     /// The longest wait between retries, in seconds; the waits double up to it.
     static let longestWait = 32
 
+    enum PublishResult: Hashable {
+        /// WatchConnectivity took the key payload (or already holds an identical payload).
+        case published
+        /// A transient error prevented publication; retry with backoff while active.
+        case retryable
+        /// A permanent WatchConnectivity error (unpaired, unsupported, missing companion);
+        /// stop background retries until the scene foregrounds or activation repeats.
+        case permanent
+    }
+
+    static func contextsMatch(_ current: [String: Any], _ target: [String: Any]) -> Bool {
+        guard current.count == target.count,
+              (current["installation"] as? String) == (target["installation"] as? String),
+              (current["publicKey"] as? Data) == (target["publicKey"] as? Data),
+              (current["publicKey2"] as? Data) == (target["publicKey2"] as? Data) else { return false }
+        return Set(current.keys) == Set(target.keys)
+    }
+
+    /// Classify a WatchConnectivity error by domain and code (matching `WCError.Code`).
+    static func classifyPublishError(domain: String, code: Int) -> PublishResult {
+        guard domain == "WCErrorDomain" else { return .retryable }
+        switch code {
+        case 7002, // sessionNotSupported
+             7005, // deviceNotPaired
+             7006, // watchAppNotInstalled
+             7008, // invalidParameter
+             7009, // payloadTooLarge
+             7010, // payloadUnsupportedTypes
+             7018, // companionAppNotInstalled
+             7019: // watchOnlyApp
+            return .permanent
+        default:
+            return .retryable
+        }
+    }
+
     struct State: Hashable {
         var link = Link.idle
         /// The retained context may hold a snapshot this process has not reconciled.
@@ -34,8 +72,12 @@ enum WatchReceive {
         var subscribed = false
         /// An import landed after readers opened, before a session could be told.
         var refreshOwed = false
-        /// The last publication of the key failed: the phone may not hold it.
+        /// The last publication of the key failed transiently: the phone may not hold it.
         var keyOwed = false
+        /// At least one key publication succeeded in this process.
+        var keyPublished = false
+        /// The last publication hit a permanent WatchConnectivity error; retry only on foreground or activation.
+        var keyPermanentError = false
         var sceneActive = false
         /// A retry is scheduled.
         var timer = false
@@ -61,9 +103,9 @@ enum WatchReceive {
         /// WCSession delivered a newer context.
         case context
         /// A `reconcile`'s answer; `ready` is whether the store holds no unfinished import.
-        case reconciled(Outcome, ready: Bool)
-        /// A `publishKey`'s answer: whether WatchConnectivity took the key.
-        case published(Bool)
+        case reconciled(Outcome, ready: Bool, retired: Bool = false)
+        /// A `publishKey`'s answer: whether WatchConnectivity took the key, and whether a refusal is permanent.
+        case published(Bool, permanent: Bool = false)
         case scene(active: Bool)
         /// A live session registered for `refresh`.
         case subscribed
@@ -98,10 +140,15 @@ enum WatchReceive {
 
     /// Feed `event`, then each effect's answer, until none is left.
     static func run(_ s: inout State, _ event: Event, perform: (Effect) -> Event?) {
+        run(&s, event) { effect, _ in perform(effect) }
+    }
+
+    static func run(_ s: inout State, _ event: Event, perform: (Effect, Bool) -> Event?) {
         var events = [event]
         while !events.isEmpty {
             for effect in step(&s, events.removeFirst()) {
-                if let answer = perform(effect) { events.append(answer) }
+                let held = s.held
+                if let answer = perform(effect, held) { events.append(answer) }
             }
         }
     }
@@ -133,6 +180,7 @@ enum WatchReceive {
         case .activated:
             s.link = .active
             s.held = true
+            s.keyPermanentError = false
             effects.append(.publishKey)
             reconcile()
         case .activationFailed:
@@ -144,7 +192,7 @@ enum WatchReceive {
             guard s.link == .active else { break }
             s.held = true
             reconcile()
-        case let .reconciled(outcome, ready):
+        case let .reconciled(outcome, ready, retired):
             if s.link == .active, outcome != .failed { s.held = false }
             if outcome == .applied {
                 effects.append(.reloadComplications)
@@ -160,10 +208,25 @@ enum WatchReceive {
                     effects.append(.fail)
                 }
             }
+            if retired {
+                assert(s.link == .active)
+                s.keyPermanentError = false
+                effects.append(.publishKey)
+            }
             if !owed(s) { s.wait = 1 }
             retryLater()
-        case let .published(taken):
-            s.keyOwed = !taken
+        case let .published(taken, permanent):
+            if taken {
+                s.keyOwed = false
+                s.keyPublished = true
+                s.keyPermanentError = false
+            } else if permanent {
+                s.keyOwed = false
+                s.keyPermanentError = true
+            } else {
+                s.keyOwed = true
+                s.keyPermanentError = false
+            }
             if !owed(s) { s.wait = 1 }
             retryLater()
         case let .scene(active):
@@ -176,7 +239,10 @@ enum WatchReceive {
                 activate()
             case .activating: reconcile()
             case .active:
-                effects.append(.publishKey)
+                if s.keyOwed || s.keyPermanentError || !s.keyPublished {
+                    s.keyPermanentError = false
+                    effects.append(.publishKey)
+                }
                 reconcile()
             }
         case .subscribed:

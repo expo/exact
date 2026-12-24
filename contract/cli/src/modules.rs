@@ -11,7 +11,7 @@
 //! is (LLP 1133.004 D5), its arguments rewritten the same way; an event is
 //! bound by `name=action` on the root (`module_events.rs`).
 
-use crate::CompileError;
+use crate::{sources::Sources, CompileError};
 use contract_syntax::scope::Scope;
 use contract_syntax::{Expr, Field, File, ModuleDecl, ModuleKind, ShapeDecl, Span, Stmt, TypeExpr};
 use std::collections::{BTreeMap, HashMap};
@@ -25,7 +25,11 @@ struct Known {
 
 /// Rewrite every call of a module name in `file`, and declare the records
 /// the calls build. Every refusal in one run.
-pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<CompileError>> {
+pub(crate) fn desugar(
+    file: &mut File,
+    scopes: &[Scope],
+    sources: &Sources,
+) -> Result<(), Vec<CompileError>> {
     if file.modules.is_empty() {
         return Ok(());
     }
@@ -37,8 +41,6 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
     for m in &file.modules {
         file.shapes.extend(records(m));
     }
-    let mut errors = Vec::new();
-    declare(file, &modules, &mut errors);
     let surfaces = Known {
         surfaces: surfaces(file),
         shapes: file
@@ -47,7 +49,11 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
             .map(|s| (s.name.clone(), s.clone()))
             .collect(),
     };
+    let mut errors =
+        crate::declaration::enum_order::check(file, scopes, sources, &modules, &surfaces.shapes);
+    declare(file, &modules, &mut errors);
     crate::shape_schema::tool_inputs(file, &surfaces.shapes);
+    let written = &file.names.written;
     for c in &mut file.components {
         for r in &mut c.resources {
             if let Some(p) = &r.placeholder {
@@ -65,22 +71,25 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
             let Some(m) = modules.get(&r.source) else {
                 continue;
             };
+            let call_name = written
+                .get(&r.span)
+                .map_or(r.source.as_str(), String::as_str);
             if m.kind == ModuleKind::Event {
-                errors.push(event_kind(m, r.span));
+                errors.push(event_kind(m, call_name, r.span));
                 continue;
             }
             if m.kind == ModuleKind::Send {
                 errors.push(error(
                     "contract-module-kind",
                     format!(
-                        "`{}` is a send of `{}`: a mutation sends it, `send m = {}(…)`",
-                        m.declared, m.package, r.source
+                        "`{}` is a send of `{}`: a mutation sends it, `send m = {call_name}(…)`",
+                        m.declared, m.package
                     ),
                     r.span,
                 ));
                 continue;
             }
-            check_answers(m, &r.args, Some(&r.shape), &r.name, r.span, &mut errors);
+            check_answers(m, &r.args, &mut r.shape, &r.name, r.span, &mut errors);
             if r.identity.is_some() {
                 errors.push(error(
                     "contract-module-with",
@@ -93,13 +102,20 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
                 Err(e) => errors.extend(e),
             }
         }
-        let shapes: HashMap<String, TypeExpr> = c
+        let mut shapes: HashMap<String, TypeExpr> = c
             .mutations
             .iter()
             .map(|m| (m.name.clone(), m.shape.clone()))
             .collect();
         for a in &mut c.actions {
-            stmts(&mut a.body, &modules, &shapes, &surfaces, &mut errors);
+            stmts(
+                &mut a.body,
+                &modules,
+                written,
+                &mut shapes,
+                &surfaces,
+                &mut errors,
+            );
         }
     }
     crate::module_events::bind(file, scopes, &mut errors);
@@ -114,7 +130,8 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
 fn stmts(
     body: &mut [Stmt],
     modules: &HashMap<String, ModuleDecl>,
-    shapes: &HashMap<String, TypeExpr>,
+    written: &BTreeMap<Span, String>,
+    shapes: &mut HashMap<String, TypeExpr>,
     surfaces: &Known,
     errors: &mut Vec<CompileError>,
 ) {
@@ -129,15 +146,16 @@ fn stmts(
                 let Some(m) = modules.get(source.as_str()) else {
                     continue;
                 };
+                let call_name = written.get(span).map_or(source.as_str(), String::as_str);
                 if m.kind == ModuleKind::Event {
-                    errors.push(event_kind(m, *span));
+                    errors.push(event_kind(m, call_name, *span));
                     continue;
                 }
                 if m.kind == ModuleKind::Send && m.answers.is_none() {
                     errors.push(error(
                         "contract-module-answers",
                         format!(
-                            "`{}` answers nothing: call it as a statement, `{source}(…)`",
+                            "`{}` answers nothing: call it as a statement, `{call_name}(…)`",
                             m.declared
                         ),
                         *span,
@@ -148,15 +166,15 @@ fn stmts(
                     errors.push(error(
                         "contract-module-kind",
                         format!(
-                            "`{}` is a source of `{}`: a resource reads it, `resource r = {source}(…) as shape …`",
+                            "`{}` is a source of `{}`: a resource reads it, `resource r = {call_name}(…) as shape …`",
                             m.declared, m.package
                         ),
                         *span,
                     ));
                     continue;
                 }
-                if let Some(shape) = shapes.get(target.as_str()) {
-                    check_answers(m, args, Some(shape), target, *span, errors);
+                if let Some(shape) = shapes.get_mut(target.as_str()) {
+                    check_answers(m, args, shape, target, *span, errors);
                 }
                 match call(m, std::mem::take(args), *span, surfaces) {
                     Ok(rewritten) => *args = rewritten,
@@ -167,18 +185,19 @@ fn stmts(
                 let Some(m) = modules.get(name.as_str()) else {
                     continue;
                 };
+                let call_name = written.get(span).map_or(name.as_str(), String::as_str);
                 let refusal = match (m.kind, &m.answers) {
                     (ModuleKind::Send, None) => None,
                     (ModuleKind::Send, Some(_)) => Some(format!(
-                        "`{}` answers: a mutation sends it, `send m = {name}(…)`",
+                        "`{}` answers: a mutation sends it, `send m = {call_name}(…)`",
                         m.declared
                     )),
                     (ModuleKind::Source, _) => Some(format!(
-                        "`{}` is a source of `{}`: a resource reads it, `resource r = {name}(…) as shape …`",
+                        "`{}` is a source of `{}`: a resource reads it, `resource r = {call_name}(…) as shape …`",
                         m.declared, m.package
                     )),
                     (ModuleKind::Event, _) => {
-                        errors.push(event_kind(m, *span));
+                        errors.push(event_kind(m, call_name, *span));
                         continue;
                     }
                 };
@@ -194,14 +213,28 @@ fn stmts(
             Stmt::If {
                 then, otherwise, ..
             } => {
-                stmts(then, modules, shapes, surfaces, errors);
-                stmts(otherwise, modules, shapes, surfaces, errors);
+                let (mut then, mut otherwise) = (then.as_mut_slice(), otherwise.as_mut_slice());
+                loop {
+                    stmts(then, modules, written, shapes, surfaces, errors);
+                    if let [Stmt::If {
+                        then: nt,
+                        otherwise: no,
+                        ..
+                    }] = otherwise
+                    {
+                        then = nt.as_mut_slice();
+                        otherwise = no.as_mut_slice();
+                    } else {
+                        stmts(otherwise, modules, written, shapes, surfaces, errors);
+                        break;
+                    }
+                }
             }
             Stmt::Match { some, none, .. } => {
-                stmts(&mut some.1, modules, shapes, surfaces, errors);
-                stmts(none, modules, shapes, surfaces, errors);
+                stmts(&mut some.1, modules, written, shapes, surfaces, errors);
+                stmts(none, modules, written, shapes, surfaces, errors);
             }
-            Stmt::Call { body, .. } => stmts(body, modules, shapes, surfaces, errors),
+            Stmt::Call { body, .. } => stmts(body, modules, written, shapes, surfaces, errors),
             _ => {}
         }
     }
@@ -603,26 +636,10 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
         modules: &HashMap<String, ModuleDecl>,
         found: &mut BTreeMap<String, Vec<(String, serde_json::Value, Span)>>,
     ) {
-        for stmt in body {
+        for stmt in Stmt::walk(body) {
             let (name, args) = match stmt {
                 Stmt::Command { name, args, .. } => (name, args),
                 Stmt::Send { source, args, .. } => (source, args),
-                Stmt::If {
-                    then, otherwise, ..
-                } => {
-                    walk(then, modules, found);
-                    walk(otherwise, modules, found);
-                    continue;
-                }
-                Stmt::Match { some, none, .. } => {
-                    walk(&some.1, modules, found);
-                    walk(none, modules, found);
-                    continue;
-                }
-                Stmt::Call { body, .. } => {
-                    walk(body, modules, found);
-                    continue;
-                }
                 _ => continue,
             };
             let Some(m) = modules.get(name.as_str()) else {
@@ -796,18 +813,20 @@ fn member(name: &str, ty: &TypeExpr, value: &Expr) -> Option<CompileError> {
 fn check_answers(
     m: &ModuleDecl,
     args: &[Expr],
-    shape: Option<&TypeExpr>,
+    shape: &mut TypeExpr,
     name: &str,
     span: Span,
     errors: &mut Vec<CompileError>,
 ) {
-    if m.answers_widget().is_some() && shape.is_some() {
+    if m.answers_widget().is_some() {
         return;
     }
     let Some(answers) = typed_answer(m, args).or_else(|| m.answers.clone()) else {
         return;
     };
-    if !shape.is_some_and(|shape| same(shape, &answers)) {
+    if same(shape, &answers) {
+        align_enum_order(shape, &answers);
+    } else {
         errors.push(error(
             "contract-module-answers",
             format!(
@@ -821,9 +840,18 @@ fn check_answers(
     }
 }
 
+fn align_enum_order(shape: &mut TypeExpr, declared: &TypeExpr) {
+    match (shape, declared) {
+        (TypeExpr::Enum(have, _), TypeExpr::Enum(want, _)) => *have = want.clone(),
+        (TypeExpr::Option(have, _), TypeExpr::Option(want, _))
+        | (TypeExpr::List(have, _), TypeExpr::List(want, _)) => align_enum_order(have, want),
+        _ => {}
+    }
+}
+
 /// What a call of `m` answers when its answer is typed by an argument (LLP
 /// 1133.016 D15 item 4): the shape its literal option names.
-fn typed_answer(m: &ModuleDecl, args: &[Expr]) -> Option<TypeExpr> {
+pub(crate) fn typed_answer(m: &ModuleDecl, args: &[Expr]) -> Option<TypeExpr> {
     let sub: serde_json::Value = serde_json::from_str(&m.substitute).ok()?;
     let by = sub["answersBy"].as_str()?;
     args.iter().find_map(|a| match a {
@@ -918,12 +946,12 @@ fn agent_states(file: &File, errors: &mut Vec<CompileError>) {
 }
 
 /// An event named where a call stands.
-fn event_kind(m: &ModuleDecl, span: Span) -> CompileError {
+fn event_kind(m: &ModuleDecl, written: &str, span: Span) -> CompileError {
     error(
         "contract-module-kind",
         format!(
-            "`{}` is an event of `{}`: the root hears it, `{}=action` on the root component's outermost node",
-            m.declared, m.package, m.name
+            "`{}` is an event of `{}`: the root hears it, `{written}=action` on the root component's outermost node",
+            m.declared, m.package
         ),
         span,
     )
@@ -933,7 +961,9 @@ fn event_kind(m: &ModuleDecl, span: Span) -> CompileError {
 pub(crate) fn same(a: &TypeExpr, b: &TypeExpr) -> bool {
     match (a, b) {
         (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
-        (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
+        (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => {
+            a.len() == b.len() && a.iter().all(|v| b.contains(v)) && b.iter().all(|v| a.contains(v))
+        }
         (TypeExpr::Option(a, _), TypeExpr::Option(b, _))
         | (TypeExpr::List(a, _), TypeExpr::List(b, _)) => same(a, b),
         _ => false,
@@ -1036,7 +1066,7 @@ mod tests {
                 .into_iter()
                 .map(decl)
                 .collect();
-            let errs = desugar(&mut file, &[]).unwrap_err();
+            let errs = desugar(&mut file, &[], &Sources::empty()).unwrap_err();
             let declared: Vec<&str> = errs
                 .iter()
                 .filter(|e| e.id == "contract-module-declared")

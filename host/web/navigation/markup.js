@@ -1,14 +1,35 @@
-import { navigableURL } from "./urls.js";
+import { authoredHref, leavesApp, linkHref, navigableURL, writeLinkHref } from "./urls.js";
+
+function linkTarget(link, href) {
+  const external = leavesApp(href);
+  if (external === link.hasAttribute("target")) return;
+  if (external) {
+    link.target = "_blank";
+    link.rel = "external noopener";
+  } else {
+    link.removeAttribute("target");
+    link.removeAttribute("rel");
+  }
+}
+
 // LLP 1045 D4: a list marker ends at the paragraph indent, like an outside HTML list marker.
 export function renderMarkup(el, json, adopting = false) {
   let pieces;
   try {
-    pieces = JSON.parse(json);
+    pieces = json == null ? [] : JSON.parse(json);
   } catch {
     pieces = [];
   }
   // Atom pills need activation even when an empty label left no server placeholder.
-  if (adopting && !pieces.some(piece => piece[6])) return false;
+  if (adopting && !pieces.some(piece => piece[6])) {
+    // A built page can be served under a different scheme from the one it was rendered for.
+    for (const link of el.querySelectorAll("a[href]")) {
+      const href = authoredHref(link);
+      writeLinkHref(link, href);
+      linkTarget(link, link.hasAttribute("href") ? authoredHref(link) : null);
+    }
+    return false;
+  }
   // Build the pieces off the page and insert them once: WebKit checks the look's `:has()` rules again on each
   // insertion into the page
   const content = document.createDocumentFragment();
@@ -27,6 +48,10 @@ export function renderMarkup(el, json, adopting = false) {
     return box;
   };
   for (const [text, scale, weight, flags, href, indent = 0, atom] of pieces) {
+    if (flags & 128) {
+      content.appendChild(document.createTextNode(text));
+      continue;
+    }
     if (atom && globalThis.exact?.atoms?.readerAtom) {
       paragraph(indent).appendChild(globalThis.exact.atoms.readerAtom(el, text, atom, scale, weight, flags));
       continue;
@@ -54,13 +79,10 @@ export function renderMarkup(el, json, adopting = false) {
         span.style.opacity = "0.62";
       }
       if (destination) {
-        span.href = href.trim();
+        const written = linkHref(href);
+        writeLinkHref(span, href, written);
+        linkTarget(span, written);
       }
-      if (destination && /^(https?:)?\/\//i.test(href.trim())) {
-        span.target = "_blank";
-        span.rel = "external noopener";
-      }
-      // it leaves the app, as natively (element.rs `leaves_app`)
       return paragraph(indent).appendChild(span);
     };
     if (flags & 32) {

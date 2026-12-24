@@ -34,6 +34,18 @@ pub fn cos(x: f64) -> f64 {
     libm::cos(x)
 }
 
+/// Deterministic software tangent.
+#[inline]
+pub fn tan(x: f64) -> f64 {
+    libm::tan(x)
+}
+
+/// Deterministic Euclidean norm `sqrt(x² + y²)`.
+#[inline]
+pub fn hypot(x: f64, y: f64) -> f64 {
+    libm::hypot(x, y)
+}
+
 /// Deterministic inverse cosine for axis-angle interpolation.
 #[inline]
 pub fn acos(x: f64) -> f64 {
@@ -44,6 +56,12 @@ pub fn acos(x: f64) -> f64 {
 #[inline]
 pub fn atan2(y: f64, x: f64) -> f64 {
     libm::atan2(y, x)
+}
+
+/// Deterministic software cube root.
+#[inline]
+pub fn cbrt(x: f64) -> f64 {
+    libm::cbrt(x)
 }
 
 /// Deterministic software natural logarithm (LLP 1099 D2, amending LLP 1003
@@ -66,8 +84,7 @@ mod tests {
 
     #[test]
     fn cargo_lock_matches_the_pinned_libm() {
-        let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.lock"))
-            .expect("read workspace Cargo.lock");
+        let lock = include_str!("../../Cargo.lock");
         let mut versions = Vec::new();
         let mut name = None;
         for line in lock.lines() {
@@ -95,5 +112,6 @@ mod tests {
         assert_eq!(ln(2.0).to_bits(), libm::log(2.0).to_bits());
         assert_eq!(acos(0.5).to_bits(), libm::acos(0.5).to_bits());
         assert_eq!(atan2(1.0, 2.0).to_bits(), libm::atan2(1.0, 2.0).to_bits());
+        assert_eq!(cbrt(8.0).to_bits(), libm::cbrt(8.0).to_bits());
     }
 }

@@ -317,6 +317,9 @@ fn a_view_only_map_accepts_its_declared_tile_preference() {
             include_str!("../../../../packages/maps/exact.json"),
         )],
     );
+    let graph = contract::source_graph(&app.0.join("app.contract"));
+    assert_eq!(graph.packages.len(), 1);
+    assert_eq!(graph.packages[0].name, "@exact/maps");
     let (mut r, told) = boot(&app);
     assert!(r.plan().modules.is_empty());
     r.bind_extensions(&[], &["maps"]);
@@ -765,7 +768,7 @@ fn local_view_factories_and_guards_share_one_roster() {
         "      if enabled && page.platform != \"android\"\n        shared-view\n      else\n        phone-view",
         "      for page in [Page(platform=\"android\")] key=page.platform\n        if page.platform == \"android\"\n          phone-view",
     ] {
-        let e = compile(body).err().expect(body);
+        let e = compile(body).expect_err(body);
         assert_eq!(e.id, "bake-module-host", "{e}");
         let page = if body.contains("for page") { "hostPage" } else { "page" };
         assert!(e.message.contains("phone-view") && e.message.contains(&format!("if {page}.platform == \"android\"")));
@@ -789,5 +792,33 @@ fn local_view_factories_and_guards_share_one_roster() {
         let e = compile("      shared-view").err().unwrap();
         assert_eq!(e.id, "app-manifest");
         assert!(e.message.contains("modules[") && e.message.contains("phone-view"));
+    }
+
+    // A component-local `derive` of a platform test guards a module tag as the direct form does,
+    // while shadowing, a derive-of-derive, or a constant false derive does not.
+    write_roster(
+        json!([{"tag":"web-view","hosts":["web"]},{"tag":"phone-view","hosts":["android"]}]),
+    );
+    let compile_derived = |body: &str| {
+        std::fs::write(
+            &path,
+            format!(
+                "shape Page\n  platform: string\ncomponent App\n  resource page = exactPage() as shape Page\n  derive web = page.platform == \"web\"\n  derive web2 = web\n  derive never = false\n  view\n    column\n{body}\n"
+            ),
+        )
+        .unwrap();
+        contract::compile_path(&path)
+    };
+    compile_derived("      if web\n        web-view").unwrap();
+    compile_derived("      if !web\n        text \"native\"\n      else\n        web-view")
+        .unwrap();
+    for bad in [
+        "      if web\n        phone-view",
+        "      if web2\n        web-view",
+        "      if never\n        phone-view",
+        "      for web in [true] key=web\n        if web\n          web-view",
+    ] {
+        let e = compile_derived(bad).expect_err(bad);
+        assert_eq!(e.id, "bake-module-host", "{bad}: {e}");
     }
 }
