@@ -3,12 +3,13 @@ import { parseAst } from 'rolldown/parseAst';
 const globals = new Set(`
   Array Boolean Date Error Infinity JSON Map Math NaN Number Object Promise Proxy RangeError
   RegExp Set String Symbol TypeError URL URLSearchParams WeakMap WeakSet undefined
-  AbortController Blob CSS CustomEvent DOMException Element Event FormData Headers
-  HTMLElement HTMLInputElement IntersectionObserver MutationObserver Node ResizeObserver
-  TextDecoder TextEncoder Uint32Array
+  AbortController BigInt Blob BroadcastChannel CSS CustomEvent DOMException Element Event
+  FormData Headers HTMLElement HTMLInputElement IntersectionObserver Intl MessageChannel
+  MutationObserver Node Request ResizeObserver TextDecoder TextEncoder Uint32Array
   addEventListener cancelAnimationFrame clearTimeout console crypto document fetch
   getComputedStyle globalThis history innerHeight innerWidth location matchMedia navigation navigator origin
-  performance queueMicrotask removeEventListener requestAnimationFrame scrollTo setTimeout
+  localStorage performance queueMicrotask removeEventListener requestAnimationFrame scheduler
+  scrollTo sessionStorage setTimeout
   structuredClone window self scrollX scrollY eval
   decodeURIComponent encodeURIComponent isFinite parseFloat parseInt
 `.trim().split(/\s+/));
