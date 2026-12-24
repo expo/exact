@@ -319,10 +319,11 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
         out.push_str("exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: None, lower: exact_core_eval::lower },\n    opcodes: exact_core_eval::supports,\n");
         return Ok(out);
     }
+    let shares = exact_core_eval::shares(p);
     if bodies.len() > 4_096 || bodies.iter().map(|b| b.len()).sum::<usize>() > 262_144 {
-        capped_bodies(&mut out, bodies)?;
+        capped_bodies(&mut out, bodies, shares)?;
     } else {
-        static_bodies(&mut out, bodies)?;
+        static_bodies(&mut out, bodies, shares)?;
         out.push_str("    fn admits_body(wire: &[u8]) -> bool { linked(wire).is_some() }\n");
         out.push_str(BODY_LINK);
         out.push_str("        if let Some(steps) = linked(wire) { return Ok(steps.to_vec()); }\n");
@@ -336,6 +337,7 @@ const BODY_LINK: &str = "exact_core_plan::Links {\n    body: exact_core_plan::Bo
 fn static_bodies(
     out: &mut String,
     bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
+    shares: bool,
 ) -> Result<(), String> {
     // Thousands of overlapping patterns exhaust rustc's pattern checker.
     let indexed = bodies.len() > 256;
@@ -359,7 +361,7 @@ fn static_bodies(
         } else {
             write!(out, "        {bytes:?} => Some(").unwrap();
         }
-        exact_core_eval::write_linked_body(&bytes, out)?;
+        exact_core_eval::write_linked_body(&bytes, shares, out)?;
         out.push_str("),\n");
     }
     out.push_str(if indexed {
@@ -378,10 +380,12 @@ fn static_bodies(
 fn capped_bodies(
     out: &mut String,
     bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
+    shares: bool,
 ) -> Result<(), String> {
     let mut handlers = BTreeSet::new();
     for bytes in &bodies {
         exact_core_eval::resolve_symbols(bytes, |op, call, name| {
+            let name = exact_core_eval::linked_name(op, name, shares);
             handlers.insert((op as u8, call.map(|f| f as u8), name));
         })?;
     }

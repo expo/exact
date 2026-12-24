@@ -165,6 +165,7 @@ impl Call {
             outer,
             track_owned,
             forward_siblings: false,
+            shared: Default::default(),
         }
     }
 }

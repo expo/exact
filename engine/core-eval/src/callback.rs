@@ -1,6 +1,6 @@
 //! Inline list callbacks retain the caller's operand stack. The instruction
 //! loop resumes at the innermost callback boundary.
-use super::{bounds, Frame, Step, Trap};
+use super::{bounds, Frame, Step, Trap, MAX_LISTS};
 use alloc::vec::Vec;
 use exact_plan::{Opcode, Value};
 
@@ -72,7 +72,7 @@ fn enter<const FILTER: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         return Ok(());
     }
     f.fuel.lists += 1;
-    if f.fuel.lists > 65536 {
+    if f.fuel.lists > MAX_LISTS {
         return Err(Trap::IterationLimit { pc: s.pc });
     }
     let locals_base = f.locals.len();
@@ -136,7 +136,7 @@ fn resume<const FILTER: bool>(f: &mut Frame<'_>, pc: usize) -> Result<(), Trap> 
     c.index += 1;
     if c.index < items.len() {
         f.fuel.lists += 1;
-        if f.fuel.lists > 65536 {
+        if f.fuel.lists > MAX_LISTS {
             return Err(Trap::IterationLimit { pc: c.pc });
         }
         let i = c.index;

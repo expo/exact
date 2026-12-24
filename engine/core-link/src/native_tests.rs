@@ -89,7 +89,7 @@ fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     code.place(start).jump(start);
     let wire = code.finish();
     let bodies = BTreeSet::from([exact_plan::CodeSlice::borrowed(&wire)]);
-    let err = capped_bodies(&mut String::new(), bodies).unwrap_err();
+    let err = capped_bodies(&mut String::new(), bodies, true).unwrap_err();
     assert!(err.contains("backward jump"), "{err}");
 }
 
@@ -788,5 +788,33 @@ fn linked_colours_reject_replacements_and_contextual_rows() {
         let p = b.finish().unwrap();
         let read = exact_core_plan::theme_linked_colour(&p, "divider", &[("divider", css)]);
         assert_eq!(read, expected, "{value} {role} {slices:?}");
+    }
+}
+
+#[test]
+fn a_product_links_shared_values_only_for_a_derive_that_can_keep_one() {
+    let low = "  derive low = range(9).filter(k => k > n).at(0) ?? 0\n";
+    let rows = "  view:\n    column:\n      for i in range(3) key=i:\n        text `${low + i}`\n";
+    let root = format!("component App:\n  state n = 1\n{low}{rows}");
+    let child = format!(
+        "component App:\n  state n = 1\n  view:\n    Child(n=n)\n\ncomponent Child(n: number):\n{low}{rows}"
+    );
+    // A prop is an at-read row too, and a sum costs no more than finding a kept value.
+    let sum = child.replace("range(9).filter(k => k > n).at(0) ?? 0", "n + 1");
+    for (source, shares) in [(root, false), (child, true), (sum, false)] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(exact_core_eval::shares(&plan), shares, "{source}");
+        let mut bodies = BTreeSet::new();
+        plan.each_step_body(&mut |row| {
+            if row.len > 0 {
+                bodies.insert(plan.code_at(row));
+            }
+        });
+        let mut capped = String::new();
+        capped_bodies(&mut capped, bodies, shares).unwrap();
+        for links in [emit(&plan).unwrap(), capped] {
+            assert_eq!(links.contains("op::load_shared_derive"), shares, "{source}");
+            assert_eq!(links.contains("op::load_derive"), !shares, "{source}");
+        }
     }
 }

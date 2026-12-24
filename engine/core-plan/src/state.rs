@@ -104,6 +104,9 @@ struct State {
     disable_selection: bool,
     #[cfg(test)]
     evaluations: usize,
+    /// Bodies of at-read derives that ran.
+    #[cfg(test)]
+    derive_runs: core::cell::Cell<usize>,
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
     order_members: bool,
@@ -127,6 +130,7 @@ struct State {
     alias_cells: Vec<exact_core::demand::CellId>,
     bodies: Bodies,
     patched_bodies: BTreeMap<usize, alloc::rc::Rc<[Step]>>,
+    shareable: exact_core_eval::Shareable,
     route_guards: Vec<guards::RouteGuardSpec>,
     settled_guard_resources: BTreeSet<usize>,
     open_modals: Vec<String>,
@@ -1054,6 +1058,7 @@ struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     allowed: Option<(&'a Plan, exact_plan::WritesRange)>,
     /// Number of nested calls through component bindings.
     call_depth: u8,
+    shared: exact_core_eval::Shared,
 }
 impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
     fn new(state: &'a State, changes: &'a BTreeMap<usize, Value>) -> Self {
@@ -1070,6 +1075,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             params: &[],
             allowed: None,
             call_depth: 0,
+            shared: Default::default(),
         }
     }
     fn read_cell(&mut self, cell: usize, pc: usize) -> Result<Value, Trap> {
@@ -1310,7 +1316,15 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         let plan = self.state.plan.as_deref()?;
         let row = plan.unsettled_body(id)?;
+        #[cfg(test)]
+        self.state.derive_runs.set(self.state.derive_runs.get() + 1);
         self.state.bodies.resolve(plan, row.body).ok()
+    }
+    fn shareable(&self) -> Option<&exact_core_eval::Shareable> {
+        Some(&self.state.shareable)
+    }
+    fn values(&mut self, region: Option<u32>) -> Option<&mut exact_core_eval::Shared> {
+        region.is_none().then_some(&mut self.shared)
     }
     fn derive(&mut self, i: u32, pc: usize) -> Result<Value, Trap> {
         let derived = self
@@ -1426,6 +1440,8 @@ mod landed_tests;
 mod local_write_tests;
 #[cfg(test)]
 mod remount_tests;
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 mod sibling_tests;
 

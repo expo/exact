@@ -5,7 +5,7 @@
 //! its trap. The function itself is the body the current engine runs: a leaf crate's
 //! (`exact-stdlib`, `exact-num`, `exact-route`, `exact-motion`) or one of the sources
 //! both engines compile (`lists`, `strings`, `format`).
-use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap};
+use super::{bounds, format, lists, strings, Frame, Handler, Step, Trap, MAX_LISTS};
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 #[cfg(not(exact_core_no_std))]
 use exact_motion::math;
@@ -42,7 +42,7 @@ impl Args<'_> {
     }
     fn step(&mut self, n: usize) -> Result<(), Trap> {
         *self.steps = self.steps.saturating_add(n);
-        if *self.steps > 65536 {
+        if *self.steps > MAX_LISTS {
             Err(Trap::IterationLimit { pc: self.pc })
         } else {
             Ok(())

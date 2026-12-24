@@ -493,6 +493,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let hold = self.plan.route_hold_slot().map(|s| s.0 as usize);
             let mut deferred = Vec::new();
             loop {
+                let mut shared = exact_core_eval::Shared::default();
                 while let Some(index) = staging.affected.pop_first() {
                     let binding = &state.graph.bindings[index];
                     if guarding
@@ -508,6 +509,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     runs += 1;
                     let mut scope = Image::<DATA>::new(state, &staging.candidate.changes);
                     scope.reads = core::mem::take(&mut pool);
+                    // A derive starts without values, since it notes the aliases it waits for.
+                    // Its cell can change what a value read, so no value passes it.
+                    let derive = matches!(binding.target, Destination::Derive(..));
+                    if !derive {
+                        scope.shared = core::mem::take(&mut shared);
+                    }
                     scope.questions = Some(&staging.questions);
                     if let (true, Destination::Resource(resource)) = (DATA, &binding.target) {
                         let resource = *resource;
@@ -580,6 +587,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         }
                     };
                     journal.append(&mut scope.turn.journal);
+                    // A resource left above, and took the values with it.
+                    shared = if derive {
+                        Default::default()
+                    } else {
+                        scope.shared
+                    };
                     let reads = scope.reads;
                     finish(&mut staging.candidate, index, reads, &mut pool);
                     match binding.target {

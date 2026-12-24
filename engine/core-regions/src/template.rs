@@ -237,6 +237,7 @@ impl Scope for CallerScope<'_> {
         super::read_slot(self.context, self.base, self.track_owned, id, pc)
     }
     crate::forward_reads!(base);
+    exact_core_eval::forward_scope!(base; shareable, values, answered);
     exact_core_eval::context_reads!();
 }
 

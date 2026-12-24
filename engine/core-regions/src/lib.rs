@@ -4,7 +4,7 @@
 extern crate alloc;
 use alloc::{format, string::String, vec, vec::Vec};
 pub mod template;
-use exact_core_eval::{Scope, Trap};
+use exact_core_eval::{Inputs, Scope, Shareable, Shared, Trap};
 use exact_plan::{Plan, Value};
 struct Region<B = template::ExecBody> {
     subject: B,
@@ -55,6 +55,7 @@ pub(crate) struct Item<'a> {
     track_owned: bool,
     forward_siblings: bool,
     track: Option<&'a dyn Fn(template::WindowRead)>,
+    shared: Shared,
 }
 impl<'a> Item<'a> {
     fn inputs(
@@ -88,7 +89,13 @@ impl<'a> Item<'a> {
             track_owned: false,
             forward_siblings: false,
             track: None,
+            shared: Default::default(),
         }
+    }
+
+    /// The region whose at-read derives this frame holds.
+    fn owner(&self) -> Option<u32> {
+        self.region
     }
 
     fn forwards_payload(&self) -> bool {
@@ -117,6 +124,16 @@ pub(crate) use forward_reads;
 // Item and component frames share local initialization and sibling ownership.
 macro_rules! forward_frame {
     () => {
+        fn shareable(&self) -> Option<&Shareable> {
+            self.outer.shareable()
+        }
+        fn values(&mut self, region: Option<u32>) -> Option<&mut Shared> {
+            if region.is_some() && region == self.owner() {
+                Some(&mut self.shared)
+            } else {
+                self.outer.values(region)
+            }
+        }
         fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
             if let Some(v) = self.initializing.get(&id.0) {
                 return Ok(v.clone());
@@ -153,6 +170,23 @@ impl Scope for Item<'_> {
             record(template::WindowRead::Prop(derive));
         }
         Ok(value)
+    }
+    fn answered(&self, region: Option<u32>, inputs: &Inputs) {
+        if region.is_some() && region == self.region {
+            return;
+        }
+        // The body ran for an earlier reader. A window's subject or first row is that
+        // reader today and records the same inputs. Record them here as well, so a
+        // subscription never depends on which reader came first.
+        if let Some(record) = self.track {
+            for &prop in &inputs.props {
+                record(template::WindowRead::Prop(prop));
+            }
+            if inputs.payload {
+                record(template::WindowRead::Enclosing);
+            }
+        }
+        self.outer.answered(region, inputs);
     }
     forward_frame!();
     fn cut(&self, region: Option<u32>) -> Option<u16> {
@@ -237,6 +271,15 @@ pub(crate) struct ComponentFrame<'a> {
     pub(crate) outer: &'a mut dyn Scope,
     pub(crate) track_owned: bool,
     pub(crate) forward_siblings: bool,
+    pub(crate) shared: Shared,
+}
+
+impl ComponentFrame<'_> {
+    /// Every use of the def has this region. The nearest frame is the reader's own, because
+    /// a component cannot contain itself.
+    fn owner(&self) -> Option<u32> {
+        Some(self.carrier_region)
+    }
 }
 
 fn caller_depth(depth: u16, pc: usize) -> Result<u16, Trap> {
@@ -280,6 +323,11 @@ impl Scope for ComponentFrame<'_> {
                 Ok(Some(value))
             }
             _ => self.outer.component_prop(plan, derive, pc, depth),
+        }
+    }
+    fn answered(&self, region: Option<u32>, inputs: &Inputs) {
+        if region != self.owner() {
+            self.outer.answered(region, inputs);
         }
     }
     forward_frame!();
@@ -745,7 +793,8 @@ impl Scope for Own<'_> {
     exact_core_eval::forward_scope!(frame, outside;
         component_prop, slot, store, demand, send, param, bound,
     );
-    exact_core_eval::forward_scope!(frame; cut);
+    // A kept value adds to `reads`, which notes that the key read beyond its item.
+    exact_core_eval::forward_scope!(frame; cut, shareable, values, answered);
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         if depth != 0 {
             self.outside();

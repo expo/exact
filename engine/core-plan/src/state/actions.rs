@@ -311,6 +311,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 .map(|(slot, value)| (slot.0 as usize, value.clone()))
                                 .collect();
                             scope.changes = &staged;
+                            scope.shared = Default::default();
                             scope.context = frame.clone();
                             scope.evaluate(plan, Call::new(plan, *action, params)?)?;
                             return scope.intents();
