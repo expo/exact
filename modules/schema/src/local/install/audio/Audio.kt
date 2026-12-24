@@ -60,20 +60,21 @@ private fun mix(duration: Long, samples: List<String>, cues: List<SoundCue>): Fl
 }
 
 private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateListener {
-    private var generation = 0L
+    private var issued = 0L
+    private var retiredThrough = 0L
     private var closed = false
     private var active: AudioTrack? = null
     private var take = 0.0
     private var duration = 0.0
 
-    @Synchronized fun reserve() = ++generation
+    @Synchronized fun reserve() = ++issued
 
     @Synchronized fun start(ticket: Long, track: AudioTrack, frames: Int): Double {
-        check(!closed && ticket == generation)
+        check(!closed && ticket > retiredThrough)
         track.setPlaybackPositionUpdateListener(this, Handler(Looper.getMainLooper()))
         check(track.setNotificationMarkerPosition(frames) == AudioTrack.SUCCESS)
-        active?.release()
-        active = null
+        retiredThrough = ticket
+        clear()
         track.play()
         active = track
         take = ticket.toDouble()
@@ -82,7 +83,7 @@ private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateList
     }
 
     @Synchronized fun position() = TransportPosition(take = take,
-        timeMs = active?.let { minOf(duration, it.playbackHeadPosition / 48.0) } ?: duration)
+        timeMs = active?.let { (it.playbackHeadPosition / 48.0).coerceIn(0.0, duration) } ?: duration)
 
     override fun onPeriodicNotification(track: AudioTrack) {}
 
@@ -94,7 +95,11 @@ private class Transport : AutoCloseable, AudioTrack.OnPlaybackPositionUpdateList
     }
 
     @Synchronized fun stop() {
-        generation++
+        retiredThrough = issued
+        clear()
+    }
+
+    private fun clear() {
         active?.release()
         active = null
         take = 0.0

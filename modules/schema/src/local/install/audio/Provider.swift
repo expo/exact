@@ -4,7 +4,8 @@ import ExactModules
 import Foundation
 
 final class AudioModule: ExactModule {
-  private var generation = 0
+  private var issued = 0
+  private var retiredThrough = 0
   private var take = 0
   private var duration = 0.0
   private var playing: (AVAudioEngine, AVAudioPlayerNode)?
@@ -12,11 +13,11 @@ final class AudioModule: ExactModule {
   func scheduleSounds(context: CallContext, args: LocalAudio_ScheduleSoundsArgs) async throws
     -> Double
   {
-    generation += 1
-    let ticket = generation
+    issued += 1
+    let ticket = issued
     let frames = try await Task.detached { try Self.mix(args) }.value
     try Task.checkCancellation()
-    guard generation == ticket else { throw CancellationError() }
+    guard ticket > retiredThrough else { throw CancellationError() }
 
     guard let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1),
       let buffer = AVAudioPCMBuffer(
@@ -30,6 +31,7 @@ final class AudioModule: ExactModule {
     engine.attach(player)
     engine.connect(player, to: engine.mainMixerNode, format: format)
     try engine.start()
+    retiredThrough = ticket
     playing?.0.stop()
     playing = (engine, player)
     duration = Double(args.durationMs)
@@ -37,8 +39,7 @@ final class AudioModule: ExactModule {
     player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
       Task { @MainActor in
         guard let self, self.take == ticket else { return }
-        self.playing?.0.stop()
-        self.playing = nil
+        self.finish()
       }
     }
     player.play()
@@ -49,9 +50,13 @@ final class AudioModule: ExactModule {
     -> TransportPosition
   {
     var ms = duration
-    if let (_, player) = playing {
+    if let (engine, player) = playing {
+      guard engine.isRunning else {
+        finish()
+        return TransportPosition(take: 0, timeMs: 0)
+      }
       let time = player.lastRenderTime.flatMap { player.playerTime(forNodeTime: $0) }
-      ms = time.map { Double($0.sampleTime) * 1000 / $0.sampleRate } ?? 0
+      ms = time.map { $0.sampleRate > 0 ? Double($0.sampleTime) * 1000 / $0.sampleRate : 0 } ?? 0
     }
     return TransportPosition(take: Double(take), timeMs: min(duration, max(0, ms)))
   }
@@ -63,9 +68,15 @@ final class AudioModule: ExactModule {
   override func destroy() { stop() }
 
   private func stop() {
-    generation += 1
-    take = 0
-    duration = 0
+    retiredThrough = issued
+    finish(reset: true)
+  }
+
+  private func finish(reset: Bool = false) {
+    if reset || playing?.0.isRunning == false {
+      take = 0
+      duration = 0
+    }
     playing?.0.stop()
     playing = nil
   }

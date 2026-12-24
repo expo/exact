@@ -22,13 +22,17 @@ function mix({durationMs, samples, cues}) {
 }
 
 export function implementation(context, host = globalThis) {
-  let audio, active, start, generation = 0, take = 0, duration = 0;
-  function stopTransport() {
-    generation++;
-    active?.stop();
-    active = null;
+  let audio, active, start, issued = 0, pending = 0, take = 0, duration = 0;
+  function closeIfIdle() {
+    if (active || pending) return;
     audio?.close();
     audio = null;
+  }
+  function stopTransport() {
+    pending = 0;
+    active?.stop();
+    active = null;
+    closeIfIdle();
     take = duration = 0;
   }
   return {
@@ -36,34 +40,33 @@ export function implementation(context, host = globalThis) {
       const frames = mix(args);
       if (audio?.state !== "running" && host.navigator?.userActivation?.isActive === false)
         throw Error("Start playback from a button press");
-      const ticket = ++generation;
       audio ??= new host.AudioContext();
+      const ticket = ++issued;
+      pending = ticket;
       try {
         await audio.resume();
-        if (ticket !== generation || call?.signal?.aborted) throw Error("Take cancelled");
-      } catch (error) {
-        if (!active && ticket === generation) stopTransport();
-        throw error;
+        if (ticket !== pending || call?.signal?.aborted) throw Error("Take cancelled");
+        const source = audio.createBufferSource();
+        source.buffer = audio.createBuffer(1, frames.length, 48000);
+        source.buffer.getChannelData(0).set(frames);
+        source.connect(audio.destination);
+        source.onended = () => {
+          if (source !== active) return;
+          active = null;
+          closeIfIdle();
+        };
+        const when = audio.currentTime + 0.02;
+        source.start(when);
+        active?.stop();
+        active = source;
+        start = when;
+        take = ticket;
+        duration = args.durationMs;
+        return take;
+      } finally {
+        if (pending === ticket) pending = 0;
+        closeIfIdle();
       }
-      const source = audio.createBufferSource();
-      source.buffer = audio.createBuffer(1, frames.length, 48000);
-      source.buffer.getChannelData(0).set(frames);
-      source.connect(audio.destination);
-      source.onended = () => {
-        if (source !== active) return;
-        active = null;
-        if (ticket === generation) {
-          audio.close();
-          audio = null;
-        }
-      };
-      active?.stop();
-      active = source;
-      take = ticket;
-      duration = args.durationMs;
-      start = audio.currentTime + 0.02;
-      source.start(start);
-      return take;
     },
     transportTime() {
       const ms = active ? Math.max(0, (audio.currentTime - start) * 1000) : duration;

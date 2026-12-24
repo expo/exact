@@ -99,7 +99,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
-| [`audio`](#schedule-short-sounds) | iOS, Android, web | None | None |
+| [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
 | `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
@@ -154,7 +154,8 @@ Use 1 to 16 samples totaling at most 128,000 encoded characters and
 1 to 128 cues. Each cue names a zero-based sample index, a nonnegative
 offset in milliseconds and a gain from 0 to 1. Overlapping cues mix.
 The whole take lasts 1 to 10,000 whole milliseconds. Every sample must
-finish within it. An invalid batch leaves the playing take alone.
+finish within it after rounding the start to the nearest frame at 48 kHz.
+An invalid batch leaves a pending or playing take alone.
 
 A successful call replaces the take and returns its number. Read
 `transportTime()` for the take number and its playback position in

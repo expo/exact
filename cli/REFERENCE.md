@@ -1269,12 +1269,12 @@ exact module: Manage app-owned native modules.
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `exact module new barcode` adds local/barcode to app.json and writes
-module.contract and four providers in modules/barcode.
+its schema and providers in modules/barcode.
 `exact module install NAME` adds camera, contacts, reminders, scanner,
 speech or storage on Apple, camera or maps on web, storage on Android,
-audio on iOS, Android and web, or speech-synthesis on all four.
+audio on standalone iOS, Android and web, or speech-synthesis on all four.
 `exact module inspect ios` lists members and grants.
-Use --receipt FILE to export a push candidate.
+--receipt FILE exports a push candidate.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
