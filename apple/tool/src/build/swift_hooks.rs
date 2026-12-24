@@ -349,6 +349,8 @@ pub(super) struct SwiftHooks {
     pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
+    pub field_decorations: bool,
+    pub decoration_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -408,6 +410,7 @@ pub(super) struct SwiftHooks {
     pub ordered_materials: bool,
     pub recycled_glass_groups: bool,
     pub row_raster: bool,
+    pub geometry_only: bool,
     pub worker_engine: bool,
     pub scroll: bool,
     pub scroll_touch: bool,
@@ -562,6 +565,7 @@ impl SwiftHooks {
             navigation_acceptance, "navigation", "NavigationChecks";
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
+            decoration_checks, "decorations", "DecorationChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -664,7 +668,11 @@ struct HistoryPop {
                 else "typealias ExactSduiHostRef = Void\n";
         }
         out.push_str("extension SessionView {\n");
-        let field = swift(self.field, "fieldFace(id);", "");
+        let field = if self.field_decorations {
+            "fieldFace(id); (views[id] as? DecoratedTextArea)?.applyDecorations();"
+        } else {
+            swift(self.field, "fieldFace(id);", "")
+        };
         let button = match (self.button, self.images) {
             (true, true) => "buttonFace(id, symbolUpdate: buttonSymbolUpdate)",
             (true, false) => "buttonFace(id)",
