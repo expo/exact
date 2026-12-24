@@ -504,6 +504,7 @@ grow = [
   [52, "The web publisher follows pane keys through conditions and component props so covered pages stay inert and browser history restores focus inside the active page."],
   [289, "The web publisher shares repeated component arguments, loop keys and parsed paths while keeping row state independent and refusing invalid edits after reload."],
   [8, "A published button is as wide as the longest title it can show before any script runs."],
+  [71, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -1749,6 +1750,7 @@ grow = [
   [325, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
   [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
+  [21, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -2708,6 +2710,7 @@ grow = [
   [78, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
   [56, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [92, "A button keeps the width of the longest title it can show when its title or its language changes."],
+  [42, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -5439,6 +5442,7 @@ grow = [
   [2, "A pill on macOS has round ends with no line beside them in a snapshot."],
   [10, "An `image` on macOS shows an SVG file from `assets/`."],
   [1, "A Mac app links the layout of a button's other titles only when it names some."],
+  [10, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
