@@ -118,6 +118,11 @@ struct MacInlineRuns: Hashable {
         } else {
             include_str!("../../../apple/selection/NoParagraphLinks.swift")
         },
+        if selected.archive_plan.mac_paragraph_menus {
+            include_str!("../swift/ParagraphMenu.swift")
+        } else {
+            "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindMenu(_ host: SessionView, _ id: UInt32) {} }\n"
+        },
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
 @MainActor enum MacParagraph {

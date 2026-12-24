@@ -93,7 +93,11 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         exact_core_plan::native_tables::listeners(plan, EventKind::Selectionchange)
             .filter_map(|(id, node)| {
                 (node.node_type != NodeType::TextInput as u8
-                    && !exact_core_plan::selectable_text::<{ u32::MAX }>(plan, id))
+                    && !exact_core_plan::selectable_text::<{ u32::MAX }>(
+                        plan,
+                        id,
+                        exact_core_plan::AdmissionHost::AppKit,
+                    ))
                 .then_some(AdmissionSite::Node(id))
             })
             .collect(),

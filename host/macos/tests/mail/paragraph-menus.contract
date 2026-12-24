@@ -1,0 +1,28 @@
+component App:
+  state rows = range(20)
+  state target = ""
+  state saved = ""
+  state clicks = 0
+  action aim(id: string):
+    target = id
+    clicks = clicks + 1
+  action block:
+    preventDefault()
+    target = "blocked"
+  action save:
+    saved = target
+  view:
+    column width="100%" height="100%":
+      text "今日も本を読む。" user-select="text" contextmenu=aim("first") contextPopover="actions" testId="sentence"
+      column id="actions" popover="auto" role="menu":
+        button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide"
+      text "Plain example" user-select="text" testId="plain"
+      text "System example" user-select="text" contextmenu=aim("system") testId="system"
+      text "Blocked example" user-select="text" contextmenu=block testId="blocked"
+      text target testId="target"
+      text saved testId="saved"
+      text clicks testId="clicks"
+      list id="examples" virtualized=true listStyle="none" width="100%" height=180 estimated-item-height=40:
+        for i in rows key=i:
+          row height=40:
+            text "Example"

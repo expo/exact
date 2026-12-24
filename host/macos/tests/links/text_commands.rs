@@ -225,3 +225,52 @@ fn macos_prompt_links_only_for_a_field_inside_an_alert() {
         assert_eq!(links.contains(".showsSuppressionButton = "), checkbox);
     }
 }
+
+#[test]
+fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
+    let source = r#"component App:
+  state marked = false
+  action key(name: string):
+    marked = name == "x"
+  action aim:
+    marked = true
+  view:
+    text "Read" user-select="text" contextmenu=aim
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    for (app, paired) in [
+        (source.to_owned(), true),
+        (source.replace(" user-select=\"text\"", ""), false),
+        (source.replace(" contextmenu=aim", ""), false),
+        (source.replace("marked = true", "preventDefault()"), true),
+    ] {
+        let plan = contract::compile(&app).unwrap();
+        exact_macos::admit_plan(&plan, dir.path(), false).unwrap();
+        let config = MacosAppConfig::defaults_for("Reader");
+        for release in [false, true] {
+            let selected = select_for_plan(&plan, &config, release);
+            assert_eq!(selected.archive_plan.mac_paragraph_menus, paired);
+            assert_eq!(
+                emit_links(&selected).1.contains("class MacParagraphBase:"),
+                paired
+            );
+        }
+    }
+    for extra in ["pointerdown=aim", "keydown=key", "href=\"/read\""] {
+        let plan = contract::compile(
+            &source.replace("contextmenu=aim", &format!("contextmenu=aim {extra}")),
+        )
+        .unwrap();
+        let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
+        assert!(
+            report.missing.contains_key("value.style.user_select"),
+            "{extra}"
+        );
+    }
+    let conditional = source.replace("marked = true", "if marked:\n      preventDefault()");
+    let plan = contract::compile(&conditional).unwrap();
+    let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
+    assert!(report
+        .missing
+        .contains_key("handlers.contextmenu-conditional"));
+}
