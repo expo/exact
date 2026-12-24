@@ -35,7 +35,7 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     column:
       column inert=busy:
         audio chapter id="player" testId="player" play=ran pause=halted ended=finished error=failed timeupdate=tick durationchange=length
-      video "clip.mp4" testId="clip"
+      video "assets/clip.mp4" testId="clip"
       button "Next" press=next testId="next"
       button "Cover" press=cover testId="cover"
       button "Back" press=back testId="back"
@@ -52,7 +52,9 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
         platform: Box::new(FixedMeasure),
         column: StyleColumn::Ios,
     };
-    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let mut links = exact_core_link::dynamic(StyleColumn::Ios);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    let mut engine = CoreEngine::product(plan, 1, host, links).unwrap();
     let mut snapshot = Snapshot::default();
     engine.open("/").unwrap();
     apply_next(&mut engine, &mut snapshot);
@@ -91,7 +93,7 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     for kind in [Play, Pause, Ended, MediaError] {
         report(&mut engine, &snapshot, player, kind, "one.mp3");
         assert_eq!(engine.run(), Verdict::Accepted);
-        report(&mut engine, &snapshot, clip, kind, "clip.mp4");
+        report(&mut engine, &snapshot, clip, kind, "assets/clip.mp4");
         assert_eq!(engine.run(), Verdict::Dropped);
     }
     apply_next(&mut engine, &mut snapshot);
