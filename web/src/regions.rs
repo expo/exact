@@ -766,13 +766,8 @@ fn excluded_def_arms(plan: &Plan) -> BTreeSet<ArmsId> {
             None => pending.push(target),
         }
     };
-    for site in &plan.component_uses {
-        link(site, plan.component_def(site.def).arm);
-    }
-    for frame in &plan.component_use_frames {
-        if let Some(arm) = frame.slot_arm {
-            link(plan.component_use(frame.use_id), arm);
-        }
+    for (site, arm) in plan.component_trees() {
+        link(site, arm);
     }
     while let Some(arm) = pending.pop() {
         if let Some(children) = calls.remove(&arm) {

@@ -139,6 +139,29 @@ component Move(visit: action()):
     });
   });
 
+  test('route slide keeps a first legend button and a link active during capture', async () => {
+    const source = shared + `      fieldset disabled=true:
+        legend:
+          button "Edit"
+        link "Help" href="https://example.com/"
+`;
+    await exercise('fieldset', source, async page => {
+      await page.evaluate(hold);
+      expect(await page.evaluate(() => {
+        const clicks = [];
+        for (const target of document.querySelectorAll('fieldset button, fieldset a')) {
+          target.addEventListener('click', event => {
+            event.preventDefault();
+            clicks.push(target.textContent);
+          });
+          document.querySelector('button').click();
+          target.click();
+        }
+        return [pending.length, clicks];
+      })).toEqual([2, ['Edit', 'Help']]);
+    });
+  });
+
   test('route slide commits the pressed visit before browser Back', async () => {
     await exercise('back', shared, async page => {
       await page.evaluate(hold);

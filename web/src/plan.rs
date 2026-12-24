@@ -425,6 +425,7 @@ pub(crate) struct Facts {
     pub(crate) live_length: bool,
     pub(crate) dead_length_arms: Rc<OnceCell<BTreeSet<exact_plan::ArmsId>>>,
     pub(crate) height_drag: OnceCell<crate::height_drag::Checked>,
+    disabled_fieldsets: OnceCell<BTreeSet<u32>>,
     pub(crate) has_press_haptic: OnceCell<bool>,
     pub(crate) emitted_press_haptic: Cell<bool>,
     pub(crate) transition_css: Cell<bool>,
@@ -787,6 +788,21 @@ impl<'p> Plan<'p> {
         plan
     }
 
+    pub(crate) fn disabled_fieldsets(&self) -> &BTreeSet<u32> {
+        self.facts.disabled_fieldsets.get_or_init(|| {
+            use crate::projection::props;
+            self.view_nodes()
+                .filter(|(id, node)| {
+                    node.node_type == exact_kernel_style::NodeType::View as u8
+                        && props::has_prop(self, *id, PropId::Disabled)
+                        && props::direct(self, *id, PropId::SemanticTag) == Some("fieldset")
+                        && crate::regions::emitted_node(self, node)
+                })
+                .map(|(id, _)| id as u32)
+                .collect()
+        })
+    }
+
     pub(crate) fn takes_mouse_record(&self) -> bool {
         *self
             .facts
@@ -1044,6 +1060,21 @@ impl<'p> Plan<'p> {
         self.baked_arms()
             .get(&region)
             .is_none_or(|&index| self.region(region).arms.iter().nth(index) == Some(arm))
+    }
+
+    /// Each use mounts a body and may also supply a separate tree of children.
+    pub(crate) fn component_trees(
+        &self,
+    ) -> impl Iterator<Item = (&exact_plan::ComponentUsesRow, ArmsId)> {
+        let bodies = self
+            .component_uses
+            .iter()
+            .map(|site| (site, self.component_def(site.def).arm));
+        let fills = self
+            .component_use_frames
+            .iter()
+            .filter_map(|f| Some((self.component_use(f.use_id), f.slot_arm?)));
+        bodies.chain(fills)
     }
 
     pub(crate) fn caller_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {

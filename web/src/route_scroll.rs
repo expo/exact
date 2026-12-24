@@ -473,7 +473,10 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
         pick(slide, "if(changed&&slideAnimation?.types.size)slideCancel();"),
         &commit,
         &select_template(include_str!("route-receipt.js"), "slide", slide),
-        pick(slide, include_str!("route-slide.js")),
+        &crate::control_emission::disabled_guard(
+            pick(slide, include_str!("route-slide.js")),
+            slide && !plan.disabled_fieldsets().is_empty(),
+        ),
     ]
     .concat();
     let simple = !private && !shell_travel && plan.route_guards.is_empty() && back_or_select(plan);

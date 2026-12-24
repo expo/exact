@@ -1432,3 +1432,54 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     }
   }, 15000);
 }
+
+test('first legend controls keep press feedback, layout drags and reorder', async () => {
+  const {result, out} = build('legend-gestures', `component App:
+  state sheetPx = 100
+  state heightChanges = 0
+  state pans = 0
+  state drops = ""
+  action snap(h: number, v: number):
+    sheetPx = h
+    heightChanges = heightChanges + 1
+  action move(dx: number, dy: number):
+    pans = pans + 1
+  action drop(item: string, before: string?):
+    drops = drops + item
+  view:
+    fieldset disabled=true:
+      legend:
+        button "Press" -exact-press-haptic="selection"
+        column id="sheet" width=200 height=sheetPx box-sizing="border-box":
+          column heightDragFor="sheet" heightrelease=snap testId="height" height=40 width=160
+        column pan=move testId="pan" height=40 width=160
+        list id="items" width=200 display="flex" flex-direction="row" flex-wrap="wrap" reorderdrop=drop:
+          for item in ["a", "b"] key=item:
+            column width=100 height=60:
+              button "Move" reorderFor="items" touch-action="none" aria-label=item
+      button "Locked" -exact-press-haptic="impact-light"
+      text \`\${heightChanges}|\${pans}|\${drops}\` testId="result"
+`, false);
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+    await page.addInitScript(() => {
+      window.cues = [];
+      navigator.vibrate = value => cues.push(value);
+    });
+    await page.goto(url.href);
+    await page.locator('[data-reorderfor][tabindex="0"]').first().waitFor();
+    await page.getByText('Press').click();
+    await page.getByText('Locked').click({force:true});
+    for (const id of ['height', 'pan']) {
+      const {x,y} = await page.getByTestId(id).boundingBox();
+      await page.mouse.move(x+10,y+20);
+      await page.mouse.down();
+      await page.mouse.move(x+10,y+40);
+      await page.mouse.up();
+    }
+    await page.getByRole('button', {name:'b',exact:true}).press('Space');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Enter');
+    expect([await page.evaluate(() => cues), await page.getByTestId('result').textContent()]).toEqual([[5], '1|1|b']);
+  }, path => path !== '/' ? new Response(Bun.file(join(out,path))) : undefined);
+}, 60000);
