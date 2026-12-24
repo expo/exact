@@ -289,9 +289,9 @@ fn resolve_packages(
         if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
             bindings.push_str("typealias MapSurface = MapCamera\n");
         }
-        for slice in &schema.slices {
-            bindings
-                .push_str(&codegen::generate_swift6(&schema, &slice.name, "ExactModules")?.content);
+        let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+        for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
+            bindings.push_str(&file.content);
         }
         bindings.push_str("import Foundation\nimport ExactAppModules\n");
         writeln!(

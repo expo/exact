@@ -244,12 +244,26 @@ pub fn apple_provider(
     let recording = matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == media::PACKAGE_ID;
     let (schema, folder, sources) = if recording {
-        let schema = recording_schema(plan, id, media_schema())?;
+        let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let mut sources = vec![
             folder.join("ExactMedia.swift"),
             folder.join("RecordingProvider.swift"),
         ];
+        let audio = schema.slice(media::AUDIO).is_some();
+        if audio {
+            sources.push(folder.join("Voice.swift"));
+            sources.push(folder.join("VoiceProvider.swift"));
+        }
+        if schema.slice(media::VIDEO).is_some() {
+            sources.push(folder.join("Movie.swift"));
+            sources.push(folder.join("VideoProvider.swift"));
+            if !audio {
+                sources.push(folder.join("MovieProvider.swift"));
+            }
+        } else {
+            sources.push(folder.join("AudioProvider.swift"));
+        }
         if !schema.streams.is_empty() {
             sources.push(folder.join("RecordingLevel.swift"));
         }
