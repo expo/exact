@@ -438,6 +438,7 @@ grow = [
   [225, "The web publisher follows the results of arithmetic through a page, so that an action refuses a record, a list or an option with a number that is not finite and pages without such a value carry no check."],
   [26, "Web pages update button, text field and progress attributes from state and select the full script for other changing properties on standalone pages and build routes."],
   [56, "Web controls, fills and the page canvas follow local accents across scheme and mode changes, and a resource reply preserves the accent of a live fragment."],
+  [13, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
 ]
 
 [[piece]]
@@ -1582,6 +1583,7 @@ grow = [
   [60, "After a list refresh, a sheet can return VoiceOver to the current control or the list heading for a deleted item while preserving keyboard focus and text selection."],
   [7, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
+  [5, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
 ]
 
 [[piece]]
@@ -2481,6 +2483,7 @@ grow = [
   [34, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
   [15, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [242, "Apps retain line heights assembled from optional values and shared action writes."],
+  [108, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
 ]
 
 [[piece]]
@@ -5112,6 +5115,7 @@ grow = [
   [1, "iOS apps can keep a live heading beside Back and show accessible menu sections with symbols and subtitles while macOS omits the UIKit presenter."],
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
+  [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
 ]
 
 [[piece]]
