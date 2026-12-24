@@ -47,6 +47,7 @@ const SCRIPT_END: &str = "})();</script>";
 fn runtime(
     library: Option<&str>,
     enabled: &str,
+    arrow: &str,
     mouse: Mouse,
     drawings: Pressed,
     checkbox: bool,
@@ -151,7 +152,7 @@ fn runtime(
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{redrawn}{early}",
-            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled}){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         finish = finish,
@@ -162,7 +163,8 @@ fn runtime(
             media,
             "const early=r._media;r._media=null;for(const[,send]of early??[])send();"
         ),
-        event = pick(mouse.event || media, ",e"),
+        event = pick(mouse.event || media || !arrow.is_empty(), ",e"),
+        arrow = arrow,
         // The activation can draw an icon again, under the same parent. The new icon has the
         // printed one's key with a prefix.
         // Find it before a media event or a press can change the image again.
@@ -634,6 +636,7 @@ pub(crate) fn split(
             enabled,
             mouse.event && !plan.disabled_fieldsets().is_empty(),
         ),
+        plan.facts.tab_keys.replay_arrow(),
         mouse,
         drawings,
         checkbox,
@@ -709,6 +712,10 @@ pub(crate) fn split(
             }
         }
         let markup = &html[..range.start];
+        let mouse = Mouse {
+            event: mouse.event || plan.facts.tab_keys.menus(),
+            ..mouse
+        };
         let boot = if let Some(codec) = &census.shell_codec {
             shell_boot(
                 plan, &runtime, &manifest, codec, mouse, drawings, cold, markup,
