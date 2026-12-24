@@ -50,6 +50,13 @@ func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
   var views: [UInt32: UIView] = [:]
   let reports = ScrollReports()
   var ends: [Double] = []
+  var savedY: [CGFloat] = []
+  func acceptScrollPosition(
+    _ scroll: UIScrollView, id: UInt32, axes: UInt32, destination: CGPoint? = nil
+  ) {
+    precondition(views[id] === scroll && axes == 2)
+    savedY.append((destination ?? scroll.contentOffset).y)
+  }
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   func take() {}
   func refuse(_ message: String) { fatalError(message) }
@@ -109,6 +116,7 @@ private final class Transcript: CompletionScroll {
     for _ in 0..<30 { frame() }
     precondition(scroll.contentOffset.y == 1990 && host.ends == [1990], "completed at \(host.ends)")
 
+    precondition(host.savedY == [1990], "window change kept the pre-reveal position")
     scroll.holding = true
     grow(2300)
     frame()
@@ -175,6 +183,36 @@ private final class Transcript: CompletionScroll {
     precondition(scroll.canRestoreReader)
     scroll.contentOffset.y = 2170
     grow(2480)
+    frame()
+    scroll.contentOffset.y = 2000
+    scroll.advanceEndReveal(by: 1.0 / 60)
+    precondition(scroll.contentOffset.y == 2000 && !endRevealActive(scroll), "direct write lost")
+
+    for offset: CGFloat in [2240, 2000] {
+      scroll.contentSize.height = 2480
+      scroll.setContentOffset(CGPoint(x: 0, y: 2190), animated: false)
+      scroll.animatedTarget = nil
+      scroll.coasting = true
+      grow(2500)
+      precondition(endRevealActive(scroll))
+      scroll.contentOffset.y = offset
+      host.revealElement([(46, 2)])
+      precondition(
+        scroll.animatedTarget?.y == 2210 && !endRevealActive(scroll),
+        "lost UIKit destination while coasting at \(offset)")
+      scroll.coasting = false
+    }
+
+    scroll.setContentOffset(CGPoint(x: 0, y: 2210), animated: false)
+    scroll.coasting = true
+    grow(2520)
+    scroll.contentOffset.y = 2240
+    let saved = host.savedY
+    scroll.coasting = false
+    frame()
+    precondition(!endRevealActive(scroll) && host.savedY == saved, "completed beyond the end")
+    scroll.setContentOffset(CGPoint(x: 0, y: 2230), animated: false)
+    grow(2540)
     precondition(endRevealActive(scroll))
     scroll.isHidden = true
     precondition(!endRevealActive(scroll), "hidden scroll kept the display link")

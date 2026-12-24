@@ -1,4 +1,4 @@
-use super::check_simulator_probe;
+use super::{check_simulator_probe, check_simulator_sources};
 
 #[test]
 fn a_count_update_preserves_a_swipe_and_each_requested_axis_moves_independently() {
@@ -14,17 +14,23 @@ fn a_count_update_preserves_a_swipe_and_each_requested_axis_moves_independently(
 #[test]
 fn repeated_end_reveals_move_continuously_until_the_reader_takes_over() {
     let viewport = include_str!("../../../swift/Viewport.swift");
-    let movement = &viewport[viewport.find("  extension UIScrollView {").unwrap()
+    let movement = &viewport[viewport.find("  private func endRevealActive(").unwrap()
         ..viewport.find("  class ViewportScroll:").unwrap()];
-    let host = concat!(
+    let links = concat!(
         "typealias EndRevealScrollBase = UIScrollView\n",
         "typealias ReportingScrollBase = EndRevealScroll\n",
         include_str!("../../../swift/EndReveal.swift"),
-        include_str!("../../../swift/Reveal.swift"),
-        include_str!("../../../swift/Reports.swift"),
-        include_str!("GrowingEnd.swift"),
     );
-    check_simulator_probe(&format!("{movement}\n{host}"), "growing end passed");
+    let probe = include_str!("GrowingEnd.swift");
+    check_simulator_sources(
+        &[
+            links,
+            include_str!("../../../swift/Reveal.swift"),
+            include_str!("../../../swift/Reports.swift"),
+            &format!("{movement}\n{probe}"),
+        ],
+        "growing end passed",
+    );
 }
 
 #[test]
