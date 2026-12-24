@@ -133,15 +133,8 @@ worker_ffi! {
     /// # Safety
     /// Main owns this live worker session.
     unsafe fn exact_worker_app_modules_live(&session, id: u64) -> bool {
-        session
-            .meta
-            .0
-            .lock()
-            .unwrap()
-            .appkit
-            .modules
-            .live
-            .contains_key(&id)
+        let meta = session.meta.0.lock().unwrap();
+        meta.appkit.modules.live.contains_key(&id)
     }
 }
 

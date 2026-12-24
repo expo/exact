@@ -51,11 +51,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::AppRefused;
         };
         let ticket = cap.record.ticket();
-        let previous = self
-            .module_samples
-            .get(&index)
-            .filter(|(t, _)| *t == ticket)
-            .map_or(0, |(_, s)| *s);
+        let previous = match self.module_samples.get(&index) {
+            Some(&(owner, last)) if owner == ticket => last,
+            _ => 0,
+        };
         if previous.checked_add(1) != Some(sequence) {
             return Verdict::Dropped;
         }
@@ -64,10 +63,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let committed = session.publish_module_value(cap.record, value);
         session.set_change_key(None);
         if committed.is_err() {
-            return self
-                .check_reply_admitted(cap)
-                .err()
-                .unwrap_or(Verdict::CommitRefused);
+            let refusal = self.check_reply_admitted(cap).err();
+            return refusal.unwrap_or(Verdict::CommitRefused);
         }
         self.module_samples.insert(index, (ticket, sequence));
         self.view.status.changed(false);

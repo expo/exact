@@ -312,12 +312,9 @@ impl Pending<Ticket> {
     pub fn publish(&mut self, engine: &mut CoreEngine, ticket: u64, body: &[u8]) -> Verdict {
         let_or_return!(Some(request) = self.live.get_mut(&ticket) => Verdict::Dropped);
         return_if!(request.complete.is_some() => Verdict::Dropped);
-        let Ok(value) = std::str::from_utf8(body)
-            .map_err(|e| e.to_string())
-            .and_then(|text| exact_js_value::from_json_text(text, &request.shape))
-        else {
-            return Verdict::Dropped;
-        };
+        let_or_return!(Ok(text) = std::str::from_utf8(body) => Verdict::Dropped);
+        let decoded = exact_js_value::from_json_text(text, &request.shape);
+        let_or_return!(Ok(value) = decoded => Verdict::Dropped);
         let_or_return!(Some(sequence) = request.sequence.checked_add(1) => Verdict::Dropped);
         let verdict = engine.publish_module_value(&request.capability, sequence, value);
         if verdict == Verdict::Accepted {
