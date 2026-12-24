@@ -973,8 +973,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 );
             }
         }
-        // Only an authored direction sets the paragraph's right-to-left flag.
-        let rtl = matches!(kind, Kind::Text | Kind::Field)
+        // An authored direction sets the inline start of text and progress.
+        let rtl = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
             });
@@ -1133,7 +1133,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         crate::native::press_feedback(sides, node, flags, paint.as_ref());
         let item = record(flags);
-        if site.clips || flags & exact_scene::flag::SCROLLS != 0 {
+        if site.clips || flags & super::viewport::SCROLL_OWNERS != 0 {
             super::viewport::publish_overflow::<SELECT>(
                 core,
                 sides,
