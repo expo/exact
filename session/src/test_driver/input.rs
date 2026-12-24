@@ -34,7 +34,7 @@ fn target(step: &Step) -> Option<&str> {
 pub(super) fn run(
     client: &Client,
     step: &Step,
-    fixtures: Option<&Path>,
+    mut case: Option<(&Path, &mut TestResult)>,
     faults: Option<&Faults>,
     requests: bool,
     hint: impl Fn(&str) -> String,
@@ -44,8 +44,9 @@ pub(super) fn run(
     {
         take_requests(client)?;
     }
-    let send = |input: &Step, wait| {
-        drive(client, input, fixtures, wait).map_err(|err| {
+    let mut send = |input: &Step, wait| {
+        let case = case.as_mut().map(|(root, result)| (*root, &mut **result));
+        drive(client, input, case, wait).map_err(|err| {
             match target(input).filter(|_| err.contains("found no ")) {
                 Some(t) => format!("{err}{}", hint(t)),
                 None => err,
