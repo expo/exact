@@ -30,6 +30,7 @@ mod vnext;
 
 pub use shortcuts::{
     check_shortcut_keys, check_windows_shortcuts, chord_codes, declares_shortcuts,
+    shortcut_modifier, split_chord,
 };
 
 pub use contract_types::{
@@ -236,7 +237,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
             related: Vec::new(),
         }]);
     };
-    if !root.props.is_empty() {
+    if file.prop_names(root).next().is_some() {
         // A helper written above the root becomes the root (LLP 1156.002 D9).
         let below = if file.components.len() > 1 {
             format!(
@@ -266,7 +267,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
         errors.extend(check_mutation_continuations(scoped));
         errors.extend(sends::check(scoped));
         if ci == 0 {
-            errors.extend(gates::check(scoped, &file.fns));
+            errors.extend(gates::check(expanded, &file.fns));
         }
         let view = View {
             file,
