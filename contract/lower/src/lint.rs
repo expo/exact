@@ -672,11 +672,10 @@ pub fn lint_unused_with_views(
                     children,
                     ..
                 } if tag != "svg" => {
-                    out.extend(
-                        attrs
-                            .iter()
-                            .filter(|a| matches!(a.value, Expr::Str(..) | Expr::Number(..))),
-                    );
+                    out.extend(attrs.iter().filter(|a| {
+                        a.name.starts_with("--")
+                            || matches!(a.value, Expr::Str(..) | Expr::Number(..))
+                    }));
                     literal(children, out);
                 }
                 Node::Element { .. } => {}

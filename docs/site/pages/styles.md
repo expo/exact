@@ -70,7 +70,7 @@ Put `#fill { width: var(--slider-progress, 0%) }` in `assets/slider.css` and add
 
 - Use lowercase letters, digits and hyphens after `--`. Exact reserves `--exact-*` and `--x-*`.
 - Supply a string, a unitless number or an option of either. Use `none` or `""` to remove the declaration. For a boolean, write `--dragging=(dragging ? 1 : 0)`.
-- Choose the value on the element. A `style`, `@media` or state block such as `:hover` cannot declare it.
+- Choose the value on the element. Keep the declaration outside `style`, `@media`, state blocks such as `:hover` and parts such as `::backdrop`.
 - Give one CSS value with balanced quotes and brackets. Omit `<` and top-level `;`, `}` and `!`. The compiler refuses an invalid literal and the web page omits an invalid computed value.
 
 In a Contract style row, `var(--name)` still names a [design token](forma.md). Native hosts check the declaration and omit it from the plan.

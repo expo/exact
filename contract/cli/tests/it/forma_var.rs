@@ -470,19 +470,29 @@ fn custom_property_refusals_name_the_declaration_and_remedy() {
         ("--flag", "some(false)", "value ? 1 : 0"),
         ("--ink", r#""red;position:fixed""#, "one CSS value"),
         ("--ink", r#"some("red;position:fixed")"#, "one CSS value"),
+        ("--ink", r#"(flag ? "red;" : "blue")"#, "one CSS value"),
+        ("--ink", r#"(flag ? none : some("red;"))"#, "one CSS value"),
+        (
+            "--ink",
+            r#"(match some(flag) { case some(x) => "red;", case none => "blue" })"#,
+            "one CSS value",
+        ),
         ("--ink", r#""red!important""#, "one CSS value"),
         ("--ink", r#""red}""#, "one CSS value"),
         ("--ink", r#""foo(""#, "one CSS value"),
+        ("--ink", r#""foo(])""#, "one CSS value"),
         ("--ink", r#""'abc""#, "one CSS value"),
         ("--ink", r#""a<b""#, "one CSS value"),
     ] {
-        let source = format!("component App:\n  view:\n    box {name}={value}\n");
+        let source =
+            format!("component App:\n  state flag = false\n  view:\n    box {name}={value}\n");
         let e = contract::compile(&source).unwrap_err();
         assert!(e.message.contains(name) && e.message.contains(hint), "{e}");
     }
     for source in [
         "style Card:\n  --ink=1\ncomponent App:\n  view:\n    box class=Card\n",
         "component App:\n  view:\n    box:\n      :hover:\n        --ink=1\n",
+        "component App:\n  view:\n    dialog:\n      ::backdrop:\n        --ink=1\n",
         "component App:\n  view:\n    box:\n      @media (min-width: 700px):\n        --ink=1\n",
     ] {
         let e = contract::compile(source).unwrap_err();
@@ -490,5 +500,17 @@ fn custom_property_refusals_name_the_declaration_and_remedy() {
             e.message.contains("--ink") && e.message.contains("on the element"),
             "{e}"
         );
+    }
+}
+
+#[test]
+fn custom_property_literals_are_checked_in_functions_matches_and_unused_views() {
+    for source in [
+        "component App:\n  view:\n    box\ncomponent Other:\n  view:\n    box --ink=\"red;\"\n",
+        "fn tone(flag: bool) -> string:\n  let active = flag\n  active ? \"red;\" : \"blue\"\ncomponent App:\n  state flag = false\n  view:\n    box --ink=tone(flag)\n",
+        "enum Mark = Small | Large\ncomponent App:\n  state mark = Mark.Small\n  view:\n    box --ink=(match mark { case Small => \"a;b\", case Large => \"blue\" })\n",
+    ] {
+        let e = contract::compile(source).unwrap_err();
+        assert!(e.message.contains("--ink") && e.message.contains("one CSS value"), "{e}");
     }
 }

@@ -181,22 +181,49 @@ pub fn custom_name(name: &str) -> Result<(), String> {
 /// The appended semicolon must be the first top-level terminator. An open
 /// string, block, escape or comment would consume it, including at EOF.
 pub fn custom_value(text: &str) -> bool {
-    use cssparser::{Parser, ParserInput, Token};
+    use cssparser::{Parser, ParserInput, Token::*};
     if text.contains(['<', '\0']) {
         return false;
     }
     let terminated = format!("{text};");
     let mut input = ParserInput::new(&terminated);
-    let mut parser = Parser::new(&mut input);
-    while let Ok(token) = parser.next_including_whitespace_and_comments() {
+    // Read one token at a time so the parser cannot skip an entire block
+    // and hide a mismatched delimiter inside it.
+    let mut closes = Vec::new();
+    loop {
+        let mut parser = Parser::new(&mut input);
+        let Ok(token) = parser.next_including_whitespace_and_comments() else {
+            return false;
+        };
         match token {
-            Token::Semicolon => return parser.position().byte_index() == terminated.len(),
-            Token::Delim('!') => return false,
+            Function(_) | ParenthesisBlock => closes.push(')'),
+            SquareBracketBlock => closes.push(']'),
+            CurlyBracketBlock => closes.push('}'),
+            CloseParenthesis if closes.pop() == Some(')') => {}
+            CloseSquareBracket if closes.pop() == Some(']') => {}
+            CloseCurlyBracket if closes.pop() == Some('}') => {}
+            Semicolon if closes.is_empty() => {
+                return parser.position().byte_index() == terminated.len();
+            }
+            Delim('!') if closes.is_empty() => return false,
             t if t.is_parse_error() => return false,
             _ => {}
         }
     }
-    false
+}
+
+fn valid_custom_literals(value: &Expr) -> bool {
+    match value {
+        Expr::Ternary(_, a, b, _)
+        | Expr::Match {
+            some: a, none: b, ..
+        } => valid_custom_literals(a) && valid_custom_literals(b),
+        Expr::EnumMatch { arms, .. } => arms.iter().all(|arm| valid_custom_literals(&arm.body)),
+        Expr::Let { body, .. } | Expr::Some(body, _) | Expr::Typed(body, ..) => {
+            valid_custom_literals(body)
+        }
+        _ => crate::values::constant_text(value).is_none_or(|text| custom_value(&text)),
+    }
 }
 
 /// HTML's lowercase spelling of a custom data attribute's name:
@@ -218,11 +245,14 @@ pub fn reserved(word: &str) -> bool {
     HOST_WORDS.contains(&word) || under("exact") || under("bitmap") || under("symbol")
 }
 
-/// A `data-` attribute's refusal: a word HTML does not spell, or one a
-/// host already writes. `None` when it is a word the app may use.
+/// Check names and literal values even in an unused component.
 pub(crate) fn refused(a: &Attr) -> Option<LowerError> {
     if a.name.starts_with("--") {
-        return custom_name(&a.name).err().map(|message| LowerError {
+        let name = &a.name;
+        let message = custom_name(name).err().or_else(|| {
+            (!valid_custom_literals(&a.value)).then(|| format!("Give `{name}` one CSS value. Close quotes and brackets, omit `<` and keep `;`, `}}` and `!` out of the top level"))
+        })?;
+        return Some(LowerError {
             id: "lower-attr-value",
             message,
             span: a.span,
@@ -482,13 +512,6 @@ impl Lowerer<'_> {
         };
         if !matches!(scalar, Ty::String | Ty::Enum(_) | Ty::Number | Ty::Unknown) {
             return err("lower-attr-value", format!("`{name}` takes a string, number or option of either. Convert a bool with `value ? 1 : 0`"), attr.span);
-        }
-        let value = match &attr.value {
-            Expr::Some(inner, _) => inner.as_ref(),
-            other => other,
-        };
-        if crate::values::constant_text(value).is_some_and(|s| !custom_value(&s)) {
-            return err("lower-attr-value", format!("Give `{name}` one CSS value. Close quotes and brackets, omit `<` and keep `;`, `}}` and `!` out of the top level"), attr.span);
         }
         Ok(())
     }
