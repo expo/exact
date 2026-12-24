@@ -646,10 +646,15 @@ fn windows_remote_ios_requires_a_worker() {
     );
     assert_eq!(plan["result"]["build_mode"], "remote-prebuilt-ios-host");
     assert_eq!(plan["result"]["state"], "blocked");
-    let signed = run(host, "build ios");
+    let signed = run(host, "build ios --sdk device --profile app-drop");
     assert_eq!(
         signed["findings"][0]["message"],
         plan["result"]["blockers"][0]
+    );
+    let inspect = "exact build ios --plan --json --sdk device --profile app-drop";
+    assert_eq!(
+        signed["findings"][0]["fixes"][0]["action"]["argv"],
+        serde_json::json!(inspect.split_whitespace().collect::<Vec<_>>())
     );
     let release = run("", "build ios --release --plan");
     assert!(

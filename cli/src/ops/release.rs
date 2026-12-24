@@ -368,7 +368,9 @@ fn build_ios(request: &Request, profile: DistributionProfile, release: bool) -> 
     if cfg!(windows) && !planning && (device_signing || (sdk == SdkTarget::Device && !unsigned)) {
         let missing = Diagnostic::new(ids::BUILD_SIGNING_UNAVAILABLE, WINDOWS_IOS)
             .lost("No iOS app bundle was produced.");
-        let fix = Fix::command("Inspect the iOS plan", Applicability::None, plan);
+        let mut argv = plan.to_vec();
+        argv.extend(["--sdk", sdk.as_str(), "--profile", profile.as_str()]);
+        let fix = Fix::command("Inspect the iOS plan", Applicability::None, argv);
         return Outcome::refused(vec![missing.fix(fix)]);
     }
     if device_signing && !cfg!(target_os = "macos") {
