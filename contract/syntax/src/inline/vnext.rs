@@ -43,8 +43,11 @@ pub(super) fn root_defaults(
         action.body = super::subst_stmts(&action.body, &mut subst, &BTreeMap::new());
     }
     for r in &mut root.resources {
-        r.gate.iter_mut().for_each(replace);
         let mut subst = Subst::values(&defaults, ctx.records);
+        // A paged request's gate sees no row; a list request's does.
+        if r.pages.is_some() {
+            r.gate.iter_mut().for_each(replace);
+        }
         if let Some(each) = &mut r.each {
             replace(&mut each.list);
             subst.shadow(&each.item);
@@ -52,14 +55,15 @@ pub(super) fn root_defaults(
                 *key = subst_expr(key, &mut subst);
             }
         }
+        if let Some(gate) = r.gate.as_mut().filter(|_| r.pages.is_none()) {
+            *gate = subst_expr(gate, &mut subst);
+        }
         (r.args, r.pages) = super::subst::subst_request(r, &mut subst);
     }
     for t in &mut root.tasks {
+        // Its options are literals: an inject named `idle` cannot bind `wait=idle`.
         t.gate.iter_mut().chain(&mut t.key).for_each(replace);
         replace(&mut t.timer.0);
-        for (_, value, _) in &mut t.options {
-            replace(value);
-        }
     }
     for s in &mut root.sequences {
         s.gate.iter_mut().chain(&mut s.key).for_each(replace);

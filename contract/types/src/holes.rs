@@ -331,6 +331,7 @@ pub(crate) fn collect_and_report(
                     | "type-template-part"
                     | "type-operand"
                     | "type-prop"
+                    | "type-provide"
                     | "type-mismatch"
                     | "type-action-arg"
             ))
