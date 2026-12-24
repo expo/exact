@@ -658,6 +658,9 @@ impl Gen<'_> {
                     "\"iso\"",
                     "\"weekday\"",
                     "\"weekday-narrow\"",
+                    "\"month\"",
+                    "\"month-short\"",
+                    "\"weekday-short\"",
                 ]);
                 format!("formatDate({at}, {off}, {style})")
             }

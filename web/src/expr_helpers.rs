@@ -128,7 +128,17 @@ helpers! {
     Weekday => concat!(
         "function $weekday(v,o,s){const key=$date(v,o,'iso');if(!key)return '';",
         "const name=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][new Date(key).getUTCDay()];",
-        "return s==='weekday'?name:name[0]}",
+        "return s==='weekday'?name:s==='weekday-short'?name.slice(0,3):name[0]}",
+    ),
+    Month => concat!(
+        "const $months=Object.create(null);",
+        "function $month(v,o,s){const key=$date(v,o,'iso');",
+        "return key?($months[s]??=Intl.DateTimeFormat('en-US',{timeZone:'UTC',",
+        "month:s==='month'?'long':'short'}).format)(Date.parse(key)):''}",
+    ),
+    DateName => concat!(
+        "function $dateName(v,o,s,l){const key=$date(v,o,'iso');if(!key)return '';",
+        "const d=new Date(key);return $names[l][s][s[0]==='m'?d.getUTCMonth():d.getUTCDay()]}",
     ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
@@ -156,8 +166,19 @@ pub(crate) fn call_form(
 ) -> (Disposition, Option<Helper>) {
     use Helper::*;
     let is_text = |i: usize, text: &str| known(i).is_some_and(|v| v.as_str() == Some(text));
-    if f == Stdlib::FormatDate && (is_text(2, "weekday") || is_text(2, "weekday-narrow")) {
-        return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
+    if f == Stdlib::FormatDate {
+        if !is_text(3, "") {
+            return (
+                Disposition::Lowered("$dateName({0},{1},{2},{3})"),
+                Some(DateName),
+            );
+        }
+        if is_text(2, "month") || is_text(2, "month-short") {
+            return (Disposition::Lowered("$month({0},{1},{2})"), Some(Month));
+        }
+        if known(2).is_some_and(|v| v.as_str().is_some_and(|s| s.starts_with("weekday"))) {
+            return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
+        }
     }
     if f == Stdlib::FormatNumber && !(is_text(1, "decimal") && is_text(2, "")) {
         return (Disposition::Lowered("$styled({0},{1},{2})"), Some(Styled));
@@ -197,7 +218,7 @@ impl Helpers {
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
-            Weekday => self.with(Date),
+            Weekday | Month | DateName => self.with(Date),
             _ => self,
         }
     }

@@ -120,6 +120,12 @@ impl Plan {
 }
 
 impl PlanBuilder {
+    /// Require the additional calendar labels selected at compile time.
+    #[cfg(exact_date_styles)]
+    pub fn date_styles(&mut self, mask: u8) {
+        self.plan.date_styles.push(DateStylesRow { mask });
+    }
+
     /// Empty, with the identities every plan must carry.
     pub fn new(kernel_schema_digest: u64, compiler_identity: u64) -> PlanBuilder {
         let mut builder = PlanBuilder {

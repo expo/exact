@@ -15,6 +15,8 @@ impl Helper {
                 "$calendarDiff",
                 r#"calendarDiff(slug, "2026-01-01", "days")"#,
             ),
+            Helper::Month => ("$month", r#"formatDate(slug, 0, "month-short")"#),
+            Helper::DateName => return None,
             Helper::Weekday => ("$weekday", r#"formatDate(slug, 0, "weekday-narrow")"#),
             Helper::Date => ("$date", r#"formatDate(count, 0, "iso")"#),
             Helper::Day => ("$day", r#"formatDay(count, 0, 0, "section")"#),

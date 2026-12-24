@@ -49,7 +49,7 @@ macro_rules! admission {
         appkit_selection { $($selection:literal,)* }
         field_events { $($field:literal,)* }
     ) => {
-        fn admission(image_nodes: bool, native: bool, field_events: bool, metadata: bool) -> String {
+        fn admission(image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             let mut keys = Vec::new();
             let mut emit = |key: &str, rule: &str| {
@@ -110,6 +110,7 @@ macro_rules! admission {
                 || env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some();
             let localized = localized();
             $(if (localized || !matches!($key, "header.locale" | "table.locales" | "table.texts"))
+                && (dates || $key != "table.date_styles")
                 && (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
                 && (image_nodes || $key != "node.Image")
                 && (vectors || $key != "style.transform") {
@@ -256,9 +257,10 @@ fn main() {
     let vectors = env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
     let image_nodes =
         images && (!vectors || env::var_os("CARGO_CFG_EXACT_VECTOR_IMAGES").is_some());
+    let (_, _, _, _, field_defaults, functions, live, dates) = product::selected("../../plan");
     fs::write(
         output.join("admission.rs"),
-        admission(image_nodes, native, field_events, metadata),
+        admission(image_nodes, native, field_events, metadata, dates),
     )
     .unwrap();
     writeln!(out, "pub const IMAGE_NODES: bool = {image_nodes};").unwrap();
@@ -323,7 +325,9 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults, functions, live) = product::selected("../../plan");
+    if !dates {
+        tables.retain(|t| t["name"] != "date_styles");
+    }
     if !functions {
         tables.retain(|t| t["function_extension"] != true);
     }

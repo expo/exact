@@ -120,6 +120,7 @@ test('a pending translation leaves the clock and text in the same locale', async
       text t("count", n="2") testId="count"
       text t("__proto__") testId="base"
       text t("constructor") testId="fallback"
+      text formatDate("2026-12-24", 0, "month") testId="month"
 `);
   const en = join(app, 'strings/en.json');
   writeFileSync(en, JSON.stringify({
@@ -143,7 +144,8 @@ test('a pending translation leaves the clock and text in the same locale', async
   const change = (...tags) => page.evaluate(speak, tags);
   const shown = async (locale, count) => {
     await page.getByText(locale, { exact: true }).waitFor();
-    expect(await texts(page)).toEqual([locale, count, 'Label </script>', 'Build']);
+    const month = locale === 'en' ? 'December' : 'Dezember';
+    expect(await texts(page)).toEqual([locale, count, 'Label </script>', 'Build', month]);
     expect(await page.locator('html').getAttribute('lang')).toBe(locale);
   };
   try {
@@ -195,6 +197,42 @@ const speak = tags => {
   dispatchEvent(new Event('languagechange'));
   return document.documentElement.lang;
 };
+
+test('calendar labels follow the selected table and keep the day key in every time zone', async () => {
+  const oracle = JSON.parse(readFileSync(join(import.meta.dir, '../../engine/core-eval/tests/format_locales.json')));
+  const labels = oracle.rows.filter(([, fn, [key]]) => fn === 'formatDate' && typeof key === 'string');
+  const columns = labels.filter(([tag]) => tag === 'en').map(([, , [key, , style]]) => [key, style]);
+  expect(columns.length).toBe(12 * 2 + 7 * 3);
+  const tags = Object.keys(oracle.records);
+  const calls = columns.map(([key, style], i) =>
+    `      text formatDate("${key}", -1080, "${style}") testId="label${i}"`);
+  const app = localized('calendar', {}, `component App:
+  view:
+    column:
+${calls.join('\n')}
+      text formatDate("2026-02-29", 0, "month") testId="invalid"
+`, Object.fromEntries(tags.map(tag => [tag, {}])));
+  const server = publish(app, 'calendar-site');
+  try {
+    for (const timezoneId of ['America/Los_Angeles', 'Pacific/Kiritimati']) {
+      const page = await browser.newPage({ locale: 'en', timezoneId });
+      try {
+        await page.goto(server.url.href);
+        for (const tag of tags) {
+          await page.evaluate(speak, tag);
+          await page.waitForFunction(t => document.documentElement.lang === t, tag);
+          const expected = labels.filter(([l]) => l === tag).map(row => row[3]);
+          expect(await texts(page), tag).toEqual([...expected, '']);
+        }
+      } finally {
+        await page.context().close();
+      }
+    }
+  } finally {
+    server.stop(true);
+  }
+}, 60000);
+
 const spoken = page => page.getByTestId('hi').evaluate(hi => {
   const root = document.documentElement;
   return {

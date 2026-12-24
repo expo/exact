@@ -13,6 +13,9 @@ pub const fn header(paged: bool) -> &'static str {
 /// This decoder selection also links the optional table into the product's plan type.
 pub const FIELD_DEFAULTS: &str = ".with_field_defaults()";
 
+/// Fixed products only read the date style extension when their plan requires it.
+pub const DATE_STYLES: &str = "// standalone date styles\n";
+
 /// Shared arithmetic in a generated registry or an archive built before its registry.
 pub const FUNCTIONS: &str = ".with_functions()";
 /// Archive marker for the arithmetic table and opcode.

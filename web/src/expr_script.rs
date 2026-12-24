@@ -23,6 +23,9 @@ pub(crate) fn script(
             .get()
             .definitions(plan.facts.development, has_equality)?,
     );
+    if super::Helper::DateName.needed(plan) {
+        definitions.push_str(&crate::texts::date_names(plan));
+    }
     definitions.push_str(crate::routes::encoder(plan, encodes));
     script.insert_str(SCRIPT_START.len(), &definitions);
     Ok(script)

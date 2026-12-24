@@ -861,8 +861,9 @@ fn compile_call(
         }
     }
     if f.localized() {
-        l.narrow_weekdays |= f == Stdlib::FormatDate
-            && matches!(args.get(2), Some(Expr::Str(s, _)) if s == "weekday-narrow");
+        if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
+            l.date_fields.select(style);
+        }
         l.push_format_locale(asm)?;
     }
     asm.call(f);

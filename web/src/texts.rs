@@ -11,7 +11,7 @@ const DIR: &str = "exact-texts";
 // The compiler bakes only keys used by runtime calls. A clock alone can
 // select locale names without contributing any messages.
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    !plan.texts.is_empty()
+    !plan.texts.is_empty() || plan.format.is_some()
 }
 
 pub(crate) fn document<'a>(plan: &'a Plan, declared: Option<&'a str>) -> (&'a str, bool) {
@@ -25,11 +25,41 @@ pub(crate) fn loads(plan: &Plan) -> bool {
     plan.locales.len() > 1 && slot(plan).is_some()
 }
 
+fn slots<'a>(plan: &'a Plan) -> impl Iterator<Item = usize> + 'a {
+    let ids = [plan.locale.filter(|_| !plan.texts.is_empty()), plan.format];
+    ids.into_iter()
+        .flatten()
+        .filter_map(|id| crate::resource::slots(plan).iter().position(|&s| s == id.0))
+}
+
 fn slot(plan: &Plan) -> Option<usize> {
-    let locale = plan.locale.filter(|_| enabled(plan))?;
-    crate::resource::slots(plan)
-        .iter()
-        .position(|&id| id == locale.0)
+    slots(plan).next()
+}
+
+/// The browser and the initial document share the compiler's standalone names.
+pub(crate) fn date_names(plan: &Plan) -> String {
+    let styles = exact_plan::DATE_STYLES
+        .into_iter()
+        .chain(["weekday", "weekday-narrow"])
+        .filter(|&style| plan.strings.iter().any(|s| s == style))
+        .collect::<Vec<_>>();
+    let mut locales = BTreeMap::new();
+    for row in &plan.locales {
+        let data = plan.str(row.format);
+        let mut names = BTreeMap::new();
+        for &style in &styles {
+            if let Some(list) =
+                exact_core_eval::format::date_names(data, style).filter(|s| !s.is_empty())
+            {
+                names.insert(style, list.split('\u{1f}').collect::<Vec<_>>());
+            }
+        }
+        locales.insert(plan.str(row.name), names);
+    }
+    format!(
+        "const $names=JSON.parse({});",
+        quote(&serde_json::to_string(&locales).unwrap())
+    )
 }
 
 fn reads_locale(plan: &Plan) -> bool {
@@ -125,7 +155,7 @@ fn table(plan: &Plan, row: &LocalesRow) -> String {
 }
 
 pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
-    if !enabled(plan) {
+    if plan.texts.is_empty() {
         return;
     }
     for row in plan.locales.iter().skip(1) {
@@ -193,9 +223,9 @@ fn clock_gate(plan: &Plan) -> String {
 }
 
 pub(crate) fn prepare(plan: &Plan, runtime: &mut String) -> Result<(), String> {
-    let Some(i) = clock_slot(plan) else {
+    if clock_slot(plan).is_none() {
         return Ok(());
-    };
+    }
     // Route guards can read t(). Only a gated clock needs to wait for
     // the resource sweep to know whether it has opened in this turn.
     let gate = clock_gate(plan);
@@ -204,7 +234,8 @@ pub(crate) fn prepare(plan: &Plan, runtime: &mut String) -> Result<(), String> {
     } else {
         "/*clock.prepare*/"
     };
-    runtime.before(at, &format!("{gate}s{i}=$textsReady;"))
+    let assign: String = slots(plan).map(|i| format!("s{i}=")).collect();
+    runtime.before(at, &format!("{gate}{assign}$textsReady;"))
 }
 
 // A routed turn can wait for a view module and run again. Publish the
@@ -224,7 +255,7 @@ pub(crate) fn publish(plan: &Plan, turn: &mut String) -> Result<(), String> {
     accept.push_str(&format!(
         "if({outer}document.documentElement.lang!=={shown})$textsShown({shown});"
     ));
-    if !clock {
+    if !clock && !plan.texts.is_empty() {
         // Retry a refused table after the next successful action. Keep that
         // action independent so a bad translation cannot block other input.
         accept.push_str(&format!("if({shown}!==$wanted&&$texts[$wanted]&&!commands.some(([f])=>f===$textsKeep))$textsSelect();"));
@@ -264,7 +295,7 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         js.push_str(&format!("const $textsKey={key};"));
         js.push_str(include_str!("locale.js"));
     }
-    if slot.is_some() {
+    if slot.is_some() && !plan.texts.is_empty() {
         messages(plan, &mut js);
     }
     let clock = reads_locale(plan);
@@ -278,6 +309,10 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     js.push_str(&shown(plan, census, picker));
     let lookup = lookup(plan);
     if let Some(slot) = slot.filter(|_| plan.locales.len() > 1) {
+        let mut write = comma(slots(plan).map(|i| format!("write({i},l)")));
+        if slots(plan).count() > 1 {
+            write = format!("({write})");
+        }
         let (current, apply) = if clock {
             (
                 "$textsReady".to_owned(),
@@ -286,28 +321,24 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         } else if picker {
             (
                 format!("s{slot}"),
-                format!("turn(()=>{{if($wanted===l)write({slot},l);}});"),
+                format!("turn(()=>{{if($wanted===l){write};}});"),
             )
         } else {
-            (format!("s{slot}"), format!("turn(()=>write({slot},l));"))
+            (format!("s{slot}"), format!("turn(()=>{write});"))
         };
         // A catalog is always an object. A null entry marks its pending
         // fetch until it completes or a failure makes the tag retryable.
-        js.push_str(&format!(
-            concat!(
-                "let $wanted;",
-                "async function $textsSelect(){{if(hidden||!r.isConnected)return;",
-                "{lookup}const l=$wanted=resolved;",
+        js.push_str(&format!("let $wanted;async function $textsSelect(){{if(hidden||!r.isConnected)return;{lookup}const l=$wanted=resolved;"));
+        if !plan.texts.is_empty() {
+            js.push_str(&format!(concat!(
                 "if($texts[l]===null)return;if(!$texts[l]){{$texts[l]=null;",
                 "try{{const res=await fetch('/{dir}/'+l+'.json');",
                 "if(!res.ok)throw Error(res.status);$texts[l]=await res.json();}}",
-                "catch(error){{delete $texts[l];console.error('Exact texts did not load',l,error);return;}}}}",
-                "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}}}"
-            ),
-            lookup = lookup,
-            dir = DIR,
-            current = current,
-            apply = apply
+                "catch(error){{delete $texts[l];console.error('Exact texts did not load',l,error);return;}}}}"
+            ), dir = DIR));
+        }
+        js.push_str(&format!(
+            "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}}}"
         ));
     } else {
         js.push_str(&format!(

@@ -13,6 +13,9 @@ pub(crate) const TIMESTAMP_BUTTON: &str = r#"component App:
       text formatTime(stamp, 59.99999999999999, "short") testId="time"
       text formatDate(stamp, 59.99999999999999, "iso") testId="date"
       text formatDate(stamp, 60, "weekday") testId="weekday"
+      text formatDate(stamp, 60, "weekday-short") testId="short"
+      text formatDate(stamp, -60, "month") testId="month"
+      text formatDate(stamp, -60, "month-short") testId="brief"
       text formatDate(formatDate(stamp, 60, "iso"), -720, "weekday-narrow") testId="narrow"
       button "Reset" press=reset testId="run"
 "#;

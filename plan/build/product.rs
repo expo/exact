@@ -4,9 +4,9 @@
 pub mod code_links;
 
 /// Whether code is flat, then whether the product links the Ibex URL binding, the Ibex
-/// digests, the page source, the field defaults, the shared functions and `live`
-/// sources.
-pub fn selected(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool) {
+/// digests, the page source, the field defaults, the shared functions, `live`
+/// sources and standalone date styles.
+pub fn selected(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool, bool) {
     let selection = readers(plan);
     println!("cargo:rustc-check-cfg=cfg(exact_field_defaults)");
     if selection.4 {
@@ -23,7 +23,7 @@ pub fn selected(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool) {
     selection
 }
 
-fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool) {
+fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool, bool) {
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
@@ -43,6 +43,7 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool) {
                         defaults,
                         base.is_some(),
                         live.is_some(),
+                        true,
                     );
                 }
             }
@@ -54,13 +55,13 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool) {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
             println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
             if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return (false, true, true, true, false, false, false);
+                return (false, true, true, true, false, false, false, false);
             }
         }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
-        return (false, true, true, true, defaults, functions, live);
+        return (false, true, true, true, defaults, functions, live, true);
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
@@ -73,5 +74,6 @@ fn readers(plan: &str) -> (bool, bool, bool, bool, bool, bool, bool) {
         links.contains(code_links::FIELD_DEFAULTS),
         links.contains(code_links::FUNCTIONS),
         links.contains(code_links::LIVE_READS),
+        links.contains(code_links::DATE_STYLES),
     )
 }
