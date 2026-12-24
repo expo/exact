@@ -753,7 +753,7 @@ fn build_at(
         let shortcuts = selection::shortcuts(&plan);
         let buttons = shortcuts || own.config.button_hints;
         native_hints |= main_thread_host
-            || selection::native_hints(&plan)
+            || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
             || exact_core_link::plan_uses_button_face(&plan)
@@ -942,7 +942,7 @@ fn build_at(
         if own.config.sheet_return {
             header += "void *exact_clock_shown_list_anchor(void *, const ExactSceneTarget *);\n\
                        void exact_clock_shown_release_anchor(void *);\n\
-                       bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *);\n";
+                       bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *, bool *, bool *);\n";
             registry += include_str!("../../swift/SheetReturn.swift");
         }
         if dialog_owner || (owner.reports_owners() && navigation) {
