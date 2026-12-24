@@ -307,7 +307,9 @@ fn a_literal_popover_fits_its_byte_ceiling() {
     )
     .unwrap();
     for (mode, development, max_raw, max_brotli) in [
-        ("release", false, 518, 222),
+        // P9 exception (LLP 1172.011 E6). A closed menu with its own display was visible.
+        // A column supplies display:flex, so it needs the 52-byte guard.
+        ("release", false, 570, 218),
         ("development", true, 35717, 10086),
     ] {
         let out = temp.path().join(mode);

@@ -12,6 +12,8 @@ component App:
       input id="query" popover="auto" aria-label="Search" background-color="transparent"
       button popovertarget="query" testId="invoker":
         text "Open search"
+      dialog id="panel" popover="manual" aria-label="Options" display="grid":
+        text "Options"
       input display="none" aria-label="Hidden field" testId="hidden"
       button testId="native":
         text "Native"

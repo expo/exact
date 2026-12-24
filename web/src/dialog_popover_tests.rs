@@ -162,6 +162,26 @@ fn dialog_can_clear_both_browser_size_limits() {
     assert!(page.contains("max-height:none;"));
 }
 
+#[test]
+fn closed_popover_css_follows_the_elements_that_can_open() {
+    // The surrounding view already has a flex column and a separate dialog.
+    let page = |view| crate::expr_tests::build(&source(view)).unwrap();
+    let menu = "[popover]:not(:popover-open){display:none!important}";
+    let dialog = "[popover]:not(dialog[open],:popover-open){display:none!important}";
+    assert!(!page(r#"      view popover="auto""#).contains("[popover]:not("));
+    for view in [
+        r#"      column popover="auto""#,
+        r#"      text "Hint" popover="manual" line-clamp=2"#,
+        r#"      if count > 0
+        view popover="auto" display=(count == 1 ? "grid" : "flex")"#,
+    ] {
+        assert!(page(view).contains(menu), "{view}");
+    }
+    let mixed = r#"      column popover="auto"
+      dialog popover="manual" aria-label="Edit""#;
+    assert!(page(mixed).contains(dialog));
+}
+
 /// A dialog page with no popover ships none of the stack, nor does one whose menu is not a
 /// popover; a `popover` on any node, or a fragment build, ships all of it, in release and
 /// development.

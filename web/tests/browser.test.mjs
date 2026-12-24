@@ -344,10 +344,23 @@ for (const mode of ['release', 'development']) {
         await page.call('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
       }
       expect(closed(await state())).toBe(true);
-      await page.evaluate(`document.getElementById('query').style.display = 'block'`);
+      await page.evaluate(`document.getElementById('query').style.setProperty('display', 'block', 'important')`);
       const seeded = await state();
       expect(seeded).toEqual([false, true]);
       expect(closed(seeded)).toBe(false);
+      expect(await page.evaluate(`(() => {
+        const panel = document.getElementById('panel');
+        const display = () => getComputedStyle(panel).display;
+        const states = [display()];
+        panel.showPopover();
+        states.push(display());
+        panel.hidePopover();
+        states.push(display());
+        panel.showModal();
+        states.push(display());
+        panel.close();
+        return [...states, display()];
+      })()`)).toEqual(['none', 'grid', 'none', 'grid', 'none']);
     } finally { await page.close(); }
   });
 }

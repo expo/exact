@@ -546,6 +546,23 @@ pub(crate) fn node_styles(
     (css, dyn_css)
 }
 
+impl super::Page {
+    pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
+        use super::props;
+        use exact_kernel_style::PropId::*;
+        let node = plan.node(exact_plan::NodesId(site as u32));
+        self.tooltip |= props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
+            && props::literal(plan, site, Popover).as_deref() == Some("manual");
+        self.dialog_popover |= props::direct(plan, site, SemanticTag) == Some("dialog");
+        // Clamped text, windowed rows and preview frames can supply their own display.
+        self.popover_display |= [StyleId::Display, StyleId::LineClamp]
+            .into_iter()
+            .any(|id| crate::plan::first_style(plan, &node, id).is_some())
+            || crate::list_window::block_row(plan, site)
+            || crate::preview::managed(plan, &node);
+    }
+}
+
 /// Collected from cold elements and live templates for one publication.
 #[derive(Default)]
 pub(crate) struct LayoutDefaults {
