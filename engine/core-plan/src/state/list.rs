@@ -543,9 +543,22 @@ impl List {
         let window = list.children()?;
         let mut nodes = Vec::with_capacity(window.len());
         let mut mounted = Vec::with_capacity(window.len());
+        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        let initial = core::cell::OnceCell::new();
         for child in window {
             let left = limit.saturating_sub(list.bytes);
-            let r = list.render(child, program, p, scope, previous, writes, live, left)?;
+            let r = list.render(
+                child,
+                program,
+                p,
+                scope,
+                previous,
+                writes,
+                live,
+                left,
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                Some(&initial),
+            )?;
             Rc::make_mut(&mut list.body_reads).extend(r.facts.reads());
             list.bytes = list.charge_row(list.bytes, r.facts.bytes, limit)?;
             nodes.push(r.node);
@@ -1196,7 +1209,18 @@ impl List {
             };
             let rendered = if update {
                 let left = limit.saturating_sub(bytes);
-                Some(self.render(child, program, p, scope, previous, writes, &mut live, left)?)
+                Some(self.render(
+                    child,
+                    program,
+                    p,
+                    scope,
+                    previous,
+                    writes,
+                    &mut live,
+                    left,
+                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    None,
+                )?)
             } else {
                 None
             };

@@ -540,6 +540,8 @@ impl<'a> Sites<'a> {
                                 &inside,
                                 &mut live,
                                 MAX_STRING,
+                                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                                None,
                             )?
                             .node
                     }

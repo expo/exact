@@ -617,3 +617,117 @@ fn selection_forgets_a_deleted_anchor() {
         Some(&Value::list(vec![Value::str("D")]))
     );
 }
+
+#[test]
+fn selection_follows_the_settled_derive_order() {
+    let expression = "(selected.length == 2 ? [2, 1, 0] : [0, 1, 2])";
+    for (derive, subject) in [
+        (format!("  derive rows = {expression}"), "rows"),
+        (String::new(), expression),
+    ] {
+        let mut s = selection_session(&format!(
+            r#"component App:
+  state selected: number[] = []
+{derive}
+  action restore:
+    selected = [2, 0, 7]
+  view:
+    list virtualized=true bind=selected height=120:
+      for i in {subject} key=i:
+        button "Open" testId=`row-${{i}}` height=40
+"#
+        ));
+        s.action(ActionsId(0), &[]).unwrap();
+        for id in ["row-0", "row-2"] {
+            let row = s.reader().get(s.target(id).unwrap()).unwrap();
+            assert_eq!(
+                row.properties
+                    .flag(crate::vocab::PropId::AccessibilitySelected as u16),
+                Some(true),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            s.slot(SlotsId(0)),
+            Some(&Value::list(vec![Value::Number(2.), Value::Number(0.)]))
+        );
+    }
+}
+
+#[test]
+fn selection_normalizes_before_the_first_resource_call() {
+    struct Restored;
+    impl crate::RootSettings for Restored {
+        fn load(&self, _: &Plan, _: SlotsId) -> Option<Value> {
+            Some(Value::list([2., 7., 0., 0.].map(Value::Number).to_vec()))
+        }
+        fn save(&self, _: &Plan, _: SlotsId, value: &Value) {
+            assert_eq!(
+                value,
+                &Value::list(vec![Value::Number(0.), Value::Number(2.)])
+            );
+        }
+    }
+    let p = plan(
+        r#"type Result = { count: number }
+component App:
+  state selected: number[] = [] persist
+  resource summary = read(selected) as shape Result
+  view:
+    column:
+      text summary.count
+      list virtualized=true bind=selected height=120:
+        for i in [0, 1, 2] key=i:
+          button "Open" height=40
+"#,
+    );
+    let mut admitted = Admitted::<true, { u32::MAX }>::new(&p, crate::tests::DYNAMIC).unwrap();
+    admitted.set_root_settings(std::sync::Arc::new(Restored));
+    let mut s = admitted
+        .boot(1, Constraints::new(120 * 64, 160 * 64), "/", 0.)
+        .unwrap();
+    let calls = s.take_calls();
+    let args: Vec<_> = calls
+        .iter()
+        .map(|c| Value::from_bytes(&c.call.args).unwrap())
+        .collect();
+    let selected = Value::list(vec![Value::Number(0.), Value::Number(2.)]);
+    assert_eq!(s.slot(SlotsId(0)), Some(&selected));
+    assert_eq!(args, [Value::list(vec![selected])]);
+}
+
+#[test]
+fn selection_tracks_a_clock_only_change() {
+    let mut s = selection_session(
+        r#"component App:
+  state selected: number[] = [2]
+  view:
+    list virtualized=true bind=selected height=120:
+      for i in (performanceNow() < 100 ? [0, 1, 2] : [0, 1]) key=i:
+        button "Open" testId=`row-${i}` height=40
+"#,
+    );
+    assert!(s.target("row-2").is_some());
+    s.advance(101.).unwrap();
+    s.settle_intents(ActionIntents::default()).unwrap();
+    assert!(s.target("row-2").is_none());
+    assert_eq!(s.slot(SlotsId(0)), Some(&Value::list(vec![])));
+}
+
+#[test]
+fn selection_refuses_a_cycle_without_publishing_it() {
+    let mut s = selection_session(
+        r#"component App:
+  state selected: number[] = []
+  derive rows = selected.at(0) == some(0) ? [1, 0] : [0, 1]
+  action restore:
+    selected = [0, 1]
+  view:
+    list virtualized=true bind=selected height=120:
+      for i in rows key=i:
+        button "Open" height=40
+"#,
+    );
+    assert!(s.action(ActionsId(0), &[]).is_err());
+    assert_eq!(s.slot(SlotsId(0)), Some(&Value::list(vec![])));
+}

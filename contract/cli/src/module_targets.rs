@@ -143,9 +143,6 @@ pub fn check_plan_target(
     map: Option<&SourceMap>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
-    if map.is_none() && target != "macos" && exact_core_plan::lists::uses_selection(plan) {
-        return Err(vec![list_selection_refusal(target, Span::default())]);
-    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
@@ -186,6 +183,9 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
+    if target != "macos" && exact_core_plan::lists::uses_selection(plan) {
+        return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
     let mut seen = BTreeSet::new();
     let mut reported = BTreeSet::new();
     let mut errors = Vec::new();

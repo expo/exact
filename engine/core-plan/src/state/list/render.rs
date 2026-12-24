@@ -137,6 +137,9 @@ impl List {
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
         left: usize,
+        #[cfg(any(not(exact_core_product), exact_list_selection))] initial: Option<
+            &core::cell::OnceCell<BTreeSet<usize>>,
+        >,
     ) -> Result<RenderedChild, Trap> {
         let mut window = WindowReads {
             row_enclosing: &self.row_enclosing,
@@ -171,7 +174,7 @@ impl List {
                 }
                 let mut r = result?;
                 #[cfg(any(not(exact_core_product), exact_list_selection))]
-                self.project_selection(p, scope, i, &mut r.nodes, &mut r.reads)?;
+                self.project_selection(p, scope, i, initial, &mut r.nodes, &mut r.reads)?;
                 if let Some(theme) = program.theme {
                     theme.rows(p, &mut r.nodes)
                 }

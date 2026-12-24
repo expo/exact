@@ -406,3 +406,35 @@ component Leaf:
         ["route-split-target", "lower-attr-tag"]
     );
 }
+
+#[test]
+fn list_selection_needs_root_state() {
+    let child = BOUND_LIST.replace("component App", "component Child");
+    let source = format!("component App:\n  state visible = true\n  view:\n    column:\n      if visible:\n        Child()\n{child}");
+    let errors = contract::compile(&source)
+        .err()
+        .expect("accepted child state");
+    assert!(errors.message.contains("root state"), "{errors:?}");
+}
+
+#[test]
+fn list_selection_requires_the_key_vocabulary() {
+    let source = format!(
+        "enum Key = *\"x\" | \"y\"\nenum Other = *\"z\" | \"y\"\n{}",
+        BOUND_LIST
+            .replace("number[]", "Key[]")
+            .replace("[0, 1, 2]", "items")
+            .replace("  view:", "  state items: Key[] = [\"x\"]\n  view:")
+    );
+    contract::compile(&source).unwrap();
+    for ty in ["string", "Other"] {
+        let src = source.replace(
+            "items: Key[] = [\"x\"]",
+            &format!("items: {ty}[] = [\"z\"]"),
+        );
+        let errors = contract::compile(&src)
+            .err()
+            .unwrap_or_else(|| panic!("accepted {ty}"));
+        assert!(errors.message.contains("key type"), "{errors:?}");
+    }
+}

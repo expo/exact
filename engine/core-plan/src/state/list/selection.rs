@@ -9,15 +9,20 @@ struct Binding {
 }
 
 impl List {
-    fn ordered(&self, previous: &Value, values: &[Value]) -> Value {
+    fn selected_positions(&self, values: &[Value]) -> BTreeSet<usize> {
         let index = self.index.borrow();
-        let positions: BTreeSet<_> = values
+        values
             .iter()
             .filter_map(|v| index.position(&key_identity(v)?))
-            .collect();
+            .collect()
+    }
+
+    fn ordered(&self, previous: &Value, values: &[Value]) -> Value {
         selection(
             previous,
-            positions.into_iter().map(|i| self.row(i).key.clone()),
+            self.selected_positions(values)
+                .into_iter()
+                .map(|i| self.row(i).key.clone()),
         )
     }
 
@@ -28,6 +33,7 @@ impl List {
         p: &Plan,
         scope: &mut dyn Scope,
         i: usize,
+        initial: Option<&core::cell::OnceCell<BTreeSet<usize>>>,
         nodes: &mut [Node<Value>],
         reads: &mut BTreeSet<usize>,
     ) -> Result<(), Trap> {
@@ -36,8 +42,14 @@ impl List {
         };
         let value = scope.slot(binding.keys, 0)?;
         reads.insert(binding.keys.0 as usize);
-        let index = self.index.borrow();
         let selected = keys(&value).is_some_and(|values| {
+            // Restored keys can arrive out of order. Index them once for the first window.
+            if let Some(initial) = initial {
+                return initial
+                    .get_or_init(|| self.selected_positions(values))
+                    .contains(&i);
+            }
+            let index = self.index.borrow();
             values
                 .binary_search_by_key(&Some(i), |v| index.position(&key_identity(v)?))
                 .is_ok()
@@ -93,16 +105,14 @@ pub(in crate::state) struct RowSelection<'a> {
     maximum: usize,
 }
 
-impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
-    pub(in crate::state) fn initialize_selection(&mut self) -> Result<(), ActionError> {
+impl State {
+    pub(in crate::state) fn initial_selection(&self, plan: &Plan) -> Option<ActionIntents> {
         let mut intents = ActionIntents::default();
-        for (_, list) in self.mounted_lists() {
-            let Some(binding) = Binding::at(&self.plan, list.site.region) else {
+        for (_, list) in WindowReader::lists(WindowReader::new(Some(self))) {
+            let Some(binding) = Binding::at(plan, list.site.region) else {
                 continue;
             };
-            let Some(value) = self.slot(binding.keys) else {
-                continue;
-            };
+            let value = &self.graph.slots[binding.keys.0 as usize].value;
             if let Some(values) = keys(value).filter(|v| !v.is_empty()) {
                 let next = list.ordered(value, values);
                 if &next != value {
@@ -110,12 +120,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
         }
-        if !intents.writes.is_empty() {
-            self.settle_intents(intents)?;
-        }
-        Ok(())
+        (!intents.writes.is_empty()).then_some(intents)
     }
+}
 
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(in crate::state) fn row_selection(&self, target: SlotId) -> Option<RowSelection<'_>> {
         let wrapper = self.core.layout_output(target)?.parent?;
         let list = self.list(self.core.layout_output(wrapper)?.parent?)?;
@@ -196,17 +205,18 @@ impl data::Staging<'_> {
         turn: &mut Turn<'_>,
         locals: &LocalWrites<Value>,
         publish: &crate::Repeated<'_>,
-    ) -> Result<(), rows::Failure> {
+    ) -> Result<bool, rows::Failure> {
         let Some(region) = &self.state.region else {
-            return Ok(());
+            return Ok(false);
         };
+        let mut reordered = false;
         if let Some(windows) = region.windows() {
             if !windows
                 .regions
                 .iter()
                 .any(|&r| Binding::at(self.plan, r).is_some())
             {
-                return Ok(());
+                return Ok(false);
             }
             let mut changed: BTreeSet<_> = self.candidate.changes.keys().copied().collect();
             if self.state.now_ms != self.state.settled_ms {
@@ -237,7 +247,7 @@ impl data::Staging<'_> {
                     &mut Some(&mut sites),
                 )?;
                 for site in sites.selection_sites.unwrap() {
-                    self.reconcile_list::<DATA, SELECT>(
+                    reordered |= self.reconcile_list::<DATA, SELECT>(
                         turn,
                         region,
                         &site,
@@ -245,13 +255,14 @@ impl data::Staging<'_> {
                         locals,
                     )?;
                 }
-                return Ok(());
+                return Ok(reordered);
             }
         }
         for (_, list) in WindowReader::lists(WindowReader::new(Some(self.state))) {
-            self.reconcile_list::<DATA, SELECT>(turn, region, &list.site, Some(list), locals)?;
+            reordered |=
+                self.reconcile_list::<DATA, SELECT>(turn, region, &list.site, Some(list), locals)?;
         }
-        Ok(())
+        Ok(reordered)
     }
 
     fn reconcile_list<const DATA: bool, const SELECT: u32>(
@@ -261,27 +272,30 @@ impl data::Staging<'_> {
         site: &SoleSite,
         list: Option<&List>,
         locals: &LocalWrites<Value>,
-    ) -> Result<(), rows::Failure> {
+    ) -> Result<bool, rows::Failure> {
         let Some(binding) = Binding::at(self.plan, site.region) else {
-            return Ok(());
+            return Ok(false);
         };
         let slot = binding.keys.0 as usize;
         let anchor = binding.anchor.0 as usize;
         let changes = &self.candidate.changes;
         let unchanged = list.filter(|list| {
-            !list.subject.iter().any(|i| changes.contains_key(i))
+            !(self.state.now_ms != self.state.settled_ms
+                && list.subject.contains(&self.state.graph.clock_source()))
+                && !list.subject.iter().any(|i| changes.contains_key(i))
                 && list.enclosing_change(self.plan, site) != EnclosingChange::Membership
                 && !list.enclosing_reads(list.subject.iter().copied(), locals)
         });
         if unchanged.is_some() && !changes.contains_key(&slot) {
-            return Ok(());
+            return Ok(false);
         }
         let read = |i: usize| changes.get(&i).unwrap_or(&self.state.graph.slots[i].value);
         let previous = read(slot);
         let Some(values) = keys(previous).filter(|v| !v.is_empty()) else {
             self.stage(turn, anchor, Value::str(""))?;
-            return Ok(());
+            return Ok(false);
         };
+        let mut clear_anchor = false;
         let next = if let Some(list) = unchanged {
             list.ordered(previous, values)
         } else {
@@ -326,13 +340,16 @@ impl data::Staging<'_> {
                     selected.insert(i, key.clone());
                 }
             }
-            let next = selection(previous, selected.into_values());
-            if !anchored {
-                self.stage(turn, anchor, Value::str(""))?;
-            }
-            next
+            clear_anchor = !anchored;
+            selection(previous, selected.into_values())
         };
-        self.stage(turn, slot, next)?;
-        Ok(())
+        let reordered = previous != &next;
+        if clear_anchor {
+            self.stage(turn, anchor, Value::str(""))?;
+        }
+        if reordered {
+            self.stage(turn, slot, next)?;
+        }
+        Ok(reordered)
     }
 }

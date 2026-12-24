@@ -452,10 +452,9 @@ impl Lowerer<'_> {
             );
         };
         let slot = self.slots[*i];
-        let row = self.b.plan().slot(slot);
-        let ty = row.ty;
+        let ty = self.b.plan().slot(slot).ty;
         let anchor = format!("@anchor_{name}");
-        if row.owner.is_some()
+        if self.sharing.state_owners[*i] != contract_syntax::Owner::Root
             || self
                 .b
                 .plan()
@@ -738,9 +737,8 @@ impl Lowerer<'_> {
         };
         let mut inner = scope.clone();
         inner.push_each(var, index.as_deref(), item);
-        let keyed = contract_types::infer(key, &inner, shapes)
-            .ok()
-            .and_then(|t| kind(&t));
+        let key_ty = contract_types::infer(key, &inner, shapes).ok();
+        let keyed = key_ty.as_ref().and_then(kind);
         if keep.name == "bind" {
             let keys = match &bound {
                 Ok(Ty::Option(t)) => Some(t.as_ref()),
@@ -754,7 +752,11 @@ impl Lowerer<'_> {
                     keep.span,
                 );
             };
-            if keyed.is_none() || kind(item) != keyed {
+            if keyed.is_none()
+                || !key_ty
+                    .as_ref()
+                    .is_some_and(|ty| contract_types::can_unify(item, ty))
+            {
                 return err(
                     "lower-attr-type",
                     "Use the row's key type for the items in the list bound by `bind`.",
