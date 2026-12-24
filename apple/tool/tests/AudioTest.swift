@@ -30,7 +30,6 @@ struct LocalAudio_ScheduleSoundsArgs {
 }
 
 @MainActor final class AVAudioEngine {
-  static var current: AVAudioEngine!
   var running = false
   nonisolated var isRunning: Bool { MainActor.assumeIsolated { running } }
   var stopped = false
@@ -41,7 +40,6 @@ struct LocalAudio_ScheduleSoundsArgs {
     precondition(format.sampleRate == 48000 && format.channelCount == 1)
   }
   func start() throws {
-    Self.current = self
     running = true
   }
   func stop() {
@@ -68,6 +66,10 @@ struct LocalAudio_ScheduleSoundsArgs {
     precondition(frames[59] == 0 && frames[60] == 0.75 && frames[61] == -0.75)
   }
   func play() { playing = completed != nil }
+}
+
+extension AudioModule {
+  var engine: AVAudioEngine? { playing?.0 }
 }
 
 @main struct AudioTest {
@@ -99,7 +101,7 @@ struct LocalAudio_ScheduleSoundsArgs {
     let take = try await start(gate: gate)
     let refused = await invalid.value
     precondition(refused == nil)
-    let engine = AVAudioEngine.current!
+    let engine = module.engine!
     let badIndex = try? await start(sample: .max)
     let badTime = try? await start(.nan)
     let badGain = try? await start(gain: .nan)
@@ -114,7 +116,7 @@ struct LocalAudio_ScheduleSoundsArgs {
     // A stop can trigger the callback or follow it before the main actor runs.
     for interrupted in [true, false] {
       let next = try await start()
-      let current = AVAudioEngine.current!
+      let current = module.engine!
       current.running = !interrupted
       current.player.completed!()
       current.running = false
@@ -126,6 +128,7 @@ struct LocalAudio_ScheduleSoundsArgs {
 
     for destroy in [false, true] {
       _ = try await start()
+      let engine = module.engine!
       let hold = DispatchSemaphore(value: 0)
       let stop = Task { @MainActor in
         defer { hold.signal() }
@@ -137,7 +140,7 @@ struct LocalAudio_ScheduleSoundsArgs {
       }
       let cancelled = try? await start(gate: hold)
       try await stop.value
-      precondition(cancelled == nil && !AVAudioEngine.current.isRunning)
+      precondition(cancelled == nil && module.engine == nil && !engine.isRunning)
       try await expect(0, 0)
     }
   }
