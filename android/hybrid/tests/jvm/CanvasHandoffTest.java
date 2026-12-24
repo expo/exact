@@ -1090,17 +1090,24 @@ final class CanvasHandoffTest {
         expect(video.equals(List.of(60f, 120f)), "video missed the endpoint");
     }
 
-    /** The holes in the page, then in each recording, that a frame of a faded page with a view in its list draws. */
+    /** The holes in the page, then in each recording, for a view in a faded row of a list on a faded page. */
     private List<Long> holesOfFadedPage(boolean stretched, boolean still) {
         var view = new SceneNode(4);
         view.setKind(KIND_NATIVE_VIEW);
-        view.setParentId(3);
+        view.setParentId(5);
         view.setWidth(100);
         view.setHeight(40);
+        var row = new SceneNode(5);
+        row.setParentId(3);
+        row.setWidth(100);
+        row.setHeight(40);
+        row.setOpacity(0.5f);
+        row.setChildren(new int[]{4});
         scene.getNodes().put(4, view);
-        list.setChildren(new int[]{4});
+        scene.getNodes().put(5, row);
+        list.setChildren(new int[]{5});
         scene.getNodes().get(1).setOpacity(0.5f);
-        canvas.setNativeViewAncestorCheck$main(id -> id == 1 || id == 3);
+        canvas.setNativeViewAncestorCheck$main(id -> id == 1 || id == 3 || id == 5);
         canvas.setNativeViewPunchClipOut$main((target, id, density, w, h) -> -1);
         canvas.setNativeViewPreLayerPunch$main((target, node, w, h, density, height, lifted, transform, punch) -> {
             punch.invoke(target, view, 100f, 40f);
@@ -1119,10 +1126,10 @@ final class CanvasHandoffTest {
     }
 
     private static void stretchedList() {
-        // One hole before the faded layer opens and one in it.
-        expectHoles(List.of(2L), new CanvasHandoffTest().holesOfFadedPage(false, false), "at rest");
+        // One hole before the page's layer opens, one before the row's, and one for the view.
+        expectHoles(List.of(3L), new CanvasHandoffTest().holesOfFadedPage(false, false), "at rest");
         expectHoles(List.of(0L, 1L), new CanvasHandoffTest().holesOfFadedPage(true, false), "stretched");
-        expectHoles(List.of(2L), new CanvasHandoffTest().holesOfFadedPage(true, true), "a list that stays still");
+        expectHoles(List.of(3L), new CanvasHandoffTest().holesOfFadedPage(true, true), "a list that stays still");
     }
 
     private static void expectHoles(List<Long> expected, List<Long> actual, String when) {
