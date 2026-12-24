@@ -7,16 +7,6 @@ use exact_core_engine::{Capability, DataPath};
 use exact_engine_api::{CallFailure, CallFailureKind, Engine, Reply, Verdict};
 use std::collections::BTreeMap;
 
-/// JNI returns zero when there is no work for the owner to drain.
-#[cfg(feature = "app-modules")]
-#[derive(Debug, PartialEq, Eq)]
-#[repr(i32)]
-pub enum SampleOutcome {
-    Refused = 0,
-    Accepted = 1,
-    RefusedAfterTimer = -1,
-}
-
 #[derive(Default)]
 pub(crate) struct LocalCalls {
     serial: u64,
@@ -232,7 +222,8 @@ impl Session {
         bytes
     }
 
-    /// One sample may be outstanding. Refusals leave the expected sequence unchanged.
+    /// Return a verdict to drain only when the sample committed or a due timer ran.
+    /// A refused sample leaves the expected sequence unchanged.
     #[cfg(feature = "app-modules")]
     pub fn publish_local_sample(
         &mut self,
@@ -240,28 +231,23 @@ impl Session {
         sequence: u64,
         bytes: &[u8],
         now_ms: u64,
-    ) -> SampleOutcome {
+    ) -> Option<Verdict> {
         self.engine.sync_auth_fence();
-        let calls = &mut self.local_calls;
-        let (cap, previous) = match (calls.active.get(&id), calls.sequences.get_mut(&id)) {
-            (Some(cap), Some(last)) if last.checked_add(1) == Some(sequence) => (cap, last),
-            _ => return SampleOutcome::Refused,
-        };
-        let Ok(value) = exact_plan::Value::from_bytes(bytes) else {
-            return SampleOutcome::Refused;
-        };
+        let cap = self.local_calls.active.get(&id)?;
+        let previous = self.local_calls.sequences.get_mut(&id)?;
+        if previous.checked_add(1)? != sequence {
+            return None;
+        }
+        let value = exact_plan::Value::from_bytes(bytes).ok()?;
         let before = self.engine.next_turn_index();
         let verdict = self.engine.publish_module_value(cap, sequence, value);
-        let outcome = if verdict == Verdict::Accepted {
+        if verdict == Verdict::Accepted {
             *previous = sequence;
-            SampleOutcome::Accepted
-        } else if self.engine.next_turn_index() != before {
-            SampleOutcome::RefusedAfterTimer
-        } else {
-            return SampleOutcome::Refused;
-        };
+        } else if self.engine.next_turn_index() == before {
+            return None;
+        }
         self.pump_loader(now_ms);
-        outcome
+        Some(verdict)
     }
 
     /// Consume the ticket before delivering, including cancellation and decoding failures.

@@ -15,11 +15,8 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Option<exact_engine_api::ContentOwnerId>,
     )> {
         self.map_calls(|engine, call, _| {
-            let origin = engine
-                .calls
-                .activated
-                .get(&call.capability.ticket())
-                .copied();
+            let ticket = call.capability.ticket();
+            let origin = engine.calls.activated.get(&ticket).copied();
             let gesture = if engine.receiver.captured && !cfg!(exact_host_appkit) {
                 origin.is_some()
             } else {

@@ -1,8 +1,8 @@
 use super::{viewport, wire::Mirror};
-#[cfg(feature = "app-modules")]
-use exact_android::SampleOutcome::{Accepted, Refused, RefusedAfterTimer};
 use exact_android::{FixedMeasure, Session};
 use exact_engine_api::SafeAreaInsets;
+#[cfg(feature = "app-modules")]
+use exact_engine_api::Verdict;
 use std::path::PathBuf;
 
 #[test]
@@ -117,23 +117,23 @@ fn local_stream_preserves_one_lease_until_resource_stop_and_rejects_stale_sample
         "a resource remains unactivated when a press reveals it"
     );
     let first = Value::from("First").to_bytes();
-    assert_eq!(session.publish_local_sample(ticket, 1, &[], 11), Refused);
+    assert_eq!(session.publish_local_sample(ticket, 1, &[], 11), None);
     assert_eq!(
         session.publish_local_sample(ticket, 1, &Value::Bool(true).to_bytes(), 11),
-        Refused
+        None
     );
-    assert_eq!(session.publish_local_sample(ticket, 2, &first, 12), Refused);
+    assert_eq!(session.publish_local_sample(ticket, 2, &first, 12), None);
     assert_eq!(
         session.publish_local_sample(ticket, 1, &first, 13),
-        Accepted
+        Some(Verdict::Accepted)
     );
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     let node = mirror.by_test_id("sample").unwrap();
     assert_eq!(mirror.nodes[&node].text, "First");
-    assert_eq!(session.publish_local_sample(ticket, 1, &first, 14), Refused);
+    assert_eq!(session.publish_local_sample(ticket, 1, &first, 14), None);
     assert_eq!(
         session.publish_local_sample(ticket, 2, &Value::from("Second").to_bytes(), 15),
-        Accepted
+        Some(Verdict::Accepted)
     );
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(mirror.nodes[&node].text, "Second");
@@ -148,7 +148,7 @@ fn local_stream_preserves_one_lease_until_resource_stop_and_rejects_stale_sample
         i64::from_le_bytes(revoke[4..12].try_into().unwrap()),
         -(ticket as i64)
     );
-    assert_eq!(session.publish_local_sample(ticket, 3, &first, 21), Refused);
+    assert_eq!(session.publish_local_sample(ticket, 3, &first, 21), None);
     assert!(!session.complete_local_call(ticket, Some(first), 30));
 }
 
@@ -202,12 +202,21 @@ component App:
         let bytes = Value::str(value).to_bytes();
         session.publish_local_sample(ticket, sequence, &bytes, at as u64)
     };
-    assert_eq!(publish(&mut session, 1, 1000., "loaded"), Accepted);
+    assert_eq!(
+        publish(&mut session, 1, 1000., "loaded"),
+        Some(Verdict::Accepted)
+    );
     assert_eq!(session.next_deadline().unwrap().at_ms, 3000.);
-    assert_eq!(publish(&mut session, 2, 2000., "empty"), Accepted);
+    assert_eq!(
+        publish(&mut session, 2, 2000., "empty"),
+        Some(Verdict::Accepted)
+    );
 
     // The closing timer cancels the stream and starts a request without a user gesture.
-    assert_eq!(publish(&mut session, 3, 4600., "loaded"), RefusedAfterTimer);
+    assert_eq!(
+        publish(&mut session, 3, 4600., "loaded"),
+        Some(Verdict::Cancelled)
+    );
     let calls = session.take_local_calls();
     assert_eq!(&calls[..4], &8u32.to_le_bytes());
     assert_eq!(&calls[4..12], &(-(ticket as i64)).to_le_bytes());
@@ -222,7 +231,7 @@ component App:
     let status = mirror.by_test_id("status").unwrap();
     assert_eq!(mirror.nodes[&status].text, "closed");
     assert!(session.next_deadline().is_none());
-    assert_eq!(publish(&mut session, 3, 4700., "loaded"), Refused);
+    assert_eq!(publish(&mut session, 3, 4700., "loaded"), None);
 }
 
 #[test]
