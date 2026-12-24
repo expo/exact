@@ -36,9 +36,8 @@ pub(crate) fn control_args(
             all(feature = "form-controls", not(exact_core_no_std))
         ))]
         Some(Kind::File) => {
-            let multiple =
-                properties().is_some_and(|props| props.flag(PropId::Multiple as u16) == Some(true));
-            let files = picked_files(value, multiple)?;
+            // The open picker holds the count. The input can turn single before the files arrive.
+            let files = picked_files(value, true)?;
             (files, control_event(&Value::str(""), false))
         }
         Some(Kind::Range) => {

@@ -208,9 +208,11 @@ mod desktop {
             let Some(target) = self.form_target(node) else {
                 return Ok(false);
             };
+            // Each file has four fields.
+            let one = value.split('\0').nth(4).is_none();
             if !self
                 .picker(node)
-                .is_some_and(|p| p.kind == Kind::File && !p.read_only)
+                .is_some_and(|p| !p.read_only && p.file.is_some_and(|f| f.multiple || one))
             {
                 return Ok(false);
             }
