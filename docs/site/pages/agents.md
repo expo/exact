@@ -18,12 +18,12 @@ Write each part of an app in the first layer that can express it:
 
 1. **Contract** (`app.contract`): views, state, actions, routes, types, HTTP sources, local collections and tests.
 2. **TypeScript** (`app.ts`): logic that Contract cannot express, as one named export for each source. It runs on `ibex3` on iOS, Android, macOS and Linux, and as a browser module on the web. See [Call TypeScript from Contract](typescript.md).
-3. **Rust**: deterministic games and simulations, codecs, and work that needs a Rust crate. See [Write a game](../../@main/game/GUIDE.md).
+3. **Rust**: deterministic games and simulations, codecs, and work that needs a Rust crate. See [Write a game](../../@main/game/GUIDE.md) and [Answer data requests in Rust](rust-data.md).
 4. **A module**: a platform API that no layer above reaches. List an `@exact/*` package or your own `local/<name>` module under `packages` in `app.json`, with the `grants` it needs. See [Build an app-owned module](../../@main/modules/AUTHORING.md).
 
 ## Look up the language
 
-`contract vocab` prints the [Contract lookup card](../../@main/contract/reference/CARD.md): every function, tag, part and test step, the session commands and short how-tos, in one read. Run `contract vocab <name>` for one function, tag, style or recipe, and `contract vocab --all` for every table. From the checkout, run it as `cargo run --locked -p contract -- vocab`.
+`contract vocab` prints the [Contract lookup card](../../@main/contract/reference/CARD.md) with functions, tags, parts, common test steps, session commands and short how-tos. The [authored test reference](../../@main/contract/reference/docs/contract-grammar.md#authored-tests) lists every step and the commands that run it. Run `contract vocab <name>` for one function, tag, style or recipe, and `contract vocab --all` for every table. From the checkout, run it as `cargo run --locked -p contract -- vocab`.
 
 ## Drive the app
 

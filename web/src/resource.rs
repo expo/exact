@@ -16,6 +16,7 @@ type Checked<T> = Result<T, String>;
 pub(crate) mod range_rows;
 #[path = "view-arms.rs"]
 mod view_arms;
+pub(crate) use view_arms::repeat_keys_qualified;
 /// Write a JavaScript argument or field list without staging the rendered items.
 pub(crate) fn comma(items: impl IntoIterator<Item = impl std::fmt::Display>) -> String {
     use std::fmt::Write;
@@ -247,23 +248,6 @@ pub(crate) fn children(
     census: &mut Census,
 ) -> Checked<String> {
     view(plan, parent, arm, census, false)
-}
-
-pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
-    if plan.facts.variable_address || session_selection && !plan.component_uses.is_empty() {
-        return true;
-    }
-    let joined = crate::routes::joined(plan);
-    if joined && !crate::expr::indexed(plan) {
-        instances
-    } else {
-        crate::bindings::scoped(plan)
-            || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
-            || plan
-                .slots
-                .iter()
-                .any(|s| s.owner.is_some() && (joined || sources::delayed(plan, s)))
-    }
 }
 
 pub(crate) fn view(
@@ -1207,7 +1191,8 @@ impl<'a> NodeContext<'a> {
                                 && matches!(tag, "input" | "select"))
                                 || plan.facts.modules.admits_view(plan, &node)))
                         || (*kind == exact_plan::EventKind::Input
-                            && !(census.development || transactional(plan)))
+                            && (!(census.development || transactional(plan))
+                                || crate::modules::is_file_input(plan, id, &node)))
                 })
                 .map(crate::active::events::event_field)
                 .unwrap_or_default();

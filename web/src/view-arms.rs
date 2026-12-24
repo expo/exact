@@ -235,6 +235,23 @@ pub(super) fn emit(
     Ok(format!("...{got}"))
 }
 
+pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
+    if plan.facts.variable_address || session_selection && !plan.component_uses.is_empty() {
+        return true;
+    }
+    let joined = crate::routes::joined(plan);
+    if joined && !crate::expr::indexed(plan) {
+        instances
+    } else {
+        crate::bindings::scoped(plan)
+            || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
+            || plan
+                .slots
+                .iter()
+                .any(|s| s.owner.is_some() && (joined || super::sources::delayed(plan, s)))
+    }
+}
+
 pub(super) fn regions(
     view: super::View<'_>,
     census: &mut Census,
