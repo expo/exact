@@ -163,12 +163,24 @@ pub fn emit_apple_with_sites(
         .map(|(src, _, mask)| (src, mask))
 }
 
+pub const ANDROID_STYLES: super::Links = {
+    use super::{dynamic, style, Links, StyleUnit};
+    const BASE: Links = dynamic(StyleColumn::Web);
+    Links {
+        styles: Some(&StyleUnit {
+            parse: style::android,
+            ..*BASE.styles.unwrap()
+        }),
+        ..BASE
+    }
+};
+
 pub(super) fn product_styles(
     terminal_surface: bool,
     literal_colours: bool,
     host: AdmissionHost,
 ) -> super::Links {
-    use super::{column_links, terminal, ANDROID_STYLES, APPKIT_LITERAL_COLOURS, BOUND_ROWS};
+    use super::{column_links, terminal, APPKIT_LITERAL_COLOURS, BOUND_ROWS};
     match (terminal_surface, literal_colours, host) {
         (true, _, _) => terminal(),
         // Computed choices use the parser directly. Give it the same column as the Android session.
@@ -534,6 +546,24 @@ pub(super) fn emit_for(
     let mut sites = ProductGaps::default();
     link_product::<true>(p, term, images, tier2, target, colours, dev, &mut sites)
         .map(|(src, data, _)| (src, data))
+}
+
+pub(super) fn uses_open_srgb(
+    host: AdmissionHost,
+    id: StyleId,
+    field: Option<exact_core_plan::paint::PaintField>,
+) -> bool {
+    use exact_core_plan::paint::PaintField as F;
+    id == StyleId::TextColor
+        || matches!(
+            field,
+            Some(F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_))
+        )
+        || host == AdmissionHost::AndroidCanvas
+            && matches!(
+                field,
+                Some(F::Fill | F::Stroke | F::AccentColor | F::GlassTint | F::Tint)
+            )
 }
 
 pub(super) fn supports_open_paint(
@@ -1048,7 +1078,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         let site = AdmissionSite::Binding(id);
         if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
             if super::literal_value(p, &b).is_none()
-                && product_forms(p, &b, super::ANDROID_STYLES).is_none()
+                && product_forms(p, &b, ANDROID_STYLES).is_none()
             {
                 record(Gap::OpenAnimation, site);
             }

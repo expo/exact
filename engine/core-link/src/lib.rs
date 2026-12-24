@@ -37,8 +37,8 @@ pub use native::{
     emit_module_development, emit_native, emit_native_with_colours, emit_tier2, emit_uikit,
     emit_uikit_development, enable_plan_updates, linked_styles, paint_refusal, refused_filter,
     uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps, PaintGap,
-    PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal, ProductGaps, COMPUTED,
-    FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal, ProductGaps, ANDROID_STYLES,
+    COMPUTED, FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -738,17 +738,6 @@ fn link_product<const EMIT: bool>(
     Ok((out, uses_data, property_mask))
 }
 
-pub const ANDROID_STYLES: Links = {
-    const BASE: Links = dynamic(StyleColumn::Web);
-    Links {
-        styles: Some(&StyleUnit {
-            parse: style::android,
-            ..*BASE.styles.unwrap()
-        }),
-        ..BASE
-    }
-};
-
 fn style_entries<const EMIT: bool>(
     p: &Plan,
     used_overflows: &[bool],
@@ -1126,19 +1115,7 @@ fn style_entries<const EMIT: bool>(
                     open_numbers = true;
                     record(index, "open number", None)?;
                 }
-                if id == StyleId::TextColor
-                    || matches!(
-                        field,
-                        Some(
-                            F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_)
-                        )
-                    )
-                    || host == AdmissionHost::AndroidCanvas
-                        && matches!(
-                            field,
-                            Some(F::Fill | F::Stroke | F::AccentColor | F::GlassTint | F::Tint)
-                        )
-                {
+                if native::uses_open_srgb(host, id, field) {
                     open_srgb = true;
                     record(index, "open sRGB", None)?;
                     style::open_roles(
