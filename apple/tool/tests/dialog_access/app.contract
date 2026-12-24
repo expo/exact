@@ -1,5 +1,9 @@
 component App:
   state presses = 0
+  state requests = 0
+  action keepOpen:
+    preventDefault()
+    requests = requests + 1
   action mark:
     presses = presses + 1
   view:
@@ -12,3 +16,7 @@ component App:
         text "Dialog content" width=180 height=44
         button commandfor="detail" command="close" width=180 height=44:
           text "Close details"
+      button "Open card" commandfor="card" command="show-modal" width=180 height=44
+      dialog id="card" aria-label="Card" closedby="any" cancel=keepOpen position="absolute" inset=0 margin="auto" width=200 height=180 background-color="white":
+        text `Requests ${requests}` width=180 height=44
+        button "Close card" commandfor="card" command="close" width=160 height=44

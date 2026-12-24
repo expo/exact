@@ -406,7 +406,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     // UIKit reports refused swipes but handles taps with the dimming view’s own recognizer.
     private weak var outsideTap: UITapGestureRecognizer?
     func watchOutside(_ enabled: Bool) {
-      let container = enabled ? configuredSheet?.containerView : nil
+      let backdrop =
+        modalPresentationStyle == .overFullScreen ? viewIfLoaded : configuredSheet?.containerView
+      let container = enabled ? backdrop : nil
       guard outsideTap?.view !== container else { return }
       if let tap = outsideTap { tap.view?.removeGestureRecognizer(tap) }
       guard let container else { return }
@@ -422,9 +424,15 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       dialogs.requestClose(id)
     }
     func gestureRecognizer(_ tap: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      guard tap === outsideTap, presentedViewController == nil else { return false }
+      if modalPresentationStyle == .overFullScreen {
+        guard let content = view as? SceneContent,
+          let card = content.host?.views[UInt32(content.tag)]
+        else { return false }
+        return touch.view === content && !card.bounds.contains(touch.location(in: card))
+      }
       guard let sheet = configuredSheet?.presentedView else { return false }
-      return tap === outsideTap && presentedViewController == nil
-        && touch.view?.isDescendant(of: sheet) == false
+      return touch.view?.isDescendant(of: sheet) == false
     }
     func gestureRecognizer(
       _ tap: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
@@ -810,8 +818,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         DialogHost.scheduleAlertActionDeduplication(alert)
       } else if !fresh, let panel = controllers[id] as? ContentController, let r = row(id) {
         if r.kind == 1 { panel.viewIfLoaded?.accessibilityLabel = s.name(id) }
-        guard panel.modalPresentationStyle != .overFullScreen else { continue }
-        configure(panel, r, resized: reframed.contains(id))
+        if panel.modalPresentationStyle == .overFullScreen {
+          panel.watchOutside(r.closedby == 2)
+        } else {
+          configure(panel, r, resized: reframed.contains(id))
+        }
       }
     }
   }
@@ -885,8 +896,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         panel.opener = opener
         panel.view.accessibilityViewIsModal = true
       }
+      panel.presentationController?.delegate = self
       if panel.modalPresentationStyle != .overFullScreen {
-        panel.presentationController?.delegate = self
         configure(panel, dialog, resized: dialog.kind == 3)
       }
     }

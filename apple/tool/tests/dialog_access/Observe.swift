@@ -61,6 +61,22 @@ final class Observe: XCTestCase {
     }
   }
 
+  func testPaintedDialog() {
+    let app = app("release")
+    app.launch()
+    let opener = app.buttons["Open card"]
+    opener.tap()
+    let count = app.staticTexts["Requests 0"]
+    XCTAssertTrue(count.waitForExistence(timeout: 5))
+    count.tap()
+    XCTAssertTrue(count.exists)
+    count.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+      .withOffset(CGVector(dx: -30, dy: 0)).tap()
+    XCTAssertTrue(app.staticTexts["Requests 1"].waitForExistence(timeout: 5))
+    app.buttons["Close card"].tap()
+    XCTAssertTrue(opener.waitForExistence(timeout: 5))
+  }
+
   func testDevelopmentDialog() { walk(app("development")) }
   func testReleaseDialog() { walk(app("release")) }
   func sheet(_ flavor: String, seed: String? = nil) {
