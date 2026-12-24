@@ -489,11 +489,12 @@ fn generate_native_ui_fixtures(dir: &Path) {
         .expect("sealed math/diagram Skeleton");
     fs::write(dir.join("widget_math_diag.x3wd"), &math_diag_skel.bytes).unwrap();
 
+    // The three-day series runs right to left so sorting for scrubbing would reverse its data.
     let chart = r#"
 {"op":"init","id":"reading","title":"Reading"}
 {"op":"cell","id":"days","kind":"number","value":2}
 {"op":"cell","id":"count","kind":"number","value":20}
-{"op":"series","id":"minutes","var":"day","from":1,"to":"days","max":3,"x":"day","y":"day == 2 ? count : day * 10"}
+{"op":"series","id":"minutes","var":"day","from":1,"to":"days","max":3,"x":"days == 3 ? 4 - day : day","y":"day == 2 ? count : day * 10"}
 {"op":"node","id":"plot","parent":"root","kind":"chart","mark":"line","series":"minutes"}
 {"op":"done"}
 "#;

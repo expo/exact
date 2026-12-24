@@ -97,6 +97,7 @@ private func runExactSduiUiTests() {
     if let installed { expect(pans[0] === installed, "reuse the chart pan") }
     installed = pans[0]
     let points = vector.accessibilityChartDescriptor?.series.first?.dataPoints
+    expect(points?.map { $0.xValue.__number } == [3, 2, 1], "days in series order")
     expect(points?.map { $0.yValue?.__number } == [10, Double(count), 30], "accessible counts")
     let labels = views.compactMap { $0 as? UILabel }
     expect(!labels.contains { $0.text == "2: 20" }, "clear a stale callout")

@@ -81,6 +81,7 @@ fn slider_driven_amortization_chart_lowers_and_scrubs_with_zero_engine_wakes() {
 #[test]
 fn all_six_declarative_chart_marks_emit_valid_runtime_vectors() {
     let pts: Vec<SeriesPoint> = (1..=8)
+        .rev()
         .map(|i| SeriesPoint {
             x: i as f64,
             y: (i * 100) as f64,
