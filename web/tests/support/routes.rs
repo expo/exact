@@ -643,13 +643,14 @@ impl Trace {
                     if let Vm::Record(f) = v {
                         json!([
                             if let Vm::Number(n) = f[0] { n } else { 0. },
-                            f[1].as_str().unwrap()
+                            f[1].as_str().unwrap(),
+                            matches!(f[2], Vm::Bool(true))
                         ])
                     } else {
-                        json!([0, ""])
+                        json!([0, "", false])
                     }
                 })
-                .unwrap_or(json!([0, ""]));
+                .unwrap_or(json!([0, "", false]));
         }
     }
 
