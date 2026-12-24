@@ -220,17 +220,21 @@ where
         // A structural change can replace a guard without touching the root.
         #[cfg(exact_host_appkit)]
         let direct = direct && !history;
-        if direct && !structural && !self.view.status.routed() {
+        if direct && !structural {
             if let (Some(change), Some(last)) = (change.as_mut(), &mut self.view.last) {
                 let original = change.updated.len();
-                if let Some(mut staged) = sites.update_in_place::<EDITS>(
+                let scene = self.view.scene.snapshot();
+                let numbers = &self.view.numbers;
+                let native = (scene, &entries.pushed);
+                let staged = sites.update_in_place(
                     core,
-                    &self.view.numbers,
+                    numbers,
                     last,
                     &mut change.updated,
-                    self.view.scene.snapshot(),
-                    &entries.pushed,
-                )? {
+                    EDITS,
+                    native,
+                )?;
+                if let Some(mut staged) = staged {
                     let stacking_updates = core::mem::take(&mut staged.stacking_updates);
                     let next = self.view.scene.publish_projected_delta(
                         last,
@@ -267,7 +271,9 @@ where
                         let scene = self.view.scene.snapshot();
                         if let Some(fresh) = fresh_stacking.take_if(|_| {
                             direct
-                                && (!sites.navigation || built.stage_nav(last, pushed, plan, scene))
+                                && (const { SELECT & exact_core_plan::NATIVE_BAR == 0 }
+                                    || !sites.navigation
+                                    || built.stage_nav(last, pushed, scene))
                                 && (!sites.dialogs || built.stage_menus(last, scene))
                         }) {
                             #[cfg(not(target_os = "android"))]
@@ -327,8 +333,8 @@ where
                         let tables = &mut next.tables;
                         let items = Some(tables.items.as_slice());
                         sites.publish_scene_wide(core, &numbers, items, &mut tables.sides);
-                        if sites.navigation {
-                            sites.publish_tab_bars(&core.reader(), &numbers, tables);
+                        if let Some(nav) = &next.nav {
+                            sites.publish_tab_bars(&core.reader(), &numbers, tables, nav.tabbed);
                         }
                         if let Some(fresh) = fresh_stacking {
                             sites.update_stacking_inputs(&mut next, &removed_slots, fresh);
@@ -551,11 +557,12 @@ where
         if let (Some(mut updates), Some(last)) = (updates, &self.view.last) {
             #[cfg(test)]
             let before = self.view.numbers.clone();
-            let staged = self.view.sites.update_in_place::<EDITS>(
+            let staged = self.view.sites.update_in_place(
                 core,
                 &self.view.numbers,
                 last,
                 &mut updates,
+                EDITS,
             )?;
             if let Some(mut staged) = staged {
                 #[cfg(test)]
