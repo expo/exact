@@ -51,13 +51,17 @@ pub(crate) fn is_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
 }
 
 /// Whether a page that another can cover, or the tab panel around it, stands in the flow. An
-/// absolute or fixed box takes no room there. A page that is a part of a table collapses in it,
-/// and a split places its own panes.
+/// absolute or fixed box takes no room there. A page that is a part of a table collapses in it.
 pub(crate) fn page_in_flow(plan: &Plan) -> bool {
     use exact_kernel_style::{PropId, StyleId};
     *plan.facts.page_in_flow.get_or_init(|| {
-        if !crate::routes::joined(plan) || crate::routes::split::selected(plan) {
+        if !crate::routes::joined(plan) {
             return false;
+        }
+        // A shared component that a declared split shows gets its key from the publisher.
+        let shared = |site| crate::routes::split::visit_depth(plan, &site).is_some();
+        if plan.component_uses.iter().any(shared) {
+            return true;
         }
         plan.nodes.iter().enumerate().any(|(site, node)| {
             let table = || {
@@ -81,11 +85,15 @@ pub(crate) fn hold_pages(plan: &Plan) -> &'static str {
     pick(
         page_in_flow(plan),
         "if(r._nav!==nav){r._nav=nav;\
-         for(const n of r.querySelectorAll('[data-route-pane]')){const s=getComputedStyle(n);\
+         for(const n of r.querySelectorAll('[data-route-pane],[data-route-top]')){const s=getComputedStyle(n);\
          if(s.position!=='fixed'){n._held=`;--exact-page-w:${s.width};--exact-page-h:${s.height}`;\
          if(n.inert)n.style.cssText+=n._held;}}}",
     )
 }
+/// The box of a covered page: out of the flow and out of the scroll range, in the size that it had.
+pub(crate) const COVERED_BOX: &str = "position:fixed!important;\
+    width:var(--exact-page-w,revert-layer)!important;\
+    height:var(--exact-page-h,revert-layer)!important";
 // The patch has just written the page's styles again.
 const HOLD_SIZE: &str = "if(row.inert&&node._held)node.style.cssText+=node._held;";
 
@@ -174,10 +182,7 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
             // `fixed` keeps a covered page out of the scroll range as well. Until the script
             // knows its size, it is as wide as the window and as high as its styles say.
             css.push_str(&format!(
-                "@layer{{:where({covered}){{inset-inline:0}}\
-                 {covered}{{position:fixed!important;\
-                 width:var(--exact-page-w,revert-layer)!important;\
-                 height:var(--exact-page-h,revert-layer)!important}}}}"
+                "@layer{{:where({covered}){{inset-inline:0}}{covered}{{{COVERED_BOX}}}}}"
             ));
             if tabs {
                 css.push_str(&format!(

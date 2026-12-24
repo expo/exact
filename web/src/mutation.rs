@@ -1017,7 +1017,11 @@ pub(crate) fn script(
             )?);
         }
         routes.push_str(&runtime);
-        inert = format!("if(!row.split){{{inert}}}");
+        let hold = pick(
+            crate::output::page_in_flow(plan),
+            "if(node._held&&row.attrs['data-route-top']===false)node.style.cssText+=node._held;",
+        );
+        inert = format!("if(!row.split){{{inert}}}{hold}");
     }
     row_hooks
         .attrs
