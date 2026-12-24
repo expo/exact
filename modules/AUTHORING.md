@@ -881,6 +881,97 @@ decoder.dateDecodingStrategy = .millisecondsSince1970
 let word = try decoder.decode(WordSummary.self, from: JSONEncoder().encode(reply))
 ```
 
+### Stream a Swift fetch model
+
+On iOS and macOS 26 or later, expose one [SQLiteData model per window](https://exact.expo.dev/docs/platforms/macos#open-a-persistent-store-while-windows-load).
+Set each target's `minimumOS` to `"26.0"`. Build the example's `WordKit`
+for each target, add `"local/words"` to `packages` and start the account
+before creating the providers. Keep the dependencies' own deployment
+targets. For example, building `PerceptionCore` 2.0.12 at iOS 26 can
+fail on its obsolete `Bindable` declaration. Build the SQLiteData
+dependencies for iOS 16 and link them into `WordKit` at iOS 26.
+
+Use this declaration in `modules/words/module.contract`.
+
+```text
+type WordPage = { rows: string[], total: int, loading: bool, readFailed: bool, failedAttempt: int }
+module:
+  stream words: WordPage latest-value
+  async retryOpen(attempt: int) -> bool
+  async addWord(word: string) -> bool
+```
+
+Use the generated initializer to convert each snapshot. In
+`modules/words/apple/Words.swift`, capture the login once. A delayed
+write from this window must never reach the next login.
+
+```swift
+import ExactAppModules
+import struct ExactModules.CallContext
+import WordKit
+
+final class WordsModule: ExactModule {
+  private weak var account = Account.current
+  private var output: AsyncStream<WordPage>.Continuation?
+
+  func words(context: CallContext) -> AsyncStream<WordPage> {
+    output?.finish()
+    return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+      output = continuation
+      guard let account else { return continuation.finish() }
+      account.observe(continuation, makePage: WordPage.init)
+    }
+  }
+
+  func retryOpen(context: CallContext, args: LocalWords_RetryOpenArgs) async throws -> Bool {
+    guard let account else { throw CancellationError() }
+    return account.retry(args.attempt)
+  }
+
+  func addWord(context: CallContext, args: LocalWords_AddWordArgs) async throws -> Bool {
+    guard let account else { throw CancellationError() }
+    try await account.insert(args.word)
+    return true
+  }
+
+  override func destroy() {
+    output?.finish()
+    output = nil
+  }
+}
+```
+
+Mount one resource per window. Closing it cancels the reader through
+`onTermination`. A fast open can replace the loading snapshot before
+the first frame, so also check `current(page)`.
+
+```contract
+use WordPage, words, retryOpen, addWord from "local/words"
+
+component App:
+  resource page = words() as shape WordPage
+  mutation retried as shape bool
+  mutation added as shape bool
+  action retry:
+    send retried = retryOpen(attempt=page.failedAttempt)
+  action add:
+    send added = addWord(word="oak")
+  view:
+    column:
+      if !current(page) || page.loading:
+        text "Loading"
+      elif page.failedAttempt > 0:
+        button "Retry" press=retry disabled=pending(retried)
+      else:
+        text `Total: ${page.total}`
+        text page.rows.slice(0, 50).join(" ")
+        if page.readFailed:
+          text "Read failed"
+        button "Add oak" press=add
+      if failed(added) || failed(retried):
+        text "Action failed"
+```
+
 ### Rebuild the Swift adapter with the app
 
 On iOS and macOS, a precompiled library can own the query and return
