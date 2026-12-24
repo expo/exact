@@ -109,8 +109,7 @@ fn all_six_declarative_chart_marks_emit_valid_runtime_vectors() {
 }
 
 /// The web's chart draws the same table (`web/src/sdui/chart_tests.rs`).
-/// Each bar is its top and
-/// height in a chart of 200 by 200.
+/// Each bar is its top and height in a chart of 200 by 200.
 #[test]
 fn bars_rise_and_fall_from_zero() {
     let table: serde_json::Value = serde_json::from_str(include_str!("chart_bars.json")).unwrap();
