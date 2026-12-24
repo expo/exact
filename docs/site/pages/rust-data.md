@@ -121,13 +121,12 @@ test "a saved article":
 In the app directory, save the answers, run the test and build the site.
 
 ```sh
-"$EXACT_WEB_BAKE" snapshot . > answers.json
-mv answers.json rust/answers.json
+"$EXACT_WEB_BAKE" snapshot . > answers.json && mv answers.json rust/answers.json
 exact test
 exact --static-web build . --out dist
 ```
 
-Commit `rust/answers.json`, and run the tool again after you change the crate. iOS and Linux read the saved file, and stop with `Rust snapshot failed` when it is missing or older than the code. `exact test` uses the file when there is one, and otherwise runs the crate. The web always runs the crate, so it needs the tool.
+Commit `rust/answers.json`. Run the tool again after you change the crate, its name, or the name, arguments or types of a query. An Exact update can also need fresh answers. A change to the views alone does not. iOS and Linux read the saved file, and stop with `Rust snapshot failed` when it is missing or no longer matches. `exact test` uses the file when there is one, and otherwise runs the crate. The web always runs the crate, so it needs the tool.
 
 ### Limits
 
