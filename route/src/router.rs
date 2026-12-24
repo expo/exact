@@ -250,7 +250,7 @@ impl Router {
         if !stack[at + 1..].iter().all(|e| can_leave(e.id)) {
             return false;
         }
-        stack.truncate(at + 1);
+        stack.truncate((at + 1).max(stack.len() - 1));
         true
     }
 
