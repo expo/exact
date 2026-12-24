@@ -874,12 +874,20 @@ test('vertical Japanese text keeps reading order across columns', async () => {
   const sample = '「今日は、ABCを読む。」';
   writeFileSync(join(app, 'app.contract'), `component App:
   state vertical = true
+  state big = false
+  action grow:
+    big = !big
   action turn:
     vertical = !vertical
   view:
     column width=300:
       text "${sample}" lang="ja" height=130 font-size=20 writing-mode=(vertical ? "vertical-rl" : "horizontal-tb") testId="sample"
-      text "Font size"
+      text align-self="flex-start" height=130 lang="ja" writing-mode=(vertical ? "vertical-rl" : "horizontal-tb") font-size=(big ? 24 : 16) testId="fit":
+        text "「今日は、"
+        strong "ABC"
+        text "を読む。」"
+      text (big ? "${sample}" : "本") writing-mode="vertical-rl" width=96 height=130 flex-shrink=0 overflow="hidden" testId="fixed"
+      button "Font size" press=grow
       button "Turn" press=turn
 `);
   const server = publish(app, 'vertical');
@@ -894,7 +902,17 @@ test('vertical Japanese text keeps reading order across columns', async () => {
       const {width, height} = element.getBoundingClientRect();
       return [width, height, columns[1]?.left < columns[0].left, selection.toString()];
     })).toEqual([300, 130, true, sample]);
+    const fit = page.getByTestId('fit');
+    const mode = () => fit.locator('strong').evaluate(el => getComputedStyle(el).writingMode);
+    expect(await mode()).toBe('vertical-rl');
+    const before = await fit.boundingBox();
+    await page.getByText('Font size').click();
+    expect((await fit.boundingBox()).width).toBeGreaterThan(before.width);
+    const fixed = page.getByTestId('fixed');
+    expect(await fixed.textContent()).toBe(sample);
+    expect(await fixed.boundingBox()).toMatchObject({width: 96, height: 130});
     await page.getByText('Turn').click();
+    expect(await mode()).toBe('horizontal-tb');
     expect(await block.evaluate(el => getComputedStyle(el).writingMode)).toBe('horizontal-tb');
   } finally {
     await page.context().close();

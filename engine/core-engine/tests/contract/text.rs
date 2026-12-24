@@ -1359,7 +1359,9 @@ fn writing_mode_and_font_changes_match_a_fresh_measurement() {
     step = step + 1
   view:
     column width=300:
-      text "XXXXXXXXXXXXXXXXXXXX" testId="sample" align-self="flex-start" height=130 writing-mode=(step == 0 ? "horizontal-tb" : "vertical-rl") font-size=(step < 2 ? 20 : 30)
+      text testId="sample" align-self="flex-start" height=130 writing-mode=(step == 0 ? "horizontal-tb" : "vertical-rl") font-size=(step < 2 ? 20 : 30):
+        text "XXXXXXXXXX"
+        strong "XXXXXXXXXX"
       button "Advance" testId="next" press=advance
 "#)).unwrap()
     };
