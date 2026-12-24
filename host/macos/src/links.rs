@@ -881,7 +881,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
             "    area.applyPlainStyle(font, color)\n"
         },
         "    let growing = hints?.contentSizing == 1\n",
-        optional(selected.growing_textarea, "    area.growsWithContent = growing\n"),
+        optional(selected.growing_textarea, "    area.growingHeight = growing ? CGFloat(node.height) : nil\n"),
         r#"    applyMacFieldBox(areaScroll, node, snapshot, dark, growing: growing)
     if macFieldSettled(host, node) { area.applyControlledValue(snapshot.text(id)) }
     if area.alignment != alignment { area.alignment = alignment }

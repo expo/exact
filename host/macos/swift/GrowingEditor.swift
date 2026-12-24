@@ -1,25 +1,38 @@
 class MacGrowingArea: MacGrowingBase {
-  var growsWithContent = false
-
-  // The scroll view sets minSize to the clip size after insets. TextKit
-  // can round a fitting document up to the next whole point.
-  private func roundedPastClip(_ height: CGFloat) -> Bool {
-    guard growsWithContent else { return false }
-    let available = minSize.height
-    return available > 0 && height > available && height - available <= 1
-  }
-
-  override func setFrameSize(_ newSize: NSSize) {
-    var size = newSize
-    if roundedPastClip(size.height) { size.height = minSize.height }
-    super.setFrameSize(size)
-  }
-
-  // When only the clip grows, TextKit may keep the old document frame.
-  override var minSize: NSSize {
+  // Two scene heights can snap to the same clip. Recheck the document even
+  // if AppKit leaves both the clip and the proposed document size alone.
+  var growingHeight: CGFloat? {
     didSet {
-      if roundedPastClip(frame.height) { setFrameSize(frame.size) }
+      if growingHeight != oldValue { refit() }
     }
+  }
+
+  override var minSize: NSSize {
+    didSet { refit() }
+  }
+
+  private func refit() {
+    let size = fitted(frame.size)
+    if size != frame.size { super.setFrameSize(size) }
+  }
+
+  override func setFrameSize(_ size: NSSize) {
+    super.setFrameSize(fitted(size))
+  }
+
+  private func fitted(_ size: NSSize) -> NSSize {
+    let visible = minSize.height
+    guard let growingHeight, visible > 0, size.height >= visible, size.height <= visible + 1,
+      let used = textLayoutManager?.usageBoundsForTextContainer.height,
+      let insets = enclosingScrollView?.contentView.contentInsets
+    else { return size }
+    // TextKit rounds the document up. Compare its unrounded extent, including
+    // padding, with the space the scene granted before snapping either edge.
+    let content = used + 2 * textContainerInset.height
+    guard content < visible + 1 else { return size }
+    let limit = growingHeight - insets.top - insets.bottom
+    let height = content <= max(visible, limit) ? visible : max(size.height, ceil(content))
+    return NSSize(width: size.width, height: height)
   }
 
   // Layout already owns the frame. TextKit owns the document and scrolls
