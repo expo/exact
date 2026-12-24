@@ -79,3 +79,22 @@ fn standalone_action_checks_the_length_of_text_calls() {
     });
     compare_records(scratch.path(), &records);
 }
+
+#[test]
+#[ignore = "Chrome compares all three calendar units with the runner across the spring clock change."]
+fn standalone_action_calendar_diff() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (source, ids) = crate::expr_tests::days::calendar();
+    let reads = ids.iter().map(String::as_str).collect::<Vec<_>>();
+    let to = "2026-03-09";
+    let case = Case {
+        event: Some(Event::Input(to.into())),
+        browser_event: json!({"kind":"edit", "value":to}),
+        ..press("calendar", &source, &reads)
+    };
+    let record = read_case(scratch.path(), case);
+    drive_browser(
+        scratch.path(),
+        &json!({"zone":"America/New_York","records":[record]}),
+    );
+}

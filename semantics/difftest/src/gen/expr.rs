@@ -627,7 +627,7 @@ impl Gen<'_> {
                 }
             };
             let (a, b) = (date(self), date(self));
-            let unit = *self.rng.pick(&["\"years\"", "\"months\""]);
+            let unit = *self.rng.pick(&["\"years\"", "\"months\"", "\"days\""]);
             format!("calendarDiff({a}, {b}, {unit})")
         }
     }

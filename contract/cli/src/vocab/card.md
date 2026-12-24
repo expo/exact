@@ -19,7 +19,7 @@ Look up: `contract vocab <name> …`; list: `--all`.
 
 ## functions
 at: xs.at(i) -> T?  (-1 is last)
-calendarDiff: calendarDiff(from, to, "years"|"months") -> number?  (whole; YYYY-MM-DD)
+calendarDiff: calendarDiff(from, to, "years"|"months"|"days") -> number?  (YYYY-MM-DD)
 concat: xs.concat(ys) -> T[]
 filter: xs.filter(x => bool) -> T[]
 flat: xs.flat() -> T[]

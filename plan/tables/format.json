@@ -2094,9 +2094,9 @@
     },
     {
       "name": "calendarDiff",
-      "params": ["string", "string", "\"years\" | \"months\""],
+      "params": ["string", "string", "\"years\" | \"months\" | \"days\""],
       "returns": "option<number>",
-      "_comment": "@ref LLP 1102 §0, §3.4: the whole calendar years or months from the first ISO date (`YYYY-MM-DD`, proleptic Gregorian, years 0 through 9999) to the second, counted as an age is: a period completes when the later date's month and day reach the earlier date's (years compare month then day, months compare the day), so a Feb 29 start completes a year on Mar 1 of a common year and a Jan 31 start completes a month on Mar 1, as the web's `Temporal.PlainDate.prototype.until` counts with `largestUnit` `\"years\"` or `\"months\"` (date-fns' `differenceInMonths` differs: it lets a month's last day complete a month). When the second date is earlier, the count from it to the first, negated. `none` when either is not a valid `YYYY-MM-DD` date."
+      "_comment": "@ref LLP 1102 §0, §3.4: whole calendar days, months or years between two Gregorian dates (`YYYY-MM-DD`, years 0000 through 9999). Days count date boundaries. A month completes when the later day reaches the earlier day, a year when the month and day do. When the second date is earlier, the count from it to the first, negated. `none` when either is not a valid `YYYY-MM-DD` date."
     },
     {
       "name": "toFixed",

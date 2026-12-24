@@ -38,7 +38,7 @@ others are called as functions.
 | `ceil(n)` | Number; `Math.ceil` | `ceil(2.1)` is `3` |
 | `round(n)` | Number; JavaScript's `Math.round`: a half rounds up (`round(2.5)` is 3, `round(-2.5)` is -2), not away from zero. Two decimals is `round(v * 100) / 100` | `round(2.5)` is `3` |
 | `parseNumber(text)` | `option<number>`; `some` for a decimal numeral in the text, trimmed as `trim` does: an optional sign, digits with an optional fraction or a fraction alone, an optional exponent (`" 12.5 "`, `"-3"`, `".5"`, `"1e3"`), the nearest double as `Number()` reads it; `none` for anything else (`""`, `"12px"`, `"0x1F"`, `"1_000"`, `"Infinity"`), past the largest finite, or a nonzero numeral that rounds to zero | `parseNumber(" 12.5 ")` is `some(12.5)` |
-| `calendarDiff(from, to, "years" or "months")` | `option<number>`; whole years or months from one `YYYY-MM-DD` date to another, counted as an age is: a period completes when `to`'s month and day reach `from`'s (months compare the day), so a Feb 29 start completes a year on Mar 1 of a common year and a Jan 31 start a month on Mar 1, as Temporal's `PlainDate.until` counts with `largestUnit` `"years"` or `"months"`. When `to` is earlier, the count back, negated; `none` when either is not a real date | `calendarDiff("1990-05-10", "2026-05-09", "years")` is `some(35)` |
+| `calendarDiff(from, to, "years" or "months" or "days")` | `option<number>` counting whole periods between two Gregorian `YYYY-MM-DD` dates in years 0000–9999. Days count date boundaries regardless of clock changes. A month completes when the later day reaches the earlier day, a year when the month and day do. A Feb 29 start completes a year on Mar 1 of a common year. Reversing the keys negates the result. An invalid key gives `none`. | `calendarDiff("2026-03-07", "2026-03-09", "days")` is `some(2)` |
 | `max(a, b)` | Number | `max(3, 7)` is `7` |
 | `min(a, b)` | Number | `min(3, 7)` is `3` |
 | `sin(rad)` | Number; `Math.sin`, CSS's `sin()`. The native runners' `libm` gives the same bits on every target; the web's `Math.sin` may differ in the last bits | `sin(0)` is `0` |
@@ -273,7 +273,7 @@ Exact 3 runtimes do not yet execute all of them:
   locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `sin`, `cos`, `depth`, `params`,
-  `formatDecimal`, `calendarDiff`, `elementFromPoint`,
+  `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint`, and `sharedFiles`.
   Live `formatNumber` calls support all four styles, including an optional
   fraction digit count for `"decimal"`. Like `formatTime`, `formatDate` and

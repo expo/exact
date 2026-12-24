@@ -5,7 +5,7 @@ fn calls_and_declarations(script: &str, fixture: &str) -> Vec<String> {
     for name in Helper::ALL
         .iter()
         .copied()
-        .filter_map(name)
+        .filter_map(Helper::name)
         .chain(["urlEncode", "$dataObject"])
     {
         if !script.contains(&format!("{name}(")) {
@@ -18,35 +18,6 @@ fn calls_and_declarations(script: &str, fixture: &str) -> Vec<String> {
         }
     }
     missing
-}
-
-fn name(helper: Helper) -> Option<&'static str> {
-    Some(match helper {
-        Helper::Equal => "equal",
-        Helper::Slice => "$slice",
-        Helper::Number => "$num",
-        Helper::Parsed => "$parsed",
-        Helper::Fixed => "$fixed",
-        Helper::Decimal => "$decimal",
-        Helper::Styled => "$styled",
-        Helper::Range => "$range",
-        Helper::Date => "$date",
-        Helper::Day => "$day",
-        Helper::Time => "$time",
-        Helper::Sort => "$sort",
-        Helper::EscapeHtml => "$escapeHtml",
-        Helper::Data => "$dataValue",
-        Helper::SelectIds
-        | Helper::StringExtent
-        | Helper::CheckedConcat
-        | Helper::CheckedText
-        | Helper::CheckedJoin
-        | Helper::CheckedList
-        | Helper::RangeLimit
-        | Helper::InvalidLength
-        | Helper::Finite
-        | Helper::FiniteParts => return None,
-    })
 }
 
 #[test]
@@ -64,6 +35,7 @@ fn generated_dataset_expressions_carry_their_helpers() {
                 Helper::Decimal => r#"formatNumber(count, "decimal")"#,
                 Helper::Styled => r#"formatNumber(count, "percent")"#,
                 Helper::Range => "range(count).length",
+                Helper::CalendarDiff => r#"calendarDiff(slug, "2026-01-01", "days")"#,
                 Helper::Date => r#"formatDate(count, 0, "iso")"#,
                 Helper::Day => r#"formatDay(count, 0, 0, "section")"#,
                 Helper::Time => r#"formatTime(count, 60, "short")"#,

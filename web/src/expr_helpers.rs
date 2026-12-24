@@ -122,12 +122,44 @@ helpers! {
     Finite => include_str!("finite.js"),
     FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
+    CalendarDiff => include_str!("calendar-diff.js"),
     Date => include_str!("format-date.js"),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
 }
 
 impl Helper {
+    #[cfg(test)]
+    pub(crate) fn name(self) -> Option<&'static str> {
+        Some(match self {
+            Helper::Equal => "equal",
+            Helper::Slice => "$slice",
+            Helper::Number => "$num",
+            Helper::Parsed => "$parsed",
+            Helper::Fixed => "$fixed",
+            Helper::Decimal => "$decimal",
+            Helper::Styled => "$styled",
+            Helper::Range => "$range",
+            Helper::CalendarDiff => "$calendarDiff",
+            Helper::Date => "$date",
+            Helper::Day => "$day",
+            Helper::Time => "$time",
+            Helper::Sort => "$sort",
+            Helper::EscapeHtml => "$escapeHtml",
+            Helper::Data => "$dataValue",
+            Helper::SelectIds
+            | Helper::StringExtent
+            | Helper::CheckedConcat
+            | Helper::CheckedText
+            | Helper::CheckedJoin
+            | Helper::CheckedList
+            | Helper::RangeLimit
+            | Helper::InvalidLength
+            | Helper::Finite
+            | Helper::FiniteParts => return None,
+        })
+    }
+
     pub(crate) const fn measure_value() -> &'static str {
         measure_value!()
     }
@@ -162,6 +194,7 @@ pub(crate) fn call_form(
         Stdlib::ToFixed => Some(Fixed),
         Stdlib::FormatNumber => Some(Decimal),
         Stdlib::Range => Some(Range),
+        Stdlib::CalendarDiff => Some(CalendarDiff),
         Stdlib::FormatTime => Some(Time),
         Stdlib::FormatDate => Some(Date),
         Stdlib::FormatDay => Some(Day),

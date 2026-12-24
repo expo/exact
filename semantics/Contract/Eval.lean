@@ -336,8 +336,8 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
   -- LLP 1102 §3.1, §3.4: a number or a date difference read from text.
   | "parseNumber", [.str s] => .ok (match Str.parseNumber s with | .some n => .some (.num n) | .none => .none)
   | "calendarDiff", [.str a, .str b, .str u] =>
-    if u = "years" ∨ u = "months" then
-      .ok (match Str.calendarDiff a b (u = "months") with
+    if u = "years" ∨ u = "months" ∨ u = "days" then
+      .ok (match Str.calendarDiff a b u with
         | .some n => .some (.num (if n < 0 then -(F64.ofNat n.natAbs) else F64.ofNat n.natAbs))
         | .none => .none)
     else .error (.unsupported "`calendarDiff` of a unit it does not take")

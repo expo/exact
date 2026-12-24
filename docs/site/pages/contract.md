@@ -1072,6 +1072,7 @@ The middle line shows “Today” because `formatDay` compares `shown` with itse
 
 | Function | Result |
 | --- | --- |
+| `calendarDiff(from, to, unit)` | Count whole `"days"`, `"months"` or `"years"` between two day keys. The count is negative for an earlier end date. An invalid key gives `none`. |
 | `formatDate(ms, offset, style)` | The date. Styles: `"medium"`, `"month-year"`, `"month-day"` and `"iso"` (`2026-03-14`, a key for the day). |
 | `formatDay(then, now, offset, style)` | "Today", "Yesterday", "Tomorrow" or the date. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
 | `formatTime(ms, offset, style)` | The time of day. Styles: `"short"` and `"2-digit"`. |

@@ -198,6 +198,7 @@ fn a_field_s_number_an_age_and_an_iso_day() {
     let src = r#"component App
   state field = " 12.5 "
   state born = "2024-02-29"
+  derive days = match calendarDiff("2026-03-07", "2026-03-09", "days") { case some(n) => n.toString(), case none => "?" }
   derive amount = match parseNumber(field) { case some(n) => n, case none => 0 }
   derive age = match calendarDiff(born, "2025-02-28", "years") { case some(n) => n.toString(), case none => "?" }
   action type(s: string)
@@ -206,6 +207,7 @@ fn a_field_s_number_an_age_and_an_iso_day() {
     column
       text `${round(amount)} ${ceil(amount)} ${round(-amount)}` testId="amount"
       text age testId="age"
+      text days testId="days"
 "#;
     let plan = contract::compile(src).unwrap();
     assert_eq!(crate::exact_runner::uses(&plan).to_string(), "");
@@ -218,6 +220,7 @@ fn a_field_s_number_an_age_and_an_iso_day() {
     )
     .unwrap();
     assert_eq!(text(&r, "amount"), "13 13 -12");
+    assert_eq!(text(&r, "days"), "2");
     assert_eq!(text(&r, "age"), "0", "Feb 29 completes a year on Mar 1");
     r.act("type", vec![Value::str("12px")]).unwrap();
     assert_eq!(text(&r, "amount"), "0 0 0");
@@ -236,11 +239,15 @@ fn a_field_s_number_an_age_and_an_iso_day() {
     assert_eq!(text(&r, "x"), "2026-09-21");
     // A unit is a listed literal, as a style is.
     let e = contract::compile(
-        "component A\n  view\n    text (calendarDiff(\"2024-01-01\", \"2025-01-01\", \"days\") == none).toString()\n",
+        "component A\n  view\n    text (calendarDiff(\"2024-01-01\", \"2025-01-01\", \"weeks\") == none).toString()\n",
     )
     .unwrap_err();
     assert_eq!(e.id, "type-format-style", "{e}");
-    assert!(e.message.contains(r#"one of `"years"`, `"months"`"#), "{e}");
+    assert!(
+        e.message
+            .contains(r#"one of `"years"`, `"months"`, `"days"`"#),
+        "{e}"
+    );
     let e =
         contract::compile("component A\n  view\n    text round(\"2\").toString()\n").unwrap_err();
     assert_eq!(e.id, "type-argument", "{e}");

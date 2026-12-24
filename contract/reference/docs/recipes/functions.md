@@ -20,7 +20,7 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `formatDate(msOrDayKey, offset, "medium"|"month-year"|"month-day"|"iso")` ·
   `formatTime(ms, offset, "short"|"2-digit")` ·
   `formatDay(then, now, offset, "day"|"list"|…)` ·
-  `calendarDiff(from, to, "years"|"months")` · `t("key", name=value)`.
+  `calendarDiff(from, to, "years"|"months"|"days")` · `t("key", name=value)`.
 - **Time:** `performanceNow()`, ms since launch; the date is
   `time.epochAtZero + performanceNow()` ([dates and days](dates-and-days.md)).
 - **Routes:** `push(nav, location)` · `replace(nav, location)` · `back(nav)` ·

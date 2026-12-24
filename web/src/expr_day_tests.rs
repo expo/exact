@@ -103,3 +103,46 @@ fn day_labels_match_the_runner() {
     let failures = bytes("expr_days", &html);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+pub(crate) fn calendar() -> (String, Vec<String>) {
+    let mut source = String::from(
+        r#"fn show(n: number?) -> string = match n { case some(v) => v.toString(), case none => "none" }
+component App:
+  state day = "2024-02-29"
+  action edit(s: string):
+    day = s
+  view:
+    main:
+      input value=day input=edit aria-label="Day" testId="run"
+"#,
+    );
+    let mut ids = Vec::new();
+    for date in [
+        "2024-02-29",
+        "2025-02-28",
+        "2025-03-01",
+        "2028-02-29",
+        "2024-01-31",
+        "2024-03-01",
+        "2024-04-30",
+        "1990-06-15",
+        "2026-06-14",
+        "2026-06-15",
+        "0000-01-01",
+        "9999-12-31",
+        "2025-02-29",
+        "2024-13-01",
+        "2024-1-01",
+        "",
+        "2026-03-07",
+    ] {
+        for unit in ["days", "months", "years"] {
+            let id = format!("case{}", ids.len());
+            source.push_str(&format!(
+                "      text show(calendarDiff(\"{date}\", day, \"{unit}\")) testId=\"{id}\"\n"
+            ));
+            ids.push(id);
+        }
+    }
+    (source, ids)
+}
