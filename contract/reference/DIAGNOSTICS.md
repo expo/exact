@@ -5195,6 +5195,12 @@ component Nested:
 3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`
 ```
 
+### `route-guard-next-type`
+
+```text
+guard on route `…` redirects to `…` and passes the refused address in its query `next`, so `next` must be a `string` and not `…`. Rename the query if it means something else
+```
+
 ### `route-guard-pending-pure`
 
 ```contract
