@@ -461,6 +461,7 @@ pub(super) fn dynamic(
     let mut page = projection::Page::default();
     page.cold = document.cold;
     page.stamp_keys = document.stamp_keys;
+    page.window_baked = document.window_baked;
     page.deferred_href = document.deferred_href;
     crate::routes::script(&cold_plan, &mut page, &mut local)?;
     crate::control::activate(&cold_plan, &mut page)?;

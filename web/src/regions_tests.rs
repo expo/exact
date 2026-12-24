@@ -69,6 +69,7 @@ component App:
     let read = |path: &str| fs::read_to_string(dir.path().join("out").join(path)).unwrap();
     let continuation = built.result["regions"]["continuation"].as_str().unwrap();
     for (path, published, adopts) in [
+        ("routes/1.html", true, true),
         // This list is empty in the markup, so its first script has nothing to adopt.
         ("index.html", false, false),
         (continuation.trim_start_matches('/'), false, true),
