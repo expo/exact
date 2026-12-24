@@ -2334,7 +2334,7 @@ output = '''
 [[operation]]
 verb = "lsp"
 summary = "Serve Contract editors over standard input and output."
-description = "Speaks the Language Server Protocol. With --json, prints capabilities and exits."
+description = "Speaks the Language Server Protocol. Use --json for capabilities."
 handler = "crate::ops::lsp::run"
 hosts = []
 side_effects = []

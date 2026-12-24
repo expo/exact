@@ -1683,7 +1683,7 @@ exact lsp: Serve Contract editors over standard input and output.
 
 Usage: exact lsp
 
-Speaks the Language Server Protocol. With --json, prints capabilities and exits.
+Speaks the Language Server Protocol. Use --json for capabilities.
 
 Hosts: none; it takes no host.
 Target: none.
