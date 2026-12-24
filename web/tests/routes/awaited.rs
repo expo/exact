@@ -35,7 +35,7 @@ fn without_digest(site: &std::path::Path, files: &Value) -> Vec<Value> {
     let rows = files.as_array().unwrap().iter();
     let name = |row: &Value| row["file"].as_str().unwrap().to_owned();
     let read = |row| std::fs::read_to_string(site.join(name(row))).unwrap();
-    let key = "KEPT_ALL+'";
+    let key = "KEPT_PRE='exact:kept:v1:";
     let module = name(rows.clone().find(|row| read(row).contains(key)).unwrap());
     let module = &module["regions/".len()..module.len() - ".js".len()];
     rows.map(|row| {
