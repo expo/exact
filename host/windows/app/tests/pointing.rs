@@ -382,6 +382,22 @@ fn seeded_keys_move_a_long_list_whose_next_stop_is_not_mounted() {
 }
 
 #[test]
+fn seeded_keys_rest_on_the_rows_of_a_list_that_holds_them_all() {
+    let mut display = open(
+        r##"component App:
+  view:
+    list width="100%" height="100%" listStyle="none" scroll-snap-type="y mandatory":
+      for n in range(9) key=n:
+        box width=200 height=100 flex-shrink=0 scroll-snap-align="start"
+"##,
+    );
+    for (name, offset) in [("ArrowDown", 100.), ("End", 700.), ("ArrowUp", 600.)] {
+        send(&mut display, Stroke(name, Default::default(), false));
+        assert_eq!(offsets(&display).1, offset, "{name}");
+    }
+}
+
+#[test]
 fn seeded_a_key_goes_on_from_the_control_that_the_focus_shows() {
     let mut display = open(
         r##"component App:
