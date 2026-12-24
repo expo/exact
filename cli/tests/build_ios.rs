@@ -105,6 +105,34 @@ fn dev_ios_once_preserves_the_simulator_selection_hint() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn dev_ios_selects_a_simulator_for_the_meter_provider() {
+    let dir = dev_ios_fixture();
+    let app = dir.path();
+    let created = Command::new(exact_bin())
+        .current_dir(app)
+        .args(["module", "new", "meter"])
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let guide = include_str!("../../modules/AUTHORING.md");
+    let start = guide.find("use read from \"local/meter\"").unwrap();
+    let (source, _) = guide[start..].split_once("```").unwrap();
+    fs::write(app.join("app.contract"), source).unwrap();
+    for once in [false, true] {
+        let mut command = dev_ios(app, "missing");
+        if once {
+            command.arg("--once");
+        }
+        let output = command.args(["--port", "0"]).output().unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(3), "{result}");
+        let message = result["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("simulator matches `missing`"), "{message}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn dev_ios_identifies_both_web_build_results() {
     let dir = dev_ios_fixture();
     let app = dir.path();
@@ -1262,6 +1290,9 @@ fn seeded_catalogue_and_stamper_agree_on_every_template_row() {
 #[path = "build_ios/data_actor.rs"]
 mod data_actor;
 
+#[path = "build_ios/protocol.rs"]
+mod protocol;
+
 fn frame_health_app(dir: &Path, mode: &str) {
     fs::write(
         dir.join("app.contract"),
@@ -1439,52 +1470,4 @@ component App:
         serde_json::json!({"action": "/box/missing", "params": {"text": "score"}});
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     refuses("check ios", "action");
-}
-
-#[test]
-fn seeded_protocol_handler_requires_a_declared_query_parameter() {
-    let app = TempDir::new().unwrap();
-    let manifest = serde_json::json!({
-        "app": {"id": "org.example.orders", "name": "Orders"},
-        "protocol_handlers": [{"protocol": "orders", "url": "/open?source=%s"}]
-    });
-    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
-    for (destination, problem) in [
-        (r#"order "/open""#, Some("UnknownParameter")),
-        (r#"order "/open" ?source: int = 0"#, Some("Type")),
-        (r#"notfound ?source: string = """#, Some("notfound")),
-        (r#"order "/open" ?source: string = """#, None),
-    ] {
-        let source = format!(
-            r#"routes nav
-  home "/"
-  {destination}
-component App
-  view
-    text top(nav).name
-"#
-        );
-        fs::write(app.path().join("app.contract"), source).unwrap();
-        for host in ["ios", "macos", "android"] {
-            let check = ["check".into(), host.into()];
-            let plan = ["build".into(), host.into(), "--plan".into()];
-            for args in [check.as_slice(), plan.as_slice()] {
-                let out = exact_cli::run(args, app.path());
-                let Some(reason) = problem else {
-                    assert_eq!(out.exit_code, 0, "{args:?}: {:?}", out.findings);
-                    continue;
-                };
-                let expected = ["protocol_handlers", "orders", "/open?source=%s", reason];
-                assert!(
-                    out.exit_code != 0
-                        && out
-                            .findings
-                            .iter()
-                            .any(|f| expected.iter().all(|part| f.message.contains(part))),
-                    "{args:?}: {:?}",
-                    out.findings
-                );
-            }
-        }
-    }
 }
