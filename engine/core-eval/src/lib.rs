@@ -28,7 +28,9 @@ pub mod lists;
 pub use exact_core_route as routes;
 mod shared;
 pub mod strings;
-pub use shared::{shares, Shareable, Shared};
+#[cfg(exact_shared_derives)]
+pub use shared::Shareable;
+pub use shared::{shares, Shared};
 
 /// Format a number as JavaScript's `String(n)` (ECMA-262 §6.1.6.1.20).
 pub fn format_number(n: f64) -> String {
@@ -447,11 +449,13 @@ pub trait Scope {
     }
     /// A derive's lowered body, which the scope that owns the plan's derives holds.
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>>;
-    /// What each derive reads, in a scope whose frames can hold values.
+    /// Which expressions this session can share.
+    #[cfg(exact_shared_derives)]
     fn shareable(&self) -> Option<&Shareable> {
         None
     }
     /// The values held in the frame of `region`, or at the root for derives that read no frame.
+    #[cfg(exact_shared_derives)]
     fn values(&mut self, _region: Option<u32>) -> Option<&mut Shared> {
         None
     }
@@ -821,7 +825,9 @@ struct Fuel {
     lists: usize,
     calls: usize,
     /// The deepest derive call since the innermost shared body began.
+    #[cfg(exact_shared_derives)]
     deepest: usize,
+    #[cfg(exact_shared_derives)]
     inputs: Option<Vec<shared::Input>>,
 }
 
@@ -876,6 +882,7 @@ pub mod op {
         let slot = f.index(s, f.plan.slots.len())?;
         if f.depth != 0 {
             if let Some(owner) = f.plan.slot(SlotsId(slot)).owner {
+                #[cfg(exact_shared_derives)]
                 f.fuel.record(shared::Input::Slot(SlotsId(slot)));
                 let region = f.plan.arm(owner).region.0;
                 if !f.scope.cut(Some(region)).is_some_and(|cut| cut >= f.cut) {
@@ -923,6 +930,7 @@ pub mod op {
     ) -> Result<Value, Trap> {
         if let Some(row) = f.plan.unsettled_body(derive) {
             if let Some(prop_val) = f.scope.component_prop(f.plan, derive, pc, f.depth)? {
+                #[cfg(exact_shared_derives)]
                 f.fuel.record(shared::Input::Prop(derive));
                 return Ok(prop_val);
             }
@@ -932,11 +940,11 @@ pub mod op {
                 .cut(region)
                 .filter(|cut| *cut >= f.cut)
                 .ok_or(Trap::BadScope { pc, depth: 0 })?;
+            #[cfg(exact_shared_derives)]
             if SHARE {
-                shared::read(f, derive, region, cut, |f| derive_body(f, derive, cut, pc))
-            } else {
-                derive_body(f, derive, cut, pc)
+                return shared::read(f, derive, region, cut, |f| derive_body(f, derive, cut, pc));
             }
+            derive_body(f, derive, cut, pc)
         } else {
             f.scope.derive(derive, pc)
         }
@@ -949,7 +957,10 @@ pub mod op {
         if f.fuel.calls > MAX_CALLS {
             return Err(Trap::CallLimit { pc });
         }
-        f.fuel.deepest = f.fuel.deepest.max(f.depth + 1);
+        #[cfg(exact_shared_derives)]
+        {
+            f.fuel.deepest = f.fuel.deepest.max(f.depth + 1);
+        }
         let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
         // A derive starts above the caller's values and suspended callbacks.
         // A trap discards the entire evaluation, including the borrowed storage.

@@ -521,6 +521,7 @@ fn main() {
         field_defaults,
         functions,
         live,
+        ..
     } = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");

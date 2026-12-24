@@ -815,7 +815,11 @@ fn a_product_links_shared_values_only_for_a_derive_that_can_keep_one() {
         });
         let mut capped = String::new();
         capped_bodies(&mut capped, bodies, shares).unwrap();
+        assert!(exact_plan::code_links::shares_derives(
+            &body_links(&plan, true, true).unwrap()
+        ));
         for links in [emit(&plan).unwrap(), capped] {
+            assert_eq!(exact_plan::code_links::shares_derives(&links), shares);
             assert_eq!(links.contains("op::load_shared_derive"), shares, "{source}");
             assert_eq!(links.contains("op::load_derive"), !shares, "{source}");
         }

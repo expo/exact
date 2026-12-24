@@ -103,6 +103,20 @@ fn a_child_derive_runs_once_for_its_rows() {
 }
 
 #[test]
+fn a_hundred_readers_share_a_computed_prop() {
+    for tier in TIERS {
+        let source = child(
+            "component Child(low: number):\n  view:\n    column:\n      for i in range(100) key=i:\n        text `${low + i}` testId=`t${i}`\n",
+            "      Child(low=sortBy(range(1000).filter(k => k >= n), x => x).at(0) ?? 0)",
+        );
+        let mut pair = Pair::new(&source, tier);
+        assert_eq!(pair.text("t99"), "102");
+        assert_eq!(pair.action("more"), [1, 100], "{tier:?}");
+        assert_eq!(pair.text("t99"), "103");
+    }
+}
+
+#[test]
 fn each_row_keeps_its_own_child_derive() {
     for tier in TIERS {
         let source = child(
@@ -327,8 +341,7 @@ fn a_window_ignores_a_local_behind_a_closed_guard() {
             let node = live.target("add").unwrap();
             live.dispatch(node, EventKind::Press, None).unwrap();
         };
-        let runs = pair.turn(add);
-        assert!(runs[0] <= runs[1], "{tier:?} {runs:?}");
+        assert_eq!(pair.turn(add), [0, 0], "{tier:?}");
         assert_eq!(pair.text("t1"), "4");
         pair.action("more");
         pair.turn(add);

@@ -13,6 +13,7 @@ pub struct Selection {
     pub field_defaults: bool,
     pub functions: bool,
     pub live: bool,
+    pub shared_derives: bool,
 }
 
 impl Selection {
@@ -27,6 +28,7 @@ impl Selection {
             field_defaults: links.contains(code_links::FIELD_DEFAULTS),
             functions: links.contains(code_links::FUNCTIONS),
             live: links.contains(code_links::LIVE_READS),
+            shared_derives: code_links::shares_derives(links),
         }
     }
 }
@@ -45,6 +47,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.live {
         println!("cargo:rustc-cfg=exact_live_reads");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_shared_derives)");
+    if selection.shared_derives {
+        println!("cargo:rustc-cfg=exact_shared_derives");
+    }
     selection
 }
 
@@ -58,6 +64,7 @@ fn readers(plan: &str) -> Selection {
         field_defaults,
         functions,
         live,
+        shared_derives: true,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");

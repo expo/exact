@@ -130,6 +130,7 @@ struct State {
     alias_cells: Vec<exact_core::demand::CellId>,
     bodies: Bodies,
     patched_bodies: BTreeMap<usize, alloc::rc::Rc<[Step]>>,
+    #[cfg(exact_shared_derives)]
     shareable: exact_core_eval::Shareable,
     route_guards: Vec<guards::RouteGuardSpec>,
     settled_guard_resources: BTreeSet<usize>,
@@ -1320,9 +1321,11 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         self.state.derive_runs.set(self.state.derive_runs.get() + 1);
         self.state.bodies.resolve(plan, row.body).ok()
     }
+    #[cfg(exact_shared_derives)]
     fn shareable(&self) -> Option<&exact_core_eval::Shareable> {
         Some(&self.state.shareable)
     }
+    #[cfg(exact_shared_derives)]
     fn values(&mut self, region: Option<u32>) -> Option<&mut exact_core_eval::Shared> {
         region.is_none().then_some(&mut self.shared)
     }

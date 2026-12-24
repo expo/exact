@@ -4,7 +4,9 @@
 extern crate alloc;
 use alloc::{format, string::String, vec, vec::Vec};
 pub mod template;
-use exact_core_eval::{Scope, Shareable, Shared, Trap};
+use exact_core_eval::{Scope, Trap};
+#[cfg(exact_shared_derives)]
+use exact_core_eval::{Shareable, Shared};
 use exact_plan::{Plan, Value};
 struct Region<B = template::ExecBody> {
     subject: B,
@@ -55,6 +57,7 @@ pub(crate) struct Item<'a> {
     track_owned: bool,
     forward_siblings: bool,
     track: Option<&'a dyn Fn(template::WindowRead)>,
+    #[cfg(exact_shared_derives)]
     shared: Shared,
 }
 impl<'a> Item<'a> {
@@ -89,11 +92,13 @@ impl<'a> Item<'a> {
             track_owned: false,
             forward_siblings: false,
             track: None,
+            #[cfg(exact_shared_derives)]
             shared: Default::default(),
         }
     }
 
     /// The region whose at-read derives this frame holds.
+    #[cfg(exact_shared_derives)]
     fn owner(&self) -> Option<u32> {
         self.region
     }
@@ -124,9 +129,11 @@ pub(crate) use forward_reads;
 // Item and component frames share local initialization and sibling ownership.
 macro_rules! forward_frame {
     () => {
+        #[cfg(exact_shared_derives)]
         fn shareable(&self) -> Option<&Shareable> {
             self.outer.shareable()
         }
+        #[cfg(exact_shared_derives)]
         fn values(&mut self, region: Option<u32>) -> Option<&mut Shared> {
             if region.is_some() && region == self.owner() {
                 Some(&mut self.shared)
@@ -254,12 +261,14 @@ pub(crate) struct ComponentFrame<'a> {
     pub(crate) outer: &'a mut dyn Scope,
     pub(crate) track_owned: bool,
     pub(crate) forward_siblings: bool,
+    #[cfg(exact_shared_derives)]
     pub(crate) shared: Shared,
 }
 
 impl ComponentFrame<'_> {
     /// Every use of the def has this region. The nearest frame is the reader's own, because
     /// a component cannot contain itself.
+    #[cfg(exact_shared_derives)]
     fn owner(&self) -> Option<u32> {
         Some(self.carrier_region)
     }
@@ -772,7 +781,9 @@ impl Scope for Own<'_> {
         component_prop, slot, store, demand, send, param, bound,
     );
     // A kept value adds to `reads`, which notes that the key read beyond its item.
-    exact_core_eval::forward_scope!(frame; cut, shareable, values);
+    exact_core_eval::forward_scope!(frame; cut);
+    #[cfg(exact_shared_derives)]
+    exact_core_eval::forward_scope!(frame; shareable, values);
     fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         if depth != 0 {
             self.outside();

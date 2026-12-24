@@ -24,6 +24,13 @@ pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 
+/// A fixed evaluator names the step in its registry. A development evaluator
+/// chooses the step when it loads the current plan.
+pub fn shares_derives(links: &str) -> bool {
+    links.contains("exact_core_eval::op::load_shared_derive")
+        || links.contains("exact_core_eval::supports,")
+}
+
 /// Archives select their reader before the product links are available.
 pub const fn archive(paged: bool, defaults: bool) -> &'static str {
     match (paged, defaults) {
