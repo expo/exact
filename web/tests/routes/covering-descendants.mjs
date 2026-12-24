@@ -441,7 +441,7 @@ export function coveringDescendantTests({ test, tab, modes, marker, node, settle
         assert.equal(expanded.collapsedVis, 'hidden', `${mode} universal-* seed overwrites collapse`);
         assert.ok(expanded.collapsedHeight >= 100, `${mode} universal-* seed expands collapsed row (${expanded.collapsedHeight}px)`);
         assert.ok(expanded.tableHeight > coldTableHeight + 80, `${mode} universal-* seed grows table`);
-        assert.ok(expanded.detailTop > coldDetailTop + 80, `${mode} universal-* seed shifts active detail`);
+        assert.equal(expanded.detailTop, coldDetailTop, `${mode} a covered page that grows leaves the active detail in place`);
       },
     });
 
