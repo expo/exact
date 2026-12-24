@@ -23,6 +23,7 @@ impl Helper {
             Helper::Sort => ("$sort", "sortBy([count, 1], x => x).length"),
             Helper::Data => ("$dataValue", "slug"),
             Helper::Custom
+            | Helper::PressRole
             | Helper::SelectIds
             | Helper::StringExtent
             | Helper::CheckedConcat

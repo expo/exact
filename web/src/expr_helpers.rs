@@ -124,6 +124,12 @@ helpers! {
     FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
     Custom => include_str!("custom-properties.js"),
+    PressRole => concat!(
+        "function $pressRole(role,index){",
+        r"const r=(role||'').split(/[ \t\n\r\f]+/).find(t=>$knownRole.test(t))?.toLowerCase();",
+        "const a={role,'data-exact-press':r==='link'?'link':''};",
+        "if(index)a.tabindex=$tabStop.test(r)?0:null;return a}",
+    ),
     CalendarDiff => include_str!("calendar-diff.js"),
     Date => include_str!("format-date.js"),
     Weekday => concat!(
@@ -235,6 +241,7 @@ impl Helpers {
                     }
                     definitions.push_str(&data);
                 }
+                PressRole => definitions.push_str(&crate::press_keys::live_role()),
                 Range => {
                     let limited = self.has(RangeLimit);
                     if limited {

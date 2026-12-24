@@ -486,6 +486,7 @@ grow = [
   [185, "Web sign-in fields share a form across reusable components and intervening text fields while each login and confirmation keeps its own Enter action."],
   [13, "Bring the byte checks of routed pages back under their limits. Keep the records that an answer repeats only if the answer holds a list."],
   [13, "Refresh a list after its pending save is cancelled. Setting a mutation's value while its newest send is pending cancels the send."],
+  [151, "Web apps can press focused widgets with the keyboard, also in embeds, across routes, beside app shortcuts and before a deferred page has started."],
 ]
 
 [[piece]]
@@ -2666,6 +2667,8 @@ grow = [
   [30, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [56, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
   [20, "Android panels and cards play layout transitions with their children inside."],
+  [7, "Android refuses a hit slop that its scene cannot carry, and an app without one builds without the reader."],
+  [1, "Read a popover's side only in builds that can hold it. `PaintOp::popover_side` exists only when an app selects the side of a popover, but the row reader in `core-link` always called it."],
 ]
 
 [[piece]]
@@ -4026,6 +4029,7 @@ grow = [
   [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
   [11, "Android panels and cards play layout transitions with their children inside."],
+  [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
 ]
 
 [[piece]]
