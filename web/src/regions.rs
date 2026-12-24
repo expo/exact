@@ -458,7 +458,8 @@ pub(crate) fn forwards_link(plan: &Plan, handler: &exact_plan::HandlersRow) -> b
 
 fn navigation(plan: &Plan, hints: &mut BTreeSet<String>) -> bool {
     let scope = Plan::new(plan);
-    let mut redirects = false;
+    // A guard decides in the turn, after the handler, which view the visit shows.
+    let mut redirects = !plan.route_guards.is_empty();
     for handler in navigate_handlers(plan) {
         let body = plan.action(handler.action).body;
         if exact_plan::bytecode::instructions(plan.code(body))

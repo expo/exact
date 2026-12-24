@@ -248,8 +248,15 @@ pages.blurRetry = pages.routed.split('type Page')[0] + pages.resizeRetry
   .replace('input aria-label', 'input blur=clear aria-label');
 const blurred = page => pages.routed.split('type Page')[0] + page
   .replace('  action accept', '  state draft = ""\n  action clear:\n    draft = ""\n  action accept');
-pages.blurAccept = blurred(pages.retry)
+const addDraft = page => blurred(page)
   .replace('    column:', '    main navigationKey=`${top(nav).id}`:\n      input blur=clear aria-label="Draft"');
+pages.blurAccept = addDraft(pages.retry);
+pages.currentAccept = pages.retry.split('\ncomponent Badge:')[0]
+  .replace('component App:', 'type VP = { width: number }\ncomponent App:')
+  .replace('  view:', '  resource vp = exactViewport() as shape VP\n  view:')
+  .replace('      button', '      if current(vp):\n        button')
+  .replace('Badge(ready=page.navigationType != "")', 'text (page.navigationType != "" ? "Yes" : "No")');
+pages.blurCurrent = addDraft(pages.currentAccept);
 pages.blurWindow = blurred(pages.windowRows)
   .replace('    column:', '    main navigationKey=`${top(nav).id}`:')
   .replace('input aria-label', 'input blur=clear aria-label');
@@ -280,7 +287,7 @@ for (const mode of ['release', 'development']) {
       const retryList = ['windowRetry', 'windowRows', 'windowPlatform', 'blurWindow'].includes(kind);
       const presses = ['keptChoice', 'routed'].includes(kind) ? 2 :
         saved || ['choice', 'viewportChoice', 'clockChoice'].includes(kind) ? 1 : 0;
-      const refused = ['retry', 'rangeRetry', 'blurAccept'].includes(kind);
+      const refused = ['retry', 'rangeRetry', 'blurAccept', 'currentAccept', 'blurCurrent'].includes(kind);
       if (kind === 'viewport' || retry || kind === 'viewportChoice') await page.setViewportSize({width:1280, height:800});
       const loaded = page.goto(server.url);
       await page.waitForSelector('input, button');

@@ -279,6 +279,7 @@ for (const [kind, source, flags] of [
           // The next page takes over the state together with the loaded language.
           await detail.goto(server.url.href);
           await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
+          await detail.evaluate('import(regionPress).then(() => {})');
           await detail.getByText('Expand').click();
           await detail.getByText('Detail').click();
           await detail.waitForURL('**/detail');

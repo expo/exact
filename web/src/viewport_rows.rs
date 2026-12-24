@@ -424,7 +424,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         .facts
         .adoption
         .get()
-        .filter(|a| a.initialize || a.window);
+        .filter(|a| a.initialize || a.window || a.projects(plan));
     let route_blur = plan.facts.route_blur.get();
     let awaits = adoption.is_some() && !route_blur;
     if awaits {

@@ -304,6 +304,46 @@ for (const [what, name, field] of [
     await heading(page, 'Home');
   });
 
+published('a link to a guarded page opens the page that its guard names', 'guard-link', `routes nav:
+  home "/" render=request
+  private "/private" render=request
+    when allowed else redirect login
+  login "/login" render=request
+component App:
+  state allowed = false
+  state count = 0
+  action allow:
+    allowed = true
+  action add:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        h1 "Home"
+        button \`Add \${count}\` press=add
+      if top(nav).name == "private":
+        h1 "Private"
+      if top(nav).name == "login":
+        h1 "Login"
+        button "Allow" press=allow
+      text \`Count \${count}\`
+      link "Open" href="/private"
+`, '/',
+  async page => {
+    // The page follows links itself once this module is there.
+    if (await page.evaluate("typeof regionPress === 'string'")) await page.evaluate('import(regionPress).then(() => {})');
+    await page.getByRole('button', {name: 'Add 0'}).click();
+    await page.getByRole('link', {name: 'Open'}).click();
+    await heading(page, 'Login');
+    expect(new URL(page.url()).pathname).toBe('/login');
+    await page.getByRole('button', {name: 'Allow'}).click();
+    await page.getByRole('link', {name: 'Open'}).click();
+    await heading(page, 'Private');
+    await page.getByText('Count 1', {exact: true}).waitFor();
+  });
+
 published('a measured list is the only box, and the app places it', 'manual-list', `routes nav:
   home "/" render=build
   detail "/detail" render=build
