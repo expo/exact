@@ -149,7 +149,16 @@ component App:
         .unwrap();
     let size_reads = &by_res[&size_id];
     let scheme_reads = &by_res[&scheme_id];
-    assert!(size_reads.media().is_some(), "size.width >= 800 should be a media comparison");
-    assert!(scheme_reads.media().is_none(), "scheme.prefersColorScheme read directly is Whole");
-    assert!(merged.media().is_none(), "merged reads must preserve Whole from scheme");
+    assert!(
+        size_reads.media().is_some(),
+        "size.width >= 800 should be a media comparison"
+    );
+    assert!(
+        scheme_reads.media().is_none(),
+        "scheme.prefersColorScheme read directly is Whole"
+    );
+    assert!(
+        merged.media().is_none(),
+        "merged reads must preserve Whole from scheme"
+    );
 }

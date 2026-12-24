@@ -295,7 +295,7 @@ pub(crate) struct ViewIndex {
 pub(crate) struct Facts {
     pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
-    pub(crate) early_input: Rc<OnceCell<std::rc::Rc<crate::control::admission::Admission>>>,
+    pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) tooltips: contract::TooltipSettings,
@@ -444,7 +444,7 @@ pub(crate) struct Facts {
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
-    pub(crate) has_tooltip_popover: Rc<OnceCell<bool>>,
+    /// The control needs of every document that selects no arms of its own.
     pub(crate) base_control_needs: Rc<OnceCell<crate::control::Needs>>,
     pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
@@ -452,7 +452,8 @@ pub(crate) struct Facts {
     pub(crate) indexed: Rc<OnceCell<bool>>,
     pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
     viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Reads>>,
-    viewport_reads_by_resource: Rc<OnceCell<BTreeMap<exact_plan::ResourcesId, exact_plan_analysis::viewport_reads::Reads>>>,
+    viewport_reads_by_resource:
+        Rc<OnceCell<BTreeMap<exact_plan::ResourcesId, exact_plan_analysis::viewport_reads::Reads>>>,
     pub(crate) route_options: crate::routes::codec::Options,
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
@@ -723,17 +724,16 @@ impl<'p> Plan<'p> {
     pub(crate) fn for_projection<'a>(source: &Plan<'a>, booted: &'a exact_plan::Plan) -> Plan<'a> {
         let mut out = Plan::new(booted);
         source.facts.share_view_with(&mut out.facts);
+        // These read the plan alone, never what a route selects from it.
         out.facts.effects.clone_from(&source.facts.effects);
         out.facts.indexed.clone_from(&source.facts.indexed);
         out.facts.url_input.clone_from(&source.facts.url_input);
-        out.facts.viewport_reads.clone_from(&source.facts.viewport_reads);
+        out.facts
+            .viewport_reads
+            .clone_from(&source.facts.viewport_reads);
         out.facts
             .viewport_reads_by_resource
             .clone_from(&source.facts.viewport_reads_by_resource);
-        out.facts.early_input.clone_from(&source.facts.early_input);
-        out.facts
-            .has_tooltip_popover
-            .clone_from(&source.facts.has_tooltip_popover);
         out.facts
             .base_control_needs
             .clone_from(&source.facts.base_control_needs);

@@ -9,7 +9,7 @@
 //! class when every recorded reading gives the same answer for both, so a
 //! page rendered for one is the page for the other.
 
-use crate::viewport::{FIELDS, SOURCE, Viewport};
+use crate::viewport::{Viewport, FIELDS, SOURCE};
 use exact_plan::bytecode::instructions;
 use exact_plan::{Code, HandlersId, Opcode, Plan, ResourcesId, StrId, TypeKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,7 +79,9 @@ pub struct Media {
 /// An operand whose use may still be decided by an executable caller.
 #[derive(Clone)]
 enum Operand {
+    /// An index among the viewport resources.
     Resource(usize),
+    /// The viewport resource, then the fact.
     Fact(usize, usize),
     Constant(Constant),
     Other,
@@ -104,7 +106,9 @@ impl Reads {
         plan.each_code(&mut |code| codes.push(code));
         let mut derive_bodies: BTreeMap<(u32, u32), usize> = BTreeMap::new();
         for row in &plan.derives {
-            *derive_bodies.entry((row.body.offset, row.body.len)).or_insert(0) += 1;
+            *derive_bodies
+                .entry((row.body.offset, row.body.len))
+                .or_insert(0) += 1;
         }
         codes.retain(|code| {
             if let Some(count) = derive_bodies.get_mut(&(code.offset, code.len)) {
@@ -134,6 +138,7 @@ impl Reads {
         let mut merged = Reads {
             facts: vec![None; FIELDS.len()],
         };
+        // Each viewport resource's fields: field index -> fact index.
         let fields: Vec<(ResourcesId, Vec<Option<usize>>)> = plan
             .resources
             .iter()
@@ -159,8 +164,13 @@ impl Reads {
             return (merged, BTreeMap::new());
         }
         let mut per_res: Vec<Reads> = (0..fields.len())
-            .map(|_| Reads { facts: vec![None; FIELDS.len()] })
+            .map(|_| Reads {
+                facts: vec![None; FIELDS.len()],
+            })
             .collect();
+        // Executable rows return operands to their callers. Scanning their
+        // returns as independent uses would turn every shared field into Whole.
+        // Dependencies precede readers, so summaries need no recursive expansion.
         let mut returned = vec![Operand::Other; plan.derives.len()];
         let mut entries = BTreeMap::new();
         for code in codes {
@@ -181,7 +191,8 @@ impl Reads {
         }
         for (at, row) in plan.derives.iter().enumerate() {
             if reachable.contains(&at) {
-                returned[at] = Self::scan_into(&mut per_res, plan, row.body, &fields, &returned, &[]);
+                returned[at] =
+                    Self::scan_into(&mut per_res, plan, row.body, &fields, &returned, &[]);
             }
         }
         let mut actions = BTreeSet::new();
@@ -197,7 +208,14 @@ impl Reads {
                 .iter()
                 .map(|id| {
                     args.insert(id);
-                    Self::scan_into(&mut per_res, plan, plan.arg(id).expr, &fields, &returned, &[])
+                    Self::scan_into(
+                        &mut per_res,
+                        plan,
+                        plan.arg(id).expr,
+                        &fields,
+                        &returned,
+                        &[],
+                    )
                 })
                 .collect::<Vec<_>>();
             Self::scan_into(&mut per_res, plan, body, &fields, &returned, &params);
@@ -214,7 +232,14 @@ impl Reads {
         }
         for ((offset, len), uses) in entries {
             if uses != 0 {
-                let result = Self::scan_into(&mut per_res, plan, Code { offset, len }, &fields, &returned, &[]);
+                let result = Self::scan_into(
+                    &mut per_res,
+                    plan,
+                    Code { offset, len },
+                    &fields,
+                    &returned,
+                    &[],
+                );
                 Self::whole_into(&mut per_res, result, &fields);
             }
         }

@@ -440,14 +440,7 @@ pub(crate) fn project_plan<'p>(
             }
         }
     }
-    if *plan.facts.has_tooltip_popover.get_or_init(|| {
-        plan.view_nodes().any(|(site, _)| {
-            props::literal(plan, site, PropId::AccessibilityRole).as_deref() == Some("tooltip")
-                && props::literal(plan, site, PropId::Popover).as_deref() == Some("manual")
-        })
-    }) {
-        crate::tooltip::publish(plan, &mut page);
-    }
+    crate::tooltip::publish(plan, &mut page);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));

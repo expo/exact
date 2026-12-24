@@ -656,7 +656,6 @@ fn platform_helpers(
     } else {
         ("", "const value=platformRead(row);", "")
     };
-
     let (replay, gate) = if gated {
         (
             "const latest=platformLatest.get(i);if(row.platform.gateFrom!==latest){row.platform.observed=latest;delete row.platform.gateFrom;delete row.platform.gateKey;}",
