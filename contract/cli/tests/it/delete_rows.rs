@@ -554,3 +554,46 @@ fn a_sectioned_list_with_no_appearance_is_named() {
         .collect();
     assert_eq!(lines, [17]);
 }
+
+#[test]
+fn swipe_groups_put_the_first_action_at_each_outer_edge() {
+    let row = r#"list listStyle="inset-grouped" flex=1
+  section
+    scroll swipeContent="word" swipeLeading=SwipeActions(ids=["pin"], allowsFullSwipe=true) swipeTrailing=SwipeActions(ids=["reset", "delete"], allowsFullSwipe=false) direction="ltr" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory"
+      row id="word" testId="word" width="100%" flex-shrink=0 scroll-snap-align="start"
+        text "Word"
+      button id="delete" testId="delete" press=remove("1") width=72 flex-shrink=0
+        text "Delete" text-align="center"
+      button id="reset" testId="reset" press=open("2") width=80 flex-shrink=0
+        text "Reset" text-align="center"
+      button id="pin" testId="pin" press=open("1") width=64 flex-shrink=0
+        text "Pin" text-align="center""#;
+    for dir in ["ltr", "rtl"] {
+        let r = boot(&row.replace("ltr", dir));
+        let frame = |t: &str| r.kernel().node(id(&r, t).unwrap()).unwrap().frame;
+        let order = if dir == "ltr" {
+            ["pin", "word", "delete", "reset"]
+        } else {
+            ["reset", "delete", "word", "pin"]
+        };
+        for pair in order.windows(2) {
+            let left = frame(pair[0]);
+            assert!(
+                left.x + left.width == frame(pair[1]).x,
+                "{dir} {pair:?} {left:?} {:?}",
+                frame(pair[1])
+            );
+        }
+    }
+    for bad in [
+        "ids=[]",
+        "ids=[1]",
+        "ids=[\"reset\"]",
+        "ids=[\"missing\"]",
+        "allowsFullSwipe=true",
+    ] {
+        let source = app(&row.replace("ids=[\"pin\"]", bad));
+        let error = contract::compile(&source).unwrap_err().to_string();
+        assert!(error.contains("SwipeActions"), "{error}");
+    }
+}

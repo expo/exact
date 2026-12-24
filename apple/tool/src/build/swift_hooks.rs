@@ -409,6 +409,7 @@ pub(super) struct SwiftHooks {
     pub pinned_headers: bool,
     pub grouped_rows: bool,
     pub delete_rows: bool,
+    pub swipe_actions: bool,
     pub chrome_badges: bool,
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,

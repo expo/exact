@@ -521,6 +521,48 @@ final class Observe: XCTestCase {
     settle("Tapping Delete should press once") { app.staticTexts["Oat bowl 2 on page 0"].exists }
   }
 
+  @MainActor
+  func testFullSwipeByLogicalEdge() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.delete-rows-core.release")
+    app.launch()
+    defer { app.terminate() }
+    for (i, word) in ["A", "B"].enumerated() {
+      let label = app.staticTexts[word]
+      let pin = app.buttons["pin-\(word)"]
+      let reset = app.buttons["reset-\(word)"]
+      let delete = app.buttons["delete-\(word)"]
+      settle("The row starts closed") {
+        label.isHittable && !pin.isHittable && !delete.isHittable && !reset.isHittable
+      }
+      func swipe(_ leading: Bool) {
+        let right = leading == (i == 0)
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(
+          CGVector(dx: right ? 44 : 316, dy: label.frame.midY))
+        from.press(
+          forDuration: 0, thenDragTo: from.withOffset(CGVector(dx: right ? 272 : -272, dy: 0)),
+          withVelocity: 860, thenHoldForDuration: 0)
+      }
+      swipe(true)
+      let once = app.staticTexts["Pin \(word) \(2 * i + 1) on page 0"]
+      settle("The leading swipe should pin once and close") { once.exists && !pin.isHittable }
+      for attempt in 0...1 {
+        swipe(false)
+        settle("The trailing swipe should reveal both buttons without pressing either") {
+          once.exists && reset.isHittable && delete.isHittable
+        }
+        if attempt == 0 {
+          app.staticTexts["Day 0"].tap()
+          settle("A tap away should close without a press") { once.exists && !delete.isHittable }
+        }
+      }
+      delete.tap()
+      settle("Only the tap should delete") {
+        app.staticTexts["Delete \(word) \(2 * i + 2) on page 0"].exists && !delete.isHittable
+      }
+    }
+  }
+
   func testDevelopment() { driveGestures("development") }
   func testRelease() { driveGestures("release") }
 }

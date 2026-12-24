@@ -224,7 +224,7 @@ impl Lowerer<'_> {
             + usize::from(painted_group.is_some())
             + usize::from(surfaced.is_some())
             + inherited_ws.len();
-        let expanded = if extra_len == 0 {
+        let mut expanded = if extra_len == 0 {
             std::borrow::Cow::Borrowed(expanded)
         } else {
             let mut merged = Vec::with_capacity(expanded.len() + extra_len);
@@ -235,6 +235,7 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
+        let actions = swipe_rows::actions(tag, &mut expanded, children)?;
         let expanded = &*expanded;
         decorations::check_field(tag, expanded)?;
         atoms::check_field(tag, expanded)?;
@@ -1229,7 +1230,9 @@ impl Lowerer<'_> {
                 });
             }
         }
-        let children = if let Some(sections) = sections {
+        let children = if let Some(actions) = actions {
+            std::borrow::Cow::Owned(actions)
+        } else if let Some(sections) = sections {
             std::borrow::Cow::Owned(sections)
         } else if let Some(rows) = swiped {
             std::borrow::Cow::Owned(rows)

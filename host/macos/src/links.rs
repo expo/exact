@@ -634,6 +634,15 @@ struct ScrollPositionWrites {
   @inline(__always) func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>) {}
 }
 "#);
+    swift_sources!(swift; selected.swipe_actions && selected.scroll => [
+        include_str!("../../../apple/list-placement/SwipeRow.swift"),
+        include_str!("../swift/Swipe.swift")
+    ] else r#"struct MacSwipe {
+  @inline(__always) func reset(_ scroll: NSView) {}
+  @inline(__always) func place(_ scroll: NSView) {}
+  @inline(__always) func wheel(_ scroll: NSView, _ event: NSEvent) -> Bool { false }
+}
+"#);
     swift_sources!(swift; selected.snap && selected.scroll => [
         include_str!("../../../apple/swift/SnapAreas.swift"),
         include_str!("../swift/Snap.swift")

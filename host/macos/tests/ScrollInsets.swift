@@ -52,6 +52,7 @@ final class Snapshot {
   var placements: [UInt32: (generation: UInt32, row: ExactSceneScrollPlacement)] = [:]
   var refresh: ExactSceneRefresh?
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    if table == .site && id == 56 { return ExactSceneSite() as? T }
     if table == .refresh { return refresh as? T }
     if table == .chrome { return ExactSceneChrome(scroll: 8) as? T }
     guard table == .scrollplacement, let held = placements[id], held.generation == generation
@@ -67,7 +68,6 @@ final class Snapshot {
     )
   }
   func place(_ id: UInt32) -> Int? { Int(id) }
-  func inert(_ id: UInt32) -> Bool { false }
 }
 func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrollPlacement? {
   snapshot?.row(id, .scrollplacement)
@@ -1496,5 +1496,5 @@ MainActor.assumeIsolated {
   precondition(heading.frame == retired)
   checkHeaderTransfer()
   checkNestedWheels(in: root)
-  checkRefresh(in: root)
+  checkRowGestures(in: root)
 }
