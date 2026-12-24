@@ -747,6 +747,7 @@ extension SessionView {
       ? 0
       : reorderSubviews(
         in: snapshot, revision: revision, onlyParents: whole ? nil : dirtyParentViews)
+    MacSwipe.applyAccessibility(self, snapshot, placementIds)
     transitions.apply(self, snapshot)
     fades.apply(self, snapshot, updates)
     let reordered = !reorderedParents.isEmpty

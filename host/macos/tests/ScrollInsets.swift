@@ -51,14 +51,7 @@ final class Snapshot {
   /// Each row belongs to the node generation that published it: a new mount has its own planner.
   var placements: [UInt32: (generation: UInt32, row: ExactSceneScrollPlacement)] = [:]
   var refresh: ExactSceneRefresh?
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    if table == .site && id == 56 { return ExactSceneSite() as? T }
-    if table == .refresh { return refresh as? T }
-    if table == .chrome { return ExactSceneChrome(scroll: 8) as? T }
-    guard table == .scrollplacement, let held = placements[id], held.generation == generation
-    else { return nil }
-    return held.row as? T
-  }
+  var pin = (enabled: true, name: "Pin")
   func node(_ id: UInt32) -> ExactSceneNode? {
     let rect = frames[id] ?? .zero
     if id == 34 { return (SceneFlag.nativeHover, generation, rect, rect.minX, rect.minY) }

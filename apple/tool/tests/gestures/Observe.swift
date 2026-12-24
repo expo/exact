@@ -563,6 +563,37 @@ final class Observe: XCTestCase {
     }
   }
 
+  @MainActor
+  func testSwipeInSheet() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.delete-rows-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let open = app.buttons["Show actions"]
+    settle("The sheet button is visible") { open.isHittable }
+    open.tap()
+    let label = app.staticTexts["Sheet"]
+    let delete = app.buttons["delete-Sheet"]
+    settle("The row is in the sheet") { label.isHittable && !delete.isHittable }
+    let away = app.staticTexts["Tap away"]
+    func reveal() {
+      let start = away.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0))
+        .withOffset(CGVector(dx: 0, dy: label.frame.midY - away.frame.minY))
+      start.press(forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: -240, dy: 0)))
+      settle("The swipe reveals Delete") { delete.isHittable }
+    }
+    reveal()
+    away.tap()
+    settle("Tapping inside the sheet closes the row") {
+      !delete.isHittable && app.staticTexts["Idle 0"].exists
+    }
+    reveal()
+    delete.press(forDuration: 0.65)
+    settle("A held tap presses Delete once and closes the row") {
+      !delete.isHittable && app.staticTexts["Delete 1"].exists
+    }
+  }
+
   func testDevelopment() { driveGestures("development") }
   func testRelease() { driveGestures("release") }
 }

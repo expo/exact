@@ -5,7 +5,12 @@
   func reset(_ scroll: SceneScrollView) {
     guard row != nil else { return }
     scroll.flippedDoc.bounds.origin.x = 0
-    scroll.setAccessibilityCustomActions(nil)
+    for case let element as NSAccessibilityProtocol in scroll.flippedDoc.accessibilityChildren()
+      ?? []
+    {
+      element.setAccessibilityCustomActions(nil)
+    }
+    scroll.flippedDoc.setAccessibilityChildren(nil)
     row = nil
     drag = nil
   }
@@ -23,17 +28,35 @@
       row = next
       drag = nil
       close(scroll)
-      scroll.setAccessibilityCustomActions(
-        (next.leading + next.trailing).compactMap { button in
-          guard button.enabled else { return nil }
-          return NSAccessibilityCustomAction(name: scene.name(button.id)) { [weak scroll] in
-            guard let scroll, let host = scroll.host, host.views[next.id] === scroll,
-              let scene = host.snapshot, SwipeRow(scene, next.id) == next, !scene.inert(next.id)
-            else { return false }
-            scroll.swipe.close(scroll)
-            return host.performAccessiblePress(button.id)
-          }
-        })
+    }
+  }
+
+  // The content can be a layout-only row. Read its mounted children after placement.
+  static func applyAccessibility(_ host: SessionView, _ scene: Snapshot, _ ids: [UInt32]) {
+    for id in ids {
+      guard let scroll = host.views[id] as? SceneScrollView, let row = scroll.swipe.row else {
+        continue
+      }
+      let buttons = row.leading + row.trailing
+      let doc = scroll.flippedDoc
+      let content = doc.subviews.filter { child in
+        !buttons.contains { host.views[$0.id] === child }
+      }
+      let elements = NSAccessibility.unignoredChildren(from: content)
+      let actions = buttons.compactMap { button -> NSAccessibilityCustomAction? in
+        guard button.enabled else { return nil }
+        return NSAccessibilityCustomAction(name: scene.name(button.id)) { [weak scroll] in
+          guard let scroll, let host = scroll.host, host.views[id] === scroll,
+            let current = host.snapshot, SwipeRow(current, id) == row, !current.inert(id)
+          else { return false }
+          scroll.swipe.close(scroll)
+          return host.performAccessiblePress(button.id)
+        }
+      }
+      doc.setAccessibilityChildren(elements)
+      for case let element as NSAccessibilityProtocol in elements {
+        element.setAccessibilityCustomActions(actions)
+      }
     }
   }
 
@@ -67,7 +90,8 @@
     let result = row.release(
       from: current.start, travel: current.distance, width: scroll.bounds.width)
     scroll.moveClip(to: CGPoint(x: result.x - row.left, y: 0))
-    let click = host.gestureRecognizers.first { $0 is SwipeClick } as? SwipeClick
+    let root = host.pointerRoot
+    let click = root.gestureRecognizers.first { $0 is SwipeClick } as? SwipeClick
     if click?.opened !== scroll { click?.dismiss() }
     click?.opened = nil
     if let id = result.press, phase == .ended {
@@ -77,8 +101,8 @@
       if dismiss.view == nil {
         dismiss.delaysPrimaryMouseButtonEvents = false
         dismiss.target = dismiss
-        dismiss.action = #selector(dismiss.dismiss)
-        host.addGestureRecognizer(dismiss)
+        dismiss.action = #selector(dismiss.clicked)
+        root.addGestureRecognizer(dismiss)
       }
       dismiss.opened = scroll
     }
@@ -93,7 +117,14 @@
 private final class SwipeClick: NSClickGestureRecognizer {
   weak var opened: SceneScrollView?
 
-  @objc func dismiss() {
+  @objc func clicked() {
+    // AppKit recognizes the click before the button checks its mouse-up location.
+    DispatchQueue.main.async { [weak self, weak opened] in
+      if self?.opened === opened { self?.dismiss() }
+    }
+  }
+
+  func dismiss() {
     guard let scroll = opened else { return }
     opened = nil
     scroll.swipe.close(scroll)
