@@ -267,6 +267,9 @@ fn seeded_a_dialog_leaves_the_page_behind_it_where_it_was() {
               text "First"
             button testId="second":
               text "Second"
+          box height=290 flex-shrink=0
+          button commandfor="ask" command="show-modal" testId="partly" height=30 flex-shrink=0:
+            text "Partly shown"
           box height=600 flex-shrink=0
 "##,
     );
@@ -281,6 +284,11 @@ fn seeded_a_dialog_leaves_the_page_behind_it_where_it_was() {
     key(&mut display, "Escape");
     click(&mut display, "again");
     key(&mut display, "Escape");
+    assert_eq!(offset(&display), 300.);
+    click(&mut display, "partly");
+    assert_eq!(display.host.focus(), display.host.find("first"));
+    key(&mut display, "Escape");
+    assert_eq!(display.host.focus(), display.host.find("partly"));
     assert_eq!(offset(&display), 300.);
 }
 

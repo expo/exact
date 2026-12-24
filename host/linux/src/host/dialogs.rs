@@ -41,13 +41,15 @@ where
         if let Some((_, before)) = old.drain(same..).next() {
             focus = before;
         }
+        // Returning the focus does not scroll the page (HTML, "close the dialog").
+        let entered = !opened.is_empty();
         for id in opened {
             self.dialogs.open.push((id.clone(), focus));
             focus = self.find(&id).and_then(|dialog| self.first_stop(dialog));
         }
         if focus != self.focus {
             self.set_focus(focus.filter(|&id| self.snapshot.item(id).is_some()));
-            if let Some(node) = self.focus {
+            if let Some(node) = self.focus.filter(|_| entered) {
                 self.reveal(node);
             }
         }
