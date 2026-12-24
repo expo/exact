@@ -731,6 +731,7 @@ pub(crate) fn prepare_with_expanded_tier(
             && c.sequences.is_empty()
             && c.tools.is_empty()
             && c.provides.is_empty()
+            && c.exposes.is_empty()
             && c.params.list.is_empty()
             && c.anatomy.is_empty();
         let stateless = c.states.is_empty() && c.actions.is_empty();
@@ -852,7 +853,8 @@ pub(crate) fn prepare_with_expanded_tier(
             file,
             &keep,
             Some(&retain),
-            (capture_callers, expanded.decided_arms),
+            capture_callers,
+            expanded,
         );
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
