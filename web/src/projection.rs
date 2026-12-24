@@ -1,6 +1,6 @@
 use crate::{
     control::submit,
-    control_emission::optional,
+    control_emission::{optional, pick},
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
     events::Template,
@@ -75,6 +75,8 @@ pub(crate) struct Page {
     pub(crate) window_baked: bool,
     /// At least one published component or list row still needs its instance key.
     pub(crate) stamp_keys: bool,
+    /// The script takes over the elements of this document by their position under the root.
+    pub(crate) adopts: bool,
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
     pub root_height: bool,
@@ -89,6 +91,7 @@ pub(crate) struct Page {
     popover_display: bool,
     pub animation_style: String,
     pub paired_paint: bool,
+    pub media_styles: bool,
     pub destructive_ink: props::destructive::Ink,
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
@@ -104,6 +107,17 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    /// Writes a script that runs once. Adoption counts the children of the root, so the script
+    /// leaves it first.
+    pub(crate) fn run_once(&mut self, source: &str) {
+        self.html.push_str("<script>");
+        self.html.push_str(source);
+        self.html
+            .push_str(pick(self.adopts, "document.currentScript.remove();"));
+        self.html.push_str("</script>");
+        self.has_inline_script = true;
+    }
+
     fn region_site(&mut self, site: NodesId) {
         self.region_sites
             .entry(site)
@@ -183,6 +197,7 @@ pub(crate) fn project_plan<'p>(
 ) -> Result<Page, Box<Diagnostic>> {
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
     plan.idref_sources = sources.map(|(map, _)| map);
+    plan.event_fields = sources.map(|(map, _)| map.event_fields());
     // The handler census compares this document's records with what it emits.
     census.document_handlers.clear();
     #[cfg(test)]
@@ -261,6 +276,7 @@ pub(crate) fn project_plan<'p>(
     }
     let mut page = Page {
         cold_control: Some(()),
+        media_styles: live,
         head: runner.head(),
         active,
         root_mode: crate::window_mode::initial(plan, runner),
@@ -270,6 +286,8 @@ pub(crate) fn project_plan<'p>(
     page.cold.routed = plan.router.is_some();
     census.layout_defaults = styles::LayoutDefaults::default();
     census.editable_button_layout = false;
+    census.input = false;
+    census.events_multiple = false;
     census.root_height = false;
     census.local_insets = 0;
     census.paired_paint = false;
@@ -406,10 +424,7 @@ pub(crate) fn project_plan<'p>(
     let tail = page.html.len();
     let slider = |rule: &String| rule.starts_with("input[data-exact-slider-fill=");
     if plan.facts.part_rules.borrow().iter().any(slider) {
-        page.html.push_str("<script>");
-        page.html.push_str(include_str!("slider.js"));
-        page.html.push_str("</script>");
-        page.has_inline_script = true;
+        page.run_once(include_str!("slider.js"));
     }
     // Route templates reuse the opening document's styles and tooltip handler.
     if live {
@@ -428,7 +443,7 @@ pub(crate) fn project_plan<'p>(
         crate::press_haptic::publish(&mut page);
     }
     if let Some(policy) = &plan.facts.shortcuts {
-        crate::shortcuts::publish(policy, &mut page, crate::events::modal_keys(plan));
+        crate::shortcuts::publish(policy, plan, &mut page);
     }
     page.close_root();
     crate::routes::requests::join_constant_launch(&mut page, context.census);
@@ -751,6 +766,12 @@ fn open(
     let share = (census.native && census.css_sheet.enabled)
         || crate::css_sheet::can_share_class(plan, site, census);
     let split_prefix = share && hoist == Hoist::Prefix;
+    let share_mode = *live
+        && share
+        && hoist != Hoist::None
+        && !excluded.is_empty()
+        && crate::mode::retained(plan)
+        && crate::mode::folded(plan, site).is_none();
     let label = live
         .then(|| crate::resource::range_rows::plain_label(plan, site, tag))
         .flatten();
@@ -760,7 +781,7 @@ fn open(
         site.0,
         plan,
         census,
-        census.literal_window.map(|_| runner),
+        (census.literal_window.is_some() || share_mode).then_some(runner),
         if split_prefix { Some(&excluded) } else { None },
     );
     let (css, prefix_split) = if census.development {
@@ -784,7 +805,7 @@ fn open(
         .mask
         .iter()
         .any(|id| styles::paired_value(node.style.get(id)));
-    if *live && !page.paired_paint {
+    if *live && !page.paired_paint && crate::bindings::styles::has_live_shadow(plan, site) {
         census.mounted_shadows.insert(site.0 as usize);
     }
     if *live && matches!(node.node_type, NodeType::Control | NodeType::TextInput) && kind != 0 {
@@ -819,7 +840,9 @@ fn open(
     if census.control_paint.contains_key(&(site.0 as usize)) {
         attrs.push_str(&format!(" data-exact-control=\"{}\"", site.0));
     }
-    if let Some(name) = census.pointer.marker(site.0) {
+    if let Some((name, paint)) = census.pointer.marker(site.0) {
+        page.paired_paint |= paint.paired;
+        page.media_styles = true;
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }
     attrs.push_if(
@@ -1156,11 +1179,15 @@ fn open(
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
-        page.html
-            .push_str(&census.css_sheet.html_prefix_attr(&static_css));
-        page.html
-            .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
-        page.html.push('"');
+        if dyn_css.is_empty() {
+            page.html.push_str(&census.css_sheet.html_attr(&static_css));
+        } else {
+            page.html
+                .push_str(&census.css_sheet.html_prefix_attr(&static_css));
+            page.html
+                .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
+            page.html.push('"');
+        }
     } else if !css.is_empty() {
         if share && hoist == Hoist::Site {
             page.html.push_str(&census.css_sheet.html_attr(&css));
