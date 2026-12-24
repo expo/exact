@@ -864,6 +864,9 @@ fn compile_call(
             }
         }
     }
+    if f == Stdlib::UtcOffsetAt {
+        crate::formats::time_zones(&mut l.b, &args[1]);
+    }
     if f.localized() {
         if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
             l.date_fields.select(style);

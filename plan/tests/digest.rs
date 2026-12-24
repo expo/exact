@@ -3,6 +3,10 @@
 #[path = "../build/digest.rs"]
 mod format_digest;
 
+#[path = "../build/product.rs"]
+#[allow(dead_code)] // The build scripts read the environment.
+mod product;
+
 fn table() -> serde_json::Value {
     serde_json::from_str(include_str!("../tables/format.json")).unwrap()
 }
@@ -144,6 +148,19 @@ fn origin_archives_select_the_date_reader_by_use() {
     if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
         assert_eq!(linked, code.ends_with("+dates"));
     }
+}
+
+#[test]
+fn a_fixed_product_omits_the_prelude_parts_that_its_links_name() {
+    use product::code_links::{header, NO_DIGEST, NO_NORMALIZE, NO_URL};
+    let linked = |omitted: &str| {
+        let selection = product::Selection::fixed(&[header(false), omitted].concat());
+        [selection.url, selection.digest, selection.normalize]
+    };
+    assert_eq!(linked(""), [true, true, true]);
+    assert_eq!(linked(NO_URL), [false, true, true]);
+    assert_eq!(linked(NO_DIGEST), [true, false, true]);
+    assert_eq!(linked(NO_NORMALIZE), [true, true, false]);
 }
 
 #[test]

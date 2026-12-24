@@ -19,6 +19,8 @@ impl Helper {
             Helper::DateName => return None,
             Helper::Month => ("$date", r#"formatDate(slug, 0, "month-short")"#),
             Helper::Weekday => ("$weekday", r#"formatDate(slug, 0, "weekday-narrow")"#),
+            Helper::UtcOffsetAt => ("$utcOffsetAt", r#"utcOffsetAt(count, "UTC")"#),
+            Helper::ZoneNames => ("$namedOffset", "utcOffsetAt(count, slug)"),
             Helper::Date => ("$date", r#"formatDate(count, 0, "iso")"#),
             Helper::Day => ("$day", r#"formatDay(count, 0, 0, "section")"#),
             Helper::Time => ("$time", r#"formatTime(count, 60, "short")"#),

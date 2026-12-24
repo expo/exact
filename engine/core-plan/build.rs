@@ -261,10 +261,10 @@ fn main() {
     let vectors = env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
     let image_nodes =
         images && (!vectors || env::var_os("CARGO_CFG_EXACT_VECTOR_IMAGES").is_some());
-    let (_, _, _, _, field_defaults, functions, live, dates) = product::selected("../../plan");
+    let selected = product::selected("../../plan");
     fs::write(
         output.join("admission.rs"),
-        admission(image_nodes, native, field_events, metadata, dates),
+        admission(image_nodes, native, field_events, metadata, selected.dates),
     )
     .unwrap();
     writeln!(out, "pub const IMAGE_NODES: bool = {image_nodes};").unwrap();
@@ -329,16 +329,19 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    if !dates {
+    if !selected.zones {
+        tables.retain(|t| t["name"] != "time_zones");
+    }
+    if !selected.dates {
         tables.retain(|t| t["name"] != "date_styles");
     }
-    if !functions {
+    if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);
     }
-    if !field_defaults {
+    if !selected.field_defaults {
         tables.retain(|t| t["default_extension"] != true);
     }
-    if !live {
+    if !selected.live {
         tables.retain(|t| t["live_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {

@@ -425,23 +425,17 @@ More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
 ## date: the date, the time and the day
 names: day, today, clock, time, Date, exactTime
 
-The date is `time.epochAtZero + now`: the reserved source `exactTime()` answers the launch's
-epoch and the zone's offset, and `now` is state a `task` refreshes from `performanceNow()`
-(milliseconds since launch) with `every(ms, action)`. A day's key is `formatDate(at,
-time.utcOffset, "iso")`, `"2026-03-14"` in the person's own zone. The action that writes an
-entry keys it from the instant of the write, not from the ticked `now`, which is display only
-and can be a minute behind: just after midnight it is still yesterday.
+With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
+writing an entry. A display clock can be a minute behind at midnight. For an imported
+UTC timestamp, `utcOffsetAt(at, time.timeZone)` gives the reader’s offset at that
+instant in minutes east of UTC. It returns `none` for an unknown zone or invalid instant.
+Use the result in `formatDate(at, offset, "iso")` for a day key such as `"2026-03-14"`.
 
 ```contract
-type Time = {
-  epochAtZero: number,
-  utcOffset: number,
-}
-
 component App
   state now = 0
   state days = []
-  resource time = exactTime() as shape Time
+  resource time = exactTime()
   derive shown = time.epochAtZero + now
   derive today = formatDate(shown, time.utcOffset, "iso")
   task tick mount
@@ -461,12 +455,11 @@ component App
         text "Log"
 ```
 
-- Store `at`, never `performanceNow()` alone: it restarts at 0 every launch. Tick a minute
-  for a date, a second or less for a clock. Yesterday is `formatDate(shown - 86400000, …)`;
-  keys compare as strings. After a DST change or a new zone, `utcOffset` is answered again
-  before the next timer fires.
-- Tests pin the clock: `epoch "2026-03-15T06:30:00Z"`, `time-zone "America/Los_Angeles"`,
-  then `clock +3600000`; `clock +40000` past midnight, then a `tap`, writes before the tick.
+- Store `at`. The timer reads milliseconds since launch, which restart at zero.
+  Tick every minute for a date, every second for a clock. The current `utcOffset`
+  follows daylight saving and zone changes.
+- In tests, pin `epoch "2026-03-15T06:30:00Z"` and `time-zone "America/Los_Angeles"`.
+  Advance an hour with `clock +3600000`.
 
 More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 

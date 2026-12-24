@@ -864,6 +864,7 @@ dependencies = [
  "icu_locale",
  "serde_json",
  "sha2 0.10.9",
+ "tzdb",
 ]
 
 [[package]]
@@ -2233,6 +2234,7 @@ dependencies = [
  "exact-stdlib",
  "libm",
  "serde_json",
+ "tz-rs",
 ]
 
 [[package]]
@@ -3812,7 +3814,6 @@ dependencies = [
  "base64",
  "caltrain-data",
  "chrono",
- "chrono-tz",
  "contract",
  "contract-lower",
  "contract-syntax",
@@ -3859,6 +3860,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "tzdb",
  "ureq",
 ]
 
@@ -5563,7 +5565,7 @@ dependencies = [
 [[package]]
 name = "ibex-aot"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5574,7 +5576,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 dependencies = [
  "cc",
  "ibex-value",
@@ -5583,7 +5585,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5601,7 +5603,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 dependencies = [
  "ibex-value",
  "libc",
@@ -5611,7 +5613,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 dependencies = [
  "cc",
  "ibex-heap",
@@ -5622,7 +5624,7 @@ dependencies = [
 [[package]]
 name = "ibex-standalone"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -5630,6 +5632,7 @@ dependencies = [
  "base64-simd",
  "brotlic-sys",
  "cbc",
+ "crc32fast",
  "ctr",
  "data-url",
  "dunce",
@@ -5699,7 +5702,7 @@ dependencies = [
 [[package]]
 name = "ibex-ts"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 dependencies = [
  "ibex-compile",
  "oxc_allocator",
@@ -5712,12 +5715,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 dependencies = [
  "cc",
  "getrandom 0.3.4",
@@ -5731,7 +5734,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-core"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 dependencies = [
  "aes",
  "encoding_rs",
@@ -5752,7 +5755,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-data"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#4cb419da9d2f980fccb0605834274b28ab3876d8"
+source = "git+https://github.com/expo/ibex3?branch=main#f5792b20305944a877af5208828311abb3fc0d8d"
 
 [[package]]
 name = "icu_calendar"
@@ -8850,6 +8853,31 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "tz-rs"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fc6c929ffa10fb34f4a3c7e9a73620a83ef2e85e47f9ec3381b8289e6762f42"
+
+[[package]]
+name = "tzdb"
+version = "0.7.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df58bc64d775a8b5f2d9d6f90022363109ee4247dfdbd9337fafb534678f3f8a"
+dependencies = [
+ "tz-rs",
+ "tzdb_data",
+]
+
+[[package]]
+name = "tzdb_data"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "019648bb864b8f7e22ebe2403473626ecfebdd9c8f8af46be3879898611e1012"
+dependencies = [
+ "tz-rs",
+]
 
 [[package]]
 name = "uds_windows"
