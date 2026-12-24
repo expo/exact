@@ -58,25 +58,24 @@ public final class GestureHandoffTest {
         var c = begin();
         var samples = (Map<Integer, GestureController.TransformState>) field("transforms").get(c);
         samples.put(1, new GestureController.TransformState());
-        var frames = Choreographer.getInstance().pending;
         Native.active = true;
         send(c, ACTION_MOVE, 7, 48, 11, 90);
         long start = SystemClock.uptimeMillis();
         SystemClock.setUptimeMillisForTest(start + 16);
-        frames.remove().doFrame(0);
-        if (Native.still || frames.size() != 1) throw new AssertionError("held frame");
+        Choreographer.tick();
+        if (Native.still || !Choreographer.hasPending()) throw new AssertionError("held frame");
 
         ValueAnimator.enabled = changeDuringReturn;
         send(c, ACTION_POINTER_UP, 7, 50, 11, 90);
         if (Native.still == changeDuringReturn) throw new AssertionError("release preference");
         if (changeDuringReturn) {
             ValueAnimator.enabled = false;
-            frames.remove().doFrame(0);
+            Choreographer.tick();
             if (!Native.still) throw new AssertionError("frame preference");
         }
         SystemClock.setUptimeMillisForTest(start);
         ValueAnimator.enabled = true;
-        if (!frames.isEmpty()) throw new AssertionError("inactive gesture scheduled a frame");
+        if (Choreographer.hasPending()) throw new AssertionError("inactive gesture scheduled a frame");
         if (field("lastFrameS").getDouble(c) != 0) throw new AssertionError("stale frame time");
     }
 
@@ -141,9 +140,21 @@ final class Native {
         return 0;
     }
 
+    static double[] style;
+    static boolean gestureSetBoxStyle(long handle, long id, int prop, double x, double y, double z,
+            double w, double width, double height, int curve, double duration, double delay,
+            double p1, double p2, double p3, double p4, double now) {
+        if (prop == 0 && (width != 200 || height != 80)) throw new AssertionError("wrong translation box");
+        if (prop != 1) received.add(prop + ":" + curve + ":" + x);
+        return true;
+    }
     static boolean gestureReorderAutoscroll(long handle, double[] sample) { return false; }
 
     static boolean gestureSampleTransform(long handle, long id, double now, double[] sample) {
+        if (style != null) {
+            System.arraycopy(style, 0, sample, 0, style.length);
+            return style[4] != 0;
+        }
         sample[2] = sample[4] = 1;
         sample[5] = Double.NaN;
         if (still) active = false;

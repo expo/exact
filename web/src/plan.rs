@@ -317,6 +317,7 @@ pub(crate) struct Facts {
     pub(crate) authored_tab_keys: BTreeSet<u32>,
     pub(crate) action_clock: OnceCell<bool>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
     pub(crate) styles: Rc<crate::expr::StyleFacts>,
@@ -397,6 +398,7 @@ pub(crate) struct Facts {
     pub(crate) slot_reads: RefCell<BTreeMap<(u32, u32), BTreeSet<u32>>>,
     pub(crate) derive_checks: OnceCell<Vec<crate::derive::BodyChecks>>,
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
+    pub(crate) failures: OnceCell<crate::resource::sources::Failures>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
     pub(crate) guarded: OnceCell<bool>,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
@@ -404,6 +406,7 @@ pub(crate) struct Facts {
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
+    pub(crate) login_forms: OnceCell<BTreeMap<usize, usize>>,
     pub(crate) refused_action: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
@@ -717,6 +720,14 @@ impl<'p> Plan<'p> {
             .delay_for_timer(exact_plan::TimersId(self.timers.original(index) as u32))
     }
 
+    pub(crate) fn external_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
+        self.module_events
+            .iter()
+            .map(|e| e.action)
+            .chain(self.tools.iter().map(|t| t.action))
+            .chain(self.sequences.iter().filter_map(|s| s.ended))
+    }
+
     pub(crate) fn mutation_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
         self.mutations
             .iter()
@@ -739,6 +750,28 @@ impl<'p> Plan<'p> {
     pub(crate) fn timer_codes(&self, index: usize) -> impl Iterator<Item = exact_plan::Code> {
         self.timer_inputs(index)
             .chain([self.action(self.timers[index].action).body])
+    }
+
+    /// Stop at the first matching instruction, including those in derives and source inputs.
+    pub(crate) fn any_instruction(
+        &self,
+        roots: Vec<Code>,
+        mut test: impl FnMut(&Instruction) -> bool,
+    ) -> bool {
+        let mut found = false;
+        crate::active::visit(self, roots, |ops, pending| {
+            if ops.iter().any(&mut test) {
+                found = true;
+                pending.clear();
+            }
+        });
+        found
+    }
+
+    pub(crate) fn all_resource_inputs(&self) -> impl Iterator<Item = Code> + '_ {
+        self.resources
+            .iter()
+            .flat_map(|r| crate::active::resource_inputs(self, r))
     }
 
     pub(crate) fn all_timer_codes(&self) -> impl Iterator<Item = exact_plan::Code> + '_ {
