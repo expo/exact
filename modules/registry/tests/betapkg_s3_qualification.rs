@@ -531,6 +531,7 @@ fn build_impl_inputs(
                     "swift/ExactMedia.swift",
                     "swift/RecordingProvider.swift",
                     "swift/Movie.swift",
+                    "swift/MovieProvider.swift",
                 ],
                 _ => &[],
             };

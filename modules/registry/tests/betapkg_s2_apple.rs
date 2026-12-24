@@ -88,6 +88,7 @@ pub const SLICES: &[Slice] = &[
         swift: &[
             "swift/ExactMedia.swift",
             "swift/Movie.swift",
+            "swift/MovieProvider.swift",
             "swift/RecordingProvider.swift",
             "swift/VideoProvider.swift",
         ],
