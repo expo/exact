@@ -27,6 +27,28 @@ fn stalled_image_process_is_reaped() {
 }
 
 #[test]
+fn seeded_mac_relay_and_declared_helper_are_signed_before_their_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let helpers = dir.path().join("Contents/Helpers");
+    fs::create_dir_all(&helpers).unwrap();
+    fs::write(helpers.join("exact-mcp"), "").unwrap();
+    let mut signed = Vec::new();
+    let speech = helpers.join("speech");
+    sign_bundle(dir.path(), "test", Some(&speech), None, None, |cmd, _| {
+        let args: Vec<_> = cmd.get_args().map(Path::new).collect();
+        if args[0] == Path::new("--force") {
+            signed.push(args.last().unwrap().to_path_buf());
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        signed,
+        [helpers.join("exact-mcp"), speech, dir.path().into()]
+    );
+}
+
+#[test]
 fn seeded_macos_helper_signing_checks_both_signatures_before_publication() {
     let bundle = Path::new("Client.app");
     let helper = bundle.join("Contents/Helpers/speech");

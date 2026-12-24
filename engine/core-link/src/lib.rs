@@ -1147,7 +1147,8 @@ fn style_entries<const EMIT: bool>(
                     bound_paint = true;
                     open_paint = true;
                     root_paint |= matches!(field, Some(F::Corner(_)));
-                    open_scalar = true;
+                    // Numeric degrees go straight to the mounted transform.
+                    open_scalar |= id != StyleId::Rotate;
                 } else if paint {
                     paint_gaps.push((COMPUTED, AdmissionSite::Binding(binding)));
                 } else if operand.is_some_and(exact_core_plan::open_style_supported) {
@@ -1255,7 +1256,7 @@ fn style_entries<const EMIT: bool>(
         return None;
     }
     let borders = selected(borders, "Some(exact_core_plan::read_border)");
-    let scalar = arms.is_empty() && metrics.is_empty() && !open_scalar;
+    let scalar = arms.is_empty() && metrics.is_empty() && !open_scalar && !paints;
     let named = native::named_reader(named, lengths, body, scalar);
     let typography_fn = typography.then_some(if terminal_surface {
         "exact_core_layout::terminal::with_typography"

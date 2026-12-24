@@ -164,6 +164,30 @@ fn swift_driver(triple: &str, sdk: &str) -> Vec<String> {
     strings(&["--sdk", "macosx", "swiftc", "-target", triple, "-sdk", sdk])
 }
 
+fn stage_mcp_relay(
+    config: &MacosAppConfig,
+    driver: &[String],
+    contents: &Path,
+    work: &Path,
+    release: bool,
+) -> Result<Option<PathBuf>, String> {
+    if !config.mcp_relay {
+        return Ok(None);
+    }
+    let helper = contents.join(package::MCP_RELAY);
+    fs::create_dir(helper.parent().unwrap()).map_err(|e| e.to_string())?;
+    let mut args = driver.to_vec();
+    args.extend(strings(&["-swift-version", "5", "-Osize"]));
+    if release {
+        args.push("-g".into());
+    }
+    args.extend(path_args([root().join("host/macos/swift/McpRelay.swift")]));
+    args.push("-o".into());
+    args.push(helper.display().to_string());
+    apple_tool!("compile macOS MCP relay" => run_swift(&args, work));
+    Ok(Some(helper))
+}
+
 fn swift_imports(work: &Path) -> Vec<String> {
     strings(&[
         "-parse-as-library",
@@ -668,7 +692,7 @@ fn build_compiled(
     mut decision: Option<(&Path, serde_json::Value)>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     let plan = &compiled.plan;
-    let helper = compiled.resources.helper();
+    let declared_helper = compiled.resources.helper();
     let origin = compiled.origin_envelope.as_deref();
     let documents =
         crate::reader::documents(plan, app_dir, origin.is_some()).map_err(BuildError::Admission)?;
@@ -851,6 +875,7 @@ fn build_compiled(
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
+    let helper = stage_mcp_relay(&config, &driver, &contents_dir, work_dir, options.release)?;
     let help = apple_tool!("query macOS Swift compiler" =>
         sdk_tool("xcrun", &strings(&["--sdk", "macosx", "swiftc", "-help-hidden"])));
     let mut clipboard_args = Vec::new();
@@ -941,12 +966,22 @@ fn build_compiled(
     drop(layers);
     let dsym_archive = if options.release {
         let digest_prefix = &compiled.plan_digest[..12];
-        let dsym_dir = stage_root.join(format!("{exec_name}-{digest_prefix}.app.dSYM"));
+        let symbols = stage_root.join("symbols");
+        fs::create_dir(&symbols).map_err(|e| e.to_string())?;
+        if let Some(helper) = helper {
+            fs::rename(
+                helper.with_extension("dSYM"),
+                symbols.join("exact-mcp.dSYM"),
+            )
+            .map_err(|e| format!("collect MCP relay symbols: {e}"))?;
+            run_tool!("strip", "-S", "-x", &helper => "strip MCP relay")?;
+        }
+        let dsym_dir = symbols.join(format!("{exec_name}-{digest_prefix}.app.dSYM"));
         run_tool!("dsymutil", &stage_exec, "-o", &dsym_dir => "dsymutil failed")?;
         reject_if!(!dsym_dir.is_dir() =>
             "dsymutil produced no symbol bundle");
         let zip_path = stage_root.join(format!("{exec_name}-{digest_prefix}.dSYM.zip"));
-        run_tool!("ditto", "-c", "-k", "--keepParent", &dsym_dir, &zip_path =>
+        run_tool!("ditto", "-c", "-k", &symbols, &zip_path =>
             "ditto dSYM archive failed")?;
         run_tool!("strip", "-S", "-x", &stage_exec => "strip -S -x failed")?;
         Some(zip_path)
@@ -973,14 +1008,13 @@ fn build_compiled(
     }
     if signed {
         sign_frameworks(&contents_dir, identity.unwrap_or("-"), hardened_runtime)?;
-        let child = helper.map(|path| contents_dir.join(path));
-        package::sign_bundle(
+        let child = declared_helper.map(|path| contents_dir.join(path));
+        package::sign_app(
             &stage_bundle,
             &config.bundle_id,
             child.as_deref(),
             identity,
-            capture.then_some(entitlements.as_path()),
-            |cmd, op| package::checked(cmd, op).map(|_| ()),
+            capture.then_some(&entitlements),
         )?;
     }
     if let Some(profile) = release.notary_profile {
@@ -1082,7 +1116,9 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
             .map(|entry| entry.map(|e| e.path()))
             .collect::<Result<_, _>>()
             .map_err(|e| e.to_string())?;
-        entries.retain(|p| p.extension().is_some_and(|ext| ext == "swift"));
+        entries.retain(|p| {
+            p.extension().is_some_and(|ext| ext == "swift") && !p.ends_with("McpRelay.swift")
+        });
         entries.sort();
         for path in entries {
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {

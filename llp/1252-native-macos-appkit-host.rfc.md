@@ -171,9 +171,26 @@ ordinary resources under `Contents/Resources` before signing. It compares source
 at admission and copy time, rejects links and special files, and reserves host paths
 and case-equivalent destinations. A failed build leaves the last published bundle intact.
 
+A native store that serves [local MCP sessions](1213.002-progressive-stdio-mcp-operation-bridge.rfc.md#local-clients-on-the-mac)
+can set `host.macos.mcpRelay` to `true` alongside `host.macos.store`.
+The client runs `Contents/Helpers/exact-mcp` with no arguments while the app
+is open. The builder compiles this separate executable only on request and
+[signs it before the enclosing app](https://developer.apple.com/library/archive/technotes/tn2206/_index.html).
+The setting packages the relay. The store chooses when to accept clients
+and which operations they can call.
+
+The helper resolves symlinks before looking up the enclosing bundle ID.
+It uses that ID to find the store in the user's Application Support directory.
+It checks the private directory and the peer's account and waits up to
+30 seconds for consent, including any interruptions. The client can still
+receive the last reply if stdin closes, a read from stdin fails or the
+client writes after the app stops reading.
+Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
+ordinary Mac apps. A team-signed App Sandbox build remains unverified.
+
 A signed direct release can map one executable to `Helpers/<name>` in
-`host.macos.resources`. Apply the same source checks and require one thin
-arm64 macOS executable targeting the app's minimum OS or earlier. Its library
+`host.macos.resources`. The name `exact-mcp` belongs to the relay. Apply the
+same source checks and require one thin arm64 macOS executable targeting the app's minimum OS or earlier. Its library
 loads must resolve directly under `/usr/lib/` or `/System/Library/`.
 Require exactly one `LC_LOAD_DYLINKER` naming `/usr/lib/dyld` and one
 `LC_MAIN` entry point. Refuse embedded loader environment settings.
@@ -548,7 +565,7 @@ only hides or reveals the placed view. Read the
 logical width from the bounds so repeated updates never accumulate
 a previous offset.
 
-A rotation around the z axis turns the view around its layout centre. A computed angle can select from a closed set of planar rotations. Every branch must be planar, including branches the initial state skips. A state value may select a branch but cannot supply an arbitrary angle. AppKit rotates around the frame origin, so placement adds the difference between the original and rotated half-size. Split columns and transitions use the same offset. The transformed view supplies native hit testing.
+A rotation around the z axis turns the view around its layout centre. A computed angle can supply finite degrees or select from a closed set of planar rotations. Every branch must be planar, including branches the initial state skips. AppKit rotates around the frame origin, so placement adds the difference between the original and rotated half-size. Split columns and transitions use the same offset. The transformed view supplies native hit testing.
 
 A negative uniform scale turns both axes by half a turn. Hide a zero-scale
 subtree to keep it out of hit testing. Consult the previous scene when

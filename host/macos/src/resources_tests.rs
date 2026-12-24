@@ -235,10 +235,25 @@ fn seeded_macos_helper_is_one_executable_beside_ordinary_resources() {
         "Helpers/..",
         "Helpers/../MacOS/tool",
         "Helpers/.hidden",
+        "Helpers/exact-mcp",
+        "Helpers/Exact-MCP",
     ] {
         assert!(declare(app, json!([mapping(to)])).is_err(), "{to}");
     }
     assert!(declare(app, json!([helper, mapping("Helpers/second")])).is_err());
+    let relayed = app.join("Relayed");
+    fs::create_dir_all(relayed.join("Resources")).unwrap();
+    fs::create_dir(relayed.join("Helpers")).unwrap();
+    fs::write(relayed.join("Helpers/exact-mcp"), "relay").unwrap();
+    bundle.stage(&relayed).unwrap();
+    assert_eq!(
+        fs::read(relayed.join("Helpers/exact-mcp")).unwrap(),
+        b"relay"
+    );
+    assert_eq!(
+        fs::read(relayed.join("Helpers/speech-tool")).unwrap(),
+        bytes
+    );
     let other = app.join("Other");
     fs::create_dir_all(other.join("Resources")).unwrap();
     fs::write(&file, "changed").unwrap();

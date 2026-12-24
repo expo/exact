@@ -110,6 +110,25 @@ fn verification(path: &Path) -> Command {
     verify
 }
 
+pub(super) const MCP_RELAY: &str = "Helpers/exact-mcp";
+
+pub(super) fn sign_app(
+    bundle: &Path,
+    identifier: &str,
+    helper: Option<&Path>,
+    identity: Option<&str>,
+    entitlements: Option<&Path>,
+) -> Result<(), String> {
+    sign_bundle(
+        bundle,
+        identifier,
+        helper,
+        identity,
+        entitlements,
+        |cmd, op| checked(cmd, op).map(|_| ()),
+    )
+}
+
 pub(super) fn verify(path: &Path) -> Result<(), String> {
     checked(&mut verification(path), "verify signature with codesign")?;
     Ok(())
@@ -131,6 +150,13 @@ pub(super) fn sign_bundle(
         }
         cmd
     };
+    let contents = bundle.join("Contents");
+    let relay = contents.join(MCP_RELAY);
+    reject_if!(contents.is_symlink() || contents.join("Helpers").is_symlink() || relay.is_symlink() =>
+        "build a fresh app with a regular helper inside Contents/Helpers");
+    if relay.try_exists().map_err(|e| e.to_string())? {
+        run(signer().arg(relay), "sign macOS MCP relay")?;
+    }
     if let Some(path) = helper {
         let mut child = signer();
         child
@@ -259,12 +285,16 @@ pub(super) fn stage_image(
         verify(&staged_app)?;
     }
     if let Some(id) = identity.filter(|_| !product.hardened_runtime) {
-        reject_if!(staged_app.join("Contents/Helpers").try_exists().map_err(|e| e.to_string())? =>
+        let contents = staged_app.join("Contents");
+        let helpers = contents.join("Helpers");
+        // Only the build knows which executable the app declared.
+        let declared = helpers.try_exists().map_err(|e| e.to_string())?
+            && fs::read_dir(&helpers)
+                .map_err(|e| e.to_string())?
+                .any(|entry| entry.map_or(true, |e| e.path() != contents.join(MCP_RELAY)));
+        reject_if!(declared =>
             "sign the app and helper together with exact build macos --release --profile direct --sign-identity");
-        run_tool!("codesign", "--force", "--options", "runtime", "--timestamp",
-            "--sign", id, &staged_app =>
-            "sign staged app")?;
-        verify(&staged_app)?;
+        sign_app(&staged_app, &product.identifier, None, Some(id), None)?;
     }
     #[cfg(unix)]
     std::os::unix::fs::symlink("/Applications", stage.join("Applications"))

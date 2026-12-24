@@ -59,6 +59,8 @@ fn mappings(app_dir: &Path, allow_helper: bool) -> Result<Vec<Mapping>, String> 
             reject_if!(!allow_helper => crate::build::HELPER_SIGNING.into());
             reject_if!(helper || name.starts_with('.') || name.contains('/') || component(name).is_err() =>
                 "{field}.to {:?}: use one flat Helpers/<name> destination", mapping.to);
+            reject_if!(Path::new(crate::package::MCP_RELAY).ends_with(folded(name).as_ref()) =>
+                "{field}.to {:?}: choose another name, host.macos.mcpRelay uses this one", mapping.to);
             helper = true;
         } else {
             reserve(&mapping.to, &mut destinations)
@@ -393,7 +395,9 @@ mod files {
             for (row, tree) in &self.rows {
                 let (prefix, name) = row.to.rsplit_once('/').unwrap();
                 let mut parent = if row.helper().is_some() {
-                    directory(&contents, "Helpers", true)?
+                    // The MCP relay may already be there.
+                    let create = !names(&contents)?.contains_key("helpers");
+                    directory(&contents, "Helpers", create)?
                 } else {
                     resources.try_clone()?
                 };
