@@ -35,6 +35,30 @@ pub(crate) fn covered_inert(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a page that another can cover stands in the flow. An absolute or fixed page takes no
+/// room there.
+fn page_in_flow(plan: &Plan) -> bool {
+    use exact_kernel_style::{PropId, StyleId};
+    let outlet = crate::resource::outlet_key(plan);
+    plan.nodes.iter().any(|node| {
+        let key = crate::plan::first_prop(plan, &node, PropId::NavigationKey);
+        let position = || {
+            let style = crate::plan::first_style(plan, &node, StyleId::PositionType)?;
+            crate::plan::scalar_literal(plan, style.expr)
+        };
+        key.is_some_and(|key| Some(key.expr) != outlet)
+            && !position().is_some_and(|v| matches!(v.as_str(), Some("absolute" | "fixed")))
+    })
+}
+
+// A covered page keeps the size it had, which its own lists and scrollers read. A page that
+// comes back shares the flow with the one on top, so that one is measured first.
+const HOLD_SIZE: &str = "if(inert||node.inert){if(node.inert!==inert)\
+for(const n of inert?[node]:r.querySelectorAll('[data-route-pane=\"\"]:not([inert])')){\
+const s=getComputedStyle(n);n._held??=[s.width,s.height];}\
+if(!inert)node._held=null;\
+for(const i of [0,1])node.style.setProperty('--exact-page-'+'wh'[i],node._held?.[i]??'');}";
+
 // Cancelling an inherited transition can start another one level down.
 // Count descendants only when a second pass is necessary.
 const PANE_INPUT: &str = "for(let c=1,k=0,n=1;c&&k<=n;k++){c=0;\
@@ -56,13 +80,14 @@ pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'sta
     let tab = pick(has_tabpanel && !split, PANEL_INPUT);
     let snap = choose(split, "routeSettleInput(node);", PANE_INPUT);
     let end = pick(control_end, "if(node.inert)controlInside(node,controlEnd);");
+    let hold = pick(!split && page_in_flow(plan), HOLD_SIZE);
     if has_tabpanel && has_inert && !split {
         let guard = "if(name==='inert'&&row.inert!==undefined)continue;if(name==='data-route-pane'&&node._cov===undefined)node._cov=node.getAttribute(name)==='';";
         let patch = format!(
             "if(row.inert!==undefined){{\
              const cov=!!row.inert,inert=cov||row.attrs.inert==='',\
              flip=node.inert!==inert,cf=node._cov!==undefined&&node._cov!==cov;\
-             node._cov=cov;if(flip)node.inert=inert;\
+             {hold}node._cov=cov;if(flip)node.inert=inert;\
              if(flip||cf){{{tab}}}if(flip){{{snap}{end}}}}}"
         );
         return (guard, patch);
@@ -78,7 +103,7 @@ pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'sta
         split && !plan.route_splits.is_empty(),
         "&&!routeSplitPanes.includes(node)",
     );
-    let patch = format!("if(row.inert!==undefined{outside_list}){{const inert=!!row.inert{authored};if(node.inert!==inert){{node.inert=inert;{tab}{snap}{end}}}}}");
+    let patch = format!("if(row.inert!==undefined{outside_list}){{const inert=!!row.inert{authored};{hold}if(node.inert!==inert){{node.inert=inert;{tab}{snap}{end}}}}}");
     (guard, patch)
 }
 
@@ -105,11 +130,23 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
             r#"[data-route-pane=""][inert]"#
         };
         let panel = pick(plan_has_tabpanel(plan), r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert]))){pointer-events:none!important}"#);
-        format!(
+        let mut css = format!(
             "@layer{{:where({covered}){{visibility:hidden}}\
              [data-route-pane]{{transition-behavior:normal!important}}\
              {covered}{{clip-path:polygon(0 0)!important}}{panel}}}"
-        )
+        );
+        if page_in_flow(plan) {
+            // `fixed` keeps a covered page out of the scroll range as well. Until the script
+            // knows its size, it is as wide as the window and as high as its styles say.
+            css.push_str(&format!(
+                "@layer{{:where({covered}){{inset-inline:0}}\
+                 {covered}{{position:fixed!important;\
+                 min-width:0!important;min-height:0!important;\
+                 width:var(--exact-page-w,revert-layer)!important;\
+                 height:var(--exact-page-h,revert-layer)!important}}}}"
+            ));
+        }
+        css
     })
 }
 
