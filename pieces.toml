@@ -1495,6 +1495,7 @@ grow = [
   [34, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
   [28, "Move a docked field and its list with the iOS keyboard, in routed pages and after a focus action, by taking the new layout inside the keyboard's animation (LLP 1172.012 E10)."],
   [25, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
+  [38, "An iOS editor can pull the keyboard down from inside a short or scrolling textarea and reverse the drag without losing the caret."],
 ]
 
 [[piece]]
