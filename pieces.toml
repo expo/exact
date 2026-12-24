@@ -4338,6 +4338,7 @@ grow = [
   [94, "Offer a select's options in a system menu (LLP 1271.002 D5)."],
   [70, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
   [40, "Password fields keep their length limit and read-only state, menus tell a screen reader whether they are open, and a window finishes saving before the session ends."],
+  [4, "A Windows app opens each window from the plan it inspected when it loaded, and text drawn by the system still finds every pixel of a frame that was one colour."],
 ]
 
 [[piece]]
