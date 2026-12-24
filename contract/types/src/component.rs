@@ -340,8 +340,9 @@ pub(crate) fn check_component_expanded(
         let mut params = Vec::with_capacity(a.params.len());
         for p in &a.params {
             params.push(match &p.ty {
-                Some(t) => sink.keep(shapes.resolve_value_with(t, || {
-                    format!("parameter `{}` of action `{}`", p.name, a.name)
+                Some(t) => sink.keep(shapes.resolve_value_with(t, || match a.is_authored() {
+                    true => format!("parameter `{}` of action `{}`", p.name, a.name),
+                    false => format!("parameter {} of `{}`", params.len() + 1, shown(&a.name)),
                 })),
                 None => (inferred.get(ai))
                     .and_then(|action| action.get(params.len()))

@@ -327,6 +327,18 @@ pub(super) fn inline_use(
     Ok(body)
 }
 
+/// The empty action of a use that omits `p`, whose default is `noop`. The caller declares it, so
+/// it is renamed with the caller's other actions.
+pub(super) fn omitted_noop(
+    c: &Component,
+    p: &Param,
+    file: &File,
+    subst: &mut Subst<'_, Expr>,
+) -> Option<Expr> {
+    let default = file.prop_default(&c.name, &p.name)?;
+    default.is_noop().then(|| subst_expr(default, subst))
+}
+
 pub(super) fn fill_prop_defaults(file: &File, c: &Component, args: &mut Vec<Attr>) {
     if file.vnext().is_none_or(|v| v.prop_defaults.is_empty()) {
         return;
@@ -479,14 +491,10 @@ fn prepare_use<'a>(
         let value = if let Some(a) = args.iter().find(|a| a.name == p.name) {
             // The argument is an expression in the parent's scope: substitute the parent's own substitutions first.
             subst_expr(&a.value, subst)
+        } else if let Some(noop) = omitted_noop(c, p, ctx.file, subst) {
+            noop
         } else if let Some(def) = ctx.file.filled_default(&c.name, &p.name) {
-            match &def {
-                // The action behind `noop` is the parent's own, so it is renamed as those are.
-                Expr::Ident(name, _) if name.starts_with(crate::ast::NOOP) => {
-                    subst_expr(&def, subst)
-                }
-                _ => def,
-            }
+            def
         } else {
             child_subst.insert(p.name.clone(), absent(*span));
             continue;

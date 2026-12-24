@@ -484,7 +484,7 @@ impl<'a> Rewriter<'a> {
         &mut self,
         c: &mut Component,
         declared: bool,
-        vnext: Option<&mut VNextSyntax>,
+        mut vnext: Option<&mut VNextSyntax>,
         orig_name: &str,
     ) -> R {
         let Component {
@@ -520,6 +520,9 @@ impl<'a> Rewriter<'a> {
         self.bind_callable(members.props.iter().cloned());
         self.bind_callable(props.iter().chain(injects.iter()).map(|p| p.name.clone()));
         self.params(props)?;
+        if let Some(vn) = vnext.as_deref_mut() {
+            vn.unmark_noops(orig_name, props);
+        }
         self.params(injects)?;
         // A local state shadows file data even before its declaration or
         // across a members line. An initializer cannot call an action.

@@ -12,6 +12,28 @@ use std::collections::BTreeMap;
 /// name of the prop follows, for messages.
 pub const NOOP: &str = "@noop:";
 
+impl VNextSyntax {
+    /// Read `noop` as a value again in the defaults of `props` that scoping found to be records:
+    /// `action` can name a shape of another file.
+    pub(crate) fn unmark_noops(&mut self, owner: &str, props: &[Param]) {
+        for p in props {
+            if matches!(p.ty, Some(TypeExpr::Named(..))) {
+                let default = self.prop_defaults.get_mut(&(owner.into(), p.name.clone()));
+                if let Some(Expr::Ident(name, _)) = default.filter(|d| d.is_noop()) {
+                    *name = "noop".into();
+                }
+            }
+        }
+    }
+}
+
+impl Expr {
+    /// Whether it is the `noop` of an `action` prop's default.
+    pub(crate) fn is_noop(&self) -> bool {
+        matches!(self, Expr::Ident(name, _) if name.starts_with(NOOP))
+    }
+}
+
 impl Action {
     /// Whether the file declares it, rather than a prop's default.
     pub fn is_authored(&self) -> bool {

@@ -1263,36 +1263,44 @@ pub(crate) fn mark_noops(file: &mut File) {
 /// `prop: action = noop` lets a use omit a callback. Declare an empty action in each component
 /// that omits one. This step can run again when a file gains a component.
 fn declare_noops(file: &mut File) {
-    let Some(vn) = file.names.vnext() else {
+    let Some(vn) = file.names.vnext.as_deref_mut() else {
         return;
     };
     let mut noops = Vec::new();
-    for (key, default) in &vn.prop_defaults {
+    for ((owner, prop), default) in &mut vn.prop_defaults {
         let Expr::Ident(marked, span) = default else {
+            continue;
+        };
+        let owned = file.components.iter_mut().find(|c| c.name == *owner);
+        let declared = owned.and_then(|c| c.props.iter_mut().find(|p| p.name == *prop));
+        let Some(ty) = declared.and_then(|p| p.ty.as_mut()) else {
             continue;
         };
         if !marked.starts_with(NOOP) {
             continue;
         }
-        let owner = file.components.iter().find(|c| c.name == key.0);
-        let prop = owner.and_then(|c| c.props.iter().find(|p| p.name == key.1));
-        let types = match prop.and_then(|p| p.ty.as_ref()) {
-            Some(TypeExpr::Action(Some(types), _)) => types.as_slice(),
-            _ => &[],
+        let types = match ty {
+            TypeExpr::Action(Some(types), _) => types.clone(),
+            // A bare `action` leaves its arguments open. The empty action takes none.
+            _ => {
+                *ty = TypeExpr::Action(Some(Vec::new()), ty.span());
+                Vec::new()
+            }
         };
-        let params = types.iter().enumerate().map(|(i, ty)| Param {
+        let params = types.into_iter().enumerate().map(|(i, ty)| Param {
             name: format!("_p{i}"),
-            ty: Some(ty.clone()),
+            ty: Some(ty),
             span: *span,
         });
+        *marked = format!("{NOOP}{prop}:{owner}");
         let action = Action {
-            name: format!("{NOOP}{}:{}", key.1, key.0),
+            name: marked.clone(),
             params: params.collect(),
             requires: Vec::new(),
             body: Vec::new(),
             span: *span,
         };
-        noops.push((key.clone(), action));
+        noops.push((owner.clone(), prop.clone(), action));
     }
     if noops.is_empty() {
         return;
@@ -1300,10 +1308,10 @@ fn declare_noops(file: &mut File) {
     // The root's outlet uses the components of the routes.
     let root = file.components.first();
     let routed = root.and_then(|c| crate::inline::routes::expand_outlets(file, &c.view));
-    for (key, action) in noops {
+    for (owner, prop, action) in noops {
         let omits = |n: &Node| {
             matches!(n, Node::Use { name, args, .. }
-                if *name == key.0 && !args.iter().any(|a| a.name == key.1))
+                if *name == owner && !args.iter().any(|a| a.name == prop))
         };
         for (i, c) in file.components.iter_mut().enumerate() {
             let view = routed.as_ref().filter(|_| i == 0).unwrap_or(&c.view);
@@ -1311,7 +1319,5 @@ fn declare_noops(file: &mut File) {
                 c.actions.push(action.clone());
             }
         }
-        let defaults = &mut file.names.vnext_mut().prop_defaults;
-        defaults.insert(key, Expr::Ident(action.name, action.span));
     }
 }

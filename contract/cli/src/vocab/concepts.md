@@ -829,13 +829,13 @@ component App
 names: prop, children, slot, component
 
 A child `component` declares `props` as indented `name: type` lines (a type `action` takes a
-handler) and is used with named arguments, as `Tag` is. The root is the file's first component.
-A `slot` line after a child's `props`, with `children` in its view, places the nodes the caller
-indents under the use. Props are read-only.
+handler, optional with `= noop`) and takes named arguments, as `Tag` does. The root is the
+file's first component. A `slot` line after `props`, with `children` in the view, places the
+nodes the caller indents under the use. Props are read-only.
 
 `inject` shares values with those nodes. In `Card(id=x) key=x`, the suffix is the child's key,
-a string, finite number or Boolean. A new key starts the child and its descendants with fresh
-state; a new prop does not.
+a string, finite number or Boolean. A new key, unlike a new prop, gives the child and its
+descendants fresh state.
 
 ```contract
 component App
@@ -866,8 +866,6 @@ component Tag
       text label
 ```
 
-- To make a callback optional, declare `closed: action(string) = noop`. A use that omits it gets
-  an action that does nothing. Give the types of the arguments, as here. No other default fits an `action` prop. An injected action takes none.
 - Pass results of root tasks, mutations and resources as props.
 
 ## inject: values and actions a component shares with the components inside it

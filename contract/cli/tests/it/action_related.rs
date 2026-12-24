@@ -253,9 +253,9 @@ fn all_event_payload_arities_share_the_lowering_rule() {
 
 struct App(PathBuf);
 impl App {
-    fn new() -> Self {
+    fn new(name: &str) -> Self {
         let path =
-            std::env::temp_dir().join(format!("exact-related-imports-{}", std::process::id()));
+            std::env::temp_dir().join(format!("exact-related-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -273,7 +273,7 @@ impl Drop for App {
 
 #[test]
 fn related_import_locations_resolve_independently_and_cli_prints_them() {
-    let app = App::new();
+    let app = App::new("imports");
     let root = app.write(
         "app.contract",
         &root("Wrap(callback=one)", "").replacen(
@@ -432,12 +432,11 @@ fn a_value_named_noop_does_not_replace_the_default() {
     let record = "component Child(hit: action = noop):\n  view:\n    text `${hit.n}`\n";
     contract::compile(&app(shape, record)).unwrap();
 
-    let dir = tempfile::tempdir().unwrap();
-    let write = |name: &str, source: &str| {
-        let path = dir.path().join(name);
-        std::fs::write(&path, source).unwrap();
-        path
-    };
+    let files = App::new("noop-values");
+    let write = |name: &str, source: &str| files.write(name, source);
+    let import = "use action, noop from \"./shape.contract\"\n";
+    write("shape.contract", shape);
+    contract::compile_path(&write("record.contract", &app(import, record))).unwrap();
     write("child.contract", &child("hit: action = noop"));
     write("values.contract", value);
     let own = format!("use Child from \"./child.contract\"\n{value}");
@@ -455,12 +454,12 @@ fn a_refusal_names_the_callback_and_not_its_noop() {
         (
             "hit: action",
             format!("  action go:\n    hit(\"a\")\n{go}"),
-            "`hit: action(string) = noop`",
+            "`hit` is declared `action()`, but called with 1 argument(s)",
         ),
         (
             "hit: action",
             go.replace("press=go", "press=hit(\"a\")"),
-            "declare `hit: action(string)`",
+            "`hit` is declared `action()`, but `press=` calls it with 1 explicit argument(s)",
         ),
         (
             "hit: action(number)",
@@ -471,6 +470,17 @@ fn a_refusal_names_the_callback_and_not_its_noop() {
             "hit: action(number)",
             format!("  state n = 0\n  action go:\n    n = n + 1\n    hit(n)\n{go}"),
             "called action `hit`",
+        ),
+        (
+            "hit: action",
+            "  view:\n    text hit\n".into(),
+            "`hit` is an action, not a value",
+        ),
+        ("hit: action(action)", go.replace("go", "hit"), "`hit`"),
+        (
+            "hit: action(number)",
+            "  view:\n    Inner(hit=hit)\ncomponent Inner(hit: action):\n  view:\n    button \"Go\" press=hit() testId=\"go\"\n".into(),
+            "`press=hit` calls `hit` with nothing; declare `hit: action()`",
         ),
     ] {
         let source = format!(
@@ -483,6 +493,11 @@ fn a_refusal_names_the_callback_and_not_its_noop() {
             "{error}"
         );
     }
+    // What a bare `action` takes does not depend on the uses.
+    let passed = "component App:\n  state last = \"\"\n  action keep(to: string):\n    last = to\n  view:\n    column:\n      text last\n      Child(hit=keep)\ncomponent Child(hit: action = noop):\n  action go:\n    hit(\"a\")\n";
+    contract::compile(&format!("{passed}{go}")).unwrap_err();
+    let typed = passed.replace("hit: action", "hit: action(string)");
+    contract::compile(&format!("{typed}{go}")).unwrap();
     let tool = MODAL.replacen(
         "  view:",
         "  tool add writes \"Add.\" = missing\n  view:",
@@ -533,15 +548,17 @@ fn a_component_that_joins_a_checked_file_can_omit_a_callback() {
 
 #[test]
 fn the_name_of_a_noop_does_not_reach_tools() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path().join("app.contract");
-    std::fs::write(&app, MODAL).unwrap();
-    let mut said = vec![contract::symbols_json(&app, None).unwrap()];
+    let files = App::new("noop-tools");
+    let app = files.write("app.contract", MODAL);
+    let mut said = vec![("Modal", contract::symbols_json(&app, None).unwrap())];
     for name in ["App", "Modal", "Wrapper", "Modal.closed", "App.record"] {
-        said.push(contract::why_path_json(&app, name, None).to_string());
+        said.push((name, contract::why_path_json(&app, name, None).to_string()));
     }
-    for said in said {
-        assert!(said.contains("Modal") || said.contains("record"), "{said}");
+    for (name, said) in said {
+        assert!(
+            said.contains("\"name\":") && said.contains(name),
+            "{name}: {said}"
+        );
         assert!(!said.contains("noop:") && !said.contains("_p0"), "{said}");
     }
 }
