@@ -301,10 +301,11 @@ fn only_audio_products_link_the_audio_row_and_player() {
         assert!(!swift.contains("audioTicks = true"));
         assert!(!args.iter().any(|a| a.contains("exact_video_policy")));
         assert_eq!(swift.contains("enum MediaPlayback"), sound || picture);
-        assert_eq!(
-            sources.iter().any(|s| s.ends_with("video/Audio.swift")),
-            sound
-        );
+        for (file, linked) in [("Audio", sound), ("AudioReports", events)] {
+            let path = format!("video/{file}.swift");
+            assert_eq!(sources.iter().any(|s| s.ends_with(&path)), linked, "{path}");
+        }
+        assert_eq!(hosts.needs_shown_input(false), events);
         assert_eq!(swift.contains("SceneAudioView"), sound);
         assert_eq!(swift.contains("SceneVideoView"), picture);
         let (header, _) = own.scene_headers(false, false, true, true, false);

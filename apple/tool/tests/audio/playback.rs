@@ -27,7 +27,7 @@ fn foreground_audio_loops_pauses_and_releases_on_retirement() {
 }
 
 #[test]
-#[ignore = "links two release products with the iOS Simulator SDK"]
+#[ignore = "links three release products with the iOS Simulator SDK"]
 fn foreground_audio_symbols_are_absent_from_hello() {
     use exact_apple_tool::build::{build_app_core_from, Options};
     let dir = tempfile::tempdir().unwrap();
@@ -37,10 +37,17 @@ fn foreground_audio_symbols_are_absent_from_hello() {
         "component App\n  view\n    audio \"app:/assets/quiet.wav\" paused=true\n",
     )
     .unwrap();
+    let restored = dir.path().join("restored.contract");
+    fs::write(
+        &restored,
+        "component App:\n  state top = 0\n  action rolled(e: ScrollEvent):\n    top = e.scrollTop\n  view:\n    scroll scroll=rolled:\n      audio \"assets/quiet.wav\" currentTime=15\n      text `${top}`\n",
+    )
+    .unwrap();
     let hello = repo_root().join("apps/hello/app.contract");
     for (app, entry, selected) in [
         ("audio-control", hello, false),
         ("audio-player", source, true),
+        ("audio-restored", restored, true),
     ] {
         let options = Options {
             simulator: true,
