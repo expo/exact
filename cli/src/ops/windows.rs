@@ -177,7 +177,7 @@ fn publish(
     if let Some((_, at)) = archive.filter(|(_, at)| at.exists()) {
         let bytes = fs::read(at).map_err(|e| format!("{}: {e}", at.display()))?;
         let folder = dest.file_name().unwrap_or_default().to_string_lossy();
-        if !is_archive(&bytes, &folder, program) {
+        if !is_archive(&bytes, &folder) {
             return Err(foreign(at));
         }
     }
@@ -235,8 +235,9 @@ fn publish(
     })
 }
 
-/// Whether `bytes` is a zip file of one build: `folder` with the package and `program`.
-fn is_archive(bytes: &[u8], folder: &str, program: &str) -> bool {
+/// Whether `bytes` is a zip file of one build: `folder` with the package and the program that
+/// has the folder's name.
+fn is_archive(bytes: &[u8], folder: &str) -> bool {
     let number = |at: usize, size: usize| {
         let field = bytes.get(at..at + size)?;
         Some(field.iter().rev().fold(0, |n, &b| n << 8 | usize::from(b)))
@@ -260,9 +261,9 @@ fn is_archive(bytes: &[u8], folder: &str, program: &str) -> bool {
     let mut files = list().unwrap_or_default();
     files.retain(|(_, file)| !file.is_empty());
     files.sort_by_key(|(_, file)| *file != PACKAGE.as_bytes());
-    matches!(files[..], [(home, package), (beside, other)]
+    matches!(files[..], [(home, package), (beside, program)]
         if home == beside && named(home, folder) && package == PACKAGE.as_bytes()
-            && !other.contains(&b'/') && named(other, program))
+            && program.strip_suffix(b".exe") == Some(home))
 }
 
 /// Whether the archiver can have written `name` as `found`. In the system's code page a letter
@@ -597,15 +598,13 @@ mod tests {
             assert!(error.contains("not part of the app's build"), "{error}");
             assert_eq!(fs::read(&zip).unwrap(), other);
         }
-        let holds_app = |name: &str, names: &[&str]| {
-            is_archive(&listing("", names), name, &format!("{name}.exe"))
-        };
-        assert!(holds_app("Été", &["Été/app.exact", "Été/Été.exe"]));
-        assert!(!holds_app("Été", &["Mail/app.exact", "Mail/Mail.exe"]));
-        assert!(!holds_app("Été", &["Été/app.exact", "Été/letter.txt"]));
+        let holds_app = |names: &[&str]| is_archive(&listing("", names), "Été");
+        assert!(holds_app(&["Été/app.exact", "Été/Été.exe"]));
+        assert!(!holds_app(&["Mail/app.exact", "Mail/Mail.exe"]));
+        assert!(!holds_app(&["Été/app.exact", "Été/Étés.exe"]));
         // `é` in code page 437, `メモ` in 932, and a quotation mark that became an apostrophe.
         assert!(named(b"Caf\x82", "Café") && named(b"\x83\x81\x83\x82", "メモ"));
-        assert!(named(b"Bob's", "Bob’s") && !named(b"Bobs", "Bob’s"));
+        assert!(named(b"Bob's", "Bob’s") && !named(b"Rob's", "Bob’s"));
         fs::write(&zip, holds("old")).unwrap();
         publish().unwrap_err();
         assert_eq!(program(&dest), "old");
