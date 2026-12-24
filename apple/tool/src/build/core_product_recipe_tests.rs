@@ -548,6 +548,25 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
 }
 
 #[test]
+fn field_defaults_select_a_per_app_reader_outside_the_shared_catalogue() {
+    for simulator in [false, true] {
+        assert!(archive_recipes(simulator)
+            .iter()
+            .all(|args| args.iter().any(|s| s.contains("exact_no_field_defaults"))));
+    }
+    let plan = contract::compile_path(&crate::root().join("apps/notes/app.contract")).unwrap();
+    for development in [false, true] {
+        let mut selected = Selected::for_build(&BuildAction::Link, development);
+        selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let (dedicated, archive) = selected.select_session_archive(Some(&plan), false, false, None);
+        assert!(!dedicated, "Notes exercises the general session");
+        assert!(archive.unwrap().field_defaults);
+    }
+}
+
+#[test]
 fn live_options_link_only_for_changing_menus_or_reload() {
     let dir = tempfile::tempdir().unwrap();
     for (body, live) in [
