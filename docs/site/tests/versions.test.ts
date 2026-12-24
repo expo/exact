@@ -808,7 +808,7 @@ export const sections = [
       '![Diagram](../../../web/flow.svg?size=1#overview)',
       'Read [the package](https://github.com/expo/exact/blob/main/package.json) and [the example](https://github.com/expo/exact/tree/main/apps/hello).',
       'Next: [learn Contract](contract.md) or [author a site](../../@main/web/AUTHORING.md).',
-      'Published: [Contract](https://exact.expo.dev/docs/learn/contract-for-humans#overview), [Caching](https://exact.expo.dev/docs/learn/data/caching), [Missing](https://exact.expo.dev/docs/learn/data/missing), [Agents](https://exact.expo.dev/docs/agents), [Exact 2](https://exact.expo.dev/docs/exact2/start), and https://exact.expo.dev/docs/start-site.md.',
+      'Published: [Contract](https://exact.expo.dev/docs/learn/contract-for-humans#overview), [Caching](https://exact.expo.dev/docs/learn/data/caching), [Data](https://exact.expo.dev/docs/learn/data/), [Missing](https://exact.expo.dev/docs/learn/data/missing), [Agents](https://exact.expo.dev/docs/agents), [Exact 2](https://exact.expo.dev/docs/exact2/start), and https://exact.expo.dev/docs/start-site.md.',
       '```prompt Offline\nRead https://github.com/expo/exact/blob/main/docs/site/pages/contract.md.\n```',
       '{{START_PROMPT}}',
     ].join('\n\n'));
@@ -955,6 +955,7 @@ export const sections = [
     expect(exact3StartMd).toContain('Read https://exact.expo.dev/docs/exact3/start.md before building an app with Exact.');
     expect(exact3StartMd).toContain('https://exact.expo.dev/docs/exact3/learn/contract-for-humans#overview');
     expect(exact3StartMd).toContain('https://exact.expo.dev/docs/exact3/learn/data/caching');
+    expect(exact3StartMd).toContain('https://exact.expo.dev/docs/exact3/learn/data/)');
     expect(exact3StartMd).toContain('https://exact.expo.dev/docs/learn/data/missing');
     expect(exact3StartMd).toContain('https://exact.expo.dev/docs/exact3/start-site.md.');
     expect(exact3StartMd).toContain('https://exact.expo.dev/docs/agents');
@@ -1073,8 +1074,8 @@ test('the current guides archive with every link between them on the site', asyn
         .filter(rel => markdown.includes(`${BLOB}/${result.commit}/${rel}`) || html.includes(`${BLOB}/${result.commit}/${rel}`))
         .map(rel => `${page.path} -> ${rel}`);
       const latestOriginOffSite = [...new Set(
-        [...markdown.matchAll(/https:\/\/exact\.expo\.dev(\/docs(?:\/[\w-]+)+)(?:\.md)?(?=$|[^\w/.-]|\.(?!\w))/g),
-          ...html.matchAll(/https:\/\/exact\.expo\.dev(\/docs(?:\/[\w-]+)+)(?:\.md)?(?=$|[^\w/.-]|\.(?!\w))/g)]
+        [...markdown.matchAll(/https:\/\/exact\.expo\.dev(\/docs(?:\/[\w-]+)+)(?:\.md|\/)?(?=$|[^\w/.-]|\.(?!\w))/g),
+          ...html.matchAll(/https:\/\/exact\.expo\.dev(\/docs(?:\/[\w-]+)+)(?:\.md|\/)?(?=$|[^\w/.-]|\.(?!\w))/g)]
           .map(([, path]) => path),
       )]
         .filter(path => archivedOriginPaths.has(path))

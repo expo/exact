@@ -305,7 +305,7 @@ for (const declared of versionInputs) {
     : START_URL;
   const versionStartPrompt = `Read ${versionStartUrl} before building an app with Exact. Use the commands for that version.`;
   const originDocsUrl = input.archived && ORIGIN
-    ? new RegExp(`${ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\/docs(?:\\/[\\w-]+)+)(\\.md)?(?=$|[^\\w/.-]|\\.(?!\\w))`, 'g')
+    ? new RegExp(`${ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\/docs(?:\\/[\\w-]+)+)(\\.md|\\/)?(?=$|[^\\w/.-]|\\.(?!\\w))`, 'g')
     : null;
   const rewriteDocsUrls = (raw: string) => {
     const withGithub = raw.replace(/https:\/\/github\.com\/expo\/exact\/blob\/main\/docs\/([\w./-]+\.md)/g, (url, rel: string) => {
@@ -332,9 +332,8 @@ for (const declared of versionInputs) {
     const sourceRaw = sourceOf(nav);
     // The CLI reference links to explicit diagnostic IDs. Publish those headings with the site's slugs.
     const raw = stripPublishedBanner(mainPath(nav.source) ? sourceRaw.replace(/^<a id="[^"]+"><\/a>\n/gm, '') : sourceRaw);
-    const text = rewriteDocsUrls(raw)
-      .replaceAll('{{START_PROMPT}}', versionStartPrompt)
-      .replaceAll('{{RECIPES}}', recipeList);
+    const text = rewriteDocsUrls(raw.replaceAll('{{RECIPES}}', recipeList))
+      .replaceAll('{{START_PROMPT}}', versionStartPrompt);
     const tokens = marked.lexer(text, { gfm: true });
     let afterIntro = tokens[0]?.type === 'heading' && tokens[0].depth === 1 ? 1 : 0;
     while (tokens[afterIntro]?.type === 'space' || tokens[afterIntro]?.type === 'paragraph') afterIntro++;
