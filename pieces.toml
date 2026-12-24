@@ -2384,6 +2384,7 @@ grow = [
   [113, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
   [50, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [49, "Hostless tests catch a lost key when focus moves before a reply arrives."],
+  [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
   [26, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
 ]
 
