@@ -1,5 +1,5 @@
 //! Focus uses the same site and row identities as the DOM projection.
-use crate::control_emission::{choose, pick};
+use crate::control_emission::choose;
 use crate::events::Template;
 use crate::{expr, plan::Plan, projection::props};
 use exact_kernel_style::PropId;
@@ -136,8 +136,6 @@ pub(crate) fn runtime(
     development: bool,
     select_text: bool,
     reveal: bool,
-    placed: bool,
-    placed_focus: bool,
     geometry: bool,
     target_action: bool,
     mounted: bool,
@@ -158,10 +156,6 @@ pub(crate) fn runtime(
             ("target-arg", args),
             ("check-aria", check_aria),
             ("target-action", action),
-            (
-                "focus-placed",
-                pick(placed_focus, "routeScrollPending?.();"),
-            ),
             ("focus-missing", refusal(missing)),
             (
                 "focus-ambiguous",
@@ -175,14 +169,7 @@ pub(crate) fn runtime(
         ],
     )?;
     script.push_if(geometry, include_str!("geometry.js"));
-    if reveal {
-        let (open, close) = if placed {
-            ("{routeScrollSettle();", "}")
-        } else {
-            ("", "")
-        };
-        script.push_str(&format!("function revealById([id,block,inline,behavior],key){{focusById(id,key,node=>{open}node.scrollIntoView({{block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}}){close});}}\n"));
-    }
+    script.push_if(reveal, "function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n");
     script.push_if(
         select_text,
         "function selectTextById(id,key){focusById(id,key,node=>{node.select?.();});}\n",

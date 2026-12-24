@@ -8,7 +8,7 @@ turn=(...args)=>{
   let result;
   try{result=commitBrowserTurn(...args);}
   finally{browserCommands=previous;}
-  if(result==='Accepted'){
+  if(result==='Accepted'){/*scroll-command{*/if(commands.length)r._place?.();/*}else{*//*}scroll-command*/
     /*commit-blur{*/if(previous&&routeBlur.field)previous.push(...commands);else /*}else{*//*}commit-blur*/for(const [apply,target,key] of commands)apply(target,key);
   }
   return result;

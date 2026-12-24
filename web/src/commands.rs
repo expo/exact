@@ -1,5 +1,6 @@
 //! Browser commands validate their declared target before a turn commits.
-use crate::control_emission::{choose, optional, pick};
+use crate::control_emission::choose;
+use crate::control_emission::optional;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::props::{self, idref};
@@ -39,8 +40,8 @@ pub(crate) struct Selection {
     exit_fullscreen: bool,
     reveal: bool,
     seek: bool,
-    scroll_by: bool,
-    focus_command: bool,
+    /// A command can scroll. Focusing a field brings it into view.
+    pub(crate) scrolls: bool,
     geometry: bool,
     range: bool,
     popover: bool,
@@ -66,17 +67,6 @@ pub(crate) struct Selection {
     activation_gated_handler: bool,
     pub(crate) post_message: bool,
     pub(crate) game_message: bool,
-}
-
-impl Selection {
-    /// The page has a command whose purpose is to scroll.
-    pub(crate) fn scrolls(&self) -> bool {
-        self.reveal || self.scroll_by
-    }
-    /// The page has a command that can scroll. Focusing a field brings it into view.
-    pub(crate) fn can_scroll(&self) -> bool {
-        self.scrolls() || self.focus_command
-    }
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
@@ -288,8 +278,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.request_fullscreen |= name == "requestFullscreen";
                     seen.exit_fullscreen |= name == "exitFullscreen";
                     seen.reveal |= name == "scrollIntoView";
-                    seen.scroll_by |= name == "scrollBy";
-                    seen.focus_command |= name == "focus";
+                    seen.scrolls |= matches!(name, "scrollIntoView" | "scrollBy" | "focus");
                     seen.select_text |= name == "selectText";
                     seen.focus |= name == "focus"
                         || seen.select_text
@@ -821,10 +810,8 @@ pub(crate) fn wire(
     development: bool,
     popovers: bool,
     data_module: bool,
-    routed: bool,
 ) -> Result<String, String> {
     let selection = selected(plan);
-    let placed = routed && !crate::route_scroll::scroll_kinds(plan).is_empty();
     let scoped = plan.facts.scoped_dialog.get();
     if selection.dialog && plan.facts.cold_region.is_some() {
         return Err("browser Command showModal needs the live dialog transaction".into());
@@ -863,8 +850,6 @@ pub(crate) fn wire(
             development,
             selection.select_text,
             selection.reveal,
-            placed,
-            placed && selection.focus_command,
             selection.geometry,
             selection.popover
                 || selection.context
@@ -885,11 +870,7 @@ pub(crate) fn wire(
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
-            script.push_str(&crate::routes::select_template(
-                include_str!("reveal-row.js"),
-                "placed",
-                placed,
-            ));
+            script.push_str(include_str!("reveal-row.js"));
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {
@@ -910,13 +891,7 @@ pub(crate) fn wire(
             selection.request_fullscreen,
             include_str!("request-fullscreen.js"),
         );
-        if selection.element_command {
-            let settle = pick(
-                placed && selection.scroll_by,
-                "if(method==='scrollBy')routeScrollSettle();",
-            );
-            script.push_str(&format!("function elementCommand([method,id,...args],key){{focusById(id,key,node=>{{{settle}if(method==='showPicker'){{if(node.type==='file')node.value='';node.showPicker?.()}}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)}})}}"));
-        }
+        script.push_if(selection.element_command, "function elementCommand([method,id,...args],key){focusById(id,key,node=>{if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
     }
     if popovers
         && plan
@@ -954,6 +929,9 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
+        let placed = crate::routes::activated(plan, development)
+            && crate::route_scroll::placed_by_command(plan);
+        let turn = crate::routes::select_template(&turn, "scroll-command", placed);
         script.push_str(&crate::routes::select_template(
             &turn,
             "commit-blur",
@@ -1106,7 +1084,7 @@ mod tests {
         let plan = crate::plan::Plan::new(&plan);
         let runtime = include_str!("mutation.js");
         let template = turn_template(&plan, runtime, true).unwrap();
-        let wired = wire(&plan, template, false, true, false, false).unwrap();
+        let wired = wire(&plan, template, false, true, false).unwrap();
         assert!(wired.contains("queueMicrotask(()=>complete(capability,reply))"));
         assert!(wired.contains("queueMicrotask(()=>deliver(capability,reply))"));
         assert!(wired.contains("queueMicrotask(land)"));

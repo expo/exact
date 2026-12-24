@@ -126,16 +126,15 @@ pub(crate) fn wire_mount(hooks: &mut crate::control_emission::RowHooks) {
 // Task placement leaves the frame epoch and retry state alone. Each pass captures
 // the covered pane before it places or queues the reset. The frame pass
 // keeps the pane selected by the accepted turn.
-// A command that can scroll runs the placement still queued for the next frame, so the
-// page is placed before the app moves it. A reveal also ends the wait for a saved position.
-// Focus leaves it, because it scrolls only to a field out of view.
+// The root keeps the placement queued for the next frame. A turn runs it before a command
+// scrolls, so that the page is placed before the app moves it (`focus-turn.js`).
 // If a task fails midway, undo its writes immediately, even on smooth scrollers.
 // CSS can see a resize before the published media-query object does.
 // A fresh visit uses bound offsets to avoid a spurious scrollend at zero.
 // Only the in-memory capture can distinguish a private row's position
 // from an omitted dialog or popover at the origin (LLP 1172.007.000 D5).
 pub(crate) const SCROLL_RUNTIME: &str = r#"
-/*scroll-peers{*/let movedPanes;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null/*scroll-command{*/,routeScrollPending/*}else{*//*}scroll-command*/;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
+/*scroll-peers{*/let movedPanes;/*}else{*//*}scroll-peers*/let routeScrollEpoch=0,routeScrollWaiting=null;/*split-top{*/let routeScrollPreserved,scrollOutside/*split-placement{*/,routeScrollKeep/*}else{*//*}split-placement*/;/*}else{*//*}split-top*/const routeScrollObserver=new MutationObserver(retryScroll);
 const scrollWait=()=>routeScrollWaiting&&routeScrollWaiting===historyEntry().key;
 function retryScroll(){if(scrollWait())routeScrollRestore(true);}
 /*split-top{*/function routeScrollFinishList(pane){
@@ -197,12 +196,16 @@ function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/
    }
  }
 /*}else{*//*}scroll-peers*/routeScrollWaiting=null;/*split-top{*/routeScrollPreserved=undefined;scrollOutside=false;/*}else{*//*}split-top*/routeScrollEpoch++;routeScrollObserver.disconnect();}
-/*scroll-command{*/function routeScrollFrame(place){const run=routeScrollPending=()=>{if(routeScrollPending!==run)return;routeScrollPending=null;place();};requestAnimationFrame(run);}
-/*}else{*//*}scroll-command*//*scroll-settle{*/function routeScrollSettle(){routeScrollPending?.();/*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/();}
-/*}else{*//*}scroll-settle*/for(const type of ['wheel','touchmove','pointerdown','keydown'])
+/*scroll-command{*/function routeScrollFrame(place){const run=r._place=()=>{if(r._place!==run)return;r._place=null;place();};requestAnimationFrame(run);}
+/*}else{*//*}scroll-command*/for(const type of ['wheel','touchmove','pointerdown','keydown'])
   addEventListener(type,/*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/,{capture:true,passive:true});
 r.addEventListener('load',retryScroll,true);
 "#;
+
+/// A command of the app can scroll before the frame that places the page.
+pub(crate) fn placed_by_command(plan: &Plan) -> bool {
+    crate::commands::selected(plan).scrolls && !scroll_kinds(plan).is_empty()
+}
 
 pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
     plan.nodes
@@ -469,9 +472,7 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let shared = shared_paths(plan, kinds);
     let indexed = retained && (split || kinds.len() > 1) || shared;
     let source = select_template(&source, "scroll-peers", kinds.len() > 1 || shared);
-    let commands = crate::commands::selected(plan);
-    let source = select_template(&source, "scroll-settle", commands.scrolls());
-    let source = select_template(&source, "scroll-command", commands.can_scroll());
+    let source = select_template(&source, "scroll-command", placed_by_command(plan));
     Ok(select_template(&source, "scroll-index", indexed))
 }
 

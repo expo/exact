@@ -755,7 +755,7 @@ pub(crate) fn script(
             "if(turn.boot)return;",
         )?;
     }
-    runtime = crate::commands::wire(plan, runtime, development, popovers, data_module, routed)?;
+    runtime = crate::commands::wire(plan, runtime, development, popovers, data_module)?;
     runtime = crate::world::wire(plan, runtime)?;
     runtime = crate::media::wire(plan, runtime)?;
     runtime = crate::admission::clock::wire(
