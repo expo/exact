@@ -368,6 +368,9 @@ fn resolve_packages(
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));
+    if result.background_modes.contains("voip") {
+        exact_apple_stamp::classify::check_call_audio(plan)?;
+    }
     result.receipt = local::release(app, plan, target)?;
     Ok(result)
 }

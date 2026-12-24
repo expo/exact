@@ -13,7 +13,8 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_location, AppleAccess, AppleAccessError, AppleProvider,
+    apple_access, apple_provider, check_ios_background, ios_calls_requested, AppleAccess,
+    AppleAccessError, AppleProvider,
 };
 pub mod install;
 mod linux;
@@ -348,7 +349,7 @@ fn add_sources(
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
         let files = if targets.contains(&target) {
-            match apple::check_recording(&schema.slices[0].grants, target)
+            match apple::check_background_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted))
             {
                 Ok(files) => files,

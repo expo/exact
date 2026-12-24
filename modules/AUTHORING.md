@@ -1399,6 +1399,47 @@ granted, the module's view calls `events.camera(mode, receive)` to stream
 frames or scan barcodes. A second presentation while one is pending returns
 a busy error.
 
+### Bring a call transport to iOS
+
+If your Swift provider handles calls while the app is running, declare
+both requirements in its `module.contract`. For example, a calling app
+can expose a button to start a call.
+
+```text
+module:
+  requires media.microphone
+  requires device.calls
+  present start() -> bool
+```
+
+Approve both capabilities in `app.json`. Put the microphone explanation
+in `apple.permissions`. Use the bare grant names in both files.
+
+```json
+{
+  "packages": ["local/transport"],
+  "grants": ["media.microphone", "device.calls"],
+  "apple": {
+    "permissions": {
+      "NSMicrophoneUsageDescription": "Let the other caller hear you."
+    }
+  }
+}
+```
+
+Use the provider in the app and run `exact check ios`. Rebuild the binary.
+Exact adds `audio` and `voip` to
+[`UIBackgroundModes`](https://developer.apple.com/documentation/bundleresources/information-property-list/uibackgroundmodes).
+Leave both out of `host.ios.backgroundModes`. Microphone access alone adds neither.
+
+Keep call handling in one provider. It owns microphone authorization, audio
+and call teardown. UIKit video and the `@exact/media` recorder also configure
+the audio session, so Exact refuses to link them alongside this provider.
+
+This grant adds no launch code. A stopped app still needs
+[PushKit registration at launch](https://developer.apple.com/documentation/pushkit/pkpushregistry)
+and a host that reports the call to CallKit. Exact 3 refuses `device.calls-push`.
+
 ### Record a route on iOS
 
 For foreground location, declare `requires geolocation` in `module.contract`,

@@ -474,7 +474,7 @@ pub fn check_ios_plan(
             Err(errors) => refusals.extend(errors.into_iter().map(IosAdmissionRefusal::from)),
         }
     } else if let Err(message) =
-        exact_module_schema::local::check_ios_location(&manifest.json, false)
+        exact_module_schema::local::check_ios_background(&manifest.json, &BTreeSet::new())
     {
         refusals.push(app_error(None, message, None));
     }

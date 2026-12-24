@@ -1146,6 +1146,41 @@ class Products(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"unexpected\.json"):
             self.preview(root, meta)
 
+    def test_store_call_modes_require_the_provider_and_app_approval(self):
+        root, meta, app, info = self.unsigned_archive()
+        key = "NSMicrophoneUsageDescription"
+        manifest = self.app / "app.json"
+        config = json.loads(manifest.read_bytes())
+        config["apple"] = {"permissions": {key: "Talk during calls."}}
+        record = app / "ExactModules.json"
+        modes = ["audio", "voip"]
+        grants = ["media.microphone", "device.calls"]
+
+        def plan(approved=grants, selected=grants, **changes):
+            manifest.write_bytes(release.encode(dict(config, grants=approved)))
+            meta["source"] = release.source_id(self.app)
+            record.write_bytes(release.encode({
+                "grants": [{"kind": "capability", "name": name} for name in selected]}))
+            plist = dict(info, UIBackgroundModes=modes, **config["apple"]["permissions"])
+            plist.update(changes)
+            (app / "Info.plist").write_bytes(plistlib.dumps(plist))
+            return self.preview(root, meta)
+
+        self.assertIn("archive-layout", plan()["checked"])
+        for wrong in ([], ["audio"], modes + ["fetch"], modes + ["voip"]):
+            with self.subTest(modes=wrong), self.assertRaisesRegex(ValueError, "UIBackgroundModes"):
+                plan(UIBackgroundModes=wrong)
+        with self.assertRaisesRegex(ValueError, "UIBackgroundModes"):
+            plan(**{"UIBackgroundModes~ipad": ["voip"]})
+        for one in grants:
+            with self.assertRaisesRegex(ValueError, "device.calls|media.microphone"):
+                plan(approved=[one])
+            with self.assertRaisesRegex(ValueError, "device.calls|media.microphone"):
+                plan(selected=[one])
+        del config["apple"]["permissions"][key]
+        with self.assertRaisesRegex(ValueError, key):
+            plan()
+
     def test_store_sign_in_requires_a_linked_provider_app_grant_and_profile(self):
         root, meta, app, _ = self.unsigned_archive()
         key = "com.apple.developer.applesignin"

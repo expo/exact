@@ -237,7 +237,7 @@ pub(super) fn release_for(
     let mut uses_swift_sdk = false;
     let manifest = read_manifest(&app)?;
     let mut protocol_routes = routes(&manifest)?;
-    let mut recording = false;
+    let mut transport = None;
     for id in packages {
         if *id == MAPS_PROVIDER {
             let schema = maps::schema();
@@ -266,7 +266,11 @@ pub(super) fn release_for(
         }
         if target.is_apple() && !grants.is_empty() {
             let approvals = apple_access(&app, id, target, grants).map_err(|e| e.message)?;
-            recording |= approvals.background_modes.contains("location");
+            if approvals.names.iter().any(|name| name == apple::CALLS) {
+                if let Some(first) = transport.replace(id) {
+                    return Err(format!("Both {first} and {id} require device.calls. Keep call handling in one iOS provider."));
+                }
+            }
             for scheme in &approvals.schemes {
                 protocol_routes.remove(scheme);
             }
@@ -279,9 +283,6 @@ pub(super) fn release_for(
         implementations.insert(pkg.clone(), crate::digest::sha256_hex(&projection));
         slices.push((pkg, "core".to_string()));
         schemas.push(unit.schema);
-    }
-    if target == Target::Ios {
-        check_ios_location(&manifest, recording)?;
     }
     let swift_pins = if uses_swift_sdk && app.join("modules/Package.resolved").exists() {
         swift_pins(&app)?
@@ -306,6 +307,9 @@ pub(super) fn release_for(
     };
     let mut result =
         solve_closure(&schemas.iter().collect::<Vec<_>>(), &plan).map_err(|e| e[0].to_string())?;
+    if target == Target::Ios {
+        check_ios_background(&manifest, &result.grants)?;
+    }
     let surface = result
         .artifact_surfaces
         .pop()
@@ -332,7 +336,7 @@ pub fn release(
 ) -> Result<Option<Vec<u8>>, String> {
     if recorded_providers(plan).next().is_none() {
         if target == Target::Ios {
-            check_ios_location(&read_manifest(app)?, false)?;
+            check_ios_background(&read_manifest(app)?, &BTreeSet::new())?;
         }
         return Ok(None);
     }
