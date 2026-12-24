@@ -35,7 +35,7 @@ component App:
         if replaced:
           button "Updated" role="tab" aria-controls="panel-one" aria-selected=true testId="new-one"
         else:
-          button "One" role="tab" aria-controls="panel-one" aria-selected=true testId="one" press=replaceTab
+          button "One" role="tab" aria-controls="panel-one" aria-selected=true testId="one"
         if !removed:
           button "Two" role="tab" press=remove testId="two"
         button "Skip" role="tab" disabled=true testId="skip"
@@ -44,7 +44,8 @@ component App:
       row role="radiogroup" aria-label="Color":
         button "Red" role="radio" aria-checked=(choice == "red") testId="red"
         button "Blue" role="radio" aria-checked=(choice == "blue") press=choose testId="blue"
-      column role="menu" aria-label="File":
+      column role="menu" popover="auto" aria-label="File":
         button "Open" role="menuitem" testId="open"
         button "Save" role="menuitem" testId="save"
       button "After" testId="after"
+      button "Replace" display="none" press=replaceTab testId="replace"

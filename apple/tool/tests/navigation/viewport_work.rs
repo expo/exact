@@ -900,8 +900,7 @@ fn a_cancelled_page_drag_requires_motion_and_stable_document_bounds() {
 fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
     let route = "/safe-areas/sheet-form";
     let open = "Open the form sheet";
-    let steps = [json!({"press": open}), json!({"press": "Done"})];
-    let states = duo_presentations("form", route, &steps)?;
+    let states = fitted_sheet::form_states(route, open)?;
     assert_eq!(states.len(), 3);
     for (index, state) in states.iter().enumerate() {
         let labels = compact_sheet::sheet_readings(state, "sheet-form-");
@@ -1150,8 +1149,19 @@ fn duo_sheet_buttons_move_the_same_controller() -> Result<()> {
                 custom && i != 2,
                 "{name} {i}"
             );
-            let labels = s["labels"].as_array().unwrap();
+            let labels = compact_sheet::sheet_readings(s, "sheet-detents-");
             assert!(!labels.iter().any(|l| l["text"] == "differs"), "{name} {i}");
+            for root in ["sheet-detents", scroll.strip_suffix("-scroll").unwrap()] {
+                for edge in ["top", "right", "bottom", "left"] {
+                    let id = format!("{root}-root-{edge}-verdict");
+                    let label = labels.iter().find(|l| l["testId"] == id);
+                    assert_eq!(
+                        label.and_then(|l| l["text"].as_str()),
+                        Some("holds"),
+                        "{name} {i} {id}"
+                    );
+                }
+            }
         }
         assert_eq!(states[4]["modalDepth"], 0);
     }
@@ -1312,6 +1322,20 @@ final class Observe: XCTestCase {{
             Ok(None)
         },
     );
+    let result = result.and_then(|record| {
+        if steps
+            .first()
+            .is_some_and(|s| s["check-sheet-access"].is_string())
+        {
+            compact_sheet::replay_buttons(
+                &device,
+                &product.identifier,
+                record["walk"].as_array().unwrap(),
+                name == "custom",
+            )?;
+        }
+        Ok(record)
+    });
     device.delete()?;
     Ok(serde_json::from_value(result?["walk"].take()).unwrap())
 }

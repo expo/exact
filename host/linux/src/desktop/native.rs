@@ -1043,6 +1043,7 @@ impl Native {
             Kind::Text => {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
+                content::keep_measured(&text);
                 text.upcast()
             }
             Kind::Progress if c.state & state::VALUED != 0 => ProgressBar::new().upcast(),
@@ -1094,6 +1095,10 @@ impl Native {
                 button.upcast()
             }
         };
+        #[cfg(feature = "commands")]
+        if c.meta.semantic_tag.as_deref() == Some("label") {
+            forms::label_click(&widget);
+        }
         if c.meta.has_hover {
             let controller = gtk4::EventControllerMotion::new();
             let enter = motion.clone();

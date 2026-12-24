@@ -93,13 +93,12 @@ pub(super) fn place_simple_abs_children(
         if cs.display == Display::None || cs.position != Position::Absolute {
             continue;
         }
-        let automatic = |side: usize| cs.inset[side] == LengthValue::Auto;
-        let entry = (automatic(3) && automatic(1) || automatic(0) && automatic(2))
-            .then(|| static_entry(parent, ch, cs, content));
-        let mut abs = containing.resolve(cs, entry, tree.calc_table())?;
+        let entry = static_entry(parent, ch, cs, content);
+        let mut abs = containing.resolve(cs, entry, tree.calc_table());
+        let abs = abs.as_mut()?;
         let solver = cs.display.child_solver();
         let (id, child_run, child) = if cinfo.children.is_empty() {
-            cold.solve_childless_absolute(ctx, (ch, &cinfo), &mut abs)?
+            cold.solve_childless_absolute(ctx, (ch, &cinfo), abs)?
         } else {
             if abs.shrinks {
                 // The shrink-to-fit width is the max-content width when that fits
@@ -136,7 +135,7 @@ pub(super) fn place_simple_abs_children(
             (id, child_run, ctx.arena.read_child(id, cs)?)
         };
         let answer = (id, child_run, false);
-        let item = cold.place_absolute(&containing, (ch, solver), &abs, answer, child.size);
+        let item = cold.place_absolute(&containing, (ch, solver), abs, answer, child.size);
         placed.push_retained(item);
         if let Some(port) = port {
             bounds.include_reachable(child.overflow, item.offset, port, scroll_axes(parent));
@@ -152,19 +151,17 @@ pub(super) fn place_simple_abs_children(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_abs_only_flex(
-    node: NodeKey,
-    s: &BoxStyle,
+    (node, info): (NodeKey, &NodeInfo<'_>),
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
-    kids: &[NodeKey],
     abs_count: usize,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
 ) -> Option<FragmentId> {
-    let tree = ctx.tree;
-    let c = Container::new(s, space, tree.calc_table()).ok()?;
+    let (s, kids) = (info.style, info.children);
+    let c = Container::new(s, space, ctx.tree.calc_table()).ok()?;
     let w_inner = c.used_inner(0, ZERO);
     let h_inner = c.used_inner(1, ZERO);
     let size = LayoutSize {
@@ -195,11 +192,7 @@ pub(super) fn solve_abs_only_flex(
     {
         budget.layout_work.child_questions += abs_count as u32;
     }
-    let scroll = bounds.finish(s, size, scroll_axes(s));
-    let overflow = scroll.as_deref().map_or_else(
-        || bounds.border_overflow(size),
-        |sc| sc.border_overflow(size),
-    );
+    let (scroll, overflow) = bounds.finish_box(s, size, scroll_axes(s));
     let definite = c.definite[1] && (c.ratio_axis != Some(1) || c.definite[0]);
     let proof = if definite && c.inner[1] == Some(h_inner) {
         HeightProof::Definite
@@ -217,9 +210,7 @@ pub(super) fn solve_abs_only_flex(
         children: placed.finish(),
         ..Default::default()
     };
-    let id = ctx
-        .arena
-        .insert_box(key, space, &tree.node_info(node), frag);
+    let id = ctx.arena.insert_box(key, space, info, frag);
     if rec_obs {
         cold.set_last_serial(my_serial);
     }
@@ -241,13 +232,8 @@ fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
 /// reads that alignment's size: it changes one only between opposing insets.
 fn aligned_without_stretch(cs: &BoxStyle) -> bool {
     (cs.inset[0] == LengthValue::Auto || cs.inset[2] == LengthValue::Auto)
-        && cs.position == Position::Absolute
-        && cs.writing == Writing::default()
-        && cs.aspect_ratio.is_none()
-        && cs.block.is_none()
-        && !cs.margin.contains(&LengthValue::Auto)
         && cs.grid_item == GridItemStyle::default()
-        && (0..2).all(|axis| !cs.uses_stretch(axis) && !cs.uses_intrinsic_keyword(axis))
+        && cs.is_simple_absolute_but_for_alignment()
 }
 
 /// The static position of a box with both insets of an axis automatic: the sole item of
@@ -270,7 +256,6 @@ fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: Layout
             x: content.x,
             y: content.y,
         },
-        static_writing: Writing::default(),
         static_rect: Some(StaticPositionRect {
             size: LayoutSize {
                 width: content.width,
@@ -278,6 +263,6 @@ fn static_entry(parent: &BoxStyle, node: NodeKey, cs: &BoxStyle, content: Layout
             },
             align,
         }),
-        containing_block: None,
+        ..Default::default()
     }
 }

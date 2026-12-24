@@ -42,7 +42,7 @@ fn every_generated_event_has_one_disposition() {
         }
     }
     assert_eq!(kinds.len(), 93);
-    assert!(admit(E::Compositionend).unwrap_err().contains("submit"));
+    assert_eq!(admit(E::Compositionend).unwrap().dom, "compositionend");
     assert!(admit(E::Dragstart).is_err());
     assert!(admit(E::Dragend).is_err());
     assert!(admit(E::Dragover).is_err());
@@ -65,14 +65,14 @@ fn event_payloads_and_attachments_follow_the_runner() {
             }
         );
         assert_eq!(
-            events::arguments(input, 1, false),
-            events::arguments(change, 1, false)
+            events::arguments(input, 1, false, false),
+            events::arguments(change, 1, false, false)
         );
     }
     let menu = admit(E::Contextmenu).unwrap();
     assert_eq!(menu.attachment, Attachment::Listener);
     assert_eq!(
-        events::arguments(menu, 1, false).unwrap(),
+        events::arguments(menu, 1, false, false).unwrap(),
         ["pointerPayload(e)"]
     );
     assert_eq!(admit(E::Key).unwrap().carried, Carried::Key);
@@ -91,7 +91,7 @@ fn event_payloads_and_attachments_follow_the_runner() {
     let release = admit(E::Heightrelease).unwrap();
     assert_eq!(release.attachment, Attachment::HeightDrag);
     assert_eq!(
-        events::arguments(release, 2, false).unwrap(),
+        events::arguments(release, 2, false, false).unwrap(),
         ["e.height", "e.velocity"]
     );
 }
@@ -109,6 +109,77 @@ fn plain_toggle_button_passes_web_admission() {
     let entry = root().join("apps/web-fixture/events/app.contract");
     let findings = exact_static_web::check_source(&entry, TOGGLE_BUTTON);
     assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn one_picture_in_picture_listener_publishes_media_without_commands() {
+    for (event, argument, value) in [
+        ("enterpictureinpicture", "", "\"entered\""),
+        ("leavepictureinpicture", "", "\"left\""),
+        ("pictureinpictureerror", "(reason: string)", "reason"),
+    ] {
+        let html = published_html(&format!(
+            r#"component App:
+  state status = ""
+  action update{argument}:
+    status = {value}
+  view:
+    column:
+      video "/clip.webm" {event}=update
+      text status
+"#
+        ));
+        assert!(html.contains(event), "{event}");
+        assert!(html.contains("mediaSync("), "{event}");
+        assert!(html.contains("closePicture("), "{event}");
+        assert!(!html.contains("requestPictureInPicture("), "{event}");
+    }
+}
+
+#[test]
+fn seeded_picture_in_picture_requires_a_video_and_no_window_options() {
+    let entry = root().join("apps/web-fixture/events/app.contract");
+    let source = r#"component App:
+  state status = "Inline"
+  action start:
+    requestPictureInPicture("clip")
+  action entered:
+    status = "Floating"
+  view:
+    column:
+      video "/clip.webm" id="clip" enterpictureinpicture=entered
+      button "Start" press=start
+      text status
+"#;
+    let findings = exact_static_web::check_source(&entry, source);
+    assert!(findings.is_empty(), "{findings:?}");
+    let audio = source.replace("video ", "audio ");
+    let player = audio.replace(" enterpictureinpicture=entered", "");
+    let exit = player.replace(
+        r#"requestPictureInPicture("clip")"#,
+        "exitPictureInPicture()",
+    );
+    for (invalid, detail) in [
+        (audio, "enterpictureinpicture"),
+        (player, "requestPictureInPicture"),
+        (exit, "exitPictureInPicture() on a page with a video"),
+        (
+            source.replace("video ", "for id in [\"a\", \"b\"] key=id:\n        video "),
+            "ambiguous",
+        ),
+        (
+            source.replace("\"clip\")", "\"clip\", presentation=\"window\", width=400)"),
+            "window",
+        ),
+    ] {
+        let findings = exact_static_web::check_source(&entry, &invalid);
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.message.contains(detail) && d.range.is_some()),
+            "{findings:?}"
+        );
+    }
 }
 
 #[test]
@@ -155,7 +226,7 @@ fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(html.contains("dragover"));
-    assert!(!out.join("exact-modules.mjs").exists());
+    assert!(!html.contains("exact-modules."));
 }
 
 #[test]
@@ -203,10 +274,10 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
     let runtime = include_str!("../src/resource.js");
     let anchor = "node.onclick=row.press||null;";
     let multi = plan.nodes.iter().any(|node| node.handlers.len > 1);
-    assert!(events::wire(&plan, multi, runtime, anchor).is_ok());
+    assert!(events::wire(&plan, multi, runtime, anchor, String::new(), false, false).is_ok());
     for replacement in [String::new(), anchor.repeat(2)] {
         let seeded = events::replace_once(runtime, anchor, &replacement).unwrap();
-        assert!(events::wire(&plan, multi, &seeded, anchor).is_err());
+        assert!(events::wire(&plan, multi, &seeded, anchor, String::new(), false, false).is_err());
     }
 }
 
@@ -860,8 +931,8 @@ fn seeded_events_same_trace_refuses_wrong_value_and_extra_frame_work() {
         ),
         (
             "beforeinput cancels typing",
-            "n.onbeforeinput=()=>{n._ending=false;};",
-            "n.onbeforeinput=()=>n._ending=false;",
+            "n.oninput=e=>{",
+            "n.onbeforeinput=()=>false;n.oninput=e=>{",
         ),
     ];
     let mut pages = vec![html.to_string()];
@@ -937,7 +1008,7 @@ fn check_mechanism_costs(html: &str, plan: &exact_plan::Plan) {
         let mut single = plan.clone();
         single.handlers.retain(|h| h.event == kind);
         let multi = single.nodes.iter().any(|node| node.handlers.len > 1);
-        let helper = events::runtime_for_plan(&single, multi, input);
+        let helper = events::runtime_for_plan(&single, multi, input, String::new(), false, false);
         let (raw, brotli) = bytes(helper.as_bytes());
         assert!(
             raw as i64 <= limits[name]["raw"].as_integer().unwrap(),

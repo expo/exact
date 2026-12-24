@@ -377,3 +377,149 @@ fn a_maximum_width_is_no_basis_for_a_repeated_track() {
         assert_boxes(node(grid, vec![item(), item(), item(), item()]), &boxes);
     }
 }
+
+/// A flex column that is itself too low shrinks a grid below its rows, which then share the
+/// height they get. The numbers are Chromium's.
+#[test]
+fn a_flex_column_shrinks_the_rows_of_a_grid() {
+    for (height, limit) in [(60., LengthValue::Auto), (60., px(70.)), (40., px(70.))] {
+        let mut item = style(Display::Block);
+        item.min_size[1] = px(50.);
+        let mut grid = style(Display::Grid);
+        grid.overflow = [Overflow::Hidden; 2];
+        grid.max_size[1] = limit;
+        grid.grid.columns = vec![GridTrackSize::Length(px(50.))];
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.max_size[1] = px(height);
+        assert_boxes(
+            node(column, vec![node(grid, vec![text(item)])]),
+            &[
+                [0., 0., 320., height],
+                [0., 0., 320., height],
+                [0., 0., 50., height.max(50.)],
+            ],
+        );
+    }
+}
+
+/// An item with a row and no column goes past the earlier ones that start in the same row, and
+/// not past one that only reaches into it. The numbers are Chromium's and Firefox's.
+#[test]
+fn an_item_in_a_row_can_go_before_one_that_starts_above_it() {
+    let item = |row: i32, end| {
+        let mut item = style(Display::Block);
+        item.size[1] = px(10.);
+        item.grid_item.placement[1] = [GridLine::Line(row), GridLine::Line(end)];
+        node(item, vec![])
+    };
+    assert_boxes(
+        node(
+            style(Display::Grid),
+            vec![item(1, 2), item(1, 3), item(2, 3)],
+        ),
+        &[
+            [0., 0., 320., 20.],
+            [0., 0., 160., 10.],
+            [160., 0., 160., 10.],
+            [0., 10., 160., 10.],
+        ],
+    );
+}
+
+/// Columns are sized first as if rows had their fixed maximum, so an image stretched over such
+/// rows does not have them sized again within the maximum height. The numbers are Chromium's and
+/// Firefox's.
+#[test]
+fn an_image_over_rows_with_a_fixed_maximum_leaves_their_heights() {
+    let mut grid = style(Display::Grid);
+    grid.max_size[1] = px(144.);
+    grid.grid_container.auto_tracks[1] = vec![GridTrackSize::MinMax(Box::new((
+        GridTrackSize::Auto,
+        GridTrackSize::Length(px(29.)),
+    )))];
+    let mut picture = style(Display::Block);
+    picture.grid_item.placement[1][0] = GridLine::Span(2);
+    picture.grid_item.align_self = GridAlignment::Standard(AlignSelf::Stretch);
+    let mut high = style(Display::Block);
+    high.size[1] = px(64.);
+    let last = style(Display::Block);
+    assert_boxes(
+        node(
+            grid,
+            vec![image(picture), node(high, vec![]), node(last, vec![])],
+        ),
+        &[
+            [0., 0., 320., 144.],
+            [0., 0., 116., 58.],
+            [0., 58., 320., 64.],
+            [0., 122., 320., 29.],
+        ],
+    );
+}
+
+/// Repeated columns are counted against the width that a height limit gives through the ratio,
+/// also where a flex column fits the grid's own width. The numbers are Chromium's and Firefox's.
+#[test]
+fn a_height_limit_counts_repeated_columns_through_a_ratio() {
+    let auto = LengthValue::Auto;
+    for (min, max, width) in [
+        (auto, px(50.), 80.),
+        (px(50.), auto, 120.),
+        (px(30.), px(50.), 80.),
+    ] {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.align_items = AlignItems::FlexStart;
+        let mut grid = style(Display::Grid);
+        grid.aspect_ratio = Some(AspectRatio::new(2., 1.));
+        grid.min_size[1] = min;
+        grid.max_size[1] = max;
+        grid.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+            at: 0,
+            tracks: vec![GridTrackSize::Length(px(40.))],
+            fit: false,
+        });
+        assert_boxes(
+            node(column, vec![node(grid, vec![])]),
+            &[[0., 0., 320., width / 2.], [0., 0., width, width / 2.]],
+        );
+    }
+}
+
+/// An image that a flex row stretches takes its width from the row's height, which a percentage
+/// changes once the grid's rows are sized. The numbers are Chromium's and Firefox's.
+#[test]
+fn a_column_holds_an_image_at_the_height_its_row_has_in_the_end() {
+    let percent = LengthValue::Percent;
+    for (grid_height, [height, min, max], used) in [
+        (
+            LengthValue::Auto,
+            [px(200.), LengthValue::Auto, percent(0.25)],
+            [320., 50.],
+        ),
+        (
+            px(200.),
+            [px(10.), percent(0.875), LengthValue::Auto],
+            [350., 175.],
+        ),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.size[1] = grid_height;
+        let mut row = style(Display::Flex);
+        row.size[1] = height;
+        row.min_size[1] = min;
+        row.max_size[1] = max;
+        let mut picture = image(style(Display::Block));
+        // Only the image's own size has the ratio, as in an app.
+        picture.0.aspect_ratio = None;
+        assert_boxes(
+            node(grid, vec![node(row, vec![picture])]),
+            &[
+                [0., 0., 320., 200.],
+                [0., 0., used[0], used[1]],
+                [0., 0., used[1] * 2., used[1]],
+            ],
+        );
+    }
+}

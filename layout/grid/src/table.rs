@@ -150,18 +150,28 @@ impl TableGroup {
     }
 }
 
-/// Give `out` the tracks and the spacing of a table with `columns`.
+/// Give `out` the tracks and the spacing of a table with `columns`. Its cells fill their
+/// slots, so the alignment it has for its items does not apply (CSS Align 3 §5.2, §6.2).
 pub fn set_table_tracks(columns: u32, spacing: [f32; 2], out: &mut BoxStyle) {
     out.display = Display::Table;
     out.gap = spacing.map(LengthValue::Px);
+    out.align_items = AlignItems::Stretch;
+    out.grid_container.justify_items = GridAlignment::default();
     let count = columns.min(MAX_TABLE_COLUMNS) as usize;
     out.grid.columns = vec![GridTrackSize::Auto; count];
 }
 
 /// Set what the sizes of a row, row group or cell mean. The part always fills its slots and
 /// its height is a minimum (CSS 2.2 §17.5.3). A cell's inline sizes go to the columns, and
-/// those of a row or group have no effect (§17.5.2).
-pub fn set_part_sizes(part: BoxPart, out: &mut BoxStyle) {
+/// those of a row or group have no effect (§17.5.2). A sum of a length and a percentage
+/// counts as `auto`, as browsers have it (CSS Values 3 §8.1.3).
+pub fn set_part_sizes(part: BoxPart, calc: &CalcTable, out: &mut BoxStyle) {
+    let sizes = [&mut out.size, &mut out.min_size, &mut out.max_size];
+    for size in sizes.into_iter().flatten() {
+        if matches!(size, LengthValue::Calc(_)) && size.reads_basis(calc) {
+            *size = LengthValue::Auto;
+        }
+    }
     out.min_size[1] = core::mem::take(&mut out.size[1]);
     out.max_size[1] = LengthValue::Auto;
     if part != BoxPart::TableCell {
@@ -173,11 +183,6 @@ pub fn set_part_sizes(part: BoxPart, out: &mut BoxStyle) {
     out.align_self = AlignSelf::Auto;
     out.grid_item.align_self = GridAlignment::default();
     out.grid_item.justify_self = GridAlignment::default();
-}
-
-/// Whether a cell's own height is definite. The heights of its row and row group are not its own.
-pub(crate) fn has_cell_height(cell: &BoxStyle, calc: &CalcTable) -> bool {
-    cell.min_size[1] != LengthValue::Auto && !cell.min_size[1].reads_basis(calc)
 }
 
 /// The rules for a table's tracks, in place of the grid's (CSS Tables 3 §3.8–3.10).
@@ -215,6 +220,20 @@ impl TableTracks {
 }
 
 impl GridFrame {
+    /// A top caption covers the table's inline edges and the spacing before the next row.
+    /// Deduct that much during track sizing and restore it when laying out the caption.
+    pub(super) fn caption_extra(&self, item: Item, axis: usize) -> LayoutUnit {
+        if axis == 0 {
+            return self.geometry.as_ref().unwrap().edges[0];
+        }
+        let rows = self.axes[1].as_ref().unwrap();
+        if self.range(item, 1).end < rows.count() {
+            rows.gap()
+        } else {
+            LayoutUnit::ZERO
+        }
+    }
+
     /// Returns whether the item's height still counts towards a table's rows.
     #[cold]
     pub(crate) fn read_table_item(
