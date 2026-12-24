@@ -217,15 +217,9 @@ fn collect_label<'a>(
                     span,
                 );
             }
-            let input = contract_syntax::input_control(tag, attrs);
-            if cx.ios_target && input == Some("time") {
-                return crate::err(
-                    "lower-attr-tag",
-                    "UIKit opens a compact `time` picker only from the control. Use a `row` with the title beside the input and give the input an `aria-label`.",
-                    span,
-                );
-            }
-            if let Some(name) = input.filter(|_| cx.android_target) {
+            if let Some(name) =
+                contract_syntax::input_control(tag, attrs).filter(|_| cx.android_target)
+            {
                 return crate::err("lower-attr-tag", format!("Android cannot present a labeled `{name}` control. Use named buttons for the choices."), span);
             }
             *control = Some(attrs);

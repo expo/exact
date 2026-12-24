@@ -156,7 +156,7 @@ fn a_label_alone_selects_the_native_form_table() {
 }
 
 #[test]
-fn grouped_labels_choose_switches_and_diagnose_compact_time_pickers() {
+fn grouped_labels_choose_switches_and_accept_time_inputs() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
     let compile = |setting: &str| {
@@ -176,10 +176,5 @@ fn grouped_labels_choose_switches_and_diagnose_compact_time_pickers() {
             "{setting}"
         );
     }
-    let error = compile("label:\n          text \"Time\"\n          input type=\"time\"")
-        .err()
-        .unwrap();
-    assert!(error[0].message.contains("time") && error[0].message.contains("aria-label"));
-    compile("row:\n          text \"Time\"\n          input type=\"time\" aria-label=\"Time\"")
-        .unwrap();
+    compile("label:\n          text \"Time\"\n          input type=\"time\"").unwrap();
 }

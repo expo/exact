@@ -31,7 +31,7 @@ extension ExactMacAppDelegate {
     }
     click(label, 40, down: false)
     if mirror.toggle.state != .off { failures.append("release without press") }
-    for id in ["day", "time", "notes"] {
+    for id in ["day", "notes"] {
       let field = host.views[host.nodeByTestId(id)!]!
       let row = field.superview as! MacControlLabel
       _ = window.makeFirstResponder(nil)
@@ -39,6 +39,17 @@ extension ExactMacAppDelegate {
       let editor = (field as? SceneTextAreaScroll)?.textArea ?? field
       if window.firstResponder !== editor { failures.append(id) }
     }
+    final class Presses: NSObject {
+      var count = 0
+      @objc func add() { count += 1 }
+    }
+    let presses = Presses()
+    let time = host.views[host.nodeByTestId("time")!] as! MacTimePicker
+    let timeLabel = time.superview as! MacControlLabel
+    time.target = presses
+    time.action = #selector(Presses.add)
+    click(timeLabel, timeLabel.bounds.midX)
+    if presses.count != 1 { failures.append("time") }
     let example = host.views[host.nodeByTestId("example")!] as! SceneTextAreaScroll
     let exampleLabel = example.superview as! MacControlLabel
     let previous = window.firstResponder

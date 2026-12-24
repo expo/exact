@@ -19,6 +19,11 @@ final class Observe: XCTestCase {
     title(toggle).tap()
     XCTAssertEqual(toggle.value as? String, "1")
     XCTAssertTrue(app.staticTexts["Count 1"].exists)
+    title(app.buttons["Time"]).tap()
+    let cancel = app.buttons["Cancel"]
+    guard cancel.waitForExistence(timeout: 5) else { return XCTFail(app.debugDescription) }
+    cancel.tap()
+    XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
     let start = title(menu)
     let before = menu.frame.midY
     start.press(forDuration: 0.25, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -95)))

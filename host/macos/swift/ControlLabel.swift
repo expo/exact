@@ -31,6 +31,10 @@ final class MacControlLabel: SceneBoxView {
         }
         return
       }
+      if let button = child as? NSButton & MacFormControl {
+        button.performClick(nil)
+        return
+      }
       if let field = child as? NSControl, field is NSDatePicker || field is NSTextField {
         if field.isEnabled { window?.makeFirstResponder(field) }
         return

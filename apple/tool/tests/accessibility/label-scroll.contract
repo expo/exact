@@ -15,9 +15,9 @@ component App:
           label:
             text "Reminders"
             input type="checkbox" switch bind=on press=pressed
-          row:
+          label:
             text "Time"
-            input type="time" bind=time aria-label="Time"
+            input type="time" bind=time
           label:
             text "Frequency"
             select:
