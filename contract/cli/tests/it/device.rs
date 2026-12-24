@@ -75,8 +75,9 @@ test "side rail" on duo
     )
     .unwrap();
     let mut tests = contract::tests_with_defaults(file.tests.clone(), &file.launch);
-    let errors = contract::check_and_resolve_test_substitutes(&path, &file, &mut tests, Some(&plan))
-        .unwrap_err();
+    let errors =
+        contract::check_and_resolve_test_substitutes(&path, &file, &mut tests, Some(&plan))
+            .unwrap_err();
     assert_eq!(errors.len(), 2);
     for error in errors {
         assert!(error.message.contains("lowPowerMode"));
