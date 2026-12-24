@@ -1,12 +1,17 @@
 apps/apple-appearance
+apps/apple-gestures
 apps/apple-list
 apps/apple-tabs
+apps/apple-vectors
+apps/chronobounce
 apps/forma-starter
 apps/hello
 apps/navigation-forms
 apps/notes
+apps/plant-life
 apps/shop
 apps/studio
+apps/vector-swarm
 apps/web-fixture
 apps/web-fixture/back-hint
 apps/web-fixture/clock
