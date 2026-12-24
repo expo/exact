@@ -11,6 +11,15 @@ use std::{
     fmt::Write,
 };
 
+/// The declarations of a computed style that the product's own parser reads.
+pub(super) fn product_forms(
+    plan: &Plan,
+    binding: &BindingsRow,
+    links: super::Links,
+) -> Option<Vec<(exact_plan::Value, exact_core_plan::Declaration)>> {
+    exact_core_plan::guarded_forms::<{ super::STYLE_CHOICES }>(plan, binding, links.styles?.parse)
+}
+
 /// A Rust expression for the plan's runtime links. Matching the complete
 /// wire body prevents a different plan's operand from selecting stale code.
 pub fn emit(p: &Plan) -> Result<String, String> {
@@ -727,6 +736,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     enum Gap {
         Transition(Property),
         OpenTransition,
+        OpenAnimation,
         BorderPattern,
         CaretRole,
         Range,
@@ -775,7 +785,13 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         }
         let id = BindingsId(index as u32);
         let site = AdmissionSite::Binding(id);
-        if b.id == StyleId::Transition as u16 {
+        if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
+            if super::literal_value(p, &b).is_none()
+                && product_forms(p, &b, super::ANDROID_STYLES).is_none()
+            {
+                record(Gap::OpenAnimation, site);
+            }
+        } else if b.id == StyleId::Transition as u16 {
             // One entry the row cannot carry drops the whole list.
             let plays = carries(p, &b) && !gestured.contains(&id);
             let known = binding_closed_values(p, &b, |value| {
@@ -810,6 +826,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     format!("Omit `transition` for an immediate `{name}` change. On a box without a `gesture` or `transform-origin`, Android animates `opacity`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing."),
                 )
             }
+            Gap::OpenAnimation => (
+                "host.android.animation".into(),
+                "Android cannot read every value of this animation.".into(),
+                "Write a complete animation string as a literal or choose between complete literal strings.".into(),
+            ),
             Gap::OpenTransition => (
                 "host.android.transition".into(),
                 "Android cannot check every property in this transition.".into(),
