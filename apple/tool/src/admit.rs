@@ -398,16 +398,10 @@ pub fn check_ios_plan(
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
-        if let Some((call, id)) = exact_module_schema::local::standalone_apple_calls(plan).next() {
-            let package = exact_module_schema::local::provider_interface(id);
-            refusals.push(app_error(
-                Some("modules.send".into()),
-                format!("{call} from {package} requires a standalone UIKit app"),
-                Some(format!(
-                    "Use {call} without collections, Canvas drawers or worlds."
-                )),
-            ));
-        }
+        refusals.extend(
+            exact_module_schema::local::standalone_ios_refusals(plan)
+                .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
+        );
     }
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
@@ -532,7 +526,7 @@ pub fn check_ios_plan(
             }
             Err(errors) => refusals.extend(errors.into_iter().map(IosAdmissionRefusal::from)),
         }
-    } else if let Err(message) = modules::check_ios_location(&manifest.json, false) {
+    } else if let Err(message) = modules::check_ios_background(&manifest.json, &BTreeSet::new()) {
         refusals.push(app_error(None, message, None));
     }
     return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));
