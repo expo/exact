@@ -485,6 +485,7 @@ grow = [
   [1, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
   [185, "Web sign-in fields share a form across reusable components and intervening text fields while each login and confirmation keeps its own Enter action."],
   [13, "Bring the byte checks of routed pages back under their limits. Keep the records that an answer repeats only if the answer holds a list."],
+  [18, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
 ]
 
 [[piece]]
@@ -2664,6 +2665,7 @@ grow = [
   [30, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [56, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
   [20, "Android panels and cards play layout transitions with their children inside."],
+  [37, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
 ]
 
 [[piece]]
