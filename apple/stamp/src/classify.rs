@@ -181,8 +181,9 @@ pub(crate) fn classify_and_compile(
         .admit_data_actor(false, true)
         .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
     let mut reasons = Vec::new();
-    let compiled =
-        contract::compile_path_ported_for_target(&contract_path, "ios").map_err(|errors| {
+    let compiled = contract::CompileSession::new()
+        .compile_path_ported_for_target(&contract_path, "ios")
+        .map_err(|errors| {
             let messages = contract::format_compile_errors(&errors);
             StampError::new(
                 "stamp.compile-failed",
@@ -345,6 +346,9 @@ pub(crate) fn classify_and_compile(
         };
         if (needs_link || !host.gesture_bridge) && needs_gesture_readers(full) {
             unsupported("gesture_bridge_unsupported", "gesture and layout pan");
+        }
+        if (needs_link || !host.has_materials()) && exact_core_link::plan_uses_material(full) {
+            unsupported("material_unsupported", "UIKit glass and blur");
         }
         if (needs_link || !host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
             unsupported("images_unsupported", "image");
@@ -651,7 +655,6 @@ fn module_link(
         || exact_core_link::admit_ios(plan, false).is_err()
         || exact_core_plan::native_tables::uses_audio(plan)
         || exact_core_link::plan_uses_video(plan)
-        || exact_core_link::plan_uses_material(plan)
         || exact_core_link::plan_uses_native_tab_bar(plan)
     {
         return false;
@@ -903,13 +906,6 @@ fn classify_plan(
     if exact_core_plan::needs_button_metrics(plan) {
         contract_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
     }
-    if exact_core_link::plan_uses_material(plan) && !linked("exact/material", "material") {
-        contract_reason(
-            reasons,
-            "material_unsupported",
-            link_error("native glass/material views"),
-        );
-    }
     if exact_core_link::plan_uses_native_tab_bar(plan) && !linked("exact/tab-bar", "tab-bar") {
         contract_reason(
             reasons,
@@ -925,39 +921,58 @@ fn classify_plan(
         );
     }
     check_surfaces(plan, template, reasons);
+    let binding_detail = |node: u32, id, detail: String| {
+        let b = plan.binding(id);
+        let Some((file, span)) = map.binding_source(node as usize, b.kind, b.id) else {
+            return ("app.contract", detail);
+        };
+        let path = file
+            .strip_prefix(map.compiled_app_root())
+            .ok()
+            .and_then(Path::to_str)
+            .unwrap_or("app.contract");
+        (path, format!("{path}:{}:{}: {detail}", span.line, span.col))
+    };
     for (node, style) in uikit_style_refusals(plan) {
-        let mut path = "app.contract";
-        let detail = if let Some((id, message)) = touch_action_refusal(plan, node, style) {
-            let b = plan.binding(id);
-            let detail = format!("{message} {TOUCH_ACTION_HINT}");
-            if let Some((file, span)) = map.binding_source(node as usize, b.kind, b.id) {
-                path = file
-                    .strip_prefix(map.compiled_app_root())
-                    .ok()
-                    .and_then(Path::to_str)
-                    .unwrap_or(path);
-                format!("{path}:{}:{}: {detail}", span.line, span.col)
-            } else {
-                detail
-            }
+        let (path, detail) = if let Some((id, message)) = touch_action_refusal(plan, node, style) {
+            binding_detail(node, id, format!("{message} {TOUCH_ACTION_HINT}"))
         } else {
-            format!("UIKit cannot present style `{style}` on plan node {node}")
+            (
+                "app.contract",
+                format!("UIKit cannot present style `{style}` on plan node {node}"),
+            )
         };
         push(reasons, "uikit_style_unsupported", detail, Some(path), None);
     }
     let column = template.parse_style_column()?;
     let links = exact_core_link::dynamic_window(column, template.has_image_reader());
-    // Only UIKit style values apply to the resident simulator's own engine.
+    // Both templates use the UIKit player and the same style values.
     let relevant = |key: &str| core || key.starts_with("value.style.");
     let mut style_sites = BTreeSet::new();
     let admission = links
         .admit_on(AdmissionHost::UIKit, plan, |site, key| {
-            if relevant(key) && contract::percentages::applies(key) {
+            if let Some(repair) = exact_core_plan::native_tables::video_repair(key, "ios") {
+                let (path, detail) = match site {
+                    exact_core_plan::AdmissionSite::NodeBinding(node, id) => {
+                        binding_detail(node.0, id, repair)
+                    }
+                    _ => ("app.contract", repair),
+                };
+                push(
+                    reasons,
+                    "video_setting_unsupported",
+                    detail,
+                    Some(path),
+                    Some(key.into()),
+                );
+            } else if relevant(key) && contract::percentages::applies(key) {
                 style_sites.insert(site);
             }
         })
         .and_then(|mut report| {
-            report.missing.retain(|key, _| relevant(key));
+            report
+                .missing
+                .retain(|key, _| relevant(key) && !key.starts_with("video."));
             exact_core_plan::require_supported::<
                 { exact_core_link::dynamic(exact_core_plan::StyleColumn::Web).selection() },
             >(&report)
