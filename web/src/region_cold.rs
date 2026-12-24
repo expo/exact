@@ -234,7 +234,8 @@ pub(super) fn attach_stack(
     Ok(())
 }
 
-fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
+/// The pages below a page that opens on its own, nearest first.
+pub(crate) fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
     let row = &plan.routes[index];
     let parent = stack_parent(plan);
     let first = if row.notfound {

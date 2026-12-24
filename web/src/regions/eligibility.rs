@@ -247,15 +247,11 @@ pub(crate) fn opening_guards<'a>(
     plan: &'a Plan,
     page: usize,
 ) -> impl Iterator<Item = &'a exact_plan::RouteGuardsRow> {
-    let below = crate::routes::stack_parent(plan);
-    let mut opened: BTreeSet<_> =
-        std::iter::successors(
-            Some(page),
-            |&page| Some(below(&plan.routes[page])? as usize),
-        )
-        .collect();
-    opened.extend((0..plan.routes.len()).filter(|&page| plan.routes[page].tab));
-    (plan.route_guards.iter()).filter(move |guard| opened.contains(&(guard.route.0 as usize)))
+    let below = super::cold::ancestors(plan, page);
+    plan.route_guards.iter().filter(move |guard| {
+        let route = guard.route.0 as usize;
+        route == page || below.contains(&route) || plan.routes[route].tab
+    })
 }
 
 // A cold entry has the current route projection only.

@@ -613,6 +613,9 @@ for (const [what, name, routes, path] of [
   ['the first page also decides a fixed page above it', 'guard-first-fixed', `  home "/" render=request
     when "no" == "yes" else redirect login
   detail "/detail" render=build`, '/detail'],
+  ['the first page also decides the page for unknown addresses', 'guard-missing', `  home "/" render=request
+    when "no" == "yes" else redirect login
+  notfound render=build`, '/404.html'],
   ['the first page of a tab also decides the other tabs', 'guard-tab', `  tab detail "/" render=request
   tab account "/account" render=request
     when "no" == "yes" else redirect login`, '/'],
@@ -623,7 +626,7 @@ component App:
 ${follow}  view:
     column navigationKey=\`\${top(nav).id}\` navigate=follow:
       h1 top(nav).name
-      link "Detail" href="${path}"
+      link "First" href="/"
 `, path, async page => {
   await heading(page, 'login');
   expect(new URL(page.url()).pathname).toBe('/login');
