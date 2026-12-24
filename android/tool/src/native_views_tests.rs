@@ -977,6 +977,10 @@ fn seeded_packaged_protocol_routes_match_the_exported_activity() {
     }
     let verify = |fragment: &str| check(fragment, exports);
     verify(fragment).unwrap();
+    for component in ["provider", "activity-alias", "receiver", "service"] {
+        let extra = format!("{fragment}          E: {component} (line=31)\n");
+        assert!(verify(&extra).is_err(), "{component}");
+    }
     let private = r#"          E: activity (line=30)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.Proxy"
             A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
