@@ -5,11 +5,15 @@ use crate::{
     mode::{self, Ink, Tuples},
     plan::Plan,
     projection::styles::{disposition, Disposition},
-    resource::{quote, shadow_binding},
+    resource::quote,
 };
 use exact_kernel_style::{StyleId, StyleMask};
 use exact_plan::{BindingsId, BindingsRow};
 use std::collections::BTreeMap;
+
+fn shadow_binding(b: &BindingsRow) -> bool {
+    b.kind == exact_plan::BindingKind::Style && b.id == StyleId::BoxShadow as u16
+}
 
 pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Style
@@ -74,6 +78,39 @@ pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
             | GridTemplateRows
     )
     .then_some(id)
+}
+
+// Fixed routes use the runner's markup. Check the same result alternatives
+// as the live writer without selecting any script for the page.
+pub(crate) fn static_route_lengths(plan: &Plan, node: &exact_plan::NodesRow, census: &mut Census) {
+    use exact_plan::Opcode;
+    let Some(router) = plan.router else { return };
+    let reads_router =
+        |code| crate::active::access(plan, code, Opcode::LoadSlot).contains(&router.0);
+    for id in node.bindings.iter() {
+        let b = plan.binding(id);
+        if !super::length(&b) || exact_plan::bytecode::is_literal(plan, plan.code(b.expr)) {
+            continue;
+        }
+        if !reads_router(b.expr)
+            && !plan.arm_path(node.arm).any(|(_, region)| {
+                let region = plan.region(region);
+                matches!(
+                    region.kind,
+                    exact_plan::RegionKind::Each | exact_plan::RegionKind::Match
+                ) && reads_router(region.subject)
+            })
+        {
+            continue;
+        }
+        let mut scope = Scope::at_arm(plan, node.arm);
+        scope.string_choices = true;
+        scope.optional_style = true;
+        scope.numeric_style = StyleId::from_bit(b.id.into());
+        if let Err(why) = crate::expr::finite(plan, b.expr, &scope, &mut |_| Ok(String::new())) {
+            census.refuse(format!("binding:{}", id.0), why);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -228,6 +265,9 @@ impl Site<'_> {
                     return Ok(());
                 }
             }
+            if matches!(disposition(style), Disposition::IgnoredMotion) {
+                return Ok(());
+            }
             return Err(crate::projection::styles::unsupported(style));
         }
         if census.pointer.binding(id.0) {
@@ -326,7 +366,9 @@ impl Site<'_> {
             if themed {
                 tokens.insert(style.name(), value.text().to_string());
             }
-            let css = if style == StyleId::TextColor {
+            let css = if style == StyleId::Display {
+                census.frame_sizing.display(node_site, css.text)
+            } else if style == StyleId::TextColor {
                 demand.color(plan, ink, css.text, themed.then_some((b, value)))?
             } else {
                 css.text

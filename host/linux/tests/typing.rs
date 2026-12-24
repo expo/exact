@@ -386,6 +386,38 @@ fn the_arrows_and_the_paging_keys_scroll_and_move_no_focus() {
 }
 
 #[test]
+fn scroll_keys_skip_clipped_and_inert_panes_and_respect_direct_focus() {
+    let mut host = boot(
+        r#"component App
+  view
+    row width=300 height=100
+      scroll position="absolute" top=400 width=100 height=100
+        text "Offscreen" height=140
+      scroll inert=true width=100 height=100
+        text "Inert" height=140
+      scroll width=100 height=100
+        text "First" height=140
+      scroll tabindex=0 testId="last" width=100 height=100
+        text "Last" height=300
+"#,
+    );
+    let offsets = |h: &Host| {
+        let ports = &h.presented().unwrap().scrollers;
+        ports.iter().map(|s| s.offset).collect::<Vec<_>>()
+    };
+    strike(&mut host, END);
+    assert_eq!(offsets(&host), [0., 0., 40., 0.]);
+    strike(&mut host, HOME);
+    assert_eq!(tab(&mut host), "last");
+    for _ in 0..2 {
+        strike(&mut host, END);
+        assert_eq!(offsets(&host), [0., 0., 0., 200.]);
+    }
+}
+
+// With `native-fields` the window's editor draws the caret.
+#[cfg(not(feature = "native-fields"))]
+#[test]
 fn a_focused_field_shows_where_the_next_key_goes() {
     let mut host = boot(FORM);
     focus(&mut host, "note");
@@ -419,6 +451,8 @@ fn a_focused_field_shows_where_the_next_key_goes() {
     assert_eq!(caret(&host), [0i32; 0]);
 }
 
+// With `native-fields` the window's editor draws the caret.
+#[cfg(not(feature = "native-fields"))]
 #[test]
 fn a_long_field_matches_the_full_line_clipped_at_the_caret() {
     use exact_linux::frame::{Clip, SQUARE};

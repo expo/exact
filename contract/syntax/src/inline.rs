@@ -5,14 +5,9 @@
 //! Purely syntactic, so both type inference (which needs to see a handler's
 //! real call site through a prop) and lowering run on the same expansion.
 //!
-//! LLP 1017 P4a/P4b live here too: an `inject` is filled from the nearest
-//! enclosing component's `provide` section on the way down (the compiler's
-//! context — no runtime lookup, a missing provider a refusal; LLP
-//! 1035.005.000 D9), and a `slot` component's
-//! `children` node is replaced by the nodes indented under its use, inlined
-//! in the *use site's* scope — afresh at each `children` node, under the
-//! region arms around it, so each place a fill renders is its own instance
-//! with its own state (owned by the arm around that `children`).
+//! Injects resolve at compile time. Each `children` renders a fresh instance
+//! in the caller's scope, plus the bindings the receiver lists under `slot`.
+//! The region around that outlet owns the instance (LLP 1243.002 D4).
 
 use crate::ast::{
     Action, Attr, Binding, Component, Expr, File, MutationDecl, Node, Param, ResourceDecl, Stmt,
@@ -22,6 +17,7 @@ use crate::notfound::{implicit_notfound, implicit_notfound_view};
 use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
+use use_node::Provided;
 
 pub mod calls;
 mod derives;
@@ -169,18 +165,14 @@ pub struct Thunk {
     pub span: crate::Span,
 }
 
-/// What owns a slot of the expanded root, and so when its initializer runs.
-/// A child's state lives exactly as long as its instance: it is created,
-/// its initializer evaluated in the use site's scope, when the instance is
-/// (after settlement, so it may read derives, resources, a `match` binding
-/// or a row's item), and dropped with it. It runs once per instance; a
-/// later change to what it read does not run it again.
+/// A child slot initializes once in the scope of its owner, after
+/// settlement unless a resource needs it earlier (LLP 1191 S4b).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
     /// The root's own `state`: initialized at boot, before settlement.
     Root,
-    /// A child used outside every region: a root slot, initialized when
-    /// the root instance first renders, after boot settlement.
+    /// A root slot for a child outside every region or one with a task.
+    /// The timer runs outside arm frames, so its state survives hiding.
     Instance,
     /// A child used inside a region: arm `arm` of the region tagged `tag`
     /// (a `for` row is arm 0; an `if`'s then/else and a `match`'s
@@ -319,7 +311,7 @@ pub fn expand_selective_sites(
     sites: Option<&KeepSite<'_>>,
     (capture_callers, keep_decided): (bool, bool),
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
-    let (called, called_errors) = calls::expand_file(file);
+    let (called, mut errors) = calls::expand_file(file);
     let mut called = called.into_owned();
     let mode = if keep_decided {
         Expansion::Full
@@ -327,6 +319,8 @@ pub fn expand_selective_sites(
         Expansion::Pruned
     };
     let flags = (capture_callers, mode);
+    // Inlining a prepared body would substitute caller actions into nested defaults.
+    let (mut expanded, root_errors) = expand_prepared(&called, flags, Some(compiled), sites, true);
     let (body_instances, body_errors) =
         vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
     let records = record_constructors(&called);
@@ -343,14 +337,12 @@ pub fn expand_selective_sites(
             ascribe_use_args(&mut c.view, file, &declarations);
         }
     }
-    let (mut expanded, mut errors) = expand_prepared(&called, flags, Some(compiled), sites);
     expanded.body_instances = body_instances;
     ascribe_use_args(&mut expanded.root.view, file, &declarations);
     calls::hygiene(&mut expanded.root.actions, &records);
-    let mut all = called_errors;
-    all.extend(body_errors);
-    all.append(&mut errors);
-    (expanded, called.components, all)
+    errors.extend(body_errors);
+    errors.extend(root_errors);
+    (expanded, called.components, errors)
 }
 
 fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&str, &Component>) {
@@ -428,7 +420,7 @@ fn expand_with_sites(
     // Same-component calls first, each in its own component's scope (LLP
     // 1089 D7): lifting then substitutes caller and callee alike.
     let (called, mut called_errors) = calls::expand_file(file);
-    let (expanded, mut errors) = expand_prepared(&called, flags, compiled, None);
+    let (expanded, mut errors) = expand_prepared(&called, flags, compiled, None, true);
     called_errors.append(&mut errors);
     (expanded, called_errors)
 }
@@ -438,6 +430,7 @@ fn expand_prepared(
     (capture_callers, mode): (bool, Expansion),
     compiled: Option<&BTreeSet<String>>,
     compiled_sites: Option<&KeepSite<'_>>,
+    app_root: bool,
 ) -> (Expanded, Vec<SyntaxError>) {
     let Some(source) = file.components.first() else {
         return (
@@ -456,6 +449,7 @@ fn expand_prepared(
         injects: source.injects.clone(),
         provides: source.provides.clone(),
         slot: source.slot,
+        exposes: source.exposes.clone(),
         states: source.states.clone(),
         persist: source.persist.clone(),
         derives: source.derives.clone(),
@@ -473,18 +467,19 @@ fn expand_prepared(
         members: Default::default(),
         span: source.span,
     };
-    // A child's device facts are the root's resources, one a component.
-    for c in file.components.iter().skip(1) {
-        for r in c.resources.iter().filter(|r| reads_device(r)) {
-            root.resources.push(ResourceDecl {
-                name: hoisted(&c.name, &r.name),
-                ..r.clone()
-            });
+    // Only the app owns the device facts shared by all instances.
+    if app_root {
+        for c in file.components.iter().skip(1) {
+            for r in c.resources.iter().filter(|r| reads_device(r)) {
+                root.resources.push(ResourceDecl {
+                    name: hoisted(&c.name, &r.name),
+                    ..r.clone()
+                });
+            }
         }
     }
-    // @ref LLP 1038 D3 — a compiler slot, before authored initializers and
-    // before the per-use states are lifted. `none` is only an AST placeholder;
-    // types supplies Router and lowering leaves its initialization to launch.
+    // The router precedes authored initializers. Type checking supplies its type,
+    // and launch replaces the placeholder with the initial URL (LLP 1038 D3).
     if let Some(routes) = &file.routes {
         root.states.insert(
             0,
@@ -561,15 +556,10 @@ fn expand_prepared(
     };
     let none = BTreeMap::new();
     let mut subst = Subst::new(&none, &records);
-    for b in &source.provides {
-        ctx.provides
-            .push((b.name.clone(), subst_expr(&b.expr, &mut subst)));
-    }
-    // Expand declarative `outlet` before implicit_notfound so `notfound` wraps it.
+    use_node::root_providers(&mut ctx, &mut subst, app_root);
+    // The implicit not-found screen wraps the expanded outlet (LLP 1116.009 D2).
     let outlet_view = routes::expand_outlets(file, &source.view);
     let view_after_outlet = outlet_view.as_deref().unwrap_or(&source.view);
-    // @ref LLP 1116.009 D2 — an app with no `notfound` route is given one, and
-    // its screen where the app draws a route per stack entry.
     let screen = implicit_notfound(file)
         .then(|| {
             let routes = file.routes.as_ref()?;
@@ -593,7 +583,6 @@ fn expand_prepared(
     }
     root.resources.extend(ctx.extra_resources);
     root.mutations.extend(ctx.extra_mutations);
-    root.tasks.extend(ctx.extra_tasks);
     calls::resolve(
         &mut root.actions,
         &records,
@@ -601,6 +590,8 @@ fn expand_prepared(
         &mut ctx.curried_args,
         &mut ctx.errors,
     );
+    owned::check_task_actions(&root, &owners, &ctx.extra_tasks, &mut ctx.errors);
+    root.tasks.extend(ctx.extra_tasks);
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
@@ -645,7 +636,7 @@ struct Ctx<'a> {
     site_depth: usize,
     /// Provided bindings in force, outermost component first, each already
     /// substituted into the scope of the component that provides it.
-    provides: Vec<(String, Expr)>,
+    provides: Vec<Provided>,
     /// What fills `children` here: `Some` inside a slot view that can render
     /// the supplied nodes, `None` elsewhere.
     fill: Option<Rc<Fill>>,
@@ -727,6 +718,7 @@ struct Fill {
     value_only: BTreeSet<String>,
     /// The caller's providers remain below the callee's on the stack.
     provider_depth: usize,
+    exposes: Vec<Provided>,
     outer: Option<Rc<Fill>>,
     instance: u32,
     /// The use site's component path: a use in the fill is that site's.
@@ -849,11 +841,15 @@ fn inline_fill(
         return Ok(());
     };
     let hidden = ctx.provides.split_off(fill.provider_depth);
+    if slot_name.is_none() {
+        ctx.provides.extend_from_slice(&fill.exposes);
+    }
     let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
     let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
     let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
     let mut site = Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
     let body = inline_nodes(nodes, &mut site, ctx);
+    ctx.provides.truncate(fill.provider_depth);
     ctx.provides.extend(hidden);
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
@@ -1346,14 +1342,20 @@ fn map_positional(tag: &str, e: &Expr, f: impl FnOnce(&Expr) -> Expr) -> Expr {
 
 /// Whether a statement of `body`, in a called action's too, is `name(…)`.
 pub fn commands(body: &[Stmt], name: &str) -> bool {
+    any_command(body, &|n, _| n == name)
+}
+
+/// Test each host command, including those in called actions.
+pub fn any_command(body: &[Stmt], test: &impl Fn(&str, &[Expr]) -> bool) -> bool {
+    let nested = |body: &[Stmt]| any_command(body, test);
     body.iter().any(|s| match s {
-        Stmt::Command { name: n, .. } => n == name,
+        Stmt::Command { name, args, .. } => test(name, args),
         Stmt::If {
             then, otherwise, ..
-        } => commands(then, name) || commands(otherwise, name),
-        Stmt::Match { some, none, .. } => commands(&some.1, name) || commands(none, name),
-        Stmt::MatchArms { arms, .. } => arms.iter().any(|arm| commands(&arm.body, name)),
-        Stmt::Call { body, .. } => commands(body, name),
+        } => nested(then) || nested(otherwise),
+        Stmt::Match { some, none, .. } => nested(&some.1) || nested(none),
+        Stmt::MatchArms { arms, .. } => arms.iter().any(|arm| nested(&arm.body)),
+        Stmt::Call { body, .. } => nested(body),
         _ => false,
     })
 }

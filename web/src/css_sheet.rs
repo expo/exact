@@ -1,9 +1,11 @@
 //! Build-time CSS normalization, shorthand collapsing, JS style literal folding,
 //! and publication-wide static CSS class deduplication.
+use crate::events::Template;
 use crate::{plan::Plan, projection::styles, viewport_pointer};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Format a CSS numeric value without `f32 -> f64` widening noise or `-0`.
 pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
@@ -19,34 +21,37 @@ pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
     }
 }
 
-/// Fold consecutive JSON-quoted string literals in a JS style expression vector.
-pub(crate) fn fold_js_style_parts(parts: Vec<String>) -> Vec<String> {
-    let mut out = Vec::with_capacity(parts.len());
-    let mut pending = String::new();
-    let mut has_pending = false;
+fn literal_css(parts: &[String]) -> Option<String> {
+    parts
+        .iter()
+        .map(|part| serde_json::from_str::<String>(part).ok())
+        .collect()
+}
+
+/// Quote adjacent literals together, including an explicit empty string.
+fn style_expression(parts: Vec<String>, mut pending: Option<String>) -> String {
+    let mut terms = Vec::new();
     for part in parts {
         if let Ok(lit) = serde_json::from_str::<String>(&part) {
-            pending.push_str(&lit);
-            has_pending = true;
+            pending.get_or_insert_default().push_str(&lit);
         } else {
-            if has_pending {
-                out.push(crate::resource::quote(&pending));
-                pending.clear();
-                has_pending = false;
+            if let Some(css) = pending.take() {
+                terms.push(crate::resource::quote(&css));
             }
-            out.push(part);
+            terms.push(part);
         }
     }
-    if has_pending {
-        out.push(crate::resource::quote(&pending));
+    if let Some(css) = pending {
+        terms.push(crate::resource::quote(&css));
     }
-    out
+    terms.join("+")
 }
 
 /// A split template can remount a row in a document without the original page's class rule.
 pub(crate) fn can_share_class(plan: &Plan, site: NodesId, census: &crate::census::Census) -> bool {
     census.css_sheet.enabled
-        && !(census.split_regions && crate::active::in_region(plan, plan.node(site)))
+        && census.inline_ground != Some(site)
+        && !(census.split_regions && plan.node(site).arm.is_some())
 }
 
 #[derive(PartialEq)]
@@ -111,46 +116,29 @@ pub(crate) fn class_split(
 }
 
 fn split_declarations(css: &str) -> Vec<(&str, &str)> {
-    let mut out = Vec::new();
-    let bytes = css.as_bytes();
-    let mut start = 0;
     let mut depth = 0u32;
-    let mut quote: Option<u8> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if let Some(q) = quote {
-            if b == b'\\' {
-                i += 2;
-                continue;
-            }
-            if b == q {
+    let mut quote = None;
+    let mut escaped = false;
+    css.split(|ch| {
+        if let Some(end) = quote {
+            if !escaped && ch == end {
                 quote = None;
             }
+            escaped = !escaped && ch == '\\';
         } else {
-            match b {
-                b'\'' | b'"' => quote = Some(b),
-                b'(' => depth += 1,
-                b')' => depth = depth.saturating_sub(1),
-                b';' if depth == 0 => {
-                    let decl = &css[start..i];
-                    if let Some((k, v)) = decl.split_once(':') {
-                        out.push((k.trim(), v.trim()));
-                    }
-                    start = i + 1;
-                }
+            match ch {
+                '\'' | '"' => quote = Some(ch),
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                ';' => return depth == 0,
                 _ => {}
             }
         }
-        i += 1;
-    }
-    if start < css.len() {
-        let decl = css[start..].trim();
-        if let Some((k, v)) = decl.split_once(':') {
-            out.push((k.trim(), v.trim()));
-        }
-    }
-    out
+        false
+    })
+    .filter_map(|decl| decl.split_once(':'))
+    .map(|(key, value)| (key.trim(), value.trim()))
+    .collect()
 }
 
 fn four_edge_short(t: &str, r: &str, b: &str, l: &str) -> String {
@@ -188,41 +176,36 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
     if body.is_empty() {
         return prefix.into();
     }
+    use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
     use exact_kernel_style::StyleId::*;
     use std::borrow::Cow;
 
-    type Edges = ([StyleId; 4], [&'static str; 4]);
-    const fn edges(ids: [StyleId; 4]) -> Edges {
-        let [a, b, c, d] = ids;
-        (
-            ids,
-            [
-                styles::css_name(a),
-                styles::css_name(b),
-                styles::css_name(c),
-                styles::css_name(d),
-            ],
-        )
-    }
-    const GROUPS: [(&str, Edges); 3] = [
-        (
-            "padding",
-            edges([PaddingTop, PaddingRight, PaddingBottom, PaddingLeft]),
-        ),
-        (
-            "margin",
-            edges([MarginTop, MarginRight, MarginBottom, MarginLeft]),
-        ),
-        (
-            "border-radius",
-            edges([
-                BorderRadiusTopLeft,
-                BorderRadiusTopRight,
-                BorderRadiusBottomRight,
-                BorderRadiusBottomLeft,
-            ]),
-        ),
-    ];
+    // Keep Contract's expansion order for each four-edge shorthand.
+    const GROUPS: [(&str, [StyleId; 4], [&str; 4]); 3] = {
+        let mut groups = [("", [Width; 4], [""; 4]); 3];
+        let mut names = STYLE_NAMES;
+        let mut n = 0;
+        while let [(name, _, target), rest @ ..] = names {
+            names = rest;
+            if !matches!(name.as_bytes(), b"padding" | b"margin" | b"border-radius") {
+                continue;
+            }
+            let AttrTarget::Styles([a, b, c, d]) = target else {
+                panic!("expected four edge styles")
+            };
+            let ids = [*a, *b, *c, *d];
+            let mut keys = [""; 4];
+            let mut edge = 0;
+            while edge < 4 {
+                keys[edge] = styles::css_name(ids[edge]);
+                edge += 1;
+            }
+            groups[n] = (name, ids, keys);
+            n += 1;
+        }
+        assert!(n == groups.len());
+        groups
+    };
 
     fn last<'a>(decls: &[(&str, &'a str)], key: &str) -> Option<&'a str> {
         decls.iter().rev().find(|(k, _)| *k == key).map(|&(_, v)| v)
@@ -232,7 +215,7 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
     let mut collapsed: Vec<(usize, &str, Cow<'_, str>)> = Vec::with_capacity(decls.len());
     // The last declaration wins for a collapsed longhand. Keep duplicates in
     // source order when a group stays expanded.
-    for (name, (ids, keys)) in GROUPS {
+    for (name, ids, keys) in GROUPS {
         if decls.len() < 4 {
             break;
         }
@@ -273,26 +256,18 @@ pub(crate) fn normalize_css(prefix: &str, body: &str, excluded: &BTreeSet<StyleI
     out
 }
 
-fn base36_class(mut n: usize) -> String {
-    const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let mut rev = Vec::new();
-    loop {
-        rev.push(DIGITS[n % 36] as char);
-        n /= 36;
-        if n == 0 {
-            break;
-        }
-    }
-    let mut out = String::with_capacity(1 + rev.len());
-    out.push('e');
-    for ch in rev.into_iter().rev() {
-        out.push(ch);
-    }
-    out
+fn base36_class(n: usize) -> String {
+    let mut name = if n < 36 {
+        String::from("e")
+    } else {
+        base36_class(n / 36)
+    };
+    name.push(char::from_digit((n % 36) as u32, 36).unwrap());
+    name
 }
 
 struct Entry {
-    css: String,
+    css: Arc<str>,
     uses: usize,
     docs: BTreeSet<usize>,
     class_name: Option<String>,
@@ -306,7 +281,7 @@ pub(crate) struct Sheet {
     slot: String,
     finalized: bool,
     current_doc: usize,
-    index: BTreeMap<String, usize>,
+    index: BTreeMap<Arc<str>, usize>,
     entries: Vec<Entry>,
     /// Token ids from sheets projected on other threads (`merge`).
     base: usize,
@@ -384,22 +359,8 @@ impl Sheet {
     pub(crate) fn merge(&mut self, other: Self, doc_offset: usize) {
         self.enabled &= other.enabled;
         for (local, entry) in other.entries.into_iter().enumerate() {
-            let docs = entry.docs.iter().map(|doc| doc_offset + doc);
-            let id = match self.index.get(&entry.css) {
-                Some(&id) => {
-                    self.entries[id].uses += entry.uses;
-                    self.entries[id].docs.extend(docs);
-                    id
-                }
-                None => {
-                    self.index.insert(entry.css.clone(), self.entries.len());
-                    self.entries.push(Entry {
-                        docs: docs.collect(),
-                        ..entry
-                    });
-                    self.entries.len() - 1
-                }
-            };
+            let docs = entry.docs.into_iter().map(|doc| doc_offset + doc);
+            let id = self.record(&entry.css, entry.uses, docs);
             self.aliases.insert(other.base + local, id);
         }
         self.current_doc = self.current_doc.max(doc_offset + other.current_doc);
@@ -417,113 +378,87 @@ impl Sheet {
         {
             return None;
         }
-        if let Some(&id) = self.index.get(css) {
-            if !self.finalized {
-                self.entries[id].uses += 1;
-                self.entries[id].docs.insert(self.current_doc);
-            }
-            return Some(self.base + id);
-        }
-        if self.finalized {
-            return None;
-        }
-        let id = self.entries.len();
-        let mut docs = BTreeSet::new();
-        docs.insert(self.current_doc);
-        self.entries.push(Entry {
-            css: css.to_owned(),
-            uses: 1,
-            docs,
-            class_name: None,
-        });
-        self.index.insert(css.to_owned(), id);
+        let id = self.record(css, 1, [self.current_doc]);
         Some(self.base + id)
     }
 
+    fn record(&mut self, css: &str, uses: usize, docs: impl IntoIterator<Item = usize>) -> usize {
+        if let Some(&id) = self.index.get(css) {
+            self.entries[id].uses += uses;
+            self.entries[id].docs.extend(docs);
+            return id;
+        }
+        let id = self.entries.len();
+        let css = Arc::<str>::from(css);
+        self.index.insert(css.clone(), id);
+        self.entries.push(Entry {
+            css,
+            uses,
+            docs: docs.into_iter().collect(),
+            class_name: None,
+        });
+        id
+    }
+
     pub(crate) fn html_attr(&mut self, css: &str) -> String {
-        if css.is_empty() {
+        self.attr(b'H', css, None)
+    }
+
+    pub(crate) fn html_prefix_attr(&mut self, css: &str) -> String {
+        self.attr(b'P', css, None)
+    }
+
+    fn attr(&mut self, kind: u8, css: &str, used: Option<&mut BTreeSet<usize>>) -> String {
+        if kind == b'H' && css.is_empty() {
             return String::new();
         }
-        if self.finalized {
-            if let Some(&id) = self.index.get(css) {
-                if let Some(name) = &self.entries[id].class_name {
-                    return format!(" class=\"{name}\"");
+        let mut out = String::new();
+        let name = if self.finalized {
+            self.index.get(css).and_then(|&id| {
+                let name = self.entries[id].class_name.as_deref()?;
+                if let Some(used) = used {
+                    used.insert(id);
                 }
-            }
-            let escaped = styles::html_css(css, styles::HtmlCss::Attribute);
-            return format!(" style=\"{escaped}\"");
-        }
-        if let Some(id) = self.intern(css) {
-            format!("{}H{}{}", self.mark, id, self.mark)
+                Some(name)
+            })
+        } else if let Some(id) = self.intern(css) {
+            return format!("{}{}{id}{}", self.mark, char::from(kind), self.mark);
         } else {
-            let escaped = styles::html_css(css, styles::HtmlCss::Attribute);
-            format!(" style=\"{escaped}\"")
-        }
+            None
+        };
+        Self::write_attr(&mut out, kind, css, name);
+        out
     }
 
-    pub(crate) fn js_attr(&mut self, css: &str, used: Option<&mut BTreeSet<usize>>) -> String {
-        if self.finalized {
-            if let Some(&id) = self.index.get(css) {
-                if let Some(name) = &self.entries[id].class_name {
-                    if let Some(used) = used {
-                        used.insert(id);
-                    }
-                    return format!("class:'{name}'");
+    // Finalized templates and placeholders resolved in a document use the same spelling.
+    fn write_attr(out: &mut String, kind: u8, css: &str, name: Option<&str>) {
+        match (kind, name) {
+            (b'H' | b'P', Some(name)) => {
+                out.push_str(" class=\"");
+                out.push_str(name);
+                out.push('"');
+                out.push_if(kind == b'P', " style=\"");
+            }
+            (b'H' | b'P', None) => {
+                out.push_str(" style=\"");
+                out.push_str(&styles::html_css(css, styles::HtmlCss::Attribute));
+                if kind == b'H' {
+                    out.push('"');
                 }
             }
-            return format!("style:{}", crate::resource::quote(css));
-        }
-        if let Some(id) = self.intern(css) {
-            format!("{}J{}{}", self.mark, id, self.mark)
-        } else {
-            format!("style:{}", crate::resource::quote(css))
-        }
-    }
-
-    pub(crate) fn html_prefix_attr(&mut self, static_css: &str) -> String {
-        if static_css.is_empty() {
-            return " style=\"".into();
-        }
-        if self.finalized {
-            if let Some(&id) = self.index.get(static_css) {
-                if let Some(name) = &self.entries[id].class_name {
-                    return format!(" class=\"{name}\" style=\"");
+            (_, Some(name)) => {
+                out.push_str("class:'");
+                out.push_str(name);
+                out.push('\'');
+                out.push_if(kind == b'Q', ",style:");
+            }
+            (_, None) => {
+                out.push_str("style:");
+                out.push_str(&crate::resource::quote(css));
+                if kind == b'Q' {
+                    out.push('+');
                 }
             }
-            let escaped = styles::html_css(static_css, styles::HtmlCss::Attribute);
-            return format!(" style=\"{escaped}");
-        }
-        if let Some(id) = self.intern(static_css) {
-            format!("{}P{}{}", self.mark, id, self.mark)
-        } else {
-            let escaped = styles::html_css(static_css, styles::HtmlCss::Attribute);
-            format!(" style=\"{escaped}")
-        }
-    }
-
-    pub(crate) fn js_prefix_attr(
-        &mut self,
-        static_css: &str,
-        used: Option<&mut BTreeSet<usize>>,
-    ) -> String {
-        if static_css.is_empty() {
-            return "style:".into();
-        }
-        if self.finalized {
-            if let Some(&id) = self.index.get(static_css) {
-                if let Some(name) = &self.entries[id].class_name {
-                    if let Some(used) = used {
-                        used.insert(id);
-                    }
-                    return format!("class:'{name}',style:");
-                }
-            }
-            return format!("style:{}+", crate::resource::quote(static_css));
-        }
-        if let Some(id) = self.intern(static_css) {
-            format!("{}Q{}{}", self.mark, id, self.mark)
-        } else {
-            format!("style:{}+", crate::resource::quote(static_css))
         }
     }
 
@@ -535,70 +470,38 @@ impl Sheet {
         mut styles: Vec<String>,
         style_prefix_len: usize,
         live_styles: Vec<String>,
-        has_link_ink: bool,
         attrs: &mut Vec<String>,
     ) {
-        let mut prefix_str = String::new();
-        let mut prefix_all_lit = true;
-        for part in styles.iter().take(style_prefix_len) {
-            if let Ok(lit) = serde_json::from_str::<String>(part) {
-                prefix_str.push_str(&lit);
-            } else {
-                prefix_all_lit = false;
+        let literals = || {
+            let (prefix, body) = styles.split_at(style_prefix_len);
+            Some((literal_css(prefix)?, literal_css(body)?))
+        };
+        let mut attribute = "style:".to_owned();
+        let mut pending = None;
+        if let Some((prefix, body)) = (!census.development).then(literals).flatten() {
+            let (excluded, hoist) = class_split(plan, id, tag, &census.pointer);
+            let normalized = normalize_css(&prefix, &body, &excluded);
+            styles.clear();
+            if !normalized.is_empty() {
+                let share = can_share_class(plan, NodesId(id as u32), census);
+                let mut attr = |kind| {
+                    census
+                        .css_sheet
+                        .attr(kind, &normalized, census.css_sheet_used.as_mut())
+                };
+                match (share, hoist, live_styles.is_empty()) {
+                    (true, Hoist::Site, true) => {
+                        attrs.push(attr(b'J'));
+                        return;
+                    }
+                    (true, Hoist::Prefix, false) => attribute = attr(b'Q'),
+                    _ => pending = Some(normalized),
+                }
             }
         }
-        let body_parts = fold_js_style_parts(styles.split_off(style_prefix_len));
-        if !census.development
-            && prefix_all_lit
-            && !has_link_ink
-            && body_parts.len() <= 1
-            && body_parts
-                .first()
-                .is_none_or(|p| serde_json::from_str::<String>(p).is_ok())
-        {
-            let body_str = body_parts
-                .first()
-                .and_then(|p| serde_json::from_str::<String>(p).ok())
-                .unwrap_or_default();
-            let (excluded, hoist) = class_split(plan, id, tag, &census.pointer);
-            let normalized = normalize_css(&prefix_str, &body_str, &excluded);
-            let share = can_share_class(plan, NodesId(id as u32), census);
-            if live_styles.is_empty() && share && hoist == Hoist::Site {
-                if !normalized.is_empty() {
-                    attrs.push(
-                        census
-                            .css_sheet
-                            .js_attr(&normalized, census.css_sheet_used.as_mut()),
-                    );
-                }
-            } else if !live_styles.is_empty()
-                && !normalized.is_empty()
-                && share
-                && hoist == Hoist::Prefix
-            {
-                let live = fold_js_style_parts(live_styles);
-                let prefix_tok = census
-                    .css_sheet
-                    .js_prefix_attr(&normalized, census.css_sheet_used.as_mut());
-                attrs.push(format!("{prefix_tok}{}", live.join("+")));
-            } else {
-                let mut combined = Vec::new();
-                if !normalized.is_empty() {
-                    combined.push(crate::resource::quote(&normalized));
-                }
-                combined.extend(live_styles);
-                let combined = fold_js_style_parts(combined);
-                if !combined.is_empty() {
-                    attrs.push(format!("style:{}", combined.join("+")));
-                }
-            }
-        } else {
-            styles.extend(body_parts);
-            styles.extend(live_styles);
-            let styles = fold_js_style_parts(styles);
-            if !styles.is_empty() {
-                attrs.push(format!("style:{}", styles.join("+")));
-            }
+        styles.extend(live_styles);
+        if pending.is_some() || !styles.is_empty() {
+            attrs.push(attribute + &style_expression(styles, pending));
         }
     }
 
@@ -741,43 +644,12 @@ impl Sheet {
             out.push_str(&text[pos..range.start]);
             let name = entry
                 .class_name
-                .as_ref()
+                .as_deref()
                 .filter(|_| self.enabled && allowed.contains(&id));
             if name.is_some() {
                 used.insert(id);
             }
-            match (kind, name) {
-                (b'H' | b'P', Some(name)) => {
-                    out.push_str(" class=\"");
-                    out.push_str(name);
-                    out.push('"');
-                    if kind == b'P' {
-                        out.push_str(" style=\"");
-                    }
-                }
-                (b'H' | b'P', None) => {
-                    out.push_str(" style=\"");
-                    out.push_str(&styles::html_css(&entry.css, styles::HtmlCss::Attribute));
-                    if kind == b'H' {
-                        out.push('"');
-                    }
-                }
-                (_, Some(name)) => {
-                    out.push_str("class:'");
-                    out.push_str(name);
-                    out.push('\'');
-                    if kind == b'Q' {
-                        out.push_str(",style:");
-                    }
-                }
-                (_, None) => {
-                    out.push_str("style:");
-                    out.push_str(&crate::resource::quote(&entry.css));
-                    if kind == b'Q' {
-                        out.push('+');
-                    }
-                }
-            }
+            Self::write_attr(&mut out, kind, &entry.css, name);
             pos = range.end;
             if record_offsets {
                 map.push((pos, out.len()));
@@ -809,7 +681,7 @@ impl Sheet {
             .iter()
             .filter_map(|&id| {
                 let e = self.entries.get(id)?;
-                Some((e.class_name.as_deref()?, e.css.as_str()))
+                Some((e.class_name.as_deref()?, e.css.as_ref()))
             })
             .collect();
         rows.sort_by_key(|(name, _)| (name.len(), *name));

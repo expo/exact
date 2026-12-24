@@ -22,13 +22,22 @@ fn local_ts_calls_bind_per_root_and_keep_import_aliases() {
     }
     let app = root.join("app.ts");
     let source = r#"import {read as first} from 'local/one'
-import {other} from './other'
-export async function lookup():Promise<string> {
+import {other} from './local/one'
+export async function lookup():Promise<
+    string> {
     return other(await first({label:"begin"}))
-}"#;
-    fs::write(&app, source).unwrap();
+}
+//# sourceMappingURL=untrusted.map
+"#;
     fs::write(
-        root.join("other.ts"),
+        root.join("untrusted.map"),
+        r#"{"version":3,"sources":["wrong.ts"],"mappings":"AAAA"}"#,
+    )
+    .unwrap();
+    fs::write(&app, source).unwrap();
+    fs::create_dir(root.join("local")).unwrap();
+    fs::write(
+        root.join("local/one.ts"),
         "import {read as second} from 'local/two'\nexport function other(label:string){return second({label})}",
     ).unwrap();
     fs::write(
@@ -48,9 +57,54 @@ export async function lookup():Promise<string> {
         &["lookup".into()],
         &plan,
         &mut |p| p.canonicalize(),
+        None,
     )
     .unwrap();
     let text = std::str::from_utf8(&m.assets[&m.asset_path]).unwrap();
+    let mut maps = PrivateMaps::default();
+    let (_, mapped) = prepare(
+        &root,
+        &app,
+        source.as_bytes().to_vec(),
+        &["lookup".into()],
+        &plan,
+        &mut |p| p.canonicalize(),
+        Some(&mut maps),
+    )
+    .unwrap();
+    assert_eq!(m.assets, mapped.assets);
+    assert_eq!(maps.len(), 1);
+    let entry = &maps[&m.asset_path];
+    assert_eq!(
+        entry["sha256"],
+        format!("{:x}", Sha256::digest(text.as_bytes()))
+    );
+    let map = &entry["map"];
+    assert!(map.get("sourcesContent").is_none());
+    assert!(!map.to_string().contains("wrong.ts"));
+    let sources = map["sources"].as_array().unwrap();
+    for path in ["local/one.ts", "node_modules/local/one.ts"] {
+        assert!(sources.iter().any(|s| s == path), "{sources:?}");
+    }
+    let verify = r#"
+import { SourceMap } from 'node:module';
+import assert from 'node:assert/strict';
+const js = process.argv[1], source = process.argv[2], sm = new SourceMap(JSON.parse(process.argv[3]));
+const lines = js.slice(0, js.indexOf('"begin"')).split('\n');
+const entry = sm.findEntry(lines.length-1, lines.at(-1).length);
+assert.equal(entry.originalSource, "app.ts");
+assert.equal(entry.originalLine, 4);
+assert.equal(entry.originalColumn, source.split('\n')[4].indexOf('"begin"'));
+"#;
+    let verify = std::process::Command::new("bun")
+        .args(["-e", verify, text, source, &map.to_string()])
+        .output()
+        .unwrap();
+    assert!(
+        verify.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
     let mut bound = Plan::new(&plan);
     bound.facts.app_module = m.clone();
     let loader = runtime(&bound).replace(
@@ -104,8 +158,43 @@ if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a p
         &["lookup".into()],
         &plan,
         &mut |p| p.canonicalize(),
+        None,
     ) else {
         panic!("expected the wrong argument type to fail")
     };
     assert!(why.contains("app.ts") && why.contains("number"), "{why}");
+}
+
+#[test]
+fn the_turn_releases_its_jobs_beside_an_account_runtime() {
+    let compiled = contract::compile(
+        r#"component App:
+  state label = "release();"
+  resource hello = greet(label) as shape string else empty()
+  action clear:
+    label = ""
+  task expiry when label == "release();":
+    after(50, clear)
+  view:
+    text hello
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.app_module.exports.insert("greet".into());
+    let account = "function accountFenceTurn(){release();}";
+    let mut runtime = crate::mutation::plan_transaction(&plan);
+    runtime.patch("/*account.runtime*/", account).unwrap();
+    let runtime =
+        crate::resource::sources::wire(&plan, runtime, &Default::default(), false, false).unwrap();
+    let runtime = crate::admission::clock::wire(&plan, runtime, false, false, false).unwrap();
+    let runtime = wire(&plan, runtime, true).unwrap();
+    assert!(runtime.contains(account));
+    assert!(runtime.contains(r#""release();""#));
+    assert_eq!(
+        runtime
+            .matches("release();$appPending=saved?.jobs??[];")
+            .count(),
+        1
+    );
 }

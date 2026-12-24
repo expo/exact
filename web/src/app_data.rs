@@ -3,9 +3,7 @@ use crate::{diagnostic, lowering, plan::Plan, provenance};
 use exact_data_seam::{DataError, DataSource};
 use exact_diag::Diagnostic;
 use exact_plan::bytecode::instructions;
-use exact_plan::{
-    asm::Asm, builder::PlanBuilder, DerivesId, Opcode, Operand, TypeKind, TypesId, Value,
-};
+use exact_plan::{asm::Asm, builder::PlanBuilder, DerivesId, Opcode, TypeKind, TypesId, Value};
 use std::path::Path;
 
 #[path = "app_data_esm.rs"]
@@ -95,7 +93,9 @@ pub(crate) fn specialize(
     map: &contract::SourceMap,
     app: &Path,
     manifest: &serde_json::Value,
+    test_hooks: bool,
     resolve: &mut crate::ResolveInput,
+    private: Option<&mut esm::PrivateMaps>,
 ) -> Result<Option<Input>, Box<Diagnostic>> {
     let names = source_names(compiled);
     let Some(name) = names.first().map(String::as_str) else {
@@ -139,12 +139,19 @@ pub(crate) fn specialize(
     if crate::modules::app_sources(manifest) {
         if !resolve(&app.join("modules/web/index.mjs"))
             .is_ok_and(|p| p.starts_with(app) && p.is_file())
-            && (app.join("modules/web").exists() || !app.join(MODULE).is_file())
         {
-            return Err(diagnostic(
-                "needs modules/web/index.mjs or app.ts",
-                "Provide the app-sources implementation or remove the opt-in",
-            ));
+            if app.join("modules/web").exists() {
+                return Err(diagnostic(
+                    "needs modules/web/index.mjs because modules/web takes precedence over app.ts",
+                    "Export implementation() from modules/web/index.mjs with all source methods and file handlers, or move them to named exports in app.ts and move modules/web outside the app",
+                ));
+            }
+            if !app.join(MODULE).is_file() {
+                return Err(diagnostic(
+                    "needs modules/web/index.mjs or app.ts",
+                    "Export the source from app.ts or provide implementation() in modules/web/index.mjs",
+                ));
+            }
         }
         esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
         return Ok(Some(Input::Owned(esm::AppModule::owned(names))));
@@ -155,8 +162,11 @@ pub(crate) fn specialize(
         return Err(ineligible("app.ts must be a file inside the app directory"));
     }
     let bytes = esm::read_module(&path, MODULE).map_err(|reason| ineligible(&reason))?;
-    let try_count_bake =
-        names.len() == 1 && compiled.mutations.is_empty() && bytes.len() as u64 <= MODULE_BYTES;
+    // A runner can replace even a call whose arguments are fixed at publication.
+    let try_count_bake = !test_hooks
+        && names.len() == 1
+        && compiled.mutations.is_empty()
+        && bytes.len() as u64 <= MODULE_BYTES;
     if try_count_bake {
         if let Some(mut data) = Count::read(name, &bytes) {
             let plan = Plan::new(compiled);
@@ -203,7 +213,7 @@ pub(crate) fn specialize(
         }
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-    let (inputs, module) = esm::prepare(app, &path, bytes, &names, compiled, resolve)
+    let (inputs, module) = esm::prepare(app, &path, bytes, &names, compiled, resolve, private)
         .map_err(|reason| ineligible(&reason))?;
     Ok(Some(Input::TypeScript(inputs, module)))
 }
@@ -228,7 +238,7 @@ fn seed_literals(
     Ok(builder)
 }
 
-fn source_names(plan: &exact_plan::Plan) -> Vec<String> {
+pub(crate) fn source_names(plan: &exact_plan::Plan) -> Vec<String> {
     plan.sources
         .iter()
         .map(|s| plan.str(s.name))
@@ -315,7 +325,7 @@ fn fixed_lifetime(row: &exact_plan::ResourcesRow) -> bool {
 }
 
 fn reads_page(plan: &Plan, step: &exact_plan::bytecode::Instruction) -> bool {
-    step.op.operands() == [Operand::Idx("resources")]
+    crate::active::uses_resource(step.op)
         && plan
             .pagination(exact_plan::ResourcesId(step.args[0] as u32))
             .is_some()
@@ -327,7 +337,7 @@ fn resource_steps(
     let mut reads = Vec::new();
     for step in instructions(&plan.code_bytes()) {
         let step = step.map_err(|error| format!("cannot read plan code ({error:?})"))?;
-        if step.op.operands() != [Operand::Idx("resources")] {
+        if !crate::active::uses_resource(step.op) {
             continue;
         }
         reads.push(step);

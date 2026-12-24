@@ -79,7 +79,7 @@ fn snapshots_refuse_wrong_order_session_and_generation() {
         Snapshot { header, ..Snapshot::default() }.apply(r).is_ok()
     };
     let change = Revision { header, ..Revision::default() };
-    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=286) {
+    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=302) {
         // Keep the optional audio and hatch tables in the old reader too.
         let schema = schema | (SCHEMA & !0xffff);
         let old = Revision { header: Header { schema, ..header }, ..Revision::default() };
@@ -111,6 +111,30 @@ fn text(text: &str) -> Tables {
 
 fn ack(revision: u64) -> Acknowledgement {
     Acknowledgement { session: 1, generation: 1, revision }
+}
+
+#[test]
+fn fixed_label_font_only_changes_have_the_same_delta_in_both_publishers() {
+    let label = |size| {
+        let mut t = Tables::default();
+        t.roots.push(1);
+        t.items.push(Item {
+            node: Node { node: 1, generation: 1, ..Node::default() },
+            children: Vec::new(),
+        });
+        t.sides.texts.insert(1, (Text::new(1), "Label".into()));
+        t.sides.fonts.insert(1, (Font::new(1, size), String::new()));
+        t
+    };
+    let mut producer = Producer::new(1, 1).unwrap();
+    producer.next(label(16.)).unwrap().unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    let delta = producer.next(label(22.)).unwrap().unwrap();
+    assert!(delta.nodes.is_empty());
+    assert_eq!(delta.fonts, [Font::new(1, 22.)]);
+    let compared =
+        Revision::compare_label(delta.header, &label(16.), &label(22.), true).unwrap().unwrap();
+    assert_eq!(delta, compared);
 }
 
 #[test]
@@ -244,8 +268,9 @@ fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     assert!(Role::Option.presented(Host::Appkit));
     assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
+    assert!(Role::Toolbar.presented(Host::Appkit) && Role::Toolbar.presented(Host::Uikit));
     // Desktop landmarks and widgets AppKit presents and UIKit does not (Core-AAM 1.2's AX API).
-    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Toolbar, Role::Tree] {
+    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Tree] {
         assert!(role.presented(Host::Appkit) && !role.presented(Host::Uikit), "{role:?}");
     }
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).
@@ -777,7 +802,8 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     assert_eq!(pos("AudioPlayback"), 70);
     assert_eq!(pos("Hatch"), 71);
     assert_eq!(pos("ParagraphLinks"), 72);
-    assert_eq!(pos("ColourRoles"), 73);
+    assert_eq!(pos("ButtonFace"), 73);
+    assert_eq!(pos("ColourRoles"), 74);
     assert_eq!(tables[pos("KeyframeAnim")]["text_codec"].as_str(), Some("exka"));
 
     // The runtime catalogue includes the selected tables. The vectors header always
@@ -787,15 +813,21 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     for (swift, paint, glyphs) in
         [(admission, cfg!(exact_vectors), cfg!(exact_tier2_text)), (vectors, true, false)]
     {
-        let mut number = 42;
-        for row in &tables[42..pos("ColourRoles")] {
+        // SceneArray repeats some cases and can hide a wrong SceneTable ID.
+        let (_, cases) = swift.split_once("enum SceneTable: UInt32 {").unwrap();
+        let (swift, _) = cases.split_once('}').unwrap();
+        let mut number = 0;
+        for row in &tables[..pos("ColourRoles")] {
             let name = row["name"].as_str().unwrap().to_ascii_lowercase();
             let prefix = format!("case `{name}` = ");
-            if (name == "vectorpaint" && !paint)
-                || (name == "glyphlines" && !glyphs)
-                || (name == "audioplayback" && !cfg!(exact_audio))
-                || (name == "hatch" && !cfg!(exact_hatches))
-            {
+            let included = match name.as_str() {
+                "vectorpaint" => paint,
+                "glyphlines" => glyphs,
+                "audioplayback" => cfg!(exact_audio),
+                "hatch" => cfg!(exact_hatches),
+                _ => true,
+            };
+            if !included {
                 assert!(!swift.contains(&prefix), "{name}");
                 continue;
             }

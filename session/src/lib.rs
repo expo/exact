@@ -69,8 +69,9 @@ pub use carried::{
 use directories::{canonical_destination, ignore_session_root, socket_at, under_session_root};
 pub use directories::{default_dir, id, socket};
 pub use hosts::Hosts;
+pub use start_deferred as start_web;
 use startup::{app_calls, start_chosen};
-pub use startup::{start_app, start_app_verifying, start_app_with_data, start_web};
+pub use startup::{start_app, start_app_verifying, start_app_with_data, start_deferred};
 use test_driver::CompileMode;
 /// The verifier receives only the app directory and request so the walk cannot
 /// move the session's checkpoint (LLP 1172.025 A8).
@@ -202,6 +203,10 @@ pub trait Carries: Engine {
     /// Deliver what the partition's writer answered since the last wake; nothing for an
     /// engine with no origin collection.
     fn collected(&mut self) {}
+    /// A verification fork has no session loop to pump its private writer.
+    fn settle_collection(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     /// Why this engine can be neither rebuilt nor have its app's sources edited, if it
     /// cannot: every such operation is answered with it before anything moves.
     fn fixed(&self) -> Option<&'static str> {
@@ -590,6 +595,14 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
         ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+        if let Some(faults) = faults {
+            if let Some(command) = self.state.engine.read_engine().unpresented_command() {
+                faults
+                    .lock()
+                    .unpresented_command
+                    .get_or_insert_with(|| command.to_owned());
+            }
+        }
         !self.state.waiting_for_calls()
     }
     fn close_board(&mut self) {
@@ -967,7 +980,7 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
         if let Ok(Msg::Call(seq, Ok(op), tell)) = &msg {
             if local.is_none()
                 && handles::Handles::target(op).is_none()
-                && !matches!(op, Op::Handles | Op::WaitHandle { .. })
+                && !matches!(op, Op::StartVerify(_) | Op::Handles | Op::WaitHandle { .. })
             {
                 match demand.expect("deferred engine")(&begun) {
                     Ok(engine) => local = Some(engine),
@@ -1204,7 +1217,9 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                         return false;
                     }
                 }
-                if w.asked && !moved && w.by > now {
+                // A deferred reply can finish the last call without committing a turn.
+                let data_ready = quiet && matches!(w.until, api::Until::TestData);
+                if w.asked && !moved && !data_ready && w.by > now {
                     return true;
                 }
                 w.asked = true;
@@ -1322,6 +1337,9 @@ fn ask<E: Carries + Resolved + Provenance>(
                     if table.deliver(Release::Call(&asked.source), |reply| {
                         state.test_delivery(asked.ticket, reply)
                     }) {
+                        return vec![];
+                    }
+                    if table.hold_browser && asked.source == "openBrowser" && state.hold_browser(asked.ticket) {
                         return vec![];
                     }
                     table.carrier_asks += usize::from(carried.is_some());

@@ -7,7 +7,7 @@ use alloc::{
     string::{String, ToString},
 };
 use exact_core_engine::HostInputs;
-use exact_core_plan::StyleColumn as Column;
+use exact_core_plan::{Admitted, PlanInput, StyleColumn as Column};
 use exact_engine_api::{Metrics, Platform, Viewport};
 use exact_scene::text::{AxisOffer, Measurement, StyledPlatform};
 
@@ -100,16 +100,90 @@ pub(super) const COLUMN: Column = if cfg!(all(
     Column::Web
 };
 
-fn product(
-    plan: impl exact_core_plan::IntoPlan,
-    id: u64,
-    mut host: HostInputs,
-) -> Result<Interim, String> {
-    let links = LINKS.in_column(host.column);
-    if cfg!(target_os = "ios") {
-        host.column = Column::Ios;
+#[cfg(all(exact_core_product, not(exact_apple_world)))]
+type Admission = Admitted<{ LINKS.data.is_some() }, { LINKS.selection() }>;
+#[cfg(any(not(exact_core_product), exact_apple_world))]
+type Admission = Admitted<true, { u32::MAX }>;
+
+type AdmissionResult = Result<Admission, String>;
+
+#[cfg(all(exact_core_product, not(exact_core_no_std)))]
+pub(super) struct WindowProduct {
+    pub(super) app: std::sync::Arc<exact_core_engine::ExactApp>,
+    admission: std::sync::Mutex<Option<(Option<i32>, AdmissionResult)>>,
+}
+
+#[cfg(all(exact_core_product, not(exact_core_no_std)))]
+impl WindowProduct {
+    pub(super) fn new(input: PlanInput) -> Self {
+        Self {
+            app: exact_core_engine::ExactApp::new(input),
+            admission: Default::default(),
+        }
     }
-    let plan = plan.into_input();
+
+    // AppKit workers can open sibling windows concurrently. The archive fixes
+    // the product, presenter and style column. Only UIKit's inset can vary.
+    fn admitted(
+        &self,
+        inset: Option<i32>,
+        inspect: impl FnOnce() -> AdmissionResult,
+    ) -> AdmissionResult {
+        let mut cached = self
+            .admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*cached {
+            Some((first, result)) if *first == inset => result.clone(),
+            Some(_) => {
+                drop(cached);
+                inspect()
+            }
+            None => {
+                let result = inspect();
+                *cached = Some((inset, result.clone()));
+                result
+            }
+        }
+    }
+
+    pub(super) fn window(
+        &self,
+        id: u64,
+        measure: impl Measurer,
+        viewport: Viewport,
+    ) -> Result<Interim, String> {
+        product(
+            self.app.plan_input(),
+            id,
+            measure,
+            viewport,
+            |input, links| self.admitted(links.uikit_row_inset, || Admission::new(input, links)),
+        )
+    }
+}
+
+#[cfg(all(test, exact_core_product, not(exact_core_no_std)))]
+#[path = "window_admission_tests.rs"]
+mod window_admission_tests;
+
+fn product(
+    plan: PlanInput,
+    id: u64,
+    measure: impl Measurer,
+    viewport: Viewport,
+    admit: impl FnOnce(PlanInput, exact_core_plan::Links) -> AdmissionResult,
+) -> Result<Interim, String> {
+    let links = LINKS.in_column(COLUMN);
+    let host = HostInputs {
+        viewport,
+        platform: measure.for_plan(plan.plan()),
+        column: if cfg!(target_os = "ios") {
+            Column::Ios
+        } else {
+            COLUMN
+        },
+    };
     #[cfg(all(exact_grouped_rows, target_os = "ios"))]
     let (links, card_floor) = {
         let mut links = links;
@@ -149,7 +223,7 @@ fn product(
         any(test, exact_core_dynamic, exact_bundle_version)
     ))]
     let reads_version = exact_core_plan::host_facts::reads_bundle_version(plan.plan());
-    let mut engine = Interim::product(plan, id, host, links)?;
+    let mut engine = Interim::product_with(plan, id, host, links, admit)?;
     #[cfg(all(
         target_vendor = "apple",
         not(exact_core_no_std),
@@ -229,89 +303,86 @@ pub(super) fn decode<const TABLES: u128>(
     Ok(input)
 }
 
-pub(super) fn engine(
+/// Check the reader installed with this binary before accepting a staged plan.
+/// The workspace test ID and column IDs cannot contain NUL.
+///
+/// # Safety
+/// Both buffers must remain readable for the duration of the call.
+#[cfg(any(test, exact_mac_table))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_table_matches(
+    bytes: *const u8,
+    len: usize,
+    identifiers: *const u8,
+    count: usize,
+) -> bool {
+    use exact_core_plan::{native_tables::workspace_columns, node_bindings, BindingKey};
+    let bytes = core::slice::from_raw_parts(bytes, len);
+    crate::let_or_return!(Ok(input) = decode::<INSPECTION_TABLES>(bytes, false) => false);
+    let plan = input.plan();
+    let mut ids = core::slice::from_raw_parts(identifiers, count).split(|&b| b == 0);
+    let name = ids.next().unwrap();
+    let mut tables = plan.nodes.iter().enumerate().filter(|(_, node)| {
+        node_bindings(plan, node)
+            .find(|b| b.is_prop(exact_schema::PropId::TestId))
+            .and_then(|b| b.direct_text(plan))
+            .is_some_and(|s| s.as_bytes() == name)
+    });
+    crate::let_or_return!(Some((i, _)) = tables.next() => false);
+    tables.next().is_none()
+        && workspace_columns(plan, exact_plan::NodesId(i as u32))
+            .is_ok_and(|columns| columns.iter().map(|s| s.as_bytes()).eq(ids))
+}
+
+pub(super) const INSPECTION_TABLES: u128 = LINKS.inspection_tables::<{ LINKS.selection() }>();
+
+// Styled sessions inspect run tables even in a fixed product. Only styled
+// AppKit list windows cache CoreText answers for the loaded plan.
+pub(super) trait Measurer {
+    fn load(bytes: &[u8], check_seek: bool) -> Result<exact_core_plan::PlanInput, String> {
+        decode::<INSPECTION_TABLES>(bytes, check_seek)
+    }
+    fn for_plan(self, plan: &exact_plan::Plan) -> Box<dyn StyledPlatform>;
+}
+
+impl Measurer for Box<dyn Platform> {
+    #[cfg(not(exact_core_dynamic))]
+    fn load(bytes: &[u8], check_seek: bool) -> Result<exact_core_plan::PlanInput, String> {
+        decode::<{ LINKS.admitted_tables_mask() }>(bytes, check_seek)
+    }
+
+    fn for_plan(self, _: &exact_plan::Plan) -> Box<dyn StyledPlatform> {
+        Box::new(Plain(self))
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
+impl Measurer for Box<dyn StyledPlatform> {
+    fn for_plan(self, _plan: &exact_plan::Plan) -> Box<dyn StyledPlatform> {
+        #[cfg(exact_host_appkit)]
+        return mac_text::for_plan(self, _plan);
+        #[cfg(not(exact_host_appkit))]
+        self
+    }
+}
+
+pub(super) fn engine<M: Measurer>(
     bytes: &[u8],
     id: u64,
-    measure: Box<dyn Platform>,
+    measure: M,
     viewport: Viewport,
-    column: Column,
     check_seek: bool,
 ) -> Result<Interim, String> {
-    #[cfg(not(exact_core_dynamic))]
-    const TABLES: u128 = LINKS.admitted_tables_mask();
-    #[cfg(exact_core_dynamic)]
-    const TABLES: u128 = LINKS.inspection_tables::<{ LINKS.selection() }>();
-    let input = decode::<TABLES>(bytes, check_seek)?;
     product(
-        input,
+        M::load(bytes, check_seek)?,
         id,
-        HostInputs {
-            viewport,
-            platform: Box::new(Plain(measure)),
-            column,
-        },
+        measure,
+        viewport,
+        Admission::new,
     )
 }
 
-/// Share `app.plan()` across multiple windows in one process (`LLP 1212.000` D1).
-#[cfg(all(exact_core_product, not(exact_core_no_std)))]
-pub(super) fn engine_in_app(
-    app: alloc::sync::Arc<exact_core_engine::ExactApp>,
-    id: u64,
-    measure: Box<dyn Platform>,
-    viewport: Viewport,
-    column: Column,
-) -> Result<Interim, String> {
-    let host = HostInputs {
-        viewport,
-        platform: Box::new(Plain(measure)),
-        column,
-    };
-    product(app.plan(), id, host)
-}
-
-/// Share `app.plan()` across styled multi-window sessions (`LLP 1212.000` D1).
-#[cfg(all(exact_core_product, not(exact_core_no_std)))]
-pub(super) fn engine_styled_in_app(
-    app: alloc::sync::Arc<exact_core_engine::ExactApp>,
-    id: u64,
-    platform: Box<dyn StyledPlatform>,
-    viewport: Viewport,
-    column: Column,
-) -> Result<Interim, String> {
-    let host = HostInputs {
-        viewport,
-        #[cfg(exact_host_appkit)]
-        platform: mac_text::for_plan(platform, app.plan()),
-        #[cfg(not(exact_host_appkit))]
-        platform,
-        column,
-    };
-    product(app.plan(), id, host)
-}
-
-/// The core for a styled session: passes the platform's styled measurer directly.
-#[cfg(not(exact_core_no_std))]
-pub(super) fn engine_styled(
-    bytes: &[u8],
-    id: u64,
-    platform: Box<dyn StyledPlatform>,
-    viewport: Viewport,
-    column: Column,
-    check_seek: bool,
-) -> Result<Interim, String> {
-    let input =
-        decode::<{ LINKS.inspection_tables::<{ LINKS.selection() }>() }>(bytes, check_seek)?;
-    let host = HostInputs {
-        viewport,
-        #[cfg(exact_host_appkit)]
-        platform: mac_text::for_plan(platform, input.plan()),
-        #[cfg(not(exact_host_appkit))]
-        platform,
-        column,
-    };
-    product(input, id, host)
-}
+pub const ROUTES_LINKED: bool = exact_core_engine::routes(&LINKS);
 
 #[cfg(exact_host_appkit)]
 pub const PAGE_LINKED: bool = match LINKS.data {

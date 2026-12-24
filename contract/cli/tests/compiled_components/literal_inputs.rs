@@ -1,4 +1,6 @@
-use crate::{boot, compare, compile_both_source, find_by_test_id, Outcome, PropId};
+use crate::compiled_components::{
+    boot, compare, compile_both_source, find_by_test_id, Outcome, PropId,
+};
 
 #[test]
 fn prop_fed_literal_attributes_match_inline() {
@@ -91,7 +93,7 @@ fn prop_fed_literal_attributes_match_inline() {
                 }
             }
             (Outcome::Refused(a), Outcome::Refused(b), Some(id)) => {
-                assert_eq!((*a, *b), (id, id), "{name}");
+                assert_eq!((a.as_str(), b.as_str()), (id, id), "{name}");
             }
             _ => panic!("{name} has unexpected admission"),
         }
@@ -113,10 +115,7 @@ fn shared_admission_checks_constant_derives() {
         assert!(
             matches!(
                 compile_both_source(&source).unwrap(),
-                (
-                    Outcome::Refused("lower-attr-value"),
-                    Outcome::Refused("lower-attr-value")
-                )
+                (Outcome::Refused(a), Outcome::Refused(b)) if a == "lower-attr-value" && a == b
             ),
             "{row}"
         );

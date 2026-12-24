@@ -299,7 +299,8 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         sources,
         modules,
         view_events: _,
-        tests,
+        // Test operands are literals or paths in the running app.
+        tests: _,
         properties,
         launch: _,
         components,
@@ -409,13 +410,6 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
             }
         }
     }
-    for test in tests {
-        for step in &mut test.steps {
-            if let Step::ExpectState { value, .. } = step {
-                r.expr(value)?;
-            }
-        }
-    }
     for prop in properties {
         r.property(prop)?;
     }
@@ -481,6 +475,7 @@ impl<'a> Rewriter<'a> {
             props,
             injects,
             provides,
+            exposes,
             slot: _,
             states,
             persist: _,
@@ -502,22 +497,23 @@ impl<'a> Rewriter<'a> {
         if declared {
             self.scope.rename(Kind::Component, name, *span)?;
         }
-        // In the order the type checker brings them into scope: props and
-        // injects (a members block's are its component's); each state, seen
-        // by those after it; the members the component's other files
-        // declare (LLP 1091.002 D5); then the rest.
         let mark = self.locals.len();
         self.bind_callable(members.props.iter().cloned());
         self.bind_callable(props.iter().chain(injects.iter()).map(|p| p.name.clone()));
         self.params(props)?;
         self.params(injects)?;
-        for b in states.iter_mut() {
+        // A local state shadows file data even before its declaration or
+        // across a members line. An initializer cannot call an action.
+        self.bind(
+            states
+                .iter()
+                .map(|b| b.name.clone())
+                .chain(members.outer_names(false)),
+        );
+        for b in states {
             self.expr(&mut b.expr)?;
-            self.bind([b.name.clone()]);
         }
-        for (name, callable) in &members.outer {
-            self.bind_as([name.clone()], *callable);
-        }
+        self.bind_callable(members.outer_names(true));
         self.bind(
             derives
                 .iter()
@@ -526,7 +522,7 @@ impl<'a> Rewriter<'a> {
                 .chain(mutations.iter().map(|m| m.name.clone())),
         );
         self.bind_callable(actions.iter().map(|a| a.name.clone()));
-        for b in provides.iter_mut().chain(derives) {
+        for b in provides.iter_mut().chain(exposes).chain(derives) {
             self.expr(&mut b.expr)?;
         }
         for res in resources {

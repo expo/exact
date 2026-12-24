@@ -147,12 +147,11 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
             ),
         props.contains(PropId::Editable),
     )?;
-    let Disposition::Element(tag, ns) = disposition(kind) else {
-        let why = match disposition(kind) {
-            Disposition::Behaviour(why) | Disposition::NotYet(why) => why,
-            Disposition::Element(..) => unreachable!(),
-        };
-        return Err(format!("{kind:?} projection: {why}"));
+    let (tag, ns) = match disposition(kind) {
+        Disposition::Element(tag, ns) => (tag, ns),
+        Disposition::Behaviour(why) | Disposition::NotYet(why) => {
+            return Err(format!("{kind:?} projection: {why}"));
+        }
     };
     if kind == NodeType::Image {
         let source = props.str(PropId::ImageSource).unwrap_or_default();
@@ -255,19 +254,13 @@ pub(crate) fn needs_control(
         return false;
     }
     // A file change needs the real FileList, not the control writer's value snapshot.
-    if tag == "input"
-        && super::props::binding(plan, site, PropId::Type)
-            .and_then(|b| crate::routes::split::literal_value(plan, b.expr))
-            == Some("file")
-    {
+    if tag == "input" && super::props::direct(plan, site, PropId::Type) == Some("file") {
         return false;
     }
-    if node.handlers.iter().any(|id| {
+    if plan.events(node).any(|event| {
         matches!(
-            plan.handler(id).event,
-            exact_plan::EventKind::Input
-                | exact_plan::EventKind::Change
-                | exact_plan::EventKind::Press
+            event,
+            EventKind::Input | EventKind::Change | EventKind::Press
         )
     }) || bound_value(plan, node)
     {
@@ -282,15 +275,11 @@ pub(crate) fn needs_control(
 }
 
 pub(crate) fn supplies_value(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
-    node.bindings.iter().any(|id| {
-        let binding = plan.binding(id);
-        binding.kind == exact_plan::BindingKind::Prop && binding.id == PropId::Value as u16
-    })
+    crate::plan::first_prop(plan, node, PropId::Value).is_some()
 }
 
 pub(crate) fn bound_value(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
-    node.bindings.iter().any(|id| {
-        let binding = plan.binding(id);
+    crate::plan::bindings(plan, node).any(|binding| {
         let property = PropId::from_wire(binding.id);
         binding.kind == exact_plan::BindingKind::Prop
             && matches!(property, Some(PropId::Value | PropId::Checked))
@@ -298,11 +287,13 @@ pub(crate) fn bound_value(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
     })
 }
 
-/// A text field the control writer owns: one with a bound value or a handler,
-/// on a page that links the writer.
+/// Without an input or change reader, a constant value sets only the initial
+/// text, even when another field links the writer (LLP 1172.011.000 §1).
 pub(crate) fn managed_text(plan: &crate::plan::Plan, node: &exact_plan::NodesRow) -> bool {
     node.node_type == NodeType::TextInput as u8
-        && (bound_value(plan, node) || !node.handlers.is_empty())
+        && (bound_value(plan, node)
+            || reads_control(plan, node)
+            || !node.handlers.is_empty() && !supplies_value(plan, node))
         && controlled(plan)
 }
 
@@ -343,9 +334,15 @@ pub(crate) fn written_text(plan: &crate::plan::Plan, node: &exact_plan::NodesRow
 
 /// Whether the page has a control that only the turn runtime can write.
 pub(crate) fn discrete_control(plan: &crate::plan::Plan) -> bool {
+    has_writer(plan, false)
+}
+
+fn has_writer(plan: &crate::plan::Plan, include_text: bool) -> bool {
     plan.view_nodes().any(|(site, node)| {
         (plan.facts.tx_split || crate::regions::included(plan, node.parent, node.arm))
-            && (needs_control(plan, site, &node) || turned_textarea(plan, &node))
+            && (needs_control(plan, site, &node)
+                || include_text && written_text(plan, &node)
+                || turned_textarea(plan, &node))
     })
 }
 
@@ -361,14 +358,7 @@ fn turned_textarea(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
 /// Whether the page links the control writer: it has a control that writes.
 /// The writer is then the only code that assigns a control's value.
 pub(crate) fn controlled(plan: &crate::plan::Plan) -> bool {
-    *plan.facts.controlled.get_or_init(|| {
-        plan.view_nodes().any(|(site, node)| {
-            (plan.facts.tx_split || crate::regions::included(plan, node.parent, node.arm))
-                && (needs_control(plan, site, &node)
-                    || written_text(plan, &node)
-                    || turned_textarea(plan, &node))
-        })
-    })
+    *plan.facts.controlled.get_or_init(|| has_writer(plan, true))
 }
 
 pub(crate) fn textarea(plan: &crate::plan::Plan, node: &NodesRow) -> bool {
@@ -390,13 +380,10 @@ pub(crate) fn unread_control(plan: &crate::plan::Plan, site: usize, node: &Nodes
 pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
     plan.view_nodes().any(|(site, n)| {
         plan.repeated(n.arm)
-            && n.bindings.iter().any(|b| {
-                let b = plan.binding(b);
-                b.kind == exact_plan::BindingKind::Prop
-                    && (b.id == PropId::AlertPart as u16
-                        || (b.id == PropId::Id as u16
-                            && super::props::idref::repeated_id(plan, site).is_some()))
-            })
+            && (super::props::has_prop(plan, site, PropId::AlertPart)
+                || crate::grouped::part(plan, site).label == Some(("id", site))
+                || super::props::has_prop(plan, site, PropId::Id)
+                    && super::props::idref::repeated_id(plan, site).is_some())
     })
 }
 
@@ -404,7 +391,7 @@ pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
 pub(crate) struct LiveRows {
     pub image: bool,
     pub media: bool,
-    pub href: bool,
+    pub needs_href: bool,
     pub motion: bool,
     pub symbols: bool,
     pub artwork: bool,
@@ -423,7 +410,7 @@ impl LiveRows {
     }
 
     pub fn href(&mut self, value: &str) -> String {
-        self.href = true;
+        self.needs_href = true;
         format!("$href({value})")
     }
 
@@ -432,7 +419,7 @@ impl LiveRows {
         Self {
             image: self.has_image() && other.has_image(),
             media: self.media && other.media,
-            href: self.href && other.href,
+            needs_href: self.needs_href && other.needs_href,
             motion: self.motion && other.motion,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
@@ -462,7 +449,7 @@ impl LiveRows {
         if self.media && !shared.media {
             helpers.push_str(&super::props::media_runtime(plan));
         }
-        if self.href && !shared.href {
+        if self.needs_href && !shared.needs_href {
             helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
         }
         if self.motion && !shared.motion {
@@ -515,13 +502,17 @@ pub(crate) fn split_artwork(plan: &crate::plan::Plan) -> &'static str {
 pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), String> {
     let artwork = plan.facts.live_rows.borrow().has_artwork();
     if artwork && !plan.facts.tx_split {
-        let children = "else patch(node,row.children);";
-        hook(
-            dom,
-            children,
-            &format!("{ART}{children}"),
-            "symbol contents",
-        )?;
+        // A focus guard renames the recursive call to patchRows.
+        let mut sites = [
+            "else patch(node,row.children);",
+            "else patchRows(node,row.children);",
+        ]
+        .into_iter()
+        .flat_map(|anchor| dom.match_indices(anchor));
+        let (Some((at, _)), None) = (sites.next(), sites.next()) else {
+            return Err(hook_error("symbol contents"));
+        };
+        dom.insert_str(at, ART);
     }
     let svg = artwork
         || plan.view_nodes().any(|(_, n)| {
@@ -539,8 +530,9 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
     }
     let removes_attribute = |site, b: exact_plan::BindingsRow| match PropId::from_wire(b.id) {
         Some(PropId::AccessibilityRole) => {
-            crate::routes::split::literal_value(plan, b.expr).is_none()
-                && super::props::literal(plan, site, PropId::Type).as_deref() == Some("select")
+            crate::plan::literal_string(plan, b.expr).is_none()
+                && (crate::grouped::part(plan, site).wrapper.is_some()
+                    || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
         Some(id) if super::props::is_presence(id) => {
@@ -553,7 +545,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
     let mut presence = crate::routes::split::bound(plan);
     let mut muted = false;
     for (site, node) in plan.view_nodes() {
-        for b in node.bindings.iter().map(|id| plan.binding(id)) {
+        for b in crate::plan::bindings(plan, &node) {
             if b.kind == exact_plan::BindingKind::Prop {
                 muted |= b.id == PropId::Muted as u16;
                 presence = presence || removes_attribute(site, b);
@@ -621,12 +613,7 @@ pub(crate) fn plan_element_in(
     scope: Option<&crate::expr::Scope>,
 ) -> Result<(String, &'static str), String> {
     let mut props = PropList::new();
-    for b in node
-        .bindings
-        .iter()
-        .map(|b| plan.binding(b))
-        .filter(|b| b.kind == exact_plan::BindingKind::Prop)
-    {
+    for b in crate::plan::bindings(plan, node).filter(|b| b.kind == exact_plan::BindingKind::Prop) {
         let id = PropId::from_wire(b.id).ok_or("unknown property")?;
         if id == PropId::Href {
             props.set(id, "".into());
@@ -635,15 +622,12 @@ pub(crate) fn plan_element_in(
             props.set(id, exact_kernel_style::PropValue::Bool(true));
         }
         if id == PropId::ImageSource {
-            if super::props::artwork::dynamic(plan, b.expr) {
+            let source = crate::lowering::text(plan, b.expr).ok().flatten();
+            if !plan.icons.is_empty() && source.is_none() {
                 return Ok(("img".into(), HTML));
             }
             let mut symbol = None;
-            if let Ok(crate::lowering::Body {
-                value: crate::lowering::Expr::Text(value),
-                ..
-            }) = crate::lowering::lower(plan, b.expr)
-            {
+            if let Some(value) = source {
                 symbol = value.starts_with("symbol:").then_some(value);
             } else if let Some(scope) = scope {
                 let mut other_source = false;
@@ -666,11 +650,8 @@ pub(crate) fn plan_element_in(
             }
         }
         if matches!(id, PropId::Type | PropId::SemanticTag) {
-            let value = match crate::lowering::lower(plan, b.expr) {
-                Ok(crate::lowering::Body {
-                    value: crate::lowering::Expr::Text(value),
-                    ..
-                }) => value,
+            let value = match crate::lowering::text(plan, b.expr) {
+                Ok(Some(value)) => value,
                 _ if id == PropId::Type
                     && node.node_type == NodeType::TextInput as u8
                     && plan.router.is_some() =>
@@ -694,11 +675,7 @@ pub(crate) fn plan_element_in(
     }
     if kind == NodeType::Image
         && props.str(PropId::ImageSource).is_none()
-        && node.bindings.iter().any(|id| {
-            let b = plan.binding(id);
-            b.kind == exact_plan::BindingKind::Style
-                && b.id == exact_kernel_style::StyleId::TintColor as u16
-        })
+        && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
     {
         return Err(super::props::RASTER_TINT.into());
     }
@@ -718,7 +695,10 @@ pub(crate) fn plan_element_in(
 }
 
 fn hook(text: &mut String, from: &str, to: &str, name: &str) -> Result<(), String> {
-    *text = crate::active::events::replace_once(text, from, to)
-        .map_err(|_| format!("{name} needs exactly one hook; restore its runtime anchor"))?;
+    *text = crate::active::events::replace_once(text, from, to).map_err(|_| hook_error(name))?;
     Ok(())
+}
+
+fn hook_error(name: &str) -> String {
+    format!("{name} needs exactly one hook; restore its runtime anchor")
 }

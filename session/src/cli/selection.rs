@@ -48,15 +48,10 @@ pub(super) fn ask_selection(
             Answer::Selection(result) => {
                 Ok(result.map_err(|error| explained(ids::SESSION_REFUSED, error)))
             }
-            Answer::Host(value) => Ok(
-                match serde_json::from_value::<exact_session_host::Answer>(value) {
-                    Ok(answer) => Err(match answer.result {
-                        Err(error) => *error,
-                        Ok(answer) => other(answer),
-                    }),
-                    Err(error) => Err(internal(&error.to_string())),
-                },
-            ),
+            Answer::Host(value) => Ok(Err(match host_answer(value) {
+                Ok(answer) => other(answer),
+                Err(diagnostic) => diagnostic,
+            })),
             other => Err(other),
         },
     )?
@@ -263,7 +258,12 @@ mod tests {
         };
         let inspect = |edited: Option<&str>| {
             let subject = subject(&request, &client)?;
-            let (file, site, sources) = super::super::lookup::site(&request, &client, &subject)?;
+            let lookup::SiteResult {
+                file,
+                site,
+                sources,
+                ..
+            } = lookup::site(&request, &client, &subject, false)?;
             assert!(site.contract_revision.is_some());
             if let Some(edited) = edited {
                 std::fs::write(app.path().join("app.contract"), edited).unwrap();

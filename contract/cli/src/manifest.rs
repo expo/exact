@@ -10,8 +10,9 @@ pub use auth::{web_auth, AuthManifest, WebAuth, WEB_FIX, WEB_PATHS};
 mod schema;
 mod web_routes;
 mod widgets;
-pub(crate) use web_routes::admit_external_paths;
-pub use web_routes::{external_paths, reserved_literals_refusal};
+pub use web_routes::{
+    admit_external_paths, external_paths, reserved_literals_refusal, WEB_OUTPUT_DIRECTORIES,
+};
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
 pub use activities::Activity;
@@ -76,8 +77,46 @@ fn read_manifest(
 }
 
 impl Manifest {
+    /// The standalone iOS host links the passive update observer only on request.
+    pub fn frame_health_core(&self) -> bool {
+        self.json["frame_health"]["mode"] == "core"
+    }
+
+    /// Select a local source build before resolving a prebuilt host pack.
+    pub fn needs_standalone_build(dir: &Path, ios_development: bool) -> bool {
+        match Self::read_diagnostics(dir) {
+            Ok(m) => m.data_actor().is_some() || (ios_development && m.frame_health_core()),
+            Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
+        }
+    }
+
+    /// Shared UIKit hosts have no per-window frame observer.
+    pub fn admit_frame_health_host(&self, standalone: bool) -> Result<(), String> {
+        if self.frame_health_core() && !standalone {
+            return Err("frame_health.mode \"core\" needs a standalone iOS build with the direct profile. Run `exact check ios` and build from source without a host pack. Sign device builds separately or set frame_health.mode to \"off\".".into());
+        }
+        Ok(())
+    }
+
+    /// The manifest schema fixes the lifetime and admits exactly one name.
+    pub fn data_actor(&self) -> Option<&str> {
+        self.json["dataActor"]["sources"][0].as_str()
+    }
+
+    /// Restrict retained realms to standalone development hosts (LLP 1192 D1).
+    pub fn admit_data_actor(
+        &self,
+        standalone_apple: bool,
+        development: bool,
+    ) -> Result<(), String> {
+        if self.data_actor().is_some() && !(standalone_apple && development) {
+            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release awaits owner ratification and verification on a physical iPhone. Remove dataActor for other products.".into());
+        }
+        Ok(())
+    }
+
     /// App-owned packages linked ahead of use in the primary executable.
-    pub(crate) fn linked_locals(&self) -> impl Iterator<Item = &str> {
+    pub fn linked_locals(&self) -> impl Iterator<Item = &str> {
         self.json["link"]
             .as_array()
             .into_iter()
@@ -240,19 +279,16 @@ impl Manifest {
         if errors.is_empty() {
             Ok((manifest, bytes))
         } else {
-            Err(errors
-                .iter()
-                .map(|error| {
-                    format!(
-                        "{}{}: {}",
-                        error.file.display(),
-                        error.pointer,
-                        error.remedy
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n"))
+            Err(Self::error_message(&errors))
         }
+    }
+
+    pub(crate) fn error_message(errors: &[crate::PreflightDiagnostic]) -> String {
+        errors
+            .iter()
+            .map(|e| format!("{}{}: {}", e.file.display(), e.pointer, e.remedy))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// The manifest and the structured refusals from its publication reader.
@@ -474,49 +510,6 @@ impl Manifest {
                 "host.{platform}.painter must be \"ink\" on Windows, Linux or Android, or \"cpu\" on Windows"
             )),
         }
-    }
-
-    /// `host.windows.window` as the Rust expression of the
-    /// `exact_windows::Window` the app opens in: the fields it names, the
-    /// host's defaults for the rest (no `..` when it names all five, which
-    /// Clippy's `needless_update` would flag in the generated entry).
-    pub fn windows_window(&self) -> Result<String, String> {
-        let window = self.host("windows");
-        let Some(window) = window.get("window") else {
-            return Ok("exact_windows::Window::default()".into());
-        };
-        let mut fields = String::new();
-        let mut named = 0;
-        for (key, field) in [
-            ("width", "width"),
-            ("height", "height"),
-            ("minWidth", "min_width"),
-            ("minHeight", "min_height"),
-        ] {
-            if let Some(value) = window.get(key) {
-                let n = value
-                    .as_f64()
-                    .filter(|n| (1.0..=16384.0).contains(n))
-                    .ok_or_else(|| {
-                        format!("host.windows.window.{key} is a number from 1 to 16384")
-                    })?;
-                fields.push_str(&format!("{field}: {n:?}_f32, "));
-                named += 1;
-            }
-        }
-        if let Some(value) = window.get("keepRunning") {
-            let keep = value
-                .as_bool()
-                .ok_or("host.windows.window.keepRunning is true or false")?;
-            fields.push_str(&format!("keep_running: {keep}, "));
-            named += 1;
-        }
-        let rest = if named < 5 {
-            "..exact_windows::Window::default() "
-        } else {
-            ""
-        };
-        Ok(format!("exact_windows::Window {{ {fields}{rest}}}"))
     }
 
     /// `deploy.signing.keys`: canonical base64 of 32 raw Ed25519 bytes.
@@ -892,41 +885,5 @@ mod windows_tests {
                 .unwrap_err()
                 .contains("host.windows.painter"));
         }
-    }
-
-    #[test]
-    fn the_window_names_what_app_json_gives_and_defaults_the_rest() {
-        let named = manifest(serde_json::json!({"host": {"windows": {"window": {
-            "width": 1100, "height": 760, "minWidth": 360,
-        }}}}));
-        assert_eq!(
-            named.windows_window().unwrap(),
-            "exact_windows::Window { width: 1100.0_f32, height: 760.0_f32, min_width: 360.0_f32, \
-             ..exact_windows::Window::default() }"
-        );
-        let all = manifest(serde_json::json!({"host": {"windows": {"window": {
-            "width": 1100, "height": 760, "minWidth": 360, "minHeight": 500, "keepRunning": true,
-        }}}}));
-        assert_eq!(
-            all.windows_window().unwrap(),
-            "exact_windows::Window { width: 1100.0_f32, height: 760.0_f32, min_width: 360.0_f32, \
-             min_height: 500.0_f32, keep_running: true, }"
-        );
-        let kept =
-            manifest(serde_json::json!({"host": {"windows": {"window": {"keepRunning": true}}}}));
-        assert_eq!(
-            kept.windows_window().unwrap(),
-            "exact_windows::Window { keep_running: true, ..exact_windows::Window::default() }"
-        );
-        let unsaid = manifest(serde_json::json!({"host": {"windows": {}}}));
-        assert_eq!(
-            unsaid.windows_window().unwrap(),
-            "exact_windows::Window::default()"
-        );
-        let wrong = manifest(serde_json::json!({"host": {"windows": {"window": {"width": 0}}}}));
-        assert!(wrong.windows_window().unwrap_err().contains("window.width"));
-        let wrong =
-            manifest(serde_json::json!({"host": {"windows": {"window": {"keepRunning": 1}}}}));
-        assert!(wrong.windows_window().unwrap_err().contains("keepRunning"));
     }
 }

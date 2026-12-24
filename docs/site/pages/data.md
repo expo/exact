@@ -2,10 +2,10 @@
 
 An app can keep two kinds of data on the device: a small value, such as a setting or a draft, and a collection of records that the app adds, changes and removes. Each kind runs on a different set of hosts today.
 
-| Data | Declare it with | Web | iOS | Android | macOS | Linux |
-| --- | --- | --- | --- | --- | --- | --- |
-| A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Not saved |
-| Records | `collection` and `write` | Refused | Only per signed-in account | Refused | Saved | Saved |
+| Data | Declare it with | Web | iOS | Android | macOS | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Not saved | Saved |
+| Records | `collection` and `write` | Refused | Only per signed-in account | Refused | Saved | Saved | Refused |
 
 "Not saved" means that the host runs the app, but the value starts from its declared value at each launch. "Refused" means that `exact check <host>` stops at the declaration.
 
@@ -152,7 +152,7 @@ That loop is the only way to read a collection. Reading it anywhere else, such a
 
 - **macOS** runs the app above when `app.json` has an `app.id`, and the app has no `app.ts`, no `store.rs`, no app-owned Swift calls and no `copyText` command.
 - **Linux** requires an `app.id` in `app.json`. A device-local collection can use local routes and `exactTime()`. It cannot use other sources, network requests, `app.ts`, `command` or `href`. It accepts `press`, `input`, `change` and `scroll`, plus `focus` and `blur` on text fields and `submit` on single-line fields. [Sign-in and secrets](sign-in.md) covers the Linux account provider.
-- **iOS** opens a collection only when it keeps separate records for each signed-in account, with `partition account keep-sealed`. See [Keep records per account](sign-in.md#keep-records-per-account). For any other collection, it reports "Ordinary Apple builds do not yet carry origin collections".
+- **iOS** requires an account partition for origin collections. Keep the same id, fields and order. Add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
 - **The web** refuses a collection with `web.input-invalid` and publishes no site. To keep many records in a browser, store them in IndexedDB from an app-owned view, as [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) describes.
 - **Android** refuses a collection with `lower-collection-port`.
 

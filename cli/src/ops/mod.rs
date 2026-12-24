@@ -1,6 +1,7 @@
 //! The handlers of the CLI's own rows. Each is named by its row's `handler`
 //! in `tables/operations.toml`; nothing else calls them.
 
+pub mod cache;
 pub mod check;
 mod check_admit;
 pub mod dev;
@@ -13,10 +14,13 @@ mod linux;
 pub mod module;
 pub mod operations;
 pub mod release;
+pub mod signing;
+mod stage;
 pub mod update;
 #[cfg(unix)]
 pub mod verify;
 pub mod version;
+mod windows;
 
 use exact_op::Request;
 

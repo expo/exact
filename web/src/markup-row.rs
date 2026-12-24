@@ -420,8 +420,7 @@ fn inspect(
     if !node.handlers.is_empty() {
         return Err("row has a handler; attach the handler outside the Markdown loop".into());
     }
-    for id in node.bindings.iter() {
-        let binding = plan.binding(id);
+    for binding in crate::plan::bindings(plan, &node) {
         if source_binding(true, &binding)
             || crate::expr::constant(plan, binding.expr, &Scope::default()).is_some()
         {
@@ -543,7 +542,7 @@ impl Bake {
                     .as_str()
                     .ok_or("Row Markdown needs a text field")?;
                 if !contents.contains_key(source) {
-                    contents.insert(source.into(), parse(source)?);
+                    contents.insert(source.into(), parse(plan, site, source)?);
                 }
                 let mut key = String::new();
                 exact_data_seam::encoding::value_json(field(item, &reader.key)?, &mut key);
@@ -579,8 +578,16 @@ pub(crate) fn source_binding(reader: bool, binding: &BindingsRow) -> bool {
         && binding.id == exact_kernel_style::PropId::Text as u16
 }
 
-pub(crate) fn children(plan: &Plan, census: &Census, site: usize, scope: &Scope) -> Option<String> {
-    census.row_markup.as_ref()?.readers.readers.get(&site)?;
+pub(crate) fn children(
+    plan: &Plan,
+    census: &mut Census,
+    site: usize,
+    scope: &Scope,
+) -> Option<String> {
+    let contents = census.row_markup.as_ref()?.content.get(&site)?;
+    for content in contents.values() {
+        census.layout_defaults.markdown.include(content);
+    }
     let item = scope
         .row_item(plan, 0)
         .expect("reader has its checked row frame");

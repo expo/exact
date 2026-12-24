@@ -6,107 +6,11 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(all(test, debug_assertions))]
-#[derive(Default)]
-pub(crate) struct RouterWork {
-    pub(crate) metadata: std::sync::atomic::AtomicUsize,
-    pub(crate) table_checks: std::sync::atomic::AtomicUsize,
-    pub(crate) launch_visits: std::sync::atomic::AtomicUsize,
-    pub(crate) indexes: std::sync::atomic::AtomicUsize,
-    pub(crate) guard_scans: std::sync::atomic::AtomicUsize,
-}
-
-#[cfg(all(test, debug_assertions))]
-impl RouterWork {
-    pub(crate) fn counts(&self) -> (usize, usize, usize) {
-        use std::sync::atomic::Ordering::Relaxed;
-        (
-            self.metadata.load(Relaxed),
-            self.table_checks.load(Relaxed),
-            self.launch_visits.load(Relaxed),
-        )
-    }
-}
-
+pub(crate) use crate::census_tests::RouterWork;
 #[cfg(test)]
-#[derive(Default)]
-pub(crate) struct PublicationWork {
-    pub(crate) location_checks: std::cell::Cell<usize>,
-    pub(crate) rebuild_location_table: bool,
-    pub(crate) location_validation_visits: std::cell::Cell<usize>,
-    pub(crate) location_lookup_visits: std::cell::Cell<usize>,
-    pub(crate) scan_name_guards: bool,
-    pub(crate) scan_route_siblings: bool,
-    pub(crate) share_by_shells: bool,
-    pub(crate) restrict_kept_documents: bool,
-    pub(crate) count_publication_handlers: bool,
-    pub(crate) route_candidates: std::cell::Cell<usize>,
-    pub(crate) native_route_invariants: std::cell::Cell<usize>,
-    pub(crate) native_route_actions: std::cell::Cell<usize>,
-    pub(crate) native_route_timer_checks: std::cell::Cell<usize>,
-    pub(crate) inline_timer_tables: bool,
-    pub(crate) name_guard_evaluations: std::cell::Cell<usize>,
-    pub(crate) name_guard_selections: std::cell::Cell<usize>,
-    pub(crate) rebuild_router: bool,
-    pub(crate) rebuild_evaluation_router: bool,
-    #[cfg(debug_assertions)]
-    pub(crate) routing: Option<std::sync::Arc<RouterWork>>,
-    pub(crate) copied_route_rows: std::cell::Cell<usize>,
-    pub(crate) rebuild_view_index: bool,
-    pub(crate) row_label_scans: std::cell::Cell<usize>,
-    pub(crate) timer_guard_reads: std::cell::RefCell<std::collections::BTreeMap<String, usize>>,
-    pub(crate) activation_bytes: std::cell::Cell<usize>,
-    pub(crate) url_bytes: std::cell::Cell<usize>,
-    pub(crate) url_writes: std::cell::Cell<usize>,
-    pub(crate) max_single_write_bytes: std::cell::Cell<usize>,
-    /// Seed: the data split excludes apps with resources or mutations again.
-    pub(crate) exclude_data_regions: bool,
-    /// Seed: a data split import map omits a module's integrity.
-    pub(crate) omit_data_integrity: bool,
-    /// Seed: a data split route module evaluates text.
-    pub(crate) evaluate_in_data_module: bool,
-    /// Seed: each data split route module carries the shared library again.
-    pub(crate) duplicate_data_runtime: bool,
-    /// Seed: the data split leaves every route's view in the shared library.
-    pub(crate) keep_data_views: bool,
-    /// Seed: the data split counts documents, not authored routes, as what it shares.
-    pub(crate) count_data_documents: bool,
-    /// Seed: disable ActivationCache to verify byte-identical cached vs uncached parity.
-    pub(crate) disable_activation_cache: bool,
-    pub(crate) available_threads: Option<usize>,
-    pub(crate) projection_threads:
-        std::cell::RefCell<std::collections::HashSet<std::thread::ThreadId>>,
-    /// Seed: the data split admits a read whose request reads only local state.
-    pub(crate) admit_local_reads: bool,
-    /// Seed: a view's comparison of any value with a route's name selects that route.
-    pub(crate) any_route_test: bool,
-    /// Seed: the data split moves only the first arm a route selects.
-    pub(crate) one_data_arm: bool,
-    /// Seed: the `notfound` route the compiler wrote counts as an authored route.
-    pub(crate) count_written_notfound: bool,
-    /// Seed: a stack view's route test reads its entry only from the `each` it stands in.
-    pub(crate) item_frame_zero: bool,
-}
+pub(crate) use crate::census_tests::{record_visit, PublicationWork};
 
-#[cfg(test)]
-impl PublicationWork {
-    pub(crate) fn record_timer_guard(&self, entry: &str) {
-        *self
-            .timer_guard_reads
-            .borrow_mut()
-            .entry(entry.into())
-            .or_default() += 1;
-    }
-
-    pub(crate) fn record_url_write(&self, source: &str) {
-        let bytes = source.len();
-        self.url_bytes.set(self.url_bytes.get() + bytes);
-        self.url_writes.set(self.url_writes.get() + 1);
-        self.max_single_write_bytes
-            .set(self.max_single_write_bytes.get().max(bytes));
-    }
-}
-
-type CommandSite = (exact_plan::ActionsId, usize);
+type ActionSite = (exact_plan::ActionsId, Option<usize>);
 
 #[derive(Default)]
 pub(crate) struct Census {
@@ -114,6 +18,7 @@ pub(crate) struct Census {
     pub(crate) compile_session: Option<contract::CompileSession>,
     pub(crate) additional_refusals: Vec<exact_diag::Diagnostic>,
     pub(crate) agent_manifest: bool,
+    pub(crate) test_hooks: bool,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) tooltips: crate::tooltip::Policy,
@@ -123,6 +28,7 @@ pub(crate) struct Census {
     pub(crate) media: crate::media::Media,
     pub(crate) length_stops: crate::bindings::stops::Stops,
     pub(crate) authored_tab_keys: BTreeSet<u32>,
+    pub(crate) frame_sizing: crate::preview::FrameSizing,
     pub control_paint: BTreeMap<usize, String>,
     pub layout_defaults: crate::projection::styles::LayoutDefaults,
     pub editable_button_layout: bool,
@@ -142,6 +48,7 @@ pub(crate) struct Census {
     pub regions: Option<serde_json::Value>,
     pub split_regions: bool,
     pub(crate) tx_split: bool,
+    pub(crate) sdui_document: bool,
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
     pub(crate) data_regions: bool,
@@ -167,7 +74,9 @@ pub(crate) struct Census {
     pub(crate) session_selection: bool,
     pub emitted_live: bool,
     pub live_style: bool,
-    pub refusals: BTreeMap<(String, String, Option<CommandSite>), exact_diag::Diagnostic>,
+    pub(crate) image_sites: Vec<usize>,
+    pub(crate) decorative_images: BTreeMap<usize, bool>,
+    pub refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     pub native: bool,
     pub fragment_mode: Option<String>,
     pub title: String,
@@ -179,7 +88,9 @@ pub(crate) struct Census {
     pub webpage_origin: Option<String>,
     pub scheme_cookie: Option<crate::commands::SchemeCookie>,
     pub sites: Vec<serde_json::Value>,
-    pub selections: crate::provenance::Selections,
+    pub selections: Option<crate::provenance::Selections>,
+    pub inspector: Option<crate::mutation::Inspector>,
+    pub inspector_documents: usize,
     pub styles: BTreeMap<usize, String>,
     pub root_height: bool,
     pub local_insets: u32,
@@ -190,6 +101,8 @@ pub(crate) struct Census {
     pub(crate) pointer: crate::viewport_pointer::Sheet,
     pub(crate) css_sheet: crate::css_sheet::Sheet,
     pub(crate) css_sheet_used: Option<BTreeSet<usize>>,
+    /// The canvas observer reads this root's inline paint on initial and live rows.
+    pub(crate) inline_ground: Option<exact_plan::NodesId>,
     pub mode_css: BTreeMap<(String, usize), String>,
     pub ink_order: &'static str,
     pub mode_children: bool,
@@ -241,7 +154,8 @@ pub(crate) struct WorkerCensusDelta {
     editable_button_layout: bool,
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
-    refusals: BTreeMap<(String, String, Option<CommandSite>), exact_diag::Diagnostic>,
+    decorative_images: BTreeMap<usize, bool>,
+    refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
     row_tables: BTreeSet<u32>,
     #[cfg(test)]
@@ -263,28 +177,47 @@ pub(crate) struct ShadowEdit {
 }
 
 impl Census {
+    pub(crate) fn region_view(&self) -> Self {
+        Self {
+            length_stops: self.length_stops.clone(),
+            row_markup: self.row_markup.clone(),
+            scheme_cookie: self.scheme_cookie.clone(),
+            control_paint: self.control_paint.clone(),
+            frame_sizing: self.frame_sizing.clone(),
+            pointer: self.pointer.clone(),
+            sdui_document: self.sdui_document,
+            #[cfg(test)]
+            publication_work: self.publication_work.clone(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn region_template(&self) -> Self {
+        Self {
+            region_template: true,
+            mixed: true,
+            ..self.region_view()
+        }
+    }
+
+    pub(crate) fn defer_activation(&self) -> bool {
+        self.inspector_documents > 1 && self.inspector.is_some()
+    }
+
     pub(crate) fn read_settings(
         &mut self,
         manifest: &serde_json::Value,
         plan: &Plan,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
-        use crate::{diagnostic::INPUT, shortcuts, tooltip, web_persist};
+        use crate::{diagnostic::input_error, shortcuts, tooltip, web_persist};
         self.mounted_refs = manifest["web_mounted_references"] == true;
-        self.settings = web_persist::Settings::read(manifest, plan).map_err(|why| {
-            refusal(
-                INPUT,
-                why,
-                "Declare root persisted states in web_settings.slots in app.json",
-            )
-        })?;
+        self.settings = web_persist::Settings::read(manifest, plan).map_err(input_error(
+            "Declare root persisted states in web_settings.slots in app.json",
+        ))?;
         self.tooltips = tooltip::Policy::from_manifest(manifest)?;
-        self.shortcuts = shortcuts::read(manifest, plan).map_err(|why| {
-            refusal(
-                INPUT,
-                why,
-                "Declare web_shortcuts with optional in_editors and repeat chord lists",
-            )
-        })?;
+        self.shortcuts = shortcuts::read(manifest, plan).map_err(input_error(
+            "Declare web_shortcuts with optional in_editors and repeat chord lists",
+        ))?;
         Ok(())
     }
 
@@ -302,6 +235,7 @@ impl Census {
         let inputs = crate::route_documents::worker_inputs!(
             self,
             agent_manifest,
+            test_hooks,
             worlds,
             tooltips,
             shortcuts,
@@ -309,10 +243,12 @@ impl Census {
             motion,
             media,
             length_stops,
+            frame_sizing,
             control_paint,
             literal_regions,
             split_regions,
             tx_split,
+            sdui_document,
             data_regions,
             shared_region_url,
             deferred_route_hrefs,
@@ -360,6 +296,7 @@ impl Census {
             editable_button_layout: self.editable_button_layout,
             emitted_handlers: self.emitted_handlers,
             route_selectors: self.route_selectors,
+            decorative_images: self.decorative_images,
             refusals: self.refusals,
             emitted: self.emitted,
             row_tables: self.row_tables,
@@ -389,6 +326,9 @@ impl Census {
         self.editable_button_layout |= other.editable_button_layout;
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);
+        for (site, hidden) in other.decorative_images {
+            self.record_image(site, hidden);
+        }
         for (k, d) in other.refusals {
             self.refusals.entry(k).or_insert(d);
         }
@@ -419,12 +359,22 @@ impl Census {
             ..Self::default()
         }
     }
+
+    // Every instance across rows and documents must be a hidden symbol.
+    pub(crate) fn record_image(&mut self, site: usize, decorative: bool) {
+        *self.decorative_images.entry(site).or_insert(true) &= decorative;
+    }
+
+    pub fn record_refusal(&mut self, site: impl Into<String>, diagnostic: exact_diag::Diagnostic) {
+        self.refusals
+            .insert((site.into(), diagnostic.message.clone(), None), diagnostic);
+    }
     pub fn refuse(&mut self, site: impl Into<String>, message: impl Into<String>) {
         self.refuse_at(site.into(), message.into(), None);
     }
-    fn refuse_at(&mut self, site: String, message: String, command: Option<CommandSite>) {
+    fn refuse_at(&mut self, site: String, message: String, action: Option<ActionSite>) {
         self.refusals
-            .entry((site.clone(), message.clone(), command))
+            .entry((site.clone(), message.clone(), action))
             .or_insert_with(|| {
                 refusal(
                     STATIC,
@@ -501,7 +451,8 @@ impl Census {
             errors
         };
         for error in errors {
-            self.refuse_at(site.into(), error.message, action.zip(error.command_pc));
+            let source = action.map(|id| (id, error.command_pc));
+            self.refuse_at(site.into(), error.message, source);
         }
         value
     }
@@ -515,7 +466,7 @@ impl Census {
         let mut binding_nodes = None;
         self.refusals
             .iter()
-            .map(|((site, _, command), d)| {
+            .map(|((site, _, action), d)| {
                 let mut d = d.clone();
                 let (kind, id) = site.split_once(':').unwrap_or((site, ""));
                 let id = id.split(':').next().and_then(|id| id.parse::<usize>().ok());
@@ -539,9 +490,9 @@ impl Census {
                         .position(|n| n.handlers.iter().any(|h| h.0 as usize == id)),
                     _ => None,
                 });
-                d.range = d.range.or_else(|| {
-                    command.and_then(|(action, pc)| crate::provenance::command(map, action, pc, app))
-                });
+                if let Some((id, Some(pc))) = *action {
+                    d.range = d.range.or_else(|| crate::provenance::command(map, id, pc, app));
+                }
                 if kind == "binding" {
                     if let Some(bid) = id.filter(|&i| i < plan.bindings.len()) {
                         let b = plan.binding(exact_plan::BindingsId(bid as u32));
@@ -569,13 +520,17 @@ impl Census {
                         if b.kind == exact_plan::BindingKind::Style
                             && d.message
                                 .contains("replace the unbounded result with literal arms")
-                            && active::walk(plan, vec![b.expr]).iter().any(|i| i.op == exact_plan::Opcode::LoadResource)
                         {
-                            d.fixes.push(exact_diag::Fix::command(
-                                "Move style values out of `app.ts`/resources into a Contract `derive` with literal arms or theme tokens",
-                                exact_diag::Applicability::None,
-                                ["exact", "--static-web", "build", "APP", "--out", "DIRECTORY"],
-                            ));
+                            if crate::bindings::length(&b) {
+                                d.fixes[0].title = "Bind a number or choose between literal lengths with a condition".into();
+                            }
+                            if active::walk(plan, vec![b.expr]).iter().any(|i| i.op == exact_plan::Opcode::LoadResource) {
+                                d.fixes.push(exact_diag::Fix::command(
+                                    "Move style values out of `app.ts`/resources into a Contract `derive` with literal arms or theme tokens",
+                                    exact_diag::Applicability::None,
+                                    ["exact", "--static-web", "build", "APP", "--out", "DIRECTORY"],
+                                ));
+                            }
                         }
                     }
                 }
@@ -583,23 +538,24 @@ impl Census {
                     .range
                     .or_else(|| node.and_then(|n| crate::provenance::range(map, n, app).ok()))
                     .or_else(|| {
-                        id.and_then(|i| match kind {
-                            "mutation" => plan.mutations[i].then.and_then(|id| {
-                                crate::provenance::declared(
+                        let name = match (kind, *action) {
+                            ("mutation" | "use_action", Some((id, _))) => plan.action(id).name,
+                            ("slot", _) => plan.slots[id?].name,
+                            // A curried argument is written at the component call.
+                            ("use_action", None) => {
+                                let call = exact_plan::ComponentUsesId(id? as u32);
+                                let (file, (first, last)) = map.component_use(call)?;
+                                return crate::provenance::location(
                                     map,
-                                    plan.str(plan.action(id).name),
+                                    file,
+                                    [first.line, first.col, last.line, last.end_col],
                                     app,
                                 )
-                                .ok()
-                                .flatten()
-                            }),
-                            "slot" => {
-                                crate::provenance::declared(map, plan.str(plan.slots[i].name), app)
-                                    .ok()
-                                    .flatten()
+                                .ok();
                             }
-                            _ => None,
-                        })
+                            _ => return None,
+                        };
+                        crate::provenance::declared(map, plan.str(name), app).ok().flatten()
                     });
                 d
             })
@@ -629,28 +585,7 @@ impl Census {
                 .count(),
             false => recorded,
         };
-        let planned = if plan.facts.route_arms.is_some() || !plan.baked_arms().is_empty() {
-            crate::regions::handler_count(plan)
-        } else {
-            plan.handlers.len()
-        };
-        let dead = if crate::bindings::dead_length_arms(plan).is_empty() {
-            0
-        } else {
-            plan.nodes
-                .iter()
-                .filter(|n| {
-                    crate::bindings::dead_length_site(plan, n)
-                        && crate::regions::included(plan, n.parent, n.arm)
-                })
-                .flat_map(|n| n.handlers.iter())
-                .filter(|id| {
-                    plan.facts.cold_region.is_none()
-                        || plan.handler(*id).event != exact_plan::EventKind::Navigate
-                })
-                .count()
-        };
-        let planned = planned - dead;
+        let planned = crate::regions::handler_count(plan);
         if count == recorded && count == planned {
             Ok(())
         } else {
@@ -678,30 +613,27 @@ impl Census {
     }
     pub fn plan(&mut self, plan: &Plan) {
         for node in plan.nodes.iter() {
-            let dead = !plan.baked_site(&node) || crate::bindings::dead_length_site(plan, &node);
-            for key in node
-                .handlers
-                .iter()
-                .map(|id| format!("handler {}", id.0))
-                .chain(node.bindings.iter().map(|id| format!("binding {}", id.0)))
-            {
-                if dead && !self.drops(&key) {
-                    self.record(key.clone(), "build");
-                }
-                self.want(key);
+            self.expected.extend(sites(&node));
+            if !crate::regions::emitted_node(plan, &node) {
+                self.unshown(&node);
             }
         }
-        for (id, _) in plan.resources.iter().enumerate() {
-            self.want(format!("resource {id}"));
+        self.expected
+            .extend((0..plan.resources.len()).map(|id| format!("resource {id}")));
+    }
+    /// Settle only sites absent from every document and template.
+    pub(crate) fn unshown(&mut self, node: &exact_plan::NodesRow) {
+        for key in sites(node) {
+            if !self.emitted.contains_key(&key) && !self.drops(&key) {
+                self.record(key, "build");
+            }
         }
     }
     pub fn finish(&mut self, plan: &Plan, live: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
-        for node in plan.nodes.iter() {
-            for id in node.bindings.iter() {
+        if !live || self.mixed {
+            for id in plan.nodes.iter().flat_map(|node| node.bindings.iter()) {
                 let key = format!("binding {}", id.0);
-                if (!live || self.mixed)
-                    && !self.emitted.contains_key(&key)
-                    && !active::depends(plan, plan.binding(id).expr)
+                if !self.emitted.contains_key(&key) && !active::depends(plan, plan.binding(id).expr)
                 {
                     self.record(key, "build");
                 }
@@ -727,6 +659,11 @@ impl Census {
         )
         .into())
     }
+}
+
+pub(crate) fn sites(node: &exact_plan::NodesRow) -> impl Iterator<Item = String> + '_ {
+    let handlers = node.handlers.iter().map(|id| format!("handler {}", id.0));
+    handlers.chain(node.bindings.iter().map(|id| format!("binding {}", id.0)))
 }
 
 #[cfg(test)]

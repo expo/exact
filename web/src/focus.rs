@@ -1,4 +1,6 @@
 //! Focus uses the same site and row identities as the DOM projection.
+use crate::control_emission::choose;
+use crate::events::Template;
 use crate::{expr, plan::Plan, projection::props};
 use exact_kernel_style::PropId;
 use exact_plan::{RegionKind, RegionsId, Value};
@@ -139,11 +141,7 @@ pub(crate) fn runtime(
     mounted: bool,
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
-    let targets = if mounted {
-        "liveTargets(group.nodes)"
-    } else {
-        "group.nodes"
-    };
+    let targets = choose(mounted, "liveTargets(group.nodes)", "group.nodes");
     let (args, check_aria, action) = match (geometry, select_text || reveal || target_action) {
         (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
         (_, true) => (",apply", "", APPLY),
@@ -170,19 +168,12 @@ pub(crate) fn runtime(
             ),
         ],
     )?;
-    if geometry {
-        script.push_str(include_str!("geometry.js"));
-    }
-    if reveal {
-        script.push_str("function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n");
-    }
-    if select_text {
-        script.push_str(
-            "function selectTextById(id,key){focusById(id,key,node=>{node.select?.();});}\n",
-        );
-    }
-    if development {
-        script.push_str("function warnFocus(id,reason){console.warn('Focus target '+id+' is '+reason+'. Use a visible, unique id inside the mount.');}\n");
-    }
+    script.push_if(geometry, include_str!("geometry.js"));
+    script.push_if(reveal, "function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n");
+    script.push_if(
+        select_text,
+        "function selectTextById(id,key){focusById(id,key,node=>{node.select?.();});}\n",
+    );
+    script.push_if(development, "function warnFocus(id,reason){console.warn('Focus target '+id+' is '+reason+'. Use a visible, unique id inside the mount.');}\n");
     Ok(script)
 }

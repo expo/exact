@@ -1,4 +1,5 @@
 import vm from 'node:vm';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -40,6 +41,14 @@ function blockedScroller(blocked) {
 export class RouteNode extends Node {
   scrollLeft = 0;
   scrollTop = 0;
+  appendChild(node) {
+    this.insertBefore(node, null);
+    return node;
+  }
+  scrollTo({left, top}) {
+    this.scrollLeft = left;
+    this.scrollTop = top;
+  }
   get isConnected() { return this.document.body.contains(this); }
   setAttribute(name, value) {
     super.setAttribute(name, value);
@@ -59,6 +68,7 @@ export class RouteNode extends Node {
     for(let n=this;n;n=n.parentElement)if(n.inert||n.getAttribute('inert')!==null||n.getAttribute('hidden')!==null||n.getAttribute('aria-hidden')==='true')return n;return null;
   }
   getClientRects(){return this.closest()?[]:[{}];}
+  checkVisibility(){return !this.closest();}
   querySelectorAll(selector){
     if (selector.startsWith(':is([data-k')) {
       const sections = /^:is\(([^)]*)\):not\((.*),:scope :is\(\2\) \*\)$/.exec(selector);
@@ -75,19 +85,23 @@ export class RouteNode extends Node {
     if(!selector.startsWith('h1,'))return super.querySelectorAll(selector);const rows=[];const visit=n=>{if(/^h[1-6]$/.test(n.tagName)||n.getAttribute('role')==='heading')rows.push(n);n.children.forEach(visit)};this.children.forEach(visit);return rows;
   }
 }
-// A document's scripts as a browser runs them: every inline classic script in document order, the
+// A document's scripts as a browser runs them: every classic script in document order, the
 // launch script included, each with its own element as `document.currentScript` while it runs. A
 // data block is not run. The runner parses no markup, so a script element is the body's child as
 // `parentElement` reads it, and not among the body's children.
-export function documentScripts(html){
+export function documentScripts(html, site){
   return Array.from(html.matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/g),([,tag='',text])=>{
     const attrs=Object.fromEntries(Array.from(tag.matchAll(/([^\s=]+)(?:=(?:"([^"]*)"|([^\s"]*)))?/g),([,k,q,v])=>[k,q??v??'']));
+    if(attrs.type==='application/json')return;
+    assert.ok(!('type' in attrs),'expected a classic script');
+    if('src' in attrs){
+      assert.match(attrs.src,/^\/regions\/[\w-]{43}\.js$/);
+      text=readFileSync(join(site,attrs.src),'utf8');
+      // Route seeds keep the URL and update the integrity attribute with the script.
+      assert.equal('sha256-'+createHash('sha256').update(text).digest('base64'),attrs.integrity);
+    }
     return {attrs,script:new vm.Script(text)};
-  }).filter(({attrs})=>{
-    if(attrs.type==='application/json')return false;
-    assert.ok(!('src' in attrs)&&!('type' in attrs),'the hostless runner runs inline classic scripts: '+JSON.stringify(attrs));
-    return true;
-  });
+  }).filter(Boolean);
 }
 class ScriptElement extends Node{
   get parentNode(){return this.parentElement;}
@@ -108,7 +122,7 @@ function site(path) {
   if (!sites.has(path)) {
     const table=JSON.parse(readFileSync(join(path,'routes.json'))), compiled=new Map();
     sites.set(path,{table,html:file=>readFileSync(join(path,file),'utf8'),scripts(file,html) {
-      if (!compiled.has(file)) compiled.set(file,documentScripts(html));
+      if (!compiled.has(file)) compiled.set(file,documentScripts(html,path));
       return compiled.get(file);
     }});
   }
@@ -211,7 +225,7 @@ else if(import.meta.main){const input=JSON.parse(readFileSync(process.argv[2])),
       if(input.visitSeeds?.[seed])return visitSeedRefusal(error,p,input.visitSeeds[seed],'hostless development');
       if(input.valueSeeds?.[seed])return valueSeedRefusal(error,seed,input.valueSeeds[seed],'hostless development');
       return error.comparison===true;
-    });
+    }, "missed hostless seed "+seed);
     console.info('hostless seed refused: '+seed);}
   // A runner that skips the launch script again is refused by the first page whose document has one.
   const s=site(input.site),file=p=>documentFor(s.table,p.scenario.entry).document;

@@ -2,7 +2,7 @@
 use crate::plan::Plan;
 use crate::projection::props;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::{BindingKind, EventKind, NodesRow};
+use exact_plan::{EventKind, NodesRow};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -12,6 +12,49 @@ use url::Url;
 pub struct Previews {
     origins: BTreeSet<String>,
     live: bool,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct FrameSizing {
+    passive: bool,
+    managed: BTreeSet<usize>,
+}
+
+impl FrameSizing {
+    pub fn record(&mut self, plan: &Plan, site: usize, node: &NodesRow) {
+        if managed(plan, node) {
+            self.managed.insert(site);
+        } else {
+            self.passive = true;
+        }
+    }
+
+    pub fn display(&self, site: usize, css: String) -> String {
+        if self.managed.contains(&site) {
+            grid_display(css)
+        } else {
+            css
+        }
+    }
+}
+
+/// Pointer media rules are lowered before admission collects the frame sites.
+pub(crate) fn pointer_grid(plan: &Plan, node: &NodesRow) -> bool {
+    managed(plan, node)
+        && crate::plan::first_prop(plan, node, PropId::Dataset)
+            .and_then(|b| crate::expr::dataset::surface_parts(plan, b.expr).ok())
+            .is_some_and(|parts| {
+                parts.contains(&(contract_lower::dataset::FRAME_SIZING, "content-height"))
+            })
+}
+
+/// Keep the outer display and visibility. The grid row applies percentage limits once.
+pub(crate) fn grid_display(css: String) -> String {
+    match css.as_str() {
+        "display:unset;" => "display:inline-grid;".into(),
+        "display:block;" | "display:flex;" => "display:grid;".into(),
+        _ => css,
+    }
 }
 
 fn url_origin(source: &str) -> Option<String> {
@@ -38,11 +81,7 @@ fn url_origin(source: &str) -> Option<String> {
 }
 
 fn value<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
-    let row = node
-        .bindings
-        .iter()
-        .map(|id| plan.binding(id))
-        .find(|b| b.kind == BindingKind::Prop && b.id == prop as u16)?;
+    let row = crate::plan::first_prop(plan, node, prop)?;
     crate::routes::split::literal_value(plan, row.expr)
 }
 
@@ -186,7 +225,11 @@ impl Previews {
         Ok(frames)
     }
 
-    pub fn document_head(&self, assets: &mut BTreeMap<String, Vec<u8>>) -> String {
+    pub fn document_head(
+        &self,
+        fit: &FrameSizing,
+        assets: &mut BTreeMap<String, Vec<u8>>,
+    ) -> String {
         if self.origins.is_empty() {
             return String::new();
         }
@@ -198,10 +241,27 @@ impl Previews {
             .join(" ");
         let mut head =
             format!(r#"<meta http-equiv="Content-Security-Policy" content="frame-src {origins}">"#);
+        let marker = format!("[data-{}]", contract_lower::dataset::FRAME_SIZING_KEY);
+        if fit.passive {
+            head.push_str(&format!(
+                "<style>iframe{marker}{{frame-sizing:content-height}}</style>"
+            ));
+        }
         if self.live {
+            let part = if fit.managed.is_empty() {
+                ""
+            } else {
+                head.push_str(&format!(
+                    "<style>exact-preview:where({marker}){{display:inline-grid;height:max-content;grid:1fr/minmax(0,1fr)!important}}\
+                     exact-preview{marker}::part(frame){{frame-sizing:content-height;height:auto;min-height:0;align-self:stretch}}</style>"
+                ));
+                "element.part.add('frame');"
+            };
             assets.insert(
                 "exact-preview.mjs".into(),
-                include_bytes!("preview.js").to_vec(),
+                include_str!("preview.js")
+                    .replace("/*preview.part*/", part)
+                    .into_bytes(),
             );
             head.push_str(&format!(r#"<style>:where(exact-preview[data-exact-preview]){{display:inline-block}}</style><script type="module" src="/exact-preview.mjs" data-preview-origins="{origins}"></script>"#));
         }

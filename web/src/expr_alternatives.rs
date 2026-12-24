@@ -1,7 +1,6 @@
 //! Finite field alternatives and partially known credential-field text.
 use super::{
-    constant, entry, fold_function, known, lower_checked, Code, Condition, Entry, Plan, Scope,
-    Stdlib, Value,
+    entry, fold_function, known, lower_checked, Code, Condition, Entry, Plan, Scope, Stdlib, Value,
 };
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -13,6 +12,15 @@ const BUDGET: usize = 16 << 20;
 const EXHAUSTED: &str = "expression probe exceeded its work budget";
 
 impl Scope {
+    pub(super) fn probe(mut self) -> Self {
+        self.alternatives = true;
+        self.budget.get_or_insert_default();
+        if self.finite_items || self.proof_kind.is_some() {
+            self.proofs.get_or_insert_default();
+        }
+        self
+    }
+
     pub(super) fn spend(&self, bytes: usize) -> super::Checked<()> {
         let Some(spent) = &self.budget else {
             return Ok(());
@@ -83,10 +91,8 @@ pub(crate) fn matches(plan: &Plan, code: Code, scope: &Scope, test: fn(&str) -> 
             }
         }
     }
-    let mut scope = scope.clone();
-    scope.alternatives = true;
+    let mut scope = scope.clone().probe();
     scope.credential_alternatives = Some(test);
-    scope.budget = Some(Default::default());
     match lower_checked(plan, code, &scope, None, &mut false, None) {
         Ok(value) if value.credential.exceeded() => value.credential.literal,
         Ok(value) => visit(&value, &test),
@@ -234,12 +240,7 @@ pub(super) fn item_alternatives(
     depth: u64,
     item: Entry,
 ) -> super::Checked<Entry> {
-    let mut outer = scope.clone();
-    outer.shift += depth as u32 + 1;
-    let list = scope
-        .frame_region(depth)
-        .and_then(|id| constant(plan, plan.region(id).subject, &outer));
-    let Some(Value::List(items)) = list else {
+    let Some(Value::List(items)) = super::analysis::region_subject(plan, scope, depth) else {
         return Ok(item);
     };
     let bounded = scope.credential_alternatives.is_some();
