@@ -176,3 +176,106 @@ fn ios_browser_delegate_replies_and_cancellation() -> exact_apple_tool::Result<(
     assert_eq!(report["result"], "passed", "{report}");
     Ok(())
 }
+
+#[test]
+#[ignore = "builds the AppKit provider and drives two private WebKit pages"]
+fn appkit_browser_panel() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::run_swift;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let package = super::repo_root().join("modules/packages/webview");
+    let app = package.join("tests/panel");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "macos").unwrap()
+    else {
+        panic!("expected an ordinary app")
+    };
+    let temp = tempfile::tempdir()?;
+    let out = temp.path();
+    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
+    let ctx = local::Build {
+        out,
+        cache: out,
+        resources: out,
+        sdk: &sdk,
+        sdk_name: "macosx",
+        triple: "arm64-apple-macos14",
+        has_exact_modules: false,
+    };
+    let packages = local::macos(&plan, &app)?;
+    assert!(packages.views && packages.selected());
+    packages.attach(&ctx, &mut vec![])?;
+    let bin = out.join("panel");
+    let mut args = strings(&[
+        "swiftc",
+        "-parse-as-library",
+        "-swift-version",
+        "6",
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        "-lExactAppModules",
+        "-lExactModules",
+        out.join("ExactWebviewBindings.swift").to_str().unwrap(),
+    ]);
+    let schema = exact_module_schema::local::webview::schema();
+    for source in schema
+        .slice("browser")
+        .unwrap()
+        .adapter_sources(exact_module_schema::Target::Macos)
+        .unwrap()
+    {
+        args.push(package.join(source).display().to_string());
+    }
+    args.extend(strings(&[
+        package.join("tests/Panel.swift").to_str().unwrap(),
+        "-o",
+        bin.to_str().unwrap(),
+    ]));
+    run_swift(&args, out)?;
+    let server = TcpListener::bind("127.0.0.1:0")?;
+    let address = server.local_addr()?;
+    let serve = std::thread::spawn(move || {
+        let mut held = vec![];
+        for connection in server.incoming() {
+            let mut stream = connection.unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut request = String::new();
+            let mut reader = BufReader::new(&stream);
+            if reader.read_line(&mut request).unwrap_or_default() == 0 {
+                continue;
+            }
+            if request == "quit\n" {
+                break;
+            }
+            for line in reader.lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let path = request.split_whitespace().nth(1).unwrap();
+            if path == "/pending" {
+                held.push(stream);
+                continue;
+            }
+            let mut page = format!(
+                r#"<!doctype html><title>{path}</title><link rel="icon" href="/icon"><input id="query"><button onclick="document.title='Clicked'">Find this</button><a href="/new" target="_blank">Open</a>"#
+            );
+            if path == "/stall" {
+                page.push_str(r#"<img src="/pending">"#);
+            }
+            let length = page.len();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{page}"
+            );
+        }
+    });
+    let result = run(bin.to_str().unwrap(), &[format!("http://{address}")]);
+    std::net::TcpStream::connect(address)?.write_all(b"quit\n")?;
+    serve.join().unwrap();
+    result.map(|_| ())
+}

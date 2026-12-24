@@ -613,3 +613,57 @@ component App:
         diagnostics(&build("ios"), 1);
     }
 }
+
+#[test]
+fn browser_panel_selects_only_the_appkit_slice_and_checks_saved_plans() {
+    let app = App::new("browser-panel");
+    let source = r#"use Browser as browser-tab from "@exact/webview"
+component App:
+  view:
+    browser-tab src="http://127.0.0.1:8080/" height=120
+"#;
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.panel","name":"Panel"},"packages":["@exact/webview"]}"#,
+    );
+    app.write("app.contract", source);
+    let build = |target| {
+        app.run(&[
+            "app.contract",
+            "--target",
+            target,
+            "--json",
+            "-o",
+            "out.plan",
+        ])
+    };
+    diagnostics(&build("macos"), 0);
+    let file = app.0.join("out.plan");
+    let mut plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        [("@exact/webview".into(), "browser".into())]
+    );
+    contract::check_plan_target(&plan, "macos", None, &file).unwrap();
+    for target in ["ios", "web", "android", "linux", "windows", "tvos"] {
+        assert_eq!(
+            contract::check_plan_target(&plan, target, None, &file).unwrap_err()[0].id,
+            "contract-module-target-unsupported"
+        );
+    }
+    plan.views[0].extension = plan.views[0].tag;
+    assert!(contract::check_plan_target(&plan, "macos", None, &file).is_err());
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.panel","name":"Empty"}}"#,
+    );
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"No tabs\"\n",
+    );
+    diagnostics(&build("macos"), 0);
+    assert!(contract::reached_module_slices(
+        &exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap()
+    )
+    .is_empty());
+}

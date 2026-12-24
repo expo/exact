@@ -394,7 +394,12 @@ pub fn apple_provider(
         }
         (schema, folder, sources)
     } else {
-        let (schema, folder) = if id == MAPS_PROVIDER {
+        let (schema, folder) = if id == BROWSER_PROVIDER {
+            (
+                webview::provider(plan, target)?,
+                root.join("modules/packages/webview"),
+            )
+        } else if id == MAPS_PROVIDER {
             use sha2::{Digest, Sha256};
             let digest = Sha256::digest(include_bytes!("../../../registry/declarations/maps.json"));
             let expected = format!("schema:core:{digest:x}");

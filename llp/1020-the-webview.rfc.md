@@ -38,3 +38,24 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 - Outbound events cross a single typed `WidgetEvent(action, payload)` channel capped at **≤ 4 KiB**, schema-validated, rate-limited, and strictly requiring a host-verified user activation gesture.
 - Hosts inject only resolved Forma CSS custom properties (`--forma-*`, refusing `url(...)`, `@import`, and non-token strings) and zero host credentials or tokens.
 - Embedded frames clamp height to **≤ 60% of viewport height**, debounce resize messages to suppress unbounded resize loops, and display visible host attribution chrome.
+
+## 4. AppKit browser tabs
+
+A placed `Browser` selects the macOS `browser` slice. Its declaration digest
+identifies the view and its commands in the plan. The Apple builder verifies
+that digest before generating the decoder and records the sources in the
+release receipt. Other targets refuse this slice. The local reader (LLP
+1253.002) and jailed artifacts have no path to a browser tab.
+
+Each mount owns one ephemeral store, history and page. App-supplied HTTPS
+origins and HTTP on 127.0.0.1 authorize navigations, including the final
+response. A main-frame link requesting a new window reports its permitted
+URL to the host without creating another view. Hiding a mount retains it.
+WebKit schedules background work. Teardown removes delegates and observers
+and fences pending search and metadata results by mount and document.
+
+Run `cargo test -p contract --test it browser_panel_selects` for the saved
+plan, target refusals and zero selected slices without a view. Run
+`cargo test -p exact-apple-tool --test native_views appkit_browser_panel -- --ignored`
+for two loopback tabs, isolated storage, history, page reports, zoom,
+search, focus, a new-window request and teardown.

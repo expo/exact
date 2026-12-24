@@ -1,0 +1,103 @@
+import AppKit
+import ExactAppModules
+import WebKit
+
+import enum ExactModules.ModuleCallError
+
+@main struct Panel {
+  @MainActor static func main() async throws {
+    _ = NSApplication.shared
+    let base = CommandLine.arguments[1]
+    var reports: [BrowserState] = []
+    var matches: [Bool] = []
+    var popups: [String] = []
+    let events = ExactNativeEvents(
+      emit: { _, text in
+        let event = try! JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
+        let args = event["args"] as! [Any]
+        switch event["exact:event"] as! String {
+        case "onstate":
+          let bytes = try! JSONSerialization.data(withJSONObject: args[0])
+          reports.append(try! JSONDecoder().decode(BrowserState.self, from: bytes))
+        case "onfind": matches.append(args[0] as! Bool)
+        case "onpopup": popups.append(args[0] as! String)
+        default: fatalError(text)
+        }
+      }, onIntrinsicSize: { _ in })
+    let module = ExactWebviewModule(context: ExactModuleContext())
+    let factory = ExactWebviewModule.views["Browser"]!
+    func tab(_ path: String, events: ExactNativeEvents) throws -> ExactNativeInstance {
+      try factory.create(module: module, props: ["src": base + path], events: events)
+    }
+    let a = try tab("/first", events: events)
+    let b = try tab("/second", events: .init(emit: { _, _ in }, onIntrinsicSize: { _ in }))
+    let web = a.view as! WKWebView
+    let other = b.view as! WKWebView
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 480, height: 320), styleMask: .borderless,
+      backing: .buffered, defer: false)
+    for page in [web, other] {
+      page.frame = window.contentView!.bounds
+      window.contentView!.addSubview(page)
+      precondition(!page.configuration.websiteDataStore.isPersistent)
+    }
+    func wait(_ label: String, _ condition: () -> Bool) async throws {
+      let deadline = Date().addingTimeInterval(15)
+      while !condition() {
+        precondition(Date() < deadline, "Timed out waiting for \(label): \(reports)")
+        try await Task.sleep(for: .milliseconds(50))
+      }
+    }
+    try await wait("first reports") {
+      reports.last?.title == "/first" && reports.last?.icon == base + "/icon"
+        && reports.last?.loading == false && other.title == "/second"
+    }
+    precondition(reports.contains { $0.loading })
+    _ = try await web.evaluateJavaScript("localStorage.setItem('name','first')")
+    let isolated = try await other.evaluateJavaScript("localStorage.getItem('name')===null")
+    precondition(isolated as? Bool == true)
+    web.isHidden = true
+    try a.setProps(["src": base + "/next"])
+    try await wait("hidden tab") {
+      reports.last?.canGoBack == true && reports.last?.title == "/next"
+    }
+    web.isHidden = false
+    try a.command("back", args: [:])
+    try await wait("back") { reports.last?.canGoForward == true && reports.last?.title == "/first" }
+    try a.setProps(["src": base + "/next"])
+    precondition(web.canGoForward)
+    try a.command("forward", args: [:])
+    try await wait("forward") { reports.last?.title == "/next" && !web.isLoading }
+    let before = reports.count
+    try a.command("reload", args: [:])
+    try await wait("reload") { reports.dropFirst(before).contains { $0.loading } && !web.isLoading }
+    try a.command("zoom", args: ["factor": 1.25])
+    precondition(web.pageZoom == 1.25 && other.pageZoom == 1)
+    try a.command("find", args: ["query": "Find this", "backwards": false])
+    try await wait("find") { matches == [true] }
+    try a.command("focus", args: [:])
+    precondition(
+      window.firstResponder === web
+        || (window.firstResponder as? NSView)?.isDescendant(of: web) == true)
+    _ = try await web.evaluateJavaScript("document.querySelector('a').click()")
+    try await wait("popup") { popups == [base + "/new"] }
+    precondition(web.url?.path == "/next")
+    do {
+      try a.setProps(["src": "file:///refused"])
+      fatalError("accepted a file URL")
+    } catch ModuleCallError.invalidArgument {}
+    try a.setProps(["src": base + "/stall"])
+    try await wait("unfinished response") { web.title == "/stall" && web.isLoading }
+    try a.command("stop", args: [:])
+    try await wait("stop") { !web.isLoading && reports.last?.loading == false }
+    a.destroy()
+    precondition(web.navigationDelegate == nil && web.uiDelegate == nil && web.superview == nil)
+    do {
+      try a.command("reload", args: [:])
+      fatalError("reloaded after destroy")
+    } catch ModuleCallError.cancelled {}
+    precondition(other.title == "/second")
+    b.destroy()
+    module.destroy()
+  }
+}
