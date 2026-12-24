@@ -193,6 +193,12 @@ fn repeated_targets_belong_to_the_invoking_row() {
 fn a_press_opens_its_newly_mounted_target_once() {
     use exact_engine_api::{DialogAction, DialogCommands, Engine};
     for (button, target, action) in [
+        #[cfg(exact_interest)]
+        (
+            r#"commandfor="m" command="show-modal" interestfor="tip""#,
+            "dialog",
+            DialogAction::ShowModal,
+        ),
         (
             r#"commandfor="m" command="show-modal""#,
             "dialog",
@@ -214,6 +220,12 @@ fn a_press_opens_its_newly_mounted_target_once() {
             DialogAction::Show,
         ),
     ] {
+        // UIKit refuses a hint that no control names.
+        let tip = if button.contains("interestfor") {
+            r#"text "Help" id="tip" popover="hint""#
+        } else {
+            r#"text "Help""#
+        };
         let mut host = presented(&format!(
             r#"component App
   state mounted = false
@@ -222,6 +234,7 @@ fn a_press_opens_its_newly_mounted_target_once() {
   view
     column
       button "Open" press=mount {button} testId="show"
+      {tip}
       if mounted
         {target} id="m" testId="sheet"
           text "Item"
@@ -586,5 +599,20 @@ fn a_press_guard_is_complete_when_bars_are_built() {
             .unwrap();
         assert!(deferred.is_empty());
         assert_ne!(sides.chrome.values().next().unwrap().0.back, 0);
+    }
+}
+
+#[test]
+#[cfg(exact_interest)]
+fn interestfor_keeps_the_component_and_branch_of_the_button() {
+    let mut host = presented(include_str!("../tests/fixtures/interest-copies.contract"));
+    for name in ["First", "Second", "Third", "Fourth"] {
+        let button = host.node(name);
+        let tip = host.node(&format!("tip{name}"));
+        assert_eq!(
+            host.scene.row::<Invocation>(button).unwrap().0.interest,
+            tip,
+            "{name}"
+        );
     }
 }

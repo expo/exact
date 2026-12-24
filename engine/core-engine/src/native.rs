@@ -1,5 +1,5 @@
 //! Native scene readers consume the same published properties as the other hosts.
-use super::publication::{hidden_label, insert, side};
+use super::publication::{insert, side};
 use exact_core::{
     scene_delta::{columns::Value, Properties, ReaderProjection, StringProperty, Text, TextNode},
     scene_names::{HostRow, NodeNumbers, PublishedRows},
@@ -17,6 +17,10 @@ use exact_schema::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod items;
+mod transfer;
+
+pub(super) use crate::transfer::local_drop;
+pub(super) use transfer::{publish_drag_offer, publish_drop};
 
 pub(super) fn modal_target(
     rows: &exact_scene::Rows<exact_scene::Invocation>,
@@ -161,7 +165,7 @@ impl Navigation {
     pub fn extract(
         node: u32,
         row: &TextNode,
-        (kind, site): (Kind, Site),
+        site: Site,
         plan: &Plan,
         children: Option<Vec<u32>>,
     ) -> Result<NavUpdate, String> {
@@ -187,7 +191,7 @@ impl Navigation {
             matches!(c.get(PropId::Popovertarget as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
                 || matches!(c.get(PropId::Commandfor as u16), Some(Value::Str(s)) if !s.with_str(str::is_empty))
         });
-        let node_type = if hidden_label(kind, site) {
+        let node_type = if site.hidden {
             NodeType::View
         } else {
             NodeType::from_wire(site.node_type).expect("admitted node kind")
@@ -255,7 +259,7 @@ impl Navigation {
         let update = Self::extract(
             host.node,
             &host.row,
-            site,
+            site.1,
             plan,
             Some(host.children.clone()),
         )?;
@@ -598,77 +602,6 @@ impl Navigation {
     }
 }
 
-pub(super) use crate::transfer::local_drop;
-use crate::transfer::{drop_policy, offer, Offer};
-
-pub(super) fn publish_drop(node: u32, props: &Properties, sides: &mut Sides, preview: [u32; 3]) {
-    let (mut kind, rejected) = match drop_policy(props) {
-        Some(policy) => policy,
-        None if preview != [0; 3] => Default::default(),
-        None => return,
-    };
-    let [enter, over, leave] = preview;
-    let row = exact_scene::DropTarget::new(node, kind.len() as u32, enter, over, leave);
-    kind.push_str(&rejected);
-    insert(sides, row, kind);
-}
-
-// Each native side owns one string. Byte boundaries keep fields independent
-// even when a combining character starts the next representation.
-pub(super) fn publish_drag_offer(
-    node: u32,
-    props: &Properties,
-    sides: &mut Sides,
-    plan: &exact_core_plan::PlanRef,
-    site: Site,
-) -> Result<(), String> {
-    if let Some(Offer {
-        payload,
-        plain_end,
-        html_end,
-        type_end,
-        data_end,
-        assets_end,
-        pictures,
-        ..
-    }) = offer(props)?
-    {
-        let (mut start, mut end) = (0, 0);
-        if site.declaration != exact_core_plan::lists::VIEW {
-            let declaration = plan.node(exact_plan::NodesId(site.declaration));
-            for id in declaration.handlers.iter() {
-                match plan.handler(id).event {
-                    EventKind::Dragstart => start = 1,
-                    EventKind::Dragend => end = 1,
-                    _ => {}
-                }
-            }
-        }
-        let lift = crate::transfer::lift(props).unwrap_or_default();
-        let (inset, radius) = lift.shape.unwrap_or_default();
-        insert(
-            sides,
-            exact_scene::DragOffer::new(
-                node,
-                plain_end,
-                html_end,
-                type_end,
-                data_end,
-                assets_end,
-                u32::from(pictures),
-                start,
-                end,
-                u32::from(lift.shape.is_some()),
-                inset,
-                radius,
-                lift.background as u32,
-            ),
-            payload,
-        );
-    }
-    Ok(())
-}
-
 /// Length-prefixed UTF-8 encoding (`<tlen>:<title><slen>:<symbol><llen>:<label>`) so
 /// arbitrary authored text (including `U+0000`) round-trips unambiguously across the scene wire.
 fn encode_chrome_spec(title: &str, symbol: &str, label: &str) -> String {
@@ -919,9 +852,15 @@ impl Dialogs {
             .and_then(|e| e.part.as_ref())
             .and_then(|(props, _)| props.carried())
             .is_some_and(|cols| {
-                [PropId::Commandfor, PropId::Command, PropId::Popovertarget]
-                    .iter()
-                    .any(|p| cols.get(*p as u16).is_some())
+                [
+                    PropId::Commandfor,
+                    PropId::Command,
+                    PropId::Popovertarget,
+                    #[cfg(exact_interest)]
+                    PropId::Interestfor,
+                ]
+                .iter()
+                .any(|p| cols.get(*p as u16).is_some())
             })
     }
 
@@ -1069,17 +1008,10 @@ impl Dialogs {
                 }
             } else if let Some(Value::Str(id)) = columns.get(PropId::Commandfor as u16) {
                 #[cfg(exact_invokers)]
-                let Some(target) =
-                    command.and_then(|c| resolve(node, id, c.with_str(is_popover_command)))
-                else {
-                    continue;
-                };
-                let command = match command {
-                    Some(text) => text.with_str(exact_scene::native_command)?,
-                    None => exact_scene::native_command("")?,
-                };
+                let target =
+                    command.and_then(|c| resolve(node, id, c.with_str(is_popover_command)));
                 #[cfg(not(exact_invokers))]
-                let target = id.with_str(|id| {
+                let target = Some(id.with_str(|id| {
                     self.targets
                         .get(id)
                         .and_then(|nodes| nodes.first().copied())
@@ -1088,8 +1020,25 @@ impl Dialogs {
                                 "commandfor `{id}` has no target; give the dialog or popover that id"
                             )
                         })
-                })?;
-                side(&mut tables.sides, Invocation::new(node, target, command));
+                })?);
+                if let Some(target) = target {
+                    let command = match command {
+                        Some(text) => text.with_str(exact_scene::native_command)?,
+                        None => exact_scene::native_command("")?,
+                    };
+                    side(&mut tables.sides, Invocation::new(node, target, command));
+                }
+            }
+            #[cfg(exact_interest)]
+            if let Some(Value::Str(id)) = columns.get(PropId::Interestfor as u16) {
+                if let Some(interest) = resolve(node, id, true) {
+                    let (inv, _) = tables
+                        .sides
+                        .invocations
+                        .entry(u64::from(node))
+                        .or_insert_with(|| (Invocation::new(node, 0, 0), String::new()));
+                    inv.interest = interest;
+                }
             }
         }
         for (&node, root) in &self.roots {
@@ -1180,6 +1129,8 @@ pub(super) fn has_dialog_prop(props: &Properties) -> bool {
         PropId::Commandfor,
         PropId::Command,
         PropId::ContextPopover,
+        #[cfg(exact_interest)]
+        PropId::Interestfor,
     ]
     .into_iter()
     .any(|p| c.get(p as u16).is_some())
@@ -1285,7 +1236,8 @@ pub(super) fn present<const SELECT: u32>(
         // Leave the first request pending until a window has rows to position.
         if axes != 0 && (!cfg!(exact_host_appkit) || core.list_total_count(row.id) != Some(0)) {
             let (x, y) = (left.unwrap_or_default(), top.unwrap_or_default());
-            side(sides, exact_scene::ScrollPosition::new(node, axes, x, y));
+            let request = axes + 3 * u32::from(presentation.smooth_scroll);
+            side(sides, exact_scene::ScrollPosition::new(node, request, x, y));
         }
     }
     // A symbol-only button has no text run to carry its own foreground.

@@ -84,7 +84,7 @@ where
         }
     }
 
-    // Only a button without an invocation at activation can acquire one on this press.
+    // An interest target can already be mounted when the press mounts its command target.
     #[cfg(exact_invokers)]
     pub(super) fn idle_invoker(&self, id: exact_core::SlotId) -> Option<Opener> {
         if !self.view.sites.invokers {
@@ -93,7 +93,10 @@ where
         let node = self.view.numbers.held(id)?;
         self.view.last.as_ref()?.dialogs.invoker(node)?;
         let scene = self.view.scene.snapshot();
-        if scene.row::<exact_scene::Invocation>(node).is_some() {
+        if scene
+            .row::<exact_scene::Invocation>(node)
+            .is_some_and(|(inv, _)| !cfg!(exact_interest) || inv.command != 0)
+        {
             return None;
         }
         Some(Opener {
