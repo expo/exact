@@ -814,6 +814,13 @@ fn build_at(
                     worker: worker_engine,
                 },
             );
+            if hooks.resizable_split() {
+                let prefix = CapturedInputs::session_prefix(Some(selected), false);
+                header +=
+                    &format!("int32_t {prefix}set_split_width(void *, uint32_t, uint32_t);\n");
+                registry +=
+                    &format!("let exact_session_set_split_width = {prefix}set_split_width\n");
+            }
             if placement {
                 list_placement::emit(selected, companion, &mut header, &mut registry);
             }
