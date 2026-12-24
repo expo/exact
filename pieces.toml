@@ -2790,6 +2790,7 @@ grow = [
   [5, "Compile packed Windows web modules against the evaluator's Wasm sysroot and check the compiler argument."],
   [4, "Carry a changed border pattern through the painted display list without altering solid paint rows."],
   [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
+  [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
 ]
 
 [[piece]]
