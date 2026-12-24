@@ -1184,8 +1184,10 @@ the framework when the query or its dependencies change.
 ## Build for a phone
 
 Start with the toolchain pinned by the app. Use Xcode on a Mac for iOS
-modules or the Android SDK, NDK, Kotlin and JDK 17 for Android. The first
-build fetches the matching platform part. Later builds reuse verified files.
+modules or the Android SDK, NDK, Kotlin and JDK 17 for Android. On macOS
+and Linux, Android builds also need `python3` and `zip` on your `PATH`.
+Run `exact setup --check` to check these Android tools. The first build
+fetches the matching platform part. Later builds reuse verified files.
 
 ```sh
 exact build ios --profile app-drop --unsigned
