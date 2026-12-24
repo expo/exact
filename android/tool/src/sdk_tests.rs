@@ -332,6 +332,16 @@ component App:
     .unwrap();
     fs::write(&plan, shared.encode()).unwrap();
     assert_eq!(code(&stage()), "paged+functions");
+    let scalars = contract::compile(
+        r#"component App:
+  state draft = ""
+  view:
+    text Array.from(draft).length.toString()
+"#,
+    )
+    .unwrap();
+    fs::write(&plan, scalars.encode()).unwrap();
+    assert_eq!(code(&stage()), "paged+scalars");
     use sha2::{Digest, Sha256};
     let snapshot = Path::new(
         command

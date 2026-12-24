@@ -18,6 +18,9 @@ pub const FUNCTIONS: &str = ".with_functions()";
 /// Archive marker for the arithmetic table and opcode.
 pub const FUNCTION_SUFFIX: &str = "+functions";
 
+/// Archive marker for scalar counting, after the marker for live reads.
+pub const SCALAR_SUFFIX: &str = "+scalars";
+
 /// The engine's build input for a plan with a `live` source. Without it a product holds
 /// none of the code that asks again.
 pub const LIVE_READS: &str = ".with_live_reads()";

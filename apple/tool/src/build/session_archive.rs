@@ -11,6 +11,7 @@ pub(super) struct SessionArchive {
     pub field_defaults: bool,
     pub functions: bool,
     pub live_reads: bool,
+    pub scalars: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -61,6 +62,7 @@ impl SessionArchive {
             field_defaults: !plan.declared_defaults().is_empty(),
             functions: !plan.functions.is_empty(),
             live_reads: plan.has_live_sources(),
+            scalars: !plan.scalar_counts.is_empty(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -108,15 +110,17 @@ impl SessionArchive {
             features.push("share-handler".into());
         }
 
-        let mut flags =
-            super::session_readers(self.field_defaults, self.functions, self.live_reads);
+        let mut flags = super::session_readers(self);
         if self.functions {
             dir.push_str("-functions");
         }
         if self.field_defaults {
             dir.push_str("-defaults");
         }
-        if self.field_defaults || self.functions || share {
+        if self.scalars {
+            dir.push_str("-scalars");
+        }
+        if self.field_defaults || self.functions || self.scalars || share {
             flags.extend_from_slice(super::release_size_flags(target, self.development));
         }
         if self.live_reads {

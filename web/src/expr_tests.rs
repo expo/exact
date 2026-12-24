@@ -19,6 +19,8 @@ use std::{collections::BTreeMap, path::Path};
 #[path = "expr_day_tests.rs"]
 pub(crate) mod days;
 
+const SCALARS: &str = include_str!("../../apps/web-fixture/expr/scalars.contract");
+
 #[test]
 fn an_unclosed_condition_cannot_release_a_refresh() {
     use exact_plan::{asm::Asm, builder::PlanBuilder, ResourcesId};
@@ -765,6 +767,7 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut instructions = reached(contract::compile_path(&texts).unwrap());
     let mut add = |fixture: &str| instructions.extend(reached(contract::compile(fixture).unwrap()));
     add(&source);
+    add(SCALARS);
     add(&days::calendar().0);
     add(days::CALENDAR_ADD);
     add(&days::source());
@@ -971,6 +974,7 @@ fn expr_cases_for_the_browser() {
     let out = json!({
         "html": html, "script": script_hash(&html), "rows": serde_json::to_string(&rows()).unwrap(),
         "ids": ids, "engine": engine(&source, &ids), "seeds": seeds,
+        "scalars": build(SCALARS).unwrap(),
         "offsets": days::offset_pages(),
         "days": {"html": build(&days).unwrap(), "ids": day_ids, "engine": engine(&days, &day_ids)},
     });

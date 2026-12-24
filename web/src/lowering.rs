@@ -67,6 +67,7 @@ impl Expr {
 
     pub fn helpers(&self, into: &mut Helpers) {
         self.visit(&mut |expr| match expr {
+            Self::Op(Opcode::CountScalars, _) => *into = into.with(expr::Helper::CountScalars),
             Self::Fits(_) => *into = into.with(expr::Helper::StringExtent),
             Self::CheckedConcat(_) => *into = into.with(expr::Helper::CheckedConcat),
             Self::Function(f, args) => {
@@ -117,7 +118,8 @@ impl Expr {
                 args.iter().any(|v| bounded(v, limit))
                     && args.iter().all(|v| v.finite_by_construction())
             }
-            Self::Function(Stdlib::Length | Stdlib::IndexOf, _) => true,
+            Self::Op(Opcode::CountScalars, _)
+            | Self::Function(Stdlib::Length | Stdlib::IndexOf, _) => true,
             _ => false,
         }
     }

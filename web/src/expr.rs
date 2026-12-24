@@ -1074,6 +1074,9 @@ fn lower_checked(
                                 materialize(format!("c{}", i.pc), &mut value, &mut statements);
                             }
                         }
+                    } else if op == Opcode::CountScalars {
+                        Helper::CountScalars.require(plan);
+                        value.scalar_text = true;
                     } else if matches!(
                         op,
                         Opcode::Lt | Opcode::Le | Opcode::Gt | Opcode::Ge | Opcode::Not

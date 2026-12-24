@@ -14,6 +14,7 @@ pub struct Selection {
     pub functions: bool,
     pub live: bool,
     pub zones: bool,
+    pub scalars: bool,
 }
 
 impl Selection {
@@ -28,6 +29,8 @@ impl Selection {
             field_defaults: links.contains(code_links::FIELD_DEFAULTS),
             functions: links.contains(code_links::FUNCTIONS),
             live: links.contains(code_links::LIVE_READS),
+            scalars: links.contains("op::count_scalars")
+                || links.contains("lower: exact_core_eval::lower"),
             zones: links.contains("calls::utc_offset_at")
                 || links.contains("lower: exact_core_eval::lower"),
         }
@@ -48,6 +51,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.live {
         println!("cargo:rustc-cfg=exact_live_reads");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_count_scalars)");
+    if selection.scalars {
+        println!("cargo:rustc-cfg=exact_count_scalars");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_time_zones)");
     if selection.zones {
         println!("cargo:rustc-cfg=exact_time_zones");
@@ -56,7 +63,7 @@ pub fn selected(plan: &str) -> Selection {
 }
 
 fn readers(plan: &str) -> Selection {
-    let whole = |flat, field_defaults, functions, live, zones| Selection {
+    let whole = |flat, field_defaults, functions, live, zones, scalars| Selection {
         flat,
         url: true,
         digest: true,
@@ -66,19 +73,29 @@ fn readers(plan: &str) -> Selection {
         functions,
         live,
         zones,
+        scalars,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed={plan}/src/code_links.rs");
     println!("cargo:rerun-if-changed={plan}/build/product.rs");
     if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
+        let scalars = storage.strip_suffix(code_links::SCALAR_SUFFIX);
+        let storage = scalars.unwrap_or(&storage);
         let live = storage.strip_suffix(code_links::LIVE_SUFFIX);
-        let code = live.unwrap_or(&storage);
+        let code = live.unwrap_or(storage);
         let base = code.strip_suffix(code_links::FUNCTION_SUFFIX);
         for paged in [false, true] {
             for defaults in [false, true] {
                 if base.unwrap_or(code) == code_links::archive(paged, defaults) {
-                    return whole(!paged, defaults, base.is_some(), live.is_some(), true);
+                    return whole(
+                        !paged,
+                        defaults,
+                        base.is_some(),
+                        live.is_some(),
+                        true,
+                        scalars.is_some(),
+                    );
                 }
             }
         }
@@ -89,14 +106,15 @@ fn readers(plan: &str) -> Selection {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
             println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
             if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return whole(false, false, false, false, false);
+                return whole(false, false, false, false, false, false);
             }
         }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
         let zones = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
-        return whole(false, defaults, functions, live, zones);
+        let scalars = std::env::var_os("CARGO_CFG_EXACT_NO_COUNT_SCALARS").is_none();
+        return whole(false, defaults, functions, live, zones, scalars);
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());

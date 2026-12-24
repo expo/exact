@@ -589,6 +589,10 @@ fn field_defaults_select_the_origin_reader_only_for_a_populated_table() -> Resul
     for (text, expected) in [
         (ORIGIN.to_owned(), "flat"),
         (
+            ORIGIN.replace("text n.title", "text Array.from(n.title).length.toString()"),
+            "flat+scalars",
+        ),
+        (
             ORIGIN.replace("title: string,", r#"title: string = "New","#),
             "flat+defaults",
         ),

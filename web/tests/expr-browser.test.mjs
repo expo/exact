@@ -87,3 +87,20 @@ for (const part of ['branches', 'names']) {
     }
   });
 }
+
+test('Save follows the scalar limit and keeps the spelling of each edit', async () => {
+  expect(data.html).not.toContain('$scalars');
+  await show(data.scalars, ['draft', 'count', 'units', 'save', 'saved']);
+  const edge = 'a'.repeat(499) + '𠮷';
+  for (const [draft, count] of [['𠮷', 1], ['か\u3099', 2], ['が', 1], [edge, 500], [edge + 'x', 501], ['', 0]]) {
+    const shown = await evaluate(`(() => {
+      const field = document.querySelector('input'), save = document.querySelector('button');
+      field.value = ${JSON.stringify(draft)};
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+      save.click();
+      const {count, units, saved} = ${texts};
+      return [count, units, save.disabled, saved];
+    })()`);
+    expect(shown).toEqual([String(count), String(draft.length), count > 500, count > 500 ? edge : draft]);
+  }
+});

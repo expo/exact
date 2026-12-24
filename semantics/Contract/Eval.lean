@@ -305,6 +305,7 @@ not here: their callback is evaluated by `eval`. -/
 def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
   match f, args with
   | "performanceNow", [] => .ok (.num env.now)
+  | "Array.from(...).length", [.str s] => .ok (.num (F64.ofNat s.length))
   | "length", [.list xs] => .ok (.num (F64.ofNat xs.length))
   | "length", [.str s] => .ok (.num (F64.ofNat (Str.utf16Length s)))
   | "isEmpty", [.list xs] => .ok (.bool xs.isEmpty)
@@ -391,7 +392,7 @@ def stdlib (env : Env) (f : String) (args : List Value) : Result Value :=
     match Value.flat xss with
     | .some ys => .ok (.list ys)
     | .none => .error (.type "`flat` of an item that is not a list")
-  | "length", _ | "isEmpty", _ | "floor", _ | "max", _ | "min", _ | "first", _ | "at", _
+  | "Array.from(...).length", _ | "length", _ | "isEmpty", _ | "floor", _ | "max", _ | "min", _ | "first", _ | "at", _
   | "includes", _ | "startsWith", _ | "endsWith", _ | "trim", _ | "join", _
   | "encodeURIComponent", _ | "slice", _ | "replaceAll", _ | "concat", _ | "indexOf", _
   | "sin", _ | "cos", _ | "sum", _ | "sortBy", _ | "range", _ | "flat", _

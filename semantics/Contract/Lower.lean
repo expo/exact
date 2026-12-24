@@ -293,6 +293,9 @@ def compile : Nat → Program → Nat → Scope → Nat → Expr → Except Stri
           let (cb, _) ← compile fuel p depth (bindScope ps (n + 1) tl.item sc) (n + 3) body
           .ok (cl ++ [.bindLocal, .loadLocal n, .loadLocal n, .map cb.length] ++ cb ++
             [.bool d, .call "sortBy" 3, .dropLocal], tl)
+      | "Array.from(...).length", [text] => do
+        let (c, _) ← compile fuel p depth sc n text
+        .ok (c ++ [.call name 1], .number)
       | "pending", [.var x] =>
         match scopeLookup x sc with
         | .some (.resource i, _) => .ok ([.pendingResource i], .bool)
