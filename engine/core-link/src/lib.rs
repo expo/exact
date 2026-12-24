@@ -829,6 +829,7 @@ fn style_entries(
     let mut open_edge = false;
     let mut paints = false;
     let mut bound_paint = false;
+    let mut selection = unread;
     let mut open_paint = false;
     let mut rotation = None;
     let mut photo = false;
@@ -1096,8 +1097,12 @@ fn style_entries(
             open_edge = true;
         }
         let edge = border_style || operand.is_some_and(|p| p.border_width_side().is_some());
-        let forms = exact_core_plan::guarded_forms::<STYLE_CHOICES>;
-        let Some(forms) = forms(p, &b, parse_fn) else {
+        let forms =
+            exact_core_plan::guarded_forms::<STYLE_CHOICES>(p, &b, parse_fn).or_else(|| {
+                paint::optional_scheme(p, &b, parse_fn)
+                    .inspect(|_| selection |= paint::OPTIONAL_SCHEME)
+            });
+        let Some(forms) = forms else {
             if literal.is_none() {
                 open_numbers |= exact_core_plan::theme_takes_number(b.id);
                 if id == StyleId::TextColor
@@ -1343,7 +1348,6 @@ fn style_entries(
     } else {
         out.push_str(", baked: Some(exact_core_plan::baked::prepare)");
     }
-    let mut selection = unread;
     if root_paint {
         selection |= exact_core_plan::ROOT_FONT;
     }
