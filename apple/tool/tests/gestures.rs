@@ -161,15 +161,15 @@ fn apple_gestures_commit_and_two_way_sync_in_uikit() -> Result<()> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let archive = scratch.join("archive-rows/app.contract");
     fs::create_dir_all(archive.parent().unwrap()).map_err(|e| e.to_string())?;
-    let source = include_str!("../../../engine/core-engine/tests/support/archive.contract")
-        .replace(
-            "127.0.0.1:18392",
-            &listener
-                .local_addr()
-                .map_err(|e| e.to_string())?
-                .to_string(),
-        );
-    fs::write(&archive, source).map_err(|e| e.to_string())?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let source =
+        fs::read_to_string(root().join("engine/core-engine/tests/support/archive.contract"))
+            .map_err(|e| e.to_string())?;
+    fs::write(
+        &archive,
+        source.replace("127.0.0.1:18392", &address.to_string()),
+    )
+    .map_err(|e| e.to_string())?;
     products.push(build::build_app_core_from(
         Options {
             simulator: true,
