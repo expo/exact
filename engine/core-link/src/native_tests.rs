@@ -89,8 +89,42 @@ fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     code.place(start).jump(start);
     let wire = code.finish();
     let bodies = BTreeSet::from([exact_plan::CodeSlice::borrowed(&wire)]);
-    let err = capped_bodies(&mut String::new(), bodies, true).unwrap_err();
+    let plan = exact_plan::builder::PlanBuilder::new(0, 0)
+        .finish()
+        .unwrap();
+    let err = capped_bodies(&plan, &mut String::new(), bodies, false).unwrap_err();
     assert!(err.contains("backward jump"), "{err}");
+}
+
+#[test]
+fn only_an_item_count_over_a_list_links_the_membership_index() {
+    for (expr, needed) in [
+        ("visible.filter(id => selected.includes(id)).length", true),
+        (
+            "visible.filter((id, i) => selected.includes(i)).length",
+            false,
+        ),
+        (r#"["a"].filter(id => query.includes(id)).length"#, false),
+    ] {
+        let program = format!(
+            r#"component App:
+  state visible = [1, 2]
+  state selected = [2]
+  state query = "abc"
+  derive count = {expr}
+  view:
+    text count.toString()
+"#
+        );
+        let plan = contract::compile(&program).unwrap();
+        let links = emit(&plan).unwrap();
+        let mut capped = String::new();
+        let body = plan.code_at(plan.derives[0].body);
+        capped_bodies(&plan, &mut capped, BTreeSet::from([body]), false).unwrap();
+        for output in [links, capped] {
+            assert_eq!(output.contains("op::membership_count"), needed, "{expr}");
+        }
+    }
 }
 
 fn android_targets() -> [NativeTarget; 2] {
@@ -828,7 +862,7 @@ fn a_product_links_shared_values_only_for_a_derive_that_can_keep_one() {
             }
         });
         let mut capped = String::new();
-        capped_bodies(&mut capped, bodies, shares).unwrap();
+        capped_bodies(&plan, &mut capped, bodies, shares).unwrap();
         assert!(exact_plan::code_links::shares_derives(
             &body_links(&plan, true, true).unwrap()
         ));

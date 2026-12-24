@@ -104,6 +104,27 @@ pub fn resolved_derives(c: &Component) -> Result<Vec<(&Binding, Expr)>, SyntaxEr
     Ok(out)
 }
 
+pub(super) fn expr_mentions_free(expr: &Expr, names: &BTreeSet<&str>) -> bool {
+    if names.is_empty() {
+        return false;
+    }
+    match expr {
+        Expr::Ident(n, _) => names.contains(n.as_str()),
+        _ => expr.scoped_operands().any(|(child, binds)| {
+            if binds.iter().any(|b| names.contains(b)) {
+                let remaining: BTreeSet<&str> = names
+                    .iter()
+                    .copied()
+                    .filter(|n| !binds.contains(n))
+                    .collect();
+                expr_mentions_free(child, &remaining)
+            } else {
+                expr_mentions_free(child, names)
+            }
+        }),
+    }
+}
+
 /// A callback can reload even a scalar prop for every item. Ignore reads
 /// that placement already bound outside the callback in this derive.
 pub(super) fn callback_loads(e: &Expr, prop: &str) -> bool {

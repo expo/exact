@@ -323,9 +323,9 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
     }
     let shares = exact_core_eval::shares(p);
     if bodies.len() > 4_096 || bodies.iter().map(|b| b.len()).sum::<usize>() > 262_144 {
-        capped_bodies(&mut out, bodies, shares)?;
+        capped_bodies(p, &mut out, bodies, shares)?;
     } else {
-        static_bodies(&mut out, bodies, shares)?;
+        static_bodies(p, &mut out, bodies, shares)?;
         out.push_str("    fn admits_body(wire: &[u8]) -> bool { linked(wire).is_some() }\n");
         out.push_str(BODY_LINK);
         out.push_str("        if let Some(steps) = linked(wire) { return Ok(steps.to_vec()); }\n");
@@ -337,6 +337,7 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
 const BODY_LINK: &str = "exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: Some(admits_body), lower: |wire| {\n";
 
 fn static_bodies(
+    plan: &Plan,
     out: &mut String,
     bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
     shares: bool,
@@ -363,7 +364,7 @@ fn static_bodies(
         } else {
             write!(out, "        {bytes:?} => Some(").unwrap();
         }
-        exact_core_eval::write_linked_body(&bytes, shares, out)?;
+        exact_core_eval::write_linked_body(&bytes, Some(plan), shares, out)?;
         out.push_str("),\n");
     }
     out.push_str(if indexed {
@@ -380,13 +381,14 @@ fn static_bodies(
 /// Large products keep one reference per handler instead of one per instruction.
 /// Check membership before decoding so even a valid foreign operand is refused.
 fn capped_bodies(
+    plan: &Plan,
     out: &mut String,
     bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
     shares: bool,
 ) -> Result<(), String> {
     let mut handlers = BTreeSet::new();
     for bytes in &bodies {
-        exact_core_eval::resolve_symbols(bytes, |op, call, name| {
+        exact_core_eval::resolve_symbols(bytes, Some(plan), |op, call, name| {
             let name = exact_core_eval::linked_name(op, name, shares);
             handlers.insert((op as u8, call.map(|f| f as u8), name));
         })?;
@@ -1294,7 +1296,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         return Err(format!(
             "pull-to-refresh requires a native Table::Refresh presenter. {REFRESH_REPAIR}"
         ));
-    } else if super::plan_uses_press_feedback(p) {
+    } else if host != Some(AdmissionHost::AppKit) && super::plan_uses_press_feedback(p) {
         "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
     } else if super::plan_uses_animations(p) {
         "CSS keyframe animations (`animation` / `-exact-exit-animation`) require a native target with `Table::KeyframeAnim`; fix: target iOS or remove animation declarations"

@@ -866,7 +866,7 @@ fn execute_with(
 
 pub mod op {
     use super::*;
-    pub use crate::callback::{bind, drop_local, filter, local, map};
+    pub use crate::callback::{bind, drop_local, filter, local, map, membership_count};
     pub use crate::expressions::equal;
     pub use crate::expressions::*;
     pub fn number(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -1252,6 +1252,7 @@ pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
 
 fn resolve(
     bytes: &[u8],
+    counts: bool,
     mut handler: impl FnMut(Opcode, Option<Stdlib>) -> Result<Handler, String>,
 ) -> Result<Vec<Step>, String> {
     let mut r = Reader::new(bytes);
@@ -1265,7 +1266,16 @@ fn resolve(
         } else {
             None
         };
-        let run = handler(op, call)?;
+        // The pair is a distinct link key in products that share a handler
+        // table. Leave the callback and length steps available to other paths.
+        let run = if counts
+            && op == Opcode::Filter
+            && exact_plan::bytecode::membership_count(r.clone(), args[0] as usize).is_some()
+        {
+            handler(op, Some(Stdlib::Includes))?
+        } else {
+            handler(op, call)?
+        };
         if matches!(
             op,
             Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter
@@ -1303,12 +1313,17 @@ fn resolve(
 /// Resolve with the compiler's full tables, reporting the symbol for each step.
 pub fn resolve_symbols(
     bytes: &[u8],
+    plan: Option<&Plan>,
     mut symbol: impl FnMut(Opcode, Option<Stdlib>, &'static str),
 ) -> Result<Vec<Step>, String> {
-    resolve(bytes, |op, call| {
-        let (run, name) = match call {
-            Some(f) => calls::resolve_call(f).ok_or_else(|| format!("stdlib.{}", f.name()))?,
-            None => select(op).ok_or_else(|| format!("opcode.{op:?}"))?,
+    let counts = plan.is_none_or(|p| exact_plan::bytecode::stack::uses_membership_count(p, bytes));
+    resolve(bytes, counts, |op, call| {
+        let (run, name): (Handler, _) = match (op, call) {
+            (Opcode::Filter, Some(Stdlib::Includes)) => {
+                (op::membership_count, "op::membership_count")
+            }
+            (_, Some(f)) => calls::resolve_call(f).ok_or_else(|| format!("stdlib.{}", f.name()))?,
+            (_, None) => select(op).ok_or_else(|| format!("opcode.{op:?}"))?,
         };
         symbol(op, call, name);
         Ok(run)
@@ -1326,7 +1341,7 @@ pub fn linked_name(op: Opcode, name: &'static str, shares: bool) -> &'static str
 
 /// Dynamic loading for the hostless plan adapter.
 pub fn lower(bytes: &[u8]) -> Result<Vec<Step>, String> {
-    resolve_symbols(bytes, |_, _, _| {})
+    resolve_symbols(bytes, None, |_, _, _| {})
 }
 
 /// Lower a matched product body with only its plan's opcode and standard call handlers.
@@ -1334,18 +1349,23 @@ pub fn lower_linked(
     bytes: &[u8],
     lookup: impl Fn(Opcode, Option<Stdlib>) -> Option<Handler>,
 ) -> Result<Vec<Step>, String> {
-    resolve(bytes, |op, call| {
+    let counts = lookup(Opcode::Filter, Some(Stdlib::Includes)).is_some();
+    resolve(bytes, counts, |op, call| {
         lookup(op, call)
             .ok_or_else(|| "unlinked instruction; regenerate the evaluator links".into())
     })
 }
 
 /// Append the selected steps to the product source without linking the resolver.
-/// `shares` tells whether the plan of the body [`shares`] a derive's value.
-pub fn write_linked_body(bytes: &[u8], shares: bool, source: &mut String) -> Result<(), String> {
+pub fn write_linked_body(
+    bytes: &[u8],
+    plan: Option<&Plan>,
+    shares: bool,
+    source: &mut String,
+) -> Result<(), String> {
     use core::fmt::Write;
     let mut names = Vec::new();
-    let steps = resolve_symbols(bytes, |op, _, name| {
+    let steps = resolve_symbols(bytes, plan, |op, _, name| {
         names.push(linked_name(op, name, shares))
     })?;
     source.push_str("&[\n");
