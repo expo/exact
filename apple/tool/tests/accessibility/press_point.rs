@@ -1,8 +1,6 @@
 #![cfg(target_os = "macos")]
 
-#[path = "navigation_forms/observer.rs"]
-mod observer;
-
+use super::inline_observer as observer;
 use exact_apple_tool::{build, simulator::Simulator, Result};
 use std::fs;
 
@@ -29,6 +27,7 @@ fn local_press_point() -> Result<()> {
           text "Chart"
         box width=200 flex-shrink=0
       text point testId="point"
+      button "Edge" press=pick testId="edge" -exact-hit-slop=20 width=100 height=48 margin-left=60 margin-top=32
 "#).map_err(|e| e.to_string())?;
     let product = build::build_app_core_from(
         build::Options {
@@ -39,7 +38,7 @@ fn local_press_point() -> Result<()> {
         "press-point",
         &source,
     )?;
-    let device = Simulator::fresh_named("i9798")?;
+    let device = Simulator::named(&format!("press-point-{}", std::process::id()))?;
     observer::install(&device.id, &product.bundle)?;
     let test = r#"
 import XCTest
@@ -48,6 +47,7 @@ final class PressTests: XCTestCase {
   func testPoint() {
     let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
     app.launch()
+    defer { app.terminate() }
     let chart = app.buttons["chart"]
     XCTAssertTrue(chart.waitForExistence(timeout: 10), app.debugDescription)
     let original = chart.frame.midX
@@ -67,6 +67,12 @@ final class PressTests: XCTestCase {
     XCTAssertEqual(Double(parts[0]) ?? -1, 134, accuracy: 1)
     XCTAssertEqual(Double(parts[1]) ?? -1, 44, accuracy: 1)
     XCTAssertEqual(parts.suffix(2), ["1", "true"])
+    let edge = app.buttons["edge"]
+    let left = edge.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+    left.withOffset(CGVector(dx: -8, dy: 0)).tap()
+    XCTAssertEqual(point.label, "-8,24,1,true")
+    edge.press(forDuration: 1.2)
+    XCTAssertEqual(point.label, "50,24,1,true")
   }
 }
 "#

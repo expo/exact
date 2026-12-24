@@ -286,7 +286,9 @@ component Chart:
 
 The origin is the top left of the handler's padding box, just inside the border. Pressing the label still gives the button's point. The offsets are logical pixels before scrolling, translation, rotation and scale, including transforms on ancestors. For the viewport point use `clientX` and `clientY`.
 
-A key or assistive activation such as VoiceOver gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing. Android, Linux and Windows refuse reads of `offsetX` and `offsetY` on a press. Android also supplies a tap count. Linux and Windows refuse `detail`. On iOS, use an ordinary button in the page when a native control such as a toolbar item cannot supply a touch.
+A key or assistive activation such as VoiceOver gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing. Android, Linux and Windows refuse reads of `offsetX` and `offsetY` on a press. Android also supplies a tap count. Linux and Windows refuse `detail`.
+
+Use a button in the page for position-sensitive actions. On iOS, `exact check` refuses offset reads on native controls such as toolbar items and alert buttons. An iOS switch can send a press without a touch. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
 
 ## Gestures
 

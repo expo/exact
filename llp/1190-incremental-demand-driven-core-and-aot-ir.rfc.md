@@ -1960,6 +1960,7 @@ the ending touch even in a device release build.
 
 A native pointer activation carries finite client x and y, the four
 integral modifier bits and a positive integer click count, in that order.
+An ending touch counts as at least one tap, including after a hold.
 Android leaves the coordinates and modifiers at their defaults. UIKit
 and AppKit append the finite local x and y in the handler’s border box.
 The engine subtracts the displayed left and top borders once for both
@@ -1967,7 +1968,9 @@ presses and double taps. On the web and Apple hosts, `offsetX` and
 `offsetY` give logical pixels from the handler’s padding edge. Undo
 scrolling and transforms on the element and its ancestors. A child hit
 keeps the same origin. Refuse reads on other hosts and on the same
-touchless UIKit controls that cannot supply a count.
+touchless UIKit controls that cannot supply a count. Native AppKit
+toolbar, menu and status items and alert buttons supply the same
+zeroes as an activation without a pointer.
 Check the payload before action delivery. Bind the fields in declaration
 order and retain the original input for replay. Only link the mobile
 count reader when a press can take the record.

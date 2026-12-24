@@ -1165,9 +1165,11 @@ position in points, the Shift, Control, Option and Command bits and
 the release event’s `clickCount`, followed by the point converted into
 the handler’s view on the shown activation (LLP 1190 C10). An Origin
 session posts the activation directly because it already carries the
-displayed target. Space and the accessibility press action supply zero
-for `MouseEvent.detail`. Ordinary buttons, dialog controls and presses
-after pointer capture use the same release sample. A cancelled drag
+displayed target. Space, the accessibility press action and native
+toolbar, menu, status and alert actions have no release sample.
+They supply zero for both points and `MouseEvent.detail`. Ordinary
+buttons, controls in a sheet and presses after pointer capture use
+the same release sample. A cancelled drag
 never creates a press. A worker preserves the activation for module
 calls made by the handler. The pointer exercises cover direct and
 worker delivery, including a following press without a mouse.

@@ -63,6 +63,7 @@ impl SwiftHooks {
         for declaration in [
             Some(control),
             self.button.then_some("extension SceneButton"),
+            self.text_controls.then_some("extension TextControl"),
         ]
         .into_iter()
         .flatten()

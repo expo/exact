@@ -15,7 +15,9 @@ extension SessionView {
       | (flags.contains(.alternate) ? 4 : 0) | (flags.contains(.command) ? 8 : 0)
     let x = local.x - control.bounds.minX
     let y = local.y - control.bounds.minY
-    controlPress(control, value: "\(p.x),\(p.y),\(mask),\(touch.tapCount),\(x),\(y)")
+    // UIKit can report zero taps after a hold that ends inside the control.
+    let count = max(1, touch.tapCount)
+    controlPress(control, value: "\(p.x),\(p.y),\(mask),\(count),\(x),\(y)")
   }
 
   func pointerPress(_ input: NativeTarget, value: String) -> Bool {
