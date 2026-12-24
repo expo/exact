@@ -8,6 +8,7 @@ gate = true
 package = "exact-module-schema"
 
 paths = [
+  "host/linux/src/providers/notifications.rs",
   "modules/packages/in-app-browser/src/identity.rs",
   "modules/packages/maps/src/schema.rs",
   "modules/packages/maps/swift/MapProvider.swift",

@@ -27,10 +27,16 @@ fn seeded_linux_portal_replaces_and_withdraws_only_its_session() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let entry = root.join("app.contract");
-    fs::write(root.join("app.json"),r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
+    let package = exact_pkg_notifications::PACKAGE_ID;
+    let manifest = serde_json::json!({
+        "app":{"id":"org.example.notes","name":"Notes"},
+        "packages":[package], "grants":["notifications.deliver"]
+    });
+    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
     fs::write(
         &entry,
-        r#"use scheduleLocal as post from "@exact/notifications"
+        format!(
+            r#"use scheduleLocal as post from "{package}"
 component App:
   action remind:
     post(id="one", title="Stale")
@@ -41,7 +47,8 @@ component App:
     column:
       button "Remind" press=remind testId="post"
       button "Replace" press=replace testId="replace"
-"#,
+"#
+        ),
     )
     .unwrap();
     let contract::PortCompiled::Ordinary(plan, _) =

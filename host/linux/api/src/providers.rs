@@ -1,12 +1,11 @@
 //! A linked presenter accepts only its own app and provider inputs (LLP 1231.000 D29).
 use super::*;
-
-const REMINDERS: &str = "local/@exact/notifications";
+use exact_module_schema::local::{provider_interface, NOTIFICATIONS};
 
 pub fn reminders(plan: &Plan) -> bool {
     plan.modules
         .iter()
-        .any(|m| matches!(plan.str(m.package), REMINDERS | "@exact/notifications"))
+        .any(|m| provider_interface(plan.str(m.package)) == NOTIFICATIONS)
 }
 
 pub fn describe(root: &Path, p: &Plan, dev: bool, input: [u8; 32]) -> Result<App, String> {
@@ -24,8 +23,9 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             .any(|v| !plan.str(v.package).starts_with("local/"))
         || app.workspace.is_some()
         || plan.modules.iter().any(|m| {
-            if plan.str(m.package) == REMINDERS {
-                return m.live
+            if provider_interface(plan.str(m.package)) == NOTIFICATIONS {
+                return !plan.str(m.package).starts_with("local/")
+                    || m.live
                     || !m.send
                     || plan.str(m.declared) != "scheduleLocal"
                     || !plan.str(m.request).starts_with("schema:local:");
