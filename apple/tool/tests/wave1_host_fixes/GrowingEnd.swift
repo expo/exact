@@ -1,18 +1,43 @@
 import UIKit
 
-enum SceneFlag { static let scrolls: UInt32 = 1 }
+enum SceneFlag {
+  static let scrolls: UInt32 = 1, scrollCompletion: UInt32 = 2, scrollChanges: UInt32 = 4
+}
+struct ExactSceneTarget {
+  var revision: UInt64, node: UInt32, generation: UInt32
+}
+func exact_session_scroll_interactive(_ session: UnsafeMutableRawPointer, _ active: Bool) {}
+func exact_session_scroll_quiet(
+  _ session: UnsafeMutableRawPointer, _ id: UInt32, _ lo: inout Double, _ hi: inout Double
+) -> Bool { false }
+func exact_session_take_renewed(
+  _ session: UnsafeMutableRawPointer, _ context: UnsafeMutableRawPointer,
+  _ emit: (UnsafeMutableRawPointer?, UInt32) -> Void
+) {}
+@MainActor func exact_session_scrolled(
+  _ session: UnsafeMutableRawPointer, _ identity: UInt64, _ publication: UInt32,
+  _ target: inout ExactSceneTarget, _ offset: Double, _ maximum: Double, _ completed: Bool
+) -> Bool {
+  let host = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
+  if completed { host.ends.append(offset) }
+  return true
+}
 
 final class Snapshot {
   struct Node {
+    let generation: UInt32 = 1
     var flags: UInt32
     var frame: CGRect
     var x: CGFloat { frame.minX }
     var y: CGFloat { frame.minY }
   }
+  let header = (session: UInt64(1), generation: UInt32(1), revision: UInt64(1))
+  func place(_ id: UInt32) -> Int { Int(id) }
   var height: CGFloat = 0
   func node(_ id: UInt32) -> Node? {
     Node(
-      flags: id == 1 ? SceneFlag.scrolls : 0, frame: CGRect(x: 0, y: height, width: 1, height: 0))
+      flags: id == 1 ? SceneFlag.scrolls | SceneFlag.scrollCompletion : 0,
+      frame: CGRect(x: 0, y: height, width: 1, height: 0))
   }
   func inert(_ id: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int { id == 2 ? 1 : -1 }
@@ -20,14 +45,23 @@ final class Snapshot {
 
 func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
 
-@MainActor final class SessionView: NSObject, UIScrollViewDelegate {
+@MainActor final class SessionView: UIView {
   let snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
-  var ends = 0
-  func scrollViewDidEndScrollingAnimation(_ scroll: UIScrollView) { ends += 1 }
+  let reports = ScrollReports()
+  var ends: [Double] = []
+  var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
+  func take() {}
+  func refuse(_ message: String) { fatalError(message) }
+  func sessionError() -> String { "scroll report refused" }
 }
 
-private final class Transcript: EndRevealScroll {
+private final class Transcript: CompletionScroll {
+  var animatedTarget: CGPoint?
+  override func setContentOffset(_ offset: CGPoint, animated: Bool) {
+    if animated { animatedTarget = offset }
+    super.setContentOffset(offset, animated: animated)
+  }
   var holding = false
   var panning = false
   var coasting = false
@@ -44,6 +78,7 @@ private final class Transcript: EndRevealScroll {
     window.addSubview(scroll)
     scroll.contentInsetAdjustmentBehavior = .never
     scroll.contentInset.bottom = 10
+    scroll.tag = 1
     scroll.delegate = host
     host.views[1] = scroll
     func grow(_ height: CGFloat) {
@@ -54,6 +89,7 @@ private final class Transcript: EndRevealScroll {
     func frame() {
       let before = scroll.contentOffset.y
       scroll.advanceEndReveal(by: 1.0 / 60)
+      host.flushReports()
       let step = scroll.contentOffset.y - before
       precondition((0...8.001).contains(step), "jumped by \(step)")
     }
@@ -71,7 +107,7 @@ private final class Transcript: EndRevealScroll {
       precondition((0...40).contains(lag), "fell behind by \(lag)")
     }
     for _ in 0..<30 { frame() }
-    precondition(scroll.contentOffset.y == 1990 && host.ends == 1)
+    precondition(scroll.contentOffset.y == 1990 && host.ends == [1990], "completed at \(host.ends)")
 
     scroll.holding = true
     grow(2300)
@@ -81,6 +117,8 @@ private final class Transcript: EndRevealScroll {
     frame()
     precondition(scroll.contentOffset.y > 1990)
     scroll.panning = true
+    scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+    precondition(!endRevealActive(scroll), "drag left the reveal active")
     scroll.contentOffset.y = 1800
     grow(2320)
     frame()
@@ -92,7 +130,12 @@ private final class Transcript: EndRevealScroll {
     frame()
     precondition(scroll.contentOffset.y == 1800, "growth pulled the reader back")
 
-    scroll.contentOffset.y = 2050
+    scroll.coasting = true
+    scroll.animatedTarget = nil
+    host.revealElement([(46, 2)])
+    precondition(scroll.animatedTarget?.y == 2050, "lost a jump during deceleration")
+    scroll.coasting = false
+    scroll.setContentOffset(CGPoint(x: 0, y: 2050), animated: false)
     scroll.panning = true
     grow(2360)
     frame()
@@ -124,10 +167,17 @@ private final class Transcript: EndRevealScroll {
     scroll.contentOffset.y = 2150
     grow(2460)
     frame()
+    precondition(!scroll.canRestoreReader, "insets can overwrite the moving reader")
     let interrupted = scroll.contentOffset
-    interruptEndReveal(scroll)
+    precondition(scroll.delegate?.scrollViewShouldScrollToTop?(scroll) == true)
     frame()
     precondition(scroll.contentOffset == interrupted && !endRevealActive(scroll))
+    precondition(scroll.canRestoreReader)
+    scroll.contentOffset.y = 2170
+    grow(2480)
+    precondition(endRevealActive(scroll))
+    scroll.isHidden = true
+    precondition(!endRevealActive(scroll), "hidden scroll kept the display link")
     print("growing end passed")
   }
 }

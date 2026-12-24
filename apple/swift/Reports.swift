@@ -177,8 +177,8 @@ extension SessionView: UIScrollViewDelegate {
   func scrollViewShouldScrollToTop(_ scroll: UIScrollView) -> Bool {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll else { return false }
+    interruptEndReveal(scroll)
     if scroll.contentOffset.y + scroll.adjustedContentInset.top > 0 {
-      interruptEndReveal(scroll)
       reports.scrollingToTop.insert(id)
     }
     return true

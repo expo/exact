@@ -23,7 +23,7 @@ class EndRevealScroll: EndRevealScrollBase {
     guard next.x == contentOffset.x, abs(next.y - end) <= pixel else { return false }
     if link == nil {
       guard let pinnedAt, contentOffset.y >= pinnedAt - pixel, next.y > contentOffset.y else {
-        return isTracking || isDragging || isDecelerating
+        return false
       }
       let frame = CADisplayLink(target: self, selector: #selector(tick(_:)))
       frame.add(to: .main, forMode: .common)
@@ -75,6 +75,10 @@ class EndRevealScroll: EndRevealScrollBase {
     pinnedAt = nil
   }
 
+  override var isHidden: Bool {
+    didSet { if isHidden { cancelEndReveal() } }
+  }
+
   override func didMoveToWindow() {
     super.didMoveToWindow()
     if window == nil { cancelEndReveal() }
@@ -93,7 +97,9 @@ class EndRevealScroll: EndRevealScrollBase {
 
 extension SessionView {
   func retargetEnd(_ scroll: UIScrollView, _ next: CGPoint) -> Bool {
-    (scroll as? EndRevealScroll)?.retarget(next) == true
+    guard let scroll = scroll as? EndRevealScroll, scroll.retarget(next) else { return false }
+    if scroll.delegate == nil { scroll.delegate = self }
+    return true
   }
 }
 

@@ -591,10 +591,26 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
-        if self.owner.element_scroll && (self.owner.smooth_end || self.owner.reloadable) {
+        let end_reveal = self.scroll
+            && self.owner.element_scroll
+            && (self.owner.smooth_end || self.owner.reloadable);
+        if end_reveal {
             let _ = writeln!(out, "typealias EndRevealScrollBase = {scroll}");
-            out.push_str(include_str!("../../../motion/EndReveal.swift"));
+            out.push_str(include_str!("../../../swift/EndReveal.swift"));
             scroll = "EndRevealScroll";
+        }
+        if !self.row_recycle {
+            if end_reveal {
+                out.push_str(include_str!("../../../swift/ScrollInterruption.swift"));
+            } else if self.snap {
+                *out += "extension SessionView: UIScrollViewDelegate {\n";
+                out.method(
+                    "",
+                    "scrollViewWillBeginDragging(_ scroll: UIScrollView)",
+                    "beginSnapDrag(self, scroll)",
+                );
+                *out += "}\n";
+            }
         }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
         if self.row_recycle && (self.owner.scroll_completion || universal) {

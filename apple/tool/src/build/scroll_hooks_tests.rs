@@ -545,27 +545,34 @@ component App:
 
 #[test]
 fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
-    for (options, enabled) in [
-        (r#"block="end", behavior="smooth""#, true),
-        (r#"block="center", behavior="smooth""#, false),
-        (r#"block="end", behavior="instant""#, false),
-        (r#"behavior="smooth""#, false),
+    let smooth = r#"block="end", behavior="smooth""#;
+    for (container, options, enabled) in [
+        ("list", smooth, true),
+        (
+            "scroll",
+            r#"block="end", inline="center", behavior="smooth""#,
+            true,
+        ),
+        ("column", smooth, false),
+        ("scroll", r#"block="center", behavior="smooth""#, false),
+        ("list", r#"block="end", behavior="instant""#, false),
+        ("list", r#"behavior="smooth""#, false),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
   action reveal:
     scrollIntoView("last", {options})
   view:
-    list listStyle="none" height=120:
+    {container} height=120:
       button id="last" press=reveal:
-        text "smooth"
+        text "Reveal"
 "#
         ))
         .unwrap();
         let mut links = String::new();
         SwiftHooks {
-            scroll: true,
-            row_recycle: true,
+            scroll: crate::selection::native(&plan, "Scroll"),
+            row_recycle: crate::selection::reports(&plan),
             owner: crate::build::swift_hooks::owner_policy(&plan),
             ..Default::default()
         }
@@ -573,7 +580,12 @@ fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
         assert_eq!(
             links.contains("typealias PlatformScroll = EndRevealScroll"),
             enabled,
-            "{options}"
+            "{container} {options}"
+        );
+        assert_eq!(
+            links.contains("extension SessionView: UIScrollViewDelegate"),
+            enabled && container == "scroll",
+            "{container} {options}"
         );
     }
 }
