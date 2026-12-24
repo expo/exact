@@ -25,6 +25,36 @@ fn compile_app(
     (dir, plan, bytes)
 }
 
+#[test]
+fn source_link_stages_the_custom_tab_only_when_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("staged");
+    let stage = |app: &std::path::Path| {
+        let (plan, _) = contract::compile_path_for_build(
+            &app.join("app.contract"),
+            Default::default(),
+            Some("android"),
+        )
+        .unwrap()
+        .compiled
+        .0
+        .unwrap();
+        stage_android_native_views(&plan, app, &out).unwrap()
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert_eq!(stage(&root.join("apps/hello")), 0);
+    assert!(!out.exists());
+    let reader = root.join("modules/packages/in-app-browser/tests/reader");
+    assert_eq!(stage(&reader), 1);
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    let manifest = read("AndroidManifest.xml");
+    assert!(manifest.contains("android.support.customtabs.action.CustomTabsService"));
+    assert!(manifest.contains("android.intent.action.VIEW"));
+    assert!(manifest.contains(r#"android:scheme="https""#));
+    assert!(read("Browser.kt").contains("android.support.customtabs.extra.SESSION"));
+    assert!(read("calls.kt").contains("local/@exact/in-app-browser/openBrowser"));
+}
+
 fn multi_class_dex(descriptors: &[&str]) -> Vec<u8> {
     let n = descriptors.len() as u32;
     let string_ids_off = 0x70usize;
@@ -1135,6 +1165,47 @@ component Reader:
         1
     );
     assert!(!manifest.contains("RECORD_AUDIO"));
+    assert!(!manifest.contains("CustomTabsService"));
+
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/speech-synthesis","@exact/in-app-browser"]}"#,
+    ).unwrap();
+    std::fs::write(
+        &entry,
+        r#"use openBrowser, BrowserResult from "@exact/in-app-browser"
+use speak, SpeechUtteranceInfo from "local/speech-synthesis"
+component Reader:
+  mutation source as shape BrowserResult
+  mutation reading as shape SpeechUtteranceInfo
+  action link:
+    send source = openBrowser(url="https://example.org/")
+  action read:
+    send reading = speak(text="🍵を飲む", lang="ja-JP")
+  view:
+    column:
+      button "Source" press=link
+      button "Read" press=read
+"#,
+    )
+    .unwrap();
+    let both = contract::compile_path_for_build(&entry, Default::default(), Some("android"))
+        .unwrap()
+        .compiled
+        .0
+        .unwrap()
+        .0;
+    stage_android_native_views(&both, &app, &out).unwrap();
+    let combined = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert_eq!(combined.matches("<queries>").count(), 1);
+    assert!(combined.contains("CustomTabsService"));
+    assert_eq!(
+        combined
+            .matches("android.intent.action.TTS_SERVICE")
+            .count(),
+        1
+    );
+
     let path = module.join("android/AndroidManifest.xml");
     let wrong = std::fs::read_to_string(&path)
         .unwrap()
