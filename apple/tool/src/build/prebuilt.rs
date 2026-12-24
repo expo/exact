@@ -562,9 +562,10 @@ pub(super) fn stamp_with<'a>(
     let plan_started = Instant::now();
     let editing = compile_session.is_some();
     let failure = |mut errors: Vec<contract::CompileError>| {
-        // The edit host needs the input path to give a relative name and a repair.
-        return_if!(editing && errors.len() == 1 && errors[0].id.ends_with("-unreadable") =>
-            Failure::Compile(Box::new(errors.remove(0))));
+        // Keep the first input's path for the edit host's repair. Mixed findings need the full report.
+        if editing && !errors.is_empty() && errors.iter().all(|e| e.id.ends_with("-unreadable")) {
+            return Failure::Compile(Box::new(errors.swap_remove(0)));
+        }
         let checks = errors
             .into_iter()
             .map(|e| crate::failure::check_failed(e.to_string(), &["exact", "build", "ios"]));

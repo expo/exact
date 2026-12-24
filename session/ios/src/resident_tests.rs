@@ -537,9 +537,9 @@ fn assert_test_device_reaped(id: &str, app: &Path, dead: &str) {
     assert!(!has(&devices(), &live), "close deletes the test device");
 }
 
-fn check_missing_design(message: &str, root: &Path) {
+fn check_missing_input(message: &str, root: &Path, input: &str) {
     assert!(
-        message.contains("captured compiler input design/ink.forma:"),
+        message.contains(&format!("captured compiler input {input}:")),
         "{message}"
     );
     assert!(
@@ -581,7 +581,7 @@ fn check_missing_design_on_edit(app: &Path) {
         }
         let error = prepare().expect_err("captured input must refuse the edit");
         assert_eq!(error.id, "session.refused");
-        check_missing_design(&error.message, app);
+        check_missing_input(&error.message, app, "design/ink.forma");
         assert_eq!(fs::read_to_string(&source).unwrap(), before);
     }
 }
@@ -704,40 +704,48 @@ fn replacement_compile_refusal_leaves_no_output() {
         None,
     )
     .unwrap();
-    let candidate = || {
-        edit::replace_publication(
+    let refusal = |text: &str| {
+        let result = edit::replace_publication(
             &active,
             "edit-a",
             &replacement,
             &source,
-            Some(&prepared.after),
+            Some(text),
             None,
             None,
         )
+        .err()
+        .expect("invalid edit");
+        assert!(!replacement.exists(), "a refused edit left its output");
+        assert_eq!(fs::read_to_string(&source).unwrap(), prepared.before);
+        assert_eq!(
+            fs::read(active_root.join("product.json")).unwrap(),
+            published
+        );
+        result
     };
     let original = fs::read(&design).unwrap();
     fs::remove_file(&design).unwrap();
-    let result = candidate().err().expect("missing design");
-    assert!(!replacement.exists(), "a refused compile left its output");
-    check_missing_design(&result, &scratch.0);
-    assert_eq!(fs::read_to_string(&source).unwrap(), prepared.before);
-    assert_eq!(
-        fs::read(active_root.join("product.json")).unwrap(),
-        published
-    );
+    check_missing_input(&refusal(&prepared.after), &scratch.0, "design/ink.forma");
     assert!(matches!(
         fs::File::open(&active_root).unwrap().try_lock(),
         Err(fs::TryLockError::WouldBlock)
     ));
     fs::write(&design, original).unwrap();
-    fs::remove_file(capture.join("app.json")).unwrap();
-    let result = candidate().err().expect("missing manifest");
-    assert!(!replacement.exists(), "a refused replay left its output");
-    assert!(result.contains("app.json"), "{result}");
-    assert_eq!(
-        fs::read(active_root.join("product.json")).unwrap(),
-        published
+    let missing = format!(
+        "data names: string[] from \"./names.json\"\ndata tags: string[] from \"./tags.json\"\n{}",
+        prepared.after
     );
+    check_missing_input(&refusal(&missing), &scratch.0, "names.json");
+    let mixed = refusal(&missing.replace("tags.json", "tags.csv"));
+    assert!(
+        mixed.contains("[data-unreadable]") && mixed.contains("[data-unsupported-format]"),
+        "{mixed}"
+    );
+
+    fs::remove_file(capture.join("app.json")).unwrap();
+    let result = refusal(&prepared.after);
+    assert!(result.contains("app.json"), "{result}");
 }
 
 #[test]
