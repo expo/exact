@@ -1039,7 +1039,7 @@ extension SessionView {
       } else {
         view = makeControlView(self, type) ?? type.init()
         if n.flags & SceneFlag.pressable != 0 && !isSystemPicker(self, view) {
-          (view as? UIControl)?.addTarget(self, action: #selector(press(_:)), for: .touchUpInside)
+          (view as? UIControl)?.addTarget(self, action: #selector(press), for: .touchUpInside)
         }
         installEditor(self, view)
         #if APPEARANCE
