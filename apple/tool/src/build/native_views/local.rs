@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 pub struct Packages {
     providers: Vec<Provider>,
     temporary_files: bool,
+    pub(in crate::build) picked_files: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     healthkit: bool,
@@ -282,6 +283,7 @@ fn resolve_packages(
         result.healthkit |=
             target == Target::Ios && access.names.iter().any(|name| requires_healthkit(name));
         result.temporary_files |= provider.temporary_files;
+        result.picked_files |= provider.picked_files;
         result.safari_services |=
             target == Target::Ios && schema.package_id == local::browser::PACKAGE_ID;
         result.purposes.extend(access.purposes);
@@ -982,6 +984,10 @@ impl Packages {
             }
             if self.temporary_files {
                 runtime.push(sdk.join("ExactTemporaryFiles.swift"));
+            }
+            if self.picked_files {
+                runtime.push(sdk.join("ExactPickedFiles.swift"));
+                runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
             }
             if self.installed_abi || !self.callbacks.is_empty() {
                 runtime.push(sdk.join("ExactAuthentication.swift"));
