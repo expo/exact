@@ -1,6 +1,7 @@
 use crate::ffi::{
-    exact_clipboard_buffer_free, exact_clipboard_sanitize_html, exact_clipboard_sanitize_png,
-    exact_clipboard_status_code, ExactClipboardBuffer, ExactClipboardStatus,
+    exact_clipboard_buffer_free, exact_clipboard_plain_text, exact_clipboard_sanitize_html,
+    exact_clipboard_sanitize_png, exact_clipboard_status_code, ExactClipboardBuffer,
+    ExactClipboardStatus,
 };
 use crate::*;
 use serde_json::Value as Json;
@@ -243,6 +244,11 @@ fn c_abi_runs_the_same_sanitizer_on_every_vector() {
             "{:?}",
             v["name"]
         );
+        if let Some(plain) = v["plain"].as_str() {
+            let (status, text) = call_ffi(exact_clipboard_plain_text, &out);
+            assert_eq!(status, 0);
+            assert_eq!(text, plain.as_bytes(), "{:?}", v["name"]);
+        }
     }
     for v in vectors()["png"].as_array().unwrap() {
         let (status, out) = call_ffi(exact_clipboard_sanitize_png, &vector_png(v));
@@ -255,6 +261,7 @@ fn c_abi_runs_the_same_sanitizer_on_every_vector() {
         }
     }
     assert_eq!(call_ffi(exact_clipboard_sanitize_html, &[0xff, 0xfe]).0, 9);
+    assert_eq!(call_ffi(exact_clipboard_plain_text, &[0xff, 0xfe]).0, 9);
     assert_eq!(call_ffi(exact_clipboard_sanitize_html, b"").0, 0);
 }
 

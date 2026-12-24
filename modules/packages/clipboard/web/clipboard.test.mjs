@@ -109,7 +109,12 @@ async function mutated(name, edits) {
     source = source.replace(anchor, replacement);
   }
   const tag = `\n// seed: ${name}\n`;
-  return import(`data:text/javascript;base64,${Buffer.from(source + tag).toString("base64")}`);
+  const url = URL.createObjectURL(new Blob([source, tag], { type: "text/javascript" }));
+  try {
+    return await import(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /** Clipboard touches a session makes when every call omits its call context. */

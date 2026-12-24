@@ -242,28 +242,22 @@ export function sanitizeHtml(raw, maxBytes = MAX_CLIPBOARD_BYTES) {
   return out;
 }
 
-// Sanitized tags alone contain literal angle brackets. Match the Apple pasteboard's
-// plain alternative without parsing a document or decoding an escaped tag as markup.
-const PLAIN_SKIP_TAGS = new Set(["rp", "rt"]);
-
+// Sanitized tags are balanced, and literal angle brackets occur only in tags.
 function plainText(clean) {
   let text = "";
   let atLineStart = true;
   let separator = "";
-  let skipDepth = 0;
-  for (const [run, slash, tag] of clean.matchAll(/<(\/?)([a-z0-9]+)[^>]*>|[^<]+/g)) {
-    if (tag) {
-      if (PLAIN_SKIP_TAGS.has(tag)) {
-        skipDepth = slash ? Math.max(0, skipDepth - 1) : skipDepth + 1;
-        continue;
-      }
-      if (skipDepth > 0) continue;
-      if (!VOID_TAGS.has(tag)) {
-        if (BLOCK_TAGS.has(tag) && !atLineStart) separator = "\n";
-        continue;
-      }
+  let annotationDepth = 0;
+  for (const [run, tag] of clean.matchAll(/<\/?([a-z0-9]+)[^>]*>|[^<]+/g)) {
+    if (tag === "rt" || tag === "rp") {
+      annotationDepth += run[1] === "/" ? -1 : 1;
+      continue;
     }
-    if (skipDepth > 0) continue;
+    if (annotationDepth) continue;
+    if (tag && !VOID_TAGS.has(tag)) {
+      if (BLOCK_TAGS.has(tag) && !atLineStart) separator = "\n";
+      continue;
+    }
     const value = tag ? "\n" : decodeEntities(run);
     text += separator + value;
     atLineStart = value.endsWith("\n");

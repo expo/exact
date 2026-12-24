@@ -27,6 +27,7 @@ const UNITS: &[LinkUnit] = &[
         library: "exact_pkg_clipboard",
         entry_points: &[
             "exact_clipboard_sanitize_html",
+            "exact_clipboard_plain_text",
             "exact_clipboard_sanitize_png",
         ],
     },
@@ -386,11 +387,12 @@ fn seeded_stripped_private_fixture_symbol_is_refused() {
 
 const CLIPBOARD_JNI: &[&str] = &[
     "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml",
+    "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText",
     "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng",
 ];
 
 /// The check: the clipboard's release static library for `target`, built with no
-/// feature, defines both JNI entry points.
+/// feature, defines all clipboard JNI entry points.
 fn clipboard_jni_defined(target: &str) -> Result<(), String> {
     let dir = scratch("betapkg-s1-jni").join(target);
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
