@@ -345,13 +345,12 @@ collection notes: Note key id origin:
   order (id)
 component Notes:
   action add:
-    write notes.add(Note(title="Saved"))
+    write added = notes.add(Note(title="Saved"))
+  derive ready = current(notes) && !pending(added)
   view:
     column:
       text "Notes" user-select="text" testId="heading"
       button "Add" press=add testId="add"
-      if current(notes):
-        text "Ready" testId="ready"
       list virtualized=true height=200 estimated-item-height=40:
         for n in notes:
           text n.title testId=n.title
@@ -380,12 +379,15 @@ fn collection_cases_and_reloads_share_the_compilation() {
     let dir = notes_app();
     let tests = contract::tests(
         r#"test "a reload keeps the note":
+  clock until state ready == true within 10000
   tap "add"
+  clock until state ready == true within 10000
   expect text "Saved" == "Saved"
   reload
+  clock until state ready == true within 10000
   expect text "Saved" == "Saved"
 test "a new case starts empty":
-  expect tree has "ready"
+  clock until state ready == true within 10000
   expect tree missing "Saved"
 "#,
     )
