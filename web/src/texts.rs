@@ -205,9 +205,9 @@ pub(crate) fn runtime(plan: &Plan, app_id: Option<&str>) -> Result<String, Strin
                 "async function $textsSelect(){{if(hidden||!r.isConnected)return;",
                 "{lookup}const l=$wanted=resolved;",
                 "if(!$texts[l]){{if($loading.has(l))return;$loading.add(l);",
-                "const url='/{dir}/'+l+'.json';try{{const res=await fetch(url);",
-                "if(!res.ok)throw Error('HTTP '+res.status);$texts[l]=await res.json();}}",
-                "catch(e){{console.error(url,e);return;}}",
+                "try{{const res=await fetch('/{dir}/'+l+'.json');",
+                "if(!res.ok)throw Error(res.status);$texts[l]=await res.json();}}",
+                "catch(error){{console.error('Exact texts did not load',l,error);return;}}",
                 "finally{{$loading.delete(l);}}}}",
                 "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}}}"
             ),
