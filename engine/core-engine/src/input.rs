@@ -522,7 +522,9 @@ where
                             let href = row.properties.owned(StringProperty::Href).ok().flatten()?;
                             Some((href, target))
                         });
-                        if let Some((href, link_target)) = href_and_target {
+                        let empty_link =
+                            matches!(&href_and_target, Some((href, _)) if href.is_empty());
+                        if let Some((href, link_target)) = href_and_target.filter(|_| !empty_link) {
                             if let Some(verdict) = self.open_link_target(&href, &link_target) {
                                 return verdict;
                             }
@@ -545,6 +547,10 @@ where
                         #[cfg(not(exact_core_product))]
                         if let Some(verdict) = self.dispatch_toggle_press(id, writes) {
                             return verdict;
+                        }
+                        // Hosts report a refused turn as an error and ignore a dropped press.
+                        if empty_link {
+                            return Verdict::Dropped;
                         }
                     }
                     if let Event::MousePress {
