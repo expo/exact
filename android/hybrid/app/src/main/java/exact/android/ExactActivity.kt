@@ -32,6 +32,7 @@ class ExactActivity : MotionActivity() {
 
     private val splashExit = SplashExit(presentations::postDelayed, presentations::removeCallbacks) {
         if (!activityDestroyed) window.setBackgroundDrawable(null)
+        releaseShown()
     }
 
     private val results = OwnerResults { presentations.post(it) }
@@ -160,7 +161,7 @@ class ExactActivity : MotionActivity() {
             HttpTransport({ HttpTransport.createBackend(this) }, ownsBackend = true)
         }
         keptStore = ExactKeptStore { cacheDir }
-        preloadCache = ExactPreloadCache(assets::open)
+        preloadCache = ExactPreloadCache(releaseFiles()::open)
         val reserved = preloadCache.startExlsPreload(httpTransport, keptStore::execute)
         postBoot {
             Native.ensureLoaded()
@@ -230,15 +231,17 @@ class ExactActivity : MotionActivity() {
         )
 
         postBoot {
-            val plan = assets.open("app.plan").use { it.readBytes() }
-            if (owner.isClosed()) return@postBoot false
-            val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
-            appHandle = sharedApp
-            val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
-            val h = ExactIbexBoot.createSessionHandle(
-                this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
-                plan, keptBytes, initialWindow, measurer, waker,
-            )
+            val h = openRelease { files ->
+                val plan = files.open("app.plan").use { it.readBytes() }
+                if (owner.isClosed()) return@postBoot false
+                val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
+                appHandle = sharedApp
+                val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
+                ExactIbexBoot.createSessionHandle(
+                    this@ExactActivity, files, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
+                    plan, keptBytes, initialWindow, measurer, waker,
+                )
+            }
             if (EXACT_OPEN_URL) check(h != 0L) { "Could not open the URL app session" }
             if (h != 0L) {
                 if (owner.isClosed()) {

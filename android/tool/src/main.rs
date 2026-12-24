@@ -1,11 +1,11 @@
 use exact_android_tool::{
     build, build_game, generate_world_table, needs_child_order, parse_verify_hybrid_args,
-    preflight, read_plan, stage_hybrid, verify_hybrid_apk, Baker, Product, Result,
+    preflight, read_plan, stage_delivery, stage_hybrid, verify_hybrid_apk, Baker, Product, Result,
 };
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool gen-launch-exls <plan-file> <out-file>, exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir>, exact-android-tool stage-delivery <app-dir> <assets-dir> <name=value>..., exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
 
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -98,6 +98,10 @@ fn run() -> Result<()> {
             println!("text_root={}", u8::from(fixed));
             let offset = exact_android_tool::reads_utc_offset(&plan);
             println!("offset_wake={}", u8::from(offset));
+        }
+        [command, app, assets, facts @ ..] if command == "stage-delivery" => {
+            let facts: Vec<_> = facts.iter().filter_map(|fact| fact.to_str()).collect();
+            stage_delivery(Path::new(app), Path::new(assets), &facts)?;
         }
         #[cfg(windows)]
         [command, stage, app] if command == "package-hybrid" => {

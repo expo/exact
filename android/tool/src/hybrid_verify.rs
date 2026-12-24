@@ -9,6 +9,7 @@
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
+mod delivery;
 mod jni;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
@@ -98,6 +99,7 @@ pub struct HybridVerifyOptions {
     pub allow_cleartext: bool,
     pub expect_dynamic_colours: bool,
     pub expect_native_views: Option<bool>,
+    pub expect_delivery: bool,
 }
 
 #[cfg(any(windows, test))]
@@ -528,6 +530,7 @@ pub fn parse_verify_hybrid_args(
             "--host-dev" => opts.host_dev = true,
             "--allow-cleartext" => opts.allow_cleartext = true,
             "--expect-dynamic-colours" => opts.expect_dynamic_colours = true,
+            "--expect-delivery" => opts.expect_delivery = true,
             other => bail!("unknown verify-hybrid flag {other:?}; {usage}"),
         }
     }
@@ -757,6 +760,22 @@ pub(crate) fn verify_hybrid_with(
                     item.name
                 );
             }
+            delivery::BOOTSTRAP | delivery::EMBEDDED | delivery::LIB
+                if !options.expect_delivery =>
+            {
+                bail!("APK without delivery.json has {} (violates P9)", item.name);
+            }
+            delivery::BOOTSTRAP | delivery::EMBEDDED => {
+                item.stored_asset("aapt2 -0 .json")?;
+                sizes.plan += len;
+                continue;
+            }
+            delivery::LIB => {
+                item.require_stored("zip -0")?;
+                elf(item.data)?;
+                sizes.android_library += len;
+                continue;
+            }
             HYBRID_LIB | SURFACE_LIB => {
                 item.require_stored("zip -0")?;
                 let _headers = elf(item.data)?;
@@ -768,7 +787,7 @@ pub(crate) fn verify_hybrid_with(
                     no_wgsl_payload(item.data)?;
                     sizes.surface_library = len;
                 } else {
-                    sizes.android_library = len;
+                    sizes.android_library += len;
                 }
             }
             WORLD_NAME_ASSET => {
@@ -1112,6 +1131,14 @@ pub(crate) fn verify_hybrid_with(
     )?;
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
+    let apk = delivery::Apk {
+        expected: options.expect_delivery,
+        allow_cleartext: expected.allow_cleartext,
+        entry: &payload,
+        dex: &dex_classes,
+        tree: &tree,
+    };
+    delivery::check(&apk, tools)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
     protocol::verify(&tree, HYBRID_ACTIVITY, routes)?;
 

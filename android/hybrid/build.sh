@@ -59,9 +59,7 @@ if [ "$origin_set" = "1" ]; then
     fi
 fi
 
-if [ -f "$app_dir/delivery.json" ]; then
-    echo "warning: The Android hybrid builder omits delivery.json, so this build cannot receive signed updates. See toolchain/guides/app.md." >&2
-fi
+. "$root/android/hybrid/delivery.sh"
 
 pkg_override=$pkg
 if [ -f "$app_dir/app.json" ]; then
@@ -419,6 +417,7 @@ fi
 if [ "$force_tier2" = "1" ]; then
     has_tier2="1"
 fi
+delivery_assets
 rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
@@ -788,6 +787,7 @@ else
     cp "$stage/unstripped/libexact_android.so" "$stage/lib/arm64-v8a/libexact_android.so"
 fi
 
+delivery_library
 if [ -n "$world_game" ]; then
     echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for world=$world_game ($world_crate)..."
     require_ndk
@@ -940,7 +940,8 @@ for f in "$host_dir"/*.kt; do
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
-        "$has_native_views:ExactNativeViewHostStub.kt"
+        "$has_native_views:ExactNativeViewHostStub.kt" \
+        "$has_delivery:DeliveryStub.kt"
     do
         case $option in
             "1:$base") continue 2 ;;
@@ -991,6 +992,7 @@ fi
 if [ "$has_routes" = "1" ]; then
     set -- "$@" "$host_dir"/predictiveback/*.kt
 fi
+[ "$has_delivery" = 0 ] || set -- "$@" "$host_dir"/delivery/*.kt
 if [ "$has_local_calls" = 1 ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/localcalls/ExactLocalCalls.kt"
     if [ "$has_native_views" = 0 ]; then
@@ -1066,7 +1068,7 @@ else:
     inputs.extend([kotlin, *sorted(libs.glob("*.jar"))])
 if kind == "dex":
     inputs.extend([Path(r8), recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro",
-                   recipe / "app/proguard-hrefs.pro"])
+                   recipe / "app/proguard-hrefs.pro", recipe / "app/proguard-delivery.pro"])
     outputs = [stage / "dex/classes.dex"]
 else:
     outputs = [stage / "app-classes.jar", modules / "exact-native-api.jar"]
@@ -1199,7 +1201,7 @@ compile_host() {
         ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
         ExactPageStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
         MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
-        InputEditTextStubKt.class GrowingFieldStubKt.class; do
+        InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class; do
         rm -f "$stage/classes/exact/android/$stub"
     done
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
@@ -1286,6 +1288,9 @@ else
         if [ "$has_hrefs" = "1" ]; then
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-hrefs.pro"
         fi
+        if [ "$has_delivery" = 1 ]; then
+            set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-delivery.pro"
+        fi
         if [ -n "$play_input" ]; then
             set -- "$@" --pg-map-output "$stage/unstripped/mapping.txt"
         fi
@@ -1336,6 +1341,7 @@ if cleartext == '1':
     xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
 Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF
+delivery_manifest
 
 if { [ "$has_images" = "1" ] || [ "$has_video" = "1" ] || [ "$has_fonts" = "1" ]; } && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
     python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" <<'PYEOF'
@@ -1412,10 +1418,7 @@ fi
     cd "$stage"
     cp dex/classes*.dex .
     zip -q -0 -u unsigned.apk classes*.dex
-    zip -q -0 -u unsigned.apk lib/arm64-v8a/libexact_android.so
-    if [ -f lib/arm64-v8a/libexact_surface.so ]; then
-        zip -q -0 -u unsigned.apk lib/arm64-v8a/libexact_surface.so
-    fi
+    zip -q -0 -u unsigned.apk lib/arm64-v8a/*.so
 )
 
 host_tool exact-android-tool check-hybrid-entries "$stage/unsigned.apk"
@@ -1459,6 +1462,7 @@ if [ "$allow_cleartext" = "1" ]; then
     set -- "$@" --allow-cleartext
 fi
 if [ "$has_colour_roles" = "1" ]; then set -- "$@" --expect-dynamic-colours; fi
+if [ "$has_delivery" = 1 ]; then set -- "$@" --expect-delivery; fi
 if [ "$profile" = host-dev ]; then set -- "$@" --host-dev; fi
 host_tool exact-android-tool "$@"
 

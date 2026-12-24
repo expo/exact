@@ -1,4 +1,4 @@
-use crate::delivery::{inputs, JAVA};
+use crate::delivery::{inputs, stage_delivery, JAVA};
 use crate::delivery_fixture::{app_with, key, now, signed_root, DAY};
 use crate::Product;
 
@@ -80,4 +80,61 @@ fn seeded_forged_or_expired_delivery_json_is_refused() {
         );
         println!("seed refused: {error}");
     }
+}
+
+const PLAIN: [&str; 4] = ["cleartext=0", "open-url=0", "world=", "launch-requests="];
+
+#[test]
+fn a_hybrid_apk_gets_the_bootstrap_and_the_digests_of_its_plan_files() {
+    let app = app_with(&signed_root(&key(), now() - DAY));
+    let assets = tempfile::tempdir().unwrap();
+    std::fs::write(assets.path().join("app.plan"), b"plan").unwrap();
+    std::fs::write(assets.path().join("app.ibc"), b"code").unwrap();
+    std::fs::write(assets.path().join("other.bin"), b"other").unwrap();
+    stage_delivery(app.path(), assets.path(), &PLAIN).unwrap();
+    let read = |name: &str| std::fs::read(assets.path().join(name)).unwrap();
+    exact_delivery::DeliveryBootstrap::parse_for_launch(&read("delivery.json")).unwrap();
+    let embedded: std::collections::BTreeMap<String, exact_delivery::Blob> =
+        serde_json::from_slice(&read("delivery-assets.json")).unwrap();
+    assert_eq!(
+        embedded.keys().collect::<Vec<_>>(),
+        ["app.ibc", "app.plan"]
+    );
+    let digest = ring::digest::digest(&ring::digest::SHA256, b"plan");
+    assert_eq!(embedded["app.plan"].sha256, digest.as_ref());
+    assert_eq!(embedded["app.plan"].bytes, 4);
+}
+
+#[test]
+fn a_hybrid_build_refuses_by_name_what_an_update_cannot_serve() {
+    let app = app_with(&signed_root(&key(), now() - DAY));
+    let assets = tempfile::tempdir().unwrap();
+    for (index, fact, reason) in [
+        (1, "open-url=1", "openURL"),
+        (2, "world=orbit", "a world"),
+        (3, "launch-requests=launch.exls", "requests that start at launch"),
+    ] {
+        let mut facts = PLAIN;
+        facts[index] = fact;
+        let error = stage_delivery(app.path(), assets.path(), &facts).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(std::fs::read_dir(assets.path()).unwrap().count(), 0);
+    }
+    let error = stage_delivery(app.path(), assets.path(), &PLAIN[..2]).unwrap_err();
+    assert!(error.contains("world="), "{error}");
+}
+
+#[test]
+fn a_local_origin_needs_a_build_that_allows_cleartext() {
+    let app = app_with(&signed_root(&key(), now() - DAY));
+    let path = app.path().join("delivery.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let local = text.replace("https://updates.example", "http://127.0.0.1:8787");
+    std::fs::write(&path, local).unwrap();
+    let assets = tempfile::tempdir().unwrap();
+    let error = stage_delivery(app.path(), assets.path(), &PLAIN).unwrap_err();
+    assert!(error.contains("--allow-cleartext"), "{error}");
+    let mut facts = PLAIN;
+    facts[0] = "cleartext=1";
+    stage_delivery(app.path(), assets.path(), &facts).unwrap();
 }
