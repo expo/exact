@@ -509,6 +509,7 @@ grow = [
   [78, "The web publisher names each module, gesture and preview script by its contents, so that apps on one origin keep their own."],
   [16, "Tasks of nested rows that are due together run from the parent to the child, and a row's task key must be a finite number."],
   [12, "Fetch the session on demand on a page whose widgets take presses. A page with a box that takes presses carries the key script for it."],
+  [74, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -1757,6 +1758,7 @@ grow = [
   [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
   [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
   [55, "Gives a watch app's timers a clock that counts the time asleep, and gives its session the device's time before each turn."],
+  [37, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -2719,6 +2721,7 @@ grow = [
   [42, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
   [67, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
   [4, "Starts the timers of a state that arrives from another device at the current time."],
+  [42, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
@@ -5460,6 +5463,7 @@ grow = [
   [69, "Paints the box of shaped labels and reports their character bounds to accessibility."],
   [20, "Hands keys that a popover declines to the session that owns it."],
   [7, "Sets the requested weight of Mac system text between regular and bold."],
+  [10, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
