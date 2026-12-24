@@ -87,6 +87,7 @@ func controllerMargins(_ controller: UIViewController, _ left: Float, _ right: F
   return margins
 }
 
+// Builds with an SDK before iOS 27.1 omit ControllerBar.swift and use this fallback.
 @inline(__always) private func hasVerticalBar(_: some UIViewController) -> Bool { false }
 
 @MainActor
