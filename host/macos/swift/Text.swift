@@ -605,6 +605,11 @@ struct MacLabel: Hashable {
   func updateLayer(allowDefer: Bool)
 }
 
+@MainActor protocol MacReadingText: NSView {
+  /// Finds the line at `point` now and returns its height in the current layout when called.
+  func readingLine(at point: CGPoint) -> (() -> CGFloat?)
+}
+
 // Drawing uses the retained label so scrolling never needs a snapshot read.
 final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAccessibilityLeaf {
   var edgeLayers: MacBorderLayers?
