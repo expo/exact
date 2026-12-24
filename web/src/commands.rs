@@ -1106,7 +1106,7 @@ mod tests {
         let plan = crate::plan::Plan::new(&plan);
         let runtime = include_str!("mutation.js");
         let template = turn_template(&plan, runtime, true).unwrap();
-        let wired = wire(&plan, template, false, true, false).unwrap();
+        let wired = wire(&plan, template, false, true, false, false).unwrap();
         assert!(wired.contains("queueMicrotask(()=>complete(capability,reply))"));
         assert!(wired.contains("queueMicrotask(()=>deliver(capability,reply))"));
         assert!(wired.contains("queueMicrotask(land)"));
