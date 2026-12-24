@@ -18,7 +18,8 @@ private func png(_ layout: ReportLayout) -> Data? {
   for box in layout.boxes {
     guard box.x >= 0, box.y >= 0, (1...layout.width).contains(box.width),
       (1...layout.height).contains(box.height), box.x <= layout.width - box.width,
-      box.y <= layout.height - box.height, (0...9).contains(box.radius)
+      box.y <= layout.height - box.height, (0...9).contains(box.radius),
+      box.radius * 2 <= min(box.width, box.height)
     else { return nil }
     let rect = CGRect(
       x: Int(box.x), y: height - Int(box.y + box.height),

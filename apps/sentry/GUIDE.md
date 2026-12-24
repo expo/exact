@@ -307,7 +307,7 @@ promises. It rethrows the original failure even if reporting fails.
 [The sample](app.ts) supplies a public error description and an optional
 fourth argument to recover with the event ID so you can inspect it on screen.
 
-Set `details.level` to change the [severity](https://docs.sentry.io/platforms/react-native/usage/set-level/)
+Set `details.level` to change the [severity](https://docs.sentry.io/platforms/javascript/usage/set-level/)
 of one report. Use `debug`, `info`, `warning`, `error` or `fatal`. The browser
 also supports `log`, which maps to `info` on Apple and Android. Use `null`
 for the defaults of `error` on exceptions and `info` on messages. A
@@ -358,7 +358,7 @@ customer, supply `user: { id: 'demo-customer' }`. The other optional
 fields are `username`, `email`, `ipAddress` and `data` (string key and
 value pairs). Supply at least one identifier. Data alone is ignored.
 Send only fields you have permission to collect. Review the project's
-[IP address settings](https://docs.sentry.io/platforms/react-native/enriching-events/identify-user/)
+[IP address settings](https://docs.sentry.io/platforms/javascript/enriching-events/identify-user/)
 before relying on omission for privacy. Extra fields cannot set the user.
 The next report gets its own fields, even when the two share a trace.
 
@@ -368,7 +368,7 @@ Pass the boolean experiments that affected the action in
 on the action span. The anonymous message has neither. The reporter
 does not store these flags on the installation or infer them at crash time.
 
-To include [breadcrumbs](https://docs.sentry.io/platforms/react-native/enriching-events/breadcrumbs/)
+To include [breadcrumbs](https://docs.sentry.io/platforms/javascript/enriching-events/breadcrumbs/)
 in one report, pass them in `details.breadcrumbs`, oldest first. Only
 `category` and `message` are required. For example, add this to `details`.
 
@@ -437,7 +437,7 @@ Previously stored steps are not filtered again. The low-level
 
 ### Share context for one operation
 
-Use [scopes](https://docs.sentry.io/platforms/react-native/enriching-events/scopes/)
+Use [scopes](https://docs.sentry.io/platforms/javascript/enriching-events/scopes/)
 when several reports need the same data. Pass the scoped recorder to
 the helpers inside the callback.
 
@@ -466,7 +466,7 @@ or clear it with `setUser(null)`. Other setters include `setTags`,
 Event details override the scope by key or context name. A nested
 callback can remove a context with `setContext(name, null)`.
 
-Use [event processors](https://docs.sentry.io/platforms/react-native/enriching-events/event-processors/)
+Use [event processors](https://docs.sentry.io/platforms/javascript/enriching-events/event-processors/)
 to apply multiple rules to messages and exceptions. The helper takes a
 snapshot of the rules when capture begins. After loading breadcrumbs,
 it awaits each rule in registration order and passes the result to the

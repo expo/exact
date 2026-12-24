@@ -40,7 +40,7 @@ For a mobile build, set `enableAppStartTracking: true` alongside a
 positive `tracesSampleRate` in [app.ts](app.ts). Pass `startedAt: null`
 for the first screen only. In a sampled launch, look for `ui.load` on
 the screen transaction, a child named `Cold Start` or `Warm Start` and
-the [app start measurement](https://docs.sentry.io/platforms/react-native/tracing/instrumentation/automatic-instrumentation/)
+the [app start measurement](https://docs.sentry.io/platforms/apple/guides/ios/tracing/instrumentation/automatic-instrumentation/)
 `app_start_cold` or `app_start_warm` in milliseconds.
 
 On iOS, Sentry Cocoa supplies the launch type and start time. The
