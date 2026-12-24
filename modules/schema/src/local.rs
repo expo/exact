@@ -312,14 +312,14 @@ fn provider_files(
         let pick = match target {
             Target::Web => matches!(name.as_str(), "index.js" | "index.mjs" | "index.ts"),
             Target::Android => name.ends_with(".kt"),
-            Target::Linux if name == "lib.rs" => true,
-            Target::Linux => {
+            Target::Linux | Target::Windows if name == "lib.rs" => true,
+            Target::Linux | Target::Windows => {
                 return Err(format!(
-                    "{}: Linux providers take only lib.rs, found {name:?}",
+                    "{}: a provider written in Rust is one lib.rs, found {name:?}",
                     dir.display()
                 ));
             }
-            Target::Windows | Target::Tvos => false,
+            Target::Tvos => false,
             _ => name.ends_with(".swift"),
         };
         if (folder != "apple"
@@ -366,7 +366,13 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        let files = if targets.contains(&target) {
+        let files = if let Some(st) = schema.streams.iter().find(|st| !st.args.is_empty()) {
+            refusal = Some(format!(
+                "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
+                st.name, target.as_str()
+            ));
+            vec![]
+        } else if targets.contains(&target) {
             match apple::check_background_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted))
             {
@@ -389,8 +395,12 @@ fn add_sources(
             binding,
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
+                    let file = match target {
+                        Target::Linux | Target::Windows => "lib.rs",
+                        _ => "",
+                    };
                     format!(
-                        "{} needs a {} implementation under modules/{}/{}/",
+                        "{} needs a {} implementation under modules/{}/{}/{file}",
                         schema.package_id,
                         target.as_str(),
                         &schema.package_id[6..],
