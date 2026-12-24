@@ -34,7 +34,7 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
                     builder.plan(),
                     id,
                     &root,
-                    (|| unreachable!(), || unreachable!()),
+                    (|| unreachable!(), || unreachable!(), || unreachable!()),
                 )
             };
             let pkg = load(&format!("schema:{slice}:{digest}")).unwrap();
