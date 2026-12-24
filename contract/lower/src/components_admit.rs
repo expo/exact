@@ -907,6 +907,10 @@ pub(crate) fn prepare_with_expanded_tier(
                 || expanded.task_frames.contains_key(name)
                 || expanded.unexpanded.contains(name))
     };
+    let keeps_task = |c: &Component| {
+        let mut kept = expanded.framed_tasks.iter();
+        kept.any(|task| c.tasks.iter().any(|t| t.span == task.span))
+    };
     let mut inline_edits = HashSet::new();
     for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
         if instance != 0 && contract_syntax::inline::calls::joins_record_edits(action) {
@@ -996,7 +1000,7 @@ pub(crate) fn prepare_with_expanded_tier(
             Err("has-state-action-or-host-decls")
         } else if !shareable {
             Err("has-host-or-ambient-decls")
-        } else if !c.tasks.is_empty() && !c.supports_frame_tasks() {
+        } else if !c.tasks.is_empty() && !c.supports_frame_tasks(keeps_task(c)) {
             Err("task-needs-inline-owner")
         } else if stateless && typed && display_only(c, classes.is_some()) {
             Ok((false, BTreeSet::new()))
@@ -1146,7 +1150,7 @@ pub(crate) fn prepare_with_expanded_tier(
         if !keep.contains(&c.name) || no_label_template.contains(c.name.as_str()) {
             continue;
         }
-        if let Ok(tmpl) = crate::a11y_merge::component_template(c) {
+        if let Ok(tmpl) = crate::a11y_merge::component_template(file, c) {
             // The caller that builds the merged label cannot see a child's resource names.
             if !tmpl.as_ref().is_some_and(|e| reads_resource(c, e)) {
                 a11y_templates.insert(c.name.clone(), tmpl);

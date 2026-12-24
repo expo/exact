@@ -136,6 +136,7 @@ extension SessionView {
     var motion = MacDocumentMotion()
     var extentTriggers = Set<UInt32>()
     var scrollExtentDirty = Set<UInt32>()
+    var readers: [() -> Void] = []
     let grid = PixelGrid(scale: textScale)
     let newScale = grid.scale != placementScale
     let hasSurfaces = routeOwners.hasMounts || appHasDialogSurfaces(self)
@@ -196,6 +197,12 @@ extension SessionView {
               != (row.x, row.y, row.width, row.height, row.flags & SceneFlag.scrolls)
           }) ?? true {
             extentTriggers.insert(row.node)
+            if row.kind == SceneKind.scroll.rawValue, before?.width != row.width,
+              before?.generation == row.generation,
+              let restore = (views[row.node] as? MacResizeReader)?.captureReader()
+            {
+              readers.append(restore)
+            }
           }
         }
         var sameChildren = before != nil
@@ -623,7 +630,8 @@ extension SessionView {
     }
     syncMacTabs(self, snapshot, placementIds)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
-    positions.apply(self, revision, touched)
+    if macosHasScroll { for restore in readers { restore() } }
+    positions.apply(self, revision, touched, mounted: newlyMountedIds)
     drainMacWorldCommands(self)
 
     applyMacAutofocus(newlyMountedIds, in: snapshot, notifyEngine: true, revision: revision)
