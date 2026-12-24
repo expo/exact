@@ -203,13 +203,13 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
             };
             let linker = query(&["--find", "ld"])?;
             inputs.extend([
+                ("app name".into(), plist.executable_name.clone()),
+                ("iOS deployment target".into(), triple.clone()),
+                ("simulator entitlements".into(), entitlements.plist(true)),
                 (
                     "module receipt".into(),
                     sha256_hex(packages.receipt.as_ref().unwrap()),
                 ),
-                ("app name".into(), plist.executable_name.clone()),
-                ("iOS deployment target".into(), triple.clone()),
-                ("simulator entitlements".into(), entitlements.plist(true)),
                 (
                     "module SDK".into(),
                     sha256_hex(&serde_json::to_vec(&index)?),
