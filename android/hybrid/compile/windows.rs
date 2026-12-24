@@ -15,6 +15,7 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
+    tap_positions: bool,
     keyboard: bool,
     images: bool,
     image_sizes: bool,
@@ -69,6 +70,7 @@ impl Features {
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
+            tap_positions: plan.uses_tap_positions(),
             keyboard: crate::uses_ime(plan),
             images,
             image_sizes,
@@ -135,6 +137,7 @@ impl Features {
             (self.decoration, "text", "TextDecoration"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.field_length, "fields", "FieldLength"),
+            (self.tap_positions, "gestures", "TapPositions"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");

@@ -742,11 +742,13 @@ if [ "$profile" != host-dev ] && [ -n "$links" ]; then
         rustflags="--cfg exact_no_markdown $rustflags"
     fi
 fi
-if [ "$profile" != host-dev ] && [ "$gestures" = 0 ]; then
+if [ "$profile" = host-dev ]; then
+    field_length=1
+    tap_positions=1
+elif [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
 fi
-[ "$profile" != host-dev ] || field_length=1
 if [ "$field_length" = 1 ]; then
     rustflags="--cfg exact_field_length $rustflags"
 fi

@@ -602,4 +602,13 @@ fn framed_photo_actions_select_lift_projection() {
     assert_eq!(plan.component_use_actions[0].curried.len, 0);
     assert_eq!(plan.component_use_actions[1].curried.len, 1);
     assert!(needs_gestures(&plan) && plan.uses_tap_positions());
+    let dir = tempfile::tempdir().unwrap();
+    let root = workspace().unwrap().join(windows_host::KOTLIN);
+    let sources = windows_host::Features::for_plan(&plan)
+        .kotlin_sources(&root, dir.path())
+        .unwrap();
+    assert!(sources
+        .iter()
+        .any(|p| p.ends_with("gestures/TapPositions.kt")));
+    assert!(!sources.iter().any(|p| p.ends_with("TapPositionsStub.kt")));
 }

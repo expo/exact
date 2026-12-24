@@ -538,7 +538,7 @@ if [ "$3" = caret ]; then has_caret_color=1; fi
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -590,6 +590,11 @@ echo "$stub_gestures $rustflags"
         );
         let flags = String::from_utf8(out.stdout).unwrap();
         assert_eq!(flags.starts_with("1 "), expected[2], "{flags}");
+        assert_eq!(
+            flags.contains("tap_positions=1"),
+            profile == "host-dev",
+            "{profile} {flags}"
+        );
         let names = [
             "exact_text_root",
             "exact_no_markdown",
