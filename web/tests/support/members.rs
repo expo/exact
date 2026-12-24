@@ -27,12 +27,13 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
     // A pane keeps its members while its version stays equal, so the version of a route arm holds
     // what the members of that arm read.
     let holds = |[version, members]: &[&str; 2]| {
-        let versions = arms(&page, version, true);
-        let read = arms(&page, members, false);
+        let versions = version_arms(&page, version);
         ["'p|'+", "'l|'+"].iter().any(|key| members.contains(key))
-            && read.iter().all(|(name, read)| {
-                let version = versions.get(name).or(versions.get(""));
-                version.is_some_and(|version| version.is_superset(read))
+            && member_arms(&page, members).iter().all(|(name, read)| {
+                versions
+                    .get(name)
+                    .unwrap_or(&versions[""])
+                    .is_superset(read)
             })
     };
     if let Some(pane) = panes.iter().find(|pane| !holds(pane)) {
@@ -53,31 +54,60 @@ pub fn member_reader_failure(name: &str, root: &Path) -> Option<String> {
     })
 }
 
-/// What each route arm of a version or a members callback reads. Code outside the arms belongs
-/// to every arm. A version with one list for all arms has no arm.
-fn arms(page: &str, code: &str, version: bool) -> BTreeMap<String, BTreeSet<String>> {
-    const ARM: &str = "items[0][1]===\"";
+/// The test of a visit's name.
+const ARM: &str = "items[0][1]";
+
+/// The inputs of a version for a covered page, by route arm. The empty name stands for any other
+/// arm.
+fn version_arms(page: &str, code: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let code = &code.replace("m ?", "m?");
+    // A covered page's list comes first, and the list of the page on top after it.
+    let covered = |list: &str| inputs(page, list.split("]:[").next().unwrap());
     let mut found = BTreeMap::new();
-    let mut pieces = code.split(ARM);
-    let common = pieces.next().unwrap();
-    let per_arm = version && code.contains("?m?");
-    if !per_arm {
-        found.insert(
-            String::new(),
-            inputs(page, if version { code } else { common }),
-        );
-    }
-    for piece in pieces.filter(|_| per_arm || !version) {
-        let (name, mut body) = piece.split_once('"').unwrap();
-        if per_arm {
-            // The covered version comes first, and the version of the page on top after it.
-            body = body.strip_prefix("?m?").unwrap();
-            body = body.split_once("items]:").unwrap().0;
+    for piece in code.split(ARM).skip(1) {
+        let Some((names, list)) = piece.split_once("?m?") else {
+            continue;
+        };
+        let names = match names.strip_prefix(" in ") {
+            // The arms that share a list stand in a table.
+            Some(table) => {
+                let (_, table) = page
+                    .split_once(&format!("{table}={{__proto__:null,"))
+                    .unwrap();
+                table.split_once('}').unwrap().0
+            }
+            None => names,
+        };
+        for name in names.split('"').skip(1).step_by(2) {
+            found.insert(name.to_owned(), covered(list));
         }
+    }
+    // More than two lists are taken out of one, and what every arm reads follows them.
+    let common = match code.rsplit_once(",...n") {
+        Some((_, common)) => inputs(page, common),
+        None => code
+            .rsplit_once("m?[")
+            .map_or_else(|| inputs(page, code), |(_, list)| covered(list)),
+    };
+    for inputs in found.values_mut() {
+        inputs.extend(common.iter().cloned());
+    }
+    found.insert(String::new(), common);
+    found
+}
+
+/// What each route arm of a members callback reads. Code outside the arms belongs to every arm.
+fn member_arms(page: &str, code: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut pieces = code.split(ARM);
+    let mut found = BTreeMap::from([(String::new(), inputs(page, pieces.next().unwrap()))]);
+    for piece in pieces {
+        let name = piece
+            .strip_prefix("===\"")
+            .and_then(|p| p.split('"').next());
         found
-            .entry(name.to_owned())
+            .entry(name.unwrap_or_default().to_owned())
             .or_insert_with(BTreeSet::new)
-            .extend(inputs(page, body));
+            .extend(inputs(page, piece));
     }
     found
 }
