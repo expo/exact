@@ -20,7 +20,7 @@ class GeneratedLocalCalls : ExactOperationEntry {
         operation: String,
         arguments: ByteArray,
         command: ExactCommand,
-    ) = ByteArray(3) {
+    ) = ByteArray(4) {
         if (runCatching { emitSample(context, byteArrayOf(1), false) }.isSuccess) 1 else 0
     }
 }
@@ -36,9 +36,13 @@ fun main() {
             .putInt(32).putLong(42).putLong(0)
             .putInt(5).put("scale".toByteArray()).putInt(3).put("now".toByteArray()).array()
 
-        override fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray, now: Long): Boolean {
+        override fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray, now: Long): Int {
             sequences.add(sequence)
-            return sequences.size != 2
+            return when (sequences.size) {
+                2 -> 0
+                3 -> -1
+                else -> 1
+            }
         }
 
         override fun complete(handle: Long, id: Long, reply: ByteArray?, now: Long): Boolean {
@@ -51,10 +55,10 @@ fun main() {
             if (answer == null) drains.add(sequences.size)
         }
         // Each sample crosses the owner queue before the provider can send the next.
-        repeat(4) { checkNotNull(posts.poll(20, TimeUnit.SECONDS)).invoke() }
-        check(answer.contentEquals(byteArrayOf(1, 0, 1)))
-        check(sequences == listOf(1L, 2L, 2L)) { "Sample sequences $sequences" }
-        check(drains == listOf(1, 2, 3)) { "Drained after attempts $drains" }
+        repeat(5) { checkNotNull(posts.poll(20, TimeUnit.SECONDS)).invoke() }
+        check(answer.contentEquals(byteArrayOf(1, 0, 0, 1)))
+        check(sequences == listOf(1L, 2L, 2L, 2L)) { "Sample sequences $sequences" }
+        check(drains == listOf(1, 3, 4)) { "Drained after attempts $drains" }
     } finally {
         calls.closeCalls()
     }

@@ -456,7 +456,7 @@ component App:
   state log = ""
   resource now = weight() as shape number
   derive steady = now >= 1
-  task hold when steady:
+  task hold when steady key=now:
     after(2000, held)
   task clock when now < 1:
     after(4000, waited)
@@ -486,6 +486,25 @@ component App:
         engine.sync(Question::Text { node }).unwrap()
     };
 
+    // A queued wake for the previous key cannot spend the new key's wait.
+    let (mut engine, host, cap) = boot();
+    let sample = |engine: &mut CoreEngine, sequence: u64, at| {
+        host.set(at);
+        assert_eq!(
+            engine.publish_module_value(&cap, sequence, Value::Number(sequence as f64)),
+            Verdict::Accepted
+        );
+        engine.armed_deadline().unwrap()
+    };
+    let first = sample(&mut engine, 1, 1000.);
+    let second = sample(&mut engine, 2, 2000.);
+    host.set(3000.);
+    assert_eq!(engine.post_deadline(first, host.get()), Verdict::OwnerGone);
+    host.set(4000.);
+    assert_eq!(engine.post_deadline(second, host.get()), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(shown(&mut engine), Answered::Texts(vec!["held ".into()]));
+
     let (mut engine, host, cap) = boot();
     for (sequence, at, value) in [(1, 10., 0.), (2, 3000., 1.)] {
         host.set(at);
@@ -504,6 +523,9 @@ component App:
             Verdict::CommitRefused
         );
         assert_eq!(shown(&mut engine), Answered::Texts(vec![log.into()]));
+        if at == 3500. {
+            assert_eq!(engine.deadline().unwrap().now_ms, 3000.);
+        }
     }
     assert!(engine.deadline().is_none());
     assert_eq!(

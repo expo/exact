@@ -80,6 +80,8 @@ pub use http::{
     decode_http_headers, encode_http_headers, encode_http_requests, failure_kind_from_wire,
     launch_urls, preload_stands_in, PendingHttp,
 };
+#[cfg(all(exact_local_calls, feature = "app-modules"))]
+pub use local_calls::SampleOutcome;
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub use wall_clock::WallClockSample;
 

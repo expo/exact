@@ -31,7 +31,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// A provider lost its presenting owner while the mutation itself was still live.
     pub fn retire_module_call(&mut self, cap: &Capability) -> Verdict {
-        self.record_reply(cap, None, None, None, false)
+        self.record_reply(cap, None, None, false)
     }
 
     /// The first sample is numbered 1. A rejected proposal consumes no sequence.
@@ -58,14 +58,20 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if previous.checked_add(1) != Some(sequence) {
             return Verdict::Dropped;
         }
-        self.settle_arrival();
+        let arrival = self.begin_arrival();
+        let live = arrival.is_some();
         let session = self.session.as_mut().expect("admitted session");
-        let committed = session.publish_module_value(cap.record, value);
-        session.set_change_key(None);
+        let armed = self.timing.arm.owner().map(|_| session.due_for_clock(live));
+        let committed = session.publish_module_value(cap.record, value, arrival.map(Arrival::ms));
         if committed.is_err() {
             let refusal = self.check_reply_admitted(cap).err();
             return refusal.unwrap_or(Verdict::CommitRefused);
         }
+        // Keep an unchanged host wake. A superseded wake must not consume its replacement.
+        if armed.is_some_and(|old| old != session.due_for_clock(live)) {
+            self.retire_clock_arm();
+        }
+        self.timing.arm.commit_arrival(arrival);
         self.module_samples.insert(index, (ticket, sequence));
         self.view.status.changed(false);
         Verdict::Accepted

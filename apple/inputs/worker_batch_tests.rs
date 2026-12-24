@@ -415,8 +415,8 @@ fn a_timer_can_close_a_queued_stream_without_refusing_the_window() {
 component App:
   state open = true
   resource reading = weight() when open as shape number else empty()
-  task limit mount:
-    after(4500, close)
+  task limit when reading > 0:
+    after(2000, close)
   action close:
     open = false
   view:
@@ -442,8 +442,25 @@ component App:
         assert_eq!(revision_texts(&first), ["open"]);
         let ticket = 1;
         let worker = raw.cast::<WorkerSession>();
-        let arm = (&*worker).meta.0.lock().unwrap().armed_deadline.unwrap();
-        (*worker).clock.lock().unwrap().last_ms = arm.time.at_ms;
+        (*worker).error = "previous error".into();
+        let mut take = false;
+        assert!(!exact_worker_app_modules_publish(
+            raw,
+            ticket,
+            ptr::null(),
+            0,
+            &mut take
+        ));
+        assert!(!take);
+        assert_eq!(take_worker_error(raw), "previous error");
+        let deadline = || (&*worker).meta.0.lock().unwrap().armed_deadline;
+        (*worker)
+            .clock
+            .lock()
+            .unwrap()
+            .set_host(test_fixed_uptime)
+            .unwrap();
+        (*worker).clock.lock().unwrap().last_ms = 3000.;
         let publish = |body: &[u8]| {
             assert!(exact_worker_app_modules_live(raw, ticket));
             let mut take = true;
@@ -460,10 +477,17 @@ component App:
             assert_eq!(take_worker_error(raw), "");
             revision
         };
+        assert!(deadline().is_none());
+        let before = *wake.count.lock().unwrap();
+        assert!(publish(b"1").is_none());
+        let arm = deadline().expect("a wake without a scene change");
+        assert_eq!(arm.time.at_ms, 5000.);
+        assert!(*wake.count.lock().unwrap() > before);
+        (*worker).clock.lock().unwrap().last_ms = arm.time.at_ms;
         // Queue admission precedes decoding. Only the valid sample can run the timer.
         assert!(publish(br#""heavy""#).is_none());
         let before = *wake.count.lock().unwrap();
-        let closed = publish(b"1").expect("closing timer revision");
+        let closed = publish(b"2").expect("closing timer revision");
         assert!(*wake.count.lock().unwrap() > before);
         assert_eq!(revision_texts(&closed), ["closed"]);
         assert!(!exact_worker_app_modules_live(raw, ticket));

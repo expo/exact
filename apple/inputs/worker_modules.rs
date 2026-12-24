@@ -176,12 +176,13 @@ worker_ffi! {
         needs_take: &mut bool,
     ) -> bool {
         // Admission only queues the sample. The worker wakes main when it publishes.
+        let was_clear = session.error.is_empty();
         let queued = !bytes.is_null()
             && session.answer_module(
                 Answer::Sample(id),
                 Ok(slice::from_raw_parts(bytes, length)),
             );
-        *needs_take = !session.error.is_empty();
+        *needs_take = was_clear && !session.error.is_empty();
         queued
     }
 
