@@ -694,8 +694,11 @@ fn node<'scene, const HARDWARE: bool>(
             native,
         );
     }
-    if from.surface.is_some_and(|s| s.backdrop == Some(id))
-        && kind == Kind::Box
+    if kind == Kind::Box
+        && from
+            .surface
+            .and_then(|s| s.backdrop)
+            .is_some_and(|panel| panel == id || native.is_backdrop(id))
         && !delegated
         && alpha != 0
     {

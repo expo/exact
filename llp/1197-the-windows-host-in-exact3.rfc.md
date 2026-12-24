@@ -73,7 +73,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   This keeps all three in client pixels at any scale. A disabled button keeps
   its place because Windows still draws it. Exclude the area from each blit,
   so a frame of any size leaves it clear, and give the window frame behind it
-  the colour of the page beside it. Windows handles the buttons first, and the
+  the colour of the page beside it. A transparent page leaves the system
+  backdrop visible through the caption. Keep the left and top frame margins
+  on activation and anchor the buttons to the live client width through a drag.
+  Windows handles the buttons first, and the
   resize edge if the window can be resized. Blank space in the remaining band
   moves the window when none of the buttons this window last displayed is
   under the pointer. A window without a caption, as in full screen, gives the

@@ -202,6 +202,12 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                     }
                     assert_eq!(at(100, height), HTCLIENT, "{what}");
                     check_cutout(&cutout, page, (left, height));
+                    // A repaint can arrive before the new frame or the next measurement.
+                    let wider = RECT {
+                        right: page.right + 80,
+                        ..page
+                    };
+                    check_cutout(&cutout, wider, (left + 80, height));
 
                     // F11 takes the frame away, and the page gets the room under it.
                     let mut placement = WINDOWPLACEMENT {

@@ -252,6 +252,8 @@ fn hash(text: &str, (style, w, h, single, alignment, ellipsis): &Shape) -> u64 {
 
 /// Per-window DirectWrite metrics and drawing on the window's STA thread.
 pub struct Labels {
+    /// A toolbar that shares the current surface's system backdrop.
+    pub toolbar: Option<u32>,
     /// Map layout units to the client pixels of the next frame.
     pub grid: Grid,
     pub(super) shown: Grid,
@@ -269,6 +271,7 @@ impl Labels {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
             let apartment = Apartment;
             Ok(Self {
+                toolbar: None,
                 grid: Grid::ONE,
                 shown: Grid::ONE,
                 measure: Measurer::new()?,
@@ -741,6 +744,10 @@ fn caption(view: &View<'_>, children: &[u32]) -> Option<u32> {
 }
 
 impl Native for Labels {
+    fn is_backdrop(&self, node: u32) -> bool {
+        self.toolbar == Some(node)
+    }
+
     fn focus(&self, frame: &mut Frame, rect: Rect, radii: Radii, clip: Clip, palette: Palette) {
         let scale = self.grid.scale().1;
         let width = |dips: f32| [((dips * scale).round() as i32).max(1); 4];
