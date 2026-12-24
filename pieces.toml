@@ -1692,6 +1692,7 @@ grow = [
   [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
   [286, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
   [13, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [43, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
 ]
 
 [[piece]]
@@ -3834,6 +3835,7 @@ grow = [
   [77, "Keep fixed WebKit content inside the local iOS safe area and preserve full-bleed pages (LLP 1263.000 D2)."],
   [59, "Refresh the iOS embed height on WebKit reflow and discard superseded document readings (LLP 1263.000 D2)."],
   [109, "Maps keep the camera, credits and controls above a bottom card as the map scrolls, resizes or crosses a safe edge."],
+  [118, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
 ]
 
 [[piece]]
