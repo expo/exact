@@ -389,6 +389,7 @@ selection_flags! {
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.takes_mouse_record()),
+        context_events: true => "macContextEvents" from plan.takes_event_record(Contextmenu, 0),
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout]),
         field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Focus, Blur])),
         editor_keys: true,
