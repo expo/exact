@@ -42,8 +42,10 @@ component App
 - A virtualized `list` (rows not built yet) scrolls to a row by its key:
   `scrollIntoView("list-id", key, block="center")`. A chat opens at its newest row with
   `scroll-start="end"` on a `list virtualized=true` on iOS, and `scrollFollowEnd=true` keeps it
-  there as messages arrive, while the reader is at the end (`chat-thread`; a grouped list
-  is never virtualized).
+  there as messages arrive, while the reader is at the end (`chat-thread`).
+  With `listStyle="inset-grouped"`, `"grouped"` or `"plain"`, repeat one `section` per key.
+  The list mounts whole sections. Use the section key to scroll and give
+  `estimated-item-height` the height of a section.
   To restore after remount, save `ScrollEvent.firstVisibleKey` and
   `firstVisibleOffset` in the app, then call `scrollIntoView("list-id", key, offset=within)`.
   The optional key is text; the offset is signed CSS pixels into the row on the list's axis.
@@ -1053,7 +1055,10 @@ component App
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
-- At the click, as `Menu.popup({x, y})`: the button's `press` action takes
+- On web, iOS and macOS, `e.offsetX` and `e.offsetY` give the point inside the button
+  from its padding edge, even over a child. A key or assistive press gives zero for both
+  offsets and for `e.detail`, the click count.
+- To open a menu at the viewport point, the button's `press` action takes
   `e: MouseEvent`, keeps `e.clientX`, `e.clientY` (both 0 from a key; then leave the insets
   `auto`), and calls `showPopover("menu", source="button")`; the popover writes them as `left`
   and `top` with `margin=0` and no `position-area`. iOS keeps the menu on its invoker (LLP 1021 D2).
