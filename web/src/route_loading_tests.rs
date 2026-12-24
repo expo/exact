@@ -597,13 +597,17 @@ fn a_view_that_two_routes_share_is_neither_routes_own() {
 
 /// The transactional split opens a route without a parent as a tab, which the router does not.
 #[test]
-fn a_parentless_route_beside_a_tab_gets_no_waiver() {
+fn a_parentless_route_gets_no_waiver() {
     let nested = "  home \"/\" render=build:\n    admin";
-    let beside = "  tab home \"/\" render=build\n  admin";
-    let source = app(OWN, "", 14).replacen(nested, beside, 1);
-    let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
-    let why = refusal(&result);
-    assert!(why.contains("index.html carries its view"), "{why}");
+    for flat in [
+        "  tab home \"/\" render=build\n  admin",
+        "  home \"/\" render=build\n  admin",
+    ] {
+        let source = app(OWN, PUSHES, 14).replacen(nested, flat, 1);
+        let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
+        let why = refusal(&result);
+        assert!(why.contains("index.html carries its view"), "{flat}: {why}");
+    }
 }
 
 /// Views of one shape share an emitter that computes their keys, so no script spells them.
