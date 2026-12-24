@@ -493,7 +493,7 @@ export function historyTests({test,tab,afterAll}){
     const query = Element.prototype.querySelectorAll;
     Element.prototype.querySelectorAll = function (selector) {
       const nodes = query.call(this, selector);
-      if (new Error().stack.includes('routeScrollers')) {
+      if (/routeScrollers|routeHeading/.test(new Error().stack)) {
         body.historyVisits += 1 + nodes.length;
         if (${scan}) {
           for (const row of query.call(body, '[data-testid=retained]')) {
@@ -504,11 +504,6 @@ export function historyTests({test,tab,afterAll}){
       }
       return nodes;
     };
-    const inert = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'inert');
-    Object.defineProperty(HTMLElement.prototype, 'inert', {...inert, get() {
-      if (new Error().stack.includes('routeHeading')) body.historyVisits++;
-      return inert.get.call(this);
-    }});
   })()`);
   assert.equal(await p.evaluate(`document.body.historyVisits=0;document.querySelector('[data-testid=expand]').click();document.body.historyVisits`),0,'an unrelated action never captures route scrollers');
   await p.evaluate(`(()=>{globalThis.historyDOM=0;new MutationObserver(rows=>historyDOM+=rows.length).observe(document.body,{subtree:true,attributes:true,childList:true,characterData:true});for(const key of ['scrollTop','scrollLeft']){const d=Object.getOwnPropertyDescriptor(Element.prototype,key);Object.defineProperty(Element.prototype,key,{...d,set(v){historyDOM++;d.set.call(this,v)}})}const elementScroll=Element.prototype.scrollTo;Element.prototype.scrollTo=function(...args){historyDOM++;elementScroll.apply(this,args)};const scroll=scrollTo;globalThis.scrollTo=(...args)=>{historyDOM++;scroll(...args)};})()`);
