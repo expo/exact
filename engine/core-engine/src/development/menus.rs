@@ -118,11 +118,14 @@ impl<'a> Surface<'a> {
             })
     }
 
-    fn target(&self, name: &Text) -> Option<TextNode> {
-        let mut matches = (0..self.reader.len())
+    fn named<'b>(&'b self, name: &'b Text) -> impl Iterator<Item = TextNode> + 'b {
+        (0..self.reader.len())
             .filter_map(|i| self.reader.node_at(i))
             .filter(|row| row.properties.string(StringProperty::Id).as_ref() == Some(name))
-            .filter(|row| self.contains(row.id));
+    }
+
+    fn target(&self, name: &Text) -> Option<TextNode> {
+        let mut matches = self.named(name).filter(|row| self.contains(row.id));
         let root = matches.next()?;
         (matches.next().is_none() && auto_menu(&root.properties)).then_some(root)
     }
@@ -133,7 +136,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
-    pub(crate) fn top_modal(&self) -> Option<&str> {
+    fn top_modal(&self) -> Option<&str> {
         self.session
             .as_ref()?
             .open_modals()?
@@ -176,37 +179,49 @@ where
         self.visible_mount(id)
     }
 
-    pub(crate) fn authored_dialog(
+    pub(crate) fn authored_back(&mut self, writes: &mut Vec<Write>) -> Option<Verdict> {
+        if !self.authored_test() {
+            return None;
+        }
+        let reader = self.session.as_ref()?.reader();
+        while let Some(name) = self.top_modal().map(str::to_owned) {
+            let dialog = (0..reader.len())
+                .filter_map(|i| reader.node_at(i))
+                .find(|row| {
+                    row.properties
+                        .string(StringProperty::Id)
+                        .is_some_and(|id| id == name.as_str())
+                        && self.dialog_target(&row.properties, true)
+                        && self.focusable_mount(row.id).is_some()
+                });
+            let Some(dialog) = dialog else {
+                // An action can remove the open dialog without issuing close.
+                self.close_terminal_modal_silently(&name);
+                continue;
+            };
+            if dialog.properties.carried().is_some_and(|set| {
+                nonempty(set.get(PropId::Closedby as u16)).is_some_and(|v| *v == "none")
+            }) {
+                return Some(Verdict::Accepted);
+            }
+            return self.authored_dialog(&dialog, &dialog, name, None, writes);
+        }
+        None
+    }
+
+    fn authored_dialog(
         &mut self,
+        invoker: &TextNode,
+        dialog: &TextNode,
         name: String,
-        button: Option<(&TextNode, String)>,
+        command: Option<String>,
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
-        let reader = self.session.as_ref()?.reader();
-        let named = |row: &TextNode| {
-            row.properties
-                .string(StringProperty::Id)
-                .is_some_and(|id| id == name.as_str())
-        };
-        let dialog = button
-            .as_ref()
-            .and_then(|(button, _)| self.surface(&reader, button.id).dialog)
-            .and_then(|slot| reader.get(slot))
-            .filter(named)
-            .or_else(|| {
-                (0..reader.len())
-                    .filter_map(|i| reader.node_at(i))
-                    .find(|row| named(row) && !self.covers(row.id, row.number))
-            })?;
-        let (invoker, command) = match button {
-            Some((button, command)) => (button, Some(command)),
-            None => (&dialog, None),
-        };
         let input = exact_engine_api::DialogInput {
             command,
             name,
             dialog: dialog.number,
-            generation: dialog.mount_generation,
+            generation: self.slot_generation(dialog.id)?,
             top: self.top_modal().map(str::to_owned),
         };
         // Earlier showModal and close calls have already updated the live stack.
@@ -280,16 +295,30 @@ where
             return Some(Verdict::Accepted);
         }
         let set = columns.as_ref()?;
+        let from = self.surface(&reader, id);
         if let Some(name) = nonempty(set.get(PropId::Commandfor as u16)) {
             let command = nonempty(set.get(PropId::Command as u16))?;
             if !command.with_str(|s| matches!(s, "show-modal" | "close" | "request-close")) {
                 return None;
             }
-            let button = (&button, command.try_string().ok()?);
-            return self.authored_dialog(name.try_string().ok()?, Some(button), writes);
+            let dialog = from
+                .dialog
+                .and_then(|slot| reader.get(slot))
+                .filter(|row| row.properties.string(StringProperty::Id).as_ref() == Some(name))
+                .or_else(|| {
+                    from.named(name)
+                        .find(|row| !self.covers(row.id, row.number))
+                })?;
+            return self.authored_dialog(
+                &button,
+                &dialog,
+                name.try_string().ok()?,
+                Some(command.try_string().ok()?),
+                writes,
+            );
         }
         let name = nonempty(set.get(PropId::Popovertarget as u16))?;
-        let root = self.surface(&reader, id).target(name)?;
+        let root = from.target(name)?;
         let has_press = session.handler(id, EventKind::Press).is_some();
         if !matches!(
             self.view.sites.site(session.core(), id),

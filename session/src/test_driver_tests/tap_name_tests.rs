@@ -322,7 +322,7 @@ fn a_dialog_button_runs_its_press_before_its_command() {
     column:
       button "Ask" press=ask
       button "Open" press=record("open ") commandfor="confirm" command="show-modal"
-      dialog id="confirm" aria-label="Sure?" cancel=record("cancel ") close=record("close "):
+      dialog id="confirm" aria-label="Sure?" closedby="none" cancel=record("cancel ") close=record("close "):
         button "Yes" press=record("yes ") commandfor="confirm" command="close" testId="yes"
         button "Stay" press=stay commandfor="confirm" command="close"
         button "Refuse" press=refuse commandfor="confirm" command="close"
@@ -335,6 +335,7 @@ fn a_dialog_button_runs_its_press_before_its_command() {
   tap "Stay"
   tap "Refuse" expect refusal
   tap "Reopen"
+  back
   tap "Leave"
   tap "Open"
   tap "Yes"
@@ -349,4 +350,62 @@ fn a_dialog_button_runs_its_press_before_its_command() {
 fn a_tap_presses_a_box_its_role_makes_a_control() {
     let steps = "  tap \"Card\"\n  tap \"Line\"\n";
     assert_eq!(pressed(ROLES, steps), "card line ");
+}
+
+#[test]
+fn back_dismisses_a_dialog_in_a_recycled_list_row() {
+    let app = r#"component App:
+  state full = true
+  state extra = false
+  state log = ""
+  action resize:
+    full = !full
+  action toggle:
+    extra = !extra
+  action open(id: string):
+    showModal(id)
+  action done(id: string):
+    log = id
+  view:
+    column:
+      button "Resize" press=resize
+      button "Toggle" press=toggle
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in range(full ? 2 : 1) key=n:
+          column height=40:
+            button "Open" press=open(`ask-${n}`) testId=`open-${n}`
+            dialog id=`ask-${n}` aria-label="Confirm" close=done(`row-${n}`):
+              text "Delete?"
+      if extra:
+        for x in range(8) key=x:
+          text "Extra"
+"#;
+    // Reuse the removed row's slots outside the list before bringing it back.
+    let steps = r#"  tap "Resize"
+  tap "Toggle"
+  tap "Toggle"
+  tap "Resize"
+  tap "open-1"
+  back
+"#;
+    assert_eq!(pressed(app, steps), "row-1");
+}
+
+#[test]
+fn back_targets_the_open_alert_even_when_a_label_shares_its_id() {
+    let app = r#"component App:
+  state log = ""
+  action ask:
+    showModal("ask")
+  action record(event: string):
+    log = log + event
+  view:
+    column:
+      text "Delete" id="ask"
+      button "Ask" press=ask
+      column id="ask" role="alertdialog" popover="manual" aria-label="Delete?" cancel=record("cancel ") close=record("close"):
+        text "Delete this item?"
+        button "Yes" press=record("delete") popovertarget="ask" popovertargetaction="hide"
+"#;
+    assert_eq!(pressed(app, "  tap \"Ask\"\n  back\n"), "cancel close");
 }

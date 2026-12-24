@@ -115,6 +115,7 @@ fn hostless_back_dispatches_active_navigation_back_guard_with_display_none() {
 component App:
   state saved = false
   state events = ""
+  state shown = true
   action edit:
     nav = push(nav, "/entry")
   action close:
@@ -122,6 +123,12 @@ component App:
     nav = back(nav)
   action ask:
     showModal("confirm")
+  action open:
+    showModal("hidden")
+    showModal("muted")
+    showModal("temporary")
+  action remove:
+    shown = false
   action cancel:
     if events == "":
       preventDefault()
@@ -134,6 +141,15 @@ component App:
         button "Edit" press=edit testId="edit"
       else:
         button "Back" id="back" press=close display="none"
+        button "Open" press=open
+        dialog id="hidden" aria-label="Hidden" display="none" close=record("hidden"):
+          text "Hidden"
+        column inert=true:
+          dialog id="muted" aria-label="Muted" close=record("muted"):
+            text "Muted"
+        if shown:
+          dialog id="temporary" aria-label="Temporary" close=record("temporary"):
+            button "Remove" press=remove
         button "Pick" command="show-modal" commandfor="picker"
         dialog id="picker" aria-label="Pick" close=record("picker"):
           button "Ask" press=ask
@@ -158,12 +174,21 @@ component App:
   back
   expect state saved == true
   expect tree has "edit"
+
+test "Back skips stale dialogs and reaches the page guard":
+  tap "edit"
+  tap "Open"
+  tap "Remove"
+  back
+  expect state events == ""
+  expect state saved == true
+  tap "edit"
 "#,
     )
     .unwrap();
     let outcome = exact_test(&dir.0, "app.test.contract");
     assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
-    assert_eq!(outcome.text, "1 tests, 0 failed");
+    assert_eq!(outcome.text, "2 tests, 0 failed");
 }
 
 #[test]
