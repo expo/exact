@@ -733,8 +733,8 @@ impl Ctx<'_> {
                 .is_none_or(|keep| keep(name, span, popover))
     }
 
-    // A framed child owns its state. An inlined child needs the arms around
-    // `children` on the stack when we lift its state (LLP 1017 P4c).
+    // Lift an inlined child's state and mutations under the arms around
+    // `children`, where each instance mounts (LLP 1191 S4b).
     fn lifts_state(&self, children: &[Node]) -> bool {
         if children.is_empty() {
             return false;
@@ -757,7 +757,7 @@ impl Ctx<'_> {
                         };
                         if seen.insert((index, popover)) {
                             let c = &self.file.components[index];
-                            if !c.states.is_empty() {
+                            if !c.states.is_empty() || !c.mutations.is_empty() {
                                 return true;
                             }
                             pending.push((&c.view, popover));

@@ -899,3 +899,64 @@ fn a_lifted_child_timer_cannot_send_an_arm_owned_mutation() {
     assert_eq!(err.id, "syntax-child-request-state", "{err}");
     assert!(err.message.contains("saved"));
 }
+
+fn editor_panel(body: &str, plain_uses: usize) -> String {
+    let plain = "      Panel(show=true):\n        text(\"other\")\n".repeat(plain_uses);
+    format!(
+        r#"type P = {{ n: number }}
+component App:
+  state editing = true
+  state open = true
+  action flip:
+    open = !open
+  view:
+    column:
+      if editing:
+        Panel(show=open):
+          Editor()
+{plain}
+component Panel(show: bool):
+  slot
+  view:
+    column:
+      {body}
+component Editor:
+  mutation saved as shape P[]
+  action save:
+    send saved = wait()
+  view:
+    column:
+      button("Save", press=save, testId="save")
+      text(`${{pending(saved)}}`, testId="pending")
+"#
+    )
+}
+
+#[test]
+fn a_mutation_only_fill_follows_the_panels_inner_condition() {
+    let mut r = boot(&editor_panel("if show:\n        children", 2));
+    press(&mut r, "save").unwrap();
+    let a = r.take_requests()[0].ticket;
+    assert_eq!(text(&r, "pending"), "true");
+    r.act("flip", vec![]).unwrap();
+    assert!(texts(&r, "pending").is_empty());
+    r.act("flip", vec![]).unwrap();
+    assert!(r.holds(a));
+    assert_eq!(text(&r, "pending"), "false");
+    assert_eq!(r.plan().component_uses.len(), 2, "plain panels stay shared");
+}
+
+#[test]
+fn a_mutation_only_fill_gets_a_slot_per_yield() {
+    let mut r = boot(&editor_panel("children\n      children", 2));
+    press(&mut r, "save").unwrap();
+    assert_eq!(texts(&r, "pending"), ["true", "false"]);
+}
+
+#[test]
+fn a_mutation_only_fill_in_a_row_is_refused_even_when_checking_shared_panels() {
+    // Eight uses allow the type checker to keep a shared panel.
+    let rows = editor_panel("for n in [1, 2] key=n:\n        children", 7);
+    let err = contract::compile(&rows).err().expect("a mutation in a row");
+    assert_eq!(err.id, "syntax-child-request-place", "{err}");
+}

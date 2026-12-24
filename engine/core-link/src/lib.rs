@@ -689,8 +689,7 @@ fn link_product<const EMIT: bool>(
             format!("Some(exact_core_plan::{link})")
         };
     }
-    let failures = exact_core_plan::needs_failure_records(used);
-    let link = match failures {
+    let link = match exact_core_plan::needs_failure_records(used) {
         true if !p.refusals.is_empty() => "exact_core_fetch::REFUSAL_FIELDS",
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
