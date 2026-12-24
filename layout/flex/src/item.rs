@@ -16,8 +16,13 @@ fn captions_height(ctx: &StepContext<'_>, table: FragmentId, style: &BoxStyle) -
             let node = ctx.arena.with(child.fragment, |f| f.node);
             ctx.tree.style(node).part != Some(BoxPart::TableCaption)
         });
-        let gap = resolve_length(style.gap[1], None, ctx.tree.calc_table());
-        let gap = gap.ok().flatten().unwrap_or_default();
+        // A table without columns has no spacing around its content.
+        let gap = if style.grid.columns.is_empty() {
+            ZERO
+        } else {
+            let gap = resolve_length(style.gap[1], None, ctx.tree.calc_table());
+            gap.ok().flatten().unwrap_or_default()
+        };
         row.map_or(ZERO, |row| {
             row.offset.y - f.border.top - f.padding.top - gap
         })
