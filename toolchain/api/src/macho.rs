@@ -232,6 +232,24 @@ pub fn visit_slices<E>(
     Ok(())
 }
 
+/// Only a thin little-endian helper needs its load commands read. Leave the
+/// rest of the executable on disk even when the entry point is far into it.
+pub fn mac_helper_header(mut file: impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, Read};
+    let mut bytes = Vec::new();
+    file.by_ref().take(32).read_to_end(&mut bytes)?;
+    if bytes.len() == 32 && magic(&bytes) == Some(0xcffa_edfe) {
+        let size = u32::from_le_bytes(bytes[20..24].try_into().unwrap());
+        if size > 1 << 20 {
+            return Err(Error::other(
+                "supply an arm64 macOS executable with at most 1 MiB of load commands",
+            ));
+        }
+        file.take(size.into()).read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
+}
+
 const MH_OBJECT: u32 = 1;
 const MH_EXECUTE: u32 = 2;
 const LC_SEGMENT_64: u32 = 0x19;
@@ -247,7 +265,7 @@ const PLATFORM_IOSSIMULATOR: u32 = 7;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MachoPolicy {
     MacHost,
-    MacHelper { minimum_os: [u32; 3] },
+    MacHelper { minimum_os: [u32; 3], file_len: u64 },
     IosArchiveOrBinary,
     IosObject { simulator: bool },
     IosUnsigned { simulator: bool },
@@ -326,14 +344,43 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
                 }
             }
         }
-        if matches!(policy, MacHelper { .. }) {
+        if let MacHelper { file_len, .. } = policy {
+            let name = |minimum| {
+                (cmdsize >= minimum)
+                    .then(|| read(command, 8) as usize)
+                    .filter(|&offset| offset >= minimum)
+                    .and_then(|offset| command.get(offset..))
+                    .and_then(|s| std::ffi::CStr::from_bytes_until_nul(s).ok())
+                    .and_then(|s| s.to_str().ok())
+            };
             match cmd {
+                0xe if name(12) != Some("/usr/lib/dyld") => {
+                    return Err(bad(
+                        path,
+                        "invalid LC_LOAD_DYLINKER",
+                        "link with /usr/lib/dyld",
+                    ));
+                }
+                0x27 => {
+                    return Err(bad(
+                        path,
+                        "unexpected LC_DYLD_ENVIRONMENT",
+                        "remove linker environment settings",
+                    ))
+                }
+                0x5 => {
+                    return Err(bad(
+                        path,
+                        "unexpected LC_UNIXTHREAD",
+                        "use LC_MAIN for the entry point",
+                    ))
+                }
                 LC_MAIN => {
                     if found_entry
                         || cmdsize != 24
                         || read(command, 12) != 0
-                        || !(32 + read(bytes, 20) as usize..bytes.len())
-                            .contains(&(read(command, 8) as usize))
+                        || !(32 + u64::from(read(bytes, 20))..file_len)
+                            .contains(&u64::from(read(command, 8)))
                     {
                         return Err(bad(path, "invalid helper entry point", fix));
                     }
@@ -341,13 +388,7 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
                 }
                 // dylib_command covers ordinary, weak, re-exported, lazy and upward loads.
                 0xc | 0x8000_0018 | 0x8000_001f | 0x20 | 0x8000_0023 => {
-                    let library = (cmdsize >= 24)
-                        .then(|| read(command, 8) as usize)
-                        .filter(|&offset| offset >= 24)
-                        .and_then(|offset| command.get(offset..))
-                        .and_then(|s| std::ffi::CStr::from_bytes_until_nul(s).ok())
-                        .and_then(|s| s.to_str().ok())
-                        .ok_or_else(|| bad(path, "invalid library name", fix))?;
+                    let library = name(24).ok_or_else(|| bad(path, "invalid library name", fix))?;
                     if !library.starts_with("/usr/lib/") && !library.starts_with("/System/Library/")
                         || library.split('/').any(|p| p == "..")
                     {
@@ -391,7 +432,7 @@ pub fn verify_slice(cpu: u32, bytes: &[u8], path: &str, policy: MachoPolicy) -> 
                 return Err(bad(path, "truncated LC_BUILD_VERSION command", fix));
             }
             let platform = read(command, 8);
-            let (expected, remedy) = if let MacHelper { minimum_os } = policy {
+            let (expected, remedy) = if let MacHelper { minimum_os, .. } = policy {
                 if cmdsize < 24 || read(command, 20).checked_mul(8) != Some((cmdsize - 24) as u32) {
                     return Err(bad(path, "invalid Mach-O build version", fix));
                 }

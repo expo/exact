@@ -85,7 +85,9 @@ A direct release can carry one command-line tool that your Swift module runs. Pu
 }
 ```
 
-Run `exact check macos` with the file in place. Supply a single arm64 macOS executable with execute permission and a deployment target at or below `host.macos.minimumOS`. Link non-system dependencies statically. The helper must work without entitlements.
+Supply a single arm64 macOS executable with execute permission and a deployment target at or below `host.macos.minimumOS`. Use the system loader, omit linker environment settings and link non-system dependencies statically. The helper must work without entitlements.
+
+Run `exact check macos` with the file in place. This checks the helper for a signed direct release. If you specify `--unsigned` or a different `--profile`, the check refuses the mapping. A build plan checks the selected build mode without opening the file.
 
 Use `exact build macos --release --profile direct` to test locally. For distribution, add the signing and notarization flags above. Exact signs the helper before the app with the same identity and keeps the app’s entitlements on the app. Development builds, other distribution profiles and `--unsigned` require removing the helper mapping.
 

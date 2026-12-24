@@ -74,7 +74,7 @@ fn only_an_app_with_an_image_or_a_video_gets_the_reader_of_app_files() {
     ] {
         let source = format!("component App:\n  view:\n    {element}\n");
         fs::write(dir.join("app.contract"), source).unwrap();
-        let compiled = super::compile_presented_app(dir, None).unwrap();
+        let compiled = super::compile_presented_app(dir, None, false).unwrap();
         let selected = super::select_for_plan(&compiled.plan, &config, true);
         let readers = super::host_sources(&selected, dir, false)
             .iter()
@@ -102,7 +102,7 @@ fn video_controls_require_a_dedicated_development_host() {
             ),
         )
         .unwrap();
-        let compiled = super::compile_presented_app(dir, None).unwrap();
+        let compiled = super::compile_presented_app(dir, None, false).unwrap();
         for release in [false, true] {
             let selected = super::select_for_plan(&compiled.plan, &config, release);
             let sources = super::host_sources(&selected, dir, false);
@@ -164,7 +164,7 @@ component App:
     )
     .unwrap();
     let Err(super::BuildError::Presentation(failure)) =
-        super::compile_presented_app(dir.path(), None)
+        super::compile_presented_app(dir.path(), None, false)
     else {
         panic!("the Origin build must refuse unsupported controls before packaging");
     };
@@ -235,7 +235,7 @@ fn router_without_native_header_typechecks_with_minimal_scene() {
 #[test]
 fn account_links_typecheck_with_host_sources() {
     let dir = super::root().join("apps/notes/release");
-    let app = super::compile_presented_app(&dir, None).unwrap();
+    let app = super::compile_presented_app(&dir, None, false).unwrap();
     let mut config = super::MacosAppConfig::load(&dir).unwrap();
     let selected = app.select(&mut config, true);
     assert!(selected.account.is_some());
@@ -469,7 +469,7 @@ fn staged_bundle_plan() -> (tempfile::TempDir, super::PresentedApp, Vec<u8>) {
         source.replace("Dynamic icon", &"repeated text ".repeat(4096)),
     )
     .unwrap();
-    let compiled = super::compile_presented_app(dir.path(), None).unwrap();
+    let compiled = super::compile_presented_app(dir.path(), None, false).unwrap();
     let raw = compiled.plan.encode();
     fs::create_dir(dir.path().join("Resources")).unwrap();
     let config = super::MacosAppConfig::defaults_for("reader");
@@ -613,7 +613,7 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
         "component App:\n  view:\n    text \"Hello\"\n",
     )
     .unwrap();
-    let mut app = compile_presented_app(dir, None).unwrap();
+    let mut app = compile_presented_app(dir, None, false).unwrap();
     let mut config = MacosAppConfig::defaults_for("hello");
     let (compatible, report) = requirements(&app, &config, dir, false);
     assert!(compatible, "{report}");
@@ -645,7 +645,7 @@ fn wakelock_requires_a_standalone_window_in_check_and_build() {
     let app = dir.path();
     let source = "component App:\n  view:\n    column wakelock=\"screen\":\n      text \"Play\"\n";
     fs::write(app.join("app.contract"), source).unwrap();
-    let compiled = super::compile_presented_app(app, None).unwrap();
+    let compiled = super::compile_presented_app(app, None, false).unwrap();
     let plan = &compiled.plan;
     crate::admit_plan(plan, app, false).unwrap();
     let config = super::MacosAppConfig::defaults_for("Wake");
@@ -658,7 +658,8 @@ fn wakelock_requires_a_standalone_window_in_check_and_build() {
 
     fs::write(app.join("app.json"), r#"{"app":{"id":"dev.exact.wake","name":"Wake"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
     let check = crate::admit_plan(plan, app, false).unwrap_err();
-    let Err(super::BuildError::Presentation(build)) = super::compile_presented_app(app, None)
+    let Err(super::BuildError::Presentation(build)) =
+        super::compile_presented_app(app, None, false)
     else {
         panic!("a world has no wake reader");
     };
@@ -815,7 +816,7 @@ fn route_heights_select_the_first_detent_and_a_dedicated_host() {
     let config = super::MacosAppConfig::defaults_for("Sheet");
     for (text, sized) in [(source, true), (plain.as_str(), false)] {
         fs::write(dir.join("app.contract"), text).unwrap();
-        let app = super::compile_presented_app(dir, None).unwrap();
+        let app = super::compile_presented_app(dir, None, false).unwrap();
         for release in [true, false] {
             let selected = super::select_for_plan(&app.plan, &config, release);
             assert!(selected.route_sheets && !selected.dialogs);
@@ -843,7 +844,7 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
     let mut account = None;
     for name in ["notes/release", "hello", "notes", "notes/fixtures/local"] {
         let dir = root().join("apps").join(name);
-        let app = compile_presented_app(&dir, None).unwrap();
+        let app = compile_presented_app(&dir, None, false).unwrap();
         let expected = name == "notes/release";
         for release in [false, true] {
             let mut config = MacosAppConfig::load(&dir).unwrap();
@@ -1146,7 +1147,7 @@ component Panel(shown: bool)
 "#,
     )
     .unwrap();
-    let error = super::compile_presented_app(dir.path(), None)
+    let error = super::compile_presented_app(dir.path(), None, false)
         .err()
         .expect("the sheet property needs a dialog");
     assert!(error.to_string().contains("navigationDetent"), "{error}");

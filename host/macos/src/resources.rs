@@ -29,7 +29,7 @@ pub(crate) struct Resources {
     rows: Vec<(Mapping, Tree)>,
 }
 
-fn mappings(app_dir: &Path) -> Result<Vec<Mapping>, String> {
+fn mappings(app_dir: &Path, allow_helper: bool) -> Result<Vec<Mapping>, String> {
     let path = app_dir.join("app.json");
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -56,6 +56,7 @@ fn mappings(app_dir: &Path) -> Result<Vec<Mapping>, String> {
             source_name(name).map_err(|e| format!("{field}.from {from:?}: {e}"))?;
         }
         if let Some(name) = mapping.helper() {
+            reject_if!(!allow_helper => crate::build::HELPER_SIGNING.into());
             reject_if!(helper || name.starts_with('.') || name.contains('/') || component(name).is_err() =>
                 "{field}.to {:?}: use one flat Helpers/<name> destination", mapping.to);
             helper = true;
@@ -69,11 +70,13 @@ fn mappings(app_dir: &Path) -> Result<Vec<Mapping>, String> {
 }
 
 pub(crate) fn declares_helper(app_dir: &Path) -> Result<bool, String> {
-    Ok(mappings(app_dir)?.iter().any(|m| m.helper().is_some()))
+    Ok(mappings(app_dir, true)?
+        .iter()
+        .any(|m| m.helper().is_some()))
 }
 
-pub(crate) fn plan(app_dir: &Path) -> Result<Resources, String> {
-    let rows = mappings(app_dir)?;
+pub(crate) fn plan(app_dir: &Path, allow_helper: bool) -> Result<Resources, String> {
+    let rows = mappings(app_dir, allow_helper)?;
     if rows.is_empty() {
         return Ok(Resources::default());
     }
@@ -255,13 +258,14 @@ mod files {
     pub(super) struct Tree {
         id: Identity,
         children: Vec<(String, Tree)>,
+        header: Option<Box<[u8]>>,
     }
 
     pub(super) fn inspect(app: &Path, from: &str, helper: bool) -> io::Result<Tree> {
         use exact_toolchain_api::macho::{verify_slice, MachoPolicy, CPU_TYPE_ARM64};
-        use io::{Error, Read};
-        let mut file = resolve(app, from)?;
-        let tree = Tree::inspect(&file, helper)?;
+        use io::Error;
+        let file = resolve(app, from)?;
+        let mut tree = Tree::inspect(&file, helper)?;
         if helper {
             let config = crate::MacosAppConfig::load(app).map_err(Error::other)?;
             let mut minimum_os = [0; 3];
@@ -270,21 +274,34 @@ mod files {
                 *minimum_os.get_mut(i).ok_or_else(invalid)? =
                     part.parse().map_err(|_| invalid())?;
             }
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)?;
-            let policy = MachoPolicy::MacHelper { minimum_os };
+            let bytes = tree.helper_header(&file)?;
+            let policy = MachoPolicy::MacHelper {
+                minimum_os,
+                file_len: tree.id.3,
+            };
             verify_slice(CPU_TYPE_ARM64, &bytes, from, policy).map_err(|e| {
+                let detail = e
+                    .reason
+                    .strip_prefix(&format!("{from}: "))
+                    .unwrap_or(&e.reason);
                 Error::other(format!(
-                    "{}. Use a self-contained arm64 macOS executable. {}",
-                    e.reason,
+                    "{detail}. To use a self-contained arm64 macOS executable, {}",
                     e.remedy.unwrap_or_default()
                 ))
             })?;
+            tree.header = Some(bytes.into_boxed_slice());
         }
         Ok(tree)
     }
 
     impl Tree {
+        pub(super) fn helper_header(&self, file: &File) -> io::Result<Vec<u8>> {
+            let bytes = exact_toolchain_api::macho::mac_helper_header(file)?;
+            reject_if!(identity(&file.metadata()?) != self.id =>
+                io::Error::other("helper source changed, rebuild with stable inputs"));
+            Ok(bytes)
+        }
+
         fn inspect(file: &File, helper: bool) -> io::Result<Self> {
             let metadata = file.metadata()?;
             reject_if!(helper && (!metadata.is_file() || metadata.mode() & 0o100 == 0) =>
@@ -300,7 +317,11 @@ mod files {
                 return Err(io::Error::other("use ordinary files without hard links"));
             }
             let id = identity(&metadata);
-            Ok(Self { id, children })
+            Ok(Self {
+                id,
+                children,
+                header: None,
+            })
         }
 
         fn copy(&self, mut input: File, parent: &File, name: &str) -> io::Result<()> {
@@ -319,7 +340,16 @@ mod files {
             } else {
                 let flags = OPEN | OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
                 let mut out = File::from(openat(parent, name, flags, Mode::RUSR | Mode::WUSR)?);
-                reject_if!(io::copy(&mut input, &mut out)? != current.len() => changed());
+                // Pin the validated commands even if a same-size rewrite shares a timestamp.
+                let prefix = if let Some(header) = self.header.as_deref() {
+                    use io::Write;
+                    reject_if!(self.helper_header(&input)? != header => changed());
+                    out.write_all(header)?;
+                    header.len() as u64
+                } else {
+                    0
+                };
+                reject_if!(prefix + io::copy(&mut input, &mut out)? != current.len() => changed());
                 out.set_permissions(fs::Permissions::from_mode(current.mode() & 0o777))?;
             }
             reject_if!(identity(&input.metadata()?) != self.id => changed());

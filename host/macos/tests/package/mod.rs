@@ -75,6 +75,9 @@ fn check_damaged_bundle(build_image: bool) {
     let executable = bundle.join("Contents/MacOS/Sample");
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
     fs::copy("/usr/bin/true", &executable).unwrap();
+    let helpers = bundle.join("Contents/Helpers");
+    fs::create_dir(&helpers).unwrap();
+    fs::copy("/usr/bin/true", helpers.join("tool")).unwrap();
     let plist = bundle.join("Contents/Info.plist");
     fs::write(
         &plist,
@@ -125,6 +128,8 @@ fn check_damaged_bundle(build_image: bool) {
     }
     let image = fs::read(&dmg).unwrap();
     assert!(!image.is_empty());
+    let why = package_dmg(&product, dir.path(), Some("Example")).unwrap_err();
+    assert!(why.contains("sign the app and helper together"), "{why}");
     fs::write(plist, b"invalid").unwrap();
     let failure = package_dmg(&product, dir.path(), None).unwrap_err();
     assert!(failure.contains("verify signature"), "{failure}");
