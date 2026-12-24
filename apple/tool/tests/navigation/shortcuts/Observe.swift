@@ -3,6 +3,10 @@ import XCTest
 final class Observe: XCTestCase {
   @MainActor func testFullscreenKeys() {
     let app = XCUIApplication(bundleIdentifier: "org.exact.shortcuts")
+    // In portrait, the Format menu that follows a text edit pushes Study into the bar's
+    // overflow menu.
+    XCUIDevice.shared.orientation = .landscapeLeft
+    defer { XCUIDevice.shared.orientation = .portrait }
     if #available(iOS 27, *) { XCUIDevice.shared.press(.home) }
     app.launch()
     let count = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Count '"))
