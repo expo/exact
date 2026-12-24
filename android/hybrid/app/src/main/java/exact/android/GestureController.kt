@@ -1202,6 +1202,7 @@ class GestureController(
     private fun stopAnimation() {
         if (animating) {
             animating = false
+            lastFrameS = 0.0
             Choreographer.getInstance().removeFrameCallback(frameCallback)
         }
     }

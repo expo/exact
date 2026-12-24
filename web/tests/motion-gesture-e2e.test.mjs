@@ -231,8 +231,13 @@ test('reduced motion skips swipe returns without changing tracking, commits or a
   const saved = {files: globalThis.__files, media: globalThis.matchMedia};
   globalThis.__files = () => wasmBytes;
   const sessions = [];
-  async function card(reduced, explicit = false) {
+  async function card(reduced, explicit = false, legacy = false) {
     const media = new EventTarget();
+    if (legacy) {
+      media.addListener = media.addEventListener.bind(media, 'change');
+      media.removeListener = media.removeEventListener.bind(media, 'change');
+      media.addEventListener = media.removeEventListener = undefined;
+    }
     media.matches = reduced;
     globalThis.matchMedia = () => media;
     const el = makeFakeElement(1);
@@ -266,7 +271,7 @@ test('reduced motion skips swipe returns without changing tracking, commits or a
     };
   }
   try {
-    const a = await card(false), b = await card(false);
+    const a = await card(false), b = await card(false, false, true);
     a.set(true);
     expect(a.read()[0]).toBe(40);
     a.release(90);
@@ -292,5 +297,20 @@ test('reduced motion skips swipe returns without changing tracking, commits or a
     for (const session of sessions) session.close();
     globalThis.__files = saved.files;
     globalThis.matchMedia = saved.media;
+  }
+});
+
+test('motion can open and close with a static media query or an empty module', async () => {
+  const {matchMedia, __files} = globalThis;
+  try {
+    globalThis.matchMedia = () => ({matches: true});
+    globalThis.__files = () => wasmBytes;
+    (await engine()).close();
+    globalThis.matchMedia = () => Object.assign(new EventTarget(), {matches: true});
+    globalThis.__files = () => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+    (await engine()).close();
+  } finally {
+    globalThis.matchMedia = matchMedia;
+    globalThis.__files = __files;
   }
 });

@@ -261,6 +261,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         None,
         &mut gestures,
     );
+    gestures.push(root.join("android/shell/tests/jvm/android/os/Build.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/stubs/android/graphics/Matrix.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/stubs/android/widget/OverScroller.java"));
     gestures.push(

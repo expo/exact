@@ -5,7 +5,9 @@ public final class Choreographer {
         void doFrame(long nanos);
     }
 
-    public static Choreographer getInstance() { return new Choreographer(); }
-    public void postFrameCallback(FrameCallback callback) {}
-    public void removeFrameCallback(FrameCallback callback) {}
+    private static final Choreographer instance = new Choreographer();
+    public static Choreographer getInstance() { return instance; }
+    public final java.util.ArrayDeque<FrameCallback> pending = new java.util.ArrayDeque<>();
+    public void postFrameCallback(FrameCallback callback) { pending.add(callback); }
+    public void removeFrameCallback(FrameCallback callback) { pending.remove(callback); }
 }

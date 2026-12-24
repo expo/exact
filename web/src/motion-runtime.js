@@ -158,12 +158,14 @@ export async function engine({
   };
 
   const setStill = (still) => {
+    if (!w.m_set_still) return;
     w.m_set_still(still ? 1 : 0);
     if (still) applyBatch(lower());
   };
-  const preference = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const preference = w.m_set_still && globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
   const motionChanged = () => setStill(preference.matches);
-  preference?.addEventListener('change', motionChanged);
+  if (preference?.addEventListener) preference.addEventListener('change', motionChanged);
+  else preference?.addListener?.(motionChanged);
   if (preference?.matches) w.m_set_still(1);
 
   const num = (v, d) => {
@@ -488,7 +490,8 @@ export async function engine({
       }
     },
     close() {
-      preference?.removeEventListener('change', motionChanged);
+      if (preference?.removeEventListener) preference.removeEventListener('change', motionChanged);
+      else preference?.removeListener?.(motionChanged);
       for (const id of [...gpDetachers.keys()]) {
         for (const d of [...(gpDetachers.get(id) ?? [])]) d();
       }
