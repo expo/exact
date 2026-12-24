@@ -245,16 +245,7 @@ fn emit(
             asm.simple(Opcode::None);
             Ty::Option(Box::new(Ty::Unknown))
         }
-        // `[a, b]` (LLP 1088 §9.1): the items, then `List n`.
-        Expr::List(items, span) => {
-            let mut item = Ty::Unknown;
-            for x in items {
-                let t = compile(l, asm, x, scope, locals)?;
-                item = item.unify(&t).unwrap_or(Ty::Unknown);
-            }
-            asm.list(members(items.len(), *span)?);
-            Ty::List(Box::new(item))
-        }
+        Expr::List(items, span) => compile_list(l, asm, items, *span, scope, locals)?,
         Expr::Some(inner, _) => {
             if let Some(chain) = l.types.shapes.expand_optional_chain(inner) {
                 return compile(l, asm, &chain, scope, locals);
@@ -266,36 +257,7 @@ fn emit(
         Expr::Template(parts, _) => compile_template(l, asm, parts, scope, locals)?,
         Expr::Ident(name, span) => return compile_name(l, asm, name, *span, scope),
         Expr::Member(obj, field, span) => {
-            if let Some(site) = l.types.shapes.write_id_site(e) {
-                let Some(local) = scope.write_id(site) else {
-                    return err(
-                        "lower-unknown-name",
-                        "read a write result's `id` after a named origin `add` in the same action block",
-                        obj.span(),
-                    );
-                };
-                asm.load_local(local as u16);
-                return Ok(Ty::String);
-            }
-            let t = compile(l, asm, obj, scope, locals)?;
-            if field == "detail" && matches!(&t, Ty::Record(shape) if shape == "MouseEvent") {
-                if let Some(sites) = &mut l.sites {
-                    sites.mouse_detail.get_or_insert(*span);
-                }
-            }
-            let Some((index, ty)) = l.types.shapes.member(&t, field) else {
-                let Ty::Record(shape) = t else {
-                    return err("lower-not-a-record", format!("`{t}` has no fields"), *span);
-                };
-                return err(
-                    "lower-unknown-field",
-                    format!("`{shape}` has no field `{field}`"),
-                    *span,
-                );
-            };
-            let ty = ty.clone();
-            asm.field(field_operand(index, field, *span)?);
-            ty
+            compile_member(l, asm, e, obj, field, *span, ValueScope(scope, locals, motion))?
         }
         Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, ValueScope(scope, locals, motion)),
         Expr::RecordUpdate { base, fields, span } => {
@@ -375,12 +337,7 @@ fn emit(
             name, value, body, ..
         } => compile_let(l, asm, name, value, body, ValueScope(scope, locals, motion))?,
         Expr::Typed(value, ty, span) => {
-            let t = compile_value(l, asm, value, scope, locals, motion)?;
-            contract_types::ascribe(&t, value, ty, &l.types.shapes, *span, scope).map_err(|e| LowerError {
-                id: e.id,
-                message: e.message,
-                span: e.span,
-            })?
+            compile_typed(l, asm, value, ty, *span, ValueScope(scope, locals, motion))?
         }
         Expr::Arrow { span, .. } => {
             return err(
@@ -389,6 +346,84 @@ fn emit(
                 *span,
             )
         }
+    })
+}
+
+/// `[a, b]` (LLP 1088 §9.1): the items, then `List n`.
+#[inline(never)]
+fn compile_list(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    items: &[Expr],
+    span: Span,
+    scope: &Scope,
+    locals: &mut u16,
+) -> Result<Ty, LowerError> {
+    let mut item = Ty::Unknown;
+    for x in items {
+        let t = compile(l, asm, x, scope, locals)?;
+        item = item.unify(&t).unwrap_or(Ty::Unknown);
+    }
+    asm.list(members(items.len(), span)?);
+    Ok(Ty::List(Box::new(item)))
+}
+
+#[inline(never)]
+fn compile_member(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    e: &Expr,
+    obj: &Expr,
+    field: &str,
+    span: Span,
+    ValueScope(scope, locals, _): ValueScope<'_>,
+) -> Result<Ty, LowerError> {
+    if let Some(site) = l.types.shapes.write_id_site(e) {
+        let Some(local) = scope.write_id(site) else {
+            return err(
+                "lower-unknown-name",
+                "read a write result's `id` after a named origin `add` in the same action block",
+                obj.span(),
+            );
+        };
+        asm.load_local(local as u16);
+        return Ok(Ty::String);
+    }
+    let t = compile(l, asm, obj, scope, locals)?;
+    if field == "detail" && matches!(&t, Ty::Record(shape) if shape == "MouseEvent") {
+        if let Some(sites) = &mut l.sites {
+            sites.mouse_detail.get_or_insert(span);
+        }
+    }
+    let Some((index, ty)) = l.types.shapes.member(&t, field) else {
+        let Ty::Record(shape) = t else {
+            return err("lower-not-a-record", format!("`{t}` has no fields"), span);
+        };
+        return err(
+            "lower-unknown-field",
+            format!("`{shape}` has no field `{field}`"),
+            span,
+        );
+    };
+    let ty = ty.clone();
+    asm.field(field_operand(index, field, span)?);
+    Ok(ty)
+}
+
+#[inline(never)]
+fn compile_typed(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    value: &Expr,
+    ty: &contract_syntax::TypeExpr,
+    span: Span,
+    ValueScope(scope, locals, motion): ValueScope<'_>,
+) -> Result<Ty, LowerError> {
+    let t = compile_value(l, asm, value, scope, locals, motion)?;
+    contract_types::ascribe(&t, value, ty, &l.types.shapes, span, scope).map_err(|e| LowerError {
+        id: e.id,
+        message: e.message,
+        span: e.span,
     })
 }
 
@@ -545,6 +580,50 @@ fn compile_call(
     if name == "formatId" && !l.fns.contains_key(name) {
         return crate::tagged_enums::compile_format_id(l, asm, args, span, scope, locals);
     }
+    if name == "splitCollapsed" && !l.fns.contains_key(name) {
+        let [_, Expr::Str(route, _)] = args else {
+            return err(
+                "type-argument",
+                "splitCollapsed needs a literal split name",
+                span,
+            );
+        };
+        // Share a synchronous source across components and visits. The reader is
+        // qualified by its record shape even when a host loads a plan directly.
+        let Some(&index) = l.types.shapes.route_splits.get(route) else {
+            return err(
+                "type-argument",
+                "splitCollapsed needs a declared split",
+                span,
+            );
+        };
+        if let Some(sites) = &mut l.sites {
+            sites.split_read.get_or_insert(span);
+        }
+        let name = format!("{}:{index}", exact_plan::Plan::SPLIT_READ);
+        let plan = l.b.plan();
+        let existing = plan.resources.iter().position(|r| plan.str(r.name) == name);
+        let id = if let Some(i) = existing {
+            exact_plan::ResourcesId(i as u32)
+        } else {
+            let has_source = plan
+                .sources
+                .iter()
+                .any(|s| plan.str(s.name) == "exactViewport");
+            let boolean = l.ty_id(&Ty::Bool)?;
+            let ty = l.b.record(
+                exact_plan::Plan::SPLIT_READ,
+                &[(&index.to_string(), boolean)],
+            );
+            if !has_source {
+                l.b.source("exactViewport", &[], ty);
+            }
+            l.b.resource(&name, "exactViewport", &[], ty, None)
+        };
+        asm.load_resource(id);
+        asm.field(0);
+        return Ok(Ty::Bool);
+    }
     if name == "path" && !l.fns.contains_key(name) {
         return l.compile_path(asm, args, span, scope, locals);
     }
@@ -643,7 +722,7 @@ fn compile_call(
         };
         return Ok(Ty::Bool);
     }
-    if contract_types::records::is_record_call(name, &l.types.shapes) {
+    if contract_types::records::builds_record(name, args, span, scope, &l.types.shapes) {
         return record(l, asm, name, args, scope, locals);
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {

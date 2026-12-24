@@ -279,10 +279,11 @@ internal class ExactDialogHost(
 
     private var pendingThemeRebuild: Boolean = false
 
-    fun onThemeChanged(darkMode: Boolean) {
+    fun onThemeChanged(darkMode: Boolean, syncingDialogs: Boolean) {
         // Insets and local scroll can run before sync rebuilds the alerts.
         lastDarkMode = darkMode
         pendingThemeRebuild = true
+        if (syncingDialogs) return
         for ((id, held) in presented) {
             if (held.isAlert) continue
             held.sheetCanvas?.let { cv ->
@@ -715,8 +716,8 @@ internal class ExactDialogHost(
                                 record.cancelRunnable?.let { record.sheetCard.removeCallbacks(it) }
                                 record.cancelRunnable = null
                             }
-                            if (pb.onStarted(edge, !ValueAnimator.areAnimatorsEnabled(), isTopmost && record.spec.closedby != 0)) {
-                                record.sheetCanvas?.cancelActiveInteractionForPredictiveBack()
+                            val dismissable = isTopmost && record.spec.closedby != 0
+                            if (pb.startOnCanvas(record.sheetCanvas, edge, !ValueAnimator.areAnimatorsEnabled(), dismissable)) {
                                 applySheetPredictiveBackFrame(record)
                             } else if (!pb.isActive) {
                                 resetSheetPredictiveBackVisuals(record)
@@ -740,7 +741,7 @@ internal class ExactDialogHost(
                                 resetSheetPredictiveBack(record)
                                 return@create
                             }
-                            val token = pb.onInvoked()
+                            val token = pb.invokeOnCanvas(record.sheetCanvas)
                             if (token == 0L) {
                                 if (!pb.isActive) resetSheetPredictiveBackVisuals(record)
                                 return@create
@@ -1109,7 +1110,7 @@ internal class ExactDialogHost(
                 r != null && presented[spec.node] === r && detentState?.canDismiss == true &&
                     r.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
             },
-            isBlockedByPredictiveBack = { recordRef?.predictiveBack?.isActive == true },
+            isBlockedByPredictiveBack = { recordRef?.predictiveBack?.blocksInteraction == true },
             resolveStopsPx = {
                 val n = scene.nodes[spec.node]
                 detentState?.resolveStopsPx(n?.height ?: 0f, availableHeight(), density) ?: IntArray(0)

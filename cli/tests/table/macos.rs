@@ -430,3 +430,68 @@ fn macos_workspace_refusals_locate_the_authored_declaration() {
         }
     }
 }
+
+#[test]
+fn workspace_type_selection_refusals_name_the_attribute_and_remedy() {
+    let files: Files = &[
+        (
+            "app.json",
+            br#"{"name":"Words","app":{"name":"Words","id":"org.example.words"}}"#,
+        ),
+        (
+            "app.contract",
+            b"component App:\n  view:\n    button \"Word\" -exact-type-select=\"kyou\"\n",
+        ),
+    ];
+    for host in ["macos", "ios", "android", "linux", "web"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 1, "{host}: {:?}", out.findings);
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("-exact-type-select")
+                    && (d.message.contains("visible search text")
+                        || d.expected
+                            .as_deref()
+                            .is_some_and(|s| s.contains("visible search text")))),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn macos_helper_plans_require_a_signed_direct_release() {
+    let files: Files = &[
+        ("app.json", br#"{"app":{"id":"org.example.client","name":"Client"},"host":{"macos":{"resources":[{"from":"speech","to":"Helpers/speech"}]}}}"#),
+        ("app.contract", br#"component App:
+  view:
+    column height=40 overflow-y="auto":
+      view height=80
+"#),
+    ];
+    let refusal = "host.macos.resources with a helper requires exact build macos --release --profile direct without --unsigned";
+    for flags in ["", "--release --unsigned", "--release --profile app-store"] {
+        let (plan, _) = run(&format!("exact build macos --plan {flags}"), files);
+        assert_eq!(plan.result["state"], "blocked", "{plan:?}");
+        assert_eq!(plan.result["blockers"][0], refusal);
+    }
+    let (plan, _) = run("exact build macos --plan --release --profile direct", files);
+    assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+    for (command, prefix) in [("exact check macos", ""), ("exact check", "[macos] ")] {
+        for flags in [
+            "--unsigned",
+            "--profile app-store",
+            "--release --profile app-store",
+        ] {
+            let (check, _) = run(&format!("{command} {flags}"), files);
+            let messages: Vec<_> = check.findings.iter().map(|d| d.message.as_str()).collect();
+            assert_eq!(
+                messages,
+                [format!("{prefix}{refusal}")],
+                "{command} {flags}"
+            );
+            assert_eq!(check.result["errors"], 1);
+        }
+    }
+}

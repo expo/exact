@@ -6,17 +6,18 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 #[test]
-fn reduced_motion_is_known_when_the_first_state_is_initialized() {
+fn window_preferences_are_known_when_the_first_state_is_initialized() {
     let plan = contract::compile(
-        r#"type Media = { prefersReducedMotion: bool }
+        r#"type Media = { prefersReducedMotion: bool, prefersColorScheme: string }
 component App:
   resource media = exactViewport() as shape Media
   view:
-    Intro(still=media.prefersReducedMotion)
-component Intro(still: bool):
+    Intro(still=media.prefersReducedMotion, scheme=media.prefersColorScheme)
+component Intro(still: bool, scheme: string):
   state launch = still
+  state initial = scheme
   view:
-    text (launch ? "still" : "animate")
+    text `${initial}:${launch ? "still" : "animate"}`
 "#,
     )
     .unwrap()
@@ -27,8 +28,13 @@ component Intro(still: bool):
         font: 16.,
     };
     let app = super::AndroidApp::from_bytes(&plan).unwrap();
-    for (reduced_motion, expected) in [(true, "still"), (false, "animate")] {
+    for (dark, reduced_motion, expected) in [
+        (true, true, "dark:still"),
+        (false, false, "light:animate"),
+        (true, false, "dark:animate"),
+    ] {
         let inputs = || crate::BootInputs {
+            dark,
             reduced_motion,
             ..Default::default()
         };
@@ -123,6 +129,7 @@ component App:
     )
     .unwrap();
     let mut session = open_with_kept(&Store::default(), &plan, None);
+    assert!(session.set_dark(true));
     let mut sample = session.engine().viewport_sample();
     sample.preferences = 16 | 2;
     sample.safe_area.top = 24.;
@@ -138,6 +145,12 @@ component App:
         );
         sample.preferences = 16 | 2 | u32::from(reduced);
         assert_eq!(session.engine().viewport_sample(), sample);
+        for dark in [false, true] {
+            assert!(session.set_dark(dark));
+            sample.preferences ^= 16;
+            assert_eq!(session.engine().viewport_sample(), sample);
+            session.take_and_acknowledge_delta().unwrap();
+        }
         assert!(!session.set_reduced_motion(reduced, 0));
         assert!(session.take_delta().is_none());
     }
@@ -318,20 +331,37 @@ fn a_row_reveal_keeps_urls_for_acknowledgement_and_command_only_turns() {
     assert_eq!(session.open_urls.1, urls);
 }
 
-#[cfg(not(exact_android_open_url))]
 #[test]
-fn android_open_url_needs_the_bridge_at_boot() {
-    let source = "component App\n  action go\n    openURL(\"https://example.com\")\n  view\n    button press=go\n      text \"Open\"\n";
-    let plan = contract::compile(source).unwrap().encode();
-    let viewport = Viewport {
-        width: 390.,
-        height: 844.,
-        font: 16.,
-    };
-    let error = Session::boot(&plan, 1, viewport, Default::default(), crate::FixedMeasure)
-        .err()
-        .expect("opened a URL plan without its host bridge");
-    assert!(error.contains("exact_android_open_url"), "{error}");
+fn action_commands_need_their_bridges_at_boot() {
+    for (command, linked, flag) in [
+        (
+            r#"haptic("success")"#,
+            cfg!(exact_android_haptics),
+            "exact_android_haptics",
+        ),
+        (
+            r#"openURL("https://example.com")"#,
+            cfg!(exact_android_open_url),
+            "exact_android_open_url",
+        ),
+    ] {
+        let source = format!(
+            "component App\n  action go\n    {command}\n  view\n    button \"Go\" press=go\n"
+        );
+        let plan = contract::compile(&source).unwrap().encode();
+        let viewport = Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        };
+        let session = Session::boot(&plan, 1, viewport, Default::default(), crate::FixedMeasure);
+        if linked {
+            session.unwrap();
+        } else {
+            let error = session.err().expect("booted without a command bridge");
+            assert!(error.contains(flag), "{error}");
+        }
+    }
 }
 
 #[cfg(exact_android_open_url)]
@@ -802,5 +832,74 @@ fn the_product_must_link_every_reachable_markup_mode() {
                 Some("Rebuild the Android host with Markdown for this plan.")
             );
         }
+    }
+}
+
+#[test]
+fn restored_roles_keep_the_android_link_description() {
+    for role in ["kind", "displayRole"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state kind = "button" persist
+  derive displayRole = kind
+  view:
+    text "Details" role={role} testId="details"
+"#
+        ))
+        .unwrap();
+        let store = Store::default();
+        store
+            .lock()
+            .unwrap()
+            .insert("kind".into(), r#""link""#.into());
+        let mut host = open_with_kept(&store, &plan, None);
+        host.take_and_acknowledge_delta().unwrap();
+        let snapshot = host.snapshot();
+        assert!(
+            snapshot
+                .all_reading_order()
+                .into_iter()
+                .any(|id| snapshot.role(id) == Some(exact_scene::Role::Link)),
+            "{role}"
+        );
+        assert!(exact_core_link::plan_uses_link_role(&plan), "{role}");
+    }
+}
+
+#[cfg(all(exact_native, exact_hrefs))]
+#[test]
+fn a_restored_destination_selects_and_reaches_the_external_launcher() {
+    for url in ["destination", "saved"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state destination = "/home" persist
+  derive saved = destination
+  view:
+    link href={url}:
+      text "Details"
+"#
+        ))
+        .unwrap();
+        let store = Store::default();
+        store
+            .lock()
+            .unwrap()
+            .insert("destination".into(), r#""https://example.com/help""#.into());
+        assert!(exact_core_link::plan_uses_hrefs(&plan), "{url}");
+        let mut host = open_with_kept(&store, &plan, None);
+        host.take_and_acknowledge_delta().unwrap();
+        let scene = host.snapshot();
+        let node = scene
+            .all_reading_order()
+            .into_iter()
+            .find(|&id| scene.role(id) == Some(exact_scene::Role::Link))
+            .unwrap();
+        let generation = scene.item(node).unwrap().node.generation;
+        let revision = scene.header.revision;
+        assert_eq!(
+            host.press_or_external_href(revision, node, generation, 10)
+                .as_deref(),
+            Some("https://example.com/help")
+        );
     }
 }
