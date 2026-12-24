@@ -240,11 +240,7 @@ internal class ExactNativeViewHost private constructor(
         val (inside, outside) = bindings.values.filter { !it.isHidden && it.instance != null }
             .partition { scene.isWithin(it.nodeId, scroller) }
         return inside.any { row ->
-            resolveFactory(row.tag).requiresSeparateSurface() || outside.any { over ->
-                over.leftPx < row.leftPx + row.widthPx && row.leftPx < over.leftPx + over.widthPx &&
-                    over.topPx < row.topPx + row.heightPx && row.topPx < over.topPx + over.heightPx &&
-                    rootLayout.indexOfChild(over.viewport) > rootLayout.indexOfChild(row.viewport)
-            }
+            resolveFactory(row.tag).requiresSeparateSurface() || outside.any(row::liesUnder)
         }
     }
 
@@ -668,7 +664,6 @@ internal class ExactNativeViewHost private constructor(
             canvasView.nativeViewPreLayerPunch = null
             canvasView.nativeViewPunchClipOut = null
             canvasView.hasVisibleNativeViewAt = null
-            canvasView.edges.behind = emptyList()
             canvasView.setOnGenericMotionListener(null)
             accessibilityManager?.removeAccessibilityStateChangeListener(accessibilityStateListener)
         } catch (t: Throwable) {
@@ -972,6 +967,7 @@ internal class ExactNativeViewHost private constructor(
         val topPx = (projection.topDp * density).roundToInt()
         val widthPx = (projection.widthDp * density).roundToInt().coerceAtLeast(1)
         val heightPx = (projection.heightDp * density).roundToInt().coerceAtLeast(1)
+        binding.shown = projection
         binding.leftPx = leftPx
         binding.topPx = topPx
         binding.widthPx = widthPx

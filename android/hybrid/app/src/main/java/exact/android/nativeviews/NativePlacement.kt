@@ -153,6 +153,7 @@ internal class NativeBinding(
     var instance: ExactNativeInstance? = null
     var mountedView: View? = null
     var nonce: Long = 0L
+    var shown: NativeViewProjection? = null
     var leftPx: Int = Int.MIN_VALUE
     var topPx: Int = Int.MIN_VALUE
     var widthPx: Int = -1
@@ -191,6 +192,15 @@ internal class NativeBinding(
         }
     }
 
+    /** Whether [over] shows through the canvas above a visible part of this view. */
+    fun liesUnder(over: NativeBinding): Boolean {
+        val own = shown ?: return false
+        val other = over.shown ?: return false
+        return viewport.z < over.viewport.z &&
+            own.visLeft < other.visRight && other.visLeft < own.visRight &&
+            own.visTop < other.visBottom && other.visTop < own.visBottom
+    }
+
     /** Draw the view in its scroller's recording, which already holds what lies behind it. */
     fun drawInRow(canvas: Canvas, opacity: Float) {
         val w = widthPx.toFloat()
@@ -200,6 +210,8 @@ internal class NativeBinding(
         if (maxOf(rTLPx, rTRPx, rBRPx, rBLPx) > 0.5f) {
             val radii = floatArrayOf(rTLPx, rTLPx, rTRPx, rTRPx, rBRPx, rBRPx, rBLPx, rBLPx)
             canvas.clipPath(Path().apply { addRoundRect(0f, 0f, w, h, radii, Path.Direction.CW) })
+        } else {
+            canvas.clipRect(0f, 0f, w, h)
         }
         container.drawContent(canvas)
         canvas.restoreToCount(save)

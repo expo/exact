@@ -12,5 +12,8 @@ public final class EdgeEffect {
     public boolean isFinished() { return !context.edgeStretched; }
     public void finish() { context.edgeStretched = false; }
     public void setSize(int width, int height) {}
-    public boolean draw(Canvas canvas) { return true; }
+    public boolean draw(Canvas canvas) {
+        if (context.edgeSettles) finish();
+        return !context.edgeSettles;
+    }
 }

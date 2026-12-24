@@ -5,13 +5,11 @@ import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RenderNode
-import android.os.Build
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import exact.android.NativeViewHostTest.addNode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import sun.misc.Unsafe
 
 /** A native view keeps showing while its scroller stretches past the end of its content. */
 internal object NativeStretchTest {
@@ -45,8 +43,8 @@ internal object NativeStretchTest {
         )
     }
 
-    /** A scroller 2 that shows the native view 3, a scroller 4 without one, and maybe a view 5 above them. */
-    private class Page(tag: String, opacity: Float = 1f, over: Boolean = false) {
+    /** A list 2 that shows the native view 3, a list 4 without one, and maybe a view 5 that is drawn later, at [over]. */
+    private class Page(tag: String, opacity: Float = 1f, over: Float? = null, height: Float = H) {
         val context = Context().apply { resources.displayMetrics.density = 1f }
         private val root = FrameLayout(context)
         val canvasView = ExactCanvasView(context).apply { setSizeForTest(W.toInt(), H.toInt()) }
@@ -55,19 +53,21 @@ internal object NativeStretchTest {
 
         init {
             root.addView(canvasView)
-            val views = if (over) intArrayOf(3, 5) else intArrayOf(3)
-            addNode(scene, 1, w = W, h = H, children = if (over) intArrayOf(2, 4, 5) else intArrayOf(2, 4))
-            addNode(scene, 2, parentId = 1, w = W, h = H, opacity = opacity, children = intArrayOf(3))
+            val views = if (over == null) intArrayOf(3) else intArrayOf(5, 3)
+            addNode(scene, 1, w = W, h = H, children = if (over == null) intArrayOf(2, 4) else intArrayOf(2, 4, 5))
+            addNode(scene, 2, parentId = 1, w = W, h = height, opacity = opacity, flags = FLAG_SCROLLS, children = intArrayOf(3))
             addNode(scene, 3, parentId = 2, kind = KIND_NATIVE_VIEW, w = 100f, h = 40f, opacity = opacity).apply {
-                radiusTL = 8f
-                radiusTR = 8f
-                radiusBL = 8f
-                radiusBR = 8f
+                if (over == null) {
+                    radiusTL = 8f
+                    radiusTR = 8f
+                    radiusBL = 8f
+                    radiusBR = 8f
+                }
                 borderTop = 2f
                 borderColorTop = BORDER
             }
-            addNode(scene, 4, parentId = 1, w = W, h = H)
-            if (over) addNode(scene, 5, parentId = 1, kind = KIND_NATIVE_VIEW, x = 50f, w = 100f, h = 40f)
+            addNode(scene, 4, parentId = 1, w = W, h = H, flags = FLAG_SCROLLS)
+            if (over != null) addNode(scene, 5, parentId = 1, kind = KIND_NATIVE_VIEW, x = 50f, y = over, w = 100f, h = 40f)
             scene.roots = intArrayOf(1)
             scene.nativeViewIds = views.toHashSet()
             scene.nativeViewLayoutSeq++
@@ -94,16 +94,21 @@ internal object NativeStretchTest {
 
         /** Whether the view draws behind the canvas, where a hole shows it. */
         fun showsBehind(): Boolean {
-            val viewport = (0 until root.childCount).map(root::getChildAt).filterIsInstance<NativeViewport>().first()
+            val viewports = (0 until root.childCount).map(root::getChildAt).filterIsInstance<NativeViewport>()
+            val viewport = viewports.minBy { it.z }
             if (!viewport.clipToOutline) return true
             val outline = Outline().also { viewport.outlineProvider.getOutline(viewport, it) }
             return outline.right > 0 && outline.bottom > 0
         }
 
-        /** Draw the scroller as the canvas does. Whether the view asked for a hole, and in which canvas. */
+        /** Whether the last frame asked for another. */
+        var more = false
+            private set
+
+        /** Draw the list as the canvas does. Whether the view asked for a hole, and in which canvas. */
         fun draw(canvas: Canvas): Pair<Boolean, Canvas> {
             lateinit var drawn: Pair<Boolean, Canvas>
-            canvasView.edges.draw(canvas, 2, W, H) { target ->
+            more = canvasView.edges.draw(canvas, 2, W, H) { target ->
                 val hole = canvasView.nativeViewPunchClipOut!!(target, 3, 1f, 100f, 40f)
                 drawn = (hole != ExactCanvasView.PUNCH_SKIP_HIDDEN) to target
             }
@@ -117,7 +122,7 @@ internal object NativeStretchTest {
         }
     }
 
-    fun runAll() = atLevel(31) {
+    fun runAll() = SdkLevel.at(31) {
         val page = Page("tile", opacity = 0.5f)
         val rest = HardwareCanvas()
         check(page.draw(rest) == (true to rest) && page.showsBehind()) { "a view at rest shows through a hole" }
@@ -137,11 +142,17 @@ internal object NativeStretchTest {
         }
         check(!page.showsBehind()) { "a view drawn in the stretched content does not show behind the canvas too" }
 
-        page.context.edgeStretched = false
+        page.context.edgeSettles = true
+        check(!page.draw(HardwareCanvas()).first && page.more) { "the last frame of the stretch asks for one more" }
         check(page.draw(rest).first && page.showsBehind()) { "the view shows through its hole again after the stretch" }
 
+        val square = Page("tile", over = 32f, height = 30f).apply { context.edgeStretched = true }
+        check(square.draw(HardwareCanvas()).second.ops.any { it.op == "clipRect" && it.r == 100f && it.b == 40f }) {
+            "a view does not draw outside its box, and one below the list does not keep it still"
+        }
+
         staysStill(Page("surface-tile"), "a view with a surface of its own")
-        staysStill(Page("tile", over = true), "a view that shows through another above the list")
+        staysStill(Page("tile", over = 0f), "a view that shows through another above the list")
     }
 
     /** [page] pulls the list of a view that must stay behind the canvas. Its other list still stretches. */
@@ -154,21 +165,5 @@ internal object NativeStretchTest {
         check(page.draw(still) == (true to still) && still.layers.isEmpty()) { "$what shows through a hole" }
         check(page.showsBehind()) { "$what stays behind the canvas" }
         check(!page.canvasView.edges.active) { "$what: the pull has nothing left to draw" }
-    }
-
-    /** The JVM's android.jar reports a level that has no stretch. */
-    private fun atLevel(level: Int, body: () -> Unit) {
-        val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
-        val sdk = Build.VERSION::class.java.getField("SDK_INT")
-        // Reading it runs the class initializer, which would overwrite the level.
-        val jvm = sdk.getInt(null)
-        @Suppress("DEPRECATION")
-        fun report(level: Int) = unsafe.putInt(unsafe.staticFieldBase(sdk), unsafe.staticFieldOffset(sdk), level)
-        report(level)
-        try {
-            body()
-        } finally {
-            report(jvm)
-        }
     }
 }

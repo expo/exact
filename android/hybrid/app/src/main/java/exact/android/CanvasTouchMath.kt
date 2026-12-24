@@ -352,7 +352,8 @@ internal class ScrollEdges(context: Context) {
             layer.endRecording()
         }
         canvas.drawRenderNode(layer)
-        return more
+        // The frame after the stretch shows the views behind the canvas again.
+        return more || EXACT_HOLES_ENABLED && !active
     }
 
     fun drawEdges(canvas: Canvas, wPx: Float, hPx: Float): Boolean {
