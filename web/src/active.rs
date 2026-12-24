@@ -820,7 +820,12 @@ impl Active {
                         && !symbol
                         && plan.node(NodesId(*node)).node_type == NodeType::Image as u8;
                     let name = if file { "alt" } else { name };
-                    if symbol
+                    if *prop == PropId::AccessibilityRole
+                        && crate::press_keys::auto_index(plan, *node as usize)
+                    {
+                        let stop = crate::press_keys::live_stop();
+                        js.push_str(&format!("{{const role={value};attr(n{node},'role',role);if({stop})attr(n{node},'tabindex','0');else n{node}.removeAttribute('tabindex')}}"));
+                    } else if symbol
                         && crate::projection::props::artwork::hide_when_empty(plan, *node as usize)
                     {
                         js.push_str(&format!("{{const v={value};attr(n{node},'{name}',v);attr(n{node},'aria-hidden',String(v===''))}}"));

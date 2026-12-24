@@ -1051,6 +1051,16 @@ pub(crate) fn expression_scoped(
         }
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;
+    if id == PropId::AccessibilityRole && crate::press_keys::auto_index(plan, site) {
+        match crate::plan::literal_string(plan, code) {
+            Some(role) if crate::press_keys::tab_stop(role) => out.push_str(",tabindex:0"),
+            Some(_) => {}
+            None => {
+                let stop = crate::press_keys::live_stop();
+                out = format!("...((role)=>({{role,tabindex:{stop}?0:null}}))({value})");
+            }
+        }
+    }
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(",'data-exact-own-ink':''");
     }

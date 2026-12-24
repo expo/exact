@@ -379,6 +379,9 @@ pub(crate) fn input_attributes(
     if let Some(name) = crate::press_haptic::marker(plan, id, tag) {
         emit(name, "");
     }
+    if crate::press_keys::widget(plan, &plan.node(id)) {
+        emit("data-exact-press", "");
+    }
 }
 
 /// A text field that writes: a reader receives its edits, or a turn can change
@@ -594,6 +597,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         Some(PropId::AccessibilityRole) => {
             crate::plan::literal_string(plan, b.expr).is_none()
                 && (crate::grouped::part(plan, site).wrapper.is_some()
+                    || crate::press_keys::auto_index(plan, site)
                     || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),

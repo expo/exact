@@ -905,6 +905,14 @@ fn open(
     nodes::input_attributes(plan, site, tag, |name, value| {
         attrs.push_str(&format!(r#" {name}="{value}""#));
     });
+    if node
+        .props
+        .str(PropId::AccessibilityRole)
+        .is_some_and(crate::press_keys::tab_stop)
+        && crate::press_keys::auto_index(plan, site.0 as usize)
+    {
+        attrs.push_str(" tabindex=\"0\"");
+    }
     if census.control_paint.contains_key(&(site.0 as usize)) {
         attrs.push_str(&format!(" data-exact-control=\"{}\"", site.0));
     }

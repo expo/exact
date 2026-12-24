@@ -486,7 +486,12 @@ pub(crate) fn direct_form_runtime() -> String {
         &RowHooks::plain(),
     )
 }
-pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool, early: String) -> String {
+pub(crate) fn runtime_for_plan(
+    plan: &crate::plan::Plan,
+    multi: bool,
+    input: bool,
+    early: String,
+) -> String {
     runtime_for(
         &kinds(plan),
         multi,
@@ -497,6 +502,7 @@ pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool, early: Str
             retired_events: hover(plan),
             root_capture: root_capture(plan),
             modal_keys: modal_keys(plan),
+            press_keys: crate::press_keys::selected(plan),
             layout_pan: layout_pan(plan),
             source_selection: selects_source(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
@@ -828,7 +834,13 @@ fn runtime_for(
     // The attachments finish first.
     out.push_str(&hooks.early_media);
     out.push_str("n.addEventListener(row.event[0],");
-    out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
+    // A short key handler stops propagation implicitly. A stopped key still
+    // gets its default action unless the handler canceled it.
+    if hooks.press_keys && (kinds.contains(&Key) || kinds.contains(&EventKind::Keycapture)) {
+        out.push_str("e=>{run(e);if(e.cancelBubble&&e.type==='keydown')(n.closest('[data-exact-tabs]')??n.getRootNode())._exactPress?.(e)}");
+    } else {
+        out.push_str(choose(hooks.text_input, "run", "e=>{run(e)}"));
+    }
     out.push_str(",row.event[1]==='Capture');}");
     removal + &out
 }
@@ -881,7 +893,7 @@ pub(crate) fn retirement_turn(
 
 /// Keep press/input output byte-identical when a plan reaches no new mechanism.
 pub(crate) fn wire(
-    plan: &Plan,
+    plan: &crate::plan::Plan,
     multi: bool,
     runtime: &str,
     anchor: &str,

@@ -179,3 +179,24 @@ component Item:
     let script = select(&Plan::new(&compiled)).script;
     assert!(script.is_some_and(|s| s.menu));
 }
+
+#[test]
+fn only_a_reachable_non_native_press_selects_widget_keys() {
+    for (body, wanted) in [
+        (r#"button "Add" press=pick"#, false),
+        (r#"link "Open" href="/" press=pick"#, false),
+        (r#"text "Add" role="button""#, false),
+        (
+            "if false:\n        text \"Add\" role=\"button\" press=pick",
+            false,
+        ),
+        (r#"text "Add" role="button" press=pick"#, true),
+        (r#"text "▸" aria-hidden=true press=pick"#, true),
+    ] {
+        let app = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action pick:\n    n = n + 1\n  view:\n    column:\n      {body}\n"
+        )).unwrap();
+        let script = select(&Plan::new(&app)).script;
+        assert_eq!(script.is_some_and(|s| s.press), wanted, "{body}");
+    }
+}
