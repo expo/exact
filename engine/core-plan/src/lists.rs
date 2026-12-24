@@ -944,7 +944,9 @@ fn box_shape<const COMPONENTS: bool>(
     for (site, key, b) in written_styles(p, id) {
         use StyleId::*;
         let refusal = match key {
-            Top | Right | Bottom | Left if root_list && !every_value(p, &b, zero) => {
+            Top | Right | Bottom | Left | InsetInlineStart | InsetInlineEnd
+                if root_list && !every_value(p, &b, zero) =>
+            {
                 "list.root-inset"
             }
             Direction if root_list && !every_value(p, &b, |v| v.as_str() != Some("rtl")) => {
