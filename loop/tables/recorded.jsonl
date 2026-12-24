@@ -1581,3 +1581,4 @@
 {"command":"cargo test -p exact-apple-stamp --test stamp_tests empirical_q1_corpus_count -- --ignored --nocapture","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-apple-stamp --test stamp_tests seeded_template_refuses_unlisted_code","seconds":0.548,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-apple-stamp -- --skip seeded_template_refuses_unlisted_code","seconds":1.007,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-android-tool --lib --test preflight -- --skip native_views::","seconds":2.551,"build_seconds":0.0,"evidence":"apportioned"}
