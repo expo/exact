@@ -299,15 +299,7 @@ pub(crate) fn check_component_expanded(
     // Slots from initializers (may hold `?` inside an option).
     if !c.states.is_empty() {
         let mut scope = state_scope(c, &ct);
-        // A default stands in for a root's inject and can have a narrower type.
-        // Read the authored initializer, where the inject has its declared type.
-        let authored = (expansion.file)
-            .map(|file| &file.components[0])
-            .filter(|root| !c.injects.is_empty() && root.name == c.name);
         for (i, s) in c.states.iter().enumerate() {
-            let s = authored
-                .and_then(|root| root.states.iter().find(|state| state.name == s.name))
-                .unwrap_or(s);
             let t = if i == 0 && owners.is_some() && shapes.routes.is_some() {
                 Ty::Record("Router".into())
             } else if owners

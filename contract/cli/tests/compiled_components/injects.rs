@@ -377,26 +377,46 @@ component Word:
 }
 
 #[test]
-fn a_root_default_reads_as_its_declared_type() {
+fn a_root_default_is_compared_as_its_declared_type() {
     contract::compile(
-        r#"fn first() -> enum<"open", "done"> = "open"
-component App:
+        r#"component App:
   inject:
     filter: string = "all"
-    initial: string = first()
   state status: enum<"open", "done"> = "open"
-  state draft = initial
-  action edit:
-    draft = "custom"
+  action finish:
     status = "done"
   view:
     column:
-      button draft press=edit
+      button status press=finish
       if filter == "all" || status == filter:
         text "Shown"
 "#,
     )
     .unwrap();
+}
+
+#[test]
+fn an_inject_default_reads_as_a_prop_default() {
+    let body = r#"  state ids = initial
+  action grow:
+    ids = [1, 2]
+  view:
+    column:
+      button "Grow" press=grow
+      for n in ids key=n:
+        text n.toString()
+"#;
+    let app = "component App:\n  view:\n    column:\n      Child()\n";
+    let inject = "  inject:\n    initial: number[1] = []\n";
+    let refusals = [
+        format!("{app}component Child(initial: number[1] = []):\n{body}"),
+        format!("{app}component Child:\n{inject}{body}"),
+        format!("component App:\n{inject}{body}"),
+    ]
+    .map(|src| contract::compile(&src).unwrap_err());
+    for refusal in &refusals {
+        assert_eq!(refusal.id, "type-assign", "{refusal}");
+    }
 }
 
 #[test]
@@ -410,30 +430,44 @@ fn a_root_without_a_default_is_told_to_write_one() {
 }
 
 #[test]
-fn a_provided_value_keeps_its_own_type_and_cost() {
-    let src = r#"component App:
+fn a_provided_list_does_not_bound_a_state_it_starts() {
+    contract::compile(
+        r#"component App:
   state ready = false
-  state fallback = "none"
   provide:
     initial = ready ? [1] : []
-    label = none
   view:
     column:
-      text fallback
       Child()
 component Child:
   inject:
     initial: number[1]
-    label: string?
   state ids = initial
   action grow:
     ids = [1, 2]
   view:
     button "Grow" press=grow
-    text (label ?? "unset")
+"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_provided_none_needs_no_derive() {
+    let src = r#"component App:
+  state fallback = "none"
+  provide:
+    label = none
+  view:
+    column:
+      Child(fallback)
+component Child(fallback: string):
+  inject:
+    label: string?
+  view:
+    text (label ?? fallback)
 "#;
-    let plan = contract::compile(src).unwrap();
-    assert!(plan.derives.is_empty());
+    assert!(contract::compile(src).unwrap().derives.is_empty());
 }
 
 #[test]
