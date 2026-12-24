@@ -1073,6 +1073,7 @@ fn state<'a>(plan: &'a Plan, index: u32) -> Checked<&'a exact_plan::SlotsRow> {
     }
     Ok(slot)
 }
+
 pub(crate) const DELAYED_PLACEHOLDER: &str = "null";
 
 pub(crate) fn initial(plan: &Plan, id: u32, census: &mut crate::census::Census) -> String {

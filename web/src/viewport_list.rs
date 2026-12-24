@@ -135,8 +135,8 @@ impl Adoption {
                 "if(!routeLocals.has(identity))routeLocals.set(identity,",
                 concat!(
                     "if(undoLocal&&publishedLocals.has(identity)){const old=publishedLocals.get(identity);",
-                    "if(f===undefined)return old;",
-                    "if(f===false){undoLocal.push(()=>publishedLocals.set(identity,old));publishedLocals.delete(identity);}}"
+                    "if(init===undefined)return old;",
+                    "if(init===false){undoLocal.push(()=>publishedLocals.set(identity,old));publishedLocals.delete(identity);}}"
                 ),
             )?;
         }

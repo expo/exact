@@ -1,5 +1,4 @@
 //! Per-instance arm-local and framed-component state lowering for the static web route runtime.
-use crate::control_emission::choose;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::sources;
@@ -66,18 +65,8 @@ pub(crate) fn instances(
     if plan.facts.cold_region.is_some() {
         return Ok(view);
     }
-    let mut delayed = false;
-    let mut has_constant = false;
-    for slot in plan.slots.iter().filter(|s| s.owner.is_some()) {
-        if sources::delayed(plan, slot) {
-            delayed = true;
-        } else {
-            has_constant = true;
-        }
-        if delayed && has_constant {
-            break;
-        }
-    }
+    let mut locals = plan.slots.iter().filter(|s| s.owner.is_some());
+    let delayed = locals.clone().any(|s| sources::delayed(plan, s));
     let snapshot = slots.snapshot(plan);
     let runtime = kept::instances(plan, development, delayed, startup, slots);
     let own = slots.keeps();
@@ -99,18 +88,26 @@ pub(crate) fn instances(
     }
     if delayed {
         if own {
-            runtime.patch("keptValue(slot,key)", "keptValue(slot,key,f)")?;
+            runtime.patch("keptValue(slot,key)", "keptValue(slot,key,init)")?;
         }
-        // Only a constant local can have a value in the slot array before activation.
-        let fallback = choose(has_constant, "read()[slot]", sources::DELAYED_PLACEHOLDER);
+        // Kept visits and early input replay share the init parameter.
+        // Only constant locals need their original value from the slot array.
+        let (param, fallback) = if own
+            || crate::viewport_list::adoption(plan).locals
+            || locals.any(|s| sources::constant(plan, s))
+        {
+            ("init", "read()[slot]")
+        } else {
+            ("f", sources::DELAYED_PLACEHOLDER)
+        };
         runtime.patch_all(&[
             (
                 "function routeLocal(slot,key){",
-                "function routeLocal(slot,key,f){",
+                &format!("function routeLocal(slot,key,{param}){{"),
             ),
             (
                 "{value:read()[slot]}",
-                &format!("{{value:f?f():{fallback}}}"),
+                &format!("{{value:{param}?{param}():{fallback}}}"),
             ),
         ])?;
     }
