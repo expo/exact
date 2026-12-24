@@ -677,8 +677,7 @@ test('a custom property alone selects the host inset', async () => {
   }
 });
 
-test('an authored progress value leaves the range gradient intact', async () => {
-  const {evaluate} = await propertyPage('range', 'input');
+async function checkGradient({evaluate}) {
   expect(await evaluate(`(() => {
     const input = document.querySelector('input');
     // Resolve the native track's background on the input with the same variables.
@@ -688,6 +687,29 @@ test('an authored progress value leaves the range gradient intact', async () => 
     const style = getComputedStyle(input);
     return [style.getPropertyValue('--progress'), style.backgroundImage.includes('linear-gradient')];
   })()`)).toEqual(['42', true]);
+}
+
+test('an authored progress value leaves the range gradient intact', async () => {
+  await checkGradient(await propertyPage('range', 'input'));
+});
+
+for (const name of ['large', 'surface-repeated']) test(`${name} removes a conditional style on the first action`, async () => {
+  const read = page => page.evaluate(`[...document.querySelectorAll('main>div')].flatMap(node=>{
+    const style=getComputedStyle(node), n=style.getPropertyValue('--n');
+    return n ? [[node.offsetWidth,style.opacity,n]] : [];
+  })`);
+  const initial = Array(50).fill([32, '0.5', '1']);
+  expect(await read(await propertyPage(name, 'button', {cold: true}))).toEqual(initial);
+  const page = await propertyPage(name, 'button');
+  expect(await read(page)).toEqual(initial);
+  await page.evaluate(`{
+    document.querySelector('main>div').style.setProperty('--n','9');
+    document.querySelector('button').click();
+  }`);
+  expect(await read(page)).toEqual([[32, '1', '9'], ...Array(49).fill([32, '1', '1'])]);
+  if (name === 'surface-repeated') {
+    expect(await page.evaluate("document.querySelector('main>div').className")).toBe('');
+  }
 });
 
 test('the URL shell publishes its actual path parameter', async () => {
@@ -730,10 +752,11 @@ test('a viewport list adopts unchanged properties without a first write', async 
   expect(await evaluate('writes')).toBe(0);
 });
 
-test('a sibling route can introduce a live custom property', async () => {
-  const page = await propertyPage('split', 'a');
+test('a sibling route keeps the range gradient and updates its own properties', async () => {
+  const page = await propertyPage('split', 'input');
   await page.evaluate("window.start=document;document.querySelector('a').click()");
-  await fixtureReady(page, 'order', "!!document.querySelector('[data-testid=pane]')");
+  await fixtureReady(page, 'order', "!!document.querySelector('[data-testid=pane] input')");
+  await checkGradient(page);
   expect(await page.evaluate(`(() => {
     const pane=document.querySelector('[data-testid=pane]'), read=()=>getComputedStyle(pane).getPropertyValue('--qty');
     const initial=read();

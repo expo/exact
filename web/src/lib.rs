@@ -1179,8 +1179,12 @@ fn prepare_inner(
     regions::record_policies(&plan, census, &split, &files, &import_map)
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
     if uses_sdui {
-        sdui::publish::attach(&document_files, &mut files)
-            .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
+        sdui::publish::attach(
+            &document_files,
+            &mut files,
+            expr::dataset::has_custom_properties(&plan),
+        )
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
     if !census.edit_only && census.embed.is_none() {
         files.entry("404.html".into()).or_insert_with(|| {

@@ -445,6 +445,40 @@ fn migration_preserves_published_properties_in_slate() {
 }
 
 #[test]
+fn slate_keeps_unread_css_even_when_migration_cannot_inline_it() {
+    for attrs in [
+        r#"--ink="var(--alias)" --alias="var(--ink)""#,
+        r#"--ink="var()""#,
+        r#"--ink="var(1)""#,
+    ] {
+        let source = format!("component App:\n  view:\n    box {attrs}\n");
+        contract::compile(&source).unwrap();
+        assert_eq!(contract::migrate_source(&source).unwrap(), source);
+    }
+}
+
+#[test]
+fn slate_refuses_style_reads_of_computed_and_cyclic_properties() {
+    for attrs in ["--ink=color", r#"--ink="var(--ink)""#] {
+        let source = format!(
+            r#"component App:
+  state color = "red"
+  view:
+    column --ink="blue":
+      box {attrs}:
+        text "Label" color="var(--ink)"
+"#
+        );
+        let error = contract::migrate_source(&source).unwrap_err().remove(0);
+        assert_eq!(error.id, "migrate-scoped-property");
+        assert!(
+            error.message.contains("pass the value of --ink explicitly"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn migration_preserves_module_inputs_in_legacy_files() {
     let source = r#"shape Note
   id: string

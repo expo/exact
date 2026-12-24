@@ -705,7 +705,7 @@ pub(crate) fn recycle_styles(
     // A recycled node changes owners even when both rows have a style attribute.
     windows.after(
         "function windowReuse(node,row){",
-        "if(node._customAttrs||node._row?.attrs.$css||row.attrs.$css)node.removeAttribute('style');node._customStyle=node._customAttrs=node._row=null;",
+        "if(node._customAttrs||row.attrs.$css)node.removeAttribute('style');node._customStyle=node._customAttrs=node._row=null;",
     )?;
     let mut step = crate::bindings::custom_step(plan).to_owned();
     if census.sdui_document {

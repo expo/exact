@@ -105,7 +105,9 @@ Put `#fill { width: var(--slider-progress, 0%) }` in `assets/slider.css` and add
 - Choose the value on the element. Keep the declaration outside `style`, `@media`, state blocks such as `:hover` and parts such as `::backdrop`.
 - Give one CSS value with balanced quotes and brackets. Functions, parentheses, brackets and braces can nest up to 64 levels. Omit `<` and top-level `;`, `}` and `!`. The compiler refuses an invalid literal. The page omits an invalid computed value, including text with a NUL character.
 
-In a Contract style row, `var(--name)` still names a [design token](forma.md). Native hosts check the declaration and omit it from the plan.
+If a component writes `box --badge=tint`, passing `tint="var(--ink)"` leaves `var(--ink)` for the browser to resolve. This also works through an imported component. In a Contract style row, `var(--name)` still names a [design token](forma.md).
+
+Native hosts check the declaration and omit it from the plan.
 
 `contract migrate` preserves declarations in current-format Slate files. In both current and older files it replaces local `var()` reads in Contract styles with the declared literals. It removes the declarations only when converting older syntax to Slate.
 

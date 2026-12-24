@@ -29,7 +29,6 @@ use crate::{tags, LowerError};
 use contract_syntax::{Attr, DesignSource, Expr, File, Node, Span, TemplatePart, ThemeDecl};
 use contract_types::Checked;
 use exact_forma as forma;
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The tokens an app declares, as a `var()` may name them.
 #[derive(Debug, Clone, Default)]
@@ -147,6 +146,13 @@ pub struct Rewritten {
 /// name, refuse and drop each row with another, and write a component
 /// argument that is one such `var()` as the name.
 pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
+    let mut out = rewrite_rows(file, tokens);
+    out.fallbacks.extend(rewrite_inputs(file, tokens));
+    out
+}
+
+/// Resolve style rows before the loader scopes keyframe and motion names.
+pub fn rewrite_rows(file: &mut File, tokens: &Tokens) -> Rewritten {
     let mut out = Rewritten::default();
     for s in file
         .styles
@@ -162,20 +168,32 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
         }
     }
     bindings::rewrite(file, tokens, &mut out);
-    // A `fn`'s or a `derive`'s value that is one `var()` naming a token, through `?:` and `match`, is that token,
-    // as a component's argument is: what reaches a row by a call (`background-color=typeColor(t)`) names it there.
-    let mut refused = None;
-    for f in &mut file.fns {
-        value(&mut f.body, tokens, Mode::Whole, &mut out, &mut refused);
-    }
-    let published = published_inputs(file);
     for c in file.components.iter_mut().chain(file.members.as_mut()) {
-        for d in &mut c.derives {
-            value(&mut d.expr, tokens, Mode::Whole, &mut out, &mut refused);
-        }
-        nodes(&mut c.view, tokens, &mut out, &published);
+        rewrite_element_attrs(&mut c.view, &mut |attrs| rows(attrs, tokens, &mut out));
     }
     out
+}
+
+/// Resolve whole token references after imports have their program names.
+/// A value forwarded to a custom property must reach the browser as CSS.
+pub fn rewrite_inputs(file: &mut File, tokens: &Tokens) -> Vec<(Span, String)> {
+    let published = bindings::published_inputs(file);
+    let mut out = Rewritten::default();
+    let mut rewrite = |e: &mut Expr| {
+        if !published.contains(&e.span()) {
+            value(e, tokens, Mode::Whole, &mut out, &mut None);
+        }
+    };
+    for f in &mut file.fns {
+        rewrite(&mut f.body);
+    }
+    for c in file.components.iter_mut().chain(file.members.as_mut()) {
+        for d in &mut c.derives {
+            rewrite(&mut d.expr);
+        }
+        arguments(&mut c.view, &mut rewrite);
+    }
+    out.fallbacks
 }
 
 /// An app's design as [`Tokens::of`] reads it: `app.forma`'s text, its
@@ -255,10 +273,10 @@ impl<'a> FileTokens<'a> {
     }
 }
 
-fn rewrite_element_attrs(nodes: &mut [Node], write_attrs: &mut impl FnMut(&mut [Attr])) {
+fn rewrite_element_attrs(nodes: &mut [Node], write_attrs: &mut impl FnMut(&mut Vec<Attr>)) {
     for node in nodes {
         if let Node::Element { attrs, .. } = node {
-            write_attrs(attrs.as_mut_slice());
+            write_attrs(attrs);
         }
         for list in node.child_lists_mut() {
             rewrite_element_attrs(list, write_attrs);
@@ -438,46 +456,15 @@ fn call_name(call: &str) -> &str {
     inner.split([',', ')']).next().unwrap_or_default().trim()
 }
 
-type Published = BTreeMap<String, BTreeSet<String>>;
-
-fn published_inputs(file: &File) -> Published {
-    let mut inputs = Published::new();
-    for c in file.components.iter().chain(&file.members) {
-        for node in Node::walk(&c.view) {
-            let Node::Element { tag, attrs, .. } = node else {
-                continue;
-            };
-            for a in attrs
-                .iter()
-                .filter(|a| crate::dataset::custom(tag, &a.name))
-            {
-                contract_syntax::inline::routes::collect_expr_idents(
-                    &a.value,
-                    &mut BTreeSet::new(),
-                    inputs.entry(c.name.clone()).or_default(),
-                );
-            }
-        }
-    }
-    inputs
-}
-
-fn nodes(list: &mut [Node], tokens: &Tokens, out: &mut Rewritten, published: &Published) {
+fn arguments(list: &mut [Node], rewrite: &mut impl FnMut(&mut Expr)) {
     for node in list {
-        match node {
-            Node::Element { attrs, .. } => rows(attrs, tokens, out),
-            Node::Use { name, args, .. } => {
-                let css = published.get(name);
-                for a in args {
-                    if !css.is_some_and(|names| names.contains(&a.name)) {
-                        value(&mut a.value, tokens, Mode::Whole, out, &mut None);
-                    }
-                }
+        if let Node::Use { args, .. } = node {
+            for a in args {
+                rewrite(&mut a.value);
             }
-            _ => {}
         }
-        for list in node.child_lists_mut() {
-            nodes(list, tokens, out, published);
+        for children in node.child_lists_mut() {
+            arguments(children, rewrite);
         }
     }
 }

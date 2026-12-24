@@ -633,7 +633,7 @@ pub(crate) fn script(
     } else if fast_adopt {
         // A matching passive row can skip the first patch entirely.
         adopt_site.push_if(exits, RECORD_EXIT);
-        crate::viewport_list::cold(plan, &adopt_site)?
+        crate::control_emission::parts(crate::viewport_list::COLD, &[("adopt-site", &adopt_site)])?
     } else {
         // Document metadata has no cold child in the keyed pane.
         let head = pick(crate::head::enabled(plan), "if(parent.children.length!==rows.length)rows=rows.filter(row=>!row.attrs?.['data-head']);");

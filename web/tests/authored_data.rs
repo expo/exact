@@ -198,6 +198,12 @@ fn prepare(dir: &Path, manifest: &serde_json::Value, source: &str, development: 
     }
 }
 
+fn index(request: &Build) -> String {
+    let result = build(request);
+    assert_eq!(result.exit_code, 0, "{result:?}");
+    std::fs::read_to_string(request.out.join("index.html")).unwrap()
+}
+
 fn cold_markup(html: &str, phase: usize) -> Result<(), &'static str> {
     let markup = html
         .rsplit_once("<script")
@@ -292,9 +298,7 @@ fn hatch_without_a_web_adapter_preserves_the_document_and_refuses_if_web_is_decl
                 &format!("component App\n  view\n    section{hatch}\n      text \"{MARKERS}\"\n"),
                 development,
             );
-            let result = build(&request);
-            assert_eq!(result.exit_code, 0, "{result:?}");
-            let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+            let html = index(&request);
             // Source ranges include the hatch's spelling in a development publication.
             let comparable = if let Some((prefix, mapped)) = html.split_once("let hostSites=") {
                 let (_, suffix) = mapped.split_once(";const hostStyles=").unwrap();
@@ -407,9 +411,7 @@ fn a_plain_slider_keeps_its_short_variable_names() {
         &RANGE.replace(" --progress=42", ""),
         false,
     );
-    let result = build(&request);
-    assert_eq!(result.exit_code, 0, "{result:?}");
-    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let html = index(&request);
     assert!(html.contains("--progress:attr(data-exact-range-percent"));
 }
 
@@ -426,9 +428,7 @@ fn literal_custom_properties_need_no_manifest_words_or_script() {
 "#,
         false,
     );
-    let result = build(&request);
-    assert_eq!(result.exit_code, 0, "{result:?}");
-    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let html = index(&request);
     assert!(html.contains("--label:&#39;a;b&amp;c&#39;"), "{html}");
     assert!(html.contains("--range:calc(2% + 1px);"));
     assert!(html.contains("--slider-progress:42%;"));
@@ -442,28 +442,37 @@ fn a_component_argument_publishes_the_same_css_as_a_direct_declaration() {
     let request = prepare(
         root.path(),
         &data_manifest(&[], false),
-        r#"component App:
+        r#"use Badge from "./badge.contract"
+component App:
+  derive ink = "var(--ink)"
   view:
     column --direct="var(--ink)":
       Badge(tint="var(--ink)")
-component Badge:
-  props:
-    tint: string
+      Wrapper(tint="var(--ink)")
+      Wrapper(tint=ink)
+component Wrapper(tint: string):
+  derive color = tint
   view:
-    box --badge=tint
+    Badge(tint=color)
 "#,
         false,
     );
+    std::fs::write(
+        request.app.join("badge.contract"),
+        r#"component Badge(tint: string):
+  view:
+    box --badge=tint
+"#,
+    )
+    .unwrap();
     std::fs::write(
         request.app.join("app.forma"),
         "forma t\n\ntheme\n  ink = #112233\n",
     )
     .unwrap();
-    let result = build(&request);
-    assert_eq!(result.exit_code, 0, "{result:?}");
-    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let html = index(&request);
     assert!(html.contains("--direct:var(--ink);"), "{html}");
-    assert!(html.contains("--badge:var(--ink);"), "{html}");
+    assert_eq!(html.matches("--badge:var(--ink);").count(), 3, "{html}");
 }
 
 #[test]
@@ -482,9 +491,7 @@ fn absent_custom_property_needs_no_writer_beside_live_data() {
 "#,
         false,
     );
-    let result = build(&request);
-    assert_eq!(result.exit_code, 0, "{result:?}");
-    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let html = index(&request);
     assert!(html.contains("$dataValue") && !html.contains("$customWrite"));
 }
 
@@ -513,9 +520,7 @@ fn literal_data_selects_no_live_writer() {
 "#,
             development,
         );
-        let result = build(&request);
-        assert_eq!(result.exit_code, 0, "{result:?}");
-        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        let html = index(&request);
         assert!(html.contains("data-a9-z0=\"edge\""));
         assert!(html.contains("data-total=\"3\""));
         assert!(html.contains("data-label=\"7\""));
@@ -610,7 +615,7 @@ fn publish_browser_fixtures() {
 }
 
 fn publish_fixtures(root: &Path, origin: &str) {
-    let routes = r#"routes nav:
+    let routes = r##"routes nav:
   home "/" render=build
   order "/order" render=build
   notfound render=build
@@ -625,13 +630,31 @@ component App:
       link "Order" href="/order"
       if top(nav).name == "home":
         button "Add one" press=add
+        input type="range" aria-label="Level" value=42:
+          ::slider-fill:
+            background-color="#336699"
       if top(nav).name == "order":
         column testId="pane" --qty=qty:
+          input type="range" aria-label="Level" value=42 --progress=42:
+            ::slider-fill:
+              background-color="#336699"
           text "Order items"
           button "Add" press=add
-"#;
+"##;
     // A large sibling gets a route module instead of sharing the opening script.
     let split = routes.replace("Order items", &"Order items ".repeat(130));
+    let large = format!(
+        r#"component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    main:
+      button "Toggle" press=toggle
+{}"#,
+        "      box width=32 height=12 opacity=(on ? 0.5 : none) --n=1\n".repeat(50)
+    );
+    let repeated = format!("{large}      remote-surface testId=\"slot\":\n        text \"Slot\"\n");
     let surface = r#"component App:
   state wide = false
   action toggle:
@@ -717,6 +740,8 @@ component App:
 "#;
     let values = values.replace("DEEP", &format!("{}red{}", "(".repeat(65), ")".repeat(65)));
     for (name, source, development) in [
+        ("large", large.as_str(), false),
+        ("surface-repeated", repeated.as_str(), false),
         ("split", split.as_str(), false),
         ("shell", shell, false),
         ("surface", &surface, false),
@@ -784,9 +809,7 @@ component App:
                     &source,
                     development,
                 );
-                let result = build(&request);
-                assert_eq!(result.exit_code, 0, "{result:?}");
-                let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+                let html = index(&request);
                 assert_eq!(cold_markup(&html, phase), Ok(()));
                 let expected = cases(phase)
                     .into_iter()
@@ -864,9 +887,7 @@ component App
                 &source,
                 development,
             );
-            let result = build(&request);
-            assert_eq!(result.exit_code, 0, "{result:?}");
-            let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+            let html = index(&request);
             assert!(!html
                 .rsplit_once("<script")
                 .map_or(html.as_ref(), |(body, _)| body)

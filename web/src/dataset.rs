@@ -79,19 +79,22 @@ pub(crate) fn collect_native_props(
     errors.into_iter().next().map_or(Ok(js), Err)
 }
 
-// NativeProps keys are sorted, so a custom name precedes every data word.
+// A route can mount rows from another arm in the same document. Check the
+// whole plan. NativeProps keys are sorted, so a custom name comes first.
 pub(crate) fn has_custom_properties(plan: &Plan) -> bool {
-    plan.view_bindings().any(|b| {
-        crate::projection::props::dataset(&b)
-            && exact_plan::bytecode::instructions(plan.code(b.expr))
-                .next()
-                .and_then(Result::ok)
-                .is_some_and(|i| {
-                    i.op == Opcode::Str
-                        && plan
-                            .str(exact_plan::StrId(i.args[0] as u32))
-                            .starts_with("--")
-                })
+    *plan.facts.custom_properties.get_or_init(|| {
+        plan.bindings.iter().any(|b| {
+            crate::projection::props::dataset(&b)
+                && exact_plan::bytecode::instructions(plan.code(b.expr))
+                    .next()
+                    .and_then(Result::ok)
+                    .is_some_and(|i| {
+                        i.op == Opcode::Str
+                            && plan
+                                .str(exact_plan::StrId(i.args[0] as u32))
+                                .starts_with("--")
+                    })
+        })
     })
 }
 

@@ -1197,26 +1197,24 @@ fn open(
             .insert(path.clone(), range.expect("development ranges"));
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
-    let (shared, inline) = if let Some((fixed, dynamic)) = prefix_split {
-        (Some(fixed), dynamic)
-    } else if share && hoist == Hoist::Site && !css.is_empty() {
-        (Some(css), String::new())
-    } else {
-        (None, css)
-    };
-    if !inline.is_empty() || !custom.is_empty() {
-        if let Some(fixed) = shared {
-            page.html
-                .push_str(&census.css_sheet.html_prefix_attr(&fixed));
+    if let Some((static_css, dyn_css)) = prefix_split {
+        if dyn_css.is_empty() {
+            page.html.push_str(&census.css_sheet.html_attr(&static_css));
         } else {
-            page.html.push_str(" style=\"");
+            page.html
+                .push_str(&census.css_sheet.html_prefix_attr(&static_css));
+            page.html
+                .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
+            page.html.push('"');
         }
-        page.html
-            .push_str(&styles::html_css(&inline, styles::HtmlCss::Attribute));
-        page.html.push_str(&escape(&custom));
-        page.html.push('"');
-    } else if let Some(fixed) = shared {
-        page.html.push_str(&census.css_sheet.html_attr(&fixed));
+    } else if !css.is_empty() || !custom.is_empty() {
+        if share && hoist == Hoist::Site {
+            page.html.push_str(&census.css_sheet.html_attr(&css));
+        } else {
+            let css = styles::html_css(&css, styles::HtmlCss::Attribute);
+            page.html
+                .push_str(&format!(" style=\"{css}{}\"", escape(&custom)));
+        }
     }
     // Group the attributes shared across rows before the item identifier.
     page.html.push_str(&row_id);

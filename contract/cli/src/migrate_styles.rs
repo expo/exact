@@ -567,9 +567,12 @@ fn define<'a>(
                 ))
             }
         };
-        let value =
-            css::resolve(&text, &[], false, remaining).map_err(|why| manual(a.span, why))?;
-        pending.insert(a.name.as_str(), (a.span, text, value.reads));
+        let reads = match css::resolve(&text, &[], false, remaining) {
+            Ok(value) => value.reads,
+            Err(_) if !legacy => BTreeSet::new(),
+            Err(why) => return Err(manual(a.span, why)),
+        };
+        pending.insert(a.name.as_str(), (a.span, text, reads));
     }
     // A declaration inherits its parent's computed value. A declaration on
     // this element shadows it even when the new declaration is later in source.

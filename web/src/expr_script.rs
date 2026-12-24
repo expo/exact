@@ -36,11 +36,12 @@ pub(crate) fn script(
             definitions.push_str(&format!(
                 "const $staticLength=Symbol();function $sduiStyle(node,value,base){{{body}}}"
             ));
-            // Retire the published class so removing a live property cannot reveal its initial value.
-            definitions.push_str("function $unhoist(node){const c=node.classList[0];if(c?.startsWith('x3s-'))node.classList.remove(c);}");
-            ("$unhoist(node)", "$sduiStyle({style:next},value,base);")
+            (
+                "if(!before)node.removeAttribute('data-exact-style');",
+                "$sduiStyle({style:next},value,base);",
+            )
         } else {
-            ("node._row?.attrs", "next.cssText=value;")
+            ("", "next.cssText=value;")
         };
         let writer = if census.development {
             "hostBindStyle(node,attrs['data-site'],base);"

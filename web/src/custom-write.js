@@ -1,6 +1,7 @@
 function $customWrite(node,attrs){
   const base=attrs.style;
-  const before=node._customAttrs||/*control.adopt*/;
+  const before=node._customAttrs;
+  /*control.adopt*/
   node._customAttrs=attrs;
   if(base!==undefined&&base!==before?.style){/*control.style*/}
   const css=attrs.$css;
@@ -9,7 +10,7 @@ function $customWrite(node,attrs){
   }
   for(const name in css){
     const value=css[name];
-    if(before?.$css?.[name]===value)continue;
+    if(before?before.$css[name]===value:node.style.getPropertyValue(name)===(value??''))continue;
     if(value===null)node.style.removeProperty(name);
     else node.style.setProperty(name,value);
   }
