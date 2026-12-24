@@ -1,4 +1,4 @@
-enum SceneRole { case none, alert, status, log }
+enum SceneRole { case none, alert, status }
 enum SceneKind: UInt8 { case text, field }
 enum SceneTable { case authored }
 struct ExactSceneAuthored { var state: UInt32 }
@@ -8,7 +8,13 @@ struct Revision {
   var header = Header()
   var roles: [Role] = []
 }
-final class SessionView: NSView { var snapshot: Snapshot? }
+final class SessionView: NSView {
+  var snapshot: Snapshot?
+  var closed: UInt32?
+}
+func isClosedAppDialog(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
+  host.closed == id
+}
 final class Snapshot {
   struct Node {
     var kind = SceneKind.text.rawValue
@@ -35,11 +41,12 @@ final class Snapshot {
 }
 
 MainActor.assumeIsolated {
+  let host = SessionView()
   let scene = Snapshot()
   var regions = MacLiveRegions()
   var revision = Revision()
   @MainActor func check(_ expected: [String], listening: Bool = true, line: Int = #line) {
-    let changes = regions.announcements(scene, revision, listening: listening)
+    let changes = regions.announcements(host, scene, revision, listening: listening)
     let heard = changes.map { $0.0 + ($0.1 == .high ? "!" : "") }
     precondition(heard == expected, "line \(line) heard \(heard)")
     revision = Revision()
@@ -70,7 +77,7 @@ MainActor.assumeIsolated {
   scene.nodes[2]!.generation += 1
   scene.nodes[3]!.text = "New row"
   check([])
-  scene.nodes[7] = .init(role: .log, parent: 1)
+  scene.nodes[7] = .init(state: macLivePoliteMask, parent: 1)
   scene.nodes[8] = .init(text: "Ana: Hello", parent: 7)
   revision.roles = [.init(node: 7)]
   check([])
@@ -83,6 +90,16 @@ MainActor.assumeIsolated {
   check(["Two tasks!"])
   scene.nodes[10]!.text = "notes"
   check(["Two notes!"])
+  host.closed = 1
+  scene.nodes[3]!.text = "Unseen"
+  scene.nodes[11] = .init(text: "Unseen alert", role: .alert, parent: 1)
+  revision.roles = [.init(node: 11)]
+  check([])
+  scene.nodes[3]!.text = "Three"
+  host.closed = nil
+  check(["Unseen alert!"])
+  scene.nodes[3]!.text = "Four"
+  check(["Four notes!"])
   precondition(scene.scans == 1)
   check([], listening: false)
   scene.nodes[3]!.text = "Unobserved"

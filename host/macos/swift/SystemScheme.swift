@@ -46,11 +46,14 @@ extension WindowSource {
   }
 
   private func followReader(_ view: SessionView) {
-    scheme.readerObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled, options: .initial) {
-      [weak self, weak view] workspace, _ in
-      MainActor.assumeIsolated {
-        guard let self, self.scheme.reading.reader != workspace.isVoiceOverEnabled else { return }
-        self.scheme.reading.reader = workspace.isVoiceOverEnabled
+    scheme.reading.reader = NSWorkspace.shared.isVoiceOverEnabled
+    // AppKit does not say which thread delivers this change.
+    scheme.readerObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled) {
+      [weak self, weak view] _, _ in
+      Task { @MainActor in
+        let next = NSWorkspace.shared.isVoiceOverEnabled
+        guard let self, self.scheme.reading.reader != next else { return }
+        self.scheme.reading.reader = next
         view?.needsLayout = true
       }
     }

@@ -264,7 +264,7 @@ selection_flags! {
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
-            || selection::has_role(plan, &["alert", "status", "log"]),
+            || selection::has_role(plan, &["alert", "status"]),
         window_content_insets: true,
         screen_insets: true,
         native_chain: true from selection::native_chain(plan),

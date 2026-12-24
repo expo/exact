@@ -1,12 +1,14 @@
 import AppKit
 
 @MainActor struct MacLiveRegions {
-  private var previous: [UInt32: (generation: UInt32, texts: [UInt32: String])]?
+  /// A region in a closed dialog has no texts yet.
+  private typealias Heard = (generation: UInt32, texts: [UInt32: String]?)
+  private var previous: [UInt32: Heard]?
 
   mutating func applied(_ host: SessionView, _ revision: Revision) {
     guard let scene = host.snapshot else { return }
     let changes = announcements(
-      scene, revision, listening: NSWorkspace.shared.isVoiceOverEnabled)
+      host, scene, revision, listening: NSWorkspace.shared.isVoiceOverEnabled)
     for (text, priority) in changes {
       NSAccessibility.post(
         element: host.window ?? host, notification: .announcementRequested,
@@ -14,9 +16,9 @@ import AppKit
     }
   }
 
-  mutating func announcements(_ scene: Snapshot, _ revision: Revision, listening: Bool)
-    -> [(String, NSAccessibilityPriorityLevel)]
-  {
+  mutating func announcements(
+    _ host: SessionView, _ scene: Snapshot, _ revision: Revision, listening: Bool
+  ) -> [(String, NSAccessibilityPriorityLevel)] {
     guard listening else {
       previous = nil
       return []
@@ -30,21 +32,26 @@ import AppKit
     } else {
       candidates = Set(scene.all)
     }
-    var current: [UInt32: (generation: UInt32, texts: [UInt32: String])] = [:]
+    var current: [UInt32: Heard] = [:]
     var changes: [(UInt32, String, NSAccessibilityPriorityLevel)] = []
     for id in candidates {
       guard let node = scene.node(id), let priority = scene.livePriority(id) else { continue }
+      // The scene keeps the content of a closed dialog. Opening it makes its regions new.
+      if scene.inClosedDialog(id, host) {
+        current[id] = (node.generation, nil)
+        continue
+      }
       let texts = scene.announcementTexts(id)
       current[id] = (node.generation, Dictionary(uniqueKeysWithValues: texts))
       guard let previous else { continue }
       var added = texts
-      if let old = previous[id], old.generation == node.generation {
-        added = texts.filter { old.texts[$0.0] != $0.1 }
+      if let old = previous[id], old.generation == node.generation, let heard = old.texts {
+        added = texts.filter { heard[$0.0] != $0.1 }
       } else if scene.role(id) != .alert {
         continue
       }
       guard !added.isEmpty else { continue }
-      // ARIA makes an alert and a status atomic. A log speaks only its new lines.
+      // ARIA makes an alert and a status atomic. Any other region speaks only its new texts.
       if [.alert, .status].contains(scene.role(id)) { added = texts }
       changes.append((id, added.map(\.1).joined(separator: " "), priority))
     }
@@ -62,9 +69,18 @@ extension Snapshot {
     if authored.state & macLivePoliteMask != 0 { return .medium }
     switch role(id) {
     case .alert: return .high
-    case .status, .log: return .medium
+    case .status: return .medium
     default: return nil
     }
+  }
+
+  fileprivate func inClosedDialog(_ id: UInt32, _ host: SessionView) -> Bool {
+    var ancestor = parent(id)
+    while let next = UInt32(exactly: ancestor) {
+      if isClosedAppDialog(host, next, self) { return true }
+      ancestor = parent(next)
+    }
+    return false
   }
 
   fileprivate func announcementTexts(_ id: UInt32) -> [(UInt32, String)] {

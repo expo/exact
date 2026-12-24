@@ -21,10 +21,11 @@ where
         next.width = viewport.width;
         next.height = viewport.height;
         next.font = viewport.font;
-        next.safe_area = insets;
-        if cfg!(exact_host_appkit) || window.frames.is_some() {
-            next.safe_area = clearance(insets);
-        }
+        next.safe_area = if cfg!(exact_host_appkit) || window.frames.is_some() {
+            clearance(insets)
+        } else {
+            insets
+        };
         if let Some(dark) = window.system_dark {
             next.preferences = (next.preferences & !16) | (u32::from(dark) << 4);
         }
@@ -37,13 +38,16 @@ where
         let bands;
         let native = if let Some(frames) = &frames {
             let zoom = frames.page_zoom;
+            if !zoom.is_finite() || zoom <= 0. {
+                return Verdict::AppRefused;
+            }
             bands = appkit_bands(frames, insets, window.content, window.screen);
             let native = NativeReport {
                 auxiliary: (window.screen.is_some() && frames.reads_auxiliary)
                     .then_some(&frames.auxiliary),
                 ..NativeReport::chain(&bands)
             };
-            if !zoom.is_finite() || zoom <= 0. || !native.valid_appkit() {
+            if !native.valid_appkit() {
                 return Verdict::AppRefused;
             }
             if zoom != 1. {

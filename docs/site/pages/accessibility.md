@@ -108,7 +108,7 @@ component App:
 - **Put `role="status"` on the `text`,** not on a `column` around it. iOS reads only the element's own text. A `role="alert"` can hold several texts.
 - **End each message with a full stop.** iOS holds back quick changes until a sentence ends or the text rests for about a third of a second.
 - **`aria-live="off"`** silences a region on iOS, Android, Linux and macOS.
-- **In a `role="log" aria-live="polite"`,** Linux and macOS speak only the lines that are new or changed. Android reads the whole region.
+- **In a region with only `aria-live`,** such as a chat history, Linux and macOS speak just the texts that are new or changed. Android reads the whole region.
 - **On Android, a region inside another region** is spoken by itself and left out of the outer one.
 
 ## Focus

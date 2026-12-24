@@ -8,7 +8,6 @@ fn macos_links_announcements_only_for_live_regions() {
         ("aria-live=\"polite\"", true),
         ("role=\"alert\"", true),
         ("role=\"status\"", true),
-        ("role=\"log\"", true),
         ("role=\"group\"", false),
         ("", false),
     ] {

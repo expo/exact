@@ -1598,12 +1598,13 @@ a fixed size. Geometry reports preserve the last known value.
 When VoiceOver runs, compare visible text in live regions after each accepted
 revision. A new region establishes a baseline, except that an alert inserted
 after the first sample speaks immediately. Use high priority for alerts and
-medium priority for status and log. Explicit `aria-live` takes precedence.
+medium priority for a status. Explicit `aria-live` takes precedence.
 Speak an alert or a status as a whole and, in any other region, only the
-texts that are new or changed, as on Linux. Removed text is silent.
+texts that are new or changed, as on Linux. Removed text is silent. So is
+a region in a closed dialog; it counts as new when the dialog opens.
 Keep each window's history separate and discard it when VoiceOver is off.
 The live region checks cover text inside a group, reading order, hidden
-content, lines added to a log and reuse of a node number.
+content, lines added to a region, a closed dialog and reuse of a node number.
 
 A read of `exactViewport().prefersColorScheme` alone selects viewport reports. Observe
 `NSApp.effectiveAppearance` before opening and on changes, even at a fixed size
