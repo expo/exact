@@ -42,20 +42,19 @@ let sharePrefix = "/share?text="
       try Data("next".utf8).write(to: inbox.directory.appendingPathComponent("z\(i).txt"))
     }
     try refuses("too many", .fileWriteOutOfSpace)
-    let receiver = shareReceiver(ScreenController.self)
     let screen = ScreenController()
     let session = SessionView()
-    precondition(receiver.receive(screen, foreground: true) == nil)
+    precondition(receiveSharedText(screen, foreground: true) == nil)
     screen.soleSession = session
-    await receiver.receive(screen, foreground: false)?.value
+    await receiveSharedText(screen, foreground: false)?.value
     precondition(session.opened == ["/share?text=a%2Bb"])
-    precondition(receiver.receive(screen, foreground: false) == nil)
+    precondition(receiveSharedText(screen, foreground: false) == nil)
     session.failure = "refused"
-    await receiver.receive(screen, foreground: true)?.value
+    await receiveSharedText(screen, foreground: true)?.value
     precondition(session.opened.count == 1)
     session.failure = nil
     session.refuse = true
-    await receiver.receive(screen, foreground: true)?.value
+    await receiveSharedText(screen, foreground: true)?.value
     precondition(session.failure != nil)
     var count = try inbox.pending().count
     precondition(count == 29)

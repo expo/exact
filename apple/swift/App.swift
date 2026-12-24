@@ -143,7 +143,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     refreshWallClock(screen)
     screen.sessions.forEach { $0.syncWindowAuthFence() }
     observeLaunchForeground(screen)
-    screen.shares.receive(screen, foreground: true)
+    receiveSharedText(screen, foreground: true)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
@@ -225,10 +225,7 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
 @MainActor private func observeWallClock(_: some UIViewController) {}
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
-private struct NoShares {
-  func receive(_: ScreenController, foreground: Bool) {}
-}
-private func shareReceiver<T: UIViewController>(_: T.Type) -> NoShares { NoShares() }
+@MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
 
 @MainActor private func makeWindowScreen<T: UIScene>(_: T) -> ScreenController {
   ScreenController()
@@ -239,7 +236,6 @@ class ScreenController: WindowScreen {
   var isPrimaryScene = true
   var rootedLaunch = false
   var restorationActivity: NSUserActivity?
-  fileprivate let shares = shareReceiver(ScreenController.self)
   var sessions: [SessionView] = []
   // The first session can paint before its sibling has been added.
   var soleSession: SessionView? { count == 1 && sessions.count == 1 ? sessions.first : nil }
@@ -328,7 +324,7 @@ class ScreenController: WindowScreen {
       attachScreenAcceptanceSuites(in: area)
     #endif
     handled(location)
-    shares.receive(self, foreground: false)
+    receiveSharedText(self, foreground: false)
     #if NOTES && DEVELOPMENT && !RESIDENT
       if CommandLine.arguments.contains("--notes-suite"), let first = sessions.first {
         notes = NotesDrive(first)
