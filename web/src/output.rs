@@ -152,7 +152,6 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
             css.push_str(&format!(
                 "@layer{{:where({covered}){{inset-inline:0}}\
                  {covered}{{position:fixed!important;\
-                 min-width:0!important;min-height:0!important;\
                  width:var(--exact-page-w,revert-layer)!important;\
                  height:var(--exact-page-h,revert-layer)!important}}}}"
             ));
