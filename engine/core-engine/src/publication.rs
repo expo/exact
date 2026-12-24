@@ -144,7 +144,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let hidden_text = SELECT & links.property_mask & exact_core_plan::HIDDEN_TEXT != 0
             && exact_core_plan::visibility::selected(_uses);
-        let order = exact_core_plan::mount_order(plan, links.regions);
+        let order = if links.mounts_scene() {
+            exact_core_plan::mount_order(plan, links.regions)
+        } else {
+            Vec::new()
+        };
         let mut authored = Vec::with_capacity(order.len());
         let mut roots = Vec::new();
         for id in order {
@@ -1300,7 +1304,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Paste,
                 );
-            crate::carried::keyboard_hints(carried_ref, paste, node, sides);
+            crate::carried::keyboard_hints(carried_ref, paste, node, sides).map_err(fault)?;
         }
         #[cfg(exact_native)]
         if let Some(carried) = carried_ref {

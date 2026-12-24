@@ -1459,7 +1459,7 @@ component A:
 ```
 
 ```text
-6:14 [type-record-missing] `Fields(…)` names every field, and `pinned` is missing: a field is never defaulted; `base with { field: value }` copies the rest from `base`
+6:14 [type-record-missing] `pinned` is missing from `Fields(…)`. Supply fields with no declared default or use `base with { field: value }` to copy the rest from `base`
 ```
 
 ### `type-record-unknown-field`
@@ -2517,7 +2517,7 @@ component A:
 ```
 
 ```text
-7:22 [lower-reorder-collection] `reorderdrop` reorders a virtualized list's rows, and every host drags only those: write `list virtualized=true` with one `for`, and give each row a handle with `reorderFor` naming the list's `id`; on a list that is not virtualized it would never fire
+7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
 ```
 
 ### `lower-media-session`

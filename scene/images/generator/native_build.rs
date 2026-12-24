@@ -1,6 +1,46 @@
 //! Typed input traits and UIKit mappings declared in the scene table.
 use super::*;
 
+// The tool emits C headers for both product layouts. Device builds generate
+// the Rust record only for the layout selected by their plan.
+pub fn select_fields(table: &mut Value) {
+    if env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_some()
+        && matches!(env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("ios" | "android"))
+    {
+        for row in table["tables"].as_array_mut().unwrap() {
+            row["fields"].as_array_mut().unwrap().retain(|field| {
+                field[2]["optional"].as_str().is_none_or(|key| {
+                    env::var_os(format!("CARGO_CFG_EXACT_{}", key.to_uppercase())).is_some()
+                })
+            });
+        }
+    }
+}
+
+fn optional<'a>(fields: &'a [Value], name: &str) -> Option<&'a str> {
+    let field = fields.iter().find(|field| field[0] == name)?;
+    let key = field[2]["optional"].as_str()?;
+    assert_eq!(field[1], "u32");
+    Some(key)
+}
+
+pub fn attributes(fields: &[Value], defaults: &[Value], name: &str) -> &'static str {
+    if optional(fields, name).is_some() {
+        "#[serde(default, skip_serializing_if = \"is_zero\")]\n"
+    } else if defaults.iter().any(|field| field[0] == name) {
+        "#[serde(default)]\n"
+    } else {
+        ""
+    }
+}
+
+pub fn member(fields: &[Value], name: &str, ty: &str) -> String {
+    match optional(fields, name) {
+        Some(key) => format!("#ifndef EXACT_NO_{}\n{ty} {name};\n#endif", key.to_uppercase()),
+        None => format!("{ty} {name};"),
+    }
+}
+
 fn numbered_events(rows: &[Value]) -> impl Iterator<Item = (usize, &str)> {
     rows.iter().map(|row| {
         let wire = usize::try_from(row[1].as_u64().unwrap()).unwrap();
@@ -9,6 +49,12 @@ fn numbered_events(rows: &[Value]) -> impl Iterator<Item = (usize, &str)> {
 }
 
 pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
+    if list(&table["tables"])
+        .iter()
+        .any(|r| list(&r["fields"]).iter().any(|f| f[2]["optional"].is_string()))
+    {
+        rust.push_str("fn is_zero(n: &u32) -> bool { *n == 0 }\n");
+    }
     if list(&table["tables"]).iter().any(|r| r["feature"] == "admission") {
         enumeration(rust, swift, "ScopeScheme", list(&table["scope_schemes"]));
         enumeration(rust, swift, "ScopeAccent", list(&table["scope_accents"]));
@@ -102,61 +148,17 @@ pub fn generate(table: &Value, rust: &mut String, swift: &mut String) {
     }
 }
 
-pub(super) fn select_extensions(table: &mut Value, geometry: bool, interest: bool) {
-    if geometry {
-        let events = table["geometry_events"].take();
-        table["native_events"].as_array_mut().unwrap().extend(list(&events).iter().cloned());
+pub(super) fn select_interest(table: &mut Value) {
+    if std::env::var_os("CARGO_CFG_EXACT_INTEREST").is_none() {
+        return;
     }
     for row in table["tables"].as_array_mut().unwrap() {
-        if geometry {
-            if let Value::Array(fields) = row["geometry_fields"].take() {
-                row["native_fields"].as_array_mut().unwrap().extend_from_slice(&fields);
-                row["default_fields"] = Value::Array(fields);
-            }
-        }
-        if interest && row.get("interest_fields").is_some() {
+        if row.get("interest_fields").is_some() {
             row["native_fields"] = row["interest_fields"].take();
             row["default_fields"] = row["native_fields"].clone();
             let range = row["interest_commands"].take();
-            let command = row["fields"]
-                .as_array_mut()
-                .unwrap()
-                .iter_mut()
-                .find(|f| f[0] == "command")
-                .unwrap();
-            command[2] = range;
+            let fields = row["fields"].as_array_mut().unwrap();
+            fields.iter_mut().find(|f| f[0] == "command").unwrap()[2] = range;
         }
-    }
-}
-
-pub(super) fn optional_record(
-    table: &Value,
-    row: &Value,
-    native: bool,
-    extra: &[Value],
-    rust: &mut String,
-    c: &mut String,
-) {
-    let extension =
-        [("geometry_fields", "EXACT_GEOMETRY_OBSERVERS"), ("interest_fields", "EXACT_INTEREST")]
-            .into_iter()
-            .find_map(|(key, flag)| Some((row[key].as_array()?, flag)))
-            .filter(|_| native);
-    if let Some((fields, flag)) = extension {
-        w!(c, "#ifdef {flag}\n");
-        let expanded = [extra, fields.as_slice()].concat();
-        record(&mut String::new(), c, s(row), list(&row["fields"]), &expanded, &[]);
-        if flag == "EXACT_GEOMETRY_OBSERVERS" {
-            for event in list(&table["geometry_events"]) {
-                let name = s(&event[0]).to_uppercase();
-                w!(c, "#define EXACT_GEOMETRY_{name} {}U\n", event[1]);
-            }
-        }
-        w!(c, "#else\n");
-    }
-    let defaults = row["default_fields"].as_array().map_or(&[][..], Vec::as_slice);
-    record(rust, c, s(row), list(&row["fields"]), extra, defaults);
-    if extension.is_some() {
-        w!(c, "#endif\n");
     }
 }

@@ -293,6 +293,7 @@ extension SessionView {
     }
     activateNativeModules(self)
     take()
+    activateMacListRow(self, target, mouse)
     return true
   }
 }

@@ -134,8 +134,7 @@ fn record(
     let rest = if plain.len() < all.len() { "..Self::default()" } else { "" };
     let derive = "Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize";
     let pub_fields = lines(&all, |(f, ty, n)| {
-        let attr =
-            if defaults.iter().any(|field| field[0] == *f) { "#[serde(default)]\n" } else { "" };
+        let attr = native_build::attributes(fields, defaults, f);
         format!("{attr}pub {f}: {},", rust_type(ty, *n))
     });
     w!(
@@ -156,7 +155,7 @@ fn record(
     };
     let fields = lines(&all, |(f, ty, n)| {
         if *n == 1 {
-            format!("{} {f};", c_type(ty))
+            native_build::member(fields, f, &c_type(ty))
         } else {
             format!("{} {f}[{n}];", c_type(ty))
         }
@@ -759,11 +758,10 @@ fn main() {
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
-    native_build::select_extensions(
-        &mut table,
-        env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some(),
-        env::var_os("CARGO_CFG_EXACT_INTEREST").is_some(),
-    );
+    native_build::select_fields(&mut table);
+    codegen_layout::select_keyboard_text(&mut table);
+    select_geometry(&mut table, env::var_os("CARGO_CFG_EXACT_GEOMETRY_OBSERVERS").is_some());
+    native_build::select_interest(&mut table);
     table["uikit_styles"]["native"] =
         table["native_style_groups"].as_object().unwrap().keys().cloned().collect();
     if !images && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
@@ -831,6 +829,19 @@ fn main() {
     generate(&table, "");
     if !images {
         focus_extension_layouts(&table);
+    }
+}
+
+fn select_geometry(table: &mut Value, enabled: bool) {
+    if enabled {
+        let events = table["geometry_events"].take();
+        table["native_events"].as_array_mut().unwrap().extend(list(&events).iter().cloned());
+        for row in table["tables"].as_array_mut().unwrap() {
+            if let Value::Array(fields) = row["geometry_fields"].take() {
+                row["native_fields"].as_array_mut().unwrap().extend_from_slice(&fields);
+                row["default_fields"] = Value::Array(fields);
+            }
+        }
     }
 }
 
@@ -910,7 +921,7 @@ impl Runtime {
 
 #[cfg(test)]
 pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
-    native_build::select_extensions(&mut source, cfg!(exact_geometry_observers), false);
+    select_geometry(&mut source, cfg!(exact_geometry_observers));
     let mut selected = runtime.catalogue(&source);
     omit(&mut selected, &["tables"], "audio");
     omit(&mut selected, &["tables"], "hatches");
@@ -1352,7 +1363,12 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     for (r, layout) in rows().zip(layouts) {
         let extra = r["native_fields"].as_array().filter(|_| native);
         let extra = extra.map_or(&[][..], Vec::as_slice);
-        native_build::optional_record(table, r, native, extra, &mut rust, &mut c);
+        let conditional = native && codegen_layout::optional_record(&mut c, table, r, extra);
+        let defaults = r["default_fields"].as_array().map_or(&[][..], Vec::as_slice);
+        record(&mut rust, &mut c, s(r), list(&r["fields"]), extra, defaults);
+        if conditional {
+            w!(c, "#endif\n");
+        }
         layout.rust(&mut layout_code);
         if let Some(bit) = r["accent_shift"].as_u64() {
             w!(rust, "impl BorderPattern {{ pub const ACCENT_SHIFT: u32 = {bit}; }}\n");
