@@ -5208,6 +5208,7 @@ grow = [
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [67, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
   [70, "A routed form can request a width, fit its content when the window narrows and regain the requested width when space returns while respecting a manual resize on macOS."],
+  [28, "Press a macOS control with the click that activates its window. A click on a button in an inactive window only activated the window, so the button needed a second click."],
 ]
 
 [[piece]]
