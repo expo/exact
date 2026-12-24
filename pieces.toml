@@ -605,6 +605,7 @@ grow = [
   [18, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
   [29, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [1, "Android setup checks Kotlin and Python as the build does, and the build uses the JDK that setup accepted."],
+  [22, "A failed Android build quotes the first compiler error instead of trailing warnings."],
 ]
 
 [[piece]]
