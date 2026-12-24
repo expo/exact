@@ -4,13 +4,20 @@ use crate::state::work_tests::allocation_work;
 
 #[test]
 fn projected_numeric_updates_share_storage_across_rows() {
-    fn sample(n: usize, seed: bool) -> (usize, usize) {
+    fn sample(n: usize, seed: bool, prepared: bool) -> (usize, usize) {
         let items = (1..=n)
-            .map(|i| i.to_string())
+            .map(|i| format!("Row(id={i}, size={i})"))
             .collect::<Vec<_>>()
             .join(", ");
+        let (left, top, expected) = if prepared {
+            ("shift(t, r.size)", "shift(t, r.id) * 2", (4, 8))
+        } else {
+            ("r.id + t", "r.id - t", (2, -2))
+        };
         let source = format!(
-            r#"component App:
+            r#"type Row = {{ id: number, size: number }}
+fn shift(clock: number, size: number) -> number = clock > 2 ? 0.5 : floor((clock + size) * 2)
+component App:
   state t = 0
   task animate mount:
     every(8, advance)
@@ -19,8 +26,8 @@ fn projected_numeric_updates_share_storage_across_rows() {
   derive data = [{items}]
   view:
     column(width=800, height=600, position="relative", overflow="hidden"):
-      for i in data key=i:
-        box(position="absolute", left=i + t, top=i - t, width=i, height=14)
+      for r in data key=r.id:
+        box(position="absolute", left={left}, top={top}, width=r.id, height=14)
 "#
         );
         let plan = Plan::decode(&contract::compile(&source).unwrap().encode()).unwrap();
@@ -36,16 +43,18 @@ fn projected_numeric_updates_share_storage_across_rows() {
             let (revision, offsets) = s.presentation_offsets().unwrap();
             assert_eq!(revision, 2);
             assert_eq!(offsets.len(), n);
-            assert!(offsets.iter().all(|&(_, x, y)| (x, y) == (2, -2)));
+            assert!(offsets.iter().all(|&(_, x, y)| (x, y) == expected));
         }
         work
     }
-    for seed in [false, true] {
-        let small = sample(8, seed);
-        let large = sample(256, seed);
-        eprintln!("seed={seed} allocations and bytes {small:?} {large:?}");
-        assert_eq!(large.0 <= small.0 + 4, !seed);
-        assert_eq!(large.1 <= small.1 + 32 * 248, !seed);
+    for (prepared, bytes) in [(false, 32), (true, size_of::<Position>())] {
+        for seed in [false, true] {
+            let small = sample(8, seed, prepared);
+            let large = sample(256, seed, prepared);
+            eprintln!("prepared={prepared} seed={seed} allocations and bytes {small:?} {large:?}");
+            assert_eq!(large.0 <= small.0 + 4, !seed);
+            assert_eq!(large.1 <= small.1 + bytes * 248, !seed);
+        }
     }
 }
 

@@ -271,10 +271,12 @@ impl Styles<'_> {
         scope: &mut dyn Scope,
         items: impl Iterator<Item = &'a Value>,
         numbers: &[(BindingsId, exact_core_eval::RowNumber)],
-        values: &mut Vec<f64>,
+        mut visit: impl FnMut(usize, &[f64]) -> bool,
     ) -> Result<bool, Trap> {
         let mut frame = super::super::Item::row(scope, Some(self.region), &Value::Unit, 0);
+        let mut values = Vec::with_capacity(numbers.len());
         for (index, item) in items.enumerate() {
+            values.clear();
             frame.index = Some(index);
             frame.value = Some(item);
             for (bid, number) in numbers {
@@ -284,6 +286,9 @@ impl Styles<'_> {
                     return Ok(false);
                 };
                 values.push(f64::from_bits(exact_core_eval::held_bits(n)));
+            }
+            if !visit(index, &values) {
+                return Ok(false);
             }
         }
         Ok(true)
