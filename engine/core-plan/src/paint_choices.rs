@@ -141,3 +141,13 @@ impl Keys {
         ))
     }
 }
+
+impl crate::BoundStyle for (Keys, Choices) {
+    fn publish(&self, value: &Value, write: StyleWrite<'_, '_>) -> Result<(), CoreFault> {
+        let Field::HostStyle(field) = write.field else {
+            return Err(CoreFault::InvalidPlan);
+        };
+        let index = self.0.index(&self.1, value).ok_or(CoreFault::InvalidPlan)?;
+        write.turn.set_style_choice(write.site, field, index)
+    }
+}
