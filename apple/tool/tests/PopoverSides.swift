@@ -29,13 +29,22 @@
   else { return }
   let openings: [(String, UInt32)] = [
     ("center", 4), ("center", 3), ("center", 1), ("center", 2), ("center", 0),
-    ("adaptive", 4), ("press", 4), ("edge", 4),
+    ("adaptive", 4), ("press", 4), ("clipped", 4), ("edge", 4),
   ]
   for (name, side) in openings {
     let adaptive = name == "adaptive"
     let press = name == "press"
+    let clipped = name == "clipped"
     let edge = name == "edge"
     anchor.center.x = adaptive ? bounds.maxX - 120 : edge ? bounds.maxX - 40 : bounds.midX
+    let clip = UIView(frame: bounds)
+    if clipped {
+      clip.clipsToBounds = true
+      clip.frame.origin.y = anchor.center.y
+      host.addSubview(clip)
+      anchor.center.y = 0
+      clip.addSubview(anchor)
+    }
     host.snapshot?.dialogs[2]?.side = side
     host.snapshot?.dialogs[2]?.has_detents = adaptive ? 1 : 0
     if adaptive || press { dialogs.refresh(replaced: [2]) }
@@ -66,6 +75,15 @@
       guard await require("updated press", { pop.arrowDirection == .right }) else { return }
     }
     measure(name, adaptive || press || edge ? 3 : side)
+    if clipped {
+      check(pop.sourceItem == nil, "a clipped word used its whole frame")
+      anchor.center.x = bounds.maxX - 40
+      guard await require("moved clipped word", { pop.arrowDirection == .right }) else { return }
+      measure("clipped moved", 3)
+      host.addSubview(anchor)
+      anchor.center.y = bounds.midY
+      clip.removeFromSuperview()
+    }
     if edge {
       anchor.center.x = bounds.midX
       guard await require("moved anchor", { pop.arrowDirection == .left }) else { return }

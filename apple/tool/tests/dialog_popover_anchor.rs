@@ -15,6 +15,8 @@
 
 #[path = "navigation/applier_helpers.rs"]
 mod applier_helpers;
+#[path = "support/ui.rs"]
+mod ui;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1182,13 +1184,8 @@ fn popover_position_area() -> exact_apple_tool::Result<()> {
 
 fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
-    let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap();
-    let dialogs_src = if pad {
-        dialogs_src
-            + &fs::read_to_string(repo_root().join("apple/swift/PopoverSide.swift")).unwrap()
-    } else {
-        dialogs_src
-    };
+    let dialogs_path = repo_root().join("apple/swift/Dialogs.swift");
+    let dialogs_src = fs::read_to_string(&dialogs_path).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let anim_path = tmp.path().join("AnimHelpers.swift");
     let harness_path = tmp.path().join("LifecycleHarness.swift");
@@ -1271,11 +1268,17 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
             "first popover drifted from sourceItem",
         ),
     ];
+    // The iPad mutations change only the placement file.
+    let subject = if pad {
+        fs::read_to_string(repo_root().join("apple/swift/PopoverSide.swift")).unwrap()
+    } else {
+        dialogs_src
+    };
     let seeds = if pad {
         vec![
             (
                 "any",
-                dialogs_src.replace(
+                subject.replace(
                     "let arrows = Self.direction(side, rect, safe, size)",
                     "let arrows = UIPopoverArrowDirection.any",
                 ),
@@ -1283,15 +1286,15 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
             ),
             (
                 "forced",
-                dialogs_src.replace(
+                subject.replace(
                     "let needed = (vertical ? size.height : size.width) + 23",
                     "let needed: CGFloat = -10000",
                 ),
-                "edge 3",
+                "adaptive 3",
             ),
             (
                 "frozen",
-                dialogs_src
+                subject
                     .replace(
                         "place = { [weak self,",
                         "place = { [openingBounds = container.bounds, weak self,",
@@ -1299,12 +1302,17 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
                     .replace("container.bounds.inset(by:", "openingBounds.inset(by:"),
                 "narrow window",
             ),
+            (
+                "clipped",
+                subject.replace("        popover.sourceView = nil\n", ""),
+                "moved clipped word",
+            ),
         ]
     } else {
         seeds
     };
     for (tag, src, _) in &seeds {
-        assert_ne!(src, &dialogs_src, "W1 {tag} seed anchor missed");
+        assert_ne!(src, &subject, "W1 {tag} seed anchor missed");
     }
 
     let pid = std::process::id();
@@ -1351,26 +1359,27 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         );
         fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
         let exec = bundle.join("Lifecycle");
-        exact_apple_tool::run_swift(
-            &exact_apple_tool::strings(&[
-                "swiftc",
-                "-parse-as-library",
-                "-sdk",
-                &sdk,
-                "-target",
-                triple,
-                "-swift-version",
-                "5",
-                "-module-name",
-                "Lifecycle",
-                &anim_path.display().to_string(),
-                &d_path.display().to_string(),
-                &harness_path.display().to_string(),
-                "-o",
-                &exec.display().to_string(),
-            ]),
-            tmp.path(),
-        )?;
+        let mut args = exact_apple_tool::strings(&[
+            "swiftc",
+            "-parse-as-library",
+            "-sdk",
+            &sdk,
+            "-target",
+            triple,
+            "-swift-version",
+            "5",
+            "-module-name",
+            "Lifecycle",
+            &anim_path.display().to_string(),
+            &d_path.display().to_string(),
+            &harness_path.display().to_string(),
+            "-o",
+            &exec.display().to_string(),
+        ]);
+        if pad {
+            args.push(dialogs_path.display().to_string());
+        }
+        exact_apple_tool::run_swift(&args, tmp.path())?;
         exact_apple_tool::run(
             "/usr/bin/codesign",
             &exact_apple_tool::strings(&["--force", "--sign", "-", &bundle.display().to_string()]),
@@ -1386,7 +1395,7 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
     };
 
     let (control, built_seeds) = std::thread::scope(|scope| {
-        let ctrl = scope.spawn(|| build_app("control", &dialogs_src));
+        let ctrl = scope.spawn(|| build_app("control", &subject));
         let handles: Vec<_> = seeds
             .iter()
             .map(|(tag, src, expected)| (*tag, *expected, scope.spawn(|| build_app(tag, src))))
@@ -1494,4 +1503,75 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         );
     }
     Ok(())
+}
+
+#[test]
+#[ignore = "drives two linked release apps on the iOS simulator"]
+fn release_apps_open_a_menu_and_a_panel_with_position_area() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build, simulator::Simulator};
+    let menu = r#"component App:
+  state result = "ready"
+  action save:
+    result = "saved"
+  view:
+    column width="100%" height="100%" align-items="center" justify-content="center":
+      button "Actions" popovertarget="actions"
+      text result
+      column id="actions" popover="auto" role="menu" position-area="right span-bottom":
+        button "Save" press=save popovertarget="actions" popovertargetaction="hide"
+"#;
+    // UIKit opens this panel above the word on its own. The press picks the other side.
+    let panel = r#"component App:
+  state below = false
+  action turn:
+    below = true
+  view:
+    column width="100%" height="100%" align-items="center" justify-content="center":
+      button "Word" press=turn popovertarget="definition"
+      column id="definition" popover="auto" position-area=(below ? "bottom" : "top") width=220 height=140:
+        text "Tokyo"
+"#;
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let build = |name: &str, source: &str| {
+        let path = dir.path().join(format!("{name}.contract"));
+        fs::write(&path, source).map_err(|e| e.to_string())?;
+        let options = build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        };
+        build::build_app_core_from(options, name, &path)
+    };
+    let menu = build("position-menu", menu)?;
+    let panel = build("position-panel", panel)?;
+    let device = Simulator::named_for_automation(&format!("position-area-{}", std::process::id()))?;
+    device.install(&menu)?;
+    device.install(&panel)?;
+    let test = format!(
+        r#"import XCTest
+final class Observe: XCTestCase {{
+  @MainActor func testPositionArea() {{
+    continueAfterFailure = false
+    let menu = XCUIApplication(bundleIdentifier: "{}")
+    menu.launch()
+    XCTAssertTrue(menu.buttons["Actions"].waitForExistence(timeout: 10))
+    menu.buttons["Actions"].tap()
+    XCTAssertTrue(menu.buttons["Save"].waitForExistence(timeout: 10))
+    menu.buttons["Save"].tap()
+    XCTAssertTrue(menu.staticTexts["saved"].waitForExistence(timeout: 10))
+    let app = XCUIApplication(bundleIdentifier: "{}")
+    app.launch()
+    let word = app.buttons["Word"]
+    XCTAssertTrue(word.waitForExistence(timeout: 10))
+    let bottom = word.frame.maxY
+    word.tap()
+    let panel = app.staticTexts["Tokyo"]
+    XCTAssertTrue(panel.waitForExistence(timeout: 10))
+    let below = NSPredicate {{ _, _ in panel.frame.minY >= bottom }}
+    wait(for: [expectation(for: below, evaluatedWith: nil)], timeout: 10)
+  }}
+}}"#,
+        menu.identifier, panel.identifier
+    );
+    ui::run_xctest(&device, "testPositionArea", &test)
 }

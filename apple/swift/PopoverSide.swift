@@ -56,6 +56,7 @@ private final class AnchoredPanel: DialogHost.ContentController {
     stop()
     place = { [weak self, weak popover, weak container, weak anchor] size in
       guard let side = self?.side, let popover, let container, let anchor else { return }
+      let shown = popover.sourceRect
       if popover.sourceItem == nil && popover.containerView != nil {
         _ = DialogHost.attachPopover(popover, to: anchor, in: container)
       }
@@ -64,13 +65,17 @@ private final class AnchoredPanel: DialogHost.ContentController {
         ? popover.sourceRect : anchor.convert(anchor.bounds, to: container)
       let safe = container.bounds.inset(by: container.safeAreaInsets)
       let arrows = Self.direction(side, rect, safe, size)
-      if popover.permittedArrowDirections != arrows {
-        popover.permittedArrowDirections = arrows
-        // UIKit caches the arrow while the source item stays attached.
-        if popover.sourceItem != nil, popover.containerView != nil {
-          popover.sourceItem = nil
-          popover.sourceItem = anchor
-        }
+      let turned = popover.permittedArrowDirections != arrows
+      if turned { popover.permittedArrowDirections = arrows }
+      guard popover.containerView != nil else { return }
+      // UIKit caches the arrow while the source stays attached.
+      if popover.sourceItem == nil {
+        guard turned || popover.sourceRect != shown else { return }
+        popover.sourceView = nil
+        popover.sourceView = container
+      } else if turned {
+        popover.sourceItem = nil
+        popover.sourceItem = anchor
       }
     }
     place?(preferredContentSize)
