@@ -1,5 +1,5 @@
 //! Resolve plan admission failures to the declarations that supplied them.
-use super::SourceMap;
+use super::{CompileError, SourceMap};
 use contract_syntax::Span;
 use exact_core_plan::AdmissionSite;
 use exact_kernel_style::{NodeType, PropId, StyleId};
@@ -36,6 +36,14 @@ pub fn binding_declarations(
         _ => None,
     }));
     uses
+}
+
+pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
+        id: "lower-reorder-collection",
+        message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
+        span,
+    }.into())
 }
 
 impl SourceMap {

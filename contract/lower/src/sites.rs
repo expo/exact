@@ -114,6 +114,8 @@ pub struct Sites {
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
     pub section_reorder: Option<Span>,
+    /// Explicit iframe sizing declarations, including the default `auto`.
+    pub frame_sizing: std::collections::BTreeSet<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
@@ -417,6 +419,7 @@ impl Sites {
             share_paths: Default::default(),
             backdrop: None,
             section_reorder: None,
+            frame_sizing: Default::default(),
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
