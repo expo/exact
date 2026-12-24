@@ -36,7 +36,7 @@ import AVFoundation
   /// Pause until `resume`, or play on in the background. Neither is a stop for the app.
   func suspend(playingOn: Bool) {
     holdIfStopped()
-    if playingOn, let player, !paused, Self.isAudible(player) {
+    if playingOn, let player, Self.isAudible(player) {
       phase = .background
       return
     }
@@ -75,7 +75,8 @@ import AVFoundation
     let source = story.source(source, flags)
     let changed = self.source != source
     let (previousRate, previousPosition) = (self.rate, self.position)
-    let pressedPlay = paused && flags & 1 == 0
+    let wasPaused = paused
+    let pressedPlay = wasPaused && flags & 1 == 0
     let stops = changed && !pressedPlay && (isStopped || owesPause)
     if changed { unload() }
     self.source = source
@@ -102,10 +103,14 @@ import AVFoundation
       seek(to: Double(position))
     }
     // Defer a new Play to the foreground. Leave a system pause on the continuing item alone.
-    if phase == .background && (changed || paused || (player.rate != 0 && (muted || volume == 0))) {
+    if phase == .background
+      && (changed || (pressedPlay && player.rate == 0)
+        || (player.rate != 0 && (muted || volume == 0)))
+    {
       phase = .suspended
     }
-    if paused || phase == .suspended {
+    // Reapplying the same paused value must not undo a Play from the system controls.
+    if phase == .suspended || (paused && (changed || !wasPaused)) {
       let stops = paused && (running || player.rate != 0)
       pause()
       if stops { stopped() }
@@ -115,7 +120,7 @@ import AVFoundation
       if wasSilent && Self.isAudible(player) { activate?() }
       if previousRate != rate { player.rate = rate }
     }
-    story.follow(phase == .suspended || paused || ended ? nil : player)
+    story.follow(phase == .suspended || ended ? nil : player)
   }
 
   private func install(_ url: URL) {

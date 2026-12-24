@@ -51,9 +51,11 @@ final class StoryPlayback: NSObject {
       center.post(name: Self.claimed, object: self)
       center.addObserver(self, selector: #selector(relinquish), name: Self.claimed, object: nil)
       center.addObserver(
-        self, selector: #selector(jump), name: AVPlayerItem.timeJumpedNotification, object: nil)
+        self, selector: #selector(itemChanged), name: AVPlayerItem.timeJumpedNotification,
+        object: nil)
       center.addObserver(
-        self, selector: #selector(end), name: AVPlayerItem.didPlayToEndTimeNotification, object: nil
+        self, selector: #selector(itemChanged), name: AVPlayerItem.didPlayToEndTimeNotification,
+        object: nil
       )
       let commands = MPRemoteCommandCenter.shared()
       for command in [commands.playCommand, commands.pauseCommand, commands.togglePlayPauseCommand]
@@ -82,12 +84,14 @@ final class StoryPlayback: NSObject {
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
   }
 
-  @objc private func jump(_ note: Notification) {
-    if note.object as? AVPlayerItem === player?.currentItem { update() }
-  }
-
-  @objc private func end(_ note: Notification) {
-    if note.object as? AVPlayerItem === player?.currentItem && player?.rate == 0 {
+  @objc nonisolated private func itemChanged(_ note: Notification) {
+    guard let item = note.object as? AVPlayerItem else { return }
+    let ended = note.name == AVPlayerItem.didPlayToEndTimeNotification
+    DispatchQueue.main.async { [weak self] in
+      guard let self, active, let player, player.currentItem === item else { return }
+      // AudioPlayer handles its own completion. A looping video advances to the next item.
+      if !ended { return update() }
+      guard player.actionAtItemEnd == .pause, player.rate == 0 else { return }
       playing = false
       relinquish()
     }
@@ -130,7 +134,5 @@ final class StoryPlayback: NSObject {
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
   }
 
-  deinit {
-    if active { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
-  }
+  isolated deinit { relinquish() }
 }

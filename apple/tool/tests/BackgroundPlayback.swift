@@ -1,3 +1,15 @@
+private func checkedCenter() -> MPNowPlayingInfoCenter {
+  precondition(Thread.isMainThread, "Now Playing update off the main thread")
+  return .default()
+}
+
+extension MPRemoteCommand {
+  fileprivate func unregister(_ target: Any) {
+    removeTarget(target)
+    NotificationCenter.default.post(name: .init("unregistered"), object: self)
+  }
+}
+
 extension AVAudioSession {
   fileprivate func recordActivation() throws {
     try setActive(true)
@@ -7,11 +19,15 @@ extension AVAudioSession {
 
 @MainActor private final class Activations: NSObject {
   var count = 0
+  var removals = 0
   override init() {
     super.init()
     NotificationCenter.default.addObserver(
       self, selector: #selector(active), name: .init("activated"), object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(unregistered), name: .init("unregistered"), object: nil)
   }
+  @objc private func unregistered() { removals += 1 }
   @objc private func active() { count += 1 }
 }
 
@@ -61,12 +77,16 @@ extension SceneVideoView {
     try! session.setCategory(.playAndRecord)
     precondition(story.performCommand(commands.playCommand) == .success)
     precondition(player.rate == 1 && session.category == .playback)
+    set(65)
+    precondition(player.rate == 0 && story.performCommand(commands.playCommand) == .success)
+    set(65)
+    precondition(player.rate == 1)
     let sound = SceneAudioView()
     sound.startStory()
     precondition(story.performCommand(commands.pauseCommand) == .noActionableNowPlayingItem)
     set(64)
     precondition(info.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == "Sound")
-    sound.checkCommands()
+    sound.audio.checkCommands()
     sound.stop()
     precondition(info.nowPlayingInfo == nil)
     set(0)
@@ -132,18 +152,6 @@ extension SceneAudioView {
     audio.configure(source: "clip.mp4\0Sound\0\0", flags: 128, volume: 1, rate: 1.5)
   }
 
-  fileprivate func checkCommands() {
-    let commands = MPRemoteCommandCenter.shared()
-    suspend(Notification(name: UIScene.didEnterBackgroundNotification))
-    precondition(audio.story.performCommand(commands.pauseCommand) == .success)
-    resume()
-    precondition(audio.player?.rate == 0)
-    precondition(audio.story.performCommand(commands.playCommand) == .success)
-    precondition(audio.player?.rate == 1.5)
-    stop()
-    precondition(audio.story.performCommand(commands.playCommand) == .noActionableNowPlayingItem)
-  }
-
   fileprivate func checkAudio() {
     let home = Notification(name: UIScene.didEnterBackgroundNotification)
     let activations = Activations()
@@ -197,6 +205,47 @@ extension SceneAudioView {
   }
 }
 
+extension AudioPlayer {
+  fileprivate func checkCommands() {
+    let commands = MPRemoteCommandCenter.shared()
+    suspend(playingOn: true)
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    resume()
+    guard let player else { fatalError() }
+    precondition(player.rate == 0)
+    precondition(story.performCommand(commands.playCommand) == .success)
+    precondition(player.rate == 1.5)
+    func set(_ flags: UInt32) {
+      configure(source: "clip.mp4", flags: flags, volume: 1, rate: 1.5)
+    }
+    set(1)
+    precondition(player.rate == 0)
+    precondition(story.performCommand(commands.playCommand) == .success, "audio lost Play")
+    set(1)
+    precondition(player.rate == 1.5)
+    set(2)
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    let item = player.currentItem!
+    let done = DispatchGroup()
+    done.enter()
+    DispatchQueue.global().async {
+      NotificationCenter.default.post(name: AVPlayerItem.timeJumpedNotification, object: item)
+      NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+      DispatchQueue.main.async { done.leave() }
+    }
+    let deadline = Date(timeIntervalSinceNow: 10)
+    while done.wait(timeout: .now()) == .timedOut {
+      precondition(Date() < deadline)
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+    precondition(player.rate == 0, "a late loop completion undid Pause")
+    precondition(story.performCommand(commands.playCommand) == .success, "loop lost Play")
+    set(0)
+    NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+    precondition(story.performCommand(commands.playCommand) == .noActionableNowPlayingItem)
+  }
+}
+
 @main
 struct BackgroundPlayback {
   @MainActor static func main() throws {
@@ -206,6 +255,13 @@ struct BackgroundPlayback {
     SceneVideoView(frame: .zero).checkVideo()
     let audio = SceneAudioView()
     audio.checkAudio()
+    let targets = Activations()
+    autoreleasepool {
+      let view = SceneAudioView()
+      view.startStory()
+      precondition(MPNowPlayingInfoCenter.default().nowPlayingInfo != nil)
+    }
+    precondition(targets.removals == 3 && MPNowPlayingInfoCenter.default().nowPlayingInfo == nil)
     print("background playback passed")
   }
 }

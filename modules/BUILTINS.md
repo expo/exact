@@ -502,11 +502,11 @@ component App:
       button (paused ? "Play" : "Pause") press=toggle
 ```
 
-After such a pause the app stays silent until `paused` goes from `true` to
-`false`. Coming back to the app, a new speed or a new `src` does not start
-the sound. Without a `pause` handler, the listener presses Pause and then
-Play. Leaving the app is different: `pause` does not fire, and the sound
-goes on when the listener returns.
+To resume in the app, change `paused` from `true` to `false`. Returning to
+the app, changing the speed or setting a new `src` leaves the sound paused.
+Without a `pause` handler, the listener presses Pause and then Play.
+When leaving the app itself pauses playback, `pause` does not fire.
+Playback resumes on return.
 
 To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
@@ -574,9 +574,9 @@ Only `continuesIfPossible` requests background playback. Muted and
 zero-volume players pause. Both `automatic` and `pauses` keep the default.
 With `playback`, the last audible background player to start takes
 Now Playing and the system Play and Pause buttons. This works with or
-without video controls. Set `metadata` on the audio or video for the
-title, artist and album. The title defaults to the app name. Artwork
-is ignored.
+without video controls. On iOS, setting `paused=true` on that audio or
+video keeps system Play available. Set `metadata` for the title, artist
+and album. The title defaults to the app name. Artwork is ignored.
 
 Android adds a media playback service only when a video can continue.
 Playback starts in the foreground. Pause keeps the notification controls
