@@ -128,6 +128,7 @@ struct SharedInputs<'a> {
 fn shared_inputs<'a>(
     c: &'a Component,
     types: &contract_types::ComponentTypes,
+    all: &contract_types::Types,
     file: &contract_syntax::File,
     family_tokens: &FamilyTokens<'_>,
     keep_ids: bool,
@@ -147,16 +148,19 @@ fn shared_inputs<'a>(
         .iter()
         .map(|d| (d.name.as_str(), &d.expr))
         .collect();
+    let scope = std::cell::OnceCell::new();
 
     for node in Node::walk(&c.view) {
-        let Node::Element {
-            tag,
-            positional,
-            attrs,
-            ..
-        } = node
-        else {
-            continue;
+        // The rows of `with style` land on elements, so they pass the same check.
+        let (tag, positional, attrs): (&str, &[Expr], &[Attr]) = match node {
+            Node::Element {
+                tag,
+                positional,
+                attrs,
+                ..
+            } => (tag, positional, attrs),
+            Node::WithStyle { attrs, .. } => ("", &[], attrs),
+            _ => continue,
         };
         let reads_input = |value: &Expr| value.walk().any(|e| matches!(e, Expr::Ident(..)));
         if positional.first().is_some_and(|value| {
@@ -194,7 +198,7 @@ fn shared_inputs<'a>(
                 &a.name
             };
             let literal = tags::requires_authored_value(name)
-                || matches!(name, "a11y-merge" | "-exact-safe-area-extend")
+                || matches!(name, "a11y-merge" | "-exact-safe-area-extend" | "accept")
                 || (name == "type" && !contract_syntax::text_input_type(&a.value));
             if literal && reads_input(&a.value) {
                 return None;
@@ -247,11 +251,14 @@ fn shared_inputs<'a>(
                 {
                     return None;
                 }
-                if read
-                    .iter()
-                    .filter_map(|name| props.get(name))
-                    .any(|ty| **ty != Ty::Number)
-                {
+                let types_read = || read.iter().filter_map(|name| props.get(name));
+                // A number in a field of a record is checked where the call expands.
+                let number_field = || {
+                    let scope = scope.get_or_init(|| all.component_scope(c, types));
+                    types_read().all(|ty| matches!(ty, Ty::Number | Ty::Record(_)))
+                        && contract_types::infer(&a.value, scope, &all.shapes) == Ok(Ty::Number)
+                };
+                if types_read().any(|ty| **ty != Ty::Number) && !number_field() {
                     if let AttrTarget::Styles(rows) = target {
                         if let Some(prop) = crate::components_svg_tint::direct_svg_tint_prop(
                             tag, a, rows, &props, &derives,
@@ -366,7 +373,7 @@ fn expanded_style_refusals<'a>(
         {
             work.nodes += 1;
         }
-        let Node::Element { attrs, .. } = node else {
+        let (Node::Element { attrs, .. } | Node::WithStyle { attrs, .. }) = node else {
             continue;
         };
         for a in attrs {
@@ -667,7 +674,13 @@ pub(crate) fn prepare_with_expanded_tier(
         }
     }
     let keep_ids = needs_expanded_ids(file, expanded);
-    let classes = !file.styles.iter().any(|s| s.attrs.iter().any(placed));
+    // The classes that give a button the native look, or `None` when some class is placed.
+    let native = file
+        .styles
+        .iter()
+        .filter(|s| s.attrs.iter().any(crate::components_frames::native_look));
+    let native: BTreeSet<&str> = native.map(|s| s.name.as_str()).collect();
+    let classes = (!file.styles.iter().any(|s| s.attrs.iter().any(placed))).then_some(&native);
     let style_map: BTreeMap<&str, &[Attr]> = file
         .styles
         .iter()
@@ -749,7 +762,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 || !t.options.is_empty()
         }) {
             Err("task-needs-inline-owner")
-        } else if stateless && typed && display_only(c, classes) {
+        } else if stateless && typed && display_only(c, classes.is_some()) {
             Ok((false, BTreeSet::new()))
         } else if allow_frames {
             crate::components_frames::framed_candidate(c, ct, classes)
@@ -762,8 +775,8 @@ pub(crate) fn prepare_with_expanded_tier(
             if derive_depth(c) > DERIVE_DEPTH {
                 return Err("derive-depth-exceeded");
             }
-            let inputs =
-                shared_inputs(c, ct, file, &family_tokens, keep_ids).ok_or("literal-input")?;
+            let inputs = shared_inputs(c, ct, types, file, &family_tokens, keep_ids)
+                .ok_or("literal-input")?;
             Ok((framed, untyped, inputs))
         });
         match admission {
@@ -802,7 +815,7 @@ pub(crate) fn prepare_with_expanded_tier(
             if !held.contains(c.name.as_str()) || !crate::components_frames::copyable(c, classes) {
                 continue;
             }
-            if let Some(mut inputs) = shared_inputs(c, ct, file, &family_tokens, keep_ids) {
+            if let Some(mut inputs) = shared_inputs(c, ct, types, file, &family_tokens, keep_ids) {
                 // The body's label would include text that the caller's value hides.
                 if !inputs.hidden_prop {
                     copied.insert(c.name.as_str());
@@ -820,10 +833,11 @@ pub(crate) fn prepare_with_expanded_tier(
         #[cfg(test)]
         work,
     ) {
-        keep.remove(refused);
         copied.remove(refused);
-        if let Some(cs) = census.as_deref_mut() {
-            cs.drop_candidate(refused, "expanded-style-refusal");
+        if keep.remove(refused) {
+            if let Some(cs) = census.as_deref_mut() {
+                cs.drop_candidate(refused, "expanded-style-refusal");
+            }
         }
     }
     if allow_frames {

@@ -66,18 +66,27 @@ fn framed_placed(a: &Attr) -> bool {
     FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
 }
 
-/// Refuse an element whose lowering reads what surrounds the component.
+pub(crate) fn native_look(a: &Attr) -> bool {
+    a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto")
+}
+
+/// Refuse an element whose lowering reads what surrounds the component. `classes` names the
+/// classes that give a button the native look, or is `None` when no class can be shared.
 fn framed_element(
     tag: &str,
     attrs: &[Attr],
-    (in_svg, classes): (bool, bool),
+    (in_svg, classes): (bool, Option<&BTreeSet<&str>>),
 ) -> Result<(), &'static str> {
     // Native buttons require the caller's popover or dialog context.
-    if tag == "button"
-        && attrs
-            .iter()
-            .any(|a| a.name == "appearance" && matches!(&a.value, Expr::Str(s, _) if s == "auto"))
-    {
+    let native = |a: &Attr| {
+        native_look(a)
+            || a.name == "class"
+                && (a.value.walk()).any(|e| {
+                    matches!(e, Expr::Ident(name, _)
+                        if classes.is_some_and(|native| native.contains(name.as_str())))
+                })
+    };
+    if tag == "button" && attrs.iter().any(native) {
         return Err("native-button");
     }
     if !FRAMED_BODY_TAGS.contains(&tag)
@@ -88,7 +97,7 @@ fn framed_element(
     }
     if attrs.iter().any(|a| {
         framed_placed(a)
-            || (!classes && a.name == "class")
+            || (classes.is_none() && a.name == "class")
             || a.value.walk().any(
                 |e| matches!(e, Expr::Ident(id, _) if id == contract_syntax::EXACT_RM_RESOURCE),
             )
@@ -99,13 +108,16 @@ fn framed_element(
 }
 
 /// Whether a shared body can hold a copy of `c`: each element could be in a shared body of
-/// its own, apart from its role. A `strong` or `em` run reads only its parent's tag, which
-/// the body holds.
-pub(crate) fn copyable(c: &Component, classes: bool) -> bool {
+/// its own, apart from a literal role other than `tabpanel`, whose element waits for its tab.
+/// A `strong` or `em` run reads only its parent's tag, which the body holds.
+pub(crate) fn copyable(c: &Component, classes: Option<&BTreeSet<&str>>) -> bool {
     let in_svg = root_element_tag(&c.view) == Some("svg");
     Node::walk(&c.view).all(|n| match n {
         Node::Element { tag, attrs, .. } => {
-            let attrs: Vec<Attr> = (attrs.iter().filter(|a| a.name != "role").cloned()).collect();
+            let role = |a: &&Attr| {
+                a.name == "role" && matches!(&a.value, Expr::Str(r, _) if r != "tabpanel")
+            };
+            let attrs: Vec<Attr> = attrs.iter().filter(|a| !role(a)).cloned().collect();
             let tag = match tag.as_str() {
                 "strong" | "em" => "text",
                 tag => tag,
@@ -126,7 +138,7 @@ pub(crate) fn copyable(c: &Component, classes: bool) -> bool {
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     ct: &ComponentTypes,
-    classes: bool,
+    classes: Option<&BTreeSet<&str>>,
 ) -> Result<(bool, BTreeSet<&'a str>), &'static str> {
     let mut untyped = BTreeSet::new();
     let mut action_props = BTreeMap::new();

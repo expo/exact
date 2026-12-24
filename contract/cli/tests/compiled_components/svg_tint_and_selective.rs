@@ -449,10 +449,58 @@ fn a_body_stays_inline_when_its_child_needs_the_callers_values() {
             [r#""a""#, r#""b""#],
             Some(0),
         ),
+        (
+            "with style(color=v):\n        text \"x\"",
+            "string",
+            [r##""#ff0000""##, r#""blue""#],
+            Some(0),
+        ),
+        (
+            "with style(color-scheme=v):\n        text \"x\"",
+            "string",
+            [r#""light""#, r#""system""#],
+            None,
+        ),
+        (
+            "with style(font-size=v):\n        text \"x\"",
+            "number",
+            ["12", "14"],
+            Some(2),
+        ),
+        (
+            "with style(font-size=v):\n        text \"x\"",
+            "number",
+            ["12", "-4"],
+            None,
+        ),
+        (
+            "column role=\"tabpanel\" padding=v:\n        text \"x\"",
+            "number",
+            ["1", "2"],
+            Some(0),
+        ),
+        (
+            r#"text "x" width=v.w"#,
+            "Box",
+            ["Box(w=1)", "Box(w=-4)"],
+            Some(2),
+        ),
+        (
+            r#"text "x" width=v.label"#,
+            "Named",
+            [r#"Named(label="1px")"#, r#"Named(label="2px")"#],
+            Some(0),
+        ),
     ];
     for (child, ty, [a, b], uses) in cases {
         let src = format!(
-            r#"component App:
+            r#"type Box = {{
+  w: number,
+}}
+type Named = {{
+  label: string,
+}}
+component App:
   action go:
     focus("entry")
   view:
@@ -489,6 +537,48 @@ component Note(v: {ty}):
     }
 }
 
+/// `Card` is used twice and holds the only call that places `Item`. Its body cannot show
+/// `Item` what surrounds the card, so a place that `Item` may not have is refused as it is
+/// when the calls expand.
+#[test]
+fn a_copied_child_is_refused_where_its_place_does_not_allow_it() {
+    let menu = r#"column popover="auto" id="menu""#;
+    for (place, item, refusal) in [
+        (menu, r#"button appearance="auto""#, "lower-button-context"),
+        (menu, "button class=Native", "lower-button-context"),
+        (
+            "column",
+            r#"column wrap-flow="both" position="absolute""#,
+            "lower-attr-value",
+        ),
+    ] {
+        let src = format!(
+            r#"style Native
+  appearance="auto"
+component App:
+  view:
+    column:
+      {place}:
+        view:
+          Card()
+          Card()
+component Card:
+  view:
+    column:
+      Item()
+component Item:
+  view:
+    column role="note":
+      {item}:
+        text "x"
+"#
+        );
+        let (shared, inline) = lower_frames_and_inline(&src, None);
+        assert_eq!(shared.as_ref().err(), inline.as_ref().err(), "{item}");
+        assert_eq!(inline.unwrap_err().id, refusal, "{item}");
+    }
+}
+
 /// Lowering reads these values as written, so a component that takes one from a prop
 /// stays inline. A choice between text fields can still share a body.
 #[test]
@@ -505,6 +595,12 @@ fn a_value_that_lowers_only_as_a_literal_keeps_a_component_inline() {
             "bool",
             ["true", "false"],
             2,
+        ),
+        (
+            r#"input type="file" accept=v aria-label="Media""#,
+            "string",
+            [r#""image/*""#, r#""video/*""#],
+            0,
         ),
         (
             r#"image "/a.png" alt="" -exact-safe-area-extend=v"#,
