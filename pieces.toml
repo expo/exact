@@ -874,6 +874,7 @@ grow = [
   [135, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [15, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [19, "A Mac app's icon file is drawn from a PNG of any size."],
+  [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
 ]
 
 [[piece]]
@@ -1804,6 +1805,8 @@ grow = [
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
   [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
+  [39, "Scroll a form so what follows the focused field shows above the UIKit keyboard (LLP 1172.015 E10)."],
+  [184, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
 ]
 
 [[piece]]
@@ -2787,6 +2790,7 @@ grow = [
   [103, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
   [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
+  [104, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
 ]
 
 [[piece]]
@@ -3356,6 +3360,7 @@ grow = [
   [124, "Games can query static level boxes in array order without creating entities or storing overlapping pairs."],
   [49, "A web game can reload a batch of edits on command and keep serving the last working page if the build fails."],
     [236, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
+  [15, "A standalone game can ship either the stable or pinned nightly web release with its own byte budget and WebGPU check while preserving the other release’s record."],
 ]
 
 [[piece]]
@@ -3915,6 +3920,7 @@ grow = [
   [51, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [10, "A button hands the titles it can show to the layout."],
   [2, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
+  [1, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
 ]
 
 [[piece]]
@@ -5559,6 +5565,7 @@ grow = [
   [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
   [44, "Keep a row hovered as the pointer crosses nested AppKit controls and deliver each enter and leave in order, even when a sheet covers the row."],
   [172, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
+  [49, "Deliver hover, pointer and wheel events to AppKit drawings, pictures, text and boxes that draw nothing (LLP 1252 D3)."],
 ]
 
 [[piece]]
