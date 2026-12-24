@@ -4,7 +4,6 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct NameGuards {
     pub(super) by_name: BTreeMap<String, Vec<u32>>,
-    pub(super) indexed: BTreeSet<u32>,
     pub(super) other: Vec<u32>,
     pub(super) short_circuit: BTreeSet<u32>,
     /// Each site's regions, without the indexed guards whose false arm is empty.
@@ -62,41 +61,39 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
     plan.facts.name_guards.get_or_init(|| {
         let mut guards = NameGuards::default();
         for (id, region) in plan.regions.iter().enumerate() {
-            if region.kind != RegionKind::When {
-                continue;
-            }
-            let id = id as u32;
-            if let Some(name) = guarded_name(plan, &written_out(plan, region.subject)) {
-                guards.one_page.insert(id, name.into());
-            }
-            if let Some(name) = direct_name_guard(plan, region.subject) {
-                guards.indexed.insert(id);
-                guards.by_name.entry(name.into()).or_default().push(id);
-                guards.names.insert(id, name.into());
-            } else if let Some(short_circuit) = route_name_guard(plan, region.subject, false) {
-                guards.other.push(id);
-                if short_circuit {
-                    guards.short_circuit.insert(id);
+            let site = (region.parent.map(|p| p.0), region.arm.map(|a| a.0));
+            if region.kind == RegionKind::When {
+                let key = id as u32;
+                if let Some(name) = direct_name_guard(plan, region.subject) {
+                    guards.one_page.insert(key, name.into());
+                    guards.by_name.entry(name.into()).or_default().push(key);
+                    guards.names.insert(key, name.into());
+                    if region
+                        .arms
+                        .iter()
+                        .nth(1)
+                        .is_none_or(|arm| plan.empty_arm(arm))
+                    {
+                        guards
+                            .quiet
+                            .entry((name.into(), site))
+                            .or_default()
+                            .push(id);
+                        continue;
+                    }
+                } else {
+                    if let Some(name) = guarded_name(plan, &written_out(plan, region.subject)) {
+                        guards.one_page.insert(key, name.into());
+                    }
+                    if let Some(short_circuit) = route_name_guard(plan, region.subject, false) {
+                        guards.other.push(key);
+                        if short_circuit {
+                            guards.short_circuit.insert(key);
+                        }
+                    }
                 }
             }
-        }
-        for (id, region) in plan.regions.iter().enumerate() {
-            let site = (region.parent.map(|p| p.0), region.arm.map(|a| a.0));
-            let quiet = guards.names.get(&(id as u32)).filter(|_| {
-                region
-                    .arms
-                    .iter()
-                    .nth(1)
-                    .is_none_or(|arm| plan.empty_arm(arm))
-            });
-            match quiet {
-                Some(name) => guards
-                    .quiet
-                    .entry((name.clone(), site))
-                    .or_default()
-                    .push(id),
-                None => guards.kept.entry(site).or_default().push(id),
-            }
+            guards.kept.entry(site).or_default().push(id);
         }
         guards
     })
@@ -121,7 +118,7 @@ pub(crate) fn every_page_lists(plan: &Plan) -> bool {
                 Some(own) => usize::from(own != name),
                 None => usize::MAX,
             };
-            let on_route = guards.indexed.iter().chain(&guards.other);
+            let on_route = guards.names.keys().chain(&guards.other);
             let mut view = plan.selection();
             view.facts.route_arms = Some(on_route.map(|id| (*id, arm(id))).collect());
             crate::bindings::retained_each(&view)
@@ -148,7 +145,7 @@ pub(super) fn direct_name_guard<'a>(plan: &'a Plan<'_>, code: Code) -> Option<&'
 }
 
 /// The route name that a guard compares with the current one.
-fn guarded_name<'a>(plan: &'a Plan<'_>, ops: &[(Opcode, u64)]) -> Option<&'a str> {
+pub(super) fn guarded_name<'a>(plan: &'a Plan<'_>, ops: &[(Opcode, u64)]) -> Option<&'a str> {
     use Opcode::{Call, Eq, Field, LoadSlot, Return, Str};
     let name = match ops {
         [(LoadSlot, slot), (Call, top), (Field, 1), (Str, name), (Eq, _), (Return, _)]
@@ -167,7 +164,7 @@ pub(crate) fn unmatched_name_guard(plan: &Plan, id: u32) -> bool {
     plan.facts.route_arms.as_ref().is_some_and(|arms| {
         arms.contains_key(&SPARSE_NAME_GUARDS)
             && !arms.contains_key(&id)
-            && name_guards(plan).indexed.contains(&id)
+            && name_guards(plan).names.contains_key(&id)
     })
 }
 
@@ -221,7 +218,7 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
 
 pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, usize> {
     let guards = name_guards(plan);
-    if guards.indexed.is_empty() && guards.other.is_empty() {
+    if guards.names.is_empty() && guards.other.is_empty() {
         return BTreeMap::new();
     }
     let name = route_name(runner).ok();
@@ -234,7 +231,7 @@ pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32,
         .chain(indexed.into_iter().flatten())
         .chain(
             name.is_none()
-                .then_some(&guards.indexed)
+                .then_some(guards.names.keys())
                 .into_iter()
                 .flatten(),
         )
@@ -257,7 +254,7 @@ pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32,
             Some((id, usize::from(!value)))
         })
         .collect();
-    if name.is_some() && !guards.indexed.is_empty() {
+    if name.is_some() && !guards.names.is_empty() {
         selected.insert(SPARSE_NAME_GUARDS, 0);
     }
     #[cfg(test)]
