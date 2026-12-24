@@ -490,6 +490,7 @@ grow = [
   [21, "A background read from a record or a state shows every colour the app writes there, and the check refuses a string that is not one."],
   [4, "A new publication of a web app keeps the values that people saved in it."],
   [7, "params(nav, name) lists a path parameter over the navigation stack on the web, as on the native hosts."],
+  [65, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
 ]
 
 [[piece]]
@@ -2676,6 +2677,7 @@ grow = [
   [7, "Android refuses a hit slop that its scene cannot carry, and an app without one builds without the reader."],
   [1, "Read a popover's side only in builds that can hold it. `PaintOp::popover_side` exists only when an app selects the side of a popover, but the row reader in `core-link` always called it."],
   [4, "The viewport keeps the last report of a screen reader."],
+  [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
 ]
 
 [[piece]]
@@ -5385,6 +5387,7 @@ grow = [
   [104, "Mac apps can keep their opening colors and window buttons in place across navigation and reopening, register fallback preferences before launch and give a pending save time to finish after quit approval."],
   [23, "Let a macOS text area's handler own Return and the suggestion keys. AppKit could insert a line or move the focus before a worker answered a key."],
   [168, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
+  [13, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
 ]
 
 [[piece]]
