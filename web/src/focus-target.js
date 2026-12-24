@@ -90,12 +90,16 @@ function commandTargets({nodes,rows},key){
     if(opened.size)return opened;
   }
   if(row)return row;
-  // Any other command of a covered page does not reach the page on top.
-  const from=key&&[...r.querySelectorAll('COVERED')].find(page=>{
+  // Any other command reaches its own page and what no other page covers. A covered page does not
+  // reach the page on top.
+  const holds=page=>{
     const own=page.dataset.k?.replace(/^n[0-9]+/,'').slice(0,-1);
-    return own&&key.startsWith(own);
+    return own&&key?.startsWith(own);
+  };
+  return only(node=>{
+    const page=node.closest('PAGE');
+    return !page||holds(page)||!inCoveredPage(node)&&![...r.querySelectorAll('COVERED')].some(holds);
   });
-  return from?only(node=>{const page=node.closest('PAGE');return !page||from.contains(page);}):liveTargets(nodes);
 }
 
 /*}else{*//*}covered*/function focusById(id,key/*control.target-arg*/){

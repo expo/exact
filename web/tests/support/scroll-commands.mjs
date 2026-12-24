@@ -90,8 +90,10 @@ component App
       outlet
 component Finder
   state typed = ""
+  action edit(value: string)
+    typed = value
   view
-    input id="search" value=typed input=(typed = value) aria-label="Search"
+    input id="search" value=typed input=edit aria-label="Search"
 component Home
   inject
     open: action
@@ -211,8 +213,8 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
   for (const mode of modes)
     test(`${mode} a command does not reach a covered page, nor leave it`, async () => {
       const active = `document.activeElement.id.split('@')[0]`;
-      const unscoped = html => once(once(html, 'if(row)return row;', ''), 'const from=key&&', 'const from=false&&');
-      const confined = html => once(html, 'return !page||', 'return ');
+      const unscoped = html => once(html, '.some(holds)', '.some(()=>false)');
+      const confined = html => once(html, 'return !page||', 'return page&&');
       for (const [source, focused, seed] of [
         [coveredSource(plainSearch), ''],
         [coveredSource('Finder()'), ''],
@@ -240,7 +242,7 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
     });
 
   test('a command that opens a detail beside its list prefers the detail', async () => {
-    const list = html => once(html, ',[data-route-top="false"]', '');
+    const list = html => once(html, '[data-route-pane=""][inert],[data-route-top="false"]', '[inert]');
     for (const [command, place, seed] of [
       ['search', ['search', 'true']],
       ['search', ['search', 'false'], list],
