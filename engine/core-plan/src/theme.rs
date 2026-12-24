@@ -251,6 +251,7 @@ fn resolve<const FULL: bool>(p: &Plan, order: &[u32], field: Field, v: &Value) -
         // before its reader can distinguish a number token from numeric text.
         Field::Style(StylePropId::FIELD_SIZING | StylePropId::LINE_HEIGHT, _) => return None,
         Field::Style(id, _) => matches!(id, StylePropId::OPACITY | StylePropId::FLEX_GROW),
+        Field::Border { .. } => false,
         Field::HostStyle(id) => takes_number(id),
         _ => return None,
     };

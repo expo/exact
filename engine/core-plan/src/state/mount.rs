@@ -914,7 +914,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         &mut live,
                         None,
                         &publish_row,
-                        crate::baked::row_literals::<SELECT>(),
+                        state.row_literals::<SELECT>(),
                     )?;
                     program
                 }

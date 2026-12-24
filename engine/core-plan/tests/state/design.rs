@@ -155,3 +155,99 @@ component App:
     assert_eq!(heights(&session), [27., 24., 22.]);
     assert_eq!(widths(&session), [1., 1., 2.]);
 }
+
+#[test]
+fn an_open_row_border_follows_the_current_theme() {
+    const LINKS: Links = exact_core_link::dynamic(StyleColumn::Web);
+    // The generated reader of an open edge has no table of alternatives.
+    const OPEN: Links = Links {
+        styles: Some(&StyleUnit {
+            parse: exact_core_plan::parse_scalar_open_with::<false>,
+            baked: None,
+            ..*LINKS.styles.unwrap()
+        }),
+        ..LINKS
+    };
+    let design = |edge| {
+        compile(&format!(
+            r#"theme:
+  edge = "{edge}px"
+component App:
+  state edgeName = "edge"
+  action set(s: string):
+    edgeName = s
+  view:
+    column:
+      for k in [1] key=k:
+        row border-top-style="solid" border-top-width=edgeName
+"#
+        ))
+    };
+    let mut session =
+        exact_core_plan::boot_selected(&design(2), 7, Default::default(), "/", 0., OPEN).unwrap();
+    let root = session.reader().node_at(0).unwrap().id;
+    let row = session.reader().child_order(root).get(0).unwrap();
+    let check = |s: &Session, expected: f32| {
+        let edge = exact_kernel_style::StyleId::BorderWidthTop as u16;
+        assert_eq!(
+            s.core().computed_style(row).unwrap().painted_border()[0],
+            expected
+        );
+        assert_eq!(
+            s.reader().get(row).unwrap().properties.style_choice(edge),
+            Some(expected.to_bits())
+        );
+    };
+    check(&session, 2.);
+    session
+        .replace_design_plan(PlanRef::new(design(4)), OPEN, &[root])
+        .unwrap();
+    check(&session, 4.);
+    for (value, expected) in [("1px", 1.), ("edge", 4.)] {
+        session
+            .action(ActionsId(0), &[exact_plan::Value::str(value)])
+            .unwrap();
+        check(&session, expected);
+    }
+}
+
+#[test]
+fn new_rows_and_their_children_resolve_theme_names_before_scalars() {
+    let design = |px| {
+        compile(&format!(
+            r#"theme:
+  auto = "{px}px"
+component App:
+  state raw = "auto"
+  state rows = [1]
+  action add:
+    rows = [2, 1]
+  view:
+    column:
+      for k in rows key=k:
+        column width=raw:
+          row width=raw
+"#
+        ))
+    };
+    let mut session =
+        exact_core_link::boot(&design(44), 7, Default::default(), StyleColumn::Web).unwrap();
+    let root = session.reader().node_at(0).unwrap().id;
+    let widths = |s: &Session| {
+        let row = s.reader().child_order(root).get(0).unwrap();
+        let child = s.reader().child_order(row).get(0).unwrap();
+        [row, child].map(|id| s.core().computed_style(id).unwrap().width)
+    };
+    let expected = [StyleValue::Length(44 * 64); 2];
+    assert_eq!(widths(&session), expected);
+    session.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(widths(&session), expected);
+    session
+        .replace_design_plan(
+            PlanRef::new(design(52)),
+            exact_core_link::dynamic(StyleColumn::Web),
+            &[root],
+        )
+        .unwrap();
+    assert_eq!(widths(&session), [StyleValue::Length(52 * 64); 2]);
+}

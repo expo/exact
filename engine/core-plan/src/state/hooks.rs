@@ -638,7 +638,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Err(e) if e.refused() && field.unsets_on_refusal() => None,
                         v => Some(v.map_err(|e| format!("binding {}: {e:?}", b_id.0))?),
                     };
-                    let value = if SELECT & crate::BOUND_STYLE != 0
+                    let style = if SELECT & crate::BOUND_STYLE != 0
                         && matches!(field, Field::Style(..) | Field::HostStyle(_))
                         && self.core.declaration(slot).is_none()
                     {
@@ -647,17 +647,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             node: &node,
                             datasets: &datasets,
                         };
-                        prepared.insert(
-                            (slot, b_id),
-                            mount::prepare_style(&links, p, &b, paint, at)?,
-                        );
-                        value
-                    } else if let Some(t) = &theme {
-                        value.map(|v| t.themed(p, field, v))
+                        let forms = mount::prepare_style(&links, p, &b, paint, at)?;
+                        let target = StyleTarget(slot, field, forms, slot.slot + 1, b_id);
+                        Some((target, !image.reads.is_empty()))
                     } else {
-                        value
+                        None
                     };
-                    dynamic.push((slot, field, value, b_id));
+                    let value = match &theme {
+                        Some(t) if style.is_none() => value.map(|v| t.themed(p, field, v)),
+                        _ => value,
+                    };
+                    dynamic.push((slot, field, value, style));
                 }
             }
         }
@@ -696,20 +696,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     for (slot, field, value) in rows {
                         publish_row(field, turn, slot, value.as_ref())?;
                     }
-                    for (slot, field, val, binding) in dynamic {
-                        match prepared.get(&(slot, binding)) {
-                            Some(forms) => forms.publish(
-                                val.as_ref().ok_or(CoreFault::TypeMismatch)?,
-                                crate::StyleWrite {
-                                    plan: p,
-                                    paint: next_paint,
+                    for (slot, field, val, style) in dynamic {
+                        match style {
+                            Some((target, subscribed)) => {
+                                target.publish(
+                                    p,
+                                    next_paint,
                                     turn,
-                                    site: slot,
-                                    field,
-                                    journal: &mut journal,
-                                    view: slot.slot + 1,
-                                },
-                            )?,
+                                    val.as_ref(),
+                                    &mut journal,
+                                    &refused,
+                                )?;
+                                if subscribed {
+                                    prepared.insert((slot, target.4), target.2);
+                                }
+                            }
                             None => crate::field::publish::<SELECT>(
                                 p,
                                 columns,

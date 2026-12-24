@@ -392,7 +392,7 @@ impl<'a> Program<'a> {
             program,
             positions,
             publish,
-            literals: crate::baked::row_literals::<SELECT>(),
+            literals: state.row_literals::<SELECT>(),
             bodies: &state.bodies,
             member_questions: None,
             page_append: None,
