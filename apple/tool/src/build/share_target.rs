@@ -250,9 +250,6 @@ pub(super) fn package(
         "_NSExtensionMain",
     ]));
     let mut files = vec!["Inbox", "Controller"];
-    if ctx.share_bytecode.is_none() {
-        files.push("Direct");
-    }
     if !parts(target).is_empty() {
         fs::copy(root().join("apple/share/Page.js"), bundle.join("Page.js"))?;
         files.extend(["Page", "Parts"]);

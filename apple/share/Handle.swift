@@ -1,12 +1,15 @@
 import UIKit
 
 extension Controller {
-  func receive(_ text: String?, group: String) {
-    guard let text, ShareInbox.accepts(text) else { return save(nil, group: group) }
+  func takeText(_ text: String, _ group: String) -> Bool {
+    guard ShareInbox.accepts(text) else {
+      refuse()
+      return true
+    }
     let deadline = ShareDeadline()
     func deliver(_ reply: ShareDeadline.Reply?) {
       guard let reply else {
-        return save(text, group: group)
+        return saveDraft(text, group: group)
       }
       spinner.stopAnimating()
       let alert = UIAlertController(
@@ -32,6 +35,7 @@ extension Controller {
       timeout.cancel()
       deadline.finish(reply, deliver)
     }
+    return true
   }
 
   private nonisolated static func invoke(

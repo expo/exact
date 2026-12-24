@@ -22,11 +22,11 @@ final class Controller: UIViewController {
     let type = UTType.plainText.identifier
     let providers = (item.attachments ?? []).filter { $0.hasItemConformingToTypeIdentifier(type) }
     if providers.isEmpty {
-      receive(item.attributedContentText?.string, group: group)
+      save(item.attributedContentText?.string, group: group)
     } else if providers.count == 1, let provider = providers.first {
       provider.loadItem(forTypeIdentifier: type) { [weak self] value, _ in
         let text = ShareInbox.text(value)
-        Task { @MainActor in self?.receive(text, group: group) }
+        Task { @MainActor in self?.save(text, group: group) }
       }
     } else {
       refuse()
@@ -35,6 +35,10 @@ final class Controller: UIViewController {
 
   func save(_ text: String?, group: String) {
     guard let text else { return refuse() }
+    if !takeText(text, group) { saveDraft(text, group: group) }
+  }
+
+  func saveDraft(_ text: String, group: String) {
     Task {
       do {
         try await Task.detached { try ShareInbox.shared(group).save(text) }.value
@@ -46,7 +50,7 @@ final class Controller: UIViewController {
     }
   }
 
-  private func refuse() {
+  func refuse() {
     spinner.stopAnimating()
     let alert = UIAlertController(
       title: "Text wasn't saved",
@@ -62,8 +66,9 @@ final class Controller: UIViewController {
   }
 }
 
-/// Parts.swift replaces these in an extension that also takes an address or a title.
+/// The selected extension supplies a concrete overload in Handle.swift or Parts.swift.
 extension Controller {
+  @inline(__always) fileprivate func takeText<T>(_: T, _: String) -> Bool { false }
   @inline(__always) fileprivate func takeParts<T>(_: T, _: String) -> Bool { false }
   @inline(__always) fileprivate func explain<T>(_: T) {}
 }
