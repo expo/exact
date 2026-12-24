@@ -19,7 +19,9 @@ pub(crate) fn unmapped(plan: &Plan, source: Option<&str>) -> Option<String> {
 struct Routes<'a> {
     literal: BTreeMap<String, String>,
     documents: BTreeSet<String>,
-    entries: BTreeMap<String, BTreeSet<String>>,
+    // Of the concrete pages, only an enumerated one can share a redirect's path, and it
+    // answers no query. The publisher refuses entries and links there and under `/assets/`.
+    pages: BTreeSet<String>,
     patterns: Vec<Pattern<'a>>,
 }
 
@@ -30,32 +32,12 @@ struct Pattern<'a> {
     mapping: &'a str,
 }
 
-// A concrete URL matches a query by decoded pairs in any order. Keep an
-// invalid query distinct from an empty one, even if the entry codec drops it.
-fn location(url: &str) -> (&str, String) {
-    let Some((path, _)) = url.split_once('?') else {
-        return (url, String::new());
-    };
-    let search = &url[path.len()..];
-    let key = exact_location::web_entry_query(search, |_| true)
-        .ok()
-        .filter(|s| !s.is_empty() && s.matches('&').count() == search.matches('&').count())
-        .unwrap_or_else(|| search.to_owned());
-    (path, key)
-}
-
 impl<'a> Routes<'a> {
     fn read(rows: &'a [serde_json::Value]) -> Self {
         let mut rules = Self::default();
         for row in rows {
             if let Some(url) = row["url"].as_str() {
-                let (path, query) = location(url);
-                let path = exact_location::decode_url(path, false);
-                if row["head_path"] == true {
-                    rules.documents.insert(path);
-                } else {
-                    rules.entries.entry(path).or_default().insert(query);
-                }
+                rules.pages.insert(exact_location::decode_url(url, false));
                 continue;
             }
             let Some(source) = row["pattern"].as_str() else {
@@ -85,8 +67,7 @@ impl<'a> Routes<'a> {
     }
 
     fn reaches_asset(&self, plan: &Plan, url: &str, file: impl Fn(&str) -> Option<bool>) -> bool {
-        let (path, query) = location(url);
-        let search = &url[path.len()..];
+        let (path, search) = url.split_at(url.find('?').unwrap_or(url.len()));
         let mut path = path.to_owned();
         // Fetch follows at most 20 redirects, including aliases made by URL normalization.
         for _ in 0..=20 {
@@ -108,10 +89,7 @@ impl<'a> Routes<'a> {
             }
             let decoded = exact_location::decode_url(&path, false);
             if self.documents.contains(&decoded)
-                || self
-                    .entries
-                    .get(&decoded)
-                    .is_some_and(|entries| entries.contains(&query))
+                || search.is_empty() && self.pages.contains(&decoded)
             {
                 return false;
             }
