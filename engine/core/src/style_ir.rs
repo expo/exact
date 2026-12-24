@@ -295,17 +295,11 @@ impl StylePropId {
             {
                 true
             }
-            p if p.margin_side().is_some() || p.offset() => {
+            p if p.margin_side().is_some() || p.offset() || p.sizing() => {
                 matches!(
                     v,
                     Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Rem(_)
-                )
-            }
-            p if p.sizing() => {
-                matches!(
-                    v,
-                    Length(_) | Percent(_) | Auto | Calc(_) | Math(1..) | Keyword(0..=2) | Rem(_)
-                )
+                ) || (p.sizing() && matches!(v, Keyword(0..=2)))
             }
             Self::FONT_SIZE if v.named_font().is_some() => true,
             Self::GAP
