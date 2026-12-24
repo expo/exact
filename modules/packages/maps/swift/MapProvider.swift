@@ -26,6 +26,11 @@ final class MapInstance: ExactMaps_Map {
     guard props.zoom.isFinite else {
       return try surface.reject("zoom", "Use a finite zoom.")
     }
+    let bottom = props.cameraPaddingBottom ?? 0
+    guard bottom.isFinite, bottom >= 0 else {
+      throw ModuleCallError.invalidArgument(
+        field: "cameraPaddingBottom", detail: "Use a nonnegative distance in CSS pixels.")
+    }
     surface.owner = self
     try surface.apply(props)
   }
@@ -33,6 +38,9 @@ final class MapInstance: ExactMaps_Map {
   override func destroy() {
     surface.owner = nil
     surface.map.delegate = nil
+    #if os(macOS)
+      surface.observation?.invalidate()
+    #endif
   }
 }
 
@@ -43,7 +51,9 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
   private var last: MapRegion?
   private var echoes: [(region: MapRegion, at: TimeInterval)] = []
   private var pending = false
-  private var applying = false
+  private var padding: CGFloat = 0
+  private var viewport = CGRect.zero
+  private var appliedPadding: CGFloat = 0
 
   func reject(_ field: String, _ detail: String) throws {
     guard requested != nil else {
@@ -53,32 +63,45 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
   }
 
   func apply(_ props: MapInstance.Props) throws {
-    request(props.center, zoom: clampedZoom(props.zoom))
-  }
-
-  private func request(_ center: MapCenter, zoom: Double) {
-    if requested?.0 == center && requested?.1 == zoom { return }
-    requested = (center, zoom)
-    // Only an unanswered gesture can come back after a newer pan.
-    let now = ProcessInfo.processInfo.systemUptime
-    if let echo = echoes.firstIndex(where: {
-      now - $0.at < 1 && $0.region.center == center && $0.region.zoom == zoom
-    }) {
-      echoes.removeFirst(echo + 1)
+    let zoom = clampedZoom(props.zoom)
+    let center = props.center
+    let bottom = props.cameraPaddingBottom ?? 0
+    if requested?.0 != center || requested?.1 != zoom {
+      let current = last?.center == center && last?.zoom == zoom
+      // A padding change may carry the displayed region while a new camera waits for layout.
+      if !(pending && current && padding != bottom) {
+        requested = (center, zoom)
+        let now = ProcessInfo.processInfo.systemUptime
+        if let echo = echoes.firstIndex(where: {
+          now - $0.at < 1 && $0.region.center == center && $0.region.zoom == zoom
+        }) {
+          echoes.removeFirst(echo + 1)
+          pending = false
+        } else {
+          echoes.removeAll()
+          pending = !current
+        }
+      }
+    } else if padding == bottom {
       return
     }
-    echoes.removeAll()
-    pending = true
-    if map.delegate == nil { map.delegate = self }
+    padding = bottom
     placeMap()
   }
 
   #if os(macOS)
+    private(set) var observation: NSKeyValueObservation?
+
     override func layout() {
       super.layout()
       placeMap()
     }
   #else
+    override func safeAreaInsetsDidChange() {
+      super.safeAreaInsetsDidChange()
+      setNeedsLayout()
+    }
+
     override func layoutSubviews() {
       super.layoutSubviews()
       placeMap()
@@ -86,39 +109,77 @@ class MapCamera: ExactNativeView, MKMapViewDelegate {
   #endif
 
   private func placeMap() {
-    guard owner != nil, let (center, zoom) = requested, !bounds.isEmpty else { return }
+    guard owner != nil, let requested, !bounds.isEmpty else { return }
+    let safe = safeAreaInsets
+    let height = bounds.height - safe.top - safe.bottom
+    let bottom = min(padding, max(0, height - 1))
+    let visible = CGRect(
+      x: safe.left, y: safe.top, width: bounds.width - safe.left - safe.right,
+      height: height - bottom)
+    guard visible.size.width > 0, visible.size.height > 0 else { return }
+    guard pending || viewport != visible || map.frame != bounds || appliedPadding != bottom else {
+      return
+    }
+    // Changing the margins changes MapKit's center before it moves the camera.
+    // Keep a pan, even when the app has not sent its new coordinates back.
+    var (center, zoom) = requested
+    if !pending, let last { (center, zoom) = (last.center, last.zoom) }
+    pending = true
     if map.superview == nil {
       map.isPitchEnabled = false
       map.isRotateEnabled = false
+      #if os(macOS)
+        observation = observe(\.safeAreaInsets) { view, _ in
+          MainActor.assumeIsolated { view.needsLayout = true }
+        }
+      #else
+        // UIKit can update the child's insets after this layout pass.
+        // Use the surface's current insets for the margins and camera together.
+        map.insetsLayoutMarginsFromSafeArea = false
+      #endif
+      map.delegate = self
       addSubview(map)
     }
     if map.frame != bounds { map.frame = bounds }
-    guard pending else { return }
-    pending = false
-    if last?.center == center && last?.zoom == zoom { return }
+    #if os(macOS)
+      map.additionalSafeAreaInsets.bottom = bottom
+      map.layoutSubtreeIfNeeded()
+    #else
+      var margins = safe
+      margins.bottom += bottom
+      map.layoutMargins = margins
+      map.layoutIfNeeded()
+    #endif
+    appliedPadding = bottom
+    viewport = visible
 
     // MapLibre zoom zero spans the world in 512 logical points.
     let scale = MKMapRect.world.size.width / (512 * exp2(zoom))
-    let width = bounds.width * scale
-    let height = bounds.height * scale
+    let width = visible.width * scale
+    let rectHeight = visible.height * scale
     let point = MKMapPoint(
       CLLocationCoordinate2D(latitude: center.latitude, longitude: center.longitude))
     let rect = MKMapRect(
-      x: point.x - width / 2, y: point.y - height / 2, width: width, height: height)
-    applying = true
-    defer { applying = false }
+      x: point.x - width / 2, y: point.y - rectHeight / 2, width: width, height: rectHeight)
     map.setVisibleMapRect(rect, animated: false)
+    pending = false
+    // A resize can change the bounds without a camera delegate callback.
+    reportRegion(gesture: false)
   }
 
   func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-    guard let owner, !pending,
+    if !pending { reportRegion(gesture: true) }
+  }
+
+  private func reportRegion(gesture: Bool) {
+    guard let owner,
       let region = MapRegion.visible(
-        center: map.centerCoordinate, rect: map.visibleMapRect, size: map.bounds.size),
+        center: map.centerCoordinate, rect: map.visibleMapRect, size: viewport.size),
       region != last
     else { return }
     do {
       try owner.emitOnregionchange(region)
-      if !applying && (requested?.0 != region.center || requested?.1 != region.zoom) {
+      if gesture && (requested?.0 != region.center || requested?.1 != region.zoom) {
         let now = ProcessInfo.processInfo.systemUptime
         echoes.removeAll { now - $0.at >= 1 }
         echoes.append((region, now))

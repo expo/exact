@@ -27,6 +27,7 @@ pub use calls::{resolve_stdlib, BUILTIN_FLAT};
 mod checks;
 pub use checks::{can_unify, style_value};
 mod closed;
+pub use closed::page_roots;
 mod collections;
 pub use collections::collection_count_error;
 mod component;
@@ -765,6 +766,7 @@ pub fn check_declarations(
     }
     shapes.collections = collections::declare(file, &shapes)?;
     shapes.refused = collections::unheld_fields(file, &shapes);
+    prop_defaults::check_fields(file, &shapes)?;
     static_data::declare(file, &mut shapes)?;
     declared::record(file, &mut shapes);
     // Declare all signatures first so a file `fn` shadows even a later

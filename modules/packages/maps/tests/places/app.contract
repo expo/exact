@@ -3,6 +3,7 @@ use Map, MapCenter, MapRegion from "@exact/maps"
 component App:
   state center = MapCenter(latitude=37.78, longitude=-122.42)
   state zoom = 12
+  state card = false
   state filtered = false
   state selected = "Choose a price"
   derive west = MapCenter(latitude=37.78, longitude=-122.44)
@@ -12,6 +13,8 @@ component App:
   state status = "Waiting"
   action select(id: string):
     selected = id
+  action toggle:
+    card = !card
   action filter:
     filtered = !filtered
   action invalid:
@@ -33,20 +36,30 @@ component App:
       else:
         if bounds.east > here.longitude && here.longitude > bounds.west && region.zoom > 11.9 && region.zoom < 12.1:
           if here.longitude > -122.41:
-            status = "Panned"
+            if bounds.north - bounds.south < 0.029:
+              status = "Nearby"
+            else:
+              status = "Panned"
           else:
             if here.longitude > -122.421 && here.longitude < -122.419 && here.latitude > 37.779 && here.latitude < 37.781:
               status = "Ready"
   view:
-    column:
-      map width="100%" height=320 center=center zoom=zoom onregionchange=moved markerpress=select unavailable=select:
-        map-polygon id="zone" coordinates=[west, north, east] color="#164985" fillColor="#64b5f680" width=2 zIndex=0
-        if !filtered:
-          map-polyline id="metro" coordinates=[west, east] color="#d42e12" width=6 zIndex=1
-        map-marker id="flat" coordinate=station label="$249"
-      text status
-      text selected
-      button (filtered ? "Filtered" : "Filter") press=filter
-      button "Invalid center" press=invalid
-      button "Recenter" press=recenter
-      button "Cross" press=cross
+    main viewport-fit="cover" position="relative" width="100%" height="100%":
+      box position="absolute" bottom=0 width="100%" height=320:
+        map width="100%" height=320 center=center zoom=zoom cameraPaddingBottom=(card ? 88 : 0) onregionchange=moved markerpress=select unavailable=select:
+          map-polygon id="zone" coordinates=[west, north, east] color="#164985" fillColor="#64b5f680" width=2 zIndex=0
+          if !filtered:
+            map-polyline id="metro" coordinates=[west, east] color="#d42e12" width=6 zIndex=1
+          map-marker id="flat" coordinate=station label="$249"
+        if card:
+          column position="absolute" bottom="env(safe-area-inset-bottom)" width="100%" height=88 box-sizing="border-box" background-color="-exact-secondary-grouped-background" padding=12 gap=6:
+            text "Store details"
+            button "Close" press=toggle
+      column padding-top="env(safe-area-inset-top)":
+        button "Show store" press=toggle
+        text status
+        text selected
+        button (filtered ? "Filtered" : "Filter") press=filter
+        button "Invalid center" press=invalid
+        button "Recenter" press=recenter
+        button "Cross" press=cross

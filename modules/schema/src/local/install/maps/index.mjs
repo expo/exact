@@ -65,7 +65,10 @@ class MapView {
     element.append(this.host);
     const root = this.host.attachShadow({ mode: 'open' });
     const style = element.ownerDocument.createElement('style');
-    style.textContent = css;
+    style.textContent = css + `
+      .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right {
+        bottom: var(--map-bottom, 0px);
+      }`;
     const container = element.ownerDocument.createElement('div');
     container.style.height = '100%';
     root.append(style, container);
@@ -109,10 +112,14 @@ class MapView {
 
   setProps(props) {
     const { styleUrl = this.style, center, zoom, zoomLevel = Math.min(22, Math.max(0, zoom)) } = props;
+    const padding = props.cameraPaddingBottom ?? 0;
     let next, pins, overlays;
     try {
       if (!styleUrl.trim()) throw Error('Set styleUrl to a MapLibre style URL');
       if (zoomLevel < -2 || zoomLevel > 22) throw Error('Set zoomLevel between -2 and 22');
+      if (!Number.isFinite(padding) || padding < 0) {
+        throw Error('Set cameraPaddingBottom to a nonnegative distance in CSS pixels');
+      }
       next = position(center);
       /*layers*/
       const { polygons = [], polylines = [], markers = [] } = props;
@@ -134,7 +141,15 @@ class MapView {
       this.drawn = new Map();
       /*layers*/
     }
-    this.setCamera(next, zoomLevel);
+    const camera = {};
+    this.setCamera(camera, next, zoomLevel);
+    if (padding !== (this.padding ?? 0)) {
+      this.padding = padding;
+      if (padding && !this.edge) this.watchEdge();
+      if (!padding) this.stopWatching();
+      this.pad(camera);
+    }
+    this.applyCamera(camera);
     /*layers*/
     this.overlays = overlays;
     if (this.styleState === 'ready') this.draw();
@@ -142,7 +157,7 @@ class MapView {
     /*layers*/
   }
 
-  setCamera(center, zoom) {
+  setCamera(camera, center, zoom) {
     const pan = !same(this.center, center);
     const scale = this.zoom !== zoom;
     if (!pan && !scale) return;
@@ -159,9 +174,11 @@ class MapView {
       if (this.echoes.length) return;
     } else this.echoes.length = 0;
 
-    const camera = {};
     if (pan && (!settled || !same(this.map.getCenter().wrap().toArray(), center))) camera.center = center;
     if (scale && (!settled || this.map.getZoom() !== zoom)) camera.zoom = zoom;
+  }
+
+  applyCamera(camera) {
     if (!Object.keys(camera).length) return;
     this.applying = true;
     try {
@@ -169,6 +186,74 @@ class MapView {
     } finally {
       this.applying = false;
     }
+  }
+
+  get safeBottom() {
+    // The observed strip includes one extra pixel for fractional window edges.
+    return Math.max(0, (this.edge?.offsetHeight ?? 0) - 1);
+  }
+
+  pad(camera) {
+    const { bottom, height } = this.host.getBoundingClientRect();
+    const gap = this.host.ownerDocument.defaultView.innerHeight - bottom;
+    const overlap = gap <= -1 ? 0 : Math.max(0, this.safeBottom - Math.max(0, gap));
+    const inset = Math.min(this.padding + overlap, Math.max(0, height - 1));
+    if (inset === this.inset) return;
+    this.inset = inset;
+    this.host.style.setProperty('--map-bottom', inset + 'px');
+    camera.padding = { bottom: inset };
+  }
+
+  watchEdge() {
+    const edge = this.edge = this.host.ownerDocument.createElement('div');
+    edge.style.cssText = 'position:absolute;bottom:0;width:100%;height:calc(env(safe-area-inset-bottom,0px) + 1px);visibility:hidden';
+    this.host.shadowRoot.append(edge);
+    const refresh = () => {
+      if (this.edge !== edge) return;
+      const camera = {};
+      this.pad(camera);
+      this.applyCamera(camera);
+    };
+    let previous = 0;
+    this.resize = new ResizeObserver(() => {
+      if (this.edge !== edge) return;
+      refresh();
+      const safe = this.safeBottom;
+      // Look past clipping parents by one map height. scrollMargin also
+      // expands the window, so pull its bottom back to the safe edge.
+      const reach = 'scrollMargin' in IntersectionObserver.prototype ? this.host.offsetHeight : 0;
+      const rootMargin = safe && `${reach}px 0px -${safe + reach}px`;
+      if (rootMargin === previous) return;
+      previous = rootMargin;
+      this.listeners?.abort();
+      this.moves?.disconnect();
+      if (safe) {
+        // A clipped strip can stay outside the observer during a scroll or resize.
+        const viewport = edge.ownerDocument.defaultView;
+        this.listeners = new AbortController();
+        const { signal } = this.listeners;
+        viewport.addEventListener('scroll', refresh, { capture: true, signal });
+        viewport.addEventListener('resize', refresh, { signal });
+        // A sibling can move the map without resizing it. Observe the first
+        // fraction of a pixel past the window boundary and each pixel inside.
+        const height = safe + 1;
+        this.moves = new IntersectionObserver(refresh, {
+          rootMargin, scrollMargin: `0px 0px ${reach}px`,
+          threshold: [Number.EPSILON, ...Array.from({ length: height }, (_, i) => (i + 1) / height)],
+        });
+        this.moves.observe(edge);
+      }
+    });
+    this.resize.observe(edge);
+    this.resize.observe(this.host);
+  }
+
+  stopWatching() {
+    this.listeners?.abort();
+    this.moves?.disconnect();
+    this.resize?.disconnect();
+    this.edge?.remove();
+    this.edge = this.moves = this.resize = this.listeners = null;
   }
 
   /*layers*/
@@ -233,6 +318,7 @@ class MapView {
 
   /*layers*/
   destroy() {
+    this.stopWatching();
     /*layers*/
     this.setMarkers(new Map());
     /*layers*/

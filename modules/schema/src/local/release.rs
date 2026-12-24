@@ -241,18 +241,25 @@ pub(super) fn release_for(
     artifact: &str,
     packages: &[&str],
 ) -> Result<Release, String> {
-    selected_release(app, target, artifact, packages, vec![], false)
+    selected_release(
+        app,
+        &exact_plan::Plan::default(),
+        target,
+        artifact,
+        packages,
+        vec![],
+    )
 }
 
 type LinkedCalls = Vec<(ModuleSchema, BTreeMap<String, String>)>;
 
 fn selected_release(
     app: &Path,
+    plan: &exact_plan::Plan,
     target: Target,
     artifact: &str,
     packages: &[&str],
     providers: LinkedCalls,
-    layers: bool,
 ) -> Result<Release, String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let mut schemas = Vec::new();
@@ -284,6 +291,7 @@ fn selected_release(
     let mut speech = None;
     for id in packages {
         if *id == MAPS_PROVIDER {
+            let layers = maps::has_layers(plan);
             // Apple updates can drop the separately recorded overlay implementation.
             let schema = maps::projected(target != Target::Web || layers);
             let digest = if target == Target::Web {
@@ -296,6 +304,12 @@ fn selected_release(
                 );
                 crate::digest::sha256_hex(maps::web(layers).as_bytes())
             } else {
+                if layers {
+                    implementations.insert(
+                        format!("{MAPS}/layers"),
+                        crate::digest::sha256_hex(maps::LAYERS),
+                    );
+                }
                 crate::digest::sha256_hex(maps::SWIFT)
             };
             implementations.insert(MAPS.into(), digest);
@@ -313,6 +327,7 @@ fn selected_release(
             continue;
         }
         let (unit, files) = Workspace::read_inputs(&app, id, &[target])?;
+        check_operation_modes(plan, &unit.schema)?;
         if target.is_apple() {
             let sdk = app
                 .join("modules")
@@ -459,7 +474,7 @@ pub fn check_ios_calls(app: &Path, plan: &exact_plan::Plan) -> Result<(), String
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    selected_release(app, Target::Ios, "calls", &packages, vec![], false).map(drop)
+    selected_release(app, plan, Target::Ios, "calls", &packages, vec![]).map(drop)
 }
 
 fn inspect_selected(
@@ -480,15 +495,7 @@ fn inspect_selected(
     if target == Target::Ios {
         ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
     }
-    let layers = maps::has_layers(plan);
-    let mut release = selected_release(app, target, id, &packages, providers, layers)?;
-    if target.is_apple() && layers {
-        release.implementations.insert(
-            format!("{MAPS}/layers"),
-            crate::digest::sha256_hex(maps::LAYERS),
-        );
-    }
-    Ok(release)
+    selected_release(app, plan, target, id, &packages, providers)
 }
 
 /// Keep the provider's schema, grants and reachable symbols bound to the same executable.

@@ -306,6 +306,19 @@
           }
         },
         {
+          "doc": "Space above the map’s bottom safe edge in CSS pixels.",
+          "name": "cameraPaddingBottom",
+          "optional": true,
+          "type": {
+            "inner": {
+              "kind": "float",
+              "max": null,
+              "min": 0.0
+            },
+            "kind": "option"
+          }
+        },
+        {
           "doc": "",
           "name": "polylines",
           "optional": true,

@@ -1,6 +1,8 @@
 import ExactAppModules
 import MapKit
 
+import enum ExactModules.ModuleCallError
+
 @main struct Viewport {
   @MainActor static func main() throws {
     NSApplication.shared.finishLaunching()
@@ -19,23 +21,34 @@ import MapKit
     precondition(full.bounds.west == -180 && full.bounds.east == 180 && full.zoom == 0)
     let phone = visible(world, CGSize(width: 390, height: 320))!
     var events: [String] = []
+    var regions = [MapRegion]()
     let map = MapInstance(
-      events: ExactNativeEvents(emit: { _, text in events.append(text) }, onIntrinsicSize: { _ in })
-    )
-    defer { map.destroy() }
+      events: ExactNativeEvents(
+        emit: { _, text in
+          events.append(text)
+          guard text.contains("onregionchange") else { return }
+          struct Event: Decodable { let args: [MapRegion] }
+          regions += try! JSONDecoder().decode(Event.self, from: Data(text.utf8)).args
+        }, onIntrinsicSize: { _ in }))
     let outside = MapCenter(latitude: 91, longitude: 20)
     let badPin = MapMarker(id: "flat", coordinate: outside, label: "$249")
     let initial: Void? = try? map.update(
-      .init(center: phone.center, zoom: 4, polylines: nil, polygons: nil, markers: [badPin]))
+      .init(
+        center: phone.center, zoom: 4, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+        markers: [badPin]))
     precondition(initial == nil && events.isEmpty)
     try map.update(
-      .init(center: phone.center, zoom: phone.zoom, polylines: nil, polygons: nil, markers: nil))
+      .init(
+        center: phone.center, zoom: phone.zoom, cameraPaddingBottom: nil, polylines: nil,
+        polygons: nil, markers: nil))
     precondition(phone.zoom == 0 && phone.bounds == full.bounds)
     let close = visible(MKMapRect(x: 0, y: 0, width: 1, height: 1))!
     precondition(close.zoom == 22)
     for zoom in [-1.0, 23.0] {
       try map.update(
-        .init(center: phone.center, zoom: zoom, polylines: nil, polygons: nil, markers: nil))
+        .init(
+          center: phone.center, zoom: zoom, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+          markers: nil))
     }
 
     // Two moves in a row: the app's answer to the first arrives after the second.
@@ -61,7 +74,9 @@ import MapKit
     let second = move(40)
     func request(_ center: MapCenter, _ zoom: Double) throws {
       try map.update(
-        .init(center: center, zoom: zoom, polylines: nil, polygons: nil, markers: nil))
+        .init(
+          center: center, zoom: zoom, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+          markers: nil))
     }
     try request(first.center, first.zoom)
     precondition(camera.centerCoordinate.longitude == second.center.longitude)
@@ -91,7 +106,8 @@ import MapKit
         id: "metro", coordinates: points, color: "#d42e12", width: 6, zIndex: z)
       try map.update(
         .init(
-          center: center, zoom: second.zoom, polylines: points.isEmpty ? [] : [line],
+          center: center, zoom: second.zoom, cameraPaddingBottom: nil,
+          polylines: points.isEmpty ? [] : [line],
           polygons: [area], markers: [pin]))
     }
     func wait(line: UInt = #line, _ ready: () -> Bool) {
@@ -120,7 +136,9 @@ import MapKit
     let panned = move(61)
     let count = events.count
     try map.update(
-      .init(center: outside, zoom: 0, polylines: nil, polygons: nil, markers: nil))
+      .init(
+        center: outside, zoom: 0, cameraPaddingBottom: nil, polylines: nil, polygons: nil,
+        markers: nil))
     precondition(events.count == count + 1 && events.last!.contains("unavailable"))
     precondition(
       camera.centerCoordinate.longitude == panned.center.longitude && camera.overlays[0] === line)
@@ -163,6 +181,100 @@ import MapKit
       NSApp.postEvent(click, atStart: false)
     }
     wait { events.contains { $0.contains("markerpress") && $0.contains("flat") } }
+
+    let anchorRegion = move(65)
+    let anchor = camera.centerCoordinate
+    let scale = camera.visibleMapRect.size.width / camera.bounds.width
+    func check(_ inset: CGFloat) {
+      map.view.layoutSubtreeIfNeeded()
+      precondition(camera.frame == map.view.bounds)
+      let frame = camera.safeAreaRect
+      let displayed = MapRegion.visible(
+        center: camera.centerCoordinate, rect: camera.visibleMapRect, size: frame.size)
+      precondition(regions.last == displayed)
+      precondition(camera.safeAreaInsets.bottom == inset)
+      let point = camera.convert(anchor, toPointTo: camera)
+      precondition(abs(point.x - frame.midX) < 0.1 && abs(point.y - frame.midY) < 0.1)
+      precondition(abs(camera.visibleMapRect.size.width / scale - frame.width) < 0.1)
+      precondition(abs(camera.visibleMapRect.size.height / scale - frame.height) < 0.1)
+    }
+    let props = ["center": #"{"latitude":10,"longitude":60}"#, "zoom": String(second.zoom)]
+    func pad(_ value: String) throws {
+      var padded = props
+      padded["cameraPaddingBottom"] = value
+      try map.setProps(padded)
+    }
+    let before = regions.count
+    try pad("88")
+    check(88)
+    try pad("88")
+    precondition(regions.count == before + 1)
+    do {
+      try pad("-1")
+      preconditionFailure("Negative padding was accepted")
+    } catch ModuleCallError.invalidArgument(field: "cameraPaddingBottom", detail: _) {
+      // The provider rejects the edit before the mount handles the failure.
+      check(88)
+    }
+    map.view.additionalSafeAreaInsets = NSEdgeInsets(top: 19, left: 44, bottom: 34, right: 20)
+    check(122)
+    precondition(camera.safeAreaRect.width == 256 && camera.safeAreaRect.minY == 19)
+    map.view.frame.size.height = 360
+    check(122)
+    try map.setProps(props)
+    check(34)
+    map.view.additionalSafeAreaInsets = NSEdgeInsets()
+    check(0)
+    precondition(abs(camera.centerCoordinate.longitude - anchorRegion.center.longitude) < 0.001)
+
+    func setBottomInset(_ inset: CGFloat) {
+      map.view.additionalSafeAreaInsets.bottom = inset
+      map.view.layoutSubtreeIfNeeded()
+    }
+    // While the safe area covers the map, an echo can bring new padding
+    // without replacing the move waiting for the next visible layout.
+    let echo = regions.last!
+    setBottomInset(map.view.bounds.height)
+    try map.update(
+      .init(
+        center: MapCenter(latitude: 10, longitude: 75), zoom: 12,
+        cameraPaddingBottom: nil, polylines: nil, polygons: nil, markers: nil))
+    try map.update(
+      .init(
+        center: echo.center, zoom: echo.zoom, cameraPaddingBottom: 88, polylines: nil,
+        polygons: nil, markers: nil))
+    setBottomInset(0)
+    precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
+    precondition(abs(regions.last!.zoom - 12) < 0.001 && camera.safeAreaInsets.bottom == 88)
+
+    // A camera-only update back to the displayed region cancels a queued move.
+    let current = regions.last!
+    setBottomInset(map.view.bounds.height)
+    let moveEast = MapInstance.Props(
+      center: MapCenter(latitude: 10, longitude: 90), zoom: 13, cameraPaddingBottom: 88,
+      polylines: nil, polygons: nil, markers: nil)
+    try map.update(moveEast)
+    try map.update(
+      .init(
+        center: current.center, zoom: current.zoom, cameraPaddingBottom: 88, polylines: nil,
+        polygons: nil, markers: nil))
+    setBottomInset(0)
+    precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
+    precondition(abs(regions.last!.zoom - 12) < 0.001)
+
+    // Insets can exceed the view's height while its container collapses.
+    setBottomInset(map.view.bounds.height + 10)
+    try map.update(moveEast)
+    precondition(abs(camera.centerCoordinate.longitude - 75) < 0.001)
+    setBottomInset(0)
+    precondition(abs(camera.centerCoordinate.longitude - 90) < 0.001)
+    precondition(abs(regions.last!.zoom - 13) < 0.001)
+
+    window.contentView = nil
+    map.destroy()
+    map.view.layoutSubtreeIfNeeded()
+    map.view.additionalSafeAreaInsets.bottom = 34
+    precondition(!map.view.needsLayout)
 
     let half = MKMapRect(x: width / 2, y: 0, width: width / 2, height: width)
     let edge = visible(half)!

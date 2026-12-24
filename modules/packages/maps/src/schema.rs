@@ -160,7 +160,21 @@ pub fn projected(layers: bool) -> ModuleSchema {
         views: vec![ViewDecl {
             name: "Map".into(),
             slice: "core".into(),
-            props: vec![center, zoom],
+            props: vec![
+                center,
+                zoom,
+                FieldDecl {
+                    name: "cameraPaddingBottom".into(),
+                    ty: TypeRef::Option {
+                        inner: Box::new(TypeRef::Float {
+                            min: Some(0.),
+                            max: None,
+                        }),
+                    },
+                    optional: true,
+                    doc: "Space above the map’s bottom safe edge in CSS pixels.".into(),
+                },
+            ],
             commands: vec![],
             events: vec![ViewEventDecl {
                 name: EVENT.into(),
@@ -194,8 +208,12 @@ pub fn projected(layers: bool) -> ModuleSchema {
     if !layers {
         return schema;
     }
-    view.props
-        .extend(overlay.props.into_iter().filter(|p| p.optional));
+    view.props.extend(
+        overlay
+            .props
+            .into_iter()
+            .filter(|p| p.optional && p.name != "cameraPaddingBottom"),
+    );
     schema.shapes.extend(
         interface
             .schema
