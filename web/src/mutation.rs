@@ -426,6 +426,9 @@ pub(crate) fn script(
     }
     page.view_helpers = f.expr_helpers.get();
     f.expr_helpers.set(head_helpers.union(page.view_helpers));
+    // A split page's continuation takes over lists that the first script has already filled.
+    let continued = census.split_regions && census.list_windows.enabled();
+    let adopt_windows = page.window_baked || continued;
     let component_keys = !census.emitted_component_defs.is_empty();
     census.emitted_component_defs.clear();
     let view_functions = census.view_functions.take();
@@ -595,7 +598,7 @@ pub(crate) fn script(
     let exits = !plan.facts.motion.exits.is_empty();
     const RECORD_EXIT: &str = "if(row.exit)(parent._exits??=new Map).set(node,row.exit);";
     // The projected spans belong to the editor and have no authored child rows.
-    let mut descend = String::from(pick(page.window_baked, "&&row.windowPitch===undefined"));
+    let mut descend = String::from(pick(adopt_windows, "&&row.windowPitch===undefined"));
     descend.push_if(f.replies.atoms, "&&!row.atoms");
     let mut adoption = if cold_patch {
         String::new()
@@ -867,7 +870,10 @@ pub(crate) fn script(
         (true, true) => "if(row.pins||row.mode)pinChildren(node,row);",
         (true, false) => "if(row.pins)pinChildren(node,row);",
     };
-    let multi = if cold && !plan_hover {
+    // A retained row must use the same event table as the continuation.
+    let retained_events =
+        census.list_windows.enabled() && kinds.iter().copied().any(events::extended);
+    let multi = if cold && !plan_hover && !retained_events {
         census.events_multiple
     } else {
         plan.multiple_handlers()
@@ -1132,7 +1138,12 @@ pub(crate) fn script(
                     crate::routes::input(plan) && plan.facts.cold_region.is_none()
                 }),
             census.list_windows,
-            page.window_baked.then_some(adoption_inputs),
+            crate::list_window::Adoption {
+                publication: adopt_windows.then_some(adoption_inputs),
+                continued,
+                cold,
+                artwork: (cold || continued) && page.boot.rows.has_artwork(),
+            },
             viewport_lists,
             kinds.contains(&E::Intersect),
             (
