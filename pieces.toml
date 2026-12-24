@@ -627,6 +627,7 @@ grow = [
   [105, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
   [67, "The CLI names openBrowser when a chosen host cannot present a source link and preserves build requirements for apps that only list the package."],
   [1, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [17, "The iOS check compiles named TypeScript sources as the standalone build does and warns when the tools are missing."],
 ]
 
 [[piece]]
@@ -2580,6 +2581,7 @@ grow = [
   [78, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
   [2, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
   [218, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
+  [109, "Native apps resolve fixed Forma colours in both appearances, update text and paint together and preserve sharp transitions in gradients with wide-colour stops."],
 ]
 
 [[piece]]
@@ -4444,6 +4446,7 @@ grow = [
   [49, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [4, "A Windows app opens each window from the plan it inspected when it loaded, and text drawn by the system still finds every pixel of a frame that was one colour."],
   [17, "The plan runner checks a plan, and a field's label, length limit and first value, without opening a window. A web picture that finishes loading wakes the window of an app without data requests."],
+  [4, "Leave hidden text out of names and button captions. On Windows, a list row takes its name from the text inside it when it has no label."],
 ]
 
 [[piece]]
