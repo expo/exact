@@ -153,6 +153,7 @@ pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{ButtonSite, CaptureSites, Declared, NodeSite, Origin, Sites, Written};
 pub use states::PRESS_OPACITY_TO;
+pub use stmts::merge_updates;
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
 
@@ -885,6 +886,16 @@ fn lower_body<'a>(
                 l.b.set_slot_init(l.slots[i], init);
                 l.b.set_slot_owner(l.slots[i], id);
             }
+        }
+    }
+    for (i, m) in root.mutations.iter().enumerate() {
+        if let Some(&(Owner::Arm { tag, arm }, _)) = ex.requests.get(&m.name) {
+            let (id, _) = l.arm_scopes.get(&(tag, arm)).ok_or_else(|| LowerError {
+                id: "lower-row-slot",
+                message: format!("mutation `{}` has no enclosing arm", m.name),
+                span: m.span,
+            })?;
+            l.b.set_slot_owner(l.mutation_slots[i], *id);
         }
     }
     for &(resource, slot, initial_only) in &ex.visit_inputs {

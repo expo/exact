@@ -101,6 +101,7 @@ mod static_pages;
 mod tab_keys;
 pub(crate) mod test_hooks;
 mod texts;
+mod tint;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
 pub(crate) mod tx_lazy;
@@ -446,6 +447,17 @@ fn prepare_inner(
         .into());
     }
     let manifest = &admitted.json;
+    if let Some(m) = compiled
+        .mutations
+        .iter()
+        .find(|m| compiled.slot(m.slot).owner.is_some())
+    {
+        let name = compiled.str(m.name).split('#').next().unwrap();
+        return Err(diagnostic::unsupported(
+            format!("Static web cannot keep mutation `{name}` running when its component unmounts"),
+            "Declare the mutation in the session root and keep explicit state for which editor observes it",
+        ));
+    }
     admission::authored_account(manifest)?;
     census.edit_scheme = match manifest["userInterfaceStyle"].as_str() {
         Some("light") => "light",
@@ -1060,6 +1072,7 @@ fn prepare_inner(
         mut region_scripts,
         long_list_hints,
         tx_docs,
+        colds,
     } = out;
     census.css_sheet.finalize_files(
         &document_files,
@@ -1068,6 +1081,16 @@ fn prepare_inner(
         &mut activations,
         &mut census.boots,
     );
+    census.cold_documents = colds;
+    route_documents::project_again(
+        &shared,
+        &plan,
+        census,
+        snapshot.as_ref(),
+        without_drawing.as_ref(),
+        &mut files,
+        &mut activations,
+    )?;
     if cache_session && census.shell_codec.is_none() {
         census.data_regions = false;
         output::cache_session(&mut files, &activations);

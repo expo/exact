@@ -44,7 +44,7 @@ impl IosAdmissionRefusal {
     }
 }
 
-const ROTATION_HINT: &str = "Use one `rotate` declaration with a literal angle or a Boolean choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
+const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
 const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, you can choose among literal lists with the same properties and delay per property. Vary only duration and supported easing, such as `linear` or `ease-out`.";
 
@@ -357,17 +357,14 @@ pub fn check_ios_plan(
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
-        if plan.modules.iter().any(|m| {
-            exact_module_schema::local::provider_interface(plan.str(m.package))
-                == exact_pkg_in_app_browser::PACKAGE_ID
-        }) {
+        if let Some((call, id)) = exact_module_schema::local::standalone_apple_calls(plan).next() {
+            let package = exact_module_schema::local::provider_interface(id);
             refusals.push(app_error(
                 Some("modules.send".into()),
-                format!(
-                    "openBrowser from {} requires a standalone UIKit app",
-                    exact_pkg_in_app_browser::PACKAGE_ID
-                ),
-                Some("Use openBrowser without collections, Canvas drawers or worlds.".into()),
+                format!("{call} from {package} requires a standalone UIKit app"),
+                Some(format!(
+                    "Use {call} without collections, Canvas drawers or worlds."
+                )),
             ));
         }
     }
