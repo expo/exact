@@ -542,7 +542,7 @@ pub(crate) fn script(
     let offsets = crate::projection::props::offsets(plan);
     if offsets {
         js.push_str(crate::projection::props::SCROLL_OFFSETS);
-        adopt_site.push_str("scrollOffsets(node,row.attrs);");
+        adopt_site.push_str("scrollOffsets(node,row.attrs,true);");
     }
     adopt_site.push_if(focus, "rememberFocusRow(node,row);");
     crate::media::push_adopt_hooks(plan, &mut adopt_site);

@@ -276,11 +276,12 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("the browser owns native scroll and indicator adjustment"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
         P::NativeViewProps | P::ScrollTop | P::ScrollFollowEnd | P::SwipeIndicator |
         P::ScrollLeft | P::EmojiPicker | P::NavigationSource | P::ListItemKey |
         P::EstimatedItemWidth | P::InitialItemCount |
-        P::NavigationSplit | P::ScrollRestoration | P::ScrollStart | P::Action | P::ScrollDocument |
+        P::NavigationSplit | P::ScrollRestoration | P::ScrollStart | P::Action |
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue | P::SharedElement |
         P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
@@ -528,14 +529,17 @@ pub(crate) fn omitted(id: PropId, value: &str) -> bool {
 }
 // Compare with the last request, since user scrolling changes the DOM value.
 pub(crate) const SCROLL_OFFSETS: &str = r#"
-function scrollOffsets(node,attrs){
+function scrollOffsets(node,attrs,adopting){
+  const isDoc=node.hasAttribute('data-exact-scroll-document');
+  const target=isDoc?(document.scrollingElement||document.documentElement):node;
   for(const axis of ['scrollLeft','scrollTop']){
     const value=attrs[axis];
     if(value===undefined||node._offsets?.[axis]===value)continue;
     (node._offsets??={})[axis]=value;
+    if(isDoc&&(adopting||node.closest('[inert],[hidden]')))continue;
     if(node.isConnected){
-      if(node[axis]!==value)node[axis]=value;
-    }else queueMicrotask(()=>{if(node.isConnected&&node._offsets[axis]===value)node[axis]=value;});
+      if(target[axis]!==value)target[axis]=value;
+    }else queueMicrotask(()=>{if(node.isConnected&&node._offsets[axis]===value&&(!isDoc||!node.closest('[inert],[hidden]')))target[axis]=value;});
   }
 }
 "#;
