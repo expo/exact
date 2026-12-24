@@ -236,7 +236,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
     wheel turns, pans and reveals at the visible offset. Keep the saved
     offset until the port moves so reversing the resize restores the
     reading position (`wheel_starts_at_the_visible_position_after_resize`).
-    A list that follows its end keeps the shorter offset (LLP 1172.002.001 D4).
+    A `scroll` that follows its end keeps the shorter offset once the reader has left the end (LLP 1172.002.001 D4).
   - A field that takes each key as it is typed shows a caret at its text's end, and a text longer than the field is moved left to show it. On a keypad the system's keyboard types (D8), and a field shows none.
   - The bitmap painter measures back from the caret through the field width and one extra cell for ink that extends past its advance. It counts the displayed stars for a password. Placeholders and fields without a caret start at the left edge.
   - Show keyboard focus even when a key handler moves it and prevents the default action. After a click or tap, show focus only on a field until the next key other than a modifier. [Check the painted focus after each change](../host/linux/tests/pointer.rs).

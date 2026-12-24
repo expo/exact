@@ -89,6 +89,36 @@ where
         Ok(())
     }
 
+    /// The same for a host that keeps a list's offset when a resize puts it past the end.
+    /// `saved` gives that offset. The rows follow it as the end moves down again, which is
+    /// no scroll and fires no handler.
+    #[cfg(not(exact_core_no_std))]
+    pub fn prepare_list_viewports_at(
+        &mut self,
+        saved: impl Fn(u32) -> Option<f64>,
+    ) -> Result<(), Verdict> {
+        if const { SELECT & exact_core_plan::WINDOWS == 0 } {
+            return Ok(());
+        }
+        let lists = match &self.session {
+            Some(session) if self.view.status.has_scene(session.core()) => {
+                session.virtualized_list_slots()
+            }
+            _ => return Ok(()),
+        };
+        for id in lists {
+            let session = self.session.as_ref().ok_or(Verdict::Ended)?;
+            let saved = self.view.numbers.held(id).and_then(&saved);
+            if let (Some(at), Some((from, _))) = (saved, session.window_preparation(id)) {
+                let target = WindowTarget::Prepare(Some(at));
+                self.scroll_window(id, target, from, &mut Vec::new())?;
+            } else {
+                self.prepare_list_viewport(id, false)?;
+            }
+        }
+        Ok(())
+    }
+
     fn prepare_list_viewport(&mut self, id: SlotId, placing: bool) -> Result<(), Verdict> {
         let session = self.session.as_mut().ok_or(Verdict::Ended)?;
         // Read the initial scrollTop before marking it as a reveal that supersedes the end.
