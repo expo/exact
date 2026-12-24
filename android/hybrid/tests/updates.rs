@@ -126,7 +126,7 @@ app_dir=$1; stage=$1; nv_stage=$1; installed=0; use_core=1
 allow_cleartext=0; has_open_url=0; world_game=; back_to_first_tab=0; has_fonts=0; has_tier2=0
 plan_queries="--has-images --has-pan --has-fonts --material-sp --tier2-text"
 echo "1 1 0 14,16 0 1" > "$stage/plan-flags"
-printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\n' > "$stage/providers.meta"
+printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\nviewport_scheme=1\n' > "$stage/providers.meta"
 host_tool() { shift 4; sort "$1"; }
 "#;
     let script = format!("{build}{set}\n. \"$2\"\ndelivery_assets\n");

@@ -32,14 +32,15 @@ delivery_assets() {
         set -- $plan_queries --has-clipboard
         for answer in $(cat "$stage/plan-flags"); do
             name=${1#--}
-            # The general engine has a layout pan for every plan.
+            # The general engine has a layout pan and a viewport reader for every plan.
             [ "$name" = has-pan ] || printf '%s=%s\n' "${name#has-}" "$answer"
             shift
         done
         # The build can add these to what the plan asked for.
         printf 'fonts=%s\ntier2-text=%s\n' "$has_fonts" "$has_tier2"
         # The least API and the module count follow from the module sources.
-        grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' "$stage/providers.meta"
+        grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' \
+            -e '^viewport_scheme=' "$stage/providers.meta"
     } > "$stage/delivery.facts"
     host_tool exact-android-tool stage-delivery "$app_dir" "$stage" \
         "$stage/delivery.facts" "$nv_stage/src"
