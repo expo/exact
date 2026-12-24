@@ -1,6 +1,4 @@
-//! A frame of whole pixels and the few shapes the painter draws into it. Every edge is on
-//! a pixel boundary and a pixel is in a shape when its centre is, so nothing is
-//! antialiased: the display shows each pixel as it is stored.
+//! A frame of whole pixels. Pictures under a circular clip blend the rim into the frame.
 
 use crate::font;
 
@@ -320,6 +318,19 @@ impl Clip {
         }
         (from, to)
     }
+}
+
+// Only the one-pixel band at the rim needs a distance. Interior samples
+// keep the original opacity, including when a picture is partially visible.
+fn circle_alpha(radius: f32, x: usize, y: usize, alpha: u32) -> u32 {
+    let x = x as f32 + 0.5 - radius;
+    let y = y as f32 + 0.5 - radius;
+    let d = x * x + y * y;
+    if d <= (radius - 0.5).powi(2) {
+        return alpha;
+    }
+    let covered = (radius + 0.5 - d.sqrt()).max(0.);
+    (alpha as f32 * covered).round() as u32
 }
 
 /// A picture an app gives for an image: its pixels row by row from the top left, each a
@@ -646,7 +657,7 @@ impl Frame {
             pixels,
         };
         let dest = Rect::new(left, top, width as i32 * dx, height as i32 * dy);
-        self.smooth(&source, dest, &[shape], clip, |pixel, rgba| {
+        self.smooth(&source, dest, &[shape], clip, |pixel, rgba, _, _| {
             *pixel = opaque(rgba)
         });
         true
@@ -671,6 +682,23 @@ impl Frame {
         if w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len()) {
             return;
         }
+        let circle = |&(r, corners): &(Rect, Radii)| {
+            r == dest && r.w == r.h && r.w >= 2 && fitted(r, corners) == [(r.w / 2, r.h / 2); 4]
+        };
+        // Remove only the circle we blend below. Keep the rectangular crop
+        // and any independent parent clip or border.
+        let round = clip.round.as_ref().is_some_and(circle);
+        let clip = if round { Clip::to(clip.rect) } else { clip };
+        let own = mask.first().is_some_and(circle);
+        let mask = if own { &mask[1..] } else { mask };
+        let draw = |pixel: &mut u32, rgba, x, y| {
+            let opacity = if round || own {
+                circle_alpha(dest.w as f32 * 0.5, x, y, alpha)
+            } else {
+                alpha
+            };
+            blend(pixel, faded(rgba, opacity));
+        };
         let width = dest.w as usize;
         match sampling {
             #[cfg(feature = "smooth-pictures")]
@@ -678,9 +706,7 @@ impl Frame {
                 if dest.is_empty() {
                     return;
                 }
-                return self.smooth(src, dest, mask, clip, |pixel, rgba| {
-                    blend(pixel, faded(rgba, alpha))
-                });
+                return self.smooth(src, dest, mask, clip, draw);
             }
             _ => {}
         }
@@ -689,7 +715,7 @@ impl Frame {
             let samples = &src.pixels[src_y * w..][..w];
             for (dx, pixel) in ((x - dest.x) as usize..).zip(row) {
                 let src_x = if w == width { dx } else { dx * w / width };
-                blend(pixel, faded(samples[src_x], alpha));
+                draw(pixel, samples[src_x], dx, (y - dest.y) as usize);
             }
         });
     }
@@ -701,7 +727,7 @@ impl Frame {
         dest: Rect,
         mask: &Mask,
         clip: Clip,
-        paint: impl Fn(&mut u32, u32),
+        paint: impl Fn(&mut u32, u32, usize, usize),
     ) {
         let (w, h) = (src.width as usize, src.height as usize);
         let dx = (u64::from(src.width) << 32) / dest.w as u64;
@@ -714,7 +740,7 @@ impl Frame {
                 for (i, pixel) in pixels {
                     let columns = taps(src.width, dest.w, i);
                     let samples = std::array::from_fn(|n| src.pixels[rows[n / 8] + columns[n % 8]]);
-                    paint(pixel, filtered(samples, [1024; 64]));
+                    paint(pixel, filtered(samples, [1024; 64]), i, j);
                 }
             } else {
                 let (top, bottom, fy) = axis(dy, h, j);
@@ -724,7 +750,12 @@ impl Frame {
                     let (l, r, fx) = axis(dx, w, i);
                     let colors = [upper[l], upper[r], lower[l], lower[r]];
                     let (x, y) = (256 - fx, 256 - fy);
-                    paint(pixel, filtered(colors, [x * y, fx * y, x * fy, fx * fy]));
+                    paint(
+                        pixel,
+                        filtered(colors, [x * y, fx * y, x * fy, fx * fy]),
+                        i,
+                        j,
+                    );
                 }
             }
         });
