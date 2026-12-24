@@ -167,20 +167,26 @@ if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a p
 
 #[test]
 fn a_standard_package_import_calls_the_module_the_page_loads() {
+    use exact_module_schema::local::location::PACKAGE_ID;
+
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
-    write(
-        "app.json",
-        r#"{"app":{"id":"example.near","name":"Near"},"packages":["@exact/location"],"grants":["geolocation"]}"#,
-    );
-    let source = r#"import {getCurrentPosition} from '@exact/location'
-export async function near():Promise<string> {
+    let manifest = serde_json::json!({
+        "app": {"id":"example.near","name":"Near"},
+        "packages": [PACKAGE_ID],
+        "grants": ["geolocation"]
+    });
+    write("app.json", &manifest.to_string());
+    let source = format!(
+        r#"import {{getCurrentPosition}} from '{PACKAGE_ID}'
+export async function near():Promise<string> {{
   const place = await getCurrentPosition()
   return place.coords === undefined ? place.status : "coords"
-}
-"#;
-    write("app.ts", source);
+}}
+"#
+    );
+    write("app.ts", &source);
     write(
         "app.contract",
         r#"component App:
