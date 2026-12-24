@@ -255,14 +255,10 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   mounted.call = (extension, op, args = [], signal, command, sample) => {
     /*waits{*/
     // This call waits for a person. Other calls must not queue behind it.
-    if (extension === "location") {
-      const ready = instances.get(extension);
-      if (ready) return ready.impl[op](args[0], signal);
-      return ensure(extension).then(entry => {
-        if (!entry || destroyed) throw Error("Cancelled");
-        return entry.impl[op](args[0], signal);
-      });
-    }
+    if (extension === "location") return ensure(extension).then(entry => {
+      if (!entry || destroyed) throw Error("Cancelled");
+      return entry.impl[op](args[0], signal);
+    });
     /*}else{*//*}waits*//*typed{*/
     if (extension.startsWith("local/")/*streams{*/ || standardStreams[extension]?.streams[op]/*}else{*//*}streams*/) {
       if (destroyed || signal?.aborted) return Promise.reject(Error("module-cancelled"));
