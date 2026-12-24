@@ -1750,6 +1750,7 @@ grow = [
   [325, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
   [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
+  [55, "Gives a watch app's timers a clock that counts the time asleep, and gives its session the device's time before each turn."],
 ]
 
 [[piece]]
@@ -2711,6 +2712,7 @@ grow = [
   [92, "A button keeps the width of the longest title it can show when its title or its language changes."],
   [42, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
   [67, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
+  [4, "Starts the timers of a state that arrives from another device at the current time."],
 ]
 
 [[piece]]
