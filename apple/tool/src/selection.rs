@@ -400,12 +400,31 @@ mod account_tests;
 #[path = "selection_tests.rs"]
 mod tests;
 
-/// UIKit also reads the accent mask and reports marked text.
+/// UIKit also reads the accent mask, reports marked text and paints field decorations.
 pub fn native_hints(plan: &Plan) -> bool {
-    shared_native_hints(plan)
+    uikit_native_hints(plan, true)
+}
+
+/// The local origin archive reports scroll offsets without the native list placement table.
+pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
+    shared_hints(plan, list_placement)
+        || menu_commands(plan)
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
+        || exact_core_plan::field_decorations(plan)
+}
+
+// MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
+pub(crate) fn menu_commands(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::MenuPlacement)
+            && literal_string(plan, b.expr).is_none_or(|value| {
+                value
+                    .split_whitespace()
+                    .any(|word| !matches!(word, "none" | "dock" | "status"))
+            })
+    })
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {
@@ -431,6 +450,10 @@ pub(crate) fn control_hints(plan: &Plan) -> bool {
 }
 
 pub fn shared_native_hints(plan: &Plan) -> bool {
+    shared_hints(plan, true)
+}
+
+fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
         || field_insets(plan)
@@ -451,7 +474,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
         || classify::system_bars(plan)
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
-        || exact_core_plan::lists::places(plan)
+        || list_placement && exact_core_plan::lists::places(plan)
 }
 
 fn authored_native_hints(plan: &Plan) -> bool {
@@ -776,6 +799,30 @@ pub(crate) fn style_refusals_for_product(
         .collect()
 }
 
+/// Element reveals end with three literal options in block, inline, behavior order.
+/// A keyed list seek has its own window placement.
+pub(crate) fn smooth_end_reveal(plan: &Plan) -> bool {
+    use exact_plan::{Opcode, StrId};
+    if !plan.strings.iter().any(|s| s == "smooth") {
+        return false;
+    }
+    plan.actions.iter().any(|action| {
+        let mut options = [None; 3];
+        instructions_of(plan.read_code_at(action.body).0)
+            .flatten()
+            .any(|ins| {
+                let word = || plan.str(StrId(ins.args[0] as u32));
+                let matched = ins.op == Opcode::Command
+                    && ins.args[1] == 4
+                    && word() == "scrollIntoView"
+                    && options[0] == Some("end")
+                    && options[2] == Some("smooth");
+                options = [options[1], options[2], (ins.op == Opcode::Str).then(word)];
+                matched
+            })
+    })
+}
+
 pub(crate) fn scroll_drag_start(plan: &Plan) -> bool {
     listens(plan, EventKind::Scrolldragstart)
 }
@@ -787,7 +834,10 @@ pub fn reports(plan: &Plan) -> bool {
         || plan.handlers.iter().any(|handler| {
             matches!(
                 handler.event,
-                EventKind::Scroll | EventKind::Scrollend | EventKind::Scrolldragstart
+                EventKind::Scroll
+                    | EventKind::Scrollend
+                    | EventKind::Scrolldragstart
+                    | EventKind::Intersect
             )
         })
 }
@@ -851,7 +901,9 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
 /// (LLP 1172.023.000 R11). The scene can also infer the link role from
 /// href without a role binding.
 pub fn accessibility(plan: &Plan) -> bool {
-    hrefs(plan) || accessibility_rows(plan, None)
+    hrefs(plan)
+        || accessibility_rows(plan, None)
+        || exact_core_plan::presentation::has_swipe_groups(plan)
 }
 
 pub fn landmarks(plan: &Plan) -> bool {
@@ -1172,6 +1224,11 @@ fn in_header(plan: &Plan, mut nodes: impl Iterator<Item = NodesRow>, bar: bool) 
             is_header(plan, &header) && (!bar || projects_bar(plan, &header))
         })
     })
+}
+
+pub fn search_controls(plan: &Plan) -> bool {
+    property_values(plan, PropId::ToolbarPlacement)
+        .any(|code| literal_string(plan, code) == Some("search"))
 }
 
 pub fn header_search(plan: &Plan) -> bool {

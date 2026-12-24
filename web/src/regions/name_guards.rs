@@ -4,7 +4,6 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct NameGuards {
     pub(super) by_name: BTreeMap<String, Vec<u32>>,
-    pub(super) indexed: BTreeSet<u32>,
     pub(super) other: Vec<u32>,
     pub(super) short_circuit: BTreeSet<u32>,
     /// At sites with indexed guards, the children every route must consider.
@@ -69,7 +68,6 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
                 guards.one_page.insert(id, name.into());
             }
             if let Some(name) = direct_name_guard(plan, region.subject) {
-                guards.indexed.insert(id);
                 guards.by_name.entry(name.into()).or_default().push(id);
                 guards.names.insert(id, name.into());
                 guards.kept.entry((region.parent, region.arm)).or_default();
@@ -125,7 +123,7 @@ pub(crate) fn every_page_lists(plan: &Plan) -> bool {
                 Some(own) => usize::from(own != name),
                 None => usize::MAX,
             };
-            let on_route = guards.indexed.iter().chain(&guards.other);
+            let on_route = guards.names.keys().chain(&guards.other);
             let mut view = plan.selection();
             view.facts.route_arms = Some(on_route.map(|id| (*id, arm(id))).collect());
             crate::bindings::retained_each(&view)
@@ -152,7 +150,7 @@ pub(super) fn direct_name_guard<'a>(plan: &'a Plan<'_>, code: Code) -> Option<&'
 }
 
 /// The route name that a guard compares with the current one.
-fn guarded_name<'a>(plan: &'a Plan<'_>, ops: &[(Opcode, u64)]) -> Option<&'a str> {
+pub(super) fn guarded_name<'a>(plan: &'a Plan<'_>, ops: &[(Opcode, u64)]) -> Option<&'a str> {
     use Opcode::{Call, Eq, Field, LoadSlot, Return, Str};
     let name = match ops {
         [(LoadSlot, slot), (Call, top), (Field, 1), (Str, name), (Eq, _), (Return, _)]
@@ -171,7 +169,7 @@ pub(crate) fn unmatched_name_guard(plan: &Plan, id: u32) -> bool {
     plan.facts.route_arms.as_ref().is_some_and(|arms| {
         arms.contains_key(&SPARSE_NAME_GUARDS)
             && !arms.contains_key(&id)
-            && name_guards(plan).indexed.contains(&id)
+            && name_guards(plan).names.contains_key(&id)
     })
 }
 
@@ -198,15 +196,13 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
             Opcode::LoadSlot if i.args[0] == router => reads_router = true,
             Opcode::BindLocal => short_circuit = true,
             Opcode::Field if i.args[0] == 1 => {}
-            Opcode::Call if i.args[0] == Stdlib::Top as u64 => {}
+            Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
+                Some(Stdlib::Top | Stdlib::StartsWith | Stdlib::EndsWith) => {}
+                Some(Stdlib::Slice) if split => {}
+                _ => return None,
+            },
             Opcode::LoadDerive if !split || plan.derives[i.args[0] as usize].owner.is_none() => {}
             Opcode::LoadSlot | Opcode::Number | Opcode::Neg if split => {}
-            Opcode::Call
-                if split
-                    && matches!(
-                        Stdlib::from_wire(i.args[0] as u8),
-                        Some(Stdlib::Slice | Stdlib::StartsWith | Stdlib::EndsWith)
-                    ) => {}
             Opcode::Str
             | Opcode::Bool
             | Opcode::Eq
@@ -225,7 +221,7 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
 
 pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, usize> {
     let guards = name_guards(plan);
-    if guards.indexed.is_empty() && guards.other.is_empty() {
+    if guards.names.is_empty() && guards.other.is_empty() {
         return BTreeMap::new();
     }
     let name = route_name(runner).ok();
@@ -238,7 +234,7 @@ pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32,
         .chain(indexed.into_iter().flatten())
         .chain(
             name.is_none()
-                .then_some(&guards.indexed)
+                .then_some(guards.names.keys())
                 .into_iter()
                 .flatten(),
         )
@@ -261,7 +257,7 @@ pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32,
             Some((id, usize::from(!value)))
         })
         .collect();
-    if name.is_some() && !guards.indexed.is_empty() {
+    if name.is_some() && !guards.names.is_empty() {
         selected.insert(SPARSE_NAME_GUARDS, 0);
     }
     #[cfg(test)]

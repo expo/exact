@@ -6,7 +6,7 @@ use crate::diagnostic::reject_if;
 use crate::events::Template;
 use crate::lowering::{live, lower, Expr, Stage};
 use crate::plan::Plan;
-use crate::projection::props::{disposition, Disposition};
+use crate::projection::props::{disposition, Disposition, Printer};
 use exact_kernel_style::{NodeType, PropId, PropList};
 use exact_plan::{
     bytecode::Instruction, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode, Operand,
@@ -82,41 +82,6 @@ pub(crate) struct Active {
     guards_by_slot: BTreeMap<u32, Vec<usize>>,
     /// Managed text inputs and their initial values when no live binding supplies one.
     controls: BTreeMap<u32, Option<String>>,
-}
-
-/// Whether the small script can carry every turn of a plan whose text inputs the control writer owns.
-pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
-    let form = form(plan);
-    if !(form || plan.regions.is_empty())
-        || !plan.timers.is_empty()
-        || !plan.resources.is_empty()
-        || plan.router.is_some()
-        || !plan.fetches.is_empty()
-        || !plan.mutations.is_empty()
-    {
-        return false;
-    }
-    let mut probe = Active::default();
-    let mut census = crate::census::Census::default();
-    for (site, node) in plan.nodes.iter().enumerate() {
-        if node.node_type == NodeType::TextInput as u8 {
-            if crate::projection::props::has_prop(plan, site, PropId::Editable) {
-                return false;
-            }
-            if node.handlers.iter().any(|id| {
-                let event = plan.handler(id).event;
-                !(matches!(event, EventKind::Input | EventKind::Change)
-                    || form && event == EventKind::Submit)
-            }) {
-                return false;
-            }
-        }
-        probe.node(plan, NodesId(site as u32), "", None, form, &mut census);
-        if !census.refusals.is_empty() {
-            return false;
-        }
-    }
-    true
 }
 
 pub(crate) fn numeric(plan: &Plan, ty: TypesId) -> bool {
@@ -222,26 +187,37 @@ pub(crate) fn form(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a page that nothing else makes live has an action beyond the small script, such as one
-/// that takes several values or those of an event, writes in a branch or changes a list. The page
-/// then runs each action as a turn, like the pages with regions.
-pub(crate) fn refuses_action(plan: &Plan) -> bool {
-    use TypeKind::{Bool, Number, String};
-    *plan.facts.refused_action.get_or_init(|| {
-        if plan.router.is_some()
+/// A page that would otherwise use direct assignments needs a turn when
+/// a binding has no direct writer or an action exceeds the scalar emitter.
+pub(crate) fn needs_turns(plan: &Plan) -> bool {
+    *plan.facts.scalar_fallback.get_or_init(|| {
+        if plan.handlers.is_empty()
             || crate::resource::independent_live(plan)
             || crate::height_drag::selected(plan).is_some()
         {
             return false;
         }
         let mut probe = Active::default();
-        // A scalar that does not start from a constant is refused for itself, not for its actions.
-        for (id, slot) in plan.slots.iter().enumerate() {
-            if matches!(plan.type_(slot.ty).kind, Number | String | Bool) {
-                probe.slots.insert(id as u32, Expr::Unit);
-            }
+        // Lowering checks each slot's type. Check its initializer only when emitting the script.
+        probe
+            .slots
+            .extend((0..plan.slots.len() as u32).map(|id| (id, Expr::Unit)));
+        if !plan.facts.local_actions {
+            return crate::bindings::changing_props(plan)
+                .any(|(node, b)| probe.binding(plan, &node, &b).is_err())
+                || crate::regions::emitted_handlers(plan)
+                    .any(|id| probe.handler(plan, id).is_err());
         }
-        crate::regions::emitted_handlers(plan).any(|id| probe.handler(plan, id).is_err())
+        // A sibling can have a scalar action but a label only turns can update.
+        let mut census = crate::census::Census::default();
+        plan.view_nodes()
+            .filter(|(_, node)| {
+                node.node_type != NodeType::Head as u8 && crate::regions::emitted_node(plan, node)
+            })
+            .any(|(site, _)| {
+                probe.node(plan, NodesId(site as u32), "", None, false, &mut census);
+                !census.refusals.is_empty()
+            })
     })
 }
 
@@ -267,20 +243,15 @@ impl Active {
         let node = plan.node(site);
         let owner = format!("node:{}", site.0);
         let mut marked = false;
-        let is_text_input = node.node_type == NodeType::TextInput as u8;
         for id in node.bindings.iter() {
             let binding = plan.binding(id);
-            if crate::projection::props::fixed_markup(plan, &node, &binding) {
+            if crate::projection::props::fixed_markup(plan, &node, &binding)
+                || plan.facts.local_actions && !depends_on_route(plan, binding.expr)
+            {
                 census.record(format!("binding {}", id.0), "markup");
                 continue;
             }
             match self.binding(plan, &node, &binding) {
-                Ok(Some((PropId::Src, _))) if node.node_type != NodeType::WebView as u8 => {
-                    census.refuse(&owner, "active src outside a preview frame");
-                }
-                Ok(Some((PropId::Value, _))) if !is_text_input => {
-                    census.refuse(&owner, "active input value outside a text input");
-                }
                 Ok(Some((prop, value))) => {
                     if prop == PropId::Text && initial.and_then(|p| p.str(prop)) == Some("") {
                         self.empty_text.insert(site.0);
@@ -327,6 +298,27 @@ impl Active {
         marked
     }
 
+    pub(crate) fn bind_head(
+        &mut self,
+        plan: &Plan,
+        site: NodesId,
+        binding: &exact_plan::BindingsRow,
+    ) -> Option<()> {
+        let (prop, value) = self.binding(plan, &plan.node(site), binding).ok()??;
+        // Direct bindings run after the slot writes. Escaping can still refuse the edit.
+        let mut helpers = Default::default();
+        value.helpers(&mut helpers);
+        if helpers.has(crate::expr::Helper::EscapeHtml) {
+            return None;
+        }
+        self.bindings.insert((site.0, prop), value);
+        Some(())
+    }
+
+    pub(crate) fn bound(&self, site: NodesId, prop: u16) -> bool {
+        PropId::from_wire(prop).is_some_and(|p| self.bindings.contains_key(&(site.0, p)))
+    }
+
     fn binding(
         &mut self,
         plan: &Plan,
@@ -346,113 +338,78 @@ impl Active {
         if slots.is_empty() {
             return Ok(None);
         }
-        let Some(
-            prop @ (PropId::Text
-            | PropId::Value
-            | PropId::ImageSource
-            | PropId::Src
-            | PropId::AccessibilityLabel
-            | PropId::Title
-            | PropId::AccessibilityInvalid
-            | PropId::Refreshing
-            | PropId::AccessibilityPressed),
-        ) = (binding.kind == BindingKind::Prop)
+        let prop = (binding.kind == BindingKind::Prop)
             .then(|| PropId::from_wire(binding.id))
             .flatten()
-            .filter(|id| {
-                !matches!(id, PropId::AccessibilityLabel | PropId::Title)
-                    || *id == PropId::AccessibilityLabel && node.node_type == NodeType::Image as u8
-                    || crate::projection::props::dialog(plan, node)
-            })
-        else {
-            return Err(
-                "active binding beyond text, input value, image source or alt, preview source, \
-                 refreshing, dialog aria-label or title, aria-invalid, or aria-pressed"
-                    .into(),
-            );
-        };
+            .filter(|&id| crate::bindings::direct_prop(plan, node, id));
+        if prop.is_none() && slots.iter().all(|&id| !changing_slot(plan, id)) {
+            return Ok(None);
+        }
+        let prop = prop.ok_or("active binding needs the script with turns")?;
         self.keep(plan, &slots)?;
         Ok(Some((prop, body.value)))
     }
 
     fn handler(&mut self, plan: &Plan, id: HandlersId) -> Result<Handler, String> {
+        use events::Carried::{Control, Key, Text};
         let handler = plan.handler(id);
         let event = events::admit(handler.event)?;
         let action = plan.action(handler.action);
+        let single_param = || plan.param(action.params.iter().next().unwrap());
+        let lower = |code, args: &[Expr], site: &str| {
+            live(plan, code, Some(args))
+                .map_err(|why| format!("{site}: {}", crate::lowering::refusals(plan, code, why)))
+        };
         let mut checks = Vec::new();
         let mut argument = None;
-        let uses = || {
-            crate::active::walk(plan, vec![action.body])
-                .iter()
-                .filter(|i| i.op == Opcode::LoadParam && i.args[0] == 0)
-                .count()
+        let mut parameter = |value: Expr, staging: Vec<Stage>, name: Option<String>| {
+            let repeated = || {
+                walk(plan, vec![action.body])
+                    .iter()
+                    .filter(|i| i.op == Opcode::LoadParam && i.args[0] == 0)
+                    .nth(1)
+                    .is_some()
+            };
+            if staging.is_empty() && name.is_none() && !repeated() {
+                return vec![value];
+            }
+            let captured = Expr::Parameter(Rc::new(value.clone()), name.is_some());
+            argument = Some(Argument {
+                value,
+                staging,
+                name,
+            });
+            vec![captured]
         };
-        let args = match (
-            handler.args.len,
-            action.params.len,
-            handler.event == EventKind::Input,
-        ) {
+        let input = handler.event == EventKind::Input;
+        let args = match (handler.args.len, action.params.len, input) {
             (0, 0, false) => vec![],
             (1, 1, false) => {
                 let code = plan.arg(handler.args.iter().next().unwrap()).expr;
-                let body = live(plan, code, Some(&[])).map_err(|why| {
-                    format!(
-                        "an event handler argument: {}",
-                        crate::lowering::refusals(plan, code, why)
-                    )
-                })?;
-                if !body.writes.is_empty() {
-                    return Err("an event handler argument writes state".into());
-                }
+                let body = lower(code, &[], "an event handler argument")?;
+                reject_if(
+                    !body.writes.is_empty(),
+                    "an event handler argument writes state",
+                )?;
                 checks.extend(body.checks);
-                let param = plan.param(action.params.iter().next().unwrap());
+                let param = single_param();
                 let name = plan.str(param.name);
                 let name = (!name.starts_with('@')
                     && numeric(plan, param.ty)
                     && body.value.arithmetic()
                     && !body.value.finite_by_construction())
                 .then(|| name.to_owned());
-                if !body.staging.is_empty() || name.is_some() || uses() > 1 {
-                    let value = body.value;
-                    let captured = Expr::Parameter(Rc::new(value.clone()), name.is_some());
-                    argument = Some(Argument {
-                        value,
-                        staging: body.staging,
-                        name,
-                    });
-                    vec![captured]
-                } else {
-                    vec![body.value]
-                }
+                parameter(body.value, body.staging, name)
             }
             (0, 1, _)
-                if matches!(
-                    event.carried,
-                    events::Carried::Text | events::Carried::Control | events::Carried::Key
-                ) && plan
-                    .type_(plan.param(action.params.iter().next().unwrap()).ty)
-                    .kind
-                    == exact_plan::TypeKind::String =>
+                if matches!(event.carried, Text | Control | Key)
+                    && plan.type_(single_param().ty).kind == TypeKind::String =>
             {
-                if uses() > 1 {
-                    argument = Some(Argument {
-                        value: Expr::Input,
-                        staging: Vec::new(),
-                        name: None,
-                    });
-                    vec![Expr::Parameter(Rc::new(Expr::Input), false)]
-                } else {
-                    vec![Expr::Input]
-                }
+                parameter(Expr::Input, Vec::new(), None)
             }
             _ => return Err("an event handler beyond one scalar parameter".into()),
         };
-        let body = live(plan, action.body, Some(&args)).map_err(|why| {
-            format!(
-                "an event handler: {}",
-                crate::lowering::refusals(plan, action.body, why)
-            )
-        })?;
+        let body = lower(action.body, &args, "an event handler")?;
         if !matches!(body.value, Expr::Unit) || body.writes.is_empty() {
             return Err("an event handler needs state assignments".into());
         }
@@ -554,7 +511,9 @@ impl Active {
             }
             if live {
                 reached.extend(reads);
-                nodes.insert(node);
+                if !matches!(disposition(*prop), Disposition::Metadata(_)) {
+                    nodes.insert(node);
+                }
                 images |= *prop == PropId::ImageSource;
             }
         }
@@ -697,7 +656,18 @@ impl Active {
                     .argument
                     .as_ref()
                     .is_some_and(|arg| arg.name.is_some() || !arg.staging.is_empty());
-            let staged = needs_snapshot || trapping || guarded;
+            let updates: BTreeMap<_, _> = writes
+                .iter()
+                .flat_map(|(id, _)| readers[id].iter().copied())
+                // A source can fail URL validation. Publish bound alternatives first.
+                .map(|(key, value)| ((key.1 != PropId::AccessibilityLabel, key), value))
+                .collect();
+            let head_checks: Vec<_> = updates
+                .iter()
+                .filter(|((_, (_, prop)), _)| crate::head::field(*prop).is_some())
+                .filter_map(|(_, value)| value.extent_check(Some(plan)))
+                .collect();
+            let staged = needs_snapshot || trapping || guarded || !head_checks.is_empty();
             for value in writes
                 .iter()
                 .map(|(_, value)| value)
@@ -784,6 +754,10 @@ impl Active {
                     }
                 }
             }
+            for check in head_checks {
+                check.helpers(&mut helpers);
+                js.push_str(&format!("if(!{}){}", check.js_at(&proposed), refusal()));
+            }
             js.push_if(
                 trapping && census.development,
                 "r.exact.verdict='Accepted';",
@@ -805,28 +779,32 @@ impl Active {
                     .as_ref()
                     .is_some_and(|hooks| hooks.input_text() || hooks.ordinary_inputs_only());
             let delivery_node = node;
-            let updates: BTreeMap<_, _> = writes
-                .iter()
-                .flat_map(|(id, _)| readers[id].iter().copied())
-                // A source can fail URL validation. Publish bound alternatives first.
-                .map(|(key, value)| ((key.1 != PropId::AccessibilityLabel, key), value))
-                .collect();
             for ((_, (node, prop)), value) in updates {
                 value.helpers(&mut helpers);
                 let value = value.js();
-                if *prop == PropId::Value && settling_text && node == delivery_node {
+                if let Some(write) = crate::head::write_text(*prop, &value) {
+                    js.push_str(&write);
+                } else if *prop == PropId::Value && settling_text && node == delivery_node {
                     // The input door repairs its own element when this callback returns.
                     js.push_str(&format!("n{node}.model=String({value});"));
-                } else if *prop == PropId::Value {
+                } else if *prop == PropId::Value && self.controls.contains_key(node) {
                     js.push_str(&format!(
                             "{{const v=String({value});if(n{node}.model!==v)controlPublish(n{node},v,false);}}"
                         ));
+                } else if let Disposition::Attribute(name, Printer::Presence, _) =
+                    disposition(*prop)
+                {
+                    js.push_str(&format!("n{node}.toggleAttribute('{name}',{value});"));
                 } else if *prop == PropId::ImageSource {
                     js.push_str(&format!(
                             "if(n{node}.getAttribute('src')!=={value})n{node}.setAttribute('src',$image({value}));"
                         ));
                 } else if let Disposition::Attribute(name, _, _) = disposition(*prop) {
-                    // The plan already converts Boolean ARIA states to their string tokens.
+                    let value = if *prop == PropId::AccessibilityExpanded {
+                        format!("String({value})")
+                    } else {
+                        value
+                    };
                     attribute_writer =
                         "function attr(n,k,v){if(n.getAttribute(k)!==v)n.setAttribute(k,v)}";
                     let label = *prop == PropId::AccessibilityLabel;
@@ -1300,9 +1278,7 @@ fn reach(plan: &Plan) -> Reached {
 
 /// Inputs driven by requests, mutation replies and timers outside the view.
 pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
-    for r in &plan.resources {
-        codes.extend(resource_inputs(plan, r));
-    }
+    codes.extend(plan.all_resource_inputs());
     codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
@@ -1369,29 +1345,38 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
 pub(crate) fn depends(plan: &Plan, code: Code) -> bool {
     !access(plan, code, Opcode::LoadSlot).is_disjoint(writable(plan))
 }
+
+pub(crate) fn depends_on_route(plan: &Plan, code: Code) -> bool {
+    let writes = plan
+        .facts
+        .validation_writes
+        .get_or_init(|| stores(plan, crate::regions::codes(plan), false));
+    !access(plan, code, Opcode::LoadSlot).is_disjoint(writes)
+}
+
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.
-    let mut pending: Vec<_> = plan
+    let roots = plan
         .regions
         .iter()
         .filter(|r| plan.baked_path(r.arm))
         .flat_map(|r| [r.subject, r.key])
         .collect();
-    let mut seen = BTreeSet::new();
-    while let Some(code) = pending.pop() {
-        for op in exact_plan::bytecode::instructions(plan.code(code)).map(Result::unwrap) {
+    let mut changes = false;
+    visit_bodies(plan, roots, |ops, _, pending| {
+        changes = ops.iter().any(|op| {
             let id = op.args[0] as u32;
-            match op.op {
-                Opcode::LoadDerive if seen.insert(id) => {
-                    pending.push(plan.derives[id as usize].body)
-                }
-                Opcode::LoadSlot if changing_slot(plan, id) => return true,
-                _ => {}
+            if op.op == Opcode::LoadDerive {
+                pending.push(plan.derives[id as usize].body);
             }
+            op.op == Opcode::LoadSlot && changing_slot(plan, id)
+        });
+        if changes {
+            pending.clear();
         }
-    }
-    false
+    });
+    changes
 }
 pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
     access(plan, code, Opcode::LoadSlot)
@@ -1428,19 +1413,18 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
         return false;
     }
     let mut changes = false;
-    view_inputs(plan, placement(plan), false, |op, id| match op {
+    view_inputs(plan, placement(plan).collect(), false, |op, id| match op {
         Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
         op => changes |= reads_request_state(op),
     });
     changes
 }
 
-pub(crate) fn placement(plan: &Plan) -> Vec<Code> {
+pub(crate) fn placement<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> + 'a {
     plan.regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
         .flat_map(|r| [r.subject, r.key])
-        .collect()
 }
 
 pub(crate) fn view_inputs(
