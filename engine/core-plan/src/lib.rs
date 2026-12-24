@@ -49,8 +49,8 @@ mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
     bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
-    guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls, open_line_height,
-    open_style_supported, parse_scalar_open, parse_scalar_open_with,
+    guarded_forms, inherits_family, literal_value, math_px, may_return_unit, needs_guard_calls,
+    open_line_height, open_style_supported, parse_scalar_open, parse_scalar_open_with,
     parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
     LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
 };
@@ -228,7 +228,7 @@ pub use links::{
     TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
-pub use regions::{paragraph_regions, DescriptionMargins, RegionLinks, RegionTree};
+pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
@@ -773,11 +773,13 @@ pub use style_selection::{
     binds_focus_or_link, grid_column_count, grid_guard_in_scope, grid_style_links,
     grid_template_id, grid_templates, measures_typography, needs_offset_bases, needs_paint_order,
     position_choices, selectable_group, selectable_text, selection_binding, style_operand,
-    suppress_focus_ring, unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
-    uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
-    OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
+    suppress_focus_ring, typography_style, unread_rows, unread_style, unsupported_blocks,
+    uses_focus_ring_override, uses_selectable_paragraph, uses_selection_group, uses_text_selection,
+    OffsetLink, StyleOptOuts, OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
 };
-pub use translate::{linked_declaration, linked_literal, names_text_style};
+pub use translate::{
+    linked_declaration, linked_literal, names_text_style, plan_uses_hrefs, plan_uses_link_role,
+};
 mod style_selection;
 use style_selection::{binding_name, ordinal};
 pub(crate) use terminal::style as terminal_style;

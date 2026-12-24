@@ -34,9 +34,8 @@ pub use calc::Comparison;
 pub mod env;
 pub use env::link as link_segments;
 pub use env::{uses_env, Edge, Env, EnvRefusal, Rect, Region, SegmentVar, TitleBarVar};
-/// Link the wide colour forms (`lab()`, `lch()`, `oklab()`, `oklch()`,
-/// `color()`) into every colour row's grammar: native hosts and the compiler
-/// at start, a web artifact by use (LLP 1047 D2, LLP 1056 §8.2).
+/// The compiler calls this to read wide colours as motion values.
+/// Canvas drawers read them directly.
 pub use exact_motion::color::css::link_wide as link_wide_colors;
 mod viewport;
 pub use viewport::ViewportUnit;
@@ -911,7 +910,7 @@ impl ColorValue {
     /// `light-dark()` of two legacy colours; a reference is not valid inside
     /// one (LLP 1095 D1).
     pub(crate) fn parse_pair(text: &str) -> Option<ColorValue> {
-        let inner = text.trim().strip_prefix("light-dark(")?.strip_suffix(')')?;
+        let inner = light_dark_args(text.trim())?;
         let comma = top_level_comma(inner)?;
         Some(ColorValue::LightDark(
             Color::parse(&inner[..comma])?,
@@ -920,10 +919,7 @@ impl ColorValue {
     }
 }
 
-/// The comma between two colours, not one inside an `rgb()`.
-pub(crate) fn top_level_comma(inner: &str) -> Option<usize> {
-    exact_svg_parse::color::top_level_comma(inner)
-}
+pub(crate) use exact_svg_parse::color::{light_dark_args, top_level_comma};
 
 impl From<Color> for ColorValue {
     fn from(c: Color) -> ColorValue {

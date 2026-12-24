@@ -496,6 +496,10 @@ fn delivery_records_the_host_features_a_plan_selects() {
         assert!(!has(&text, build) && !has(&tooltip, build), "{build}");
     }
 
+    // An installed app without the code would drop the text, so the plan must ask for it.
+    let subtitle = features(include_str!("../tests/subtitle/app.contract"), &config);
+    assert!(has(&subtitle, "header_subtitle") && !has(&text, "header_subtitle"));
+
     // A pan handler needs the engine's presentation table, which pointer input alone lacks.
     let pointer = |event: &str, arguments: &str| {
         let source = format!(
@@ -1206,4 +1210,54 @@ component Panel(shown: bool)
         .err()
         .expect("the sheet property needs a dialog");
     assert!(error.to_string().contains("navigationDetent"), "{error}");
+}
+
+#[test]
+fn interestfor_checks_the_shared_tooltip_settings() {
+    let parse = |settings| {
+        super::MacosAppConfig::parse_json(&format!(r#"{{"web_tooltips":{settings}}}"#), "hint")
+    };
+    for invalid in [
+        r#"{"hover_delay":100}"#,
+        r#"{"hover_delay_ms":-1}"#,
+        r#"{"focus_delay_ms":"120"}"#,
+        r#"{"focus_delay_ms":65536}"#,
+        "false",
+    ] {
+        let error = parse(invalid).unwrap_err();
+        assert!(error.contains("web_tooltips"), "{error}");
+    }
+    let config =
+        parse(r#"{"hover_delay_ms":0,"focus_delay_ms":65535,"placement":"below"}"#).unwrap();
+    assert_eq!(config.tooltip_delays, [Some(0), Some(65535)]);
+}
+
+#[test]
+fn interestfor_alone_selects_the_tooltip_timer_and_scene_field() {
+    let config = super::MacosAppConfig::parse_json(
+        r#"{"web_tooltips":{"hover_delay_ms":475,"focus_delay_ms":150}}"#,
+        "hint",
+    )
+    .unwrap();
+    for (attribute, expected) in [("aria-describedby", false), ("interestfor", true)] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      button "Help" {attribute}="tip"
+      text "More" id="tip" role="tooltip" popover="manual"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let selected = super::select_for_plan(&plan, &config, true);
+        let (_, swift) = super::emit_links(&selected);
+        assert_eq!(selected.archive_plan.interest, expected);
+        for token in [
+            "NSInitialToolTipDelay",
+            "macHoverDelay: Int? = 475",
+            "macFocusDelay: Int? = 150",
+        ] {
+            assert_eq!(swift.contains(token), expected, "{attribute}: {token}");
+        }
+    }
 }
