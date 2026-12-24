@@ -231,6 +231,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.rust-bake-reply` | Answer each query with exactly one plan value. Arguments and replies are bounded at 16 MiB. |
 | `web.rust-bake-history` | Answer the same query with the same reply every time. The build asks a fresh instance and a retained one and refuses when their replies differ. |
 | `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
+| `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
 | `web.motion-ignored` (warning) | The browser skips a layout transition or an exit without independent scale factors. The change takes effect immediately. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
@@ -257,6 +258,15 @@ passes the original value to the runner.
 Contract's grouped sheet supplies the section and action layout. Publication
 reads its neutral metrics for `inset-grouped`, `grouped` and `plain`. Authored
 styles take precedence.
+
+To get a trailing forward chevron automatically, give a `link` row an
+`href` and a single `text` child for its title. You can put a `symbol:`
+image before the title, even inside an `if`. A leading checkmark or
+forward chevron suppresses the automatic chevron.
+
+Exact checks the row at build time. It ignores children with a literal
+`display="none"`. An extra child, such as a subtitle or your own trailing
+chevron, prevents the automatic chevron even when an `if` hides it.
 
 On an `inset-grouped` list, set `cardInset` to a nonnegative number literal
 to fix both side margins of each card. Header and footer padding defaults
@@ -884,6 +894,16 @@ The screen-only rule uses visibility:hidden and preserves the snapshot's box. It
 style lives in the head, outside the patcher's children. The first turn's return,
 an activation error, or a 1,000 ms timer removes the rule. Without script and in
 print the snapshot remains visible. Equal answers show the snapshot immediately.
+
+In a standalone release page, CSS can also answer a style choice that compares
+the viewport's `width` or `height` with an integer breakpoint using `<`, `<=`,
+`>` or `>=`. Write the comparison in the style itself with the dimension first,
+and give each result as a literal value (a nonnegative number for `width` or
+`height` styles). A block such as `@media (min-width: 768px)` over a literal
+base value is such a choice. The first paint then uses the matching value,
+except that choices for the `width` and `height` styles apply at activation
+when another expression reads either dimension. If every read of the two
+dimensions becomes a CSS rule, they need no resize listener.
 
 ## Lengths and paint
 

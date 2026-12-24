@@ -333,6 +333,11 @@ pub fn paragraph_menu_veto(p: &Plan, node: &NodesRow) -> Option<bool> {
     crate::wheel_consumption(p, handler.action)
 }
 
+/// Whether the text of this paragraph comes from its runs alone.
+pub fn reads_runs(p: &Plan, id: NodesId) -> bool {
+    !node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::Text) || b.is_prop(PropId::Datetime))
+}
+
 fn literal_none(p: &Plan, b: &BindingsRow) -> bool {
     b.direct_text(p) == Some("none")
 }
@@ -556,6 +561,7 @@ pub fn typography_style(b: &BindingsRow) -> bool {
                 | OverflowWrap
                 | Hyphens
                 | TextWrapStyle
+                | WritingMode
                 | TextBoxTrim
                 | TextBoxEdge
         )
@@ -784,11 +790,13 @@ pub fn needs_paint_order(counts: &Counts) -> bool {
 }
 
 pub(super) fn binding_name(b: &BindingsRow) -> String {
-    let (kind, rows) = match b.kind {
-        BindingKind::Prop => ("prop", crate::catalog::PROPS),
-        BindingKind::Style => ("style", crate::catalog::STYLES),
-    };
-    ordinal(kind, rows, b.id)
+    match b.kind {
+        BindingKind::Prop => ordinal("prop", crate::catalog::PROPS, b.id),
+        BindingKind::Style => match support::style_name(b.id) {
+            Some(name) => crate::catalog::qualified("style.", name),
+            None => format!("style.unknown-{}", b.id),
+        },
+    }
 }
 
 pub(super) fn ordinal(kind: &str, rows: &[(u16, &'static str)], id: u16) -> String {
