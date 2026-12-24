@@ -452,6 +452,9 @@ pub(crate) fn project(
         };
         let ground = &page.ground.css;
         let mut root_css = format!("{root_css}{ground}{layout_css}{route_css}{}", shared.fonts);
+        if plan.facts.route_options.slide {
+            root_css.push_str(include_str!("route-slide.css"));
+        }
         if let Some(scheme) = scheme {
             output::append_scheme(&mut root_css, scheme);
         }

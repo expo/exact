@@ -1,0 +1,49 @@
+let slideUpdate,slideAnimation;
+const slideMotion=matchMedia('(prefers-reduced-motion: reduce)');
+function slideCancel(){
+  slideUpdate=null;
+  slideAnimation?.skipTransition();
+}
+function slideFlush(){
+  if(slideUpdate){
+    slideAnimation.skipTransition();
+    slideUpdate();
+  }
+}
+addEventListener('pagehide',slideCancel);
+slideMotion.addEventListener('change',()=>{
+  if(slideMotion.matches){
+    slideAnimation?.skipTransition();
+    slideUpdate?.();
+  }
+});
+function routeSlideTurn(event,body){
+  if(slideUpdate){
+    const source=event.target;
+    slideFlush();
+    if(!source.isConnected||source.closest('[inert]'))return;
+  }
+  routeSlide(()=>turn(body));
+}
+function routeSlide(change){
+  slideCancel();
+  if(!document.startViewTransition||slideMotion.matches||document.hidden||
+    !CSS.supports('selector(:active-view-transition-type(exact-push,exact-pop))'))return change();
+  let trip;
+  const update=slideUpdate=()=>{
+    if(slideUpdate!==update)return;
+    slideUpdate=null;
+    const before=nav.stack;
+    change();
+    change=null;
+    const after=nav.stack,push=after.length>before.length;
+    const base=push?before:after,extended=push?after:before;
+    if(extended.length===base.length+1&&base.every((e,i)=>e[0]===extended[i][0]))
+      trip.types.add(push?'exact-push':'exact-pop');
+    else trip.skipTransition();
+  };
+  try{trip=slideAnimation=document.startViewTransition(update);}
+  catch{slideUpdate=null;return change();}
+  trip.ready.catch(()=>{});
+  trip.finished.finally(()=>{if(slideAnimation===trip)slideAnimation=null;});
+}
