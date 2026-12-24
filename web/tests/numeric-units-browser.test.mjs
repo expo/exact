@@ -93,6 +93,9 @@ for (const dev of [false, true]) {
             lines: [css('unitless').lineHeight, css('pixels').lineHeight],
             heights: ['single', 'mixed', 'ratio'].map(id => node(id).getBoundingClientRect().height),
             origins: ['mixed', 'origin'].map(id => css(id).transformOrigin),
+            edges: ['paddingInlineStart', 'paddingInlineEnd', 'marginInlineStart', 'marginInlineEnd',
+              'insetInlineStart'].map(p => css('edges')[p]),
+            trailing: css('trailing').insetInlineEnd,
             circle: ['cx', 'cy', 'r'].map(p => css('circle')[p]),
             rect: ['x', 'y', 'rx', 'ry'].map(p => css('rect')[p]),
           };
@@ -102,6 +105,8 @@ for (const dev of [false, true]) {
           lines: [px(n * 10), px(n)],
           heights: [60 / n, 60 / n, 60 * (n + 1) / n],
           origins: [px(n) + ' 1px', px(-n) + ' ' + px(n)],
+          edges: [n + 1, n + 1, -n, -n, -n].map(px),
+          trailing: px(-n),
           circle: [-n, 1 - n, n].map(px),
           rect: [-n, 1 - n, n, n + 1].map(px),
         });

@@ -10,16 +10,23 @@
 use super::{Dimension, StyleProps};
 use crate::generated::StyleId;
 
+const PADDING: [StyleId; 4] = [
+    StyleId::PaddingTop,
+    StyleId::PaddingRight,
+    StyleId::PaddingBottom,
+    StyleId::PaddingLeft,
+];
+
+/// Physical and logical edges that contribute to the content inset, excluding scroll padding.
+pub fn is_padding(id: StyleId) -> bool {
+    PADDING.contains(&id) || matches!(id, StyleId::PaddingInlineStart | StyleId::PaddingInlineEnd)
+}
+
 /// The shorthands' rows, in top, right, bottom, left order, and
 /// `border-radius`'s corners in top-left, top-right, bottom-right,
 /// bottom-left order, which CSS fills from fewer values the same way.
 pub const FAMILIES: [[StyleId; 4]; 10] = [
-    [
-        StyleId::PaddingTop,
-        StyleId::PaddingRight,
-        StyleId::PaddingBottom,
-        StyleId::PaddingLeft,
-    ],
+    PADDING,
     [
         StyleId::MarginTop,
         StyleId::MarginRight,
