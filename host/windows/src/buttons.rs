@@ -72,6 +72,8 @@ struct Shown {
     focus: Option<u32>,
     #[cfg(any(windows, test))]
     window: usize,
+    #[cfg(any(windows, test))]
+    reader: u64,
     items: Items,
     #[cfg(feature = "slider")]
     buttons: std::sync::OnceLock<Arc<[Button]>>,
@@ -107,7 +109,7 @@ pub(super) const fn exposed<C: Sources>() -> bool {
     C::COMMAND_BUTTONS
 }
 
-/// Refuse a shortcut that could never run a command before the window reserves it.
+/// Require a candidate button in the plan before the window reserves the shortcut.
 #[cfg(feature = "global-shortcuts")]
 pub(super) fn check_shortcut<C: Sources>(
     plan: &exact_plan::Plan,
@@ -225,12 +227,16 @@ impl Targets {
 pub(super) struct Reader {
     pub(super) watch: Watch,
     pub(super) previous: std::cell::RefCell<Items>,
+    id: u64,
 }
 
 #[cfg(any(windows, test))]
 impl Reader {
     pub(super) fn disconnect(&self) {
-        self.watch.shown.lock().unwrap().window = 0;
+        let mut shown = self.watch.shown.lock().unwrap();
+        if shown.reader == self.id {
+            shown.window = 0;
+        }
     }
 }
 
@@ -243,17 +249,21 @@ impl Drop for Reader {
 
 impl Watch {
     #[cfg(any(windows, test))]
-    pub(super) fn listen(self, window: usize, shortcut: bool) -> Reader {
+    pub(super) fn listen(self, window: usize) -> Reader {
         let mut shown = self.shown.lock().unwrap();
         shown.window = window;
-        // A shortcut can have commands before the first reader arrives.
-        let previous = if shortcut {
-            shown.items.clone()
-        } else {
+        // A replacement provider can listen on the same window before the old one drops.
+        shown.reader = shown.reader.wrapping_add(1);
+        let id = shown.reader;
+        // The title bar or a shortcut may already be watching these controls.
+        let previous = if shown.items.controls.is_empty() {
             Items::default()
+        } else {
+            shown.items.clone()
         };
         drop(shown);
         Reader {
+            id,
             watch: self,
             previous: previous.into(),
         }

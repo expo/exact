@@ -19,32 +19,39 @@ use windows_sys::{
     },
 };
 
-struct App<const MODIFIED: bool, const GRANTED: bool>;
+const BARE: usize = 0;
+const MODIFIED: usize = 1;
+const NO_GRANT: usize = 2;
+const CUSTOM_TITLE: usize = 3;
 
-impl<const M: bool, const G: bool> Calls for App<M, G> {
+struct App<const CASE: usize>;
+
+impl<const CASE: usize> Calls for App<CASE> {
     fn call(&mut self, _: &str, _: &[exact_plan::Value], _: Answer) {
         unreachable!()
     }
 }
 
-impl<const M: bool, const G: bool> Sources for App<M, G> {
+impl<const CASE: usize> Sources for App<CASE> {
     const NAMES: &'static [&'static str] = &[];
     const COMMAND_BUTTONS: bool = true;
-    const MANIFEST: Option<&'static str> = if G {
+    const MANIFEST: Option<&'static str> = if matches!(CASE, BARE | MODIFIED) {
         Some(r#"{"grants":["device.global-shortcuts"]}"#)
     } else {
         None
     };
-    const GLOBAL_SHORTCUT: Option<&'static str> = Some(if M {
-        "Control+Shift+PrintScreen"
-    } else {
-        "PrintScreen"
-    });
+    #[cfg(feature = "titlebar")]
+    const TITLE_BAR: bool = CASE == CUSTOM_TITLE;
+    const GLOBAL_SHORTCUT: Option<&'static str> = match CASE {
+        CUSTOM_TITLE => None,
+        MODIFIED => Some("Control+Shift+PrintScreen"),
+        _ => Some("PrintScreen"),
+    };
 }
 
-fn run<const M: bool, const G: bool>() -> Result<(), String> {
+fn run<const CASE: usize>() -> Result<(), String> {
     // Each registration must pick its own name. The other one would add 100.
-    let (key, other) = if M {
+    let (key, other) = if CASE == MODIFIED {
         ("Control+Shift+PrintScreen", "PrintScreen")
     } else {
         ("PrintScreen", "Control+Shift+PrintScreen")
@@ -68,7 +75,7 @@ fn run<const M: bool, const G: bool>() -> Result<(), String> {
         button "Other" press=add aria-keyshortcuts="{key}"
 "#
     );
-    run_with_calls(contract::compile(&source).unwrap(), App::<M, G>)
+    run_with_calls(contract::compile(&source).unwrap(), App::<CASE>)
 }
 
 #[track_caller]
@@ -174,23 +181,23 @@ impl Drop for Worker {
     }
 }
 
-fn launch<const M: bool, const G: bool>() -> Worker {
+fn launch<const CASE: usize>() -> Worker {
     unsafe {
         let owner = GetCurrentThreadId();
         Worker(Some(std::thread::spawn(move || {
             SetThreadDesktop(GetThreadDesktop(owner).unwrap()).unwrap();
-            run::<M, G>()
+            run::<CASE>()
         })))
     }
 }
 
-fn refusal<const M: bool, const G: bool>() -> String {
-    launch::<M, G>().finish().unwrap_err()
+fn refusal<const CASE: usize>() -> String {
+    launch::<CASE>().finish().unwrap_err()
 }
 
-fn background<const MODIFIED: bool>() {
-    let modifiers = if MODIFIED { MODIFIERS } else { 0 };
-    let worker = launch::<MODIFIED, true>();
+fn background<const CASE: usize>() {
+    let modifiers = if CASE == MODIFIED { MODIFIERS } else { 0 };
+    let worker = launch::<CASE>();
     unsafe {
         let hwnd = worker.window();
         assert!(
@@ -232,7 +239,7 @@ fn background<const MODIFIED: bool>() {
 #[ignore = "requires a Windows session for private desktop hotkey registration"]
 fn seeded_global_print_screen_belongs_to_one_background_window() {
     let _desktop = isolated::enter().unwrap();
-    let missing = refusal::<false, false>();
+    let missing = refusal::<NO_GRANT>();
     assert!(missing.contains("device.global-shortcuts"), "{missing}");
     use windows_sys::Win32::System::Registry::*;
     let mut enabled = 1u32;
@@ -248,20 +255,20 @@ fn seeded_global_print_screen_belongs_to_one_background_window() {
         )
     };
     if status == 0 && enabled == 0 {
-        background::<false>();
+        background::<BARE>();
     } else {
-        let reserved = refusal::<false, true>();
+        let reserved = refusal::<BARE>();
         assert!(reserved.contains("screen capture"), "{reserved}");
     }
     // Abandon an open window as a failed assertion would. The next launch
     // needs both the same window class and the same chord.
-    let abandoned = launch::<true, true>();
+    let abandoned = launch::<MODIFIED>();
     unsafe { abandoned.window() };
     drop(abandoned);
-    background::<true>();
+    background::<MODIFIED>();
     unsafe {
         let _held = Reservation::take(2, MODIFIERS, VK_SNAPSHOT).unwrap();
-        let conflict = refusal::<true, true>();
+        let conflict = refusal::<MODIFIED>();
         assert!(conflict.contains("Control+Shift+PrintScreen"), "{conflict}");
     }
 }
@@ -289,12 +296,22 @@ impl Drop for Apartment {
     }
 }
 
-/// The shortcut already watches the buttons when a reader arrives.
 #[test]
 #[ignore = "requires a signed-in Windows session for UI Automation"]
 fn seeded_a_reader_hears_the_first_change_in_a_window_with_a_shortcut() {
+    first_change::<MODIFIED>();
+}
+
+#[cfg(all(feature = "titlebar", not(feature = "warp")))]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_reader_hears_the_first_change_with_a_title_bar_and_no_shortcut() {
+    first_change::<CUSTOM_TITLE>();
+}
+
+fn first_change<const CASE: usize>() {
     let _desktop = isolated::enter().unwrap();
-    let worker = launch::<true, true>();
+    let worker = launch::<CASE>();
     unsafe {
         let hwnd = worker.window();
         assert_ne!(PostMessageW(hwnd, WM_KEYDOWN, VK_F5.into(), 0), 0);
@@ -320,8 +337,14 @@ fn seeded_a_reader_hears_the_first_change_in_a_window_with_a_shortcut() {
                 &[UIA_IsEnabledPropertyId],
             )
             .unwrap();
-        let chord = (VK_SNAPSHOT as isize) << 16 | MODIFIERS as isize;
-        assert_ne!(PostMessageW(hwnd, WM_HOTKEY, 1, chord), 0);
+        if CASE == CUSTOM_TITLE {
+            let invoke: IUIAutomationInvokePattern =
+                add.GetCurrentPatternAs(UIA_InvokePatternId).unwrap();
+            invoke.Invoke().unwrap();
+        } else {
+            let chord = (VK_SNAPSHOT as isize) << 16 | MODIFIERS as isize;
+            assert_ne!(PostMessageW(hwnd, WM_HOTKEY, 1, chord), 0);
+        }
         shown(hwnd, "Count 11");
         let change = changes.recv_timeout(Duration::from_secs(8));
         client
@@ -364,7 +387,7 @@ impl Drop for Keys {
 #[test]
 #[ignore = "requires a signed-in, unlocked desktop and sends Control+Shift+PrintScreen"]
 fn seeded_a_held_global_chord_runs_its_command_once_behind_other_windows() {
-    let worker = launch::<true, true>();
+    let worker = launch::<MODIFIED>();
     unsafe {
         let hwnd = worker.window();
         ShowWindowAsync(hwnd, SW_HIDE);

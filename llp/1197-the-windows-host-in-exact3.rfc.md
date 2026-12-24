@@ -6658,17 +6658,19 @@ embedding. Set `Sources::COMMAND_BUTTONS`, supply the
 `device.global-shortcuts` grant in the packaged manifest and set
 `Sources::GLOBAL_SHORTCUT` to `PrintScreen` or
 `Control+Shift+PrintScreen`. Put that token in one named button's
-`aria-keyshortcuts`. Before creating a window, refuse a missing grant, an
-unsupported chord, hidden commands and a plan in which no button can ever
-carry the token. Use the first recognized role, or the kind's role when
-the attribute is empty or absent. A row with the button role needs
-`tabindex` to take focus. `autofocus` requests focus but does not make
-a row focusable.
-Follow component calls and slot fills. At least one path to the page must
-be visible to assistive technology and, unless `Sources::SCROLL_BUTTONS`
-is set, outside scroll regions and lists. A loose plan or a focused
-shortcut alone cannot reserve a key. The general package import and
-generated selection remain open under LLP 1172.008.000.
+`aria-keyshortcuts`. Before creating a window, check the grant, chord
+and command support. Require a candidate with a press action that can
+name the chord and have the button role. Use the first recognized role,
+or the kind's role when the attribute is empty or absent. A row with the
+button role needs `tabindex` to take focus. `autofocus` requests focus
+but does not make a row focusable.
+
+Follow component calls and slot fills. Require one path from the candidate
+to the page without a literal `aria-hidden=true` and, unless
+`Sources::SCROLL_BUTTONS` is set, outside scroll regions and lists.
+Admission leaves open bindings, inert subtrees and layout to presentation.
+A loose plan or a focused shortcut alone cannot reserve a key. The general
+package import and generated selection remain open under LLP 1172.008.000.
 
 Before showing the window, call
 [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey)
@@ -6687,10 +6689,10 @@ carry the token. The key does not activate the window. As with UI
 Automation, the action can write the clipboard only while the window
 already has focus.
 
-The shortcut keeps the displayed commands available. Only a live UI
-Automation provider requests change notifications. When it attaches,
-compare the next change with the commands the shortcut already sees.
-Without a shortcut, start with an empty list.
+The shortcut and the custom title bar can each keep the displayed commands
+available. When a UI Automation provider attaches, compare the next change
+with any controls already shown. Skip the copy when the list is empty.
+Only the current provider can stop notifications when it disconnects.
 
 The [admission and selection tests](../host/windows/tests/window/hotkey.rs) run on every
 build host. The [desktop tests](../host/windows/tests/desktop/hotkey.rs)

@@ -163,16 +163,9 @@ fn options() -> ProviderOptions {
 
 impl Root {
     fn new(port: &Port) -> ComObject<Self> {
-        #[cfg(feature = "global-shortcuts")]
-        let shortcut = port.hotkey.is_some();
-        #[cfg(not(feature = "global-shortcuts"))]
-        let shortcut = false;
         ComObject::new(Self {
             hwnd: HWND(port.hwnd),
-            reader: port
-                .targets
-                .watch_buttons()
-                .listen(port.hwnd as usize, shortcut),
+            reader: port.targets.watch_buttons().listen(port.hwnd as usize),
             tx: RefCell::new(Some(port.tx.clone())),
         })
     }
