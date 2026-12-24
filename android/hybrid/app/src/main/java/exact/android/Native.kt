@@ -2,6 +2,7 @@ package exact.android
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.icu.text.BreakIterator
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -113,8 +114,9 @@ object Native {
         leadingEdge: Double,
         trailingEdge: Double,
         hitNodes: LongArray,
+        still: Boolean,
     ): Int
-    @JvmStatic external fun gestureAdvance(handle: Long, nowS: Double): Int
+    @JvmStatic external fun gestureAdvance(handle: Long, nowS: Double, still: Boolean): Int
     @JvmStatic external fun gestureNextDeadline(handle: Long): Double
     @JvmStatic external fun gestureDetachNode(handle: Long, nodeId: Long)
     @JvmStatic external fun gestureSampleTransform(handle: Long, nodeId: Long, nowS: Double, out8: DoubleArray): Boolean
@@ -230,15 +232,16 @@ open class TextMeasurer(
 ) {
     // Separate caches per thread: owner thread calls measure()/paintFor(); UI thread calls drawPaintFor().
     private val typefaces = HashMap<Long, Typeface>(16)
-    private class MeasuredPaint(val key: Long, val spacing: Float, val paint: TextPaint) {
+    private class MeasuredPaint(val key: Long, val spacing: Float, val paint: LabelPaint) {
         val metrics = paint.fontMetrics
     }
 
     private val paints = HashMap<Long, MeasuredPaint>(32)
     private var lastPaint: MeasuredPaint? = null
+    private val lineBreaks by lazy { BreakIterator.getLineInstance() }
     private val shortLine = CharArray(64)
     private val drawTypefaces = HashMap<Long, Typeface>(16)
-    private val drawPaints = HashMap<Long, TextPaint>(64)
+    private val drawPaints = HashMap<Long, LabelPaint>(64)
 
     private fun typefaceFor(cache: HashMap<Long, Typeface>, fontFamily: Int, weight: Int, italic: Boolean): Typeface {
         val clamped = weight.coerceIn(100, 900)
@@ -262,7 +265,7 @@ open class TextMeasurer(
     }
 
     private fun newPaint(size: Float, face: Typeface, tabularNums: Boolean, spacing: Float) =
-        TextPaint(TextPaint.ANTI_ALIAS_FLAG).also {
+        LabelPaint(TextPaint.ANTI_ALIAS_FLAG).also {
             it.textSize = size * density
             it.typeface = face
             if (tabularNums) it.fontFeatureSettings = "tnum"
@@ -276,7 +279,7 @@ open class TextMeasurer(
         italic: Boolean,
         tabularNums: Boolean,
         spacingDp: Float,
-    ): TextPaint = measuredPaint(fontSizeDp, fontWeight, fontFamily, italic, tabularNums, spacingDp).paint
+    ): LabelPaint = measuredPaint(fontSizeDp, fontWeight, fontFamily, italic, tabularNums, spacingDp).paint
 
     private fun measuredPaint(
         fontSizeDp: Float,
@@ -300,7 +303,7 @@ open class TextMeasurer(
         return entry
     }
 
-    fun drawPaintFor(node: SceneNode, argb: Int): TextPaint {
+    fun drawPaintFor(node: SceneNode, argb: Int): LabelPaint {
         val size = if (node.fontSize > 0f) node.fontSize else 14f
         val weight = if (node.fontWeight > 0) node.fontWeight else 400
         val spacing = node.letterSpacing / size
@@ -336,27 +339,56 @@ open class TextMeasurer(
     ) {
         val entry = measuredPaint(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val paint = entry.paint
-        val width = if (maxWidth.isFinite() && maxWidth <= 1e6f) ceil(maxWidth.coerceAtLeast(0f) * density).toInt() else Int.MAX_VALUE
+        val pitch = if (FONT_LINES && lineHeight == 0f) paint.normalLine(density) else lineHeight
+        val width = offerPx(maxWidth, text, paint)
         if (text.indexOf('\n') < 0) {
             val natural = plainLineWidth(text, shortLine, paint::measureText) { chars, n ->
                 paint.getRunAdvance(chars, 0, n, 0, n, false, n)
             }
             if (natural <= width) {
                 val fm = entry.metrics
-                singleLineMetrics(natural, fm.ascent, fm.descent, lineHeight, density, out)
+                singleLineMetrics(natural, fm.ascent, fm.descent, pitch, density, out)
                 if (TEXT_BOX && maxLines < 0) {
-                    out[1] = (-fm.ascent + lineLeadingShiftPx(fm.ascent, fm.descent, lineHeight * density)) / density
+                    out[1] = (-fm.ascent + lineLeadingShiftPx(fm.ascent, fm.descent, pitch * density)) / density
                     out[2] = out[1]
                 }
                 return
             }
         }
-        measureLines(text, paint, width, lineHeight, maxLines, out)
+        measureLines(text, paint, width, pitch, maxLines, out, hang = isMinContent(maxWidth))
     }
+
+    protected fun offerPx(maxWidth: Float, text: CharSequence, paint: TextPaint): Int = when {
+        isMinContent(maxWidth) -> longestWordPx(text, paint)
+        maxWidth.isFinite() && maxWidth <= 1e6f -> ceil(maxWidth.coerceAtLeast(0f) * density).toInt()
+        else -> Int.MAX_VALUE
+    }
+
+    /** The narrowest line in which StaticLayout breaks no word. In a narrower one it breaks between any two letters. */
+    private fun longestWordPx(text: CharSequence, paint: TextPaint): Int {
+        lineBreaks.setText(text)
+        var widest = 0f
+        var start = 0
+        var end = lineBreaks.next()
+        while (end != BreakIterator.DONE) {
+            // After other text StaticLayout moves a whole URL to the next line, and keeps its scheme with its host.
+            if (end == text.length || text[end - 1] !in HYPHENS && !text.startsWith("//", end - 2)) {
+                val ink = (end downTo start + 1).firstOrNull { !Character.isWhitespace(text[it - 1]) } ?: start
+                widest = maxOf(widest, Layout.getDesiredWidth(text, start, ink, paint))
+                start = end
+            }
+            end = lineBreaks.next()
+        }
+        return ceil(widest).toInt()
+    }
+
+    /** The paint whose normal line every line of the text takes, or null for each run's own metrics. */
+    internal open fun linePaint(text: CharSequence, paint: LabelPaint): LabelPaint? = paint
 
     internal fun layout(
         text: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int,
         align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 1,
+        linePaint: TextPaint = paint,
     ): StaticLayout {
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx.coerceAtLeast(1))
             .setAlignment(align)
@@ -367,7 +399,7 @@ open class TextMeasurer(
         }
         if (lineHeight.isFinite() && lineHeight > 0f) {
             val pitch = (lineHeight * density).roundToInt()
-            val natural = paint.layoutAdvancePx(pitch)
+            val natural = linePaint.layoutAdvancePx(pitch)
             if (natural > 0) builder.setLineSpacing((pitch - natural).toFloat(), 1f)
         }
         return builder.build()
@@ -375,14 +407,15 @@ open class TextMeasurer(
 
     protected fun measureLines(
         content: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int, out: FloatArray,
+        linePaint: TextPaint = paint, hang: Boolean = false,
     ) {
         val fm = paint.fontMetrics
         // JNI uses the sign bit of the line limit to request an alphabetic end edge.
-        val layout = layout(content, paint, widthPx, lineHeight, if (TEXT_BOX) maxLines and Int.MAX_VALUE else maxLines)
+        val limit = if (TEXT_BOX) maxLines and Int.MAX_VALUE else maxLines
+        val layout = layout(content, paint, widthPx, lineHeight, limit, linePaint = linePaint)
         var widest = 0f
         for (i in 0 until layout.lineCount) {
-            val lw = layout.getLineWidth(i)
-            if (lw > widest) widest = lw
+            widest = maxOf(widest, if (hang) layout.getLineMax(i) else layout.getLineWidth(i))
         }
         val firstBaseline = if (layout.lineCount > 0) layout.getLineBaseline(0) else 0
         multilineMetrics(
@@ -399,12 +432,19 @@ open class TextMeasurer(
             out,
         )
         if (TEXT_BOX && maxLines < 0 && layout.lineCount > 0) {
-            val shift = lineLeadingShiftPx(fm.ascent, fm.descent, lineHeight * density)
+            // A paragraph of several runs draws without the shift.
+            val shift = if (content is android.text.Spanned) 0f else lineLeadingShiftPx(fm.ascent, fm.descent, lineHeight * density)
             out[1] = (layout.getLineBaseline(layout.lineCount - 1) + shift) / density
             out[2] = clampBaseline((firstBaseline + shift) / density, out[1])
         }
     }
 }
+
+/** The core asks for min-content as negative zero. */
+internal fun isMinContent(maxWidth: Float) = maxWidth.toRawBits() == Int.MIN_VALUE
+
+/** StaticLayout takes the break after one of these for hyphenation, which is off. */
+private const val HYPHENS = "-\u00AD\u058A\u05BE\u1400\u2010\u2013\u2027\u2E17\u2E40"
 
 internal fun TextPaint.layoutAdvancePx(pitch: Int): Int {
     val metrics = Paint.FontMetricsInt()

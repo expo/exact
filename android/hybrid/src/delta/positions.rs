@@ -62,7 +62,7 @@ impl Session {
             .row::<Authored>(id)
             .map_or((0, 0), |(a, _)| (a.state, a.value));
         #[cfg(all(exact_native, exact_dialogs))]
-        let is_dialog_root = self.dialogs.hidden_roots.contains(&id);
+        let is_dialog_root = self.dialogs.has_own_window(id);
         #[cfg(not(all(exact_native, exact_dialogs)))]
         let is_dialog_root = false;
         let covered = self.cover_roots.contains(&id) || ax & state::DISPLAYNONE != 0;
@@ -223,7 +223,7 @@ impl Session {
             return false;
         }
         #[cfg(exact_android_open_url)]
-        if !self.open_urls.1.is_empty() {
+        if !self.engine.android_launches().is_empty() {
             return false;
         }
         #[cfg(exact_native)]
@@ -242,6 +242,7 @@ impl Session {
         if self.dialogs.pending_tail_sync
             || self.dialogs.projection_dirty
             || !self.dialogs.open.is_empty()
+            || self.dialogs.has_route_sheets()
             || !self.dialogs.deferred_invokers.is_empty()
         {
             return false;

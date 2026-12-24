@@ -105,6 +105,7 @@ internal class ExactVideoHost(
     private var hardwareLayerInstalled = false
 
     init {
+        canvasView.edges.behind += { scroller -> bindings.keys.any { scene.isWithin(it, scroller) } }
         if (EXACT_VIDEO_CONTROLS_ENABLED) {
             scene.videoControls = { id -> bindings[id]?.controls }
         }
@@ -1233,8 +1234,8 @@ internal class ExactVideoHost(
                 canvas.clipRect(
                     container.clipX * density,
                     container.clipY * density,
-                    (container.clipX + container.clipW) * density,
-                    (container.clipY + container.clipH) * density,
+                    (container.clipX + container.shownClipW) * density,
+                    (container.clipY + container.shownClipH) * density,
                 )
             }
             for (cid in container.children) {
