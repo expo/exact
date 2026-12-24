@@ -108,7 +108,7 @@ extension SessionView {
     if let motion { pointerInput.moved(self, motion, hit) }
     interest.update(self, hit, keyboard: false)
     updateHover(hit)
-    if let cursor = pointerInput.cursor(hit) {
+    if let cursor = pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
       currentCursor = cursor
     } else if hit == nil {
       // Leave the cursor of a toolbar or another window alone.

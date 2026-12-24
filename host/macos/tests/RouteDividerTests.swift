@@ -67,6 +67,8 @@ struct RouteDividerTests {
       precondition(divider.accessibilityValue() as? CGFloat == width)
     }
     precondition(divider.accessibilityRole() == .splitter)
+    precondition(macRouteDividerCursor(divider) === NSCursor.resizeLeftRight)
+    precondition(macRouteDividerCursor(host.article) == nil)
     precondition(divider.accessibilityMinValue() as? CGFloat == 390)
     precondition(divider.accessibilityMaxValue() as? CGFloat == 610)
     check(440)

@@ -1,5 +1,9 @@
 import AppKit
 
+@MainActor func macRouteDividerCursor(_ hit: NSView?) -> NSCursor? {
+  hit is MacRouteDivider ? .resizeLeftRight : nil
+}
+
 @MainActor
 func syncMacRouteDividers(_ host: SessionView, _ snapshot: Snapshot) {
   var old = host.subviews.compactMap { $0 as? MacRouteDivider }
@@ -57,8 +61,6 @@ private final class MacRouteDivider: MacDividers {
   }
 
   override var acceptsFirstResponder: Bool { true }
-
-  override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
 
   override func draw(_ dirtyRect: NSRect) {
     NSColor.separatorColor.setFill()
