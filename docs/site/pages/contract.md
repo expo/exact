@@ -737,9 +737,11 @@ On the web, use `replace` to change a filter in the current visit. If the visit 
 
 `path("recipe", name)` builds a location from a route's name and its parameters. To read the current screen, use `top(nav)` (its `name`, `url`, `id` and `params`), `stack(nav)`, `depth(nav)`, `searchParam(entry, "q")` for a query value, and `fragment(entry)` for the text after `#`. `tab name "/path"` lines declare tabs, each with its own stack of screens. Run `contract vocab screen` and `contract vocab tabs` for the layouts that the hosts expect.
 
-On iOS, macOS and Linux, and in an app with [its own Windows host](platforms/windows.md#build-an-app-with-its-own-windows-host), use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
+On the web, iOS, macOS and Linux, and in an app with [its own Windows host](platforms/windows.md#build-an-app-with-its-own-windows-host), use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 minWidth=700 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
 
-Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Hiding the sidebar leaves it unchanged. On iOS, build a standalone app so UIKit links the split presenter.
+Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Dragging the divider or hiding the sidebar leaves it unchanged. On iOS, build a standalone app so UIKit links the split presenter.
+
+On the web, each document or embedded app measures its own split outlet. In this example, on a single display segment, the value becomes false when the outlet reaches 700 CSS pixels. If the published HTML shows one column, it keeps that layout until the script can update both panes together. A fragment has no split outlet.
 
 ### Sheets, alerts and menus
 
