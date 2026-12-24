@@ -235,7 +235,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
 | `web.motion-ignored` (warning) | The browser skips a layout transition or an exit without independent scale factors. The change takes effect immediately. The notice gives each style's count in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the directory containing the TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
-| `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=` or `change=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
+| `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
 | `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
 
 Requirement refusals carry their declaration or dependent node's compiler
@@ -563,17 +563,25 @@ Outside grouped lists, a button's `destructive=true` selects the system-red
 role from the kernel's neutral column. The document selects the rule for
 buttons that can use it. An authored button color supplies its own ink.
 
-### Committed input and action parameters
+### Text input and composition
 
-Text input events carry committed text. The platform owns marked text:
-compositionstart takes ownership, composing input does not invoke an action,
-and compositionend invokes it with the final value. A trailing
-input reconciles bindings without invoking the action again. The next beforeinput
-or compositionstart begins a new edit. Value projections preserve marked text.
-After every action the field reconciles with its binding, including bindings whose
-state the action never writes. Value and text setters run only when their values
-differ, so an unchanged assignment makes no DOM write. Event adaptation is
-platform glue; action bodies and binding expressions are printed from the plan.
+The platform owns marked text. A text field's `input` action runs each time a
+composition changes the text, and a commit that repeats that text does not run
+it again. Value projections preserve marked text: while a composition is open,
+the field keeps its text and a write to its value waits for the composition to
+end. Outside a composition, the field reconciles with its binding after every
+action, including bindings whose state the action never writes. Value and text
+setters run only when their values differ, so an unchanged assignment makes no
+DOM write. Event adaptation is platform glue; action bodies and binding
+expressions are printed from the plan.
+
+To act when a composition ends, such as to look up a confirmed word, set
+`compositionend` on a plain text `input` or `textarea`, as in
+`input value=draft input=edit compositionend=finish aria-label="Word"`. The
+action receives the field's value, then optionally a `CompositionEvent` whose
+`data` is the committed text, or an empty string if the composition was
+cancelled. It runs at most once per composition, and also runs when the commit
+leaves the value unchanged.
 
 #### Focus commands and textareas
 
