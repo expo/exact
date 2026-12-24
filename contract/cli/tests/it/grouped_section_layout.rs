@@ -76,12 +76,16 @@ fn automatic_card_inset_keeps_the_encoded_sheet() {
         contract::compile(&explicit).unwrap().encode(),
         plan.encode()
     );
-    // A change to any platform's schema updates this field in every plan.
+    // A change to any platform's schema, or to the core plan format, updates its digest in every plan.
     plan.kernel_schema_digest = 0;
+    let mut encoded = plan.encode();
+    let format = &mut encoded[8..16];
+    assert_eq!(format, exact_plan::FORMAT_DIGEST.to_le_bytes());
+    format.fill(0);
     // The list owns the closing gap after its last footer (LLP 1245.000 S3).
     assert_eq!(
-        contract::plan_digest(&plan.encode()),
-        "cb700339eb5f4137ec785346b87722b3da01893da6bb33728fc1bc6d0156e6d4"
+        contract::plan_digest(&encoded),
+        "d271341c141b653acc0c2d09be8495d95bd82041bac902ca1f98ea16bec93cb4"
     );
 }
 
