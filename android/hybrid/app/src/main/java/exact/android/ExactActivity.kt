@@ -515,8 +515,8 @@ open class ExactActivity : HapticActivity() {
         container: FrameLayout,
         targetCanvas: ExactCanvasView?,
         isSurfaceActive: () -> Boolean,
-    ): ExactFieldHost =
-        ExactFieldHost(
+    ): ExactFieldHost {
+        val host = ExactFieldHost(
             context = this,
             packageName = packageName,
             rootLayout = container,
@@ -561,6 +561,9 @@ open class ExactActivity : HapticActivity() {
                 targetCanvas == canvasView && ::dialogHost.isInitialized && dialogHost.hasDesiredOpenDialog()
             },
         )
+        if (FIELD_SCHEME) host.fieldTheme = themeState
+        return host
+    }
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
         checkInputFrame()
