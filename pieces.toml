@@ -1672,6 +1672,7 @@ grow = [
   [92, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [13, "An app with a `live` source gets its own Core archive, and other apps keep theirs."],
   [166, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
+  [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
 ]
 
 [[piece]]
