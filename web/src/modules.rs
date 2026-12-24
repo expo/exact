@@ -2,7 +2,8 @@
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 pub(crate) mod local;
 use crate::control_emission::{optional, pick};
-use crate::diagnostic::input_error;
+use crate::diagnostic::{input_error, Refused};
+use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
 use exact_pkg_clipboard::PACKAGE_ID as CLIPBOARD;
@@ -114,9 +115,9 @@ impl Modules {
             resolve,
             census.app_bundle.as_mut(),
         )
-        .map_err(input_error(
+        .map_err(|refused| refused.report(input_error(
             "Check the module declaration in app.json and its implementation in app.ts, modules/web or modules/packages",
-        ))?;
+        )))?;
         plan.facts.modules = modules.clone();
         census.modules = modules;
         Ok(())
@@ -131,7 +132,7 @@ impl Modules {
         copy_text: bool,
         resolve: &mut ResolveInput,
         app_bundle: Option<&mut exact_js_ts_build::AppBundleCache>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Refused> {
         let reached = contract::reached_module_slices(plan);
         let mut loaders = BTreeMap::new();
         let mut local_grants = BTreeSet::new();
@@ -151,6 +152,20 @@ impl Modules {
             views.insert(tag.into(), (ext.into(), tag.into()));
         }
 
+        // Standard streams share the typed resource path. Keeping them off the
+        // serial command queue lets a stop call run during a subscription.
+        let mut streams = serde_json::Map::new();
+        for row in &plan.modules {
+            if row.live && plan.str(row.package) == exact_module_schema::local::media::PACKAGE_ID {
+                let spec: Value =
+                    serde_json::from_str(plan.str(row.substitute)).map_err(|e| e.to_string())?;
+                let api = streams
+                    .entry(plan.str(row.extension))
+                    .or_insert_with(|| serde_json::json!({"streams": {}}));
+                api["streams"][plan.str(row.declared)] =
+                    serde_json::json!([spec["streamItem"], spec["stream"]]);
+            }
+        }
         let mut packages = plan.package_extensions();
         let clipboard = copy_text.then(|| {
             let ext = packages
@@ -181,7 +196,17 @@ impl Modules {
                 let files = single.map_or(files, std::slice::from_ref);
                 let path = |name: &str| format!("exact-pkg/{slug}/{name}.mjs");
                 for &(name, bytes) in files {
-                    assets.insert(path(name), bytes.to_vec());
+                    let bytes = if pkg == exact_module_schema::local::media::PACKAGE_ID {
+                        select_template(
+                            std::str::from_utf8(bytes).unwrap(),
+                            "levels",
+                            streams.contains_key(ext),
+                        )
+                        .into_bytes()
+                    } else {
+                        bytes.to_vec()
+                    };
+                    assets.insert(path(name), bytes);
                 }
                 loaders.insert(ext.to_owned(), path(files[0].0));
                 if matches!(slug, "auth-session" | "oauth") {
@@ -195,9 +220,9 @@ impl Modules {
                 assets.insert(emitted.clone(), bytes);
                 loaders.insert(ext.to_owned(), emitted);
             } else {
-                return Err(format!(
-                    "Package {pkg} ({ext}) has no web implementation available"
-                ));
+                return Err(
+                    format!("Package {pkg} ({ext}) has no web implementation available").into(),
+                );
             }
             if let Some(cfg) = map.web_module_config(plan, pkg)? {
                 configs.insert(ext.to_owned(), cfg);
@@ -241,8 +266,7 @@ impl Modules {
                         Some((path.strip_prefix("exact-app-modules/")?, bytes.as_slice()))
                     });
                     let tools = crate::app_data::types::required(app)?;
-                    let entry = exact_js_ts_build::account_esm(&tools, entry_rel, files, None)
-                        .map_err(|e| e.to_string())?;
+                    let entry = exact_js_ts_build::account_esm(&tools, entry_rel, files, None)?;
                     assets.insert(format!("exact-app-modules/{entry_rel}"), entry);
                     account_sources = true;
                 }
@@ -272,7 +296,7 @@ impl Modules {
                         let _ = resolve(path);
                     },
                 )
-                .map_err(|e| format!("app.ts [{}]: {e}", e.code()))?;
+                .map_err(|e| Refused::build(e, |e| format!("app.ts [{}]: {e}", e.code())))?;
                 for (name, bytes) in files {
                     assets.insert(format!("exact-app-modules/{name}"), bytes);
                 }
@@ -292,13 +316,20 @@ impl Modules {
 
         let local = loaders.keys().any(|id| id.starts_with("local/"));
         let files = assets.contains_key("exact-pkg/media/audio.mjs");
-        let mut runtime =
-            crate::routes::select_template(include_str!("modules.js"), "local", local);
-        runtime = crate::routes::select_template(&runtime, "files", files);
-        runtime =
-            crate::routes::select_template(&runtime, "browser", loaders.contains_key(BROWSER));
-        runtime = crate::routes::select_template(&runtime, "named", account_named);
-        runtime = crate::routes::select_template(&runtime, "login", account_sources);
+        let has_streams = !streams.is_empty();
+        let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
+        runtime = select_template(&runtime, "local", local);
+        runtime = select_template(&runtime, "typed", local || has_streams);
+        if has_streams {
+            runtime = runtime.replace(
+                "const standardStreams = {};",
+                &format!("const standardStreams = {};", Value::Object(streams)),
+            );
+        }
+        runtime = select_template(&runtime, "files", files);
+        runtime = select_template(&runtime, "browser", loaders.contains_key(BROWSER));
+        runtime = select_template(&runtime, "named", account_named);
+        runtime = select_template(&runtime, "login", account_sources);
         if local {
             runtime.insert_str(0, &format!("{}\n", crate::sanitize::href_runtime_js(&[])));
         }
@@ -379,9 +410,11 @@ impl Modules {
 
     pub(crate) fn uses_module_request(&self, plan: &Plan, name: &str) -> bool {
         self.ops.get(name).is_some_and(|&i| {
-            let package = plan.str(plan.modules[i].package);
+            let row = &plan.modules[i];
+            let package = plan.str(row.package);
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
+                || row.live && package == exact_module_schema::local::media::PACKAGE_ID
         })
     }
 
@@ -614,7 +647,6 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let grants = quote(&m.grants);
     let host_url = import("exact-modules.mjs");
     let picker = optional(m.file_input || m.file_drop, || {
-        use crate::routes::select_template;
         let picker = select_template(include_str!("file-picker.js"), "input", m.file_input);
         let picker = select_template(&picker, "drop", m.file_drop);
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))

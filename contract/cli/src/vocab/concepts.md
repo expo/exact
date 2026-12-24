@@ -1075,9 +1075,9 @@ component App
                   text n
 ```
 
-- On iOS the field scrolls away with the content while it is empty, as UIKit's does;
-  `position="sticky" top=0` on the `input` keeps it shown (`hidesSearchBarWhenScrolling =
-  false`, `hideWhenScrolling={false}`).
+- When iOS places search below the title, the empty field scrolls away with the list.
+  Add `position="sticky" top=0` to the `input` to keep it visible. UIKit ignores this
+  setting when it integrates search into a bar.
 - `flex-wrap` and `width="100%"` give the field its own line on the web; iOS places it
   itself. A field in the content with a Search button beside it is a web form's, a tell.
 - While the person searches, iOS hides the bar and its buttons
@@ -1198,6 +1198,19 @@ in order of first use. Items follow document order. A button with
 `-exact-menu="separator menu(Message)"` starts a new group in Message.
 The first item never gets a leading separator. Use standard ids for standard
 menus and keep parentheses and surrounding whitespace out of custom titles.
+
+For one command shared by two panes, give each pane a stable ID. On macOS
+and web, `column focusin=enter(paneId) focusout=leave(paneId):` observes
+focus on its rows with `tabindex=0` and on its controls. Set `active` on
+entry and clear it on exit only if it still names that pane. A move between
+children sends both events. In the window, declare one
+`button "Duplicate" -exact-menu="edit" aria-keyshortcuts="Meta+D" disabled=(!canDuplicate) press=duplicate(active)`.
+Derive `canDuplicate` from the active selection alone. A read-only note
+disables Duplicate even when a writable folder remains selected. On hosts
+without row focus events, select the pane explicitly with `press`. On iOS,
+Android and Linux a listener on a group that contains both fields and
+buttons receives events from its fields only. Put a listener on each
+pane for a separate check of its targets. Windows rejects both events.
 
 The button's accessible label or text names its item. A shortcut is optional.
 The first valid `aria-keyshortcuts` chord appears beside the item. A text editor
