@@ -245,7 +245,9 @@ fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
         (source.replace("marked = true", "preventDefault()"), true),
     ] {
         let plan = contract::compile(&app).unwrap();
-        exact_macos::admit_plan(&plan, dir.path(), false).unwrap();
+        for origin in [false, true] {
+            exact_macos::admit_plan(&plan, dir.path(), origin).unwrap();
+        }
         let config = MacosAppConfig::defaults_for("Reader");
         for release in [false, true] {
             let selected = select_for_plan(&plan, &config, release);
@@ -269,6 +271,10 @@ fn selectable_paragraph_menus_require_both_features_and_a_static_decision() {
     }
     let conditional = source.replace("marked = true", "if marked:\n      preventDefault()");
     let plan = contract::compile(&conditional).unwrap();
+    let refusals = exact_macos::admit_plan(&plan, dir.path(), true).unwrap_err();
+    assert!(refusals.iter().any(|r| {
+        r.key.as_deref() == Some("handlers.contextmenu-conditional") && !r.sites.is_empty()
+    }));
     let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
     assert!(report
         .missing
