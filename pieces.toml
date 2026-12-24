@@ -1694,6 +1694,7 @@ grow = [
   [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
   [286, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
   [13, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [90, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
 ]
 
 [[piece]]
@@ -2631,6 +2632,7 @@ grow = [
   [3, "Let apps with a game world build for release again. A release product leaves out the workspace table's code unless the app has such a table."],
   [183, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
   [139, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [13, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
 ]
 
 [[piece]]
