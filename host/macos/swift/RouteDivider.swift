@@ -1,7 +1,11 @@
 import AppKit
 
 @MainActor func macRouteDividerCursor(_ hit: NSView?) -> NSCursor? {
-  hit is MacRouteDivider ? .resizeLeftRight : nil
+  isMacRouteDivider(hit) ? .resizeLeftRight : nil
+}
+
+@MainActor func isMacRouteDivider(_ view: NSView?) -> Bool {
+  view is MacRouteDivider
 }
 
 @MainActor
@@ -20,9 +24,12 @@ final class AppRouteDividers {
     var old = active
     let count = active.count
     active = []
-    let visible = snapshot.entries.filter {
-      $0.modal_group == 0 && $0.column < 3 && host.routeRoots.visible.contains($0.node)
-    }
+    let visible =
+      appOpenDialogsCount(host) > 0
+      ? []
+      : snapshot.entries.filter {
+        $0.modal_group == 0 && $0.column < 3 && host.routeRoots.visible.contains($0.node)
+      }
     for entry in visible where entry.column < 2 {
       guard let spec = macRouteDividers[entry.route], !snapshot.inert(entry.node),
         let page = host.views[entry.node],
@@ -52,10 +59,17 @@ final class AppRouteDividers {
         old.firstIndex { $0.route == entry.route }.map { old.remove(at: $0) } ?? MacRouteDivider()
       active.append(divider)
       divider.route = entry.route
-      divider.update(host, pane, edge, bottom, spec.0, spec.1...limit)
+      // An unpainted outlet can be flattened into its parent.
+      let last = visible.last { $0.outlet == entry.outlet }
+      let anchor = host.views[entry.outlet] ?? last.flatMap { host.views[$0.node] } ?? page
+      divider.update(host, anchor, pane, edge, bottom, spec.0, spec.1...limit)
     }
     if !old.isEmpty || active.count != count { host.keyViewLoopDirty = true }
-    for divider in old { divider.removeFromSuperview() }
+    for divider in old {
+      let focused = host.window?.firstResponder === divider
+      divider.removeFromSuperview()
+      if focused { host.restoreRootResponder() }
+    }
   }
 }
 
@@ -63,24 +77,28 @@ private final class MacRouteDivider: MacDividers {
   var route: UInt32 = 0
   private var current: CGFloat = 0
   private var initial: CGFloat = 0
-  private var start: CGFloat = 0
+  private weak var host: SessionView?
+  private var start: CGFloat?
   private var direction: CGFloat = 1
   private var limits: ClosedRange<CGFloat> = 0...0
   private var pending: CGFloat?
 
   func update(
-    _ host: SessionView, _ pane: CGRect, _ edge: CGFloat, _ bottom: CGFloat,
+    _ host: SessionView, _ anchor: NSView, _ pane: CGRect, _ edge: CGFloat, _ bottom: CGFloat,
     _ width: CGFloat, _ range: ClosedRange<CGFloat>
   ) {
+    self.host = host
     initial = width
     current = pane.width
     direction = edge == pane.maxX ? 1 : -1
     limits = range
     // A route can be just one line of text. Its divider spans the column.
-    frame = CGRect(
+    let strip = CGRect(
       x: edge - Self.reach, y: pane.minY, width: 2 * Self.reach,
       height: bottom - pane.minY)
-    if host.subviews.last !== self { host.addSubview(self, positioned: .above, relativeTo: nil) }
+    guard let parent = anchor.superview else { return }
+    frame = host.convert(strip, to: parent)
+    parent.addSubview(self, positioned: .above, relativeTo: anchor)
     setAccessibilityElement(true)
     setAccessibilityRole(.splitter)
     setAccessibilityOrientation(.vertical)
@@ -102,22 +120,24 @@ private final class MacRouteDivider: MacDividers {
 
   override func mouseDown(with event: NSEvent) {
     window?.makeFirstResponder(self)
-    start = current - direction * event.locationInWindow.x
-    if event.clickCount == 2 { resize(initial) }
+    if event.clickCount == 2 {
+      start = nil
+      resize(initial)
+    } else if let host {
+      start = current - direction * host.convert(event.locationInWindow, from: nil).x
+    }
   }
 
   override func mouseDragged(with event: NSEvent) {
-    resize(start + direction * event.locationInWindow.x)
+    guard let host, let start else { return }
+    resize(start + direction * host.convert(event.locationInWindow, from: nil).x)
   }
 
   override func keyDown(with event: NSEvent) {
+    guard event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) else {
+      return super.keyDown(with: event)
+    }
     switch event.keyCode {
-    case 48:
-      if event.modifierFlags.contains(.shift) {
-        window?.selectKeyView(preceding: self)
-      } else {
-        window?.selectKeyView(following: self)
-      }
     case 123: resize(current - 16 * direction)
     case 124: resize(current + 16 * direction)
     default: super.keyDown(with: event)
@@ -128,7 +148,7 @@ private final class MacRouteDivider: MacDividers {
   override func accessibilityPerformDecrement() -> Bool { resize(current - 16) }
 
   @discardableResult private func resize(_ proposal: CGFloat, retrying: Bool = false) -> Bool {
-    guard let host = superview as? SessionView, let session = host.session else { return false }
+    guard let host, superview != nil, let session = host.session else { return false }
     let width = max(limits.lowerBound, min(limits.upperBound, proposal.rounded()))
     let result = macSetSplitWidth(session, route, UInt32(width))
     pending = result == -2 ? width : nil

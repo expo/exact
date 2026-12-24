@@ -132,6 +132,7 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
   @inline(__always) func retry() {}
 }
 @inline(__always) func macRouteDividerCursor(_: NSView?) -> NSCursor? { nil }
+@inline(__always) func isMacRouteDivider(_: NSView?) -> Bool { false }
 "#,
         );
     }

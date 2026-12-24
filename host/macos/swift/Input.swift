@@ -25,7 +25,7 @@ extension SessionView {
     let first = forward ? firstContentStop : lastContentStop
     let last = forward ? lastContentStop : firstContentStop
     let wrap = view === self || view === routeSheets.front?.contentView || view === last
-    if wrap || (view is SceneControlView && view.nextKeyView != nil) {
+    if wrap || ((view is SceneControlView || isMacRouteDivider(view)) && view.nextKeyView != nil) {
       let neighbor = forward ? view.nextKeyView : view.previousKeyView
       guard let target = wrap ? first : neighbor, target.window === owner, target.canBecomeKeyView
       else { return false }
@@ -366,7 +366,8 @@ extension NSWindow {
     else { return false }
     let atRoot = firstResponder === self || firstResponder === root
     guard let origin = atRoot ? root : firstResponder as? NSView,
-      atRoot || origin is SceneControlView || macTabFocusNode(origin) != nil
+      atRoot || origin is SceneControlView || isMacRouteDivider(origin)
+        || macTabFocusNode(origin) != nil
     else { return false }
     if atRoot && host.dispatchMacKeyEvent(event) { return true }
     if event.modifierFlags.contains(.shift) {

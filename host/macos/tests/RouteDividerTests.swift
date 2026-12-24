@@ -5,7 +5,9 @@ let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [
 ]
 
 struct Snapshot {
-  struct Entry { var outlet = 0, modal_group = 0, column = 0, node: UInt32 = 1, route: UInt32 = 1 }
+  struct Entry {
+    var outlet: UInt32 = 0, modal_group = 0, column = 0, node: UInt32 = 1, route: UInt32 = 1
+  }
   var entries = [Entry(), Entry(column: 1, node: 2, route: 2)]
   var visible: Set<UInt32> = [1, 2]
   func inert(_ node: UInt32) -> Bool { false }
@@ -18,7 +20,14 @@ struct Snapshot {
   return 1
 }
 
+@MainActor func appOpenDialogsCount(_ host: SessionView) -> Int { host.dialogs }
+
 final class SessionView: NSView {
+  var dialogs = 0
+  override var acceptsFirstResponder: Bool { true }
+  func restoreRootResponder() {
+    if let window, window.firstResponder === window { window.makeFirstResponder(self) }
+  }
   var session: SessionView? { self }
   var routeRoots = Snapshot()
   let routeDividers = AppRouteDividers()
@@ -27,7 +36,7 @@ final class SessionView: NSView {
   var outlet = CGRect(x: 0, y: 0, width: 1200, height: 600)
   let views: [UInt32: NSView] = [1: NSView(), 2: NSView()]
 
-  func placement(_ id: Int, in snapshot: Snapshot) -> (parent: NSView, frame: CGRect) {
+  func placement(_ id: UInt32, in snapshot: Snapshot) -> (parent: NSView, frame: CGRect) {
     (self, outlet)
   }
   let article = NSTextField(wrappingLabelWithString: String(repeating: "An article. ", count: 60))
@@ -53,6 +62,7 @@ struct RouteDividerTests {
     window.contentView = host
     host.addSubview(host.views[1]!)
     host.addSubview(host.article)
+    host.addSubview(host.views[2]!)
     _ = macSetSplitWidth(host, 1, 440)
     host.take()
     guard let divider = host.hitTest(NSPoint(x: 440, y: 200)) as? MacDividers else {
@@ -60,7 +70,7 @@ struct RouteDividerTests {
     }
     func mouse(_ type: NSEvent.EventType, _ x: CGFloat, clicks: Int = 1) {
       let event = NSEvent.mouseEvent(
-        with: type, location: NSPoint(x: x, y: 200),
+        with: type, location: host.convert(NSPoint(x: x, y: 200), to: nil),
         modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
         eventNumber: 1, clickCount: clicks, pressure: 1)!
       switch type {
@@ -98,16 +108,33 @@ struct RouteDividerTests {
     precondition(host.article.frame.height > wide)
     mouse(.leftMouseUp, 900)
     precondition(window.firstResponder === divider)
-    for code: UInt16 in [123, 124] {
+    func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
       let event = NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: [],
+        with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: 1, windowNumber: window.windowNumber, context: nil, characters: "",
         charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
       window.firstResponder?.keyDown(with: event)
+    }
+    press(123, .command)
+    check(610)
+    for code: UInt16 in [123, 124] {
+      press(code)
       check(code == 123 ? 594 : 610)
     }
     mouse(.leftMouseDown, 610, clicks: 2)
+    mouse(.leftMouseDragged, 609, clicks: 2)
     check(440)
+    host.setBoundsSize(NSSize(width: 960, height: 480))
+    mouse(.leftMouseDown, 440)
+    mouse(.leftMouseDragged, 500)
+    precondition(divider.accessibilityValue() as? CGFloat == 500, "125% zoom")
+    host.setBoundsSize(frame.size)
+    mouse(.leftMouseDown, 500, clicks: 2)
+    let overlay = NSButton(frame: NSRect(x: 400, y: 160, width: 80, height: 80))
+    host.addSubview(overlay)
+    host.take()
+    precondition(host.hitTest(NSPoint(x: 440, y: 200)) === overlay)
+    overlay.removeFromSuperview()
     mouse(.leftMouseDown, 440)
     host.queueFull = true
     mouse(.leftMouseDragged, 480)
@@ -135,8 +162,14 @@ struct RouteDividerTests {
     precondition(divider.accessibilityMaxValue() as? CGFloat == 540, "inner minimum")
     let second = host.hitTest(NSPoint(x: 740, y: 200)) as? MacDividers
     precondition(second?.accessibilityMaxValue() as? CGFloat == 320, "outer width")
+    precondition(window.makeFirstResponder(divider))
+    host.dialogs = 1
+    host.take()
+    precondition(divider.superview == nil && second?.superview == nil)
+    precondition(window.firstResponder === host)
+    host.dialogs = 0
     host.routeRoots.entries[0].route = 2
     host.take()
-    precondition(divider.superview == nil)
+    precondition(!(host.hitTest(NSPoint(x: 440, y: 200)) is MacDividers))
   }
 }
