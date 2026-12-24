@@ -304,23 +304,46 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
 }
 
 pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) {
-    let keys = install(script, root.is_some());
-    if root.is_none() {
-        let end = "<script></script>".len() + crate::output::DOCUMENT_END.len();
-        html.reserve_exact(keys.len() + end);
-    }
-    html.extend_from_slice(b"<script>");
-    if let Some(root) = root {
+    use crate::control_emission::optional;
+
+    let inline = |keys, menu| {
+        let js = install(
+            Script {
+                keys,
+                menu,
+                ..script
+            },
+            root.is_some(),
+        );
+        let Some(id) = root else {
+            return format!("<script>{js}</script>");
+        };
         // A script inside a shadow tree has no currentScript.
-        html.extend_from_slice(b"(()=>{const h=document.getElementById(");
-        html.extend_from_slice(crate::resource::quote(root).as_bytes());
-        html.extend_from_slice(b");const r=document.currentScript?h:h?.shadowRoot;if(!r||h.hasAttribute('data-exact-tabs'))return;h.setAttribute('data-exact-tabs','');");
+        let host = crate::resource::quote(id);
+        let guard = if menu && script.keys.is_some() {
+            "if(!r||r._exactMenu)return;r._exactMenu=1;"
+        } else {
+            "if(!r||h.hasAttribute('data-exact-tabs'))return;h.setAttribute('data-exact-tabs','');"
+        };
+        format!("<script>(()=>{{const h=document.getElementById({host});const r=document.currentScript?h:h?.shadowRoot;{guard}{js}}})();</script>")
+    };
+    let early = optional(script.menu, || inline(None, true));
+    let keys = optional(script.keys.is_some(), || inline(script.keys, false));
+    html.reserve_exact(early.len() + keys.len() + crate::output::DOCUMENT_END.len());
+    // Listen before the first menu can open. A command can open a submenu
+    // without leaving an invoker attribute that tells us the opening order.
+    if script.menu {
+        const END: &[u8] = b"</head>";
+        let at = if root.is_some() {
+            0
+        } else {
+            html.windows(END.len())
+                .position(|w| w == END)
+                .expect("a published document has a head")
+        };
+        html.splice(at..at, early.bytes());
     }
     html.extend_from_slice(keys.as_bytes());
-    if root.is_some() {
-        html.extend_from_slice(b"})();");
-    }
-    html.extend_from_slice(b"</script>");
 }
 
 // The web projects only focusable button and link members. Plain toolbars
@@ -353,7 +376,6 @@ fn install(script: Script, fragment: bool) -> String {
         // The browser moves focus once the key's dispatch is over, when the event has no phase.
         // Alt+Tab switches windows, where the focus goes nowhere, but reaches buttons in Safari.
         // The lowest menu between the popover that lost focus and the one that gained it closes.
-        // Order already open menus from the outside in. A submenu can precede its opener.
         out.push_str("(root=>{");
         out.extend(include_str!("menu-tab.js").lines().map(str::trim));
         out.push_str(&format!("}})({root});"));

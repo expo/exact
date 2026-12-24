@@ -573,9 +573,14 @@ published('typed text in a component that two pages share stays after a link whe
 const opened = (page, id) => page.getByTestId(id)
   .evaluate(node => node.matches(':popover-open'));
 
-published('Tab closes a menu that was opened before the script arrived',
-  'early-menu', `component App:
+for (const [kind, opener, action] of [
+  ['popovertarget', 'popovertarget="more"', ''],
+  ['showPopover', 'id="opener" press=reveal', '  action reveal:\n    showPopover("more", source="opener")'],
+]) {
+  published(`Tab leaves a menu opened during parsing with ${kind}`, 'early-' + kind,
+    `component App:
   state count = 0
+${action}
   action pick:
     count = count + 1
   view:
@@ -585,24 +590,29 @@ published('Tab closes a menu that was opened before the script arrived',
         button "Three" role="menuitem" press=pick
       column id="menu" popover="auto" role="menu" aria-label="Menu" testId="menu":
         button "One" role="menuitem" press=pick
-        button "More" role="menuitem" popovertarget="more"
+        button "More" role="menuitem" ${opener}
       button "After" press=pick
 `, null,
-  async (page, mode, html) => {
-    const at = html.lastIndexOf('<script', html.indexOf("addEventListener('beforetoggle'"));
-    expect(at).toBeGreaterThan(0);
-    // Pause parsing before the menu listeners arrive.
-    await page.evaluate(start => { document.open(); document.write(start); }, html.slice(0, at));
-    await press(page, 'Menu');
-    await page.getByRole('menuitem', {name: 'More'}).click();
-    await page.evaluate(end => { document.write(end); document.close(); }, html.slice(at));
-    // The inner menu precedes its opener in the document.
-    await page.waitForFunction(() =>
-      document.querySelector('[data-testid=more] [role=menuitem]').tabIndex === 0);
-    await page.getByRole('menuitem', {name: 'More'}).focus();
-    await page.keyboard.press('Tab');
-    expect([await opened(page, 'menu'), await opened(page, 'more')]).toEqual([true, true]);
-    await page.getByRole('menuitem', {name: 'One'}).focus();
-    await page.keyboard.press('Shift+Tab');
-    expect(await opened(page, 'menu')).toBe(false);
-  });
+    async (page, mode, html) => {
+      const url = 'https://site.example/';
+      await page.route(url, route => route.fulfill({contentType: 'text/html', body: ''}));
+      await page.goto(url);
+      const at = html.lastIndexOf('<script');
+      expect(at).toBeGreaterThan(0);
+      // Pause after activation, before the script that sets the menu tab stops.
+      await page.evaluate(start => { document.open(); document.write(start); }, html.slice(0, at));
+      await press(page, 'Menu');
+      await page.getByRole('menuitem', {name: 'More'}).click();
+      await page.evaluate(end => { document.write(end); document.close(); }, html.slice(at));
+      // The inner menu precedes its opener in the document.
+      await page.waitForFunction(() =>
+        document.querySelector('[data-testid=more] [role=menuitem]').tabIndex === 0);
+      await page.getByRole('menuitem', {name: 'More'}).focus();
+      await page.keyboard.press('Tab');
+      expect(await page.getByTestId('more').evaluate(n => n.contains(document.activeElement))).toBe(true);
+      expect([await opened(page, 'menu'), await opened(page, 'more')]).toEqual([true, true]);
+      await page.getByRole('menuitem', {name: 'One'}).focus();
+      await page.keyboard.press('Shift+Tab');
+      expect(await opened(page, 'menu')).toBe(false);
+    });
+}

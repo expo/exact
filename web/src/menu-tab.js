@@ -1,10 +1,4 @@
 let open=[],tab;
-const early=new Set(root.querySelectorAll(':popover-open')),add=p=>{
-    if(!early.delete(p))return;
-    for(const q of early)if(q.contains(p)||[...q.querySelectorAll('button')].some(b=>b.popoverTargetElement===p||b.commandForElement===p))add(q);
-    open.push(p);
-};
-early.forEach(add);
 root.addEventListener('beforetoggle',({target,newState})=>{
     open=open.filter(p=>p!==target);
     if(newState==='open')open.push(target);
