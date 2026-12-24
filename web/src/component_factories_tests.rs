@@ -624,7 +624,7 @@ component App:
   view:
     main navigationKey=`${top(nav).id}`:
       button `${n}` press=add
-      column:
+      view:
         Badge(label="items indices", count=n)
         Badge(label="Second", count=n)
       for name, i in ["one", "two"] key=name:
