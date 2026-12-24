@@ -386,13 +386,25 @@ pub(super) fn build_archive(
     account: Option<AccountArchive<'_>>,
     development: bool,
 ) -> Result<PathBuf> {
-    let root = root();
+    let (cargo, args) = archive_command(target, unit, account, development)?;
     let library = format!("exact_apple_{}", unit.replace('-', "_"));
+    core_product::run_archive(cargo, &args, &library)
+        .map_err(|e| format!("exact-apple-{unit} build failed for {target}: {e}").into())
+}
+
+pub(super) fn archive_command(
+    target: &str,
+    unit: &str,
+    account: Option<AccountArchive<'_>>,
+    development: bool,
+) -> Result<(std::process::Command, Vec<String>)> {
+    let root = root();
     let package = format!("exact-apple-{unit}");
     let suffix: String = selected([
         (development, "-development"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
+        (account.is_some_and(|a| a.archive.localized), "-localized"),
     ])
     .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
@@ -416,6 +428,7 @@ pub(super) fn build_archive(
             (account.press_detail, "exact_press_detail"),
             (account.popover_side, "exact_popover_side"),
             (account.live_options, "exact_live_options"),
+            (account.archive.localized, "exact_localized"),
         ]));
         let clipboard = app.account_clipboard;
         for feature in selected([
@@ -438,8 +451,7 @@ pub(super) fn build_archive(
     if let Some(account) = account {
         origin_product::select_code(&mut cargo, account.archive);
     }
-    core_product::run_archive(cargo, &args, &library)
-        .map_err(|e| format!("{package} build failed for {target}: {e}").into())
+    Ok((cargo, args))
 }
 
 #[cfg(test)]
