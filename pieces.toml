@@ -534,6 +534,7 @@ grow = [
   [22, "A disabled button that draws its own background is dimmed unless its author gave it a disabled look."],
   [37, "Keep keyboard focus on a replacement tab for the same panel. Remember the current Tab stop's unique panel before an edit."],
   [201, "Contract functions can compute distances and angles with matching square roots, sines and cosines on every host, and only pages that use trigonometry include its code."],
+  [260, "Web stylesheets can read a component’s current value before activation and after each change."],
 ]
 
 [[piece]]
@@ -871,7 +872,6 @@ grow = [
   [135, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [15, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [19, "A Mac app's icon file is drawn from a PNG of any size."],
-  [7, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
 ]
 
 [[piece]]
@@ -1802,7 +1802,6 @@ grow = [
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
   [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
-  [184, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
 ]
 
 [[piece]]
@@ -2783,7 +2782,7 @@ grow = [
   [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
   [8, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
   [9, "Give the engine's window projection a file of its own. The file for engine input had 1,496 lines of the 1,500 allowed, so the next change to it would not fit."],
-  [103, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
+  [103, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
 ]
 
 [[piece]]
@@ -4161,6 +4160,7 @@ grow = [
   [11, "Android panels and cards play layout transitions with their children inside."],
   [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
   [2, "Only an app that names a button's titles links their layout."],
+  [71, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
 ]
 
 [[piece]]
@@ -4209,6 +4209,7 @@ grow = [
   [14, "Stage the location provider with its permission, and generate enum values for local calls."],
   [36, "A local Android build shows the icon of `app.json`."],
   [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
+  [1, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
 ]
 
 [[piece]]

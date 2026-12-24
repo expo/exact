@@ -689,7 +689,8 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let field = src.join("FieldCommandsStub.kt");
     let list = src.join("ListRevealsStub.kt");
     let placement = src.join("PlacementStub.kt");
-    for file in [&field, &list, &placement] {
+    let frame = src.join("ExactFrameHostStub.kt");
+    for file in [&field, &list, &placement, &frame] {
         fs::write(file, []).unwrap();
     }
     let staged = Features::default().kotlin_sources(src, src).unwrap();
@@ -697,6 +698,8 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
     assert_eq!(omitted(), expected);
 
+    fs::remove_file(frame).unwrap();
+    assert!(!omitted().contains("ExactFrameHost"));
     fs::remove_file(placement).unwrap();
     let plain = omitted();
     assert!(plain.contains("StatusBarStubKt"));
