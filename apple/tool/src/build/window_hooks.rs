@@ -430,6 +430,7 @@ pub(crate) struct OwnerPolicy {
     pub inspector: bool,
     pub search_detail: bool,
     pub reorder_credit: bool,
+    pub section_reorder: bool,
     pub element_scroll: bool,
     pub smooth_end: bool,
     pub scroll_policy: bool,
@@ -552,6 +553,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         scroll_changes: listens(exact_plan::EventKind::Scroll),
         scroll_completion: listens(exact_plan::EventKind::Scrollend),
         reorder_credit: insets.scroll_credit && has(PropId::ReorderFor),
+        section_reorder: exact_core_plan::lists::uses_section_reorder(plan),
         element_scroll: exact_core_link::plan_uses_element_scroll(plan),
         smooth_end: selection::smooth_end_reveal(plan),
         keep_height: owner_keyboard
@@ -990,6 +992,15 @@ public func exactUIKitGroupedInsets(
   @inline(__always) func retire(_ id: UInt32, _ departing: Bool) {}
 }
 "#);
+        }
+        if self.gestures && (self.owner.section_reorder || self.owner.reloadable) {
+            out.push_str(
+                r#"@MainActor func hasReorderGrips(_ scroll: SceneScroll) -> Bool {
+  let list: ExactSceneReorder? = scroll.host?.snapshot?.row(UInt32(scroll.tag), .reorder)
+  return list?.flags == 1
+}
+"#,
+            );
         }
         let mut base = scroll;
         for (name, selected) in [
