@@ -744,3 +744,6 @@ mod publication_work;
 
 #[path = "router_read_tests.rs"]
 mod router_reads;
+
+#[path = "shared_document_tests.rs"]
+mod shared_documents;
