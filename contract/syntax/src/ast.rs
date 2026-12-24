@@ -751,13 +751,6 @@ pub struct Param {
     /// Where.
     pub span: Span,
 }
-impl Param {
-    /// Whether the author wrote the prop. The numbers that replace `style: sizing?` start
-    /// with `@`, which no name in a file does.
-    pub fn is_authored(&self) -> bool {
-        !self.name.starts_with('@')
-    }
-}
 /// `action name(params)` with optional erased `requires` clauses and a body of statements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Action {

@@ -65,6 +65,7 @@ The first title fills the space beside the count and ends in an ellipsis when it
 - Conditions work as on an element: `style=[wide ? Grow : none]`. A parameterized style may compute a number, as in `style=[Column(width)]`. A percentage or a keyword is a literal or a choice between literals.
 - In the component, a later style in the list wins over an earlier one, and the element's own attributes win over the style from the use. Write `style=[Default, style]` for a size that a use may replace.
 - A component that starts with another component passes the style on: `Title(value=name, style=[style])`.
+- No style of the app can be named `style` (`syntax-sizing-name`).
 - `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
 
 ### Choose a style from state

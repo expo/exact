@@ -595,6 +595,14 @@ pub enum AppCapability {
     Named(String, Span),
 }
 
+impl Param {
+    /// Whether the author wrote the prop. The numbers that replace `style: sizing?` start
+    /// with `@`, which no name in a file does.
+    pub fn is_authored(&self) -> bool {
+        !self.name.starts_with('@')
+    }
+}
+
 impl crate::NameSpans {
     /// Read-only access to Contract vNext metadata, when present.
     pub fn vnext(&self) -> Option<&VNextSyntax> {

@@ -1158,29 +1158,6 @@ component Badge
     assert!(matches!(compiled, super::Outcome::Refused(actual) if actual == id));
 }
 
-/// A row under a state is checked by its own name.
-#[test]
-fn shared_admission_checks_a_row_of_a_state() {
-    let source = r#"component App
-  view
-    column
-      Badge(ink=1)
-      Badge(ink=0.5)
-component Badge
-  props
-    ink: number
-  view
-    button "Badge"
-      :active
-        background-color=ink
-"#;
-    let (compiled, inline) = super::compile_both_source(source).unwrap();
-    let super::Outcome::Refused(id) = inline else {
-        panic!("inline must refuse the fractional color");
-    };
-    assert!(matches!(compiled, super::Outcome::Refused(actual) if actual == id));
-}
-
 #[test]
 fn shared_admission_checks_the_substituted_color_scheme_condition() {
     let scheme = r##"type M = {

@@ -10,7 +10,7 @@ use super::view::{
 };
 use super::{is_style_list, merge_attrs, reached};
 use crate::ast::vnext::Unsized;
-use crate::ast::{Attr, BinOp, Component, Expr, File, Node, Param, StyleDecl, TypeExpr};
+use crate::ast::{Attr, BinOp, Component, Expr, File, Node, Param, StyleDecl, TypeExpr, UnOp};
 use crate::flex::{flex_component, FLEX_LONGHANDS, FLEX_SYNTAX};
 use crate::parser::SyntaxError;
 use crate::Span;
@@ -126,8 +126,29 @@ pub fn sized_components(file: &File) -> impl Iterator<Item = &Component> {
     file.components.iter().filter(sized)
 }
 
+/// Refuse a style named `style` in a program with a component that takes `style: sizing?`,
+/// where the name in a `style=[style]` is the size that a call passes.
+pub fn check_style_name(files: &[&File]) -> Result<(), SyntaxError> {
+    let Some(sized) = files.iter().find_map(|file| sized_components(file).next()) else {
+        return Ok(());
+    };
+    let mut styles = files.iter().flat_map(|file| &file.styles);
+    match styles.find(|style| style.name == "style") {
+        Some(style) => Err(SyntaxError {
+            id: "syntax-sizing-name",
+            message: format!(
+                "`{}` takes `style: sizing?`, so `style=[style]` is the size that a call passes: give this style another name",
+                sized.name
+            ),
+            span: style.span,
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Replace every `style: sizing?` prop, and the styles that calls pass for it, by numbers.
 pub(super) fn apply(file: &mut File, styles: &Styles) -> Result<(), SyntaxError> {
+    check_style_name(&[&*file])?;
     let props: BTreeMap<String, Span> = sized_components(file)
         .filter_map(|c| Some((c.name.clone(), c.props.iter().find(|p| is_sizing(p))?.span)))
         .collect();
@@ -171,9 +192,21 @@ pub(super) fn apply(file: &mut File, styles: &Styles) -> Result<(), SyntaxError>
         if let Some(calls) = sized.remove(&name) {
             let component = &mut file.components[index];
             let at = component.props.iter().position(is_sizing);
-            let prop = component
-                .props
-                .remove(at.expect("a sized component's prop"));
+            let at = at.expect("a sized component's prop");
+            let prop = component.props.remove(at);
+            if let Some(pair) = &mut component.binding {
+                if [pair.value, pair.edit].contains(&at) {
+                    return Err(SyntaxError {
+                        id: "syntax-expected",
+                        message: "`bind` cannot name `style: sizing?`, which holds no value and is no action".into(),
+                        span: pair.span,
+                    });
+                }
+                // The pair counts the props that are left.
+                for index in [&mut pair.value, &mut pair.edit] {
+                    *index -= usize::from(*index > at);
+                }
+            }
             let default = file.prop_default(&name, STYLE).map(Expr::span);
             let shown = file.components[index].declared_name();
             if let Some(span) = default {
@@ -620,6 +653,17 @@ fn pass(
     Ok(())
 }
 
+/// `-2`, which the parser keeps as a negation.
+fn negative(value: &Expr) -> Option<f64> {
+    match value {
+        Expr::Unary(UnOp::Neg, inner, _) => match **inner {
+            Expr::Number(n, _) => Some(-n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn fits(value: &Expr, ty: &TypeExpr) -> bool {
     match (value, ty) {
         (Expr::None(_), TypeExpr::Option(..)) => true,
@@ -627,6 +671,7 @@ fn fits(value: &Expr, ty: &TypeExpr) -> bool {
         (Expr::Str(..), TypeExpr::Named(ty, _)) => ty == "string",
         (Expr::Number(..), TypeExpr::Named(ty, _)) => ty == "number",
         (Expr::Bool(..), TypeExpr::Named(ty, _)) => ty == "bool",
+        (_, TypeExpr::Named(ty, _)) => ty == "number" && negative(value).is_some(),
         _ => false,
     }
 }
@@ -650,20 +695,28 @@ fn chosen_argument(name: &str, bound: &Expr, body: &Expr) -> Option<Expr> {
             _ => fits(value, ty),
         }
     }
-    fn give_back(body: &mut Expr, name: &str, value: &Expr) {
+    /// False if `body` reads the parameter in another way than to give it back.
+    fn give_back(body: &mut Expr, name: &str, value: &Expr) -> bool {
         match body {
-            Expr::Ident(read, _) if read == name => *body = value.clone(),
-            Expr::Ternary(_, yes, no, _) => {
-                give_back(yes, name, value);
-                give_back(no, name, value);
+            Expr::Ident(read, _) if read == name => {
+                *body = value.clone();
+                true
+            }
+            Expr::Ternary(cond, yes, no, _) => {
+                !expr_mentions_free(cond, name)
+                    && give_back(yes, name, value)
+                    && give_back(no, name, value)
             }
             // Under a name that the value reads, it would read the wrong one.
             Expr::Let {
-                name: inner, body, ..
+                name: inner,
+                value: bound,
+                body,
+                ..
             } if inner != name && !expr_mentions_free(value, inner) => {
-                give_back(body, name, value);
+                !expr_mentions_free(bound, name) && give_back(body, name, value)
             }
-            _ => {}
+            _ => !expr_mentions_free(body, name),
         }
     }
     let Expr::Typed(value, ty, _) = bound else {
@@ -673,8 +726,7 @@ fn chosen_argument(name: &str, bound: &Expr, body: &Expr) -> Option<Expr> {
         return None;
     }
     let mut body = body.clone();
-    give_back(&mut body, name, value);
-    (!expr_mentions_free(&body, name)).then_some(body)
+    give_back(&mut body, name, value).then_some(body)
 }
 
 impl Choices {
@@ -683,6 +735,9 @@ impl Choices {
     fn choose(&mut self, value: &Expr) -> Option<(Expr, Option<Expr>)> {
         let span = value.span();
         let index = |n: usize| Expr::Number(n as f64, span);
+        if let Some(n) = negative(value) {
+            return self.choose(&Expr::Number(n, span));
+        }
         match value {
             _ if is_unset(value) => Some((index(0), None)),
             Expr::Typed(inner, _, _) => self.choose(inner),
@@ -713,9 +768,15 @@ impl Choices {
                         Some(pick(or_zero(yes), or_zero(no)))
                     }
                 };
-                let same =
-                    matches!((&yes, &no), (Expr::Number(a, _), Expr::Number(b, _)) if a == b);
-                Some((if same { yes } else { pick(yes, no) }, computed))
+                // `on ? 40 : 40` keeps its condition for the type checker, unless the computed
+                // value has it.
+                let dropped = match (&yes, &no) {
+                    (Expr::Number(a, _), Expr::Number(b, _)) => {
+                        a == b && (*a == 0.0 || computed.is_some())
+                    }
+                    _ => false,
+                };
+                Some((if dropped { yes } else { pick(yes, no) }, computed))
             }
             Expr::Let {
                 name,

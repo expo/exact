@@ -1,8 +1,9 @@
 //! A component that declares `style: sizing?` lets each call size it (`LLP 1223.001` D2).
 
 use super::exact_runner::{Event, Kernel, Offer};
-use super::{view_id, EmptySource, Runner};
+use super::{text_of, view_id, EmptySource, Runner};
 use contract::{compile_at_tier, ComponentTier, FixApplicability};
+use exact_kernel_style::GridLine;
 use exact_plan::Plan;
 
 fn compiled(src: &str, tier: ComponentTier) -> Plan {
@@ -198,38 +199,32 @@ fn a_call_passes_literals_computed_numbers_and_choices() {
     }
 }
 
-/// A style's parameter takes a choice of literals, also under a media query and for a property
-/// that no number can be computed for.
+/// A style's parameter takes a choice of literals, also under a media query, for a property that
+/// no number can be computed for, and from a caller with a name like a parameter's.
 #[test]
 fn a_call_chooses_the_argument_of_a_style() {
     let calls = [
         r#"[Part(tall ? "100%" : "50%", 8)]"#,
-        "[Place(tall ? 2 : 1), Half]",
+        "[Place(tall ? -2 : 1, true), Half]",
     ];
-    let src = boxes(&calls, "style=[style]")
-        .replace(
-            "style Fill\n",
-            "style Part(w: string, h: number)\n  width = w\n  height = h\n  @media (max-width: 600px)\n    width = \"25%\"\nstyle Place(i: number)\n  grid-column = i\nstyle Fill\n",
-        )
-        .replace(
-            "column testId=\"root\" align-items=\"flex-start\"",
-            "view testId=\"root\" display=\"grid\" grid-template-columns=\"60px 100px\"",
-        );
+    let src = boxes(&calls, "style=[style]").replace(
+        "style Fill\n",
+        "style Part(tall: string, h: number)\n  width = tall\n  height = h\n  @media (max-width: 600px)\n    width = \"25%\"\nstyle Place(line: number, tall: bool)\n  grid-column = tall ? line : 3\nstyle Fill\n",
+    );
     for tier in [ComponentTier::Frames, ComponentTier::Inline] {
         let mut runner = booted(&compiled(&src, tier), 200.0);
-        let mut check = |viewport, part, place| {
+        let mut check = |viewport: f64, width: f32, line: i16| {
             runner.set_viewport(viewport, 800.0).unwrap();
             lay_out(&mut runner, 200.0);
-            let frame = |id| runner.kernel().node(view_id(&runner, id)).unwrap().frame;
-            let part_of = frame("b0").width / if frame("b0").x < 60.0 { 60.0 } else { 100.0 };
-            assert!((part_of - part).abs() < 0.01, "{part_of}, not {part}");
-            assert_eq!(frame("b1").x, place);
+            assert_eq!(sizes(&runner, &["b0"]), [(width, 8.0)]);
+            let style = runner.kernel().node(view_id(&runner, "b1")).unwrap().style;
+            assert_eq!(style.rare.grid_column.start, GridLine::Line(line));
             let grow = view_id(&runner, "grow");
             runner.dispatch(grow, Event::Press).unwrap();
         };
-        check(700.0, 0.5, 0.0);
-        check(700.0, 1.0, 60.0);
-        check(600.0, 0.25, 0.0);
+        check(700.0, 100.0, 1);
+        check(700.0, 200.0, -2);
+        check(600.0, 50.0, 1);
     }
 }
 
@@ -254,6 +249,42 @@ fn a_computed_size_does_not_repeat_its_arguments() {
         twelve - eight < 2 * (eight - four),
         "{four} {eight} {twelve}"
     );
+}
+
+/// `bind` names two props by their places, which move when `style` becomes numbers.
+#[test]
+fn a_sized_component_keeps_its_binding() {
+    let src = r#"
+style Wide
+  width = 120
+component App
+  state name = "Ada"
+  view
+    column testId="root" align-items="flex-start"
+      Field(bind=name, style=[Wide])
+      text name testId="name"
+component Field(style: sizing?, label: string = "Name", value: string, edit: action(string))
+  bind value = edit
+  view
+    column testId="field" style=[style]
+      input value=value input=edit aria-label=label testId="input"
+"#;
+    for tier in [ComponentTier::Frames, ComponentTier::Inline] {
+        let mut runner = booted(&compiled(src, tier), 200.0);
+        assert_eq!(sizes(&runner, &["field"])[0].0, 120.0);
+        let input = view_id(&runner, "input");
+        runner
+            .dispatch(input, Event::Input("Grace".into()))
+            .unwrap();
+        assert_eq!(text_of(&runner, "name"), "Grace");
+    }
+    for pair in ["style = edit", "value = style"] {
+        let e = refusal(&src.replace("bind value = edit", &format!("bind {pair}")));
+        assert!(
+            e.message.contains("`bind` cannot name `style: sizing?`"),
+            "{e}"
+        );
+    }
 }
 
 /// The order of CSS: a later style wins, and what the element itself writes wins over all.
@@ -538,6 +569,18 @@ fn a_style_that_only_a_call_names_keeps_its_media_rows() {
     }
 }
 
+/// The formatter compares the program before and after, wherever its words then stand.
+#[test]
+fn a_file_with_a_sized_component_is_formatted() {
+    let tidy =
+        boxes(&["[Half]"], "style=[style]") + "\npreview \"Box\":\n  Box(id=\"p\", style=[Half])\n";
+    let src = tidy
+        .replace("(id: string, style", "(id: string,style")
+        .replace("\", style", "\",style");
+    let formatted = contract_syntax::fmt::format(&src).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(formatted.matches(", style").count(), 3, "{formatted}");
+}
+
 /// Each file declares a `Wide` of its own, so a reference has to follow its own `use`.
 #[test]
 fn a_call_names_the_styles_its_own_file_sees() {
@@ -558,7 +601,34 @@ fn a_call_names_the_styles_its_own_file_sees() {
     let plan = contract::compile_path(&dir.join("app.contract")).unwrap_or_else(|e| panic!("{e}"));
     let runner = booted(&plan, 200.0);
     assert_eq!(sizes(&runner, &["b0", "b1"]), [(30.0, 0.0), (80.0, 0.0)]);
+
+    // Beside a sized component, `style` in a list is the size that a call passes.
+    let own = "style style\n  width = 1\n";
+    std::fs::write(
+        dir.join("sizes.contract"),
+        format!("{own}style Wide(w: number)\n  width = w\n"),
+    )
+    .unwrap();
+    let e = contract::compile_path(&dir.join("app.contract")).unwrap_err();
+    assert_eq!(
+        (e.id.as_str(), e.span.line),
+        ("syntax-sizing-name", 1),
+        "{e}"
+    );
     std::fs::remove_dir_all(dir).unwrap();
+    let src =
+        boxes(&["[Half]"], "style=[style]").replace("style Fill\n", &format!("{own}style Fill\n"));
+    assert_eq!(refusal(&src).id, "syntax-sizing-name");
+    let unsized_box = boxes(&[""], "style=[style]")
+        .replace("style Fill\n", &format!("{own}style Fill\n"))
+        .replace(", style: sizing?", "");
+    assert_eq!(
+        sizes(
+            &booted(&compiled(&unsized_box, ComponentTier::Frames), 200.0),
+            &["b0"]
+        ),
+        [(1.0, 0.0)]
+    );
 }
 
 /// Only `style: sizing?` names styles. An ordinary `style` prop takes any value, so a name in it
@@ -680,6 +750,8 @@ fn a_component_hands_on_only_sizes() {
 fn a_style_argument_has_the_type_of_its_parameter() {
     for (style, item) in [
         ("Bad(w: number)\n  width = w", "Bad(\"50%\")"),
+        ("Bad(w: number)\n  width = w", "Bad(1 + 1 ? 40 : 40)"),
+        ("Bad(w: number)\n  width = w == \"-2\" ? 40 : 20", "Bad(-2)"),
         ("Bad(w: number?)\n  width = w ?? 20", "Bad(40)"),
         // A condition that a literal settles leaves the other argument checked.
         (
@@ -756,6 +828,8 @@ fn a_component_places_the_style_once_on_its_one_outer_element() {
         .replace("component App\n", "component App(style: sizing?)\n")
         .replace("testId=\"root\"", "testId=\"root\" style=[style]");
     assert_eq!(refusal(&root).id, "analyze-root-props");
+    let e = contract::standalone_root(&root).unwrap_err();
+    assert!(e.message.contains("takes props (`style`)"), "{e}");
     let defaulted =
         boxes(&["[Half]"], "style=[style]").replace("style: sizing?)", "style: sizing? = none)");
     assert_eq!(refusal(&defaulted).id, "syntax-sizing-default");
@@ -786,6 +860,11 @@ fn a_style_for_a_component_without_the_prop_is_refused_with_both_edits() {
             "column testId=id:\n      text id",
             "component Box\n  in id: string\n  in style: sizing?\n  view\n    column testId=id style=[style]:\n      text id\n",
         ),
+        (
+            "component Box",
+            "column testId=id\n  props\n    id: string",
+            "component Box\n  view\n    column testId=id style=[style]\n  props\n    id: string\n    style: sizing?\n",
+        ),
     ] {
         let src = boxes(&["[Half]"], "")
             .replace("component Box(id: string, style: sizing?)", header)
@@ -796,11 +875,11 @@ fn a_style_for_a_component_without_the_prop_is_refused_with_both_edits() {
         let fixes = contract::edits::fixes_for_error(&e, "app.contract", &src);
         assert_eq!(fixes.len(), 1, "{header}: {e}");
         assert_eq!(fixes[0].applicability, FixApplicability::PossiblyWrong);
-        let mut edits = fixes[0].files[0].replacements.clone();
+        let edits = &fixes[0].files[0].replacements;
         assert_eq!(edits.len(), 2, "{header}");
-        edits.sort_by_key(|edit| std::cmp::Reverse(edit.start));
+        assert!(edits[0].end <= edits[1].start, "{header}: in the order of the text");
         let mut text = src;
-        for edit in edits {
+        for edit in edits.iter().rev() {
             text.replace_range(edit.start..edit.end, &edit.text);
         }
         assert!(text.ends_with(fixed), "{text}");

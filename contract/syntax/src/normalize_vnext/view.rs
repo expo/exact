@@ -341,14 +341,12 @@ pub(super) fn resolve_style_item(
                     span: *span,
                 });
             }
-            // Parameter bindings nest. Rename only in the style body so a later
+            // Parameter bindings nest. Rename only in the style body so that another
             // argument still reads the caller's value under the original name.
             let mut names = BTreeMap::new();
             for (i, p) in decl.params.iter().enumerate() {
-                if args[i + 1..]
-                    .iter()
-                    .any(|arg| expr_mentions_free(arg, &p.name))
-                {
+                let mut others = args.iter().enumerate().filter(|(j, _)| *j != i);
+                if others.any(|(_, arg)| expr_mentions_free(arg, &p.name)) {
                     names.insert(p.name.clone(), format!("@arg:{}", p.name));
                 }
             }

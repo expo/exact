@@ -36,10 +36,12 @@ pub(super) fn size_prop_fix(
     }
     let component = named(&file, &name)?;
     let code = Code::new(text);
-    let replacements = vec![
+    let mut replacements = vec![
         code.declare(component)?,
         code.place(outer(&component.view)?)?,
     ];
+    // The props can stand below the view.
+    replacements.sort_by_key(|r| r.start);
     let mut edited = text.to_owned();
     apply_replacements(&mut edited, replacements.clone());
     let edited = contract_syntax::parse_source_partial_raw(&edited, 0).ok()?;
