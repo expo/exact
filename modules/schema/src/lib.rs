@@ -454,6 +454,8 @@ pub enum BundleContribution {
         launch_mode: Option<String>,
         theme: Option<String>,
     },
+    AndroidSupportsRtl,
+    AndroidComponent(android::Component),
     AndroidForegroundService {
         service_type: String,
     },
