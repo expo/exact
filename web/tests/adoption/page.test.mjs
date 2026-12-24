@@ -246,6 +246,13 @@ pages.blurRetry = pages.routed.split('type Page')[0] + pages.resizeRetry
   .replace('  derive value', '  state draft = ""\n  action clear:\n    draft = ""\n  derive value')
   .replace('    column:', '    main navigationKey=`${top(nav).id}`:')
   .replace('input aria-label', 'input blur=clear aria-label');
+const blurred = page => pages.routed.split('type Page')[0] + page
+  .replace('  action accept', '  state draft = ""\n  action clear:\n    draft = ""\n  action accept');
+pages.blurAccept = blurred(pages.retry)
+  .replace('    column:', '    main navigationKey=`${top(nav).id}`:\n      input blur=clear aria-label="Draft"');
+pages.blurWindow = blurred(pages.windowRows)
+  .replace('    column:', '    main navigationKey=`${top(nav).id}`:')
+  .replace('input aria-label', 'input blur=clear aria-label');
 
 let browser, published;
 beforeAll(async () => {
@@ -270,14 +277,14 @@ for (const mode of ['release', 'development']) {
       const retry = ['resizeRetry', 'retryLocals', 'blurRetry'].includes(kind);
       const writeCase = ['localWrite', 'visitWrite'].includes(kind);
       const saved = ['savedChoice', 'savedProp', 'startup'].includes(kind);
-      const retryList = ['windowRetry', 'windowRows', 'windowPlatform'].includes(kind);
+      const retryList = ['windowRetry', 'windowRows', 'windowPlatform', 'blurWindow'].includes(kind);
       const presses = ['keptChoice', 'routed'].includes(kind) ? 2 :
         saved || ['choice', 'viewportChoice', 'clockChoice'].includes(kind) ? 1 : 0;
-      const refused = ['retry', 'rangeRetry'].includes(kind);
+      const refused = ['retry', 'rangeRetry', 'blurAccept'].includes(kind);
       if (kind === 'viewport' || retry || kind === 'viewportChoice') await page.setViewportSize({width:1280, height:800});
       const loaded = page.goto(server.url);
       await page.waitForSelector('input, button');
-      if (['persist', 'restored', 'windowRetry', 'windowRows', 'coldProp'].includes(kind) || saved) {
+      if (['persist', 'restored', 'windowRetry', 'windowRows', 'blurWindow', 'coldProp'].includes(kind) || saved) {
         const {src} = activationScript(html);
         const script = src ? readFileSync(join(dir, src), 'utf8') : html;
         if (kind === 'startup') expect(script).toContain('function startupBoundary(');
@@ -344,7 +351,7 @@ for (const mode of ['release', 'development']) {
         return expect(await text()).toBe(output(picked + 'green'));
       }
       if (refused) {
-        const value = kind === 'retry' ? 10 : 1;
+        const value = kind === 'rangeRetry' ? 1 : 10;
         expect(await text()).toBe(`Accept\n${value}\nNo`);
         await page.getByRole('button').click();
         return expect(await text()).toBe(`Accept\n${value}\nYes`);
