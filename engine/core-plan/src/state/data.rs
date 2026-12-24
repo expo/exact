@@ -418,10 +418,17 @@ impl Staging<'_> {
         resource: usize,
         answer: Answer,
     ) -> Result<(), CoreFault> {
-        let data = self.state.data.as_ref().ok_or(CoreFault::InvalidPlan)?;
-        let current = answer.is_ok() || data.is_current(resource);
+        let data = self.state.data.as_ref();
+        let current = answer.is_ok()
+            || data.is_some_and(|d| {
+                #[cfg(feature = "app-modules")]
+                if d.stream_sequence(resource).is_some() {
+                    return false;
+                }
+                d.is_current(resource)
+            });
         #[cfg(exact_rereads)]
-        let reread = if let Some(question) = data.resources().follow_up(resource) {
+        let reread = if let Some(question) = data.and_then(|d| d.resources().follow_up(resource)) {
             self.questions.insert(resource, question);
             true
         } else {
@@ -611,6 +618,11 @@ impl<const SELECT: u32> Session<true, SELECT> {
         )
     }
 
+    #[cfg(feature = "app-modules")]
+    pub fn next_module_sequence(&self, index: usize) -> Option<u64> {
+        self.data()?.stream_sequence(index)?.checked_add(1)
+    }
+
     /// Commit one subscription value without spending the resource's end token.
     /// The book still owns cancellation when its gate closes or arguments change.
     #[cfg(feature = "app-modules")]
@@ -623,17 +635,13 @@ impl<const SELECT: u32> Session<true, SELECT> {
         let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
             return Err(ActionError::MissingRouter);
         };
-        let row = &self.plan.resources[index];
-        if !matches!(self.work_state(cap), TicketState::Live)
-            || !self
-                .plan
-                .module_named(self.plan.str(row.source))
-                .is_some_and(|m| m.live && self.plan.str(m.package).starts_with("local/"))
-            || !value.conforms(&self.plan, row.ty)
-        {
+        let sequence = self
+            .next_module_sequence(index)
+            .ok_or(ActionError::MissingRouter)?;
+        if !value.conforms(&self.plan, self.plan.resources[index].ty) {
             return Err(ActionError::MissingRouter);
         }
-        self.sampled(now, ActionError::MissingRouter, |s| {
+        let writes = self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle_with_reply(
                 &Context::default(),
                 |_, _| Ok(ActionIntents::default()),
@@ -643,7 +651,11 @@ impl<const SELECT: u32> Session<true, SELECT> {
                 [],
                 Some((index, value)),
             )
-        })
+        })?;
+        if let Some(data) = self.data_mut() {
+            data.confirm_sample(index, cap, sequence);
+        }
+        Ok(writes)
     }
 
     pub(super) fn settle_reply(

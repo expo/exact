@@ -62,6 +62,21 @@ pub struct ResourceRows<'a> {
 }
 
 impl Asked {
+    pub(super) fn is_current(&self, now: &[Value], context: usize) -> bool {
+        !self.closed
+            && self.answered.as_deref().is_some_and(|ans| {
+                ans[..ans.len().saturating_sub(context)] == now[..now.len().saturating_sub(context)]
+            })
+    }
+    pub(super) fn is_current_asked(&self, context: usize) -> bool {
+        !self.closed
+            && self
+                .asked
+                .as_ref()
+                .zip(self.answered.as_ref())
+                .is_some_and(|(a, b)| Items::ptr_eq(a, b) || self.is_current(a, context))
+    }
+
     pub(super) fn reuse(&mut self, args: Items, _context: usize) {
         // Once owed, the read survives a change back to the original context.
         #[cfg(exact_rereads)]
@@ -122,6 +137,21 @@ impl dyn Book {
                     .replace(false)
                     .then_some((i, baked.args.as_slice()))
             })
+    }
+
+    /// Zero until the current lease has committed its first sample.
+    pub fn stream_sequence(&self, index: usize) -> Option<u64> {
+        Some(self.resources().rows.get(index)?.stream::<true>()?.get())
+    }
+
+    /// A sample can close its own gate or replace its own arguments during settlement.
+    pub fn confirm_sample(&mut self, index: usize, cap: Capability, sequence: u64) {
+        let row = &self.resources().rows[index];
+        if row.held.active == Some(cap) {
+            if let Some(position) = row.stream::<true>() {
+                position.set(sequence);
+            }
+        }
     }
 
     pub fn stand_in(&self, index: usize) -> &Value {
@@ -524,6 +554,11 @@ book! {
                 return family.live.current();
             }
         }
+        if let Some(sequence) = row.stream::<CALLS>() {
+            if row.held.active.is_some() {
+                return sequence.get() != 0;
+            }
+        }
         row.held.is_current_asked(row.context)
     }
 
@@ -532,6 +567,7 @@ book! {
         match question {
             Question::Sample(_) | Question::Baked { .. } => true,
             Question::Close | Question::Unmount(_) => false,
+            Question::Ask { .. } if row.stream::<CALLS>().is_some() => false,
             Question::Family(update) | Question::Pages(update) => update.current,
             #[cfg(exact_rereads)]
             Question::Reread(args) => row.held.is_current(args, row.context),
@@ -573,7 +609,7 @@ book! {
     ) -> Result<Option<Question>, Trap> {
         let res = &self.resources[index];
         let sample = layout.or_else(|| match res.sample {
-            SampleKind::None => None,
+            SampleKind::None | SampleKind::Stream(_) => None,
             SampleKind::Viewport => self
                 .viewport
                 .as_ref()
@@ -805,8 +841,12 @@ book! {
                         held.failure = outcome.err().flatten().map(Into::into);
                     }
                 }
-                self.resources[index].held.active = None;
-                self.resources[index].held.in_flight_http = None;
+                let row = &mut self.resources[index];
+                if let Some(sequence) = row.stream::<CALLS>() {
+                    sequence.set(0);
+                }
+                row.held.active = None;
+                row.held.in_flight_http = None;
             }
             Target::Member { .. } => {
                 if let Some(cause) = refused {
@@ -910,6 +950,9 @@ book! {
             } else if let Some(set) = MEMBERS.then(|| row.family()).flatten() {
                 out.push(1);
                 set.live.canonical_encode(omit_cached, &mut ticket_map, out);
+            } else if let Some(sequence) = row.stream::<CALLS>() {
+                out.push(3);
+                out.extend_from_slice(&sequence.get().to_le_bytes());
             } else {
                 out.push(0);
             }
