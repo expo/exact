@@ -24,6 +24,10 @@ import UIKit
   selectionPan(scroll)?.detach(scroll)
 }
 
+@MainActor func selectingListRow(_ host: SessionView, _ id: UInt32) -> Bool {
+  host.accessState(id) & SceneState.selectionMode != 0
+}
+
 /// The scroll view keeps its own content offset. Each cell presents only the
 /// leading accessory, leaving the authored row and its accessibility element intact.
 final class SelectionPan: UIPanGestureRecognizer {

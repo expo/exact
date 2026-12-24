@@ -1,3 +1,6 @@
+routes nav:
+  home "/":
+    detail "/detail"
 component Cards:
   state selected: string[100]? = none
   state cards: string[100] = range(100).map(i => i == 0 ? "A" : i == 1 ? "B" : i == 2 ? "C" : `Card ${i}`)
@@ -32,7 +35,10 @@ component Cards:
         button "Done" press=finish
         button "Batch" press=apply
       text `Selected [${keys}]`
-      text `Opened [${opened}]`
+      if top(nav).name == "detail":
+        text "Link detail"
+      else:
+        text `Opened [${opened}]`
       text `Batch [${batch}]`
       list virtualized=true bind=selected height=290 estimated-item-height=56 scrollTop=offset testId="cards":
         for card in cards key=card:
@@ -47,5 +53,5 @@ component Cards:
         button "End" press=end
       list virtualized=true direction="rtl" bind=picks height=104 estimated-item-height=48 testId="rtl":
         for item in other key=item:
-          button press=open(item) height=48 testId=item:
+          link href="/detail" aria-label=item height=48 testId=item:
             text item text-align="center"

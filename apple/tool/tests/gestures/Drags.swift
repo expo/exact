@@ -155,6 +155,7 @@ final class Observe: XCTestCase {
     let second = app.buttons["Second"]
     let inEdit = second.frame
     second.tap()
+    expect("Opened [B]")
     XCTAssertTrue(second.isSelected)
     app.buttons["End"].tap()
     let initial = second.frame
@@ -165,6 +166,9 @@ final class Observe: XCTestCase {
     second.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
       .withOffset(CGVector(dx: 22, dy: 0)).tap()
     XCTAssertTrue(second.isSelected)
+    app.buttons["End"].tap()
+    second.tap()
+    expect("Link detail")
   }
 
   private func touches(_ paths: [[(CGPoint, Double)]]) throws {
