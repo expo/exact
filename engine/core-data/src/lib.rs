@@ -321,7 +321,7 @@ pub struct Issued {
     pub call: Call,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 enum SampleKind {
     #[default]
     None,
@@ -329,6 +329,7 @@ enum SampleKind {
     TerminalSurface,
     HostFact,
     Poll(usize),
+    Stream(core::cell::Cell<u64>),
     Account,
 }
 
@@ -1000,6 +1001,10 @@ impl<
                 continue;
             }
             let row = &mut self.resources[q.index];
+            if let SampleKind::Stream(sequence) = &row.sample {
+                sequence.set(0);
+                row.held.answered = None;
+            }
             row.held.active = q.cap;
             row.held.in_flight_http = q.http;
             row.held.closed = matches!(&q.question, Question::Close | Question::Unmount(_));
@@ -1124,13 +1129,26 @@ fn lower<
         .rev()
         .map(|(i, s)| (s.name.0, i))
         .collect();
-    let poll_by_source: FastMap<u32, usize> = plan
+    enum Live {
+        Stream,
+        Poll(exact_plan::StrId),
+    }
+    let live_by_source: FastMap<_, _> = plan
         .modules
         .iter()
-        .enumerate()
         .rev()
-        .filter(|(_, m)| m.live && !m.send && plan.str(m.substitute).contains("\"poll\""))
-        .map(|(i, m)| (plan.sources[m.source.0 as usize].name.0, i))
+        .filter(|m| m.live && !m.send)
+        .filter_map(|m| {
+            // A local stream can have an argument named "poll".
+            let kind = if plan.str(m.package).starts_with("local/") {
+                Live::Stream
+            } else if plan.str(m.substitute).contains("\"poll\"") {
+                Live::Poll(m.substitute)
+            } else {
+                return None;
+            };
+            Some((plan.sources[m.source.0 as usize].name.0, kind))
+        })
         .collect();
     let mut page_views = (PAGINATED && !plan.resource_pages.is_empty())
         .then(|| pages::projection::group_views(plan))
@@ -1163,14 +1181,12 @@ fn lower<
         let sampled_surface = source == "exactSurface" && terminal_surface.is_some();
         let sampled_host =
             !sampled_surface && host_facts.is_some() && host_facts::is_host_resource(source);
-        let sampled_poll = (!sampled_viewport && !sampled_surface && !sampled_host)
-            .then(|| poll_by_source.get(&row.source.0).map(|&i| &plan.modules[i]))
-            .flatten();
+        let live = live_by_source.get(&row.source.0);
         let sampled = matches!(source, "exactGeometry" | "exactNativeChain")
             || sampled_viewport
             || sampled_surface
             || sampled_host
-            || sampled_poll.is_some();
+            || matches!(live, Some(Live::Poll(_)));
         if sampled && pages.is_some() {
             return Err(format!("declare {name} over a request source"));
         }
@@ -1199,11 +1215,13 @@ fn lower<
             }
             Samples::register(&mut host_samples, index, facts, project);
             SampleKind::HostFact
-        } else if let Some(module) = sampled_poll {
+        } else if let Some(Live::Stream) = live {
+            SampleKind::Stream(Default::default())
+        } else if let Some(Live::Poll(substitute)) = live {
             if each.is_some() {
                 return Err(format!("declare a scalar polled resource for {name}"));
             }
-            let entry = polls::from_module(plan, index, ty, plan.str(module.substitute))
+            let entry = polls::from_module(plan, index, ty, plan.str(*substitute))
                 .ok_or_else(|| format!("declare a polled live substitute for {name}"))?;
             let entries = &mut poll_samples
                 .get_or_insert_with(|| Box::new(polls::Samples::default()))

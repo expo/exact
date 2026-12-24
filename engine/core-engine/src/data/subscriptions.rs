@@ -52,19 +52,12 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         else {
             return Verdict::AppRefused;
         };
-        let ticket = cap.record.ticket();
-        let previous = self
-            .module_samples
-            .get(&index)
-            .filter(|(t, _)| *t == ticket)
-            .map_or(0, |(_, s)| *s);
-        if previous.checked_add(1) != Some(sequence) {
+        if session.next_module_sequence(index) != Some(sequence) {
             return Verdict::Dropped;
         }
         if session.publish_module_value(cap.record, value).is_err() {
             return Verdict::CommitRefused;
         }
-        self.module_samples.insert(index, (ticket, sequence));
         self.view.status.changed(false);
         Verdict::Accepted
     }
