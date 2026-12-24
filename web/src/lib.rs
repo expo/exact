@@ -621,6 +621,7 @@ fn prepare_inner(
     let locations = routes::CheckedLocations::new(&location_rows);
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
+    let standalone = options.fragment.is_none() && census.embed.is_none();
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
@@ -651,7 +652,6 @@ fn prepare_inner(
                 .map_err(input_error("Choose a cookie-safe app base path"))?,
         });
     }
-    let standalone = options.fragment.is_none() && census.embed.is_none();
     routes::slide::admit(&plan, standalone)?;
     let collected = assets::collect(
         &plan,
@@ -746,6 +746,7 @@ fn prepare_inner(
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
     grouped::admit(&plan, map, app, census, &grouped_pointer);
+    route_scroll::admit(&plan, census);
     let viewport_meta = projection::props::viewport_meta(&plan, options.fragment.is_some())
         .map_err(|(site, why)| {
             let mut diagnostic = refusal(
@@ -935,7 +936,6 @@ fn prepare_inner(
     let can_split = !matches!(cold_entries, ColdEntries::Full)
         && !client_shell
         && !plan.facts.replies.enabled();
-    let standalone = options.fragment.is_none() && census.embed.is_none();
     let cache_session =
         client_shell && standalone && !options.development && !plan.facts.replies.enabled();
     let full_documents =
@@ -992,8 +992,7 @@ fn prepare_inner(
     census.literal_regions = literal_regions;
     let baked_stack = census.split_regions && !regions::stack_views(&plan).is_empty();
     // Startup transports run before the document can fence a change of login.
-    census.route_launch =
-        !account && options.fragment.is_none() && census.embed.is_none() && snapshot.is_none();
+    census.route_launch = !account && standalone && snapshot.is_none();
     #[cfg(not(test))]
     let cache = true;
     #[cfg(test)]
@@ -1074,7 +1073,13 @@ fn prepare_inner(
         long_list_hints,
         tx_docs,
         colds,
+        local_sites,
     } = out;
+    for (selected, node) in local_sites.into_iter().zip(plan.nodes.iter()) {
+        if !selected {
+            census.unshown(&node);
+        }
+    }
     census.css_sheet.finalize_files(
         &document_files,
         &mut files,
