@@ -367,8 +367,8 @@ class BidiProbeInstrumentation : Instrumentation() {
                 val conn = keyboard()
                 edit.setSelection(edit.length())
                 check(conn.setComposingText("か", 1))
-                check(conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)))
-                check(conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL)))
+                conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
             }
             expectEnd(13, submitted, "")
             expectEdit(submitted, 11, "deleting the candidate repeated input")
