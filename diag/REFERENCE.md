@@ -615,7 +615,8 @@ It has no machine-applicable fix: its fixes are steps to complete.
 Use a named `button`, `link` or form control. On another element, give it a
 widget role that describes its action, such as `role="button"`, `"option"`,
 `"treeitem"` or `"row"`. Each literal arm of a computed role must name a
-widget or clear the role with `""` or `"none"`.
+widget or clear the role with `""` or `"none"`, and at least one arm must
+be able to name a widget.
 A mark with a literal `aria-hidden=true` can take `press` as a shortcut
 for an action available to keyboard and screen reader users.
 Move a press on an SVG shape or hidden input to a named button around it.
