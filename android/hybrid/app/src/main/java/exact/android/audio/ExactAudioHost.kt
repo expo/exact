@@ -68,14 +68,15 @@ internal class ExactAudioHost(
 
         fun has(flag: Int): Boolean = flags and flag != 0
         val audible get() = volume > 0f && !has(MUTED)
-        val stopped get() = ended || has(COVERED) || (userPaused ?: has(PAUSED))
+        val wanted get() = !(userPaused ?: has(PAUSED))
+        val stopped get() = ended || has(COVERED) || !wanted
     }
 
     private val sounds = HashMap<Int, Sound>(4)
     private var onScreen = false
 
     init {
-        if (BACKGROUND_PLAYBACK) stories.focusLost = ::hold
+        if (BACKGROUND_PLAYBACK) stories.follow(::lead, ::system)
     }
 
     /** Reads the optional `EXAU` list of `android/hybrid/src/audio.rs`. It names every `audio`. */
@@ -121,11 +122,9 @@ internal class ExactAudioHost(
             gone.remove(node)
         }
         for (node in gone) sounds.remove(node)?.let(::release)
-        lead()
     }
 
     fun setOnScreen(value: Boolean) {
-        if (!value) lead()
         onScreen = value
         for (sound in sounds.values) sync(sound)
     }
@@ -154,7 +153,6 @@ internal class ExactAudioHost(
                 sound.started = false
                 sound.ended = true
                 stories.releaseStory(it)
-                lead()
             }
         }
         player.setOnErrorListener { failed, what, extra ->
@@ -219,31 +217,25 @@ internal class ExactAudioHost(
     /** Asks for the system controls and the audio focus, unless a player that plays has them. */
     private fun take(sound: Sound, player: MediaPlayer): Boolean {
         if (!BACKGROUND_PLAYBACK || !sound.audible || stories.playing) return true
-        if (stories.claim(context, player, pauses = false) { control(sound, it) }) return true
+        val claimed = stories.claim(context, player, pauses = false) { play ->
+            sound.userPaused = !play
+            sync(sound)
+        }
+        if (claimed) return true
         sound.userPaused = true
         return false
     }
 
     /** Gives controls that no player uses to a sound that is heard. It then plays on off screen. */
     private fun lead() {
-        if (!BACKGROUND_PLAYBACK || stories.playing) return
+        if (stories.playing) return
         sounds.values.firstOrNull { it.started && it.audible }?.let(::sync)
     }
 
-    /** Pause in the system controls silences every sound. Play starts them again. */
-    private fun control(sound: Sound, play: Boolean) {
-        if (!play) return hold()
-        sound.userPaused = false
-        sync(sound)
-        for (other in sounds.values) if (other.userPaused == true) {
-            other.userPaused = null
-            sync(other)
-        }
-    }
-
-    private fun hold() {
-        for (sound in sounds.values) if (sound.started) {
-            sound.userPaused = true
+    /** System Pause and a loss of focus silence every sound. Play brings those sounds back. */
+    private fun system(play: Boolean) {
+        for (sound in sounds.values) if (if (play) sound.userPaused == true else sound.wanted) {
+            sound.userPaused = if (play) null else true
             sync(sound)
         }
     }

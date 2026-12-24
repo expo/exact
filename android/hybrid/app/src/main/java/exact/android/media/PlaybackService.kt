@@ -27,8 +27,18 @@ internal open class StoryHost {
     private var abandon: (() -> Unit)? = null
     private var pauseOwner: (() -> Unit)? = null
 
-    /** Runs when another app takes the audio focus. A sound can be heard beside the owner. */
-    var focusLost: (() -> Unit)? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var idle: Runnable? = null
+    private var system: ((play: Boolean) -> Unit)? = null
+
+    /**
+     * For the sounds, which can be heard beside the owner. `idle` runs after the owner stopped, and
+     * `system` after system Play and Pause and after a loss of the audio focus.
+     */
+    fun follow(idle: Runnable, system: (play: Boolean) -> Unit) {
+        this.idle = idle
+        this.system = system
+    }
 
     /** The owner plays, and holds the audio focus while it does. */
     val playing get() = abandon != null
@@ -46,28 +56,32 @@ internal open class StoryHost {
             val media = MediaSession(context, "Story")
             session = media
             media.setCallback(object : MediaSession.Callback() {
-                override fun onPlay() { if (session === media) transport(true) }
-                override fun onPause() { if (session === media) transport(false) }
+                override fun onPlay() = press(true)
+                override fun onPause() = press(false)
                 override fun onStop() {
+                    press(false)
+                    if (session === media) releaseStory(player)
+                }
+                private fun press(play: Boolean) {
                     if (session !== media) return
-                    transport(false)
-                    releaseStory(player)
+                    transport(play)
+                    system?.invoke(play)
                 }
             })
             if (pauses) pauseOwner = { transport(false) }
         }
         if (abandon != null) return true
         val manager = context.getSystemService(AudioManager::class.java)
-        val media = checkNotNull(session)
+        var yields: (() -> Unit)? = null
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
             .setOnAudioFocusChangeListener { change ->
                 // Android lowers the volume by itself for a short sound of another app.
                 val lost = change < 0 && change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
-                if (lost && session === media) {
-                    focusLost?.invoke()
+                if (lost && abandon === yields) {
                     transport(false)
+                    system?.invoke(false)
                     releaseStory(player)
                 }
             }.build()
@@ -75,8 +89,15 @@ internal open class StoryHost {
             releaseStory(player)
             return false
         }
-        abandon = { manager.abandonAudioFocusRequest(request) }
+        yields = { manager.abandonAudioFocusRequest(request) }
+        abandon = yields
         return true
+    }
+
+    private fun rest() {
+        abandon?.invoke() ?: return
+        abandon = null
+        idle?.let(main::post)
     }
 
     /** `payload` is the source, and after it the title, artist and album that the app set. */
@@ -97,8 +118,7 @@ internal open class StoryHost {
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE)
             .setState(state, player.currentPosition.toLong(), if (playing) rate else 0f).build())
         if (!playing) {
-            abandon?.invoke()
-            abandon = null
+            rest()
         } else if (!media.isActive) {
             media.isActive = true
             context.startForegroundService(Intent(context, PlaybackService::class.java)
@@ -108,8 +128,7 @@ internal open class StoryHost {
 
     fun releaseStory(player: MediaPlayer?) {
         if (!owns(player)) return
-        abandon?.invoke()
-        abandon = null
+        rest()
         pauseOwner = null
         owner = null
         session?.release()

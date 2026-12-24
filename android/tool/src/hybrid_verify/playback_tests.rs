@@ -20,16 +20,28 @@ fn verify(playback: bool, permissions: &str, service: &str) -> Result<()> {
     };
     let video =
         format!(r#"video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy="{policy}""#);
-    verify_media(&video, playback, permissions, service)
+    verify_media(&video, None, playback, permissions, service)
 }
 
-fn verify_media(media: &str, playback: bool, permissions: &str, service: &str) -> Result<()> {
+/// `config` is the `app.json` of an app folder that the check may read.
+fn verify_media(
+    media: &str,
+    config: Option<serde_json::Value>,
+    playback: bool,
+    permissions: &str,
+    service: &str,
+) -> Result<()> {
     let opts = HybridVerifyOptions {
         unstripped_android: Some("android.so".into()),
         ..Default::default()
     };
     let exp = HybridExpectation {
-        manifest: None,
+        manifest: config.map(|json| contract::Manifest {
+            json,
+            id: "com.exact.story".into(),
+            name: "Story".into(),
+            declared: true,
+        }),
         package: "com.exact.story".into(),
         world: None,
         min_sdk: 29,
@@ -80,10 +92,32 @@ fn only_the_private_playback_service_belongs_to_the_host() {
 }
 
 #[test]
-fn an_audio_with_the_playback_session_needs_the_service() {
-    let audio = r#"audio "assets/chapter.mp3""#;
-    verify_media(audio, true, PERMISSIONS, SERVICE).unwrap();
-    assert!(verify_media(audio, false, "", "").is_err());
+fn an_audio_has_the_service_exactly_with_the_playback_session() {
+    let with = |config| {
+        verify_media(
+            r#"audio "assets/chapter.mp3""#,
+            config,
+            true,
+            PERMISSIONS,
+            SERVICE,
+        )
+    };
+    let without = |config| verify_media(r#"audio "assets/chapter.mp3""#, config, false, "", "");
+    let playback = || Some(serde_json::json!({"audio_session": "playback"}));
+    with(playback()).unwrap();
+    assert!(without(playback()).is_err());
+    without(Some(serde_json::json!({}))).unwrap();
+    assert!(with(Some(serde_json::json!({}))).is_err());
+    // Without the app's folder, the check does not know which of the two builds it reads.
+    with(None).unwrap();
+    without(None).unwrap();
+}
+
+#[test]
+fn a_continuing_video_has_the_service_without_the_apps_folder_too() {
+    let video =
+        r#"video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy="continuesIfPossible""#;
+    assert!(verify_media(video, None, false, "", "").is_err());
 }
 
 #[test]

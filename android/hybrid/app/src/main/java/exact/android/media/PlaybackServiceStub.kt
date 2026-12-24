@@ -8,9 +8,7 @@ internal const val BACKGROUND_PLAYBACK = false
 internal open class StoryHost {
     fun owns(player: MediaPlayer?) = false
     val playing get() = false
-    var focusLost: (() -> Unit)?
-        get() = null
-        set(_) {}
+    fun follow(idle: Runnable, system: (play: Boolean) -> Unit) {}
     fun claim(
         context: Context, player: MediaPlayer, pauses: Boolean = true, transport: (Boolean) -> Unit,
     ) = false

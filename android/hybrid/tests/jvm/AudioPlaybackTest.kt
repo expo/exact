@@ -3,6 +3,7 @@ package exact.android
 import android.content.Intent
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Handler
 import exact.android.VideoPlaybackTest.Clip
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -41,6 +42,7 @@ internal object AudioPlaybackTest {
             }
             buf.flip()
             applyAudio(buf)
+            Handler.settle()
         }
 
         /** Sends the rows and prepares the player of the last one. */
@@ -84,11 +86,14 @@ internal object AudioPlaybackTest {
         check(room.service.notification.title == "Chapter one")
         room.onStop()
         song.told("", "Home paused the sound")
+        val earlier = room.manager.focus!!
         room.press("Pause")
         song.told("pause", "notification Pause")
         check(room.manager.focus == null)
         room.press("Play")
         song.told("start", "notification Play")
+        earlier.change(-1)
+        song.told("", "a late loss of the focus that Pause gave back")
         val updates = room.service.updates
         for (step in 1..5) room.send(Row(1, volume = step / 10f, payload = "$SONG\u0000Chapter two\u0000Reader\u0000"))
         check(MediaPlayer.latest === song) { "a new title opened the sound again" }
@@ -156,6 +161,7 @@ internal object AudioPlaybackTest {
         for (sound in listOf(music, ping)) sound.told("start", "system Play")
         ping.complete()
         room.onStop()
+        Handler.settle()
         music.told("", "Home paused the music after a short sound")
         room.onDestroy()
 
@@ -164,6 +170,7 @@ internal object AudioPlaybackTest {
         val first = other.open(Row(1))
         val second = other.open(Row(1), Row(2, payload = "$SONG\u0000Second\u0000\u0000"))
         first.complete()
+        Handler.settle()
         other.connect()
         check(other.service.notification.title == "Second")
         other.onStop()
@@ -189,6 +196,22 @@ internal object AudioPlaybackTest {
         room.onStart()
         clip.host.onResume()
         for (sound in listOf(song, ping)) sound.told("start", "return")
+        room.service.onStartCommand(clip.context.serviceIntent, 0, 1)
+        room.press("Pause")
+        for (player in listOf(clip.player, song, ping)) player.told("pause", "system Pause of the video")
+        Handler.settle()
+        check(clip.host.owns(clip.player)) { "a silenced sound took the controls" }
+        room.press("Play")
+        for (player in listOf(clip.player, song, ping)) player.told("start", "system Play of the video")
+
+        // A sound that waits for the return hears Pause as well.
+        room.onStop()
+        room.press("Pause")
+        room.onStart()
+        song.told("pause", "return after system Pause")
+        room.press("Play")
+        for (player in listOf(clip.player, song)) player.take()
+        ping.take()
         clip.manager.focus!!.change(-3)
         clip.told("", "a notification of another app")
         for (sound in listOf(song, ping)) sound.told("", "a notification of another app")
@@ -204,9 +227,10 @@ internal object AudioPlaybackTest {
         room.send(Row(1))
         clip.row(65)
         clip.told("start pause", "the video plays and pauses again")
+        Handler.settle()
+        check(!clip.host.owns(clip.player) && clip.manager.focus != null) { "the sound left the controls to a paused video" }
         room.onStop()
         song.told("start", "Home paused the sound beside a paused video")
-        check(!clip.host.owns(clip.player) && clip.manager.focus != null)
         room.onDestroy()
         clip.host.onDestroy()
     }

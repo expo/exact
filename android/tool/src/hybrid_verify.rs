@@ -1316,14 +1316,14 @@ pub(crate) fn verify_hybrid_with(
     };
     delivery::check(&apk, tools)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
-    let playback = exact_core_link::android_background_playback(
-        &decoded_plan,
-        expected
-            .manifest
-            .as_ref()
-            .map_or(Some("playback"), |m| m.json["audio_session"].as_str()),
-    )?;
-    reject_if!(dex_classes.contains("exact.android.PlaybackService") != playback =>
+    let service = dex_classes.contains("exact.android.PlaybackService");
+    let background = |session| exact_core_link::android_background_playback(&decoded_plan, session);
+    let playback = background(match &expected.manifest {
+        Some(manifest) => manifest.json["audio_session"].as_str(),
+        // Only the app's folder tells the session. Without it, a plan that works without a service may lack one.
+        None => (service || background(None).is_err()).then_some("playback"),
+    })?;
+    reject_if!(service != playback =>
         "PlaybackService in DEX disagrees with the background playback of the plan. Rebuild the APK.");
     let tree = if playback {
         playback_tree(&tree)?
