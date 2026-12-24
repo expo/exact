@@ -334,6 +334,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "media.microphone".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Start audio-only recording without touching camera slice.".into(),
@@ -362,6 +363,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "media.microphone".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
                 doc: "Finish the recording and return its metadata and available app file.".into(),
@@ -385,6 +387,7 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "media.camera".into(),
                 }],
+                read_only: false,
                 requires_user_activation: false,
                 requires_foreground: true,
                 doc: "Capture a still photo from the live camera session.".into(),

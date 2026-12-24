@@ -1255,3 +1255,38 @@ fn web_speech_ranges_follow_the_active_utterance() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
 }
+
+#[test]
+fn switching_to_a_read_changes_both_digests_but_keeps_the_provider_signature() {
+    let app = App::new();
+    let projection = |kind: &str| {
+        app.file(
+            "modules/barcode/module.contract",
+            &format!(
+                "type Code = {{ text: string }}\nmodule:\n  {kind} decode(image: string) -> Code\n"
+            ),
+        );
+        let schema = load(&app.0, "local/barcode", Target::Web).unwrap();
+        (
+            declaration(&app.0, "local/barcode").unwrap(),
+            crate::digest::target_schema_digest(&schema, "default", "core", Target::Web).unwrap(),
+            codegen::generate_swift6(&schema, "core", "ExactModules").unwrap(),
+        )
+    };
+    let send = projection("async");
+    let read = projection("read");
+    assert_ne!(send.0, read.0);
+    assert_ne!(send.1, read.1);
+    assert_eq!(send.2, read.2);
+    let schema = interface(&app.0, "local/barcode").unwrap();
+    assert_eq!(codegen::generate_vocab_and_docs(&schema).0[0].kind, "read");
+    assert!(!codegen::generate_typescript_dts(&schema)
+        .content
+        .contains("function decode"));
+    app.file(
+        "modules/barcode/module.contract",
+        "module:\n  read erase() -> unit\n",
+    );
+    let error = interface(&app.0, "local/barcode").unwrap_err();
+    assert!(error.contains("erase") && error.contains("unit"), "{error}");
+}

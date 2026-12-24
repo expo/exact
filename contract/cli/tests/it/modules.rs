@@ -1,4 +1,4 @@
-//! Formatting module keywords preserves their dotted names.
+//! Contract calls to native module sources and sends.
 
 const HEAD: &str = "use getCurrentPosition, geolocationStatus, GeolocationPosition, GeolocationStatus from \"@exact/geolocation\"\n";
 
@@ -184,5 +184,97 @@ export function save() {{ return fetch("https://api.example.test", "POST"); }}"#
                 assert!(result.is_ok(), "{host}: {:?}", result.err());
             }
         }
+    }
+}
+
+#[test]
+fn only_a_read_can_be_a_one_shot_module_resource() {
+    let app = crate::diagnostics::App::new("module-read");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"sample.cards","name":"Cards"},"packages":["local/item-code","local/cards"]}"#,
+    );
+    app.write(
+        "modules/item-code/module.contract",
+        include_str!("../../../../apps/shop/modules/item-code/module.contract"),
+    );
+    app.write(
+        "modules/cards/module.contract",
+        r#"type SearchPage = { title: string }
+module:
+  read searchCards(deckID: string, query: string, offset: number) -> SearchPage
+  present pickDeck() -> string
+"#,
+    );
+    let compile = |body: &str| {
+        let path = app.write(
+            "app.contract",
+            &format!(
+                r#"use normalize from "local/item-code"
+use searchCards, SearchPage, pickDeck from "local/cards"
+component App:
+  state deckID = "birds"
+  state query = "red"
+  state offset = 0
+  {body}
+  view:
+    text query
+"#
+            ),
+        );
+        contract::compile_path(&path)
+    };
+    let read = "searchCards(deckID=deckID, query=query, offset=offset)";
+    let resource = format!("resource page = {read} as shape SearchPage");
+    let send =
+        "mutation code as shape string\n  action submit:\n    send code = normalize(value=query)";
+    let plan = compile(&format!("{resource}\n  {send}")).unwrap();
+    let search = plan
+        .modules
+        .iter()
+        .find(|m| plan.str(m.declared) == "searchCards")
+        .unwrap();
+    assert!(!search.send && !search.live);
+    assert_eq!(plan.resources[0].args.len, 1);
+    for (body, id, repair) in [
+        (
+            "resource code = normalize(value=query) as shape string".into(),
+            "contract-module-kind",
+            "send m = normalize",
+        ),
+        (
+            "resource deck = pickDeck() as shape string".into(),
+            "contract-module-kind",
+            "send m = pickDeck",
+        ),
+        (
+            format!("mutation page as shape SearchPage\n  action submit:\n    send page = {read}"),
+            "contract-module-kind",
+            "resource r = searchCards",
+        ),
+        (
+            format!("action submit:\n    {read}"),
+            "contract-module-kind",
+            "resource r = searchCards",
+        ),
+        (
+            resource.replace("SearchPage", "string"),
+            "contract-module-answers",
+            "SearchPage",
+        ),
+        (
+            resource.replace(", offset=offset", ""),
+            "contract-module-argument",
+            "offset",
+        ),
+        (
+            resource.replace(read, "searchCards(deckID, query, offset)"),
+            "contract-module-positional",
+            "name=value",
+        ),
+    ] {
+        let error = compile(&body).unwrap_err();
+        assert_eq!(error.id, id, "{body}: {error:?}");
+        assert!(error.message.contains(repair), "{body}: {error:?}");
     }
 }
