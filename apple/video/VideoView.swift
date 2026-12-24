@@ -46,6 +46,17 @@ final class SceneVideoView: UIView {
     playerLayer.videoGravity = .resizeAspect
     playerLayer.frame = bounds
     layer.addSublayer(playerLayer)
+    if MediaPlayback.background {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(backgrounded), name: UIApplication.didEnterBackgroundNotification,
+        object: nil)
+    }
+  }
+
+  // AVFoundation can keep an audio-only file playing even with the pauses policy.
+  @objc private func backgrounded(_ notification: Notification) {
+    guard MediaPlayback.background, let player else { return }
+    if updatePolicy(player, in: .background) && wantsControls { updateVideoLayout() }
   }
 
   @available(*, unavailable)
@@ -178,10 +189,9 @@ final class SceneVideoView: UIView {
     let continues = continuesInBackground && !player.isMuted && player.volume > 0
     let policy: AVPlayerAudiovisualBackgroundPlaybackPolicy =
       continues ? .continuesIfPossible : .pauses
+    if !continues && scene == .background && player.rate != 0 { player.pause() }
     guard player.audiovisualBackgroundPlaybackPolicy != policy else { return false }
     player.audiovisualBackgroundPlaybackPolicy = policy
-    // A switch can revoke playback after AVFoundation has handled the transition.
-    if !continues && scene == .background { player.pause() }
     return true
   }
 

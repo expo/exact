@@ -78,9 +78,18 @@ extension SceneVideoView {
     continuesInBackground = false
     precondition(updatePolicy(transport, in: .background) && transport.rate == 0)
     resetRecycledVideo()
-    set(1)
-    precondition(self.player?.audiovisualBackgroundPlaybackPolicy == .pauses)
-    resetRecycledVideo()
+    for flags: UInt32 in [64, 0] {
+      set(flags)
+      guard let clip = self.player else { fatalError() }
+      precondition(clip.rate == 1)
+      if flags == 0 { precondition(clip.audiovisualBackgroundPlaybackPolicy == .pauses) }
+      NotificationCenter.default.post(
+        name: UIApplication.didEnterBackgroundNotification, object: nil)
+      precondition(clip.rate == (flags == 64 ? 1 : 0))
+      NotificationCenter.default.post(
+        name: UIApplication.willEnterForegroundNotification, object: nil)
+      resetRecycledVideo()
+    }
   }
 }
 
