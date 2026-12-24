@@ -676,3 +676,79 @@ fn expression_record_matches_generated_links() {
     plan.derives.truncate(2);
     assert_eq!(check(&plan), 3);
 }
+
+#[test]
+fn recording_control_requires_background_audio_and_a_collectible_take() {
+    let fixture = root().join("modules/packages/media/tests/record-control");
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::copy(fixture.join("app.contract"), &source).unwrap();
+    let path = app.path().join("app.json");
+    fs::copy(fixture.join("app.json"), &path).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&source, "ios").unwrap()
+    else {
+        panic!("expected a standalone app")
+    };
+    crate::admit_ios_plan(&plan, app.path(), false).unwrap();
+    assert!(prepare_simulator(&source)
+        .to_string()
+        .contains("development build"));
+    for host in ["android", "web", "macos", "linux", "windows"] {
+        let errors = contract::preflight(app.path(), Some(host)).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|e| e.pointer == "/controls" && e.remedy.contains(host)));
+    }
+    let valid: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for (field, value) in [
+        ("/host/ios/minimumOS", json!("17.0")),
+        ("/host/ios/backgroundModes", json!([])),
+        ("/grants", json!([])),
+        ("/controls/0/tool", json!("stopAudioRecording")),
+        ("/controls/0/authentication", json!("required")),
+    ] {
+        let mut bad = valid.clone();
+        *bad.pointer_mut(field).unwrap() = value;
+        fs::write(&path, bad.to_string()).unwrap();
+        assert!(
+            crate::admit_ios_plan(&plan, app.path(), false).is_err(),
+            "{field}"
+        );
+    }
+    fs::write(path, valid.to_string()).unwrap();
+    let silent = contract::compile("component App:\n  view:\n    text \"Silent\"\n").unwrap();
+    let errors = crate::admit_ios_plan(&silent, app.path(), false).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("stopAudioRecording")));
+}
+
+#[test]
+#[ignore = "links a standalone app with the iOS Simulator SDK"]
+fn recording_control_packages_the_button_and_activity() -> Result<()> {
+    let source = root().join("modules/packages/media/tests/record-control/app.contract");
+    let product = build_path(Options::development(true), "record-control", &source, true)?;
+    let widget = product.bundle.join(widgets::EXTENSION);
+    assert!(widget.join("ExactWidgets").is_file());
+    for bundle in [&product.bundle, &widget] {
+        let data: serde_json::Value = serde_json::from_slice(&fs::read(
+            bundle.join("Metadata.appintents/extract.actionsdata"),
+        )?)
+        .unwrap();
+        let action = &data["actions"]["RecordAudio"];
+        assert_eq!(action["title"]["key"], "Record an idea");
+        assert_eq!(action["openAppWhenRun"], false);
+        assert_eq!(action["authenticationPolicy"], 0);
+    }
+    let info = run(
+        "plutil",
+        &strings(&[
+            "-p",
+            &product.bundle.join("Info.plist").display().to_string(),
+        ]),
+    )?;
+    assert!(info.contains("\"NSSupportsLiveActivities\" => true"));
+    assert!(info.contains("\"UIBackgroundModes\"") && info.contains("\"audio\""));
+    Ok(())
+}

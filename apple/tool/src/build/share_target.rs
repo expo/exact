@@ -57,25 +57,20 @@ pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &
 }
 
 pub(super) fn info(opts: &PlistOptions, app: &Entitlements) -> Value {
-    json!({
-        "CFBundleIdentifier": format!("{}.share", opts.bundle_id),
-        "CFBundleName": "ExactShare",
-        "CFBundleDisplayName": opts.display_name.as_ref().unwrap_or(&opts.bundle_name),
-        "CFBundlePackageType": "XPC!",
-        "CFBundleExecutable": "ExactShare",
-        "CFBundleShortVersionString": opts.short_version,
-        "CFBundleVersion": opts.build_version,
-        "MinimumOSVersion": opts.minimum_os,
-        "UIDeviceFamily": opts.device_family,
-        "ExactShareGroup": app.application_groups[0],
-        "NSExtension": {
+    let mut info = publication::extension_info(
+        opts,
+        "ExactShare",
+        "share",
+        json!({
             "NSExtensionPointIdentifier": "com.apple.share-services",
             "NSExtensionPrincipalClass": "ExactShare.Controller",
             "NSExtensionAttributes": {
                 "NSExtensionActivationRule": {"NSExtensionActivationSupportsText": true}
             }
-        }
-    })
+        }),
+    );
+    info["ExactShareGroup"] = json!(app.application_groups[0]);
+    info
 }
 
 pub(super) fn package(
@@ -84,14 +79,7 @@ pub(super) fn package(
     app: &Entitlements,
 ) -> Result<()> {
     let bundle = ctx.bundle.join(EXTENSION);
-    fs::create_dir_all(&bundle)?;
-    let info = info(opts, app);
-    let plist = bundle.join("Info.plist");
-    fs::write(&plist, serde_json::to_vec(&info).unwrap())?;
-    run(
-        "/usr/bin/plutil",
-        &strings(&["-convert", "binary1", &plist.display().to_string()]),
-    )?;
+    publication::prepare_extension(&bundle, &info(opts, app))?;
     let mut args = swift_link::optimized_module("ExactShare", "5", ctx.sdk, ctx.triple);
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
     args.extend(strings(&[
@@ -117,14 +105,7 @@ pub(super) fn package(
     let sections = swift_link::entitle_simulator(&mut args, &bundle, simulator, &extension)?;
     run_swift(&args, ctx.swift_cache_root)?;
     sections.remove()?;
-    run(
-        "xcrun",
-        &strings(&["strip", &executable.display().to_string()]),
-    )?;
-    if simulator {
-        publication::sign_simulator(&bundle)?;
-    }
-    Ok(())
+    publication::finish_extension(&bundle, &executable, simulator)
 }
 
 pub(super) fn signing_inputs(

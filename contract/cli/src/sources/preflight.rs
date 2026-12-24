@@ -352,6 +352,15 @@ impl Loader<'_, '_> {
         {
             issues.add("contract-module-target-unsupported", "/dataActor", reason);
         }
+        if let Some(host) =
+            target.filter(|h| *h != "ios" && manifest.json.get("controls").is_some())
+        {
+            issues.add(
+                "contract-module-target-unsupported",
+                "/controls",
+                format!("Remove controls for {host}. Recording controls require a standalone iOS development build."),
+            );
+        }
         if let Some(host) = target.filter(|_| manifest.frame_health_core()) {
             let minimum = manifest.json["host"]["ios"]["minimumOS"]
                 .as_str()

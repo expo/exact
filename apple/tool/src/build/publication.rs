@@ -8,7 +8,7 @@ pub(super) fn check_extensions(
     standalone: bool,
 ) -> Result<()> {
     reject_if!(manifest.pointer("/widgets/0").is_some() => Failure::check(
-        "The iOS builder cannot package a WidgetKit extension (.appex). Remove `widgets` from app.json to build the app alone."
+        "The WidgetKit extension cannot render entries from `widgets`. Remove `widgets` from app.json to build the app alone."
     ));
     share_target::check(manifest, plan, standalone).map_err(Failure::check)
 }
@@ -423,6 +423,48 @@ pub(super) fn stage_font_stacks(bundle: &Path, plan: &exact_plan::Plan) -> Resul
     Ok(())
 }
 
+pub(super) fn extension_info(
+    opts: &exact_apple_stamp::plist::PlistOptions,
+    name: &str,
+    suffix: &str,
+    extension: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({
+        "CFBundleIdentifier": format!("{}.{suffix}", opts.bundle_id),
+        "CFBundleName": name,
+        "CFBundleDisplayName": opts.display_name.as_ref().unwrap_or(&opts.bundle_name),
+        "CFBundlePackageType": "XPC!",
+        "CFBundleExecutable": name,
+        "CFBundleShortVersionString": opts.short_version,
+        "CFBundleVersion": opts.build_version,
+        "MinimumOSVersion": opts.minimum_os,
+        "UIDeviceFamily": opts.device_family,
+        "NSExtension": extension
+    })
+}
+
+pub(super) fn prepare_extension(bundle: &Path, info: &serde_json::Value) -> Result<()> {
+    fs::create_dir_all(bundle)?;
+    let plist = bundle.join("Info.plist");
+    write_pretty(&plist, info)?;
+    run(
+        "/usr/bin/plutil",
+        &strings(&["-convert", "binary1", &plist.display().to_string()]),
+    )?;
+    Ok(())
+}
+
+pub(super) fn finish_extension(bundle: &Path, executable: &Path, simulator: bool) -> Result<()> {
+    run(
+        "xcrun",
+        &strings(&["strip", &executable.display().to_string()]),
+    )?;
+    if simulator {
+        sign_simulator(bundle)?;
+    }
+    Ok(())
+}
+
 pub(super) fn sign_simulator(bundle: &Path) -> Result<()> {
     run(
         "/usr/bin/codesign",
@@ -481,8 +523,12 @@ pub(super) fn record_product(
         let nested_code =
             exact_apple_stamp::stamp::nested_code(&product.bundle).map_err(|e| e.message)?;
         fs::write(out.join("entitlements.plist"), entitlements.plist(false))?;
+        let mut extensions = share_target::signing_inputs(out, &entitlements)?;
+        if product.bundle.join(widgets::EXTENSION).is_dir() {
+            extensions.insert(widgets::EXTENSION.into(), entitlements.widget_extension());
+        }
         receipt["signing_inputs"] = serde_json::to_value(exact_apple_stamp::stamp::SigningInputs {
-            extensions: share_target::signing_inputs(out, &entitlements)?,
+            extensions,
             entitlements,
             nested_code,
         })
