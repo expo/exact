@@ -2367,6 +2367,7 @@ grow = [
   [6, "Move the terminal links out of core-link's crate root. The crate root passed 1,500 lines when two landings met."],
   [171, "Anonymous request routes can serve styled HTML with settled data while CoreEngine checks guards and bounds upstream reads without mounting a native scene."],
   [268, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
+  [47, "A Badge on iOS follows the surrounding colour scheme when the app supplies label ink and restores its default scheme when the app removes the ink."],
 ]
 
 [[piece]]
