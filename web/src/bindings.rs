@@ -1,5 +1,5 @@
 //! Build-time input sets bound the walk before it enters a retained subtree.
-use crate::control_emission::{choose, pick};
+use crate::control_emission::{choose, pick, select_template};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
@@ -1307,14 +1307,11 @@ pub(crate) fn scope_runtime(
     runtime: &str,
     slots: Option<usize>,
 ) -> Result<String, String> {
+    let locals = slots.is_some();
     let mut membership = String::new();
     if plan.router.is_some() {
         let narrow = plan.facts.member_version.get();
-        let source = crate::control_emission::select_template(
-            include_str!("binding-members.js"),
-            "locals",
-            slots.is_some(),
-        );
+        let source = select_template(include_str!("binding-members.js"), "locals", locals);
         membership = membership_reader(&source, plan.facts.flat_view.get(), narrow)?;
         if narrow {
             membership.push_str(concat!(
@@ -1326,7 +1323,7 @@ pub(crate) fn scope_runtime(
             membership = viewport_members(&membership)?;
         }
     }
-    let mut scopes = scope_header(plan, slots.is_some())?;
+    let mut scopes = scope_header(plan, locals)?;
     let state = if let Some(slots) = slots {
         let runtime = hooks(runtime, SCOPE_INSTANCE_HOOKS)?;
         format!("let bindingVersions=Array({slots}).fill(0);{runtime}")
