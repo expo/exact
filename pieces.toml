@@ -1807,6 +1807,7 @@ grow = [
   [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
   [39, "Scroll a form so what follows the focused field shows above the UIKit keyboard (LLP 1172.015 E10)."],
   [184, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
+  [89, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
 ]
 
 [[piece]]
@@ -2791,6 +2792,7 @@ grow = [
   [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
   [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
   [104, "UIKit apps can switch between navigation and native multiple selection on variable-height rows while keeping the surviving keys in collection order across scrolling and edits."],
+  [3, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
 ]
 
 [[piece]]
@@ -5566,6 +5568,7 @@ grow = [
   [44, "Keep a row hovered as the pointer crosses nested AppKit controls and deliver each enter and leave in order, even when a sheet covers the row."],
   [172, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
   [49, "Deliver hover, pointer and wheel events to AppKit drawings, pictures, text and boxes that draw nothing (LLP 1252 D3)."],
+  [28, "Shows the buttons, links and search field of a page's header in the title bar of a Mac app that has no navigate handler or bar property, draws svg icons in the menu bar, and links the code that restores window frames only for an app that can open a window by its name."],
 ]
 
 [[piece]]
