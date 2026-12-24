@@ -1112,7 +1112,7 @@ impl LayoutJob {
         counts: &'a mut RevalidationResult,
     ) -> impl core::future::Future<Output = Result<FrameAnswer, LayoutRefusal>> + 'a {
         // The question is asked here: the future would hold its space as long as it runs.
-        let asked = self.ask_isolated(Question { solver, node, kind }, joins);
+        let asked = self.ask_isolated(Question { solver, node, kind }, joins, slices);
         async move {
             asked?;
             let step = |budget: &mut Budget| {
@@ -1125,17 +1125,23 @@ impl LayoutJob {
         }
     }
 
-    fn ask_isolated(&mut self, root_q: Question, joins: Option<u64>) -> Result<(), LayoutRefusal> {
+    fn ask_isolated(
+        &mut self,
+        root_q: Question,
+        joins: Option<u64>,
+        slices: &LayoutCheckpoints,
+    ) -> Result<(), LayoutRefusal> {
         let node = root_q.node;
         self.state.last_root_run_serial = 0;
         let mut work = self.state.work();
         work.joins = joins;
         work.preserve_layout_root = true;
-        // A root's first layout records nothing below it, nor does any layout of it
-        // until it settles (LLP 1186.006 D2).
+        // A polled layout records each answer in the step that produced it. A second
+        // flush over unrecorded answers must wait for the same settle (LLP 1186.006 D2).
         let deferred = self.state.deferred.roots.contains(&node);
         work.record_observations = !deferred
-            && (self.state.accepted_roots.contains_key(&node)
+            && (!slices.unbounded()
+                || self.state.accepted_roots.contains_key(&node)
                 || self.state.caches.observation(&node).is_some());
         if !work.record_observations && !deferred {
             self.state.deferred.roots.push(node);
