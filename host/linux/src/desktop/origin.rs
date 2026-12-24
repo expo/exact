@@ -126,10 +126,11 @@ pub(super) fn open_collecting(
     links: exact_core_plan::Links,
     launch: exact_origin_start::Launched,
 ) -> Result<Collecting, String> {
+    let measure = font.for_plan(selection.plan().plan());
     Collecting::from_styled_selection(
         selection,
         1,
-        Box::new(font.measurer()),
+        Box::new(measure),
         viewport(size),
         links,
         Origin {

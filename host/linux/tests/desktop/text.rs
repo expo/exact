@@ -199,6 +199,47 @@ fn seeded_label_measurements_require_a_virtual_list() {
     }
 }
 
+#[cfg(feature = "origin")]
+#[test]
+fn seeded_label_measurements_follow_the_selected_collection() {
+    use exact_engine_origin::CollectionLinks;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/notes/fixtures/local/app.contract");
+    let plan = contract::compile_path_collection_mapped(&path)
+        .unwrap()
+        .plan;
+    let selection = CollectionLinks::for_admitted_plan(&plan)
+        .select(plan)
+        .unwrap();
+    let font = Font {
+        row: 36.,
+        round: true,
+        theme: None,
+    };
+    let worker = font.for_plan(selection.plan().plan());
+    let style = ResolvedStyle::initial();
+    let runs = [TextRun::new("Shopping list", style)];
+    let request = Measurement {
+        runs: &runs,
+        paragraph: Paragraph::initial(style),
+        width: AxisOffer::MaxContent,
+        height: AxisOffer::MaxContent,
+        exclusions: &[],
+        atoms: Default::default(),
+    };
+    let first = worker.measure(&request);
+    assert_eq!(worker.label(&request, || panic!("reshaped caption")), first);
+    let next = font.for_plan(selection.plan().plan());
+    assert!(next
+        .labels
+        .unwrap()
+        .borrow()
+        .pages
+        .iter()
+        .all(HashMap::is_empty));
+    assert!(font.for_plan(&list_plan("scroll")).labels.is_none());
+}
+
 #[test]
 fn seeded_text_projection_sizes_the_leaf_and_keeps_run_order() {
     let plan = contract::compile(
