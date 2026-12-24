@@ -307,7 +307,9 @@ fn a_literal_popover_fits_its_byte_ceiling() {
     )
     .unwrap();
     for (mode, development, max_raw, max_brotli) in [
-        ("release", false, 518, 222),
+        // The menu's own `display:flex` would show it while it is closed. The rule that hides a closed
+        // popover takes 70 of these bytes.
+        ("release", false, 588, 227),
         ("development", true, 35717, 10086),
     ] {
         let out = temp.path().join(mode);
