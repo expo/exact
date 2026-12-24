@@ -212,8 +212,9 @@ fn publish(
         .map(|(i, item)| (item.node.node, i))
         .collect();
 
-    // Walk root subtrees outside route content tracking ancestor `display: none` so a
-    // `display: none` wrapper marks the projected tab bar hidden.
+    // Walk root subtrees outside route content tracking ancestor `display: none`. The first
+    // shown list is the native bar. With none shown, the first list stays published as hidden.
+    let mut unshown = None;
     let mut stack: Vec<(u32, Option<u32>, bool)> = tables
         .roots
         .iter()
@@ -222,7 +223,10 @@ fn publish(
         .collect();
     let (tablist_node, tablist_parent, tablist_ancestor_hidden, hidden, tabs, minimize) = loop {
         let Some((node_id, parent_id, ancestor_hidden)) = stack.pop() else {
-            return;
+            match unshown {
+                Some(bar) => break bar,
+                None => return,
+            }
         };
         if route_nodes.contains(&node_id) {
             continue;
@@ -282,7 +286,11 @@ fn publish(
                             }),
                             _ => 0,
                         };
-                        break (node_id, parent_id, ancestor_hidden, hidden, tabs, minimize);
+                        let bar = (node_id, parent_id, ancestor_hidden, hidden, tabs, minimize);
+                        if !hidden {
+                            break bar;
+                        }
+                        unshown.get_or_insert(bar);
                     }
                 }
             }
@@ -342,6 +350,19 @@ fn publish(
             spec,
         );
     }
+}
+
+/// A tab takes the result of its photo even while it is hidden or disabled. The resident
+/// companion assigns the Image kind only in the outer scene.
+#[cfg(exact_tab_images)]
+pub(super) fn owns_image(scene: &Snapshot, node: u32, kind: exact_scene::NativeEvent) -> bool {
+    use exact_scene::NativeEvent::{ImageError, Load};
+    let tab = || {
+        scene
+            .parent(node)
+            .and_then(|id| scene.row::<TabBarItem>(id))
+    };
+    matches!(kind, Load | ImageError) && scene.row::<Covered>(node).is_some() && tab().is_some()
 }
 
 /// Length-prefixed UTF-8 encoding (`<tlen>:<title><slen>:<symbol><blen>:<badge>`) matching
@@ -469,7 +490,7 @@ fn extract_tab_parts(
                             }
                             #[cfg(exact_tab_images)]
                             if let Some(id) = image.as_deref_mut() {
-                                if exact_schema::bars::remote_tab_icon(&src) {
+                                if exact_core_plan::native_tables::remote_tab_icon(&src) {
                                     *id = Some(cid);
                                     symbol = src.to_owned();
                                 }

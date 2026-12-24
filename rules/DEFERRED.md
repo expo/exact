@@ -160,12 +160,6 @@ than the beta still needs that reason answered.
 
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. The owner also released bottom camera padding for MapKit and both web maps.
 
-- **HTTPS tab icons** (LLP 1207 D8, LLP 1172.007 E7). On 2026-12-20 the
-  panel (p29) granted a waiver pending owner ratification for the reporter's
-  unnamed shipping app. The UIKit host on iOS and iPadOS may show a signed-in
-  user's avatar through the session image loader. Withdraw this change
-  after three failed independent reviews and keep remote icons deferred.
-
 - **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
   With `web_routes.reserved_literals`, two capture patterns may overlap in a

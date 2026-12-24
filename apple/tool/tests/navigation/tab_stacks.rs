@@ -351,7 +351,9 @@ struct TabTitleMain {
 
 #[test]
 fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = ["TabBarHost", "TabPhotos"]
+        .map(|f| fs::read_to_string(repo_root().join(format!("apple/tabs/{f}.swift"))).unwrap())
+        .concat();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         let flags = &["REMOTE_TAB_ICONS"];
