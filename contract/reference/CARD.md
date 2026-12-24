@@ -69,7 +69,7 @@ functions: call -> result
   x.toString() -> string
   text.toUpperCase() -> string
   text.trim() -> string
-  pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
+  pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
 tags: attributes; on events. Every tag also takes CSS style attributes and colour roles (`contract vocab <style>`)
   view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex; on press hover keydown keyup focus blur contextmenu dblclick
@@ -121,7 +121,7 @@ ops: exact <verb> [web|ios] (target = test ID)
   no host: record · checkpoint · verify [--depth <n>] [--states <n>]
 
 how (snippets compile)
-a second screen, a sheet: Use routes. Sheets use `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
+a second screen, a sheet: Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
   routes nav:
     home "/":
       edit "/edit"
