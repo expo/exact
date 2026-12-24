@@ -602,11 +602,22 @@ extension MacImageLoader {
       Self.vectorEdge(contained.natural, pixels: large, fit: 3) == 4096)
     let bitmap = contained.cgImage
     precondition(bitmap.width == 64 && bitmap.height == 32)
-    precondition(images[3]?.cgImage.width == 128 && images[4]?.cgImage.width == 16)
+    precondition(images[3]?.cgImage.width == 128 && images[4]?.cgImage.width == 32)
     let bytes = bitmap.dataProvider!.data! as Data
     precondition(bytes[4 * bitmap.bytesPerRow + 8 * 4 + 3] == 255)
     precondition(bytes[28 * bitmap.bytesPerRow + 8 * 4 + 3] == 0)
     precondition(bytes[4 * bitmap.bytesPerRow + 56 * 4 + 3] == 0)
+
+    // The larger bitmap of an unscaled drawing still covers 16 points.
+    let retina = CGSize(width: 128, height: 128)
+    remember(images[4]!, CacheKey(url.absoluteString, retina, 4))
+    let view = SceneImageView(nodeId: 4, frame: NSRect(x: 0, y: 0, width: 64, height: 64))
+    view.configure(
+      source: url.absoluteString, kind: 0, fit: 4, tint: nil, label: "Icon", scale: 2, loader: self,
+      onNatural: nil)
+    precondition(view.currentImage === images[4]!.cgImage && view.imageLayer.contentsScale == 2)
+    view.resetForRecycle(newId: 5)
+    precondition(!view.vector, "a recycled view kept the scale of its drawing")
     expectNoNetwork()
   }
 

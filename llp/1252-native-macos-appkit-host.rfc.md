@@ -2680,6 +2680,7 @@ Only hosts with images include this code.
 For remote SVG images, use AppKit’s SVG decoder on the same decode
 queue. Keep the intrinsic size for layout. Rasterize for the requested
 fit and backing scale, with a limit of 4,096 pixels on the longer edge.
+At its natural size a drawing takes two pixels a point.
 The image extension test checks one response at three sizes and samples
 the opaque and transparent parts of the drawing.
 

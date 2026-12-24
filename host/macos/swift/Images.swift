@@ -436,10 +436,11 @@ final class MacImageLoader {
   }
 
   // A vector has no source pixel limit. Give the shared fit calculation a
-  // bounded canvas with the same aspect ratio, preserving none and scale-down.
+  // bounded canvas with the same aspect ratio. At its natural size a drawing
+  // takes two pixels a point, enough for a Retina display.
   static func vectorEdge(_ natural: CGSize, pixels: CGSize, fit: UInt32) -> CGFloat {
     let longest = max(natural.width, natural.height)
-    let limit = fit == 4 || fit == 5 ? min(longest, 4096) : 4096
+    let limit = fit == 4 || fit == 5 ? min(longest * 2, 4096) : 4096
     let canvas = CGSize(
       width: natural.width / longest * limit, height: natural.height / longest * limit)
     return ImagePixels.longestEdge(canvas, pixels: pixels, fit: fit)
@@ -779,6 +780,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     if let (url, ticket) = interest { loader?.cancel(url, ticket, kind: kind) }
     (interest, rasterTarget, symbolDrawing, currentImage) = (nil, nil, nil, nil)
     (loadingRaster, needsMeasurement, natural, imageLayer.contents) = (false, false, .zero, nil)
+    vector = false
   }
 
   func resetForRecycle(newId: UInt32, bundledSource: @autoclosure () -> String? = nil) {
@@ -1069,7 +1071,10 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       fit == 4
       || (fit == 5 && natural.width <= bounds.width && natural.height <= bounds.height)
     // At natural size each raster pixel occupies one point, including on Retina.
-    let nextScale = usesCenter && kind != 2 ? 1.0 : displayScale
+    var nextScale = usesCenter && kind != 2 ? 1.0 : displayScale
+    if usesCenter, vector, let cg = currentImage {
+      nextScale = CGFloat(max(cg.width, cg.height)) / max(natural.width, natural.height)
+    }
     if layerScale != nextScale {
       imageLayer.contentsScale = nextScale
       layerScale = nextScale
