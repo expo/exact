@@ -480,7 +480,7 @@ grow = [
   [92, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [159, "Apps keep first-legend controls and links usable in disabled fieldsets during click replay, route slides, keyboard navigation and gestures, including in shared components and slots."],
   [62, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
-  [24, "The web publisher finds the page of a visit at any depth below the loop over the stack, and runs an action that writes again after it opens a page in one turn."],
+  [5, "The web publisher gives each row of a repeated slot its own state and declares the kept state of every embed that reads it."],
 ]
 
 [[piece]]
@@ -660,6 +660,7 @@ grow = [
   [7, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
   [21, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
+  [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
 ]
 
 [[piece]]
@@ -1787,6 +1788,7 @@ grow = [
   [24, "Authored tests for apps with origin collections share one compilation across cases and reloads while each case opens its own store."],
   [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
+  [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
 ]
 
 [[piece]]
