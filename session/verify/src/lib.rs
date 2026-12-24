@@ -72,12 +72,11 @@ pub struct Options {
 }
 
 impl Options {
-    /// Refused once the walk is cancelled: asked before each engine or session it builds.
     fn wanted(&self) -> Result<(), String> {
-        match self.cancelled.load(Ordering::Relaxed) {
-            true => Err("the walk was cancelled".into()),
-            false => Ok(()),
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err("the walk was cancelled".into());
         }
+        Ok(())
     }
 }
 
@@ -212,6 +211,7 @@ pub fn verify(
     carrying: Carrying,
     answers: Option<Box<dyn Answers>>,
 ) -> Result<Receipt, Refusal> {
+    options.wanted()?;
     let entry = app.join("app.contract");
     let (plan, map, collection) = match contract::compile_path_for_verification(&entry) {
         Ok((plan, map)) => (plan, map, false),
@@ -300,6 +300,7 @@ fn walked(
     }
     let journal = child::Journal::from_env()?;
     let supplied = answers.is_some();
+    options.wanted()?;
     let mut world = match (calls, answers) {
         (false, _) => World::new(None),
         (true, Some(answers)) => World::new(Some(answers)),

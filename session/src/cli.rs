@@ -12,6 +12,7 @@ use exact_op::{Outcome, Request};
 use exact_session_host::{Answered as Hosted, Record, StyleChange, Through};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -320,7 +321,7 @@ fn not_running() -> Diagnostic {
     )
 }
 
-fn internal(message: &str) -> Diagnostic {
+pub(super) fn internal(message: &str) -> Diagnostic {
     let argv = ["exact", "version", "--json"];
     let fix = Fix::command("Report this defect", Applicability::None, argv);
     let message = format!("the session failed: {message}");
@@ -659,6 +660,8 @@ fn start(app: &Path, deferred: Option<&str>) -> Result<Client, Diagnostic> {
     let mut command = Command::new(&exe);
     command.arg("--session").args([app, &dir]);
     command.args(deferred);
+    // Ctrl-C in the foreground client must leave the session and its handles alive.
+    command.process_group(0).stdin(Stdio::null());
     command.stderr(Stdio::null());
     let child = command.stdout(Stdio::piped()).spawn();
     let mut child = child.map_err(|e| internal(&format!("{}: {e}", exe.display())))?;
@@ -1293,13 +1296,10 @@ pub fn leases(_: &Request) -> Outcome {
     }
 }
 
-/// How often `verify` says that it still runs (LLP 1172.010 E5).
+/// Report progress while waiting for the verdict (LLP 1172.010 E5).
 const WALK_PROGRESS_MS: u64 = 5_000;
 
-/// The receipt for the app in the current directory, which its session walks with no host
-/// (LLP 1172.025 A8), attaching or starting it. It waits for the walk to end, however long
-/// that takes, so its exit code is the receipt's. With `--handle` it answers at once with the
-/// walk's handle, and `exact wait` takes the receipt.
+/// Only `--handle` can succeed before the walk has a verdict (LLP 1172.025 A8).
 pub fn verify(request: &Request) -> Outcome {
     let connected = app(request).and_then(|app| start(&app, Some("verify")));
     acted(request, connected, |client| {
@@ -1319,9 +1319,12 @@ pub fn verify(request: &Request) -> Outcome {
             match wait_handle(client, info.handle.clone(), WALK_PROGRESS_MS) {
                 Err(d) if d.id == ids::SESSION_WAIT_MISSED.name => {
                     let seconds = started.elapsed().as_secs();
-                    let line = format!("exact verify: {} still runs ({seconds} s)", info.handle);
-                    // A closed stderr loses the line and not the receipt.
-                    let _ = writeln!(std::io::stderr(), "{line}");
+                    // A closed stderr must not cost the caller its receipt.
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "exact verify: {} still running ({seconds} s)",
+                        info.handle
+                    );
                 }
                 done => return done,
             }

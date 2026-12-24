@@ -1,7 +1,5 @@
-//! `verify` as the resident session serves it (LLP 1172.025 A8): the walk on the session
-//! process's own compiler and engine, from launch, over the app's source as it is when asked.
-//! It is given the app's directory and the bound, nothing of the session's state, so it
-//! cannot move the session's checkpoint. Each false claim is a `verify.false` finding.
+//! A hostless walk starts from the app on disk and leaves the session's checkpoint
+//! unchanged (LLP 1172.025 A8). Each false claim is a `verify.false` finding.
 use crate::{verify, Options, Refusal, BUDGET, DEPTH};
 use exact_diag::{ids, Applicability, Diagnostic, Fix, Id};
 use exact_session::api::{OpenVerdict, VerifyRequest};
@@ -16,10 +14,8 @@ fn explained(id: Id, message: impl Into<String>) -> Diagnostic {
     Diagnostic::new(id, message).fix(fix)
 }
 
-/// The [`exact_session::Verifier`] `exact-session` links.
-/// Where a panic ends the process (a release build), the walk runs in a child
-/// `exact-session`, so that a panic in it is a false claim and this session answers on. A
-/// walk whose caller's settings differ from this process's also runs in one.
+/// Run in a child when a panic would end the resident or when the compiler
+/// needs different environment settings for this walk.
 pub fn served(app: &Path, request: VerifyRequest, cancelled: Arc<AtomicBool>) -> OpenVerdict {
     serve(app, request, cancelled, None)
 }

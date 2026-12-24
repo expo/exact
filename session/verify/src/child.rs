@@ -93,8 +93,8 @@ fn one_line(text: &str) -> String {
     text.replace(['\t', '\n', '\r', '\x1f'], " ")
 }
 
-/// How often a wait on a child looks at whether its walk is still wanted.
-const WANTED_MS: u64 = 250;
+/// Check for cancellation between bounded waits on a child.
+const CHILD_WAIT_MS: u64 = 250;
 
 /// The walk for `app` in children of this process, in session mode, until `cancelled` is set.
 pub fn served(
@@ -136,16 +136,15 @@ pub fn served(
             "ready" => walked(&session, request.clone(), cancelled),
             other => Err(format!("the child session said `{other}`")),
         };
-        if answered.is_ok() || cancelled.load(Ordering::Relaxed) {
-            // The child's close ends a walk it still runs.
-            let _ = exact_session::close(&session);
-            let _ = child.wait();
+        // Even a refused request can leave a live session waiting for its next command.
+        let _ = exact_session::close(&session);
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if status.success() || cancelled.load(Ordering::Relaxed) {
             return answered;
         }
-        let status = child.wait().map_err(|e| e.to_string())?;
         let printed = std::fs::read_to_string(&printed).unwrap_or_default();
         if !noted(&journal, &printed)? {
-            let why = answered.err().unwrap_or_default();
+            let why = answered.err().unwrap_or_else(|| "the child exited after answering".into());
             return Err(format!(
                 "the walk's process ended ({status}) outside a fork: {why}; it printed {printed:?}"
             ));
@@ -165,7 +164,7 @@ fn walked(
         other => return Err(format!("the child answered the walk with {other:?}")),
     };
     loop {
-        let wait = Op::WaitHandle { handle: handle.clone(), within_ms: WANTED_MS };
+        let wait = Op::WaitHandle { handle: handle.clone(), within_ms: CHILD_WAIT_MS };
         match client.call(wait) {
             Ok(Answer::OpenDone(verdict)) => return Ok(verdict),
             Err(r) if r.code == Code::Missed && !cancelled.load(Ordering::Relaxed) => {}
