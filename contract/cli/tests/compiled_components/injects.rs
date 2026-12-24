@@ -343,6 +343,88 @@ component Word(id: string):
 }
 
 #[test]
+fn a_root_default_reaches_fills_and_providers_as_a_value() {
+    use crate::compiled_components::{find_by_test_id, PropId};
+    let src = r#"component App:
+  inject:
+    min: number = 3
+    compact: bool = false
+  provide:
+    compact = compact
+  view:
+    column:
+      Frame():
+        text `${min(4, 9)} ${min}` testId="fill"
+      Word()
+component Frame:
+  slot
+  view:
+    row:
+      children
+component Word:
+  inject:
+    compact: bool = true
+  view:
+    text "Word" testId="word" padding=(compact ? 4 : 12)
+"#;
+    let (shared, inline) = accepted(src);
+    for plan in [shared, inline] {
+        let r = boot(plan).unwrap();
+        let node = |id| r.kernel().node(find_by_test_id(&r, id).unwrap()).unwrap();
+        assert_eq!(node("fill").props.str(PropId::Text).unwrap(), "4 3");
+        assert_eq!(node("word").style.padding_top, Dimension::Points(12.));
+    }
+}
+
+#[test]
+fn a_provided_enum_state_needs_no_derive() {
+    let src = r#"component App:
+  state tone: enum<"dark", "light"> = "dark"
+  action lighten:
+    tone = "light"
+  provide:
+    tone = tone
+  view:
+    column:
+      button "Light" press=lighten
+      Badge()
+component Badge:
+  inject:
+    tone: enum<"dark", "light">
+  view:
+    text "Badge" padding=(tone == "dark" ? 4 : 12)
+"#;
+    let (_, inline) = accepted(src);
+    assert!(inline.derives.is_empty());
+}
+
+#[test]
+fn a_preview_stub_supplies_only_action_injects() {
+    let src = r#"component App:
+  view:
+    text "app"
+component Opener:
+  inject:
+    open: action()
+  view:
+    button "Open" press=open
+component Panel:
+  inject:
+    open: bool = false
+  view:
+    text (open ? "Shown" : "Hidden")
+preview "Both":
+  column:
+    Opener()
+    Panel()
+"#;
+    let report =
+        contract::verify_previews_path_json("app.contract".as_ref(), None, Some(src)).unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(report["previews"][0]["a11y_tree"][1]["label"], "Hidden");
+}
+
+#[test]
 fn slot_bindings_cannot_replace_caller_or_other_slot_bindings() {
     let source = GROUPS.replacen(
         "    prefix =",

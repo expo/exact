@@ -1147,6 +1147,23 @@ component Word:
             .contains("inject default Word.compact): expected `bool`"),
         "{e}"
     );
+    let action = r#"component App:
+  state saved = false
+  action keep:
+    saved = true
+  provide:
+    save = keep
+  view:
+    Save()
+component Save:
+  inject:
+    save: action() = noop
+  view:
+    button "Save" press=save
+"#;
+    let e = contract::compile(action).unwrap_err();
+    assert_eq!((e.id.as_str(), e.span.line), ("type-provide", 11), "{e}");
+    assert!(e.message.contains("`save` takes no default"), "{e}");
     let required = src
         .replace("  provide:\n    compact = true\n", "")
         .replace(" = false", "");
