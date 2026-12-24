@@ -180,7 +180,7 @@ pub struct HostTemplate {
     pub images: bool,
     #[serde(default)]
     pub custom_fonts: bool,
-    /// The module SDK links gestures, layout pans, materials, images and custom fonts.
+    /// The module SDK includes the development readers and HTTP transport (LLP 1242 D4).
     #[serde(default)]
     pub module_readers: bool,
     pub surface_set: ArtifactSurfaceSet,

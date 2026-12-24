@@ -131,11 +131,12 @@ component App:
         .replace("component App:\n", source)
         .replace("\"Read\"", "(pending(now) ? \"Wait\" : \"Read\")");
     fs::write(&entry, &body).unwrap();
-    // The simulator module SDK links neither a transport nor a runtime for app.ts.
-    let error = host(swift.path()).unwrap_err().to_string();
-    assert!(error.contains("HTTP source `weather`"), "{error}");
-    assert!(error.contains("build simulator"), "{error}");
-    assert!(!error.contains("example.org"), "{error}");
+    if cfg!(target_os = "macos") {
+        assert!(matches!(
+            host(swift.path()).unwrap(),
+            InteractiveHost::Modules
+        ));
+    }
     fs::write(&entry, body.replace("weather() as", "shout() as")).unwrap();
     let error = host(swift.path()).unwrap_err().to_string();
     assert!(

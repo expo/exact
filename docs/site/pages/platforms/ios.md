@@ -33,9 +33,9 @@ The app sends its own requests, so its HTTP data sources and `app.ts` work as th
 The development host cannot do everything a built app can. `exact dev ios` stops with `dev.refused` for features the interactive Simulator host does not link, such as:
 
 - An HTTP data source or `app.ts` in an app that draws a canvas. A standalone build runs the `app.ts`, but no iOS build sends requests from such an app yet.
-- An HTTP data source or `app.ts` in an app that has its own Swift module. A standalone build runs both. `exact check ios` warns about it.
+- `app.ts` in an app that has its own Swift module. Build a standalone app to run both. `exact check ios` warns about it.
 - Swift files outside a declared module.
-- Gestures, `wakelock`, `scroll-start="end"`, collections or declared game worlds.
+- `wakelock`, `scroll-start="end"`, collections or declared game worlds.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text` or a `button`.
 
 ### Build a standalone Simulator app
@@ -119,9 +119,9 @@ This writes the stamped device bundle and `<AppName>.ipa` to `.exact/build/ios/d
 
 To [sign a development build for your iPhone](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone), replace `--profile app-drop --unsigned` with `--sign-identity <fingerprint> --provisioning-profile <path>`. The signed copy goes to `.exact/build/ios/device-signed/`. Physical iPhone verification is pending. Keep `--unsigned` for an external signer.
 
-The device and Simulator templates support gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app that also needs its own Swift module, the clipboard writer, a custom URL scheme or, on the Simulator, associated domains can use the same features. Older packs may lack them.
+The device and Simulator templates support HTTP data sources, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. On a Mac with Xcode, the module SDK supports these features and links when the app uses a Swift module, `copyText` with the `clipboard.write` grant, a custom URL scheme or Simulator associated domains. Older packs may lack them.
 
-An `app.ts`, Swift files outside a module, collections, canvas worlds, `wakelock`, `copyText` or `delivery.json` can still require a native build. When stamping is refused, `exact build ios` stops with `build.stamp-refused` and names the blockers. Run `exact build ios --plan --json` to inspect them in advance.
+An `app.ts`, Swift files outside a module, collections, canvas worlds, `wakelock` or `delivery.json` can still require a native build. When stamping is refused, `exact build ios` stops with `build.stamp-refused` and names the blockers. Run `exact build ios --plan --json` to inspect them in advance.
 
 A stamped app keeps one scene on iPad. When a button calls `openWindow`, the route opens in the current window. A route with [`split`](../navigation.md#show-a-list-beside-its-detail) also shows one screen at a time, in this app and in `exact dev ios`. To try a second scene or a split in the iPad Simulator, build a standalone `core` app from the root of the clone.
 

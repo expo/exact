@@ -1415,10 +1415,10 @@ host is missing, select a release that includes it. A build plan inspects
 the pin without downloading a host. A build checks the actual native links.
 
 For iOS development builds, `exact build ios` links a local module in an
-app that also uses gestures, layout pans, `image` elements, UIKit glass or
-custom fonts. An older host pack can lack these features. The refusal then
-asks you to update the pack. Listing a module in `packages` alone does not
-link it.
+app that also uses HTTP data sources, links, gestures, layout pans,
+`image` elements, UIKit glass or custom fonts. An older host pack can
+lack these features. The refusal then asks you to update the pack.
+Listing a module in `packages` alone does not link it.
 
 Run `exact build ios --plan --json` for a device or add `--sdk simulator`
 for the Simulator. If both `stampable` and `module_link` are false, check

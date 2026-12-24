@@ -420,6 +420,10 @@ impl Selected {
             .transpose()
     }
 
+    pub(super) fn simulator_checks(&self, options: Options) -> bool {
+        options.simulator && !self.module_host
+    }
+
     /// The module SDK is compiled before the app's Swift joins it.
     pub(super) fn has_app_swift(&self) -> bool {
         self.module_host || swift_link::has_app_swift(&self.packages, false)
@@ -891,6 +895,7 @@ fn dynamic_recipe(
         (true, SELECTS),
         (true, DYNAMIC),
         (true, "exact_selection_events"),
+        (true, "exact_sheet_return"),
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
         (true, "exact_arrangement"),
