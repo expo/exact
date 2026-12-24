@@ -2619,6 +2619,7 @@ grow = [
   [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
   [130, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
   [279, "A component's derive runs once for all its readers in a render. Rows and bindings that read one filtered or sorted list no longer compute it again at each read."],
+  [22, "A static page that finds its record in a component's derive uses the index of the published list instead of scanning the whole list."],
   [26, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
   [52, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [1, "Keep the workspace table in dynamic core products. The development hosts of iOS and macOS did not compile."],
