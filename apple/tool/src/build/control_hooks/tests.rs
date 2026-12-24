@@ -152,8 +152,13 @@ fn grouped_labels_choose_switches_and_diagnose_compact_time_pickers() {
         "label:\n          text \"Reminder\"\n          input type=\"checkbox\" role=\"checkbox\"",
         "row:\n          label:\n            text \"Reminder\"\n            input type=\"checkbox\"",
     ] {
-        let contract::PortCompiled::Ordinary(plan, _) = compile(setting).unwrap() else {unreachable!()};
-        assert!(crate::selection::switch_control(&plan,false,false),"{setting}");
+        let contract::PortCompiled::Ordinary(plan, _) = compile(setting).unwrap() else {
+            unreachable!()
+        };
+        assert!(
+            crate::selection::switch_control(&plan, false, false),
+            "{setting}"
+        );
     }
     let error = compile("label:\n          text \"Time\"\n          input type=\"time\"")
         .err()

@@ -169,7 +169,7 @@ fn a_setting_title_and_gap_activate_the_painted_checkbox_once() {
   state on = false
   view:
     column:
-      label width=300 height=50 gap=120:
+      label width=300 height=50 display="flex" flex-direction="row" gap=120:
         text "Reminders" testId="title"
         input type="checkbox" bind=on testId="box"
       text (on ? "On" : "Off")
@@ -179,8 +179,9 @@ fn a_setting_title_and_gap_activate_the_painted_checkbox_once() {
     let [x, y, w, h] = bounds(&display, "title");
     press(&mut display, x + w / 2, y + h / 2);
     assert_eq!(said(&watch), "On");
-    let [x, y, _, h] = bounds(&display, "box");
-    press(&mut display, x - 40, y + h / 2);
+    let [left, _, _, _] = bounds(&display, "box");
+    assert!(left > x + w);
+    press(&mut display, (x + w + left) / 2, y + h / 2);
     assert_eq!(said(&watch), "Off");
     click(&mut display, "box");
     assert_eq!(said(&watch), "On");
