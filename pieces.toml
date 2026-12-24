@@ -3703,6 +3703,7 @@ grow = [
   [41, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
   [7, "Android content moves with the software keyboard frame by frame."],
   [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
+  [6, "Android text fields use their local colour scheme for the cursor and selection while apps without scoped fields omit the editor tint code."],
 ]
 
 [[piece]]
@@ -3729,6 +3730,7 @@ grow = [
   [14, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
   [7, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [2, "The package check names the stub that a build without a limit compiles."],
+  [1, "Android text fields use their local colour scheme for the cursor and selection while apps without scoped fields omit the editor tint code."],
 ]
 
 [[piece]]
