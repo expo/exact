@@ -1076,10 +1076,10 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// A name as its author wrote it, without its component or view suffix. The action behind a
-/// prop's `noop` shows as the prop.
+/// A name as its author wrote it, without its component, view or data suffix. The action behind
+/// a prop's `noop` shows as the prop.
 pub fn shown(name: &str) -> &str {
-    let name = name.split('#').next().unwrap_or(name);
+    let name = crate::data_name(name.split('#').next().unwrap_or(name));
     let noop = name.strip_prefix(NOOP).and_then(|n| n.split(':').next());
     noop.unwrap_or(name)
 }
