@@ -480,6 +480,8 @@ impl Session {
                 );
                 #[cfg(exact_caret_color)]
                 for id in inv.caret {
+                    #[cfg(exact_dynamic_colours)]
+                    dynamic_colours::update_surface_chain(snapshot, id, &mut self.dynamic_colours);
                     add_mask(id, MASK_META_STR);
                 }
                 for &id in &inv.scheme {
@@ -1136,6 +1138,8 @@ impl Session {
                     id,
                     dark,
                     false,
+                    #[cfg(exact_dynamic_colours)]
+                    host_dark,
                     #[cfg(exact_dynamic_colours)]
                     self.dynamic_colours.palette.as_ref(),
                 );

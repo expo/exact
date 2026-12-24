@@ -564,6 +564,8 @@ component App
         false,
         true,
         #[cfg(exact_dynamic_colours)]
+        false,
+        #[cfg(exact_dynamic_colours)]
         None,
     );
     assert_eq!(
@@ -577,6 +579,8 @@ component App
         session.snapshot(),
         search,
         false,
+        false,
+        #[cfg(exact_dynamic_colours)]
         false,
         #[cfg(exact_dynamic_colours)]
         None,
@@ -1205,4 +1209,35 @@ fn field_scheme_tracks_its_scope_across_window_and_local_changes() {
         assert_eq!(field.field_hints.unwrap().keyboard, 7);
         assert_eq!(field.caret_color, None);
     }
+}
+
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+#[test]
+fn caret_ink_tracks_the_composited_accent() {
+    let plan = compile_plan(
+        r##"component App:
+  state night = true
+  action flip:
+    night = !night
+  view:
+    column background-color=(night ? "#000" : "#fff") caret-color="AccentColorText":
+      input aria-label="Name" testId="name" appearance="none" accent-color="#0001"
+      button "Flip" press=flip testId="flip"
+"##,
+    );
+    let mut session =
+        Session::boot(&plan, 1, viewport(), Default::default(), FixedMeasure).unwrap();
+    let mut scene = Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let field = scene.by_test_id("name").unwrap();
+    let flip = scene.by_test_id("flip").unwrap();
+    assert_eq!(scene.nodes[&field].caret_color, Some(0xffffffff));
+    assert!(session.press(scene.revision, flip, scene.nodes[&flip].generation, 10));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.nodes[&field].caret_color, Some(0xff000000));
 }

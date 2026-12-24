@@ -138,19 +138,20 @@ fn caret_color(
     snapshot: &Snapshot,
     node: u32,
     dark: bool,
+    #[cfg(exact_dynamic_colours)] host_dark: bool,
     #[cfg(exact_dynamic_colours)] palette: Option<&crate::dynamic_colours::DynamicPalette>,
 ) -> Option<u32> {
     use exact_scene::ScopeCaret;
     let scope = caret_scope(snapshot, node)?;
     #[cfg(exact_dynamic_colours)]
     if scope.caret == ScopeCaret::Role as u32 {
-        use crate::dynamic_colours::{effective_accent_argb, resolve_role_argb, AccentTextSurface};
-        return resolve_role_argb(
+        return crate::dynamic_colours::resolve_ink(
+            snapshot,
+            node,
             exact_scene::ColourRole::of(scope.caret_light)?,
             dark,
+            host_dark,
             palette,
-            effective_accent_argb(snapshot, node, dark),
-            AccentTextSurface::Unbacked,
         );
     }
     (scope.caret == ScopeCaret::Rgba as u32).then(|| {
@@ -176,6 +177,7 @@ pub fn encode_field_hints(
     node: u32,
     dark: bool,
     seed_drop: bool,
+    #[cfg(exact_dynamic_colours)] _host_dark: bool,
     #[cfg(exact_dynamic_colours)] palette: Option<&crate::dynamic_colours::DynamicPalette>,
 ) {
     #[cfg(exact_native)]
@@ -242,6 +244,8 @@ pub fn encode_field_hints(
                     snapshot,
                     node,
                     dark,
+                    #[cfg(exact_dynamic_colours)]
+                    _host_dark,
                     #[cfg(exact_dynamic_colours)]
                     palette,
                 );
