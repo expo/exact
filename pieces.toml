@@ -442,6 +442,7 @@ grow = [
   [79, "The web keeps the caret's line in view when a focused textarea wraps its text anew. The browser reports no caret position in a textarea, so the script measures the line in a copy of the text."],
   [59, "Give fixed web panel tabs one Tab stop. On the Settings page in Navigation and Forms, the first Tab reached Items."],
   [11, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
+  [1, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -1590,6 +1591,7 @@ grow = [
   [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
   [16, "An iOS app can open a picker from full-screen page content or a painted popover on a sheet and receive the result on the originating page."],
   [19, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [71, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -2490,6 +2492,7 @@ grow = [
   [15, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [242, "Apps retain line heights assembled from optional values and shared action writes."],
   [272, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
+  [12, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -4634,6 +4637,7 @@ grow = [
   [37, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
   [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
   [62, "A dialog opened by an action gives the focus back to its button, focus stays inside an open dialog, and blur leaves any control."],
+  [76, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
@@ -5130,6 +5134,7 @@ grow = [
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [52, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
 ]
 
 [[piece]]
