@@ -105,6 +105,11 @@ impl<'a> Bundle<'a> {
         (locals.uses_intl, locals.native_intl.as_ref())
     }
 
+    /// Byte offset of a call whose argument failed the proof for this lookup.
+    pub fn unproved_input(&self, member_end: usize) -> Option<usize> {
+        self.locals.get()?.failed_inputs.get(&member_end).copied()
+    }
+
     /// Findings and trap offsets are relative to the segment.
     pub fn admit_segment(
         &self,
@@ -571,7 +576,7 @@ fn inspect(
         // `with (...)` creates dynamic object environments and is forbidden in ES modules.
         if matches!(&tok.kind, TokKind::Ident(id) if id == "with")
             && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokKind::LParen))
-            && !locals().names.contains(&(tok.start, tok.end))
+            && !bundle.locals().methods.contains(&(base + tok.start))
         {
             report.findings.push(Finding {
                 symbol: "with".into(),
@@ -1021,7 +1026,9 @@ fn inspect(
                 continue;
             }
 
-            if (is_foreign_global(name_str) && !locals().names.contains(&(tok.start, tok.end)))
+            if (is_foreign_global(name_str)
+                && !locals().names.contains(&(tok.start, tok.end))
+                && !bundle.locals().methods.contains(&(base + tok.start)))
                 || is_nondeterministic_global(name_str)
             {
                 let bare_assign_lhs = is_assignment_target(&tokens, i, i + 1);

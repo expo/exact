@@ -45,7 +45,6 @@ zod	.constructor	no	3	zod/v4/core/util.js	240@833:15 653@1091:96 654@1092:19
 zod	Function	default compile falls back, strict rethrows	1	zod/v4/core/compile.js	177@9997:27
 zod	Function	yes, allowsEval gates fast parsing	1	zod/v4/core/doc.js	33@2031:13
 zod	Function	yes, allowsEval catches the probe	1	zod/v4/core/util.js	228@824:13
-zod	[<dynamic>]	no, __export reads all[name]	1	generated	-@4:39
 zod	[<dynamic>]	no	15	zod/v4/classic/from-json-schema.js	118@14622:26 121@14624:20 216@14692:35 608@14869:56 812@14964:32 812@14964:46 818@14967:32 818@14967:46 828@14971:13 828@14971:43 828@14971:57 837@14976:13 837@14976:43 837@14976:57 842@14979:66
 zod	[<dynamic>]	no	4	zod/v4/classic/schemas.js	578@13717:84 1108@14162:19 1108@14162:40 1124@14175:26
 zod	[<dynamic>]	no	9	zod/v4/core/checks.js	28@1663:32 33@1666:31 46@1677:32 51@1680:31 87@1707:120 177@1765:48 454@1961:27 478@1978:82 482@1981:51
