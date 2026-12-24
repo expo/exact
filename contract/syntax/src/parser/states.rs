@@ -43,7 +43,11 @@ impl Parser<'_> {
                 id: "syntax-state",
                 message: format!(
                     "`{state}` is not a state Contract has; a state part is one of {}",
-                    STATES.iter().map(|s| format!("`:{s}`")).collect::<Vec<_>>().join(", ")
+                    STATES
+                        .iter()
+                        .map(|s| format!("`:{s}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
                 span,
             });
@@ -58,7 +62,9 @@ impl Parser<'_> {
         {
             return Err(SyntaxError {
                 id: "syntax-state",
-                message: format!("`{state}` stands alone: a state part names one state, never a combination"),
+                message: format!(
+                    "`{state}` stands alone: a state part names one state, never a combination"
+                ),
                 span,
             });
         }
