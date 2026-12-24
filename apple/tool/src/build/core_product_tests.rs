@@ -356,10 +356,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
     assert!(!mac.iter().any(|arg| arg.contains("exact_advisory")));
     assert!(mac.iter().any(|arg| arg.contains("exact_wall_clock")));
     assert!(mac.iter().any(|arg| arg.contains("exact_select_control")));
-    assert!(
-        !mac.iter().any(|arg| arg.contains("exact_live_options")),
-        "{mac:?}"
-    );
+    assert!(mac.iter().any(|arg| arg.contains("exact_live_options")));
     assert!(
         mac.iter().any(|arg| arg.contains("exact_bound_path")),
         "{mac:?}"

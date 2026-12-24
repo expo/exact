@@ -852,7 +852,7 @@ fn dynamic_recipe(
         (ios, "exact_grouped_rows"),
         (ios, "exact_section_reorder"),
         (true, "exact_select_control"),
-        (ios, "exact_live_options"),
+        (true, "exact_live_options"),
     ]));
     catalogue_flags(&mut flags, catalogue, images);
     if flags.contains(&"exact_native") {

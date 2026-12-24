@@ -1,0 +1,25 @@
+component App:
+  state choice = "Basic"
+  state types = ["Basic", "Cloze"]
+  state changes = 0
+  action choose(next: string):
+    choice = next
+    changes = changes + 1
+  action install:
+    types = ["Cloze", "Listening", "Basic"]
+  action remove:
+    types = ["Listening", "Basic"]
+  action expect:
+    choice = "Reading"
+  action arrive:
+    types = ["Listening", "Reading"]
+  view:
+    column:
+      select value=choice change=choose aria-label="Note type" testId="types":
+        for keyName in types key=keyName:
+          option keyName value=keyName
+      button "Install" press=install aria-label="Install"
+      button "Remove" press=remove aria-label="Remove"
+      button "Expect" press=expect aria-label="Expect"
+      button "Arrive" press=arrive aria-label="Arrive"
+      text `${choice} ${changes}` testId="log"

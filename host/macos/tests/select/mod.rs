@@ -14,6 +14,29 @@ fn choosing_a_pickup_location() {
 }
 
 #[test]
+#[ignore = "changes the options of a native pop-up button offscreen"]
+fn choices_follow_a_list_that_changes() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Types","id":"org.example.types"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("types.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-types-window"),
+        "Types",
+        include_str!("TypesWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "builds a range control and exercises native actions offscreen"]
 fn range_actions_follow_the_authored_step() {
     let app = tempfile::tempdir().unwrap();

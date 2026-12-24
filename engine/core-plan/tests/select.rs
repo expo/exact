@@ -35,7 +35,7 @@ fn select_checks_the_child_in_an_inactive_arm() {
                 && n.node_type == NodeType::Text as u8
         })
         .unwrap();
-    for host in [AppKit, AndroidCanvas, Gtk] {
+    for host in [AndroidCanvas, Gtk] {
         let result = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
         assert_eq!(
             result.missing.get("select.options"),
@@ -44,12 +44,17 @@ fn select_checks_the_child_in_an_inactive_arm() {
             result.missing
         );
     }
-    let report = DYNAMIC.admit_on(UIKit, &plan, |_, _| {}).unwrap();
+    for host in [UIKit, AppKit] {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        if FIXED_ONLY {
+            assert_eq!(report.missing.get("select.options"), Some(&1));
+        } else {
+            assert!(report.missing.is_empty(), "{:?}", report.missing);
+        }
+    }
     if FIXED_ONLY {
-        assert_eq!(report.missing.get("select.options"), Some(&1));
         return;
     }
-    assert!(report.missing.is_empty(), "{:?}", report.missing);
     plan.regions[1].parent = Some(select);
     let mut sites = Vec::new();
     let admission = DYNAMIC

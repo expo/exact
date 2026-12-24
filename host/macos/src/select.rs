@@ -213,7 +213,7 @@ selection_flags! {
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         date_picker: true derived(base.day_picker || base.time_picker),
         select_control: true from exact_core_link::plan_uses_select(plan),
-        live_options: false,
+        live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
         switch_control: false,
         grouped_rows: false,
         section_reorder: false,
