@@ -154,11 +154,7 @@ impl Session {
         let mut gestures = Vec::new();
         let ids = self.whole_entries(&mut gestures);
         #[cfg(all(exact_native, exact_dialogs))]
-        {
-            let mut covered = std::mem::take(&mut self.cover_roots);
-            self.follow_windows(None, true, &mut covered);
-            self.cover_roots = covered;
-        }
+        self.follow_all_windows();
         self.encode_nodes(rev, generation, true, None, &[], &[], &ids, &gestures, &[]);
     }
 

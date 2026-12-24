@@ -184,6 +184,13 @@ impl crate::Session {
         moved
     }
 
+    /// Follow every window once more, for a delta that repeats the whole scene.
+    pub(crate) fn follow_all_windows(&mut self) {
+        let mut covered = std::mem::take(&mut self.cover_roots);
+        self.follow_windows(None, true, &mut covered);
+        self.cover_roots = covered;
+    }
+
     fn route_sheet(&self, page: u32, generation: u32) -> Option<&RouteSheet> {
         if !ENABLED {
             return None;
