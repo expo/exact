@@ -30,8 +30,10 @@ fn t_uses_the_launch_place_and_tracks_changes_to_the_resolved_table() {
     assert_eq!(text(&base, "first"), "No placeholders");
     assert_eq!(text(&base, "greeting"), "Hello, Ada!");
 
+    let mut launch = place("de");
+    launch.preferred_languages = vec!["de".into(), "fr-CA".into()];
     let mut session = admitted
-        .boot_with_facts(2, Default::default(), "/", 0., Some(place("fr-CA")))
+        .boot_with_facts(2, Default::default(), "/", 0., Some(launch))
         .unwrap();
     assert_eq!(text(&session, "first"), "Sans paramètres");
     assert_eq!(text(&session, "greeting"), "Bonjour, Ada !");

@@ -322,6 +322,7 @@ impl WallTime {
 pub struct Place {
     /// BCP 47, the device's first preferred language.
     pub locale: String,
+    /// Ordered language preferences for catalog lookup. Empty uses `locale`.
     pub preferred_languages: Vec<String>,
     /// IANA, the device's current zone.
     pub time_zone: String,

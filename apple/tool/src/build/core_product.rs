@@ -508,11 +508,11 @@ impl Selected {
             let localized = self.config.localized
                 || self.is_dynamic_core()
                 || archive.is_some_and(|a| a.localized);
-            *registry += "private let wallClockNotifications: [Notification.Name] = [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange";
+            *registry += "@MainActor private var wallClockNotifications: [Notification.Name] { [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange";
             if localized {
                 *registry += ", NSLocale.currentLocaleDidChangeNotification";
             }
-            *registry += "]\n";
+            *registry += "] }\n";
             *registry += include_str!("../../../swift/WallClock.swift");
         }
     }
