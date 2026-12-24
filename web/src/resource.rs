@@ -488,6 +488,7 @@ impl<'a> NodeContext<'a> {
         }
         let default_css = crate::projection::nodes::default_css(
             NodeType::from_wire(node.node_type).ok_or("node kind beyond the schema")?,
+            tag,
             mode::style(plan, &node, StyleId::OverflowY).is_some(),
         );
         if !default_css.is_empty() {
