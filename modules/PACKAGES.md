@@ -13,8 +13,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement.
 
 - Standalone iOS, Android and macOS apps without collections can call
-  [`openBrowser`](#exactin-app-browser) from a button press. On iOS,
-  the app must also omit Canvas drawers and `worlds`.
+  [`openBrowser`](#exactin-app-browser) from a button press. On iOS
+  and macOS, the app must also omit `worlds`. On iOS, it must also omit
+  app-defined Canvas drawers.
 - Standalone iOS, macOS and Android apps without collections can record
   audio and read the level with [`@exact/media`](#exactmedia).
   On iOS this requires an app without Canvas drawers or `worlds`.
@@ -26,7 +27,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
   `scheduleLocal`. On Linux, omit the app worker, `host.linux.updates`
   and `host.linux.drawing`.
 
-Standalone macOS apps and standalone iOS apps without collections, Canvas drawers or `worlds` can display a [map](#exactmaps) with MapKit or [translate text](#exacttranslation) on the device.
+Standalone macOS apps without collections can display a [map](#exactmaps)
+with MapKit and [translate text](#exacttranslation) on the device. On iOS,
+the app must also omit Canvas drawers and `worlds`.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target.
@@ -322,8 +325,16 @@ All five targets refuse the listener operations.
 
 Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
 `map` displays a MapKit view. It needs no API key or location permission.
-For the iOS simulator, build a standalone app with `exact build ios --sdk simulator`.
-The prebuilt host used by `exact dev ios` cannot load the map provider.
+On a Mac with Xcode, run `exact dev ios` to try the map in the iOS
+simulator. Exact links the app again on every save. The command stops if
+the app uses a feature that this preview cannot link, such as an HTTP data
+source, `app.ts`, `share_target`, `dataActor`, `frame_health` in `"core"`
+mode, an associated domain or background audio. For these, build a
+[standalone Simulator app](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
+from a clone of Exact. The
+[simulator build plan](AUTHORING.md#build-for-a-phone) lists other features
+that prevent linking.
+
 Other targets refuse any import from `@exact/maps`, including a type alone.
 To draw routes and areas under tappable markers on the web,
 [install the app-owned maps view](AUTHORING.md#draw-routes-and-areas-on-the-web).

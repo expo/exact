@@ -143,6 +143,7 @@ mod session_archive;
 use session_archive::SessionArchive;
 pub(crate) mod share_target;
 pub(crate) mod sharing;
+mod swift_flags;
 mod swift_hooks;
 mod swift_link;
 #[cfg(test)]
@@ -151,6 +152,8 @@ pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_s
 pub use publication::{build_app_with_launch_audit, outcome};
 use publication::{launch_link, worlds};
 pub use scene_headers::scene_headers;
+pub(crate) use swift_flags::swift_args;
+use swift_flags::*;
 pub(crate) use swift_hooks::is_gesture_commit;
 pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
@@ -163,44 +166,7 @@ pub mod resident;
 pub mod seed_patches;
 mod vectors;
 pub mod wakelock;
-const SWIFT_OPTIMIZATION: &str = "-Osize";
 
-pub(crate) fn swift_args<'a>(
-    option: &'static str,
-    values: impl IntoIterator<Item = &'a str> + 'a,
-) -> impl Iterator<Item = String> + 'a {
-    values
-        .into_iter()
-        .flat_map(move |value| [option.to_owned(), value.to_owned()])
-}
-
-fn frameworks(media: bool, core_text: bool) -> impl Iterator<Item = String> {
-    let names = selected([
-        (true, "UIKit"),
-        (true, "QuartzCore"),
-        (true, "Security"),
-        (media, "AVFoundation"),
-        (media, "CoreMedia"),
-        (core_text, "CoreText"),
-    ]);
-    swift_args("-framework", names)
-}
-
-fn selected<'a>(flags: impl IntoIterator<Item = (bool, &'a str)>) -> impl Iterator<Item = &'a str> {
-    flags
-        .into_iter()
-        .filter_map(|(enabled, flag)| enabled.then_some(flag))
-}
-
-fn swift_defines<const N: usize>(flags: [(bool, &'static str); N]) -> impl Iterator<Item = String> {
-    swift_args("-D", selected(flags))
-}
-
-const SWIFT_IMAGES: &[&str] = &["-Xcc", "-DIMAGES"];
-const SWIFT_VECTORS: &[&str] = &["-Xcc", "-DVECTORS"];
-const SWIFT_NATIVE_HINTS: &[&str] = &["-Xcc", "-DNATIVE_HINTS"];
-const SWIFT_SCENE_ADMISSION: &[&str] = &["-Xcc", "-DSCENE_ADMISSION"];
-const SWIFT_OBSERVATION: &[&str] = &["-D", "OBSERVATION"];
 enum BuildAction<'a> {
     Compile,
     Link,
@@ -424,8 +390,10 @@ fn build_at(
         Some((compiled, bytes, vector_data))
     };
     // Account apps dispatch through the door. Their view is never a Session pointer.
-    let ibex_carrier = origin.is_none() && app_bytecode.is_some();
-    let app_http = ibex_carrier && app_http(app_bytecode.as_deref());
+    // A shared host links both before it has seen an app's code.
+    let live = resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
+    let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
     own.config.app_http = app_http;
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
@@ -676,6 +644,9 @@ fn build_at(
         keyboard_host = hooks.field || fold_env || hooks.native_views;
         hooks.padded_fields = hooks.field && enabled(selection::field_insets);
         let textarea = hooks.field && enabled(selection::textarea);
+        hooks.field_decorations = own.config.field_decorations;
+        hooks.decoration_checks =
+            simulator && app == "field-decorations" && hooks.field_decorations;
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
