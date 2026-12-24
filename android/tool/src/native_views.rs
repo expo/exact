@@ -260,7 +260,7 @@ fn recording(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     let root = app.canonicalize().map_err(|e| e.to_string())?;
-    let packages = plan.package_extensions();
+    let packages = local::native_packages(plan)?;
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
         libraries::Libraries::for_app(&root)?
     } else {
@@ -297,7 +297,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
     let config = crate::hybrid_verify::app_config(app)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
     let min_sdk = crate::hybrid_verify::minimum_sdk(&config, world.is_some())?;
-    let packages = plan.package_extensions();
+    let packages = local::native_packages(plan)?;
     let mut providers = String::new();
     let mut views = String::new();
     let mut calls = String::new();
