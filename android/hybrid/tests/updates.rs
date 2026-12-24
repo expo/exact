@@ -25,7 +25,7 @@ fn outside_input(source: &str) -> Option<&'static str> {
         "getProperty",
         "getenv",
         "Settings.",
-        "external",
+        "External",
         "registerReceiver",
     ]
     .into_iter()
