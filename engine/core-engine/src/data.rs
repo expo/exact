@@ -1025,8 +1025,15 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let ty = session
                     .call_type(cap.record)
                     .expect("live source signature");
+                let bounded = |room| exact_plan::Value::from_bytes_bounded(&bytes, room);
                 let decoded = match session.call_page_budget(cap.record) {
-                    Some(room) => exact_plan::Value::from_bytes_bounded(&bytes, room),
+                    Some(room) => match bounded(room) {
+                        // A carrier explains a wrong type in a short string, bare or as a
+                        // present option. That reason needs no room on the page.
+                        Ok(None) => bounded((1, 512))
+                            .map(|v| v.filter(|value| !value.conforms(&self.plan, ty))),
+                        decoded => decoded,
+                    },
                     None => exact_plan::Value::from_bytes(&bytes).map(Some),
                 };
                 match decoded.transpose() {
