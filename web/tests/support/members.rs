@@ -69,8 +69,9 @@ fn version_arms(page: &str, code: &str) -> BTreeMap<String, BTreeSet<String>> {
             continue;
         };
         let names = match names.strip_prefix(" in ") {
-            // The arms that share a list stand in a table.
+            // The arms that share a list stand in a table, which a shared module can declare.
             Some(table) => {
+                let table = table.rsplit('.').next().unwrap();
                 let (_, table) = page
                     .split_once(&format!("{table}={{__proto__:null,"))
                     .unwrap_or_else(|| panic!("no table of arms {table} in {code}"));
