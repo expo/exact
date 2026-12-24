@@ -608,6 +608,12 @@ component App:
             }
         }
         let mut expected = positive.clone();
+        if host == AdmissionHost::UIKit
+            && cfg!(any(not(exact_core_product), exact_native))
+            && support::VIDEO_POLICY
+        {
+            expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
+        }
         if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
         }
