@@ -1642,6 +1642,7 @@ grow = [
   [184, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
   [25, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [235, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [2, "Record a front-camera take with microphone audio on iOS. Write both tracks to one MP4 on the capture clock."],
 ]
 
 [[piece]]
