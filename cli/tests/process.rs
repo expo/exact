@@ -6,6 +6,8 @@
 mod android;
 #[path = "process/android_host_pack.rs"]
 mod android_host_pack;
+#[path = "process/stdin.rs"]
+mod stdin;
 #[path = "process/windows.rs"]
 mod windows;
 
@@ -634,7 +636,7 @@ test "Fail one query":
         "title: string, summary: string",
         "summary: string, title: string",
     );
-    refuse(&swapped, "field order");
+    refuse(&swapped, "Rust inputs changed");
     fs::write(app.join("rust/src/lib.rs"), "").unwrap();
     refuse(source, "Rust inputs changed");
 }

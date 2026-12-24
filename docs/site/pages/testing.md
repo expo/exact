@@ -65,6 +65,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
 | `back` | Goes Back, as the platform's Back does. |
 | `reload` | Reloads the app on the same storage. |
+| `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending, then delivers them. |
 | `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. |
 | `expect text "id" == "…"` | Checks the text the node shows. |
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
@@ -81,6 +82,31 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 For each photo, `pick` supplies a file handle, name, media type and byte count. Opening or decoding the photo requires a host.
 
 The [authored test reference](../../@main/contract/reference/docs/contract-grammar.md#authored-tests) lists every step and which commands run it. `exact test` names the step when it cannot run one without a host.
+
+## Press Save while a send is pending
+
+If a button uses `disabled=pending(saved)`, a local function can finish
+before the test gets to the second tap. Put `defer send saved` before the
+first tap. In `send saved = save()`, `saved` names the mutation and `save`
+names the function. The function runs as usual.
+
+```contract-test
+test "a second press while sending sends nothing":
+  defer send saved
+  tap "save"
+  clock settle
+  expect disabled "save"
+  tap "save" expect refusal
+  expect sent save times == 1
+  release send saved
+  expect enabled "save"
+```
+
+In hostless `exact test` and `exact verify`, the mutation stays pending
+and its `then` action waits. `clock settle` lets other work finish.
+`exact test --json` lists the held reply counts by line and slot in
+`held_sends`. Release delivers each live reply in the order it became
+ready. A reload clears the deferral and discards its replies.
 
 ## Answer a source or module
 
@@ -127,6 +153,34 @@ account answer only. It does not contact a provider, switch stores or
 supply a bearer token. Use `answer fetch` for API data. Without an
 override, `exactAccount` returns signed out, `exactSignIn` returns
 cancelled and `exactSignOut` succeeds.
+
+If `exact verify` reports `requests` as unknown and asks for a named
+failure view, give each failed call its own visible message and test ID.
+In release Notes, add these two guards inside the outer `column`, before
+the sign-in button. The verifier can then replay each failure and check
+that its message appears.
+
+```text
+if failed(account):
+  text "Account unavailable" role="status" testId="account-failed"
+if failed(signInAttempt):
+  text "Sign-in unavailable" role="status" testId="sign-in-failed"
+```
+
+To exercise both messages in `exact test`, fail one call in each case.
+
+```contract-test
+test "Account fails":
+  at "/"
+  fail call "exactAccount" as unavailable times 1
+  expect tree has "account-failed"
+
+test "Sign-in fails":
+  at "/"
+  fail call "exactSignIn" as unavailable times 1
+  tap "sign-in"
+  expect tree has "sign-in-failed"
+```
 
 ## Set up a test server
 
@@ -294,14 +348,19 @@ The browser opens `/` by default. If several mounted elements share a test ID, E
 | `at "/notes/1"` | Put this first to choose the launch URL. The app must accept the URL, present a frame and agree with the browser’s address. The same checks apply to `/`. |
 | `tap "id"` | The center must be in the viewport and hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. Exact does not scroll it into view. |
 | `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. |
+| `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. |
+| `expect tree has "id"`, `expect tree missing "id"` | The target must be mounted or absent respectively. |
+| `remember screenshot`, `expect screenshot` | [Compare two crops](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) of the presented page. Each reference stays in memory for one test. |
 | `back` | The browser must reach the previous history entry from this publication and present its URL. An empty history fails. |
 | `expect text "id" == "…"` | Exact checks the mounted target and reads its text in one observation of the presented page. For an input or text area it reads the current field value. For other targets it joins the text in tree order. A missing target fails even for `""`. A password field reports only whether it has a value. Comparing a password or the text of a container with any field in its mounted or declared subtree gives `unknown`. |
 
-After input and before reading text, Exact waits two animation frames for a stable, presented revision. It repeats that wait up to eight times if the revision changes or presentation is pending. It never retries a comparison until the expected text appears.
+After input and before each observation, Exact waits two animation frames for a stable, presented revision. It repeats that wait up to eight times if the revision changes or presentation is pending. It never retries a comparison until the expected text appears.
 
 If a step starts loading a local `app.ts` module, Exact waits for the module and its relative imports before checking the frames. You can assert the result of a synchronous mutation on the next line. Asynchronous calls and timers can still be pending. The test browser withholds HTTP replies.
 
-Every other step makes the whole case `unknown`. This includes modified and point taps, other gestures, drag and drop, keys, clipboard operations, appends, pickers, authorization, refusal checks, launch settings other than `at`, device and keyboard changes, data and clock controls, requests and fixture replies, reload, close, screenshots, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
+For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
+
+Every other step makes the whole case `unknown`. This includes modified and point taps, other gestures, drag and drop, other key sequences, clipboard operations, appends, pickers, authorization, refusal checks, launch settings other than `at`, device and keyboard changes, data and clock controls, requests and fixture replies, reload, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
 Each case rebuilds the site and starts a browser. On a shared Mac, the release CLI took 3.28 to 3.74 seconds per case across five runs that read the last row of a 79,472-node example. Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
 

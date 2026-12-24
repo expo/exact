@@ -37,7 +37,7 @@ pub(crate) fn cold_component_key(
     node: &SsrNode<'_>,
     site: exact_plan::NodesId,
 ) -> Option<exact_kernel_style::PropValue> {
-    use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
+    use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Fill, Row};
     if plan.route_splits.is_empty()
         || node.props.str(PropId::NavigationKey).is_some()
         || crate::mode::parent(plan, &plan.node(site)).is_some()
@@ -56,6 +56,7 @@ pub(crate) fn cold_component_key(
                     .then(|| id.to_string().into());
             }
             Row(..) => return None,
+            Fill(..) => {}
         }
     }
     None
@@ -178,6 +179,27 @@ pub(crate) fn has_resizable(plan: &Plan) -> bool {
     plan.route_splits.iter().any(|s| s.max_pane > s.min_pane)
 }
 
+/// Keep the dividers, which are no rows, when the row patch reads its children.
+pub(crate) fn keep_rails(dom: &mut String) -> Result<(), String> {
+    // A style write clears the measured widths. A layout read before the
+    // commit would then clamp a strip against the default divider position.
+    dom.before("if(row.text!==undefined){", "routeSplitRestore(node);")?;
+    let record = "old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);";
+    if dom.contains(record) {
+        dom.before(record, "if(n.dataset.routeSplitRail===undefined)")?;
+    } else {
+        dom.patch(
+            "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
+            "const old=new Map(Array.from(parent.children).filter(n=>n.dataset.routeSplitRail===undefined).map(n=>[n.dataset.k,n]));",
+        )?;
+    }
+    dom.after(
+        "for(const row of rows){",
+        "while(cursor&&cursor.dataset.routeSplitRail!==undefined)cursor=cursor.nextElementSibling;",
+    )?;
+    Ok(())
+}
+
 fn has_declaration(plan: &Plan) -> bool {
     crate::plan::has_prop(plan.bindings.iter(), PropId::NavigationSplit)
 }
@@ -293,17 +315,6 @@ fn min_query(plan: &Plan) -> String {
     format!("(min-width:{min_px}px)")
 }
 
-fn is_ancestor_route(plan: &Plan, anc: usize, mut cur: usize) -> bool {
-    while let Some(parent) = plan.routes.get(cur).and_then(|r| r.parent) {
-        let p = parent.0 as usize;
-        if p == anc {
-            return true;
-        }
-        cur = p;
-    }
-    false
-}
-
 // A cold list cannot carry HTML inert because it may open wide. Where CSS
 // interactivity is unavailable, hide focus targets without expanding rows
 // or columns that the table layout has collapsed.
@@ -375,7 +386,8 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         for parent in &plan.route_splits {
             for child in &plan.route_splits {
                 if parent.route != child.route
-                    && is_ancestor_route(plan, parent.route.0 as usize, child.route.0 as usize)
+                    && super::declared_ancestors(plan, child.route.0 as usize)
+                        .any(|i| i == parent.route.0 as usize)
                 {
                     let entry = &mut by_min.entry(threshold(child)).or_default().nested;
                     let tuple = (parent.width, threshold(parent), child.width);
@@ -559,7 +571,8 @@ fn cold_decl_split_info(
             if column < 2
                 && previous == owner
                 && previous.is_some_and(|prev| {
-                    split_for(prev).is_some() && is_ancestor_route(plan, prev, index)
+                    split_for(prev).is_some()
+                        && super::declared_ancestors(plan, index).any(|i| i == prev)
                 })
             {
                 column += 1;
