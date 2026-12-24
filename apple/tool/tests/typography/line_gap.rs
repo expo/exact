@@ -94,8 +94,8 @@ fn a_font_line_gap_reaches_every_line_but_an_editor_s() {
         (WORKER, "offer == 0 && offer.sign == .plus", "offer == 0", "FAIL: off-main: latin"),
         (
             LABELS,
-            "minimum ? width : Float(ceil(measured.width))",
-            "Float(ceil(measured.width))",
+            "minimum ? width : Float(measured.width)",
+            "Float(measured.width)",
             "FAIL: main thread: a clamp that hides it",
         ),
     ] {

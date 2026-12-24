@@ -57,7 +57,7 @@ final class TextMeasurementResources {
     sizing.attributedText = nil
     let h = Float(measured.height)
     return ExactSceneMetrics(
-      width: width == 0 ? fitted : Float(ceil(measured.width)), height: h,
+      width: ceil(width == 0 ? fitted : Float(measured.width)), height: h,
       baseline: clampBaseline(baseline, height: h))
   }
 }

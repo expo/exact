@@ -164,7 +164,7 @@ final class TextMeasurementResources {
     label.attributedText = nil
     let mh = Float(measured.height)
     return ExactSceneMetrics(
-      width: minimum ? width : Float(ceil(measured.width)), height: mh,
+      width: ceil(minimum ? width : Float(measured.width)), height: mh,
       baseline: clampBaseline(baseline, height: mh))
   }
 }
