@@ -1218,8 +1218,8 @@ pub(super) fn text_needs_link(
 }
 
 /// Each text that joins the length `binding` returns, from its own code, a derive or a value
-/// kept in state, whether it is the whole length and whether it comes through state or a derive
-/// that the same code tests.
+/// kept in state, whether it is the whole length and whether a guard can keep it out: it comes
+/// through state, or conditional code loads a derive that chooses it.
 pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String, bool, bool)> {
     use exact_plan::{bytes::Reader, Opcode, SlotsId, StrId};
     let mut out = BTreeSet::new();
@@ -1231,22 +1231,21 @@ pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String
         }
         let code = plan.code_at(expr);
         let mut reader = Reader::new(&code);
-        let mut tested = BTreeSet::new();
         while let Ok((op, args)) = exact_core_eval::instruction(&mut reader) {
             let at = reader.position();
             if !matches!(op, Opcode::Str | Opcode::LoadDerive | Opcode::LoadSlot) {
                 continue;
             }
             let Some(alone) = joins(&code, at, slot) else {
-                tested.extend((op == Opcode::LoadDerive).then_some(args[0]));
                 continue;
             };
             let whole = whole && alone;
             let id = args[0] as u32;
             match op {
                 Opcode::LoadDerive => {
-                    let kept = kept || tested.contains(&args[0]);
-                    next.push((plan.derives[id as usize].body, None, whole, kept));
+                    let body = plan.derives[id as usize].body;
+                    let kept = kept || branches(&code) && branches(&plan.code_at(body));
+                    next.push((body, None, whole, kept));
                 }
                 Opcode::LoadSlot => {
                     next.push((plan.slot(SlotsId(id)).init, None, whole, true));
@@ -1258,6 +1257,13 @@ pub(super) fn open_texts(plan: &Plan, binding: &BindingsRow) -> BTreeSet<(String
         }
     }
     out
+}
+
+fn branches(code: &[u8]) -> bool {
+    use exact_plan::Opcode::{JumpIfFalse, JumpIfNone};
+    let mut reader = exact_plan::bytes::Reader::new(code);
+    std::iter::from_fn(|| exact_core_eval::instruction(&mut reader).ok())
+        .any(|(op, _)| matches!(op, JumpIfFalse | JumpIfNone))
 }
 
 /// Whether the value loaded before `at` alone makes the result, or what the code stores in

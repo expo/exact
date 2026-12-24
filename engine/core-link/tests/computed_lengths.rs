@@ -44,7 +44,7 @@ fn refusals(plan: &exact_plan::Plan) -> Vec<String> {
         assert_eq!(reported.is_empty(), emitted.is_ok(), "{emitted:?}");
         assert!(reported
             .iter()
-            .flat_map(|refusal| &refusal.sites)
+            .filter_map(|refusal| refusal.sites.first())
             .eq(&sites));
     }
     assert_eq!(ios.is_ok(), sites.is_empty());
@@ -235,7 +235,7 @@ fn a_calculation_with_a_reader_stays_linked() {
 
 /// A length can wait until the state holds a size, so its other texts are no lengths.
 #[test]
-fn a_derive_that_the_length_tests_is_not_refused() {
+fn a_text_that_a_guarded_derive_chooses_is_not_refused() {
     for text in ["space.sm", UNHELD, "min(1rem, 17px)", "(none)"] {
         for (value, live) in [
             (
@@ -243,9 +243,13 @@ fn a_derive_that_the_length_tests_is_not_refused() {
                 "`${n}px`",
             ),
             ("(size.length > 5 ? \"8px\" : size)", "`${n}px`"),
+            ("(n == 0 ? \"8px\" : size)", "`${n}px`"),
+            ("(wide ? \"8px\" : size)", "`${n}px`"),
             ("(size.length > 5 ? \"8px\" : `${size}px`)", "`${n}`"),
         ] {
-            let derive = format!("  derive size = n == 0 ? \"{text}\" : {live}\n");
+            let derive = format!(
+                "  derive size = n == 0 ? \"{text}\" : {live}\n  derive wide = size == \"{text}\"\n"
+            );
             let plan = compile(value, "padding-top", &derive, "");
             assert_eq!(refusals(&plan), [""; 0], "{value}");
         }

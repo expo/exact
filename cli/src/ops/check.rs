@@ -570,13 +570,10 @@ pub(super) fn check_source(
         let previous = findings.len();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {
             let ranges = admit::refusal_ranges(&ctx, key.as_deref(), &sites);
-            let reported =
-                admit::reported_host_style(&findings[..previous], key.as_deref(), &ranges);
-            // The longhands of a shorthand point to one declaration.
-            let finding = admit::host_finding(message, key, hint, ranges);
-            if !reported && (finding.range.is_none() || !findings[previous..].contains(&finding)) {
-                findings.push(finding);
+            if admit::reported_host_style(&findings[..previous], key.as_deref(), &ranges) {
+                return;
             }
+            findings.push(admit::host_finding(message, key, hint, ranges));
         };
         if host == "linux" {
             if !is_origin {

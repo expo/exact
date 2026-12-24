@@ -575,27 +575,36 @@ pub(super) fn length_refusals(
                         })
             })
     };
-    let mut refused = BTreeMap::<_, (BTreeSet<_>, BTreeSet<_>)>::new();
+    let mut refused = BTreeMap::<_, (String, BTreeSet<_>)>::new();
     for (index, node) in (0..).zip(p.nodes.iter()) {
         for id in node.bindings.iter() {
             let b = p.binding(id);
             if length(&b) && unread(&b) {
                 let entry = refused.entry((index, b.expr.offset, b.expr.len));
-                let (names, sites) = entry.or_default();
-                names.extend(b.style_id().map(|id| id.name().replace('_', "-")));
+                let (_, sites) = entry.or_insert_with(|| (length_message(p, &node, &b), [].into()));
                 sites.insert(AdmissionSite::NodeBinding(exact_plan::NodesId(index), id));
             }
         }
     }
-    refused.into_values().map(|(names, sites)| {
-        let names = names.into_iter().collect::<Vec<_>>().join(", ");
-        PresenterRefusal {
+    refused
+        .into_values()
+        .map(|(message, sites)| PresenterRefusal {
             key: COMPUTED.into(),
-            message: format!("The product cannot read a length computed for {names}."),
+            message,
             repair: LENGTH_REPAIR.into(),
             sites,
-        }
-    })
+        })
+}
+
+/// Name every length of `node` that shares the code of `b`, as the longhands of a shorthand do.
+fn length_message(p: &Plan, node: &exact_plan::NodesRow, b: &BindingsRow) -> String {
+    let shared = node.bindings.iter().map(|id| p.binding(id));
+    let names: BTreeSet<_> = shared
+        .filter(|other| other.expr == b.expr)
+        .filter_map(|other| Some(other.style_id()?.name().replace('_', "-")))
+        .collect();
+    let names = names.into_iter().collect::<Vec<_>>().join(", ");
+    format!("The product cannot read a length computed for {names}.")
 }
 
 /// Check that the product can read every computed length.
@@ -606,7 +615,8 @@ pub(super) fn require_lengths(
 ) -> Result<(), String> {
     let mut unread = Vec::new();
     for refusal in length_refusals(p, parse) {
-        gaps.extend(refusal.sites.into_iter().map(|site| (COMPUTED, site)));
+        // `paint_refusal` names the other properties of the declaration.
+        gaps.extend(refusal.sites.first().map(|site| (COMPUTED, *site)));
         unread.push(format!("{} {}", refusal.message, refusal.repair));
     }
     unread.is_empty().then_some(()).ok_or(unread.join(" "))
@@ -641,6 +651,14 @@ pub fn paint_refusal(p: &Plan, gaps: &[PaintGap]) -> (String, &'static str) {
     if !gaps.is_empty() && gaps.iter().all(|(key, _)| *key == FILTER_VALUE) {
         let message = format!("UIKit received an unsupported filter value. {UIKIT_FILTER_REPAIR}");
         return (message, UIKIT_FILTER_REPAIR);
+    }
+    if let [(COMPUTED, NodeBinding(node, id))] = gaps {
+        let (node, b) = (p.nodes.get(node.0 as usize), p.binding(*id));
+        let length = b.style_id().is_some_and(super::style::is_length);
+        if let Some(node) = node.filter(|_| length) {
+            let message = length_message(p, &node, &b);
+            return (format!("{message} {LENGTH_REPAIR}"), LENGTH_REPAIR);
+        }
     }
     let fields = gaps
         .iter()
