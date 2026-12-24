@@ -517,6 +517,11 @@ has_color_scheme=0
 has_accent_color=0
 has_caret_color=0
 has_images=0
+has_image_events=0
+case "$3" in
+    image) has_images=1 ;;
+    image-events) has_images=1; has_image_events=1 ;;
+esac
 has_fonts=0
 has_font_typography=0
 has_text_box=0
@@ -598,6 +603,21 @@ echo "$stub_gestures $rustflags"
             names.map(|name| flags.split_whitespace().any(|arg| arg == name)),
             expected,
             "{profile} {assets}"
+        );
+    }
+    for assets in ["image", "image-events"] {
+        let out = select("release", "text_root=0", "gestures=0", assets, plain);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert!(flags.contains("--cfg exact_core_product "));
+        assert!(flags.contains("--cfg exact_canvas_images "));
+        assert_eq!(
+            flags.contains("--cfg exact_android_image_events "),
+            assets == "image-events"
         );
     }
     for (root, gestures, backdrop, key) in [

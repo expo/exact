@@ -35,14 +35,9 @@ internal class ImageMount(node: SceneNode, private val sceneGeneration: Int) {
         return node.inputToken === token
     }
 
-    fun target(key: ImageCacheKey?, cachedFailure: Boolean = false): ImageRequest? {
+    fun target(key: ImageCacheKey?): ImageRequest {
         val old = request
-        if (old != null && old.key == key) {
-            val kind = old.kind.get()
-            if (kind == 0) return old
-            if (kind == IMAGE_LOAD || cachedFailure) return null
-        }
-        // A retry or a cached success supersedes a queued failure, even at the same size.
+        if (old != null && old.key == key) return old
         return ImageRequest(this, key).also { request = it }
     }
 }
@@ -91,10 +86,15 @@ internal class ImageResults(
         return !posting && ready.isNotEmpty()
     }
 
-    fun complete(request: ImageRequest, loaded: Boolean) {
-        if (request.kind.compareAndSet(0, if (loaded) IMAGE_LOAD else IMAGE_ERROR)) {
-            ready.add(request)
+    fun complete(request: ImageRequest, loaded: Boolean): Boolean {
+        // Repeated misses keep the queued error until a retry decodes the same bitmap.
+        val first = if (loaded) {
+            request.kind.getAndSet(IMAGE_LOAD) == 0
+        } else {
+            request.kind.compareAndSet(0, IMAGE_ERROR)
         }
+        if (first) ready.add(request)
+        return first
     }
 
     fun flush() {
@@ -138,9 +138,8 @@ open class ImageEventHost {
     internal fun flushTargets() = results?.flush()
 
     internal fun reportCached(spec: ImageDemandSpec?, key: ImageCacheKey?, loaded: Boolean): Boolean {
-        val request = spec?.mount?.target(key, cachedFailure = !loaded) ?: return false
-        results?.complete(request, loaded)
-        return true
+        val request = spec?.mount?.target(key) ?: return false
+        return results?.complete(request, loaded) == true
     }
 
     internal fun finishFlight(flight: ImageStore.Flight): Boolean = synchronized(flight) {
@@ -168,7 +167,10 @@ internal open class FlightTargets {
     internal fun report(results: ImageResults): Boolean {
         val targets = listeners ?: return false
         listeners = null
-        for (request in targets.values) results.complete(request, request.key in decoded)
-        return true
+        var queued = false
+        for (request in targets.values) {
+            if (results.complete(request, request.key in decoded)) queued = true
+        }
+        return queued
     }
 }

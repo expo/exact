@@ -8,6 +8,8 @@ import exact.android.images.ImageResults
 import exact.android.images.ImageStore
 import java.awt.image.BufferedImage
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -57,22 +59,28 @@ internal object ImageEventsTest {
                 delivered.add("$rev/${mount.id}/${mount.generation}/${request.kind.get()}")
                 pending.addLast(settle)
             }
-            fun show(vararg nodes: Pair<Int, String>, generation: Int = 1, transparentParent: Boolean = false) {
-                scene.revision++
-                val old = scene.nodes.toMap()
-                scene.nodes.clear()
-                scene.imageNodesByUrl.clear()
+            fun show(
+                vararg nodes: Pair<Int, String>,
+                generation: Int = 1,
+                transparentParent: Boolean = false,
+                renewed: Int? = null,
+            ) {
+                val buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
+                buf.putLong(scene.revision + 1).putInt(1).put(1)
+                buf.putInt(nodes.size)
+                for ((id, _) in nodes) buf.putInt(id)
+                buf.putInt(0) // removals
+                if (renewed == null) buf.putInt(0) else buf.putInt(1).putInt(renewed)
+                buf.putInt(nodes.size)
                 for ((id, url) in nodes) {
-                    scene.nodes[id] = SceneNode(id).also {
-                        it.inputToken = old[id]?.inputToken
-                        it.kind = KIND_IMAGE
-                        it.generation = generation
-                        it.imageUrl = url
-                        it.width = 32f
-                        it.height = 32f
-                    }
-                    scene.imageNodesByUrl.getOrPut(url) { linkedSetOf() }.add(id)
+                    buf.putInt(id).put((MASK_GEOM or MASK_META_STR).toByte())
+                    buf.putInt(generation).put(KIND_IMAGE.toByte()).put(0).putInt(0).putInt(0)
+                    buf.putFloat(0f).putFloat(0f).putFloat(32f).putFloat(32f).put(0)
+                    val source = url.toByteArray()
+                    buf.putInt(0).putInt(0).putInt(source.size).put(source).putInt(0).put(0)
                 }
+                repeat(4) { buf.putInt(0) } // gesture and reorder tables
+                scene.applyDelta(buf.array().copyOf(buf.position()))
                 if (transparentParent) {
                     scene.nodes[4] = SceneNode(4).apply { opacity = 0f }
                     scene.nodes.getValue(1).parentId = 4
@@ -317,6 +325,14 @@ internal object ImageEventsTest {
             redisplay("late", "private, no-store", orange)
             redisplay("visible", "private, No-Store", orange)
 
+            // A scroll can retry the same missing file before the owner handles the first miss.
+            show(1 to "app:/data/missing.png")
+            drain()
+            syncSceneImageDemands(scene, store, 1f, 100f, 100f)
+            val retryMiss = queued.retryAfterDrain(IMAGE_ERROR, { false }) { true }
+            check(!retryMiss) { "retrying the same bitmap displaced its pending error" }
+            expect("${scene.revision}/1/1/$IMAGE_ERROR")
+
             // A file can arrive while the owner is waiting for a new image size.
             for (width in listOf(32f, 80f)) {
                 val resized = 1 to "app:/data/resized-$width.png"
@@ -328,16 +344,16 @@ internal object ImageEventsTest {
                 scene.revision++
                 syncSceneImageDemands(scene, store, 1f, 100f, 100f)
                 drain()
-                val stale = queued.retryAfterDrain({ false }) { error("posted an obsolete bitmap") }
+                val stale = queued.retryAfterDrain(IMAGE_ERROR, { false }) { error("posted an obsolete bitmap") }
                 expect("$before/1/1/$IMAGE_ERROR", retry = stale)
                 var busy = false
-                val retry = queued.retryAfterDrain({ busy }) {
+                val retry = queued.retryAfterDrain(IMAGE_LOAD, { busy }) {
                     busy = true
                     false
                 }
                 expect("${scene.revision}/1/1/$IMAGE_LOAD", retry)
                 busy = false
-                val retryAccepted = queued.retryAfterDrain({ busy }) {
+                val retryAccepted = queued.retryAfterDrain(IMAGE_LOAD, { busy }) {
                     busy = true
                     true
                 }
@@ -352,7 +368,7 @@ internal object ImageEventsTest {
             drain()
             val open = scene.revision
             dialog(false)
-            val hidden = queued.retryAfterDrain({ false }) { error("posted to a closed dialog") }
+            val hidden = queued.retryAfterDrain(IMAGE_ERROR, { false }) { error("posted to a closed dialog") }
             expect("$open/1/1/$IMAGE_ERROR", hidden)
             check(delivered.isEmpty())
             dialog(true)
@@ -376,8 +392,10 @@ internal object ImageEventsTest {
             show(missing)
             store.drainReadyUrls(ArrayList())
             check(delivered.isEmpty()) { "recovery replayed an accepted failure" }
-            scene.nodes.getValue(1).inputToken = null
             show(missing)
+            store.drainReadyUrls(ArrayList())
+            check(delivered.isEmpty()) { "whole snapshot replayed an accepted failure" }
+            show(missing, renewed = 1)
             drain()
             expect("${scene.revision}/1/1/$IMAGE_ERROR")
 
