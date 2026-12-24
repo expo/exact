@@ -1161,6 +1161,57 @@ test "absent":
 }
 
 #[test]
+fn source_link_returns_a_browser_result_on_supported_hosts() {
+    let entry =
+        include_bytes!("../../../modules/packages/in-app-browser/tests/reader/app.contract");
+    let manifest = include_bytes!("../../../modules/packages/in-app-browser/tests/reader/app.json");
+    let files = [("app.json", &manifest[..]), ("app.contract", &entry[..])];
+    for op in [
+        "exact check ios",
+        "exact check android",
+        "exact check macos",
+        "exact check web",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    let tests =
+        include_bytes!("../../../modules/packages/in-app-browser/tests/reader/app.test.contract");
+    let (out, _) = run(
+        "exact test",
+        &[files[0], files[1], ("app.test.contract", tests)],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let (out, _) = run("exact check linux", &files);
+    assert!(
+        finding(&out, "[contract-module-target-unsupported]").is_some(),
+        "{:?}",
+        out.findings
+    );
+    let collection = String::from_utf8_lossy(entry).replace(
+        "component App:",
+        "type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (title desc)
+component App:",
+    ) + "      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          text n.title
+";
+    let (out, _) = run(
+        "exact check macos",
+        &[files[0], ("app.contract", collection.as_bytes())],
+    );
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("openBrowser") && f.message.contains("collections")),
+        "{:?}",
+        out.findings
+    );
+}
+
+#[test]
 fn compositionend_requires_an_editor_with_a_commit_signal() {
     let app = include_bytes!("../../../apple/tool/tests/fields/composition.contract");
     for host in ["ios", "macos", "android", "linux", "web"] {
