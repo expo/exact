@@ -35,7 +35,13 @@ struct ExactSceneTarget {
   var node: UInt32
   var generation: UInt32
 }
-struct NativeTarget { var target: ExactSceneTarget }
+final class Authority {
+  func same(as other: Authority) -> Bool { self === other }
+}
+struct NativeTarget {
+  var target: ExactSceneTarget
+  let authority: Authority
+}
 struct ExactScenePaint {
   var background_light: UInt32 = 0
   var background_dark: UInt32 = 0
@@ -91,6 +97,7 @@ final class Snapshot {
   var raw: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
   var dialogText: NSString = ""
   var header = ExactSceneHeader()
+  var authority: Authority? = Authority()
   var all: [UInt32] = [1, 2, 3, 4]
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
@@ -107,7 +114,8 @@ final class Snapshot {
   func nativeTarget(_ id: UInt32) -> NativeTarget? {
     nodes[id].map {
       NativeTarget(
-        target: ExactSceneTarget(revision: header.revision, node: id, generation: $0.generation))
+        target: ExactSceneTarget(revision: header.revision, node: id, generation: $0.generation),
+        authority: authority!)
     }
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
@@ -220,8 +228,7 @@ struct DialogsMain {
     }
   }
 
-  static func main() {
-    checkSheet()
+  static func checkAlert(replaceAuthority: Bool) {
     let owner = TransitioningOwner()
     owner.view.backgroundColor = .systemBackground
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -315,13 +322,26 @@ struct DialogsMain {
 
     host.dialogues.close(1, timing: .afterPostedTurn)
     s.header.revision += 3
-    wait { !host.closes.isEmpty }
-    check(
-      host.closes.count == 1 && host.closes.first?.node == 1
-        && host.closes.first?.generation == 1 && host.closes.first?.revision == s.header.revision,
-      "a deferred close must use the presentation at delivery")
+    if replaceAuthority { s.authority = Authority() }
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    wait { drained }
+    check(drained, "the posted turn did not run")
+    if replaceAuthority {
+      check(host.closes.isEmpty, "a Close crossed into another construction")
+    } else {
+      check(
+        host.closes.count == 1 && host.closes.first?.node == 1
+          && host.closes.first?.generation == 1 && host.closes.first?.revision == s.header.revision,
+        "a deferred close must use the presentation at delivery")
+    }
+    window.isHidden = true
+  }
 
-    _ = window
+  static func main() {
+    checkSheet()
+    checkAlert(replaceAuthority: false)
+    checkAlert(replaceAuthority: true)
     print("DIALOGS_DYNAMIC_DISABLED_AND_RETRY_PASSED")
     exit(0)
   }

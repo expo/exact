@@ -1116,6 +1116,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
             "retire_parent_keeps_cascade_guard",
             "pending_middle_request_cascade_order",
             "pending_middle_inflight_upper_close",
+            "posted_close",
         ] {
             let arg = format!("--only={case}");
             let (dialog_failures, dialog_stderr) =
@@ -1148,139 +1149,109 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
             let arg = format!("--only={case}");
             run_probe(&mut device, product, record, &[&arg])
         };
-        let (f1, _) = seed_run(
-            &modal_present_race_seed,
-            "modal-races.json",
-            "present_dismiss_race",
-        )?;
-        let (f2, _) = seed_run(&modal_cancel_seed, "modal-races.json", "cancelled_swipe")?;
-        let (f3, _) = seed_run(&modal_guard_seed, "modal-races.json", "retry_back_guards")?;
-        let (f3b, _) = seed_run(
-            &modal_reorder_seed,
-            "modal-races.json",
-            "reorder_revert_race",
-        )?;
-        let (f3c, _) = seed_run(
-            &modal_resize_seed,
-            "modal-races.json",
-            "compact_to_regular_resize",
-        )?;
-        let (f3d, _) = seed_run(
-            &modal_retiring_presenter_seed,
-            "modal-races.json",
-            "retiring_modal_presenter",
-        )?;
-        let (f3e, _) = seed_run(
-            &modal_dispose_seed,
-            "modal-races.json",
-            "dispose_modal_chain",
-        )?;
-        let (_, f3e2_stderr) = seed_run(
-            &modal_dispose_order_seed,
-            "modal-races.json",
-            "dispose_modal_chain",
-        )?;
-        let (f3f, _) = seed_run(
-            &modal_non_contig_seed,
-            "modal-races.json",
-            "non_contiguous_retire",
-        )?;
-        let (f3g, f3g_stderr) = seed_run(
-            &modal_fs_retire_seed,
-            "modal-races.json",
-            "stacked_fullscreen_retire",
-        )?;
-        let (f3h, _) = seed_run(
-            &modal_lower_retain_seed,
-            "modal-races.json",
-            "stacked_fullscreen_retire",
-        )?;
-        let (f4, _) = seed_run(&dialog_retain_seed, "dialog-races.json", "retain_content")?;
-        let (f5, _) = seed_run(
-            &dialog_present_race_seed,
-            "dialog-races.json",
-            "present_dismiss_race",
-        )?;
-        let (f6, _) = seed_run(&dialog_race_seed, "dialog-races.json", "close_toggle_races")?;
-        let (f6b, _) = seed_run(
-            &dialog_close_retire_seed,
-            "dialog-races.json",
-            "close_retire_during_present",
-        )?;
-        let (f6c, _) = seed_run(
-            &dialog_inflight_close_seed,
-            "dialog-races.json",
-            "retire_during_inflight_close",
-        )?;
-        let (f6d, _) = seed_run(
-            &dialog_dispose_seed,
-            "dialog-races.json",
-            "dispose_retiring_during_present",
-        )?;
-        let (f6e, _) = seed_run(
-            &dialog_deferred_reopen_seed,
-            "dialog-races.json",
-            "deferred_cascade_reopen",
-        )?;
-        let (f6f, _) = seed_run(&dialog_fifo_seed, "dialog-races.json", "pending_shows_fifo")?;
-        let (f6g, _) = seed_run(
-            &dialog_reentrant_seed,
-            "dialog-races.json",
-            "reentrant_cascading_close",
-        )?;
-        let (f6h, _) = seed_run(
-            &dialog_queue_jump_seed,
-            "dialog-races.json",
-            "pending_shows_no_queue_jump",
-        )?;
-        let (f6i, _) = seed_run(
+        let mut modal = |product: &exact_apple_tool::build::Product, case: &str| {
+            seed_run(product, "modal-races.json", case)
+        };
+        for (tag, path, source, find, replace, failure) in [
+            (
+                "nonanimated", &nav_path, &nav_src,
+                "snapshot.header.whole == 0 && nav.sheetPresentationController != nil",
+                "false",
+                "visible sheet lost its body",
+            ),
+            (
+                "transfer", &nav_path, &nav_src,
+                "!transfersPage(from: nav, liveVisits),",
+                "!modals.navigation.values.contains(where: { transfersPage(from: $0, liveVisits) }),",
+                "upper sheet lost its body during transfer",
+            ),
+            (
+                "cleared", &modal_path, &modal_src,
+                "presenter.dismiss(animated: animate) { finishOnce() }",
+                "nav.setViewControllers([], animated: false)\n      presenter.dismiss(animated: animate) { finishOnce() }",
+                "visible sheet cleared its stack",
+            ),
+            (
+                "repeat", &modal_path, &modal_src,
+                "pending = nil",
+                "",
+                "settled the same dismissal twice",
+            ),
+        ] {
+            assert_eq!(source.matches(find).count(), 1, "{find}");
+            let seed = build_modal_seed(tag, path, &source.replacen(find, replace, 1))?;
+            let (errors, _) = modal(&seed, "gating")?;
+            assert!(errors.iter().any(|e| e.contains(failure)), "{tag}: {errors:?}");
+        }
+        let (f1, _) = modal(&modal_present_race_seed, "present_dismiss_race")?;
+        let (f2, _) = modal(&modal_cancel_seed, "cancelled_swipe")?;
+        let (f3, _) = modal(&modal_guard_seed, "retry_back_guards")?;
+        let (f3b, _) = modal(&modal_reorder_seed, "reorder_revert_race")?;
+        let (f3c, _) = modal(&modal_resize_seed, "compact_to_regular_resize")?;
+        let (f3d, _) = modal(&modal_retiring_presenter_seed, "retiring_modal_presenter")?;
+        let (f3e, _) = modal(&modal_dispose_seed, "dispose_modal_chain")?;
+        let (_, f3e2_stderr) = modal(&modal_dispose_order_seed, "dispose_modal_chain")?;
+        let (f3f, _) = modal(&modal_non_contig_seed, "non_contiguous_retire")?;
+        let (f3g, f3g_stderr) = modal(&modal_fs_retire_seed, "stacked_fullscreen_retire")?;
+        let (f3h, _) = modal(&modal_lower_retain_seed, "stacked_fullscreen_retire")?;
+        let mut dialog = |product: &exact_apple_tool::build::Product, case: &str| {
+            seed_run(product, "dialog-races.json", case)
+        };
+        for (tag, guard, failure) in [
+            ("reopened", "", "delayed close reached reopened sheet"),
+            (
+                "rebound",
+                " where self.presented[held.target.node] == nil",
+                "reusing a node lost the original Close target",
+            ),
+        ] {
+            let source = dialogs_src.replacen(" where !self.reopened(held)", guard, 1);
+            let seed = build_dialog_seed(tag, &source)?;
+            let (errors, _) = dialog(&seed, "posted_close")?;
+            assert!(errors.iter().any(|e| e == failure), "{tag}: {errors:?}");
+        }
+        let (f4, _) = dialog(&dialog_retain_seed, "retain_content")?;
+        let (f5, _) = dialog(&dialog_present_race_seed, "present_dismiss_race")?;
+        let (f6, _) = dialog(&dialog_race_seed, "close_toggle_races")?;
+        let (f6b, _) = dialog(&dialog_close_retire_seed, "close_retire_during_present")?;
+        let (f6c, _) = dialog(&dialog_inflight_close_seed, "retire_during_inflight_close")?;
+        let (f6d, _) = dialog(&dialog_dispose_seed, "dispose_retiring_during_present")?;
+        let (f6e, _) = dialog(&dialog_deferred_reopen_seed, "deferred_cascade_reopen")?;
+        let (f6f, _) = dialog(&dialog_fifo_seed, "pending_shows_fifo")?;
+        let (f6g, _) = dialog(&dialog_reentrant_seed, "reentrant_cascading_close")?;
+        let (f6h, _) = dialog(&dialog_queue_jump_seed, "pending_shows_no_queue_jump")?;
+        let (f6i, _) = dialog(
             &dialog_parent_retire_seed,
-            "dialog-races.json",
             "retire_parent_keeps_cascade_guard",
         )?;
-        let (f6j, _) = seed_run(
+        let (f6j, _) = dialog(
             &dialog_middle_req_seed,
-            "dialog-races.json",
             "pending_middle_request_cascade_order",
         )?;
-        let (f6k, _) = seed_run(
+        let (f6k, _) = dialog(
             &dialog_inflight_barrier_seed,
-            "dialog-races.json",
             "pending_middle_inflight_upper_close",
         )?;
-        let (f6l, _) = seed_run(
+        let (f6l, _) = dialog(
             &dialog_pending_owner_seed,
-            "dialog-races.json",
             "pending_middle_inflight_upper_close",
         )?;
-        let (f6m, _) = seed_run(
+        let (f6m, _) = dialog(
             &dialog_posted_barrier_seed,
-            "dialog-races.json",
             "pending_middle_inflight_upper_close",
         )?;
-        let (f7a, _) = seed_run(
-            &cross_nav_seed,
-            "cross-presenter.json",
-            "modal_skips_retiring_dialog",
-        )?;
-        let (f7b, _) = seed_run(
-            &cross_dialog_seed,
-            "cross-presenter.json",
-            "dialog_skips_retiring_modal",
-        )?;
-        let (f7c, _) = seed_run(
-            &cross_displaced_seed,
-            "cross-presenter.json",
-            "dialog_skips_displaced_modal",
-        )?;
-        let (f7d, _) = seed_run(
+        let mut cross = |product: &exact_apple_tool::build::Product, case: &str| {
+            seed_run(product, "cross-presenter.json", case)
+        };
+        let (f7a, _) = cross(&cross_nav_seed, "modal_skips_retiring_dialog")?;
+        let (f7b, _) = cross(&cross_dialog_seed, "dialog_skips_retiring_modal")?;
+        let (f7c, _) = cross(&cross_displaced_seed, "dialog_skips_displaced_modal")?;
+        let (f7d, _) = cross(
             &cross_modal_dismiss_seed,
-            "cross-presenter.json",
             "modal_retire_with_child_dialog_retire",
         )?;
-        let (f7e, _) = seed_run(
+        let (f7e, _) = cross(
             &cross_fs_seed,
-            "cross-presenter.json",
             "fullscreen_retire_dialog_preserves_pending_animated",
         )?;
         assert!(
