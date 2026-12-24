@@ -1596,6 +1596,7 @@ grow = [
   [62, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
   [7, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
   [10, "The Apple builder and module inspector record the same linked Swift calls so updates cannot use operations missing from the installed app."],
+  [63, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
 ]
 
 [[piece]]
@@ -5148,6 +5149,7 @@ grow = [
   [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
   [166, "A multi-window Mac app can deliver links in order to one matching window, including a window still opening, and bring it forward after the engine accepts the destination."],
   [1, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
+  [118, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
 ]
 
 [[piece]]
