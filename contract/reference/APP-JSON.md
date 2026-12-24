@@ -167,11 +167,19 @@ the watch reads it. watchOS delivers the latest value, also after the watch app 
 the first save on the phone, the watch shows its own initial value. The states together hold at
 most 60,000 bytes. An update can arrive at any time, so copy a value that must stay the same.
 
+A timer runs while the watch app is open. watchOS suspends the app some time after the wrist drops,
+and a timer that missed ticks fires once when the app wakes. For a rest or a countdown, save the
+Unix time at which it ends in a `persist` state, as the example does. After a sleep or a launch it
+then ends at the first tick past that time. watchOS plays no haptic while the app is inactive or in
+the background, so `haptic(kind)` waits until the app is active again.
+`"success"`, `"warning"` and `"error"` play the watchOS success, notification and failure haptics.
+Every other kind plays a click.
+
 The [workout example](../../host/trials/watchos/workout/) reads the same `routine.json` at
 build time in both entries. The phone computes the total in TypeScript and can add reps, which
 it sends. The watch advances through the rep targets on each Done press and keeps the targets that
-a workout started with. A watch call to an app source in a TypeScript project fails the build with
-the source name. The trial has no timers or haptics.
+a workout started with. Between two sets it counts down a 60-second rest and plays a haptic at the
+end. A watch call to an app source in a TypeScript project fails the build with the source name.
 
 From the checkout root on an Apple silicon Mac with Xcode, Python 3 and the
 [TypeScript tools](../../docs/site/pages/start.md#typescript-tools), build the simulator pair with
@@ -520,7 +528,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_mounted_references` | boolean | Resolve dynamic ID references against unique targets in the mounted app. |
 | `web_previews` | `{ origin }` or `{ origins }` | The fixed origins of sandboxed web previews. |
 | `web_settings` | `{ namespace, version, slots }` | Root settings to import, share with another app on the origin or restart with a new `version`. `namespace` defaults to `app.id`. |
-| `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Run visible buttons' `aria-keyshortcuts` in the current document or modal: `in_editors` chords also act in text fields, `repeat` chords on a held key, and `when_hidden` names buttons whose shortcuts work while hidden. |
+| `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Activate visible buttons and links in the current document or modal. List `aria-keyshortcuts` chords in `in_editors` for text fields and in `repeat` for held keys. In both lists, `"Mod+K"` means Command+K on Apple devices and Control+K elsewhere. `when_hidden` names buttons whose shortcuts work while hidden. |
 | `web_source_worker` | worker name | A worker in `modules/web` that a live Markdown reader with app sources runs in. |
 | `web_styled_markdown` | boolean | Draw inserted Markdown fields as styled text with source offsets and local undo. |
 | `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS uses only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |

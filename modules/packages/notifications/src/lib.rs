@@ -670,6 +670,7 @@ pub fn schema() -> ModuleSchema {
             StreamDecl {
                 name: local::PUSH_EVENTS.into(),
                 slice: "events".into(),
+                args: vec![],
                 item: TypeRef::Named { name: "PushEvent".into() },
                 contract: StreamContract::Lossless { capacity: 128 },
                 grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
@@ -678,6 +679,7 @@ pub fn schema() -> ModuleSchema {
             StreamDecl {
                 name: "actions".into(),
                 slice: "local".into(),
+                args: vec![],
                 item: TypeRef::String {
                     max_bytes: Some(4096),
                 },
@@ -690,6 +692,7 @@ pub fn schema() -> ModuleSchema {
             StreamDecl {
                 name: "silentPush".into(),
                 slice: "push".into(),
+                args: vec![],
                 item: TypeRef::String {
                     max_bytes: Some(4096),
                 },
