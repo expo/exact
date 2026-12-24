@@ -9,10 +9,12 @@ pub struct MutationEffects {
     prepared: Box<dyn Any>,
 }
 
-impl<const F: usize> From<MutationChanges<F>> for MutationEffects {
-    fn from(mut changes: MutationChanges<F>) -> Self {
+impl MutationEffects {
+    pub(crate) fn from_changes<const OWNERS: usize, const F: usize>(
+        mut changes: MutationChanges<F>,
+    ) -> Self {
         Self {
-            flags: changes.flags().collect(),
+            flags: changes.flags::<OWNERS>().collect(),
             value: changes.value.take(),
             // Preparation needs every occurrence after demand combines equal targets.
             refresh: changes.refresh.clone(),
@@ -136,6 +138,7 @@ book! {
     const PAGINATED: bool,
     const F: usize,
     const W: usize,
+    const OWNERS: usize,
 
     #[cfg(debug_assertions)]
     fn retained_work(&self) -> String {
@@ -278,6 +281,13 @@ book! {
             row.follow = armed;
             self.install_row(index, row, now);
         }
+    }
+
+    fn detach(&mut self, index: usize, now: f64) {
+        assert!(OWNERS != 0);
+        let mut row = core::mem::take(&mut self.mutations[index]);
+        row.detach();
+        self.install_row(index, row, now);
     }
 
     fn next_failure(&self, index: usize) -> Option<&Value> {
@@ -659,7 +669,7 @@ book! {
             return Ok(None);
         }
         let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
-        Ok(Some(changes.into()))
+        Ok(Some(MutationEffects::from_changes::<OWNERS, F>(changes)))
     }
 
     fn prepare<'a>(
@@ -718,7 +728,7 @@ book! {
         }
         out.extend_from_slice(&(self.mutations.len() as u64).to_le_bytes());
         for mutation in &self.mutations {
-            mutation.canonical_encode(&mut ticket_map, out);
+            mutation.canonical_encode::<OWNERS>(&mut ticket_map, out);
         }
         let mut live_keys: Vec<_> = self.live.keys().copied().collect();
         live_keys.sort_unstable();

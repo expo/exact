@@ -30,6 +30,7 @@ pub struct SourceLinks {
     pub(crate) members: Members,
     pub(crate) paginated: bool,
     pub(crate) failures: bool,
+    pub(crate) mutation_owners: bool,
     pub(crate) lower: exact_core_data::DataLink,
     pub(crate) sends: bool,
     pub(crate) calls: bool,
@@ -112,13 +113,23 @@ impl SourceLinks {
         }
     }
 
-    const fn select(mut self) -> Self {
-        use exact_core_data::data_link;
+    const fn select(self) -> Self {
+        if self.mutation_owners {
+            self.select_book::<1>()
+        } else {
+            self.select_book::<0>()
+        }
+    }
+
+    const fn select_book<const OWNERS: usize>(mut self) -> Self {
+        use exact_core_data::selected_link;
         self.lower = match (self.failures, self.paginated) {
-            (true, true) => data_link::<true, 1>(true, self.calls, self.members),
-            (true, false) => data_link::<false, 1>(true, self.calls, self.members),
-            (false, true) => data_link::<true, 0>(self.sends, self.calls, self.members),
-            (false, false) => data_link::<false, 0>(self.sends, self.calls, self.members),
+            (true, true) => selected_link::<true, 1, OWNERS>(true, self.calls, self.members),
+            (true, false) => selected_link::<false, 1, OWNERS>(true, self.calls, self.members),
+            (false, true) => selected_link::<true, 0, OWNERS>(self.sends, self.calls, self.members),
+            (false, false) => {
+                selected_link::<false, 0, OWNERS>(self.sends, self.calls, self.members)
+            }
         };
         self
     }
@@ -135,6 +146,11 @@ impl SourceLinks {
 
     pub const fn with_pages(mut self) -> Self {
         self.paginated = true;
+        self.select()
+    }
+
+    pub const fn with_mutation_owners(mut self) -> Self {
+        self.mutation_owners = true;
         self.select()
     }
 
@@ -159,6 +175,7 @@ pub const READS: &SourceLinks = &SourceLinks {
     members: Members::None,
     paginated: false,
     failures: false,
+    mutation_owners: false,
     lower: exact_core_data::READS,
     sends: false,
     calls: false,
@@ -183,6 +200,7 @@ pub const DYNAMIC_SOURCES: &SourceLinks = &SourceLinks {
     members: Members::Calls,
     paginated: true,
     failures: true,
+    mutation_owners: true,
     lower: exact_core_data::DYNAMIC,
     ..*SOURCES
 };
