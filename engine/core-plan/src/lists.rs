@@ -1217,7 +1217,7 @@ pub(super) fn inspect<const SELECT: u32>(
     }
 }
 
-pub(super) fn repair<const SELECT: u32>(missing: &crate::Counts, reason: &mut String) {
+pub fn repair<const SELECT: u32>(missing: &crate::Counts, reason: &mut String) {
     if SELECT & crate::WINDOWS != 0
         && SELECT & crate::COMPONENTS != 0
         && missing.contains_key("list.window-slot")
@@ -1240,6 +1240,8 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
 
 fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
+        #[cfg(not(exact_core_product))]
+        ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
         ("list.window-content", "Give the virtualized list one keyed loop as its only content"),
         ("list.row-root", "Give each windowed row one flow root and put its conditional content inside it"),
