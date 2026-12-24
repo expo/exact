@@ -1113,7 +1113,10 @@ fn style_entries(
                         )
                     )
                     || host == AdmissionHost::AndroidCanvas
-                        && matches!(field, Some(F::Fill | F::Stroke))
+                        && matches!(
+                            field,
+                            Some(F::Fill | F::Stroke | F::AccentColor | F::GlassTint | F::Tint)
+                        )
                 {
                     open_srgb = true;
                     style::open_roles(

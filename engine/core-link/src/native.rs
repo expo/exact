@@ -735,6 +735,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         OpenTransition,
         OpenAnimation,
         BorderPattern,
+        InitialColour,
         CaretRole,
         Range,
         PullToRefresh,
@@ -783,6 +784,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
+        } else if super::style::invalid_initial_colour(p, &b) {
+            record(Gap::InitialColour, site);
         } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b) {
             record(Gap::CaretRole, site);
         }
@@ -811,6 +814,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.border-pattern".into(),
                 "Android draws dashed and dotted borders as solid lines.".into(),
                 "Use `solid` for the border style or `none` to hide the border.".into(),
+            ),
+            Gap::InitialColour => (
+                "host.android.initial-colour".into(),
+                "Android cannot read this record field as a colour.".into(),
+                "Initialize the field with a colour such as `#123456` or `AccentColor`.".into(),
             ),
             Gap::CaretRole => (
                 "host.android.caret-role".into(),

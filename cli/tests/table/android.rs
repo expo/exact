@@ -571,6 +571,23 @@ fn android_check_and_build_admit_field_caret_colours() {
 }
 
 #[test]
+fn android_checks_the_initial_colour_field_of_a_record() {
+    let source = r#"type Palette = { ink: string, title: string }
+component App:
+  state palette = Palette(ink="bad-ink", title="Not a colour")
+  view:
+    input aria-label=palette.title caret-color=palette.ink
+"#;
+    let out = run_app("exact check android", source);
+    assert_eq!(
+        finding_sites(&out, "host.android.initial-colour"),
+        [("app.contract", 5)]
+    );
+    let fixed = source.replace("bad-ink", "#123456");
+    assert_eq!(run_app("exact check android", &fixed).exit_code, 0);
+}
+
+#[test]
 fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
     let app = |theme: &str, caret: &str| {
         format!(

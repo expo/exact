@@ -1016,3 +1016,63 @@ fn caret_colour_follows_the_nearest_scope_and_the_fields_scheme() {
         }
     }
 }
+
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_caret_color,
+    exact_dynamic_colours
+))]
+#[test]
+fn an_invalid_open_colour_leaves_the_android_session_usable() {
+    for row in [
+        "caret-color",
+        "color",
+        "background-color",
+        "border-top-color",
+    ] {
+        let source = format!(
+            r##"type Palette = {{ ink: string }}
+component App:
+  state palette = Palette(ink="invalid-colour")
+  action fix:
+    palette = Palette(ink="#123456")
+  view:
+    column {row}=palette.ink border-top-width=2:
+      text palette.ink testId="status"
+      input aria-label="Name" testId="name"
+      button "Fix" press=fix testId="fix"
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert!(
+            exact_core_link::android_presenter_refusals(&plan)
+                .any(|r| r.key == "host.android.initial-colour"),
+            "{row}"
+        );
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap_or_else(|err| panic!("{row}: {err}"));
+        let mut scene = Mirror::default();
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let fix = scene.by_test_id("fix").unwrap();
+        assert!(session.press(scene.revision, fix, scene.nodes[&fix].generation, 10));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(
+            scene.nodes[&scene.by_test_id("status").unwrap()].text,
+            "#123456",
+            "{row}"
+        );
+        if row == "caret-color" {
+            assert_eq!(
+                scene.nodes[&scene.by_test_id("name").unwrap()].caret_color,
+                Some(0xff123456)
+            );
+        }
+    }
+}

@@ -737,3 +737,27 @@ component Tint(choose: action(string)):
     let links = exact_core_link::emit_android(&plan).unwrap();
     assert!(links.contains("PaintField::Background, "));
 }
+
+#[test]
+fn android_open_colours_include_role_names_from_records() {
+    let plan = contract::compile(
+        r#"type Palette = { ink: string }
+component App:
+  state palette = Palette(ink="AccentColor")
+  action change(next: string):
+    palette = Palette(ink=next)
+  view:
+    column background-color=palette.ink border-top-color=palette.ink border-top-width=2:
+      text "Ink" color=palette.ink
+"#,
+    )
+    .unwrap();
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    for op in [
+        "PaintField::Background, ",
+        "PaintField::Border(0), ",
+        "Set(ColorRole(",
+    ] {
+        assert!(links.contains(op), "{op}");
+    }
+}

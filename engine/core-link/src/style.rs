@@ -1179,7 +1179,13 @@ pub(super) fn open_roles(
     if android {
         let mut result = Some(());
         open_words(plan, binding, |word| {
-            if roles::role(word).is_some() {
+            if roles::role(word).is_some()
+                || plan
+                    .theme
+                    .iter()
+                    .any(|row| plan.str(row.name).eq_ignore_ascii_case(word))
+                || word.starts_with("-exact-platform-color(")
+            {
                 let value = Value::str(word);
                 result = result.and_then(|_| arm(&value, parse(plan, binding, &value)?));
             }
@@ -1238,6 +1244,51 @@ pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
     found
 }
 
+/// Check a projected literal without treating another field or a predicate
+/// in the initializer as the colour. Computed inputs stay with the reader.
+pub(super) fn invalid_initial_colour(plan: &Plan, binding: &BindingsRow) -> bool {
+    use exact_kernel_style::StyleCodec::{ColorValue, KeywordColor, Paint};
+    use exact_plan::{
+        bytecode::instructions,
+        Opcode::{Field, LoadSlot, Record, Return, Str},
+        StrId, TypesId,
+    };
+    if !matches!(
+        binding.style_id().map(StyleId::codec),
+        Some(ColorValue | KeywordColor | Paint)
+    ) {
+        return false;
+    }
+    let code = plan.code_at(binding.expr);
+    let mut steps = instructions(&code).flatten();
+    let (Some(slot), Some(field), Some(end)) = (steps.next(), steps.next(), steps.next()) else {
+        return false;
+    };
+    if (slot.op, field.op, end.op) != (LoadSlot, Field, Return) {
+        return false;
+    }
+    let code = plan.code_at(plan.slots[slot.args[0] as usize].init);
+    let entries: Vec<_> = instructions(&code).flatten().collect();
+    let [values @ .., record, end] = entries.as_slice() else {
+        return false;
+    };
+    if record.op != Record
+        || end.op != Return
+        || plan.type_(TypesId(record.args[0] as u32)).fields.len as usize != values.len()
+        || !values.iter().all(|step| step.op == Str)
+    {
+        return false;
+    }
+    let Some(value) = values.get(field.args[0] as usize) else {
+        return false;
+    };
+    let word = plan.str(StrId(value.args[0] as u32));
+    matches!(
+        parse_in_column(plan, binding, &Value::str(word), Column::Web),
+        None | Some(Declaration::Invalid(_))
+    )
+}
+
 /// The words an open value can take from its expression, from the state it reads, from the
 /// actions that set that state and from the arguments of their handlers. A word that only a
 /// predicate reads is not one of them. A word that a local keeps may be.
@@ -1250,9 +1301,13 @@ fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
             continue;
         }
         let code = plan.code_at(body);
+        // A record constructor consumes every field. Include its inputs even
+        // when another field is pushed before the record is assembled.
+        let record = exact_plan::bytecode::instructions(&code)
+            .any(|step| step.is_ok_and(|i| i.op == Opcode::Record));
         let mut reader = exact_plan::bytes::Reader::new(&code);
         while let Ok((op, args)) = exact_core_eval::instruction(&mut reader) {
-            if !becomes(&code, reader.position(), slot) {
+            if !record && !becomes(&code, reader.position(), slot) {
                 continue;
             }
             let id = args[0] as u32;
@@ -1327,7 +1382,9 @@ fn becomes(code: &[u8], mut at: usize, slot: Option<u32>) -> bool {
             Opcode::Return => return slot.is_none(),
             Opcode::BindLocal => return true,
             Opcode::StoreSlot => return slot.map(u64::from) == Some(args[0]),
-            Opcode::DropLocal | Opcode::Some | Opcode::JumpIfNone => at += reader.position(),
+            Opcode::DropLocal | Opcode::Some | Opcode::JumpIfNone | Opcode::Field => {
+                at += reader.position()
+            }
             Opcode::Jump if args[0] > at as u64 => at = args[0] as usize,
             _ => return false,
         }

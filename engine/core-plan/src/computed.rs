@@ -884,6 +884,17 @@ impl BoundStyle for DynamicStyle {
                             .map(Declaration::Set)
                     })
                 })
+                .or_else(|| {
+                    #[cfg(exact_android_canvas)]
+                    if self.binding.is_style(crate::vocab::StyleId::TextColor)
+                        && value.as_str().is_some()
+                    {
+                        return Some(Declaration::Invalid(
+                            "invalid color value, using inherited ink".into(),
+                        ));
+                    }
+                    None
+                })
                 .ok_or(CoreFault::MalformedStyle)?
         };
         if let Some((id, height)) = self.tracked {

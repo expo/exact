@@ -1259,9 +1259,25 @@ impl crate::BoundStyle for DynamicChoice {
                 Some((write.journal, write.view)),
             );
         }
-        let idx = paint
-            .intern_binding(write.plan, &self.0, value)
-            .ok_or(CoreFault::InvalidPlan)?;
+        let Some(idx) = paint.intern_binding(write.plan, &self.0, value) else {
+            #[cfg(exact_android_canvas)]
+            if let Some(id) = crate::BindingKey::style_id(&self.0).filter(|id| {
+                matches!(
+                    id.codec(),
+                    exact_schema::StyleCodec::ColorValue
+                        | exact_schema::StyleCodec::KeywordColor
+                        | exact_schema::StyleCodec::Paint
+                ) && value.as_str().is_some()
+            }) {
+                write.journal.push(format!(
+                    "view {}: invalid {} colour, declaration cleared",
+                    write.view,
+                    id.name()
+                ));
+                return write.turn.clear_style_choice(write.site, ordinal);
+            }
+            return Err(CoreFault::InvalidPlan);
+        };
         write.turn.set_style_choice(write.site, ordinal, idx)
     }
 }
