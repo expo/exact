@@ -926,6 +926,8 @@ struct Prepared {
 
 #[derive(Default)]
 struct ActionIntents {
+    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    boot_questions: BTreeMap<usize, exact_core_data::Question>,
     #[cfg(exact_localized)]
     locale_override: Option<bool>,
     writes: Vec<(SlotsId, Value)>,
