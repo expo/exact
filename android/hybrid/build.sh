@@ -63,35 +63,6 @@ if [ -f "$app_dir/delivery.json" ]; then
     echo "warning: The Android hybrid builder omits delivery.json, so this build cannot receive signed updates. See toolchain/guides/app.md." >&2
 fi
 
-pkg_override=$pkg
-if [ -f "$app_dir/app.json" ]; then
-    if [ -z "$pkg" ]; then
-        pkg=$(python3 - "$app_dir/app.json" <<'PYEOF'
-import json, re, sys
-with open(sys.argv[1]) as source:
-    manifest = json.load(source)
-host = manifest.get("host", {})
-if not isinstance(host, dict) or not isinstance(host.get("android", {}), dict):
-    sys.exit("Use an object for host.android in app.json")
-android = host.get("android", {})
-if "id" in android:
-    sys.exit("Use host.android.applicationId instead of host.android.id")
-if "applicationId" in android:
-    package = android["applicationId"]
-    if not isinstance(package, str) or not re.fullmatch(r"[A-Za-z]\w*(?:\.[A-Za-z]\w*)+", package, re.ASCII):
-        sys.exit("Invalid host.android.applicationId")
-    print(package)
-else:
-    print(manifest.get("app", {}).get("id") or manifest.get("id") or "org.exact.app")
-PYEOF
-)
-    fi
-    if [ -z "$app_name" ]; then
-        app_name=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("app",{}).get("name") or d.get("name") or "Exact")' "$app_dir/app.json")
-    fi
-fi
-pkg=$(printf '%s' "${pkg:-org.exact.app}" | tr '-' '_')
-app_name="${app_name:-Exact}"
 installed=0
 storage="$root/target/android"
 export_kit="${EXACT_ANDROID_EXPORT:-}"
@@ -112,6 +83,21 @@ host_tool() (
     exec cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p "$name" --bin "$name" -- "$@"
 )
+out_dir=$storage
+if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
+mkdir -p "$out_dir" "$storage"
+
+# The package and numeric fields cannot contain colons. The label can.
+format=apk
+if [ -n "$play_input" ]; then format=play; fi
+settings=$(host_tool exact-android-tool hybrid-manifest "$app_dir" "$format")
+IFS=: read -r app_id version_code version_name rest <<EOF
+$settings
+EOF
+pkg_override=$pkg
+pkg=$(printf '%s' "${pkg:-$app_id}" | tr '-' '_')
+app_name="${app_name:-${settings#*:*:*:}}"
+
 android_recipe() {
     # The version script's contents matter. Its absolute producer path does not.
     python3 -I - "$stage" "$1" "$links" "$profile" "$rustflags" "$cargo_feature_flags" "$api_level" <<'PYEOF'
@@ -150,8 +136,6 @@ select_android_library() (
 )
 out_apk="${out_apk:-$storage/$pkg.apk}"
 
-out_dir=$(dirname -- "$out_apk")
-mkdir -p "$out_dir" "$storage"
 out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd)
 out_apk="$out_dir/$(basename -- "$out_apk")"
 stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
@@ -368,6 +352,7 @@ material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
 gestures=$(provider_flag gestures)
 field_length=$(provider_flag field_length)
+viewport_scheme=$(provider_flag viewport_scheme)
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
@@ -455,6 +440,9 @@ fi
 if [ "$has_images" = "1" ]; then
     rustflags="--cfg exact_typography --cfg exact_canvas_images $rustflags"
 fi
+if [ "$has_image_events" = "1" ]; then
+    rustflags="--cfg exact_android_image_events $rustflags"
+fi
 if [ "$has_fonts" = "1" ] || [ "$has_font_typography" = "1" ]; then
     rustflags="--cfg exact_typography $rustflags"
 fi
@@ -472,27 +460,19 @@ fi
 if [ "$has_clock" = "1" ]; then
     rustflags="--cfg exact_clock $rustflags"
 fi
-if [ "$has_wall_clock" = "1" ]; then
-    rustflags="--cfg exact_wall_clock $rustflags"
-fi
-if [ "$has_page" = "1" ]; then
-    rustflags="--cfg exact_page $rustflags"
-fi
-if [ "$has_reduced_motion" = "1" ]; then
-    rustflags="--cfg exact_reduced_motion $rustflags"
-fi
-if [ "$has_video" = "1" ]; then
-    rustflags="--cfg exact_video $rustflags"
-fi
-if [ "$has_field_commands" = "1" ]; then
-    rustflags="--cfg exact_field_commands $rustflags"
-fi
-if [ "$has_list_reveals" = "1" ]; then
-    rustflags="--cfg exact_list_reveals $rustflags"
-fi
-if [ "$has_invokers" = "1" ]; then
-    rustflags="--cfg exact_invokers $rustflags"
-fi
+for option in \
+    "$has_wall_clock:--cfg exact_wall_clock" \
+    "$has_page:--cfg exact_page" \
+    "$has_reduced_motion:--cfg exact_reduced_motion" \
+    "$has_video:--cfg exact_video" \
+    "$has_field_commands:--cfg exact_field_commands" \
+    "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_invokers:--cfg exact_invokers"
+do
+    if [ "${option%:*}" = 1 ]; then
+        rustflags="${option#*:} $rustflags"
+    fi
+done
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
 fi
@@ -595,7 +575,7 @@ if [ "$has_haptics" = 1 ]; then
     rustflags="--cfg exact_android_haptics $rustflags"
 fi
 # Each option names its part of the version map and the JNI functions that it exports.
-jni_exports="Java_exact_android_Native_*;"
+jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
 for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
     "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
@@ -683,8 +663,7 @@ else
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
-# Published module previews admit each plan above, then read its styles and
-# layout through the dynamic engine. Releases keep the emitted product links.
+# Published module previews read layout through the dynamic engine.
 links=""
 stub_gestures=0
 if [ "$use_core" = 1 ] && {
@@ -696,12 +675,16 @@ if [ "$use_core" = 1 ] && {
         host_tool exact-android-tool ibex-links "$stage/assets/app.ibc" >> "$links"
     fi
     rustflags="--cfg exact_core_product $rustflags"
+    if [ "$viewport_scheme" = 1 ]; then
+        rustflags="--cfg exact_viewport_scheme $rustflags"
+    fi
     if [ "$has_pan" = 1 ]; then
         rustflags="--cfg exact_canvas_pans $rustflags"
     fi
 else
-    # A reloaded plan can introduce a layout pan.
+    # A reloaded plan can introduce a layout pan or a viewport reader.
     has_pan=1
+    viewport_scheme=1
 fi
 # A development host can receive another plan. Typography publishes TextStyle
 # even for a literal label, while the fixed publisher carries only Text and Font.
@@ -803,6 +786,7 @@ for f in "$host_dir"/*.kt; do
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
     fi
     case "$base" in
+        WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;
         ExactDocumentActivityStub.kt) [ ! -f "$nv_stage/src/document-activity" ] || f="$host_dir/window/ExactDocumentActivity.kt" ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
@@ -1178,7 +1162,7 @@ compile_host() {
             TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
             ExactPickerHostStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
-            ExactPageStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
+            ExactPageStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
             ProgressStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
@@ -1355,6 +1339,12 @@ fi
 set --
 if [ -f "$nv_stage/src/resources.zip" ]; then
     set -- --stable-ids "$nv_stage/src/resource-ids.txt" "$nv_stage/src/resources.zip"
+fi
+if [ -n "$version_code" ]; then
+    set -- "$@" --version-code "$version_code"
+fi
+if [ -n "$version_name" ]; then
+    set -- "$@" --version-name "$version_name"
 fi
 "$build_tools/aapt2" link \
     -I "$android_jar" \

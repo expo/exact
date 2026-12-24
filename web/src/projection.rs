@@ -1,4 +1,5 @@
 use crate::{
+    control::submit,
     control_emission::optional,
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
@@ -89,6 +90,8 @@ pub(crate) struct Page {
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
     pub elements: BTreeMap<String, Range>,
+    /// What the media events of the document's own nodes need.
+    pub(crate) media: crate::media::Early,
     pub region_links: Vec<String>,
     pub(crate) deferred_href: bool,
     /// The activation resolves an href through the routing table at run time.
@@ -408,19 +411,14 @@ pub(crate) fn project_plan<'p>(
         emit(node, index, &mut page, &mut context, collect_links, true);
     }
     if crate::control::admission::outside(plan) {
-        page.cold = crate::control::ColdControls {
-            routed: page.cold.routed,
-            discrete: page.cold.discrete,
-            mounted_reader: page.cold.mounted_reader,
-            mounted: page.cold.mounted,
-            persisted_text: page.cold.persisted_text,
-            ..Default::default()
-        };
+        page.cold.leave();
     } else {
         let fragment = context.census.fragment.is_some();
         let facts = crate::control::Hooks::for_plan(plan, plan, false, fragment);
         page.cold.cut(plan, &facts);
     }
+    page.cold.hear(plan, &mut page.media, context.census);
+    context.census.media.recorded = page.cold.early.recorded;
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);
@@ -468,12 +466,19 @@ pub(crate) fn project_plan<'p>(
             .map_err(unsupported)?;
     }
     let before = page.html.len();
+    let active = !page.activation.is_empty() || page.inline_press;
+    if active && live {
+        submit::document(plan, &mut page, context.census, runner);
+    }
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
+        &page.media,
         &page.cold_unread,
-        !page.activation.is_empty() || page.inline_press,
+        active,
+        page.activation_module,
         crate::control::retain_focus(plan),
+        context.census.fragment.as_deref(),
     );
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
@@ -656,12 +661,16 @@ fn open(
         }
     }
     let occurrences = || runner.view_occurrences(node.id);
-    let suffix = if plan.facts.variable_address {
+    // Form IDs are document-wide even where patch keys only distinguish siblings.
+    let qualified = || {
         // Match the qualified paths from component factories and keyed loops.
         let path = crate::resource::comma(
             occurrences().filter_map(|step| crate::component_factories::qualified_step(plan, step)),
         );
-        optional(!path.is_empty(), || escape(&format!("[{path}]")))
+        optional(!path.is_empty(), || format!("[{path}]"))
+    };
+    let suffix = if plan.facts.variable_address {
+        escape(&qualified())
     } else if *resource_keys {
         escape(&crate::resource::row_suffix(
             plan,
@@ -770,6 +779,7 @@ fn open(
     let enabled = interactive && node.props.bool(PropId::Disabled) != Some(true);
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
+    page.media.hear(plan, &authored, node.props, census);
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()
@@ -1208,17 +1218,15 @@ fn open(
             live_key('g')
         ));
     }
+    let login = submit::cold(plan, site, census, qualified, &mut attrs);
+    page.cold.login |= !*live && login.is_some() && census.embed.is_none();
     if form {
         if enabled && !crate::control::admission::outside(plan) {
             crate::control::admission::writer();
             page.cold.submit = true;
             attrs.push_str(" data-submit");
         }
-        let wrapper = form_attrs
-            .filter(|a| !a.is_empty())
-            .unwrap_or_else(|| format!(" style=\"{SUBMIT_FORM_STYLE}\""));
-        page.html
-            .push_str(&format!("<form novalidate{wrapper}{}>", live_key('f')));
+        submit::open(&mut page.html, form_attrs, login.as_deref(), live_key('f'));
     }
     if census.development {
         page.elements
@@ -1270,6 +1278,7 @@ fn open(
     }
     let void = nodes::is_void(tag);
     let mut close = crate::control_emission::optional(!void, || format!("</{tag}>"));
+    close.push_if(login.is_some(), submit::BUTTON);
     close.push_if(form, "</form>");
     close.push_if(part.wrapper.is_some(), "</div>");
     if void || cold_mount && window.is_none() {
