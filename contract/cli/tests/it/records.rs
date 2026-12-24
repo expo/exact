@@ -420,6 +420,7 @@ type Row = {
   flags: bool[]? = [],
   status: Status = "open",
   prev: Status? = "closed",
+  size: enum<"s", "m"> = "m",
 }
 component App:
   derive row = Row()
@@ -436,16 +437,9 @@ component App:
             Value::some(Value::list(Vec::new())),
             Value::str("open"),
             Value::some(Value::str("closed")),
+            Value::str("m"),
         ]))
     );
-    let invalid_enum = r#"enum Status = "open" | "closed"
-type Row = { status: Status = "bogus" }
-component App:
-  derive row = Row()
-  view:
-    text "row"
-"#;
-    assert!(contract::compile(invalid_enum).is_err());
 }
 
 #[test]
@@ -483,11 +477,19 @@ fn field_defaults_are_checked_at_the_literal_even_on_unused_shapes() {
         ("string", "42", "string"),
         ("bool", "none", "literal"),
         ("bool", "[]", "literal"),
+        ("Status", "\"bogus\"", "\"open\""),
+        ("Status?", "\"bogus\"", "\"open\""),
+        ("enum<\"s\", \"m\">", "\"l\"", "\"s\""),
+        ("Status", "1", "Status"),
+        ("Sum", "\"One\"", "Sum"),
+        ("Size", "\"x\"", "Size"),
         ("bool[]", "[true]", "literal"),
         ("number", "1e400", "too large"),
     ] {
         let prefix = format!("type Row = {{ x: {ty} = ");
-        let source = format!("{prefix}{value} }}\ncomponent App:\n  view:\n    text \"ok\"\n");
+        let types = "enum Status = \"open\" | \"closed\"\nenum Sum = One | Two(n: number)\ntype Size = { w: number }\n";
+        let source =
+            format!("{prefix}{value} }}\n{types}component App:\n  view:\n    text \"ok\"\n");
         let error = contract::compile(&source).unwrap_err();
         assert_eq!(
             (error.span.line, error.span.col),

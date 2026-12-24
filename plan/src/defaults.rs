@@ -1,4 +1,5 @@
-//! Wires carry the scalar spelling. An optional field wraps a supplied scalar in some.
+//! Wires carry the scalar spelling. `none` and `[]` are the kinds option and list with no text.
+//! An optional field wraps any other literal in some.
 use crate::{FieldDefaultsRow, FieldsId, Plan, PlanError, TypeKind, Value};
 
 impl Plan {
@@ -31,36 +32,22 @@ impl Plan {
         let ty = self.types.get(field.ty.0 as usize)?;
         let text = self.strings.get(row.literal.0 as usize)?;
         let optional = ty.kind == TypeKind::Option;
-        if row.kind == TypeKind::Option && optional {
-            return text.is_empty().then_some(Value::Option(None));
-        }
-        let scalar = if optional {
+        let inner = if optional {
             self.types.get(ty.elem?.0 as usize)?
         } else {
             ty
         };
-        if row.kind == TypeKind::List && scalar.kind == TypeKind::List {
-            if !text.is_empty() {
-                return None;
-            }
-            let empty = Value::list(Vec::new());
-            return Some(if optional { Value::some(empty) } else { empty });
-        }
-        if row.kind != scalar.kind {
-            return None;
-        }
-        if !scalar.fields.is_empty() && row.kind != TypeKind::String {
-            return None;
-        }
-        if !scalar.fields.is_empty()
-            && !scalar
-                .fields
-                .iter()
-                .any(|id| self.fields.get(id.0 as usize).is_some_and(|f| self.str(f.name) == text))
-        {
-            return None;
-        }
+        // The fields of a string enum are its members.
+        let member = |id: FieldsId| {
+            let member = self.fields.get(id.0 as usize);
+            member.and_then(|f| self.strings.get(f.name.0 as usize)) == Some(text)
+        };
         let value = match row.kind {
+            TypeKind::Option => {
+                return (optional && text.is_empty()).then_some(Value::Option(None))
+            }
+            kind if kind != inner.kind => return None,
+            TypeKind::List if text.is_empty() => Value::list(Vec::new()),
             TypeKind::Bool => Value::Bool(text.parse().ok()?),
             TypeKind::Number => {
                 let unsigned = text.strip_prefix('-').unwrap_or(text);
@@ -72,7 +59,9 @@ impl Plan {
                 }
                 Value::Number(exact_num::css_f64(text)?)
             }
-            TypeKind::String => Value::str(text),
+            TypeKind::String if inner.fields.is_empty() || inner.fields.iter().any(member) => {
+                Value::str(text)
+            }
             _ => return None,
         };
         Some(if optional { Value::some(value) } else { value })

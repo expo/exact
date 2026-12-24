@@ -48,7 +48,7 @@ impl Parser<'_> {
             message: message.into(),
             span,
         };
-        let expected = "use a bool, finite number or string literal of the field's type";
+        let expected = "use a literal of the field's type: a bool, finite number or string, `none` for an optional field or `[]` for a list";
         let negative = self.eat_punct("-");
         let token = self.next();
         let (name, literal) = match token.kind {
@@ -66,9 +66,7 @@ impl Parser<'_> {
                 ("bool", FieldLiteral::Bool(t == "true"))
             }
             TokenKind::Str(s) => ("string", FieldLiteral::String(s)),
-            TokenKind::Ident(t) if t == "none" && optional => {
-                ("none", FieldLiteral::None)
-            }
+            TokenKind::Ident(t) if t == "none" && optional => ("none", FieldLiteral::None),
             TokenKind::Punct("[")
                 if self.at_punct("]")
                     && matches!(scalar, TypeExpr::List(..) | TypeExpr::BoundedList(..)) =>
@@ -87,8 +85,10 @@ impl Parser<'_> {
         match (name, scalar) {
             ("none", _) if optional => {}
             ("list", TypeExpr::List(..) | TypeExpr::BoundedList(..)) => {}
-            ("string", TypeExpr::Named(t, _)) if t == "string" || t.chars().next().is_some_and(char::is_uppercase) => {}
             (_, TypeExpr::Named(t, _)) if t == name => {}
+            // The type pass knows which names are enums, and their members.
+            ("string", TypeExpr::Enum(..)) => {}
+            ("string", TypeExpr::Named(t, _)) if t != "number" && t != "bool" => {}
             (_, TypeExpr::Named(t, _)) => {
                 return Err(refuse(&format!(
                     "expected a `{t}` default, found a `{name}` literal"

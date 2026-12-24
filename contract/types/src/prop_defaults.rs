@@ -1,4 +1,5 @@
-//! A component prop's default: a value read at file level, of the prop's type.
+//! The defaults of props and shape fields. A prop's is a value read at file level, of the
+//! prop's type. A field's is a literal.
 
 use std::borrow::Cow;
 
@@ -35,6 +36,31 @@ pub(crate) fn check(file: &mut Cow<'_, File>, types: &mut Types, sink: &mut Sink
         let vnext = file.to_mut().names.vnext_mut();
         vnext.prop_defaults.extend(refused);
     }
+}
+
+/// Check the default of each shape field at its literal, whether or not a value omits the
+/// field. The parser has matched the literal with the kind of type, but not with an enum.
+pub(crate) fn check_fields(file: &File, shapes: &Shapes) -> Result<(), TypeError> {
+    let Some(vn) = file.vnext() else {
+        return Ok(());
+    };
+    let scope = Scope::default();
+    for ((shape, field), value) in &vn.field_defaults {
+        let fields = shapes.map.get(shape);
+        let Some((_, want)) = fields.and_then(|f| f.iter().find(|(name, _)| name == field)) else {
+            continue;
+        };
+        let default = value.expression();
+        let have = infer(&default, &scope, shapes)?;
+        if !checks::accepts_expr(want, &default, &have, &scope, shapes) {
+            let message = format!(
+                "field `{field}` of `{shape}` is `{want}`, but its default is `{have}`{}",
+                enums::rejection(want, &default)
+            );
+            return crate::err_for_type(&have, "type-argument", message, value.span);
+        }
+    }
+    Ok(())
 }
 
 fn check_default(
