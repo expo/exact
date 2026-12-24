@@ -1023,7 +1023,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         let lives = match &change {
                             FeedbackChange::Window(patch) => vec![&patch.live],
                             FeedbackChange::Windows(edits, outer) => {
-                                staged_lives::<SELECT>(region, outer.as_ref(), Some(edits))
+                                timers::staged_lives::<SELECT>(region, outer.as_ref(), Some(edits))
                             }
                         };
                         let next = timers::mount::<DATA>(&self.plan, state, &lives, None);

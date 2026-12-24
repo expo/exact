@@ -842,7 +842,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     state.data.as_ref().and_then(|d| d.observers()),
                 ) {
                     if !old.is_empty() || !observing.is_empty() {
-                        let lives = super::instance_lives::<SELECT>(state, Some(change));
+                        let lives = timers::instance_lives::<SELECT>(state, Some(change));
                         for (index, address) in old.iter().chain(&observing) {
                             if lives[0].mounted_context(address).is_some() {
                                 continue;
@@ -901,7 +901,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         .iter()
                         .any(|t| t.gated || t.keyed)))
             .then(|| {
-                let lives = super::instance_lives::<SELECT>(state, region_reads.as_ref());
+                let lives = timers::instance_lives::<SELECT>(state, region_reads.as_ref());
                 // Unread local writes reach the standing frames only at the commit.
                 let unread = match &region_reads {
                     Some(RegionChange::Unread(writes)) => writes,
