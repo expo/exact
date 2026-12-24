@@ -749,8 +749,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "wrong_reader",
-            "row.large == 1, row.scroll == id, row.bar != 2",
-            "row.large == 1, row.bar != 2",
+            "row.title_mode == 1, row.scroll == id, row.bar != 2",
+            "row.title_mode == 1, row.bar != 2",
             "unselected list moved under the bar",
         ),
         (
@@ -857,6 +857,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "Shortcuts.swift",
         "ArrangementBar.swift",
         "ChromeReadout.swift",
+        "LeadingTitle.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
     ]
@@ -1022,6 +1023,16 @@ extension SessionView {{
     let defaults = fs::read_to_string(&header).unwrap();
     let changed = tmp.path().join("HeaderSearch.swift");
     for (from, to, failure) in [
+        (
+            "row.flags & (1 << 8) == 0",
+            "false",
+            "plain search stayed pinned",
+        ),
+        (
+            "if item.hidesSearchBarWhenScrolling != hides",
+            "if old == nil",
+            "retained search ignored sticky",
+        ),
         (
             "item.flags & 8 == 0",
             "true",

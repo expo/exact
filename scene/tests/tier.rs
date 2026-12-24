@@ -332,7 +332,7 @@ fn control_labels_require_distinct_native_readers() {
             let version = value.as_u64().unwrap();
             assert!(versions.insert(version), "{key} reuses {version}");
             if key.starts_with("native_") || key.starts_with("admission_") {
-                assert!(version > 316, "{key} accepts a reader that omits label views");
+                assert!(version > 320, "{key} accepts a reader that omits label views");
             }
         }
     }
