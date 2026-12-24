@@ -403,6 +403,7 @@ grow = [
   [16, "A route can search with its own draft and keep the earlier visit’s results when the user goes Back."],
   [98, "Move a Markdown block from a web field shortcut. Let an app bind its keys to moveBlockUp and moveBlockDown through format."],
   [1, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
+  [130, "Let web users reorder mounted tiles across rows. Reuse reorderFor and reorderdrop on wrapping flex rows and grids."],
 ]
 
 [[piece]]
