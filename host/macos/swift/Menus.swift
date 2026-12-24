@@ -686,23 +686,17 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
 private final class MacPopoverKeys: NSResponder {
   weak var host: SessionView?
 
+  // A game behind the popover does not have the focus.
   override func keyDown(with event: NSEvent) {
-    guard let host, !host.retired, host.dispatchMacKeyEvent(event) else {
+    guard let host, !host.retired, host.dispatchMacKeyEvent(event, toWorld: false) else {
       return super.keyDown(with: event)
-    }
-  }
-
-  override func keyUp(with event: NSEvent) {
-    guard let host, !host.retired, forwardMacWorldKey(host, event: event, down: false) else {
-      return super.keyUp(with: event)
     }
   }
 }
 
 /// Only the current native popover may report a transient dismissal.
 final class MacPopoverHost: NSObject, NSPopoverDelegate {
-  private var active: [UInt32: (popover: NSPopover, keys: NSResponder, onClose: (UInt32) -> Void)] =
-    [:]
+  private var active: [UInt32: (popover: NSPopover, onClose: (UInt32) -> Void)] = [:]
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
@@ -726,7 +720,9 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     keys.host = host
     keys.nextResponder = content.window?.nextResponder
     content.window?.nextResponder = keys
-    active[id] = (pop, keys, onClose)
+    // The window does not retain its next responder.
+    vc.representedObject = keys
+    active[id] = (pop, onClose)
     return true
   }
 
