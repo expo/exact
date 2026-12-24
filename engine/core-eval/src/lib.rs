@@ -962,6 +962,7 @@ pub mod op {
 
     /// Keep arguments below a private stack floor. Arithmetic uses the caller's
     /// existing storage and handlers without entering a derive or a callback.
+    #[cfg(exact_functions)]
     pub fn call_fn(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let id = f.index(s, f.plan.functions.len())?;
         let row = &f.plan.functions[id as usize];
@@ -1095,7 +1096,13 @@ pub mod op {
 type Handler = fn(&mut Frame<'_>, &Step) -> Result<(), Trap>;
 /// The compiler's selection table. The runtime receives only the selected steps.
 macro_rules! handlers {
-    (
+    (local { $($locals:tt)* } functions { $($functions:tt)* } $($rest:tt)*) => {
+        #[cfg(exact_functions)]
+        handlers!(@selected local { $($locals)* None => { $($functions)* } } $($rest)*);
+        #[cfg(not(exact_functions))]
+        handlers!(@selected local { $($locals)* } $($rest)*);
+    };
+    (@selected
         local { $($arity:expr => { $($local:ident => $step:ident,)+ })+ }
         reads { $($read:ident => $load:ident,)+ }
         other { $($other:ident => $run:ident,)+ }
@@ -1146,9 +1153,12 @@ handlers! {
             Lt => less, Le => at_most, Gt => greater, Ge => at_least,
         }
         None => {
-            Pop => pop, BindLocal => bind, DropLocal => drop_local, CallFn => call_fn,
+            Pop => pop, BindLocal => bind, DropLocal => drop_local,
             Record => record, List => list,
         }
+    }
+    functions {
+        CallFn => call_fn,
     }
     reads {
         Unit => unit, LoadSlot => load_slot, LoadDerive => load_derive,

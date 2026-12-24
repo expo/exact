@@ -276,6 +276,7 @@ impl Decoder {
             refusals: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
+            #[cfg(exact_functions)]
             functions: false,
         };
         Self {
@@ -304,9 +305,15 @@ impl Decoder {
         }
     }
 
-    pub const fn with_functions(mut self) -> Self {
-        self.tables.functions = true;
-        self.validate = self.tables.validator();
+    pub const fn with_functions(self) -> Self {
+        #[cfg(exact_functions)]
+        {
+            let mut reader = self;
+            reader.tables.functions = true;
+            reader.validate = reader.tables.validator();
+            reader
+        }
+        #[cfg(not(exact_functions))]
         self
     }
 
@@ -611,6 +618,10 @@ impl Links {
             {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_functions)]
+            if self.decoder.tables.functions && key == "table.functions" {
+                return Some(Lower::Metadata);
+            }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
                 return metadata(
@@ -648,7 +659,6 @@ impl Links {
                 }))
                 .or_else(|| metadata(selected & ROOT_FONT != 0 && key == support::ROOT_FONT_KEY))
                 .or_else(|| metadata(self.decoder.tables.timer_delays && selected & TIMERS != 0 && key == "table.timer_delays"))
-                .or_else(|| metadata(key == "table.functions" && self.decoder.tables.functions))
                 .or_else(|| metadata(key == "table.refusals" && self.decoder.tables.refusals))
                 .or_else(|| metadata(key == "table.mutation_failures" && self.data.is_some_and(|d| d.failures)))
                 .or_else(|| metadata(self.admits_pages::<SELECT>() && catalog::PAGE_TABLES.contains(&key)))

@@ -483,6 +483,7 @@ impl Plan {
         self.validate_base_semantics_in(&mut code)?;
         self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
+        #[cfg(exact_functions)]
         self.validate_functions_in(&mut code)?;
         self.validate_components()
     }

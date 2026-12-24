@@ -1,11 +1,24 @@
 //! Compiled-once Contract `fn` bodies: what a `CallFn` may run.
-use crate::{bytecode, code_pool, Opcode, Plan, PlanError};
+#[cfg(exact_functions)]
+use crate::{bytecode, code_pool, Opcode, PlanError};
+use crate::{Code, Plan};
 
 impl Plan {
+    /// Visit all code, including arithmetic interpreted directly by the call handler.
+    #[inline]
+    pub fn each_code(&self, f: &mut dyn FnMut(Code)) {
+        self.each_step_body(f);
+        #[cfg(exact_functions)]
+        for row in &self.functions {
+            f(row.body);
+        }
+    }
+
     /// A function body is arithmetic over its own arguments: numbers,
     /// argument loads and the number operators, ending in one `Return`. It
     /// makes no call, jump or callback, so a call costs what the expression
     /// it replaces costs, and no host needs more than the opcodes it lists.
+    #[cfg(exact_functions)]
     pub(crate) fn validate_functions_in(
         &self,
         code: &mut code_pool::CodeReader<'_>,

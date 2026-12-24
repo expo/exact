@@ -146,7 +146,10 @@ def advance (rows : List (Option Row)) (s : State) : Except Trap Result := do
       | some (arity, code) =>
         match popN arity s.machine.stack with
         | none => throw Trap.malformed
-        | some (args, rest) => return .next (enterFn s code args rest)
+        | some (args, rest) =>
+          unless args.all (fun v => v matches .num _) do
+            throw (.typeMismatch "CallFn")
+          return .next (enterFn s code args rest)
     | _ => pure ()
   let work := if callbackEnd then
       s.machine.cbs.head?.map (fun c => if c.rest.isEmpty then 0 else 1) |>.getD 0
@@ -275,6 +278,13 @@ example :
     (match run [] [.num 0x4008000000000000, .num 0x4010000000000000, .callFn 0, .num 0x3FF0000000000000, .add, .ret]
       { functions := [(2, [.loadLocal 0, .loadLocal 1, .sub, .ret])] } [] 100 with
       | .ok (.num x, _) => x == 0
+      | _ => false) = true := by native_decide
+
+/-- Even an unused parameter must be a number. -/
+example :
+    (match run [] [.bool true, .callFn 0, .ret]
+      { functions := [(1, [.num 0, .ret])] } [] 100 with
+      | .error (.typeMismatch "CallFn") => true
       | _ => false) = true := by native_decide
 
 end Contract.VmRows

@@ -169,7 +169,7 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
     ));
     let mut bodies = BTreeSet::new();
     if session {
-        p.each_code(&mut |row| {
+        p.each_step_body(&mut |row| {
             if row.len > 0 {
                 bodies.insert(p.code_at(row));
             }
@@ -284,8 +284,8 @@ pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
     if !p.declared_defaults().is_empty() {
         decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
     }
-    if !p.functions.is_empty() {
-        decoder.push_str(".with_functions()");
+    if p.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0 {
+        decoder.push_str(exact_plan::code_links::FUNCTIONS);
     }
     if !p.refusals.is_empty() {
         decoder.push_str(".with_refusals()");

@@ -31,6 +31,10 @@ component App:
         let source = links.unwrap_or_else(|e| panic!("{host}: {e}"));
         assert!(source.contains(".with_functions()"), "{host}");
         assert!(source.contains("op::call_fn"), "{host}");
+        assert!(
+            !source.contains("op::local,"),
+            "{host} linked unused function steps"
+        );
     }
     let plain = contract::compile(&source.replace("score(n, 3)", "n")).unwrap();
     assert!(plain.functions.is_empty());

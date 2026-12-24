@@ -578,6 +578,7 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     });
                     continue;
                 }
+                #[cfg(exact_functions)]
                 Op::CallFn if matches!(mode, Expression::Arithmetic | Expression::Producer) => {
                     let row = plan.functions.get(arg as usize)?;
                     for _ in 0..row.arity {

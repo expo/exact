@@ -156,6 +156,7 @@ pub struct Tables {
     /// Resource pagination metadata, independent of code pool paging.
     pub paginated: bool,
     /// Shared arithmetic functions.
+    #[cfg(exact_functions)]
     pub functions: bool,
     /// Private failure actions for mutations.
     pub failures: bool,
@@ -191,6 +192,7 @@ impl Tables {
     /// Table IDs the wire reader may admit for this product.
     pub const fn mask(&self) -> u128 {
         let mut mask = Self::base(self.components, self.paginated);
+        #[cfg(exact_functions)]
         if self.functions {
             mask |= crate::table_id::FUNCTION_MASK;
         }
@@ -212,7 +214,7 @@ impl Tables {
 
     /// Choose a specialized entry so unused tables have no validation code.
     pub const fn validator(&self) -> Validator {
-        use crate::table_id::{FAILURE_MASK, FUNCTION_MASK, REFUSAL_MASK, TIMER_MASK};
+        use crate::table_id::{FAILURE_MASK, REFUSAL_MASK, TIMER_MASK};
         macro_rules! specialized {
             ($extra:expr) => {{
                 const BASE: u128 = Tables::base(false, false) | $extra;
@@ -238,11 +240,11 @@ impl Tables {
         }
         macro_rules! functions {
             ($extra:expr) => {{
+                #[cfg(exact_functions)]
                 if self.functions {
-                    select!($extra | FUNCTION_MASK)
-                } else {
-                    select!($extra)
+                    return select!($extra | crate::table_id::FUNCTION_MASK);
                 }
+                select!($extra)
             }};
         }
         macro_rules! failures {
