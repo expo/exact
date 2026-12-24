@@ -343,7 +343,7 @@ impl Lowerer<'_> {
                 if name.starts_with("@local/") {
                     crate::native::check_command(
                         self.b.plan(),
-                        &self.root.view,
+                        self.reveal_view,
                         name,
                         args,
                         *span,
