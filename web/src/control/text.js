@@ -24,8 +24,8 @@ function controlEditor(n){
   n.addEventListener('compositionstart',()=>{n.composing=true;/*control.start*/n._heard=/*control.initial*/;});
   function finish(e){
     if(!n.composing/*control.retired*/)return;
-    /*control.settled*//*control.end*/const value=n.value;if(n._input&&n._heard!==value)controlRun(n,e,n._input,{value});
-    n.composing=false;controlRepair(n);n._heard=n.value;
+    /*control.end*/const value=n.value;if(n._input&&n._heard!==value)controlRun(n,e,n._input,{value});
+    /*control.settled*/n.composing=false;controlRepair(n);n._heard=n.value;
   }
   n.addEventListener('compositionend',finish);
   n.addEventListener('focusout',e=>{if(!document.hidden)finish(e);});

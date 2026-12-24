@@ -567,7 +567,7 @@ impl Hooks {
                 let completion = events().any(|event| event == Compositionend);
                 hooks.completion |= completion;
                 hooks.editable |=
-                    !reads && bound_value(plan, &node) && (editable(plan, site) || completion);
+                    !reads && bound_value(plan, &node) && editable(plan, site, completion);
                 continue;
             }
             hooks.other_rows = true;
@@ -683,9 +683,10 @@ impl Hooks {
     }
 
     fn settled_value(&self) -> &'static str {
+        // A final input can precede the DOM end. Only the DOM end has the segment.
         pick(
             self.completion,
-            "if(n._composition)n._composition.value=n.value;",
+            "if(n._composition){if(e.type==='input')n._composition.value=n.value;else if(e.type==='compositionend'&&e.target)n._composition.end(e);}",
         )
     }
 
@@ -1366,8 +1367,9 @@ impl Hooks {
             format!("c._retired=true;{drop_composing}{drop_hold}{drop_owed}{drop_prior}{drop_offer}")
         };
         if self.drops_controls() {
+            let clear_end = pick(self.completion, "c._composition=null;");
             hooks.listeners.push_str(&format!(
-                "function controlDrop(n){{for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll({targets}):[])if(c._control){{{clear_node}}}}}"
+                "function controlDrop(n){{for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll({targets}):[])if(c._control){{{clear_node}{clear_end}}}}}"
             ));
         }
         if self.change && self.routed {

@@ -13,9 +13,10 @@ final class SessionView {
   var changes: [String] = []
   var ends: [String] = []
   func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { 1 }
-  func deliverComposition(
+  @MainActor func deliverComposition(
     _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String
   ) {
+    precondition(field.draftText == text, "the deferred write preceded completion")
     ends.append(text + "|" + data)
   }
   var submissions: [UInt32] = []
@@ -27,7 +28,8 @@ final class SessionView {
   }
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {}
   func noteFieldBlur(_ node: UInt32) {}
-  func readsField(_ id: UInt32) -> Bool { true }
+  var reads = true
+  func readsField(_ id: UInt32) -> Bool { reads }
   func prepareFieldTraversal(_ command: Selector, editor: NSTextView) {}
   func deliverFieldSubmit(nodeId: UInt32) { submissions.append(nodeId) }
 }
@@ -77,7 +79,7 @@ for field in [plain, secure] as [NSTextField] {
   precondition(editor.string == "updated" && host.changes == ["contrast", "updated"])
   editor.insertText("!", replacementRange: NSRange(location: 7, length: 0))
   editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-  precondition(host.submissions == [7])
+  precondition(host.submissions == [7] && host.ends.isEmpty)
   precondition(window.makeFirstResponder(nil))
   precondition(host.changes == ["contrast", "updated", "updated!"])
   host.submissions.removeAll()
@@ -184,9 +186,42 @@ editor.insertText("仮名", replacementRange: current)
 precondition(host.changes == ["前かな後", "前かな仮名後"])
 mark(5)
 editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
-let deadline = Date().addingTimeInterval(3)
-while host.ends.count < 3 && Date() < deadline {
-  RunLoop.main.run(mode: .default, before: deadline)
+@MainActor func waitForEnds(_ count: Int) {
+  let deadline = Date().addingTimeInterval(3)
+  while host.ends.count < count && Date() < deadline {
+    RunLoop.main.run(mode: .default, before: deadline)
+  }
 }
+waitForEnds(3)
 precondition(host.ends == ["前かな後|かな", "前かな仮名後|仮名", "前かな仮名後|"])
 precondition(host.changes.count == 2 && window.firstResponder === editor)
+
+editor.setSelectedRange(NSRange(location: 1, length: 2))
+let caret = NSRange(location: 2, length: 0)
+editor.setMarkedText("かな", selectedRange: caret, replacementRange: current)
+editor.unmarkText()
+precondition(host.ends.count == 4 && host.ends.last == "前かな仮名後|かな")
+precondition(host.changes.count == 2, "repeat input")
+
+host.reads = false
+plain.changeOnly = true
+for method in ["unmark", "cancel", "blur"] {
+  host.ends.removeAll()
+  editor.selectAll(nil)
+  editor.setMarkedText("かな", selectedRange: caret, replacementRange: current)
+  let saved = "server-" + method
+  plain.applyControlledValue(saved)
+  precondition(plain.pendingValue == saved && plain.draftText == "かな")
+  if method == "unmark" {
+    editor.unmarkText()
+  } else if method == "cancel" {
+    editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
+    plain.applyControlledValue(saved)
+    waitForEnds(1)
+  } else {
+    precondition(window.makeFirstResponder(other))
+  }
+  precondition(host.ends == [method == "cancel" ? "|" : "かな|かな"])
+  precondition(plain.draftText == saved && plain.pendingValue == nil, "held write on \(method)")
+  precondition(host.changes.count == 2)
+}

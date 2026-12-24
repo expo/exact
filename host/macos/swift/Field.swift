@@ -307,8 +307,6 @@ extension MacSingleLine {
 
   func lineChanged() {
     guard !writingValue, !isComposing else { return }
-    // A committed edit supersedes any app value deferred during composition.
-    pendingValue = nil
     publishDraftChange()
   }
 
@@ -319,9 +317,8 @@ extension MacSingleLine {
       writingValue = false
     }
     leavingFocus = true
-    let finalText = stringValue
+    finishDraft(stringValue)
     leavingFocus = false
-    finishDraft(finalText)
   }
 }
 
@@ -578,7 +575,6 @@ class SceneTextAreaView: NSTextView {
 
   private func publishEdit() {
     formatting?.refresh()
-    pendingValue = nil
     publishDraftChange()
   }
 
@@ -823,6 +819,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
 
 extension MacTextDraft {
   func acceptValue(_ value: String, isComposing: Bool) -> Bool {
+    let isComposing = isComposing || composition.active
     let changed = !macSameUTF8(value, lastAuthoredValue)
     pendingValue = isComposing && changed ? value : nil
     if isComposing || !changed { return false }
@@ -831,14 +828,16 @@ extension MacTextDraft {
   }
 
   func finishDraft(_ text: @autoclosure () -> String?) {
-    let complete = composition.take(draftText)
+    let complete = composition.take()
     composition.stop()
-    if let pending = pendingValue {
-      applyControlledValue(pending)
-    } else if let text = text(), let host {
+    if pendingValue == nil, let text = text(), let host {
       _ = commitDraft(text, to: host, id: nodeId)
     }
-    complete?()
+    if let complete {
+      complete()
+    } else if let pending = pendingValue {
+      applyControlledValue(pending)
+    }
     selectionWatch.refresh()
     host?.noteFieldBlur(nodeId)
   }
@@ -864,13 +863,10 @@ extension MacTextDraft {
   }
 
   func publishDraftChange() {
-    let complete = composition.take(draftText)
-    defer { complete?() }
-    // A style refresh needs the last committed value to recognize an unchanged binding.
-    guard !changeOnly else { return }
-    let value = draftText
-    lastAuthoredValue = value
-    host?.deliverFieldText(nodeId: nodeId, value: value)
+    let complete = composition.take()
+    if complete == nil { pendingValue = nil }
+    if !changeOnly, let host { _ = commitDraft(to: host, id: nodeId) }
+    complete?()
   }
 }
 

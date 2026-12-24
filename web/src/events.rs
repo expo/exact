@@ -553,7 +553,11 @@ fn runtime_for(
         };
         let unobserve = if resize { "retireResize(node);" } else { "" };
         let unlisten = if window { "node._offWindow?.();" } else { "" };
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        let clear_end = pick(
+            kinds.contains(&EventKind::Compositionend),
+            "node._composition=null;",
+        );
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if attachments.is_empty() {
         return removal;
@@ -688,12 +692,14 @@ fn runtime_for(
     }
     out.push_if(hooks.route_blur && kinds.contains(&EventKind::Blur), "if(row.event[0]==='blur'){n.addEventListener('blur',e=>e.isTrusted?routeFieldEvent(e,run):run(e),row.event[1]==='Capture');return;}");
     if kinds.contains(&EventKind::Compositionend) {
-        // An earlier final input can release an owed write before the DOM supplies the segment.
+        // Managed fields can deliver inside finish, before releasing a held write.
         out.push_str(&crate::control_emission::owned(
             "if(row.event[0]==='compositionend'){\
-             n.addEventListener('compositionstart',()=>{n._composition={}});\
-             n.addEventListener('compositionend',e=>{const c=n._composition;if(!c)return;\
-             n._composition=null;run({target:{value:c.value??n.value},data:e.data,stopPropagation:()=>e.stopPropagation()});});return;}",
+             const end=e=>{const c=n._composition;if(!c)return;\
+             n._composition=null;run({target:{value:c.value??n.value},data:e.data,stopPropagation:()=>e.stopPropagation()});};\
+             n.addEventListener('compositionstart',()=>{n._composition={end}});\
+             n.addEventListener('focusout',()=>{if(!document.hidden)n._composition=null;});\
+             n.addEventListener('compositionend',end);return;}",
         ));
     }
     if kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select) {

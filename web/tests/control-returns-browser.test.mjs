@@ -498,7 +498,8 @@ ${rows}`;
     const only = fixture('controlled', 'none')
       .replace('input=edit', 'compositionend=edit')
       .replace('    draft = v', '    seen = v');
-    await drive(chromium, publish('finish-only', mode, only), async page => {
+    const publication = publish('finish-only', mode, only);
+    await drive(chromium, publication, async page => {
       expect(await field(page).isEditable()).toBe(true);
       await field(page).selectText();
       const cdp = await page.context().newCDPSession(page);
@@ -508,6 +509,42 @@ ${rows}`;
       await cdp.send('Input.insertText', {text:'かな'});
       expect([await text(page, 'seen'), await text(page, 'reads'), await field(page).inputValue()])
         .toEqual(['かな', '1', 'D']);
+    });
+    expect(publication.needs['index.html'].control_sources.find(s => s.test_id === 'field').parts)
+      .toContain('composition');
+  });
+  test(`4 ${mode} compositionend accepts a candidate without moving the caret`, async () => {
+    const source = fixture('controlled', 'none').replace('input=edit', 'compositionend=edit');
+    await drive(chromium, publish('accept-only', mode, source), async page => {
+      const result = await field(page).evaluate(n => {
+        n.focus();
+        n.dispatchEvent(new CompositionEvent('compositionstart'));
+        n.value = 'かな';
+        n.setSelectionRange(1, 1);
+        document.querySelector('[data-testid=write]').click();
+        const writes = [];
+        const replace = n.setRangeText.bind(n);
+        n.setRangeText = (...args) => { writes.push(args[0]); replace(...args); };
+        n.dispatchEvent(new CompositionEvent('compositionend', {data:'かな'}));
+        return [writes, n.value, n.selectionStart];
+      });
+      expect(result).toEqual([[], 'かな', 1]);
+      expect(await text(page, 'draft')).toBe('かな');
+    });
+  });
+  test(`4 ${mode} compositionend after an interrupted edit cannot use the old draft`, async () => {
+    const source = fixture('controlled', 'none').replace('input=edit', 'compositionend=edit');
+    await drive(chromium, publish('interrupted', mode, source), async page => {
+      await field(page).evaluate(n => {
+        n.focus();
+        n.dispatchEvent(new CompositionEvent('compositionstart'));
+        n.value = 'かな';
+        n.blur();
+        n.focus();
+        n.value = '仮名';
+        n.dispatchEvent(new CompositionEvent('compositionend', {data:'かな'}));
+      });
+      expect([await text(page, 'reads'), await field(page).inputValue()]).toEqual(['0', '仮名']);
     });
   });
   test(`4 ${mode} distinct input after compositionend without beforeinput is never dropped`, async () => {
@@ -663,7 +700,7 @@ ${rows}`;
   view:
     column:
       if visible:
-        input value=text change=commit aria-label="Name" testId="field"
+        input value=text change=commit compositionend=commit aria-label="Name" testId="field"
       button press=hide testId="hide":
         text "Hide"
 `;
@@ -676,7 +713,7 @@ ${rows}`;
         const hadOffer = !!n._offer;
         n.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
         document.querySelector('[data-testid=hide]').click();
-        const retiredAfterHide = !!n._retired && !n._offer && n._prior === null;
+        const retiredAfterHide = !!n._retired && !n._offer && n._prior === null && !n._composition;
         n.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
         return { hadOffer, retiredAfterHide, offerAfterCancel: n._offer, priorAfterCancel: n._prior, composingAfterCancel: n.composing };
       });

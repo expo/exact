@@ -7,6 +7,7 @@ import AppKit
   private weak var editor: NSTextView?
   private var generation: UInt32 = 0
   private var marked: (prefix: Int, suffix: Int)?
+  var active: Bool { marked != nil }
 
   func focus(_ field: any MacTextDraft, _ editor: NSTextView?) {
     guard let editor, let generation = field.host?.compositionGeneration(field) else { return }
@@ -42,18 +43,20 @@ import AppKit
         guard let self, let editor, editor === self.editor, editor.markedRange().length == 0 else {
           return
         }
-        self.take(editor.string)?()
+        self.take()?()
       }
     }
   }
 
-  func take(_ value: @autoclosure () -> String) -> (() -> Void)? {
-    guard let marked, let field else { return nil }
+  func take() -> (() -> Void)? {
+    guard let marked, let field, let editor else { return nil }
     self.marked = nil
-    let text = value()
-    let data = String(text.utf16.dropFirst(marked.prefix).dropLast(marked.suffix)) ?? ""
+    // Inline images occupy one editor position but expand in the draft.
+    let data = String(editor.string.utf16.dropFirst(marked.prefix).dropLast(marked.suffix)) ?? ""
+    let text = field.draftText
     return { [generation] in
       field.host?.deliverComposition(field, generation, text, data)
+      if let pending = field.pendingValue { field.applyControlledValue(pending) }
     }
   }
 }
