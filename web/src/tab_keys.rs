@@ -353,6 +353,7 @@ fn install(script: Script, fragment: bool) -> String {
         // The browser moves focus once the key's dispatch is over, when the event has no phase.
         // Alt+Tab switches windows, where the focus goes nowhere, but reaches buttons in Safari.
         // The lowest menu between the popover that lost focus and the one that gained it closes.
+        // Order already open menus from the outside in. A submenu can precede its opener.
         out.push_str("(root=>{");
         out.extend(include_str!("menu-tab.js").lines().map(str::trim));
         out.push_str(&format!("}})({root});"));

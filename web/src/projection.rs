@@ -404,6 +404,9 @@ pub(crate) fn project_plan<'p>(
             .script(plan, page.cold, context.census)
             .map_err(unsupported)?;
     }
+    if context.census.fragment.is_some() {
+        crate::embed_build::fragment_focus(&mut page.activation).map_err(unsupported)?;
+    }
     let before = page.html.len();
     let active = !page.activation.is_empty() || page.inline_press;
     if active && live {
@@ -426,7 +429,7 @@ pub(crate) fn project_plan<'p>(
         let fragment = context.census.fragment.as_deref();
         // A routed page adopts its children by position too.
         page.adopts |= plan.router.is_some() && fragment.is_none();
-        let root = fragment.map_or(props::SCRIPT_ROOT.into(), crate::embed_build::fragment_root);
+        let root = crate::embed_build::script_root(fragment);
         page.run_once(&props::slider_paint(&root));
     }
     // Route templates reuse the opening document's styles and tooltip handler.

@@ -17,24 +17,23 @@ afterAll(async () => {
   if (dir) rmSync(dir, {recursive: true, force: true});
 });
 
-function publish(name, source, dev) {
+function publish(name, source, dev, flags = []) {
   const app = join(dir, name), out = join(app, dev ? 'development' : 'release');
   mkdirSync(app, {recursive: true});
   copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
   writeFileSync(join(app, 'app.contract'), source);
   const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
-    '--out', out, '--json', ...(dev ? ['--dev'] : [])], {cwd: root});
+    '--out', out, '--json', ...(dev ? ['--dev'] : []), ...flags], {cwd: root});
   expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
   return out;
 }
 
-// Publishes `source` in both modes and runs `check` on the page at `path`. A page may not report
-// an error.
-function published(title, name, source, path, check) {
+// A null path lets the check mount the published HTML itself.
+function published(title, name, source, path, check, flags) {
   test(title, async () => {
     for (const dev of [false, true]) {
-      const site = publish(name, source, dev);
-      const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
+      const site = publish(name, source, dev, flags);
+      const server = path && Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
         const {pathname} = new URL(request.url);
         const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html')));
         return await file.exists() ? new Response(file) : new Response(null, {status: 404});
@@ -43,17 +42,20 @@ function published(title, name, source, path, check) {
       page.setDefaultTimeout(5000);
       page.on('pageerror', error => errors.push(error.message));
       try {
-        await page.goto(new URL(path, server.url).href);
-        await check(page, dev ? 'development' : 'release');
+        if (path) await page.goto(new URL(path, server.url).href);
+        await check(page, dev ? 'development' : 'release',
+          path ? undefined : await Bun.file(join(site, 'index.html')).text());
         expect(errors).toEqual([]);
       } finally {
         await context.close();
-        server.stop(true);
+        server?.stop(true);
       }
     }
   }, 120000);
 }
 
+const text = (page, id) => page.getByTestId(id).textContent();
+const press = (page, name) => page.getByRole('button', {name, exact: true}).click();
 const heading = (page, name) => page.getByRole('heading', {name, exact: true}).waitFor();
 const rows = page => page.getByTestId('row').allTextContents();
 
@@ -381,4 +383,226 @@ component App:
     await page.getByRole('button', {name: 'First card'}).click();
     await page.waitForFunction(() =>
       document.querySelector('[data-testid=own]').scrollLeft === 0);
+  });
+
+published('a component that a condition removes starts afresh when it returns',
+  'fresh-component', `component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle
+      if shown:
+        Counter()
+
+component Counter:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      text \`\${count}\` testId="count"
+`, '/',
+  async page => {
+    await press(page, 'Add');
+    expect(await text(page, 'count')).toBe('1');
+    await press(page, 'Toggle');
+    await page.getByTestId('count').waitFor({state: 'detached'});
+    await press(page, 'Toggle');
+    expect(await text(page, 'count')).toBe('0');
+  });
+
+published('a text in a grouped list with a changing role follows its state',
+  'grouped-text', `component App:
+  state word = "a"
+  state on = false
+  action next:
+    word = word + "b"
+  action turn:
+    on = !on
+  view:
+    column:
+      for w in ["p", "q"] key=w:
+        text word
+      list listStyle="plain" role=(on ? "list" : "group"):
+        section:
+          text word testId="grouped"
+          text "Other"
+      button "Next" press=next
+      button "Turn" press=turn
+`, '/',
+  async page => {
+    await press(page, 'Next');
+    expect(await text(page, 'grouped')).toBe('ab');
+    await press(page, 'Turn');
+    await press(page, 'Next');
+    expect(await text(page, 'grouped')).toBe('abb');
+  });
+
+// The height cap lets a row paint beyond its box. The list styles every row in place.
+published('text updates in a virtualized list that shows all its rows', 'styled-rows',
+  `component App:
+  state word = "a"
+  action next:
+    word = word + "b"
+  view:
+    column:
+      list virtualized=true height=200:
+        for k in ["p", "q"] key=k:
+          text word max-height=64 testId="row"
+      button "Next" press=next
+`, '/', async page => {
+    await press(page, 'Next');
+    expect(await rows(page)).toEqual(['ab', 'ab']);
+  });
+
+function fragment(title, name, source, check) {
+  published(title, name, source, null, async (page, mode, html) => {
+    const url = 'https://site.example/';
+    await page.route(url + '**', route => {
+      if (route.request().url().endsWith('/names')) return route.fulfill({json: ['One']});
+      const content = route.request().url().endsWith('/shadow')
+        ? `<template shadowrootmode="open">${html}</template>` : html;
+      return route.fulfill({contentType: 'text/html',
+        body: `<!doctype html><div id="mount">${content}</div>`});
+    });
+    for (const path of ['', 'shadow']) {
+      await page.goto(url + path);
+      await check(page);
+    }
+  }, ['--fragment', 'mount']);
+}
+
+for (const [kind, field, target] of [
+  ['input', 'input aria-label=name', 'input'],
+  ['Markdown link', 'text "[Guide](https://example.com/)" markup="markdown"', 'a'],
+]) {
+  fragment(`a moved row keeps the focus on its ${kind} in a fragment`, 'moved-' + target,
+    `component App:
+  state flipped = false
+  action swap(key: string):
+    flipped = !flipped
+  view:
+    column:
+      for name in (flipped ? ["b", "a", "c"] : ["a", "b", "c"]) key=name:
+        ${field} testId=name keydown=swap
+`, async page => {
+      const row = page.getByTestId('b');
+      const control = await (target === 'a' ? row.getByRole('link') : row).elementHandle();
+      await control.focus();
+      await page.keyboard.press('x');
+      expect(await row.evaluate(node => node === node.parentElement.firstElementChild)).toBe(true);
+      expect(await control.evaluate(node => node.getRootNode().activeElement === node)).toBe(true);
+    });
+}
+
+fragment('a fragment records edits and presses in its own tree', 'record',
+  `component App:
+  state first = ""
+  state second = ""
+  state saved = ""
+  action write(value: string):
+    first = value
+  action change(value: string):
+    second = value
+  action save:
+    saved = first + second
+  view:
+    column:
+      input value=first input=write aria-label="One"
+      input value=second input=change aria-label="Two"
+      button "Save" press=save
+      text saved testId="saved"
+`, async page => {
+    await page.getByRole('textbox', {name: 'Two'}).fill('b');
+    await page.getByRole('textbox', {name: 'One'}).fill('a');
+    await press(page, 'Save');
+    expect(await text(page, 'saved')).toBe('ab');
+  });
+
+fragment('a fragment mounts the rows of a resource in its own tree', 'resource-rows',
+  `source names() -> string[]:
+  url "https://site.example/names"
+component App:
+  resource rows = names() as shape string[] else empty()
+  view:
+    column:
+      for name in rows key=name:
+        input aria-label=name
+`, async page => {
+    await page.getByRole('textbox', {name: 'One'}).waitFor();
+  });
+
+published('a tab that opened the site keeps the label of its button',
+  'returning-tab', doubled(tabbed(requested).replace(' render=request', '')
+    + sections('', '        text `${double}` testId="row"')), '/',
+  async page => {
+    await page.getByRole('link', {name: 'Second'}).click();
+    await heading(page, 'Second');
+    await page.getByRole('link', {name: 'Home'}).click();
+    await heading(page, 'Home');
+    await page.getByRole('button', {name: 'Next', exact: true}).click();
+    await page.getByRole('link', {name: 'Second'}).click();
+    await heading(page, 'Second');
+    expect(await rows(page)).toEqual(['2']);
+  });
+
+published('typed text in a component that two pages share stays after a link when a page shows its fragment',
+  'shared-entry', requested.replace(' render=request', '') + sections(`      text top(nav).fragment
+      Entry(label="One")
+      Entry(label="Two")`, '') + `component Entry(label: string):
+  view:
+    column:
+      text label
+      input aria-label=label
+`, '/',
+  async page => {
+    const fields = page.getByRole('textbox');
+    await fields.nth(0).fill('first');
+    await fields.nth(1).fill('second');
+    for (const name of ['Second', 'Home']) {
+      await page.getByRole('link', {name}).click();
+      await heading(page, name);
+      expect(await fields.evaluateAll(nodes => nodes.map(node => node.value)))
+        .toEqual(['first', 'second']);
+    }
+  });
+
+const opened = (page, id) => page.getByTestId(id)
+  .evaluate(node => node.matches(':popover-open'));
+
+published('Tab closes a menu that was opened before the script arrived',
+  'early-menu', `component App:
+  state count = 0
+  action pick:
+    count = count + 1
+  view:
+    column:
+      button "Menu" popovertarget="menu"
+      column id="more" popover="auto" role="menu" aria-label="More" testId="more":
+        button "Three" role="menuitem" press=pick
+      column id="menu" popover="auto" role="menu" aria-label="Menu" testId="menu":
+        button "One" role="menuitem" press=pick
+        button "More" role="menuitem" popovertarget="more"
+      button "After" press=pick
+`, null,
+  async (page, mode, html) => {
+    const at = html.lastIndexOf('<script', html.indexOf("addEventListener('beforetoggle'"));
+    expect(at).toBeGreaterThan(0);
+    // Pause parsing before the menu listeners arrive.
+    await page.evaluate(start => { document.open(); document.write(start); }, html.slice(0, at));
+    await press(page, 'Menu');
+    await page.getByRole('menuitem', {name: 'More'}).click();
+    await page.evaluate(end => { document.write(end); document.close(); }, html.slice(at));
+    // The inner menu precedes its opener in the document.
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=more] [role=menuitem]').tabIndex === 0);
+    await page.getByRole('menuitem', {name: 'More'}).focus();
+    await page.keyboard.press('Tab');
+    expect([await opened(page, 'menu'), await opened(page, 'more')]).toEqual([true, true]);
+    await page.getByRole('menuitem', {name: 'One'}).focus();
+    await page.keyboard.press('Shift+Tab');
+    expect(await opened(page, 'menu')).toBe(false);
   });

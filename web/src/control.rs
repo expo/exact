@@ -306,9 +306,7 @@ pub(crate) fn cold_doors(
     fragment: Option<&str>,
 ) {
     let login = optional(active && cold.login, || submit::install(false));
-    let root = fragment
-        .filter(|_| !login.is_empty())
-        .map(crate::embed_build::fragment_root);
+    let root = fragment.map(crate::embed_build::fragment_root);
     let focus = pick(retain_focus, include_str!("control/retain-focus.js"));
     if active && cold.persisted_text {
         html.insert_str(0, ordinary::RELOAD_EDITS);
@@ -348,7 +346,11 @@ pub(crate) fn cold_doors(
                 ("", "edit(n);", "")
             } else {
                 (
-                    "const active=document.activeElement;let last;",
+                    choose(
+                        root.is_some(),
+                        "const active=r.getRootNode().activeElement;let last;",
+                        "const active=document.activeElement;let last;",
+                    ),
                     "if(n===active)last=n;else edit(n);",
                     "if(last)edit(last);",
                 )
