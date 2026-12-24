@@ -98,7 +98,8 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     if !page_in_flow(plan) {
         return String::new();
     }
-    let (size, under_modal) = if has_overlay(plan) || crate::routes::split::selected(plan) {
+    let split = crate::routes::split::selected(plan);
+    let (size, under_modal) = if split || has_overlay(plan) {
         (
             "--exact-page-w:${s.width};--exact-page-h:${s.height}",
             "if(n.inert)n.style.cssText+=n._box;",
@@ -109,9 +110,10 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
             "",
         )
     };
+    let top = pick(split, ",[data-route-top]");
     format!(
         "if(r._nav!==nav){{r._nav=nav;\
-         for(const n of r.querySelectorAll('[data-route-pane],[data-route-top]')){{const s=getComputedStyle(n);\
+         for(const n of r.querySelectorAll('[data-route-pane]{top}')){{const s=getComputedStyle(n);\
          if(s.position!=='fixed'){{n._box=`;{size}`;{under_modal}}}}}}}"
     )
 }

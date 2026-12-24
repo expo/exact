@@ -198,7 +198,7 @@ component App:
   action leave:
     nav = back(nav)
   view:
-    main navigationKey=\`\${top(nav).id}\` position="relative":
+    main navigationKey=\`\${top(nav).id}\` position="relative" padding=20:
       text "Above"
       for e in stack(nav) key=e.id:
         if e.name == "home":
