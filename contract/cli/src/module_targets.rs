@@ -30,22 +30,25 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
     });
     calls.chain(plan.views.iter().filter_map(|view| {
         let provider = plan.str(view.package);
-        let slice = match provider {
-            local::MAPS_PROVIDER => "core",
-            local::BROWSER_PROVIDER => local::webview::BROWSER,
+        let extension = plan.str(view.extension);
+        let (slice, digest) = match provider {
+            local::MAPS_PROVIDER => (
+                "core",
+                extension
+                    .strip_prefix(local::maps::CAMERA)
+                    .or_else(|| extension.strip_prefix(local::maps::OVERLAYS)),
+            ),
+            local::BROWSER_PROVIDER => (
+                local::webview::BROWSER,
+                extension.strip_prefix(local::webview::BROWSER_SCHEMA),
+            ),
             _ => return None,
         };
-        let digest = plan
-            .str(view.extension)
-            .strip_prefix("schema:")
-            .and_then(|s| s.strip_prefix(slice))
-            .and_then(|s| s.strip_prefix(':'))
-            .unwrap_or_default();
         Some((
             local::provider_interface(provider),
             plan.str(view.tag),
             slice,
-            digest,
+            digest.unwrap_or_default(),
         ))
     }))
 }

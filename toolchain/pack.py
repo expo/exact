@@ -386,7 +386,7 @@ def stage_mac_sources(core):
         "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
         "modules/packages/webview/swift/BrowserProvider.swift",
-        "modules/packages/maps/swift/MapProvider.swift",
+        "modules/packages/maps/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
         "modules/packages/location/swift/Location.swift",
         "modules/packages/media/swift/ExactMedia.swift",
