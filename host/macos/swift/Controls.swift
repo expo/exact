@@ -274,7 +274,6 @@ class SceneBoxView: SceneLayerNode {
 
   func makeContent() -> MacBoxContent {
     if let childContainer { return childContainer }
-    if clipMaskLayer != nil { layer?.mask = nil }
     let content = MacBoxContent(frame: bounds, autoresizes: true)
     content.owner = self
     content.autoresizingMask = [.width, .height]
@@ -293,9 +292,11 @@ class SceneBoxView: SceneLayerNode {
 
   func applyClip(_ clip: ExactSceneClipRect?) {
     guard clip != nil || clipMaskLayer != nil || childContainer != nil, let layer else { return }
-    // A glass group already has a flipped container for the box's children.
+    var masked: NSView = self
+    // Only a border needs the mask off the box. A glass group has a container already.
     if clip != nil, let p = paint, max(p.top, p.right, p.bottom, p.left) > 0 {
       if childContainer == nil { addSubview(makeContent()) }
+      masked = makeContent()
     } else if let content = childContainer, content.superview === self {
       for child in content.subviews { addSubview(child) }
       content.removeFromSuperview()
@@ -305,7 +306,9 @@ class SceneBoxView: SceneLayerNode {
       layer.masksToBounds = clip != nil
       painted = nil
     }
-    clipMaskLayer = Self.paddingMask(childContainer ?? self, clip, paint)
+    let other = masked === self ? childContainer?.layer : layer
+    if other?.mask != nil { other?.mask = nil }
+    clipMaskLayer = Self.paddingMask(masked, clip, paint)
   }
 
   static func paddingMask(_ view: NSView, _ clip: ExactSceneClipRect?, _ paint: ExactScenePaint?)
@@ -382,6 +385,12 @@ class SceneBoxView: SceneLayerNode {
 
   override func layout() {
     super.layout()
+    // Autoresizing follows the frame. A scaled box has bounds of another size.
+    if let content = childContainer, content.superview === self,
+      content.frame.size != bounds.size
+    {
+      content.setFrameSize(bounds.size)
+    }
     if let mask = clipMaskLayer, mask.frame != bounds { mask.frame = bounds }
     guard paintedBounds != bounds else { return }
     if !hasLayerExtras, let prev = painted, resizeUniformLayer(prev) { return }
@@ -400,7 +409,7 @@ class SceneBoxView: SceneLayerNode {
     guard !isHidden, !isInert else { return nil }
     let local = convert(point, from: superview)
     let inside = clipMaskLayer?.path?.contains(local) ?? true
-    if !inside && childContainer == nil { return nil }
+    if !inside && layer?.mask != nil { return nil }
     // A child can opt back in to pointer events. Reverse stable paint order for hits.
     if inside && (layer?.masksToBounds != true || bounds.contains(local)) {
       var kids = childContainer?.subviews ?? subviews

@@ -121,9 +121,27 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   card.paint = uniformRounded
   card.applyClip(clip)
   precondition(card.childContainer === content && content.layer?.mask != nil)
+  card.frame.size = NSSize(width: 40, height: 15)
+  card.setBoundsSize(NSSize(width: 80, height: 30))
+  card.layoutSubtreeIfNeeded()
+  precondition(content.frame.size == card.bounds.size, "a scaled card shrank its content")
   card.resetForRecycle(newId: 32)
   card.applyClip(nil)
   precondition(label.superview === card && card.childContainer == nil)
+
+  // A glass group holds the content. Without a border the clip covers the whole box.
+  let glass = NSView(frame: card.bounds)
+  glass.addSubview(card.makeContent())
+  card.addSubview(glass)
+  card.applyClip(clip)
+  precondition(card.layer?.mask != nil && card.childContainer?.layer?.mask == nil)
+  card.isPressable = true
+  let corner = card.convert(NSPoint(x: 0.5, y: 0.5), to: card.superview)
+  precondition(card.hitTest(corner) == nil, "a clipped edge took a click")
+  card.paint = uniformRounded
+  card.applyClip(clip)
+  precondition(card.layer?.mask == nil && card.childContainer?.layer?.mask != nil)
+  precondition(card.hitTest(corner) === card && card.childContainer?.superview === glass)
 
   var revNum: UInt64 = 0
   // Keep the style row when a visible child takes over from the native caption.
