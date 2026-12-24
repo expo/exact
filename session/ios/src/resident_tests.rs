@@ -7,6 +7,7 @@ mod app_calls;
 mod borrowed_simulator;
 #[path = "caltrain_tests.rs"]
 mod caltrain;
+mod live_frames;
 
 pub(super) fn stage_app(source: &Path, destination: PathBuf) -> PathBuf {
     exact_session::copy_app(source, &destination).unwrap();
@@ -917,6 +918,7 @@ fn live_ios_open_times_scroll_reports_and_wakes_without_clock_input() {
         );
     }
     assert!(read(&mut host, "took") > 0.);
+    live_frames::check(&mut host);
     let edit = host.staged_style(Record::Url, "", Box::new(|| Ok(())));
     assert!(edit.err().unwrap().1.message.contains("live iOS host"));
     assert!(host.journal.is_empty());

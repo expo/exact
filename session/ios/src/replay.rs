@@ -152,7 +152,10 @@ impl Ios {
             if let Record::Open(url) = record {
                 record = Record::OpenLive(url);
             }
-            let answer = self.exchange(&record);
+            let answer = match record {
+                Record::Drag { duration_ms, .. } => self.drag(&record, duration_ms),
+                _ => self.exchange(&record),
+            };
             if matches!(answer, Ok(Answered::Opened(Ok(_)))) {
                 self.live = true;
                 self.open_reused = Some(self.open_reused.is_some());

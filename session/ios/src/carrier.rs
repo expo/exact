@@ -512,6 +512,7 @@ impl Ios {
                     | Record::Type { .. }
                     | Record::Back
                     | Record::Reply { .. }
+                    | Record::Drag { .. }
                     | Record::Scroll { .. }
                     | Record::Clock { .. }
             );

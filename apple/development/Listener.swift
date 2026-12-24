@@ -51,6 +51,20 @@ extension SessionView {
 final class HostListener {
   let host: SessionView
   let state = exact_host_create()!
+  private var recording: FrameSpan?
+  private weak var dragView: UIScrollView?
+  private var dragEnded = false
+
+  @objc private func trackDrag(_ pan: UIPanGestureRecognizer) {
+    if pan.state == .ended { dragEnded = true }
+  }
+
+  private func detachDrag() {
+    dragView?.panGestureRecognizer.removeTarget(self, action: #selector(trackDrag))
+    dragView = nil
+    dragEnded = false
+  }
+
   var server: Int32 = -1, client: Int32 = -1
   var accepting: DispatchSourceRead?, reading: DispatchSourceRead?
   var buffer = Data()
@@ -90,6 +104,8 @@ final class HostListener {
     accepting?.resume()
   }
   deinit {
+    detachDrag()
+    recording?.invalidate()
     accepting?.cancel()
     reading?.cancel()
     if client >= 0 { Darwin.close(client) }
@@ -157,6 +173,9 @@ final class HostListener {
     }
   }
   func disconnect() {
+    detachDrag()
+    recording?.invalidate()
+    recording = nil
     reading?.cancel()
     reading = nil
     Darwin.close(client)
@@ -399,7 +418,39 @@ final class HostListener {
           }
         }
       }
-      if let target = action["inputTarget"] as? String, action.keys.contains("press"),
+      if let name = action["startFrames"] as? String {
+        guard host.wake.live, host.hostStarted else {
+          return rejectInput("record", name, "run exact open ios / --live first")
+        }
+        if let recording {
+          return rejectInput("record", name, "stop \(recording.name) before starting another span")
+        }
+        let target = action["scrollId"] as? String
+        var view: UIScrollView?
+        if let target {
+          guard let node = action["node"] as? NSNumber else {
+            return rejectInput("record", target, "use a mounted scroll test id", missing: true)
+          }
+          guard let scroll = host.views[node.uint32Value] as? UIScrollView, scroll.window != nil
+          else {
+            return rejectInput("record", target, "use a visible scroll view")
+          }
+          view = scroll
+        }
+        recording = FrameSpan(name: name, target: target, scroll: view)
+      } else if let name = action["stopFrames"] as? String {
+        guard let span = recording else {
+          return rejectInput("record", name, "start a frame span first")
+        }
+        guard span.name == name else {
+          return rejectInput("record", name, "stop the active span \(span.name)")
+        }
+        recording = nil
+        switch span.end() {
+        case .success(let report): shown = report
+        case .failure(let error): return rejectInput("record", name, error.domain)
+        }
+      } else if let target = action["inputTarget"] as? String, action.keys.contains("press"),
         seed != "accepts-missing-press" || action["press"] is NSNumber
       {
         guard let node = action["press"] as? NSNumber else {
@@ -578,6 +629,14 @@ final class HostListener {
           _ = exact_session_back(host.session!)
           _ = exact_session_run(host.session!)
         #endif
+      } else if action["finishDrag"] as? Bool == true {
+        defer { detachDrag() }
+        guard let scroll = dragView, dragEnded, scroll.window != nil else {
+          return rejectInput(
+            "scroll", "drag", "UIKit did not finish a pan on the target. Reveal it and retry")
+        }
+        scrolled = scroll
+        platform = true
       } else if let target = action["inputTarget"] as? String, action.keys.contains("scroll") {
         // Move UIKit's scroll view and flush the offset captured by its delegate.
         guard let node = action["scroll"] as? NSNumber else {
@@ -593,6 +652,22 @@ final class HostListener {
           return
         }
         let at = mainAxis(scroll)
+        if let by = action["drag"] as? Double {
+          guard host.wake.live, let window = host.window, let centre = visibleCentre(scroll) else {
+            return rejectInput("scroll", target, "open with --live and reveal the scroll view")
+          }
+          let dx = at.across ? by / 2 : 0
+          let dy = at.across ? 0 : by / 2
+          let from = CGPoint(x: centre.x + dx, y: centre.y + dy)
+          let to = CGPoint(x: centre.x - dx, y: centre.y - dy)
+          guard window.bounds.contains(to), let hit = window.hitTest(from, with: nil),
+            hit === scroll || hit.isDescendant(of: scroll)
+          else { return rejectInput("scroll", target, "use a shorter drag inside the scroll view") }
+          dragView = scroll
+          scroll.panGestureRecognizer.addTarget(self, action: #selector(trackDrag))
+          shown = [[from.x, from.y], [to.x, to.y]]
+          return finish()
+        }
         let motion = action["motion"]
         var to =
           (motion as? String) == "End" ? at.maximum : (motion as? String) == "Start" ? 0 : at.offset
@@ -1159,3 +1234,78 @@ private func colourHex(_ colour: UIColor) -> String? {
 #if !APP_CALLS
   typealias ResidentListener = HostListener
 #endif
+
+// Sample the preceding display interval even when the app publishes no new revision.
+private final class FrameSpan {
+  struct Sample {
+    let timestamp: Double
+    let target: Double
+    let offset: Double?
+    let dragging: Bool
+    let decelerating: Bool
+  }
+
+  let name: String
+  let target: String?
+  weak var scroll: UIScrollView?
+  private var samples = [Sample]()
+  private var observer = 0.0
+  private var failure: String?
+  private var link: CADisplayLink?
+
+  init(name: String, target: String?, scroll: UIScrollView?) {
+    self.name = name
+    self.target = target
+    self.scroll = scroll
+    let link = CADisplayLink(target: self, selector: #selector(sample))
+    self.link = link
+    link.add(to: .main, forMode: .common)
+  }
+
+  func invalidate() {
+    link?.invalidate()
+    link = nil
+  }
+
+  @objc private func sample(_ sender: CADisplayLink) {
+    let begin = CACurrentMediaTime()
+    guard samples.count < 7201 else {
+      failure = "Capture exceeded 7200 intervals. Start a shorter span."
+      return invalidate()
+    }
+    if target != nil && scroll?.window == nil {
+      failure = "The recorded scroll view left the window. Start a new span."
+      return invalidate()
+    }
+    samples.append(
+      Sample(
+        timestamp: sender.timestamp, target: sender.targetTimestamp,
+        offset: scroll.flatMap { view in
+          guard let origin = view.layer.presentation()?.bounds.origin else { return nil }
+          let axis = mainAxis(view)
+          return Double(axis.across ? origin.x : origin.y) + axis.inset
+        },
+        dragging: scroll?.isDragging == true, decelerating: scroll?.isDecelerating == true))
+    observer += CACurrentMediaTime() - begin
+  }
+
+  func end() -> Result<[String: Any], NSError> {
+    invalidate()
+    if let failure { return .failure(NSError(domain: failure, code: 1)) }
+    guard samples.count > 1 else {
+      return .failure(
+        NSError(domain: "No complete display interval. Record a longer span.", code: 1))
+    }
+    let rows = samples.map { sample -> [String: Any] in
+      var row: [String: Any] = [
+        "timestamp_ms": sample.timestamp * 1000, "target_ms": sample.target * 1000,
+        "dragging": sample.dragging, "decelerating": sample.decelerating,
+      ]
+      row["offset"] = sample.offset
+      return row
+    }
+    var result: [String: Any] = ["samples": rows, "observer_ms": observer * 1000]
+    result["scroll"] = target
+    return .success(result)
+  }
+}

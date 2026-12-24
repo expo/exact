@@ -194,6 +194,10 @@ impl Listener {
             Record::Build => {
                 return Err("the development host has no build record; ask its carrier".into())
             }
+            Record::StartFrames { .. } => Answered::Recording,
+            Record::StopFrames(_) => {
+                Answered::Frames(serde_json::from_value(shown).map_err(|e| e.to_string())?)
+            }
             Record::OpenLive(url) => Answered::Opened(s.engine()?.open(&url).map_err(Into::into)),
             Record::Open(url) => {
                 let loaded = s.engine()?;
@@ -379,8 +383,12 @@ impl Listener {
             }
             Record::Relaunch => return Err("the carrier relaunches".into()),
             Record::SetStyle { .. } => Answered::StyleSet(Applied::Replayed),
-            // UIKit moved its scroll view and delivered the offset captured by its delegate.
-            Record::Scroll { .. } => Answered::Scrolled {
+            Record::Drag { .. } => {
+                let [from, to]: [[f64; 2]; 2] =
+                    serde_json::from_value(shown).map_err(|e| e.to_string())?;
+                Answered::DragPath { from, to }
+            }
+            Record::Scroll { .. } | Record::FinishDrag => Answered::Scrolled {
                 position: serde_json::from_value(shown).map_err(|e| e.to_string())?,
                 through: Through::Platform,
             },
@@ -460,12 +468,21 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
         let s = &mut *s;
         let action = match &record {
             Record::OpenLive(_) => json!({"liveOpen":true}),
+            Record::StartFrames { span, scroll } => {
+                let node = scroll.clone().map(|id| Listener::node(s, id)).transpose()?;
+                json!({"startFrames": span, "scrollId": scroll, "node": node})
+            }
+            Record::StopFrames(span) => json!({"stopFrames": span}),
             Record::Press(id) => json!({"press":Listener::node(s,id.clone())?, "inputTarget":id}),
             Record::Type { test_id, text } => {
                 json!({"type":Listener::node(s,test_id.clone())?,"text":text,"inputTarget":test_id})
             }
             Record::Texts(id) if id.is_empty() => json!({"screen":true}),
             Record::Texts(id) => json!({"texts":Listener::node(s,id.clone())?, "testId":id}),
+            Record::Drag { test_id, by, .. } => {
+                json!({"scroll":Listener::node(s,test_id.clone())?, "drag":by, "inputTarget":test_id})
+            }
+            Record::FinishDrag => json!({"finishDrag":true}),
             Record::Scroll { test_id, motion } => {
                 json!({"scroll":Listener::node(s,test_id.clone())?, "motion":motion, "inputTarget":test_id})
             }
