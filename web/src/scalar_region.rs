@@ -18,7 +18,8 @@ pub(super) fn script(
     literal_build: bool,
     presses: bool,
 ) -> Result<Option<String>, String> {
-    if has_timers {
+    // The small script cannot load the texts of another language.
+    if has_timers || crate::texts::loads(plan) {
         return Ok(None);
     }
     let mut handlers = vec![];

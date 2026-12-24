@@ -231,6 +231,10 @@ for (const [kind, source, flags] of [
           expect(result.regions.entries['index.html'].route).toBe('home');
           await page.getByText('Expand').click();
           await shows(page, 'More');
+          // A document that has only links still speaks the reader's language.
+          const detail = await page.context().newPage();
+          await detail.goto(new URL('detail', server.url).href);
+          await expectSpoken(detail, 'مرحبا', 'ar', 'rtl');
         }
         if (kind === 'routed') {
           await page.getByText('Item').click();

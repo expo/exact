@@ -165,7 +165,7 @@ fn the_document_states_the_base_tables_language() {
     }
 }
 
-/// The short script of a request-rendered page has no way to load a table.
+/// Each document loads the reader's language, also one that has only links.
 #[test]
 fn a_request_rendered_page_asks_for_the_readers_language() {
     let source = r#"routes nav:
