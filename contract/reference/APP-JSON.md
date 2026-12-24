@@ -101,11 +101,9 @@ How the app appears outside its own window: the system's menus, share sheets, li
 
 A link that starts the app opens in its first window. While the app runs, `window=` on the line of the link's route picks the window:
 
-| Value | Where the link opens |
-|---|---|
-| `current` (default) | The front window, or a new one if none is open. |
-| `reuse`, `single` | The frontmost [matching window](../../docs/site/pages/windows.md#which-window-comes-forward), or a new one if none matches. |
-| `new` | A new window. |
+- `current` (default): the front window, or a new one if none is open.
+- `reuse` or `single`: the frontmost [matching window](../../docs/site/pages/windows.md#which-window-comes-forward), or a new one if none matches.
+- `new`: a new window.
 
 Windows that are hidden or minimized come after the visible ones.
 
