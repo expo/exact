@@ -7,6 +7,7 @@ function windowRows(node,row){
     /*control.cold-style*/rail.style.cssText='position:relative;overflow-anchor:none;flex:none';
     rail.dataset.k='window-rail';
     rail._windowRail=true;
+    /*sections{*/if(row.sectionTop!=null)rail.style.setProperty('--exact-section-top',row.sectionTop+'px');/*}else{*//*}sections*/
     const abort=new AbortController(),signal=abort.signal;
     const port=/*control.port*/;
     const scrollTarget=/*control.scroll-target*/;
@@ -82,7 +83,8 @@ function windowSlotStyle(top,slot){
 }
 function windowSlot(state,i){
   const row=state.next[i];
-  return {tag:'div',key:'w:'+row.key,attrs:{role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length,
+  return {tag:'div',key:'w:'+row.key,attrs:{/*sections{*/
+    ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*/,
     style:windowSlotStyle(state.offsetAt(i))},/*control.slot-item*/};
 }
 function windowBand(node,state/*control.fragment-argument*//*control.placement-argument*/){

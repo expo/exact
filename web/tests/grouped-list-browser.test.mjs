@@ -943,3 +943,36 @@ test('fixed card inset preserves separators and adds to default label padding', 
     expect(await lines(page, row)).toEqual([expectedLine(readings[0], 16), null]);
   }
 });
+
+test('windowed sections keep the card edges, gap and row roles across a list role change', async () => {
+  const read = `(()=>{
+    const list=document.querySelector('${list}');
+    const [a,b]=list.querySelectorAll('section');
+    const card=a.firstElementChild;
+    return [
+      list.role,card.role,card.firstElementChild.role,
+      list.querySelectorAll('[data-k="window-rail"]>[role=listitem], [aria-posinset], [aria-setsize]').length,
+      b.getBoundingClientRect().top-a.getBoundingClientRect().bottom,
+      getComputedStyle(card.firstElementChild).backgroundImage.startsWith('linear-gradient('),
+      getComputedStyle(card.lastElementChild).backgroundImage,
+      !CSS.supports('corner-shape:superellipse(2)') || getComputedStyle(card).cornerShape==='superellipse(1.6)'
+    ];
+  })()`;
+  for (const development of modes) {
+    const name = `window-${development}`;
+    for (const tab of [cold, page]) {
+      await navigate(tab, name, tab === cold);
+      const expected = ['group', 'list', 'listitem', 0, 24, true, 'none', true];
+      if (tab === page) await tab.send("Page.bringToFront");
+      if (tab === page) await fixtureReady(tab, name, "document.querySelector('[data-k=window-rail]>div').style.position==='absolute'");
+      expect(await tab.evaluate(read)).toEqual(expected);
+      if (tab === cold) continue;
+      for (const listed of [false, true]) {
+        await tab.evaluate("document.querySelector('button').click()");
+        const role = listed ? 'list' : 'group';
+        await fixtureReady(tab, name, `document.querySelector('section>div').role==='${role}'`);
+        expect(await tab.evaluate(read)).toEqual(['group', role, listed ? 'listitem' : 'none', ...expected.slice(3)]);
+      }
+    }
+  }
+}, 30000);

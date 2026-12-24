@@ -189,6 +189,24 @@ fn grouped_list_browser_products() {
                 }),
             );
         };
+        emit(
+            format!("window-{development}"),
+            r#"component App:
+  state listed = true
+  action toggle:
+    listed = !listed
+  view:
+    column:
+      button "Toggle" press=toggle
+      list listStyle="inset-grouped" virtualized=true height=400 estimated-item-height=160 role=(listed ? "list" : "group"):
+        for s in range(24) key=s:
+          section:
+            for i in range(2) key=i:
+              row min-height=60:
+                text `Item ${s}.${i}`
+"#
+            .into(),
+        );
         for (name, body) in [
             (
                 "visibility",

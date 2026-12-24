@@ -1297,6 +1297,7 @@ fn emit_checked(
     let disabled = node.props.str(PropId::SemanticTag) == Some("fieldset")
         && node.props.bool(PropId::Disabled) == Some(true);
     let mut saw_legend = false;
+    let items = window.is_some_and(|w| w.section_top.is_none());
     for (index, child) in node.child_nodes().enumerate() {
         if label {
             page.html
@@ -1309,10 +1310,9 @@ fn emit_checked(
             page.disabled_fieldset = outer || !exempt;
         }
         // A complete static list needs item roles, but no rail or script to place its rows.
-        page.html
-            .push_if(window.is_some(), "<div role=\"listitem\">");
+        page.html.push_if(items, "<div role=\"listitem\">");
         emit(child, index, page, context, collect_links, interactive);
-        page.html.push_if(window.is_some(), "</div>");
+        page.html.push_if(items, "</div>");
     }
     page.disabled_fieldset = outer;
     if let Some(len) = saved_preloads {
@@ -1343,8 +1343,12 @@ fn emit_window(
     if total == 0 {
         return Ok(());
     }
+    let gap = window
+        .section_top
+        .map(|n| format!(";--exact-section-top:{n}px"))
+        .unwrap_or_default();
     page.html.push_str(&format!(
-        "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px\">",
+        "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px{gap}\">",
         total as f64 * window.pitch
     ));
     let mut occurrences = BTreeMap::new();
@@ -1364,9 +1368,15 @@ fn emit_window(
             })
             .ok_or_else(|| unsupported("A baked row needs its item key"))?;
         let ordinal = occurrences.entry(key.clone()).or_insert(0);
+        let position = index + 1;
+        let attrs = if window.section_top.is_some() {
+            format!(r#"data-section-pos="{position}""#)
+        } else {
+            format!(r#"role="listitem" aria-posinset="{position}" aria-setsize="{total}""#)
+        };
         page.html.push_str(&format!(
-            "<div role=\"listitem\" aria-posinset=\"{}\" aria-setsize=\"{total}\" data-window-item=\"{}:{ordinal}\"",
-            index + 1, escape(&key),
+            r#"<div {attrs} data-window-item="{}:{ordinal}""#,
+            escape(&key),
         ));
         *ordinal += 1;
         if !window.measured {

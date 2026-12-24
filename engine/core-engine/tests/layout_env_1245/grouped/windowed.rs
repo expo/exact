@@ -145,3 +145,111 @@ component App:
         assert!(y(&mut engine, "b") < y(&mut engine, "a"));
     }
 }
+
+#[test]
+fn section_margins_collapse_across_slots_and_follow_the_first_key() {
+    for column in [Column::Ios, Column::Mac, Column::Web] {
+        for labels in [false, true] {
+            let positions = |window: &str| {
+                let (head, tail) = if labels {
+                    (
+                        "header:\n              text \"Heading\"",
+                        "footer:\n              text \"Footer\"",
+                    )
+                } else {
+                    ("", "")
+                };
+                let source = format!(
+                    r#"component App:
+  state groups = [0, 1, 2]
+  action swap:
+    groups = [1, 0, 2]
+  view:
+    column width="100%" height="100%":
+      button "Swap" testId="swap" press=swap
+      list listStyle="grouped" height=600 {window} testId="days":
+        for i in groups key=i:
+          section testId=`s${{i}}`:
+            {head}
+            row min-height=250:
+              text "A"
+            {tail}
+"#
+                );
+                let mut inputs = host(sample_at(390., 800.).viewport());
+                inputs.column = column;
+                let mut engine = CoreEngine::selected(
+                    &compile(&source),
+                    1,
+                    inputs,
+                    // Products resolve platform metrics separately from literal styles.
+                    exact_core_link::DYNAMIC.in_column(column),
+                )
+                .unwrap();
+                engine.open("/").unwrap();
+                let mut scene = Snapshot::default();
+                sync_snapshot(&mut engine, &mut scene);
+                let read = |engine: &mut CoreEngine, scene: &Snapshot| {
+                    (
+                        frame(engine, scene, "s0"),
+                        frame(engine, scene, "s1"),
+                        extent(engine, scene),
+                    )
+                };
+                let before = read(&mut engine, &scene);
+                let node = node_id(&mut engine, "swap");
+                send(&mut engine, &mut scene, Event::Press { node });
+                (before, read(&mut engine, &scene))
+            };
+            let eager = positions("");
+            let window = positions("virtualized=true estimated-item-height=220");
+            assert_eq!(window, eager, "{column:?} labels {labels}");
+        }
+    }
+}
+
+#[test]
+fn the_controller_can_remove_the_opening_gap_through_a_window_slot() {
+    let plan = compile(
+        r#"routes nav:
+  home "/"
+component App:
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner":
+          list listStyle="inset-grouped" height=400 testId="days" virtualized=true:
+            for i in range(20) key=i:
+              section testId=`s${i}`:
+                row min-height=52:
+                  text "Mount Fuji"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(466., 678.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let owner = mounted(&mut engine, &scene, "owner");
+    let report = OwnerSample {
+        width: 466.,
+        height: 678.,
+        cover: 1,
+        ..Default::default()
+    };
+    let margins = exact_engine_api::ControllerMargins {
+        left: 20.,
+        right: 0.,
+        first_section_top: 0.,
+    };
+    let verdict = engine.update_controller_native(
+        owner,
+        report,
+        None,
+        margins,
+        Default::default(),
+        Default::default(),
+    );
+    assert!(matches!(verdict, Verdict::Accepted | Verdict::Idle));
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(frame(&mut engine, &scene, "s0").1, 0.);
+}
