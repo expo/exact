@@ -28,6 +28,17 @@ fn shortcuts_add_a_row_and_hints_select_the_publisher_on_every_catalogue() {
 }
 
 #[test]
+fn only_a_press_with_an_event_selects_the_click_count_reader() {
+    for (signature, value, selected) in [("", "1", false), ("(e: MouseEvent)", "e.detail", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action pick{signature}:\n    n = {value}\n  view:\n    button \"Pick\" press=pick\n"
+        )).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.press_detail, selected);
+    }
+}
+
+#[test]
 fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
     let text = contract::compile("component App:\n  view:\n    text \"Dark\"\n").unwrap();
     assert!(SessionArchive::for_plan(&text, false, None).is_none());
@@ -103,6 +114,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             key_routes: mask & 16 != 0,
             shortcuts: false,
             button_hints: false,
+            press_detail: mask & 2048 != 0,
             wall_clock: mask & 8 != 0,
         };
         let (_, _, args) = selected.recipe(
@@ -159,6 +171,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             selected.markdown_runs
         );
         assert_eq!(flags.contains("exact_key_routes"), selected.key_routes);
+        assert_eq!(flags.contains("exact_press_detail"), selected.press_detail);
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
         assert_eq!(
             flags.contains("exact_bundle_version"),
