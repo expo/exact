@@ -362,7 +362,12 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
 
         @MainActor "installMacDocumentCommands()" => ["{ ExactTextDocument.installCommands() }"];
         @MainActor "installMacWorkspace(_ window: ExactWindow, _ host: SessionView)" =>
-            "(host.workspaceStorage as? MacWorkspace)?.install(in: window)";
+            [r#"{
+  let name = (window.delegate as? MacWindowRegistry)?.windowName(host.sessionId) ?? ""
+  let workspace = MacWorkspace(host: host, name: name)
+  host.workspaceStorage = workspace
+  workspace?.install(in: window)
+}"#];
         @MainActor "canCloseMacWorkspace(_ window: ExactWindow) -> Bool" =>
             "(window.sessionView?.workspaceStorage as? MacWorkspace)?.windowShouldClose(window) ?? true", "true";
         @MainActor "reviewMacQuit() -> NSApplication.TerminateReply" => [r#"{
@@ -424,7 +429,6 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
         "@inline(__always) @MainActor func initMacOptionalHosts(_ host: SessionView) {\n",
     );
     swift_sources! { swift;
-        selected.workspace => ["  host.workspaceStorage = MacWorkspace(host: host)\n"];
         selected.has_menu_host() => ["  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n"];
         selected.dialogs => ["  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n"];
         selected.field => ["  let dd = MacDragDropHost(); dd.host = host; dd.register(on: host); host.dragDropHostStorage = dd\n"];
