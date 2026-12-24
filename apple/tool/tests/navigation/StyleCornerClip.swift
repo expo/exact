@@ -1,7 +1,20 @@
 import Foundation
 import UIKit
 
-typealias SceneScrollBase = UIScrollView
+typealias SnapScrollBase = UIScrollView
+typealias SceneScrollBase = SnapScroll
+func gestureScrollAxes(_: UIScrollView) -> Int { 1 }
+func reorderCredit(_: SessionView, _: UInt32) -> UIEdgeInsets { .zero }
+struct ExactSceneSnapPort {
+  var axes: UInt32 = 1, mandatory: UInt32 = 1
+  var padding_left: Float = 0, padding_top: Float = 0, padding_bottom: Float = 0,
+    padding_right: Float = 0
+}
+struct ExactSceneSnapArea {
+  var node: UInt32, owner: UInt32 = 1
+  var stop_always: UInt32 = 1, x_align: UInt32 = 1, y_align: UInt32 = 0
+  var x: Float, y: Float = 1, width: Float = 118, height: Float = 78
+}
 typealias SceneControlBase = UIControl
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func isSceneScrollSurface(_ view: UIView) -> Bool { view is SceneScroll }
@@ -53,7 +66,7 @@ struct ExactScenePaint {
   var bottom_left_y: Float = 0
 }
 enum SceneTable: UInt32 {
-  case scrollpolicy, chrome, authored
+  case scrollpolicy, chrome, authored, snaparea, snapport, node
   case paintorder, cliprect, slop, textcolour, paint
 }
 enum SceneFlag {
@@ -66,9 +79,13 @@ struct ExactSceneNode {
   var node: UInt32
   var flags: UInt32
   var frame: CGRect
+  var x: Float { Float(frame.minX) }
+  var y: Float { Float(frame.minY) }
 }
 enum SceneRole { case none, list }
 final class Snapshot {
+  var snapAreas = SnapAreas()
+  func inert(_ id: UInt32) -> Bool { false }
   var routeChildren: [UInt32] = []
   var list: UInt32?
   func role(_ id: UInt32) -> SceneRole { id == list ? .list : .none }
@@ -79,13 +96,14 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .snapport: return ExactSceneSnapPort() as? T
     case .scrollpolicy: return policy as? T
     case .cliprect: return clips[id] as? T
     case .paint: return paints[id] as? T
     default: return nil
     }
   }
-  func parent(_ id: UInt32) -> Int64 { -1 }
+  func parent(_ id: UInt32) -> Int64 { id == 2 ? 1 : -1 }
   func children(_ id: UInt32) -> [UInt32] { id == 7 ? routeChildren : [] }
 }
 final class SessionView: UIView {
@@ -143,9 +161,7 @@ struct StyleCornerClipMain {
         bottom_left_x: radius, bottom_left_y: radius)
       host.style(1)
       scroll.frame = scrollBacking(scroll, box)
-      scroll.contentSize.height = 9002 - host.scrollEdges(scroll)
       check(scroll.frame == box.insetBy(dx: 1, dy: 1), "port missed its padding edge")
-      check(scroll.contentSize.height - scroll.bounds.height == 8922, "border changed travel")
       for y: CGFloat in [40, 43, -42, 0] {
         scroll.contentOffset.y = y
         scroll.layoutIfNeeded()
@@ -163,6 +179,40 @@ struct StyleCornerClipMain {
         }
       }
     }
+    let window = UIWindow(frame: host.bounds)
+    window.addSubview(host)
+    window.isHidden = false
+    defer { window.isHidden = true }
+    scene.nodes[2] = .init(node: 2, flags: 0, frame: CGRect(x: 119, y: 1, width: 118, height: 78))
+    scene.snapAreas.apply(
+      Revision(snapareas: [
+        .init(node: 3, x: 1), .init(node: 2, x: 119), .init(node: 4, x: 237),
+      ]))
+    scroll.contentSize = CGSize(width: 354, height: 78)
+    host.revealElement([(0, 2)])
+    check(scroll.contentOffset.x == 118, "border shifted reveal")
+    var target = CGPoint(x: 130, y: 0)
+    host.scrollViewWillEndDragging(scroll, withVelocity: .zero, targetContentOffset: &target)
+    check(target.x == 118, "border shifted snap")
+    beginSnapDrag(host, scroll)
+    check(scroll.isPagingEnabled, "border disabled paging")
+    scroll.bounds.size.width = 90
+    check(scroll.layer.mask is CAShapeLayer, "resized border used the wrong bounds")
+    scroll.frame = scrollBacking(scroll, box)
+    scroll.layoutIfNeeded()
+    check(scroll.layer.mask == nil, "border kept the resize mask")
+    scene.clips[1]?.width = 117.75
+    host.style(1)
+    check(scrollBacking(scroll, box) == box && scroll.layer.mask != nil, "partial border expanded")
+    scene.clips[1]?.width = 118
+    scene.paints[1] = ExactScenePaint(top: 1.3333, right: 1.3333, bottom: 1.3333, left: 1.3333)
+    scene.clips[1] = .init(x: 1.328125, y: 1.328125, width: 117.34375, height: 77.34375)
+    host.style(1)
+    scroll.frame = scrollBacking(scroll, box)
+    scroll.layoutIfNeeded()
+    check(scroll.layer.mask == nil && scroll.bounds.width == 117.34375, "fractional border masked")
+    scene.paints[1] = .init(top: 1, right: 1, bottom: 1, left: 1)
+    scene.clips[1] = .init(x: 1, y: 1, width: 118, height: 78)
     scene.list = 1
     host.style(1)
     check(
@@ -380,6 +430,9 @@ struct ExactSceneChrome {
 }
 struct ExactSceneScrollPolicy {}
 struct Revision {
+  struct Header { var whole = 1 }
+  var header = Header()
+  var snapareas: [ExactSceneSnapArea] = []
   var nodes: [Change] = []
   var roles: [Change] = []
   var chrome: [ExactSceneChrome] = []

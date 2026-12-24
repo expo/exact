@@ -962,13 +962,18 @@ final class SessionView: UIView {
           !(scroll is UITextView), scroll.contentSize != .zero
         else { continue }
         var size = scroll.contentSize
-        let edges = scrollEdges(scroll)
+        let edges = 2 * portBorder(scroll)
         size.width = max(size.width, CGFloat(extent.width) - edges)
         size.height = max(size.height, CGFloat(extent.height) - edges)
         resize(scroll, id, size)
       }
     }
-    private func scrollEdges<T>(_: T) -> CGFloat { 0 }
+    private func portBorder<T>(_: T) -> CGFloat { 0 }
+    // Published extents include both borders. A child walk ends at the last child.
+    private func innerExtent(_ size: CGFloat, _ declared: Float, _ scroll: UIScrollView) -> CGFloat
+    {
+      max(0, size - (declared > 0 ? 2 : 1) * portBorder(scroll))
+    }
     // Fit a short document to the pixel-aligned port. Authored margins
     // extend travel even when the document fits before applying them.
     func fitScrollWidth(
@@ -983,7 +988,7 @@ final class SessionView: UIView {
         let inset = scroll.adjustedContentInset
         port -= inset.left + inset.right - appliedScrollMarginWidth(self, id)
       }
-      return min(max(0, width - scrollEdges(scroll)), max(0, port))
+      return min(innerExtent(width, rowWidth, scroll), max(0, port))
     }
     func syncScrollExtents<S: Sequence>(
       _ scrolls: inout Set<UInt32>, removals: S, snapshot: Snapshot,
@@ -1007,19 +1012,18 @@ final class SessionView: UIView {
           if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
         }
         var size = snapshot.scrollExtent(id)
-        let edges = scrollEdges(scroll)
+        let width = scrollRow?.width ?? 0
         size.width =
-          fitScrollWidth(scroll, id, size.width, scrollRow?.width ?? 0, snapshot)
-          ?? max(0, size.width - edges)
+          fitScrollWidth(scroll, id, size.width, width, snapshot)
+          ?? innerExtent(size.width, width, scroll)
+        size.height = innerExtent(size.height, scrollRow?.height ?? 0, scroll)
         // With no declared vertical travel, full-height cards and their
         // strip share one edge. Use its mounted height after pixel alignment.
         if scroll.maximumZoomScale == 1, let scrollRow, scrollRow.height == 0,
           scrollRow.width > 0, size.height != scroll.bounds.height,
-          snapshot.node(id)?.frame.height == size.height
+          snapshot.node(id)?.frame.height == size.height + 2 * portBorder(scroll)
         {
           size.height = scroll.bounds.height
-        } else {
-          size.height = max(0, size.height - edges)
         }
         resize(scroll, id, size)
         #if APPEARANCE

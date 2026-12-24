@@ -48,7 +48,8 @@ class SnapScroll: SnapScrollBase {
       pages =
         credit.left == 0 && credit.right == 0
         && scene.snapAreas.pagesByWidth(
-          id, port, width: scroll.bounds.width, content: scroll.contentSize.width)
+          id, port, origin: scrollBorder(scroll), width: scroll.bounds.width,
+          content: scroll.contentSize.width)
     }
     if pages != scroll.isPagingEnabled { scroll.isPagingEnabled = pages }
   #endif

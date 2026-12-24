@@ -2256,8 +2256,8 @@
         "moves-scroll-clip"
       ],
       "infrastructure": false,
-      "find": "        if border > 0 || full {\n",
-      "replace": "        if border > 0 || full, !seeded(\"moves-scroll-clip\"), !seeded(\"always-masks-paint\") {\n"
+      "find": "        if border > 0 || full,\n",
+      "replace": "        if border > 0 || full, !seeded(\"moves-scroll-clip\"), !seeded(\"always-masks-paint\"),\n"
     },
     {
       "file": "Style.swift",

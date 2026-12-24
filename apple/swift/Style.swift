@@ -28,12 +28,13 @@ final class SceneScroll: SceneScrollBase {
         let size = snapshot?.node(id)?.frame.size, snapshot?.role(id) != .list,
         maximumZoomScale == 1
       {
-        let b = layer.borderWidth
-        if CGFloat(rect.x) == b, CGFloat(rect.y) == b,
+        // Layout resolves borders on a 1/64 point grid. Paint keeps the authored width.
+        let b = rect.x
+        if b == rect.y, b * 64 == (Float(layer.borderWidth) * 64).rounded(),
           rect.width > 0, rect.height > 0,
-          CGFloat(rect.width) == size.width - 2 * b, CGFloat(rect.height) == size.height - 2 * b
+          rect.width == Float(size.width) - 2 * b, rect.height == Float(size.height) - 2 * b
         {
-          portBorder = b
+          portBorder = CGFloat(b)
         }
       }
     }
@@ -109,10 +110,10 @@ final class SceneScroll: SceneScrollBase {
   }
 
   extension SessionView {
+    func portBorder(_ scroll: UIScrollView) -> CGFloat { scrollBorder(scroll) }
     func retainedBorder(_ id: UInt32, whole: Bool) -> CGFloat {
       whole ? 0 : scrollBorder(views[id])
     }
-    func scrollEdges(_ scroll: UIScrollView) -> CGFloat { 2 * scrollBorder(scroll) }
   }
 
   @MainActor func scrollBacking(_ view: UIView, _ rect: CGRect) -> CGRect {
@@ -470,14 +471,13 @@ extension SessionView {
     let border = scroll?.portBorder ?? 0
     #if BOX_PAINT
       if scroll != nil, clipToBounds {
-        let width = stripClipWidth(view, view.bounds.width)
-        let height = view.bounds.height
+        let width = border > 0 ? view.bounds.width : stripClipWidth(view, view.bounds.width)
         // Flex columns can round either edge independently at placement.
         let size = CGSize(width: CGFloat(r.width), height: CGFloat(r.height))
-        let full =
-          r.x == 0 && r.y == 0 && snapshot?.node(id)?.frame.size == size
-          && abs(size.width - width) < 1 && abs(size.height - height) < 1
-        if border > 0 || full {
+        let full = r.x == 0 && r.y == 0 && snapshot?.node(id)?.frame.size == size
+        if border > 0 || full,
+          abs(size.width - width) < 1, abs(size.height - view.bounds.height) < 1
+        {
           if !rounded { return clearMask() }
           if let paint = layers[id], paint.mask == nil, paint.cornerRadius > 0 {
             if layer.cornerCurve != paint.cornerCurve { layer.cornerCurve = paint.cornerCurve }
@@ -491,11 +491,9 @@ extension SessionView {
     let rect = CGRect(
       x: CGFloat(r.x) - border, y: CGFloat(r.y) - border,
       width: CGFloat(r.width), height: CGFloat(r.height))
+    let outer = border > 0 ? snapshot?.node(id)?.frame.size ?? bounds.size : bounds.size
     let inner = painted.flatMap {
-      rounded
-        ? insetRadii(
-          radii, $0, radiusScale(radii, bounds.width + 2 * border, bounds.height + 2 * border))
-        : nil
+      rounded ? insetRadii(radii, $0, radiusScale(radii, outer.width, outer.height)) : nil
     }
     if boundsClipping {
       let whole = boundsClip(rect, inner, bounds.size)

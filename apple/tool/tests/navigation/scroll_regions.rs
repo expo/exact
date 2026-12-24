@@ -144,7 +144,62 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
     );
     assert_ne!(seed_late_plain, viewport_src);
 
-    let variants: [(&str, &str, &str, &str, &str, &str, bool, &str); 7] = [
+    let both = extents.replace("declared > 0 ? 2 : 1", "2");
+    let single = extents.replace("declared > 0 ? 2 : 1", "1");
+    let overlap = viewport_src.replace("overlap.bottom - border", "overlap.bottom");
+    let keyboard = viewport_src.replace("terms.reach.bottom - border", "terms.reach.bottom");
+    let strip = viewport_src.replace("if scrollBorder(self) > 0 { return rect }", "");
+    let variants: [(&str, &str, &str, &str, &str, &str, bool, &str); 12] = [
+        (
+            "both_edges",
+            &fold_src,
+            &viewport_src,
+            &both,
+            refit,
+            margin_method,
+            false,
+            "bordered extent",
+        ),
+        (
+            "one_edge",
+            &fold_src,
+            &viewport_src,
+            &single,
+            refit,
+            margin_method,
+            false,
+            "bordered extent",
+        ),
+        (
+            "safe_border",
+            &fold_src,
+            &overlap,
+            extents,
+            refit,
+            margin_method,
+            false,
+            "bordered safe padding counted twice",
+        ),
+        (
+            "keyboard_border",
+            &fold_src,
+            &keyboard,
+            extents,
+            refit,
+            margin_method,
+            false,
+            "bordered keyboard clearance counted twice",
+        ),
+        (
+            "strip_border",
+            &fold_src,
+            &strip,
+            extents,
+            refit,
+            margin_method,
+            false,
+            "bordered strip mounted with stale sides",
+        ),
         (
             "clean",
             &fold_src,

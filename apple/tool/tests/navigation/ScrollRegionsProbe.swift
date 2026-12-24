@@ -32,6 +32,13 @@ final class Snapshot {
   func scrollExtent(_ id: UInt32) -> CGSize { extents[id] ?? .zero }
 }
 
+final class BorderedPort: ViewportScroll {
+  var border: CGFloat = 6
+  var safe = UIEdgeInsets.zero
+  override var safeAreaInsets: UIEdgeInsets { safe }
+}
+@MainActor func scrollBorder(_ view: UIView?) -> CGFloat { (view as? BorderedPort)?.border ?? 0 }
+
 typealias ViewportScrollBase = UIScrollView
 
 @MainActor var lastSentSample = ExactViewportSample()
@@ -87,6 +94,7 @@ final class TrackingRootView: UIView {
 @MainActor func usesDocumentRegions(_ view: SessionView) -> Bool { view.readsRegions }
 
 final class SessionView: UIView {
+  func portBorder(_ scroll: UIScrollView) -> CGFloat { scrollBorder(scroll) }
   var readsRegions = true
   var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer.allocate(
     byteCount: 8, alignment: 8)
@@ -334,6 +342,71 @@ struct ProbeMain {
     session.termsById[14] = ExactScrollTerms()
     session.applyReportedInsets()
     check(late.contentSize.width == 466, "clearing plain side inset did not restore port width")
+
+    // A child walk counts the leading border. Published travel includes both.
+    let card = BorderedPort(frame: CGRect(x: 6, y: 6, width: 138, height: 88))
+    card.tag = 15
+    session.addSubview(card)
+    session.views[15] = card
+    session.locateScrollInset(15, under: session)
+    snap.nodes[15] = ExactSceneNode(node: 15, width: 150, height: 100)
+    func fit(_ width: Float, _ height: Float, _ expected: CGSize) {
+      snap.rows[15] = ExactSceneScrollExtent(node: 15, width: width, height: height)
+      snap.extents[15] = CGSize(
+        width: width > 0 ? CGFloat(width) : 136, height: height > 0 ? CGFloat(height) : 91)
+      ids = [15]
+      session.syncScrollExtents(&ids, removals: [ExactSceneRemoval](), snapshot: snap) { s, _, sz in
+        s.contentSize = sz
+      }
+      check(
+        card.contentSize == expected, "bordered extent \(card.contentSize) expected \(expected)")
+    }
+    fit(0, 0, CGSize(width: 130, height: 85))
+    fit(512, 0, CGSize(width: 500, height: 85))
+    fit(0, 612, CGSize(width: 130, height: 600))
+
+    session.termsById[15] = ExactScrollTerms(
+      overlap: .init(top: 24, right: 4, bottom: 22, left: 6))
+    session.clearanceById[15] = ExactScrollClearance(
+      padding: .init(top: 24, right: 4, bottom: 12), credit: .init(top: 24, right: 4, bottom: 12))
+    session.applyReportedInsets()
+    check(
+      card.adjustedContentInset == UIEdgeInsets(top: 0, left: 0, bottom: 4, right: 0),
+      "bordered safe padding counted twice")
+    session.termsById[15]?.keyboard.bottom = 90
+    session.termsById[15]?.reach.bottom = 20
+    session.applyReportedInsets()
+    check(card.adjustedContentInset.bottom == 52, "bordered keyboard clearance counted twice")
+
+    let list = BorderedPort(frame: CGRect(x: 0, y: 0, width: 200, height: 140))
+    list.tag = 16
+    list.border = 0
+    list.safe = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
+    list.contentSize = CGSize(width: 200, height: 300)
+    session.addSubview(list)
+    session.views[16] = list
+    session.locateScrollInset(16, under: session)
+    session.termsById[16] = ExactScrollTerms(overlap: .init(right: 20, left: 20))
+    session.clearanceById[16] = ExactScrollClearance(credit: .init(right: 20, left: 20))
+    let rail = BorderedPort(frame: CGRect(x: 20, y: 0, width: 160, height: 80))
+    rail.tag = 17
+    rail.border = 0
+    rail.contentSize = CGSize(width: 480, height: 60)
+    list.addSubview(rail)
+    session.views[17] = rail
+    session.locateScrollInset(17, under: list)
+    session.termsById[17] = ExactScrollTerms()
+    session.applyReportedInsets()
+    check(rail.frame.width == 200, "strip did not extend")
+    rail.contentOffset.x = 100
+    var positions: [UInt32: ViewportScrollInsets.Position] = [:]
+    session.recordScrollFrame(17, rail, &positions)
+    rail.border = 6
+    let inset = CGRect(x: 26, y: 6, width: 148, height: 68)
+    rail.frame = rail.stripFrame(inset)
+    check(rail.frame == inset, "bordered strip mounted with stale sides")
+    session.applyReportedInsets(positions)
+    check(rail.frame == inset && rail.contentOffset.x == 120, "bordered strip moved the reader")
 
     print("SCROLL_WIDTH_AND_REGIONS_OK")
   }

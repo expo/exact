@@ -148,6 +148,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
     }
 
     func stripFrame(_ rect: CGRect) -> CGRect {
+      if scrollBorder(self) > 0 { return rect }
       if stripInsets == .zero, stripReader == nil {
         // A compact gallery can lose all travel on rotation without ever
         // gaining side insets. Sample it before UIKit clamps the origin.
@@ -736,7 +737,14 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
               scrollInsets.beforeWindowChange.removeValue(forKey: id)
               ?? returning ?? positions[id] ?? .init(scroll)
           }
-          port.stripPosition(sides, &returning)
+          if border > 0 {
+            // Mount already used the padding box. Retire the previous extension
+            // without shrinking the new frame or remembering a clamped reader.
+            port.stripReader = nil
+            port.stripInsets = .zero
+          } else {
+            port.stripPosition(sides, &returning)
+          }
           // The document grows before the pane. A later sample sees the
           // old end as an interior offset when the same cards get taller.
           if let prior = positions[id], prior.sameCardsAtEnd, port.canRestoreAutomatic,
@@ -748,7 +756,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
             resizedStrip = true
             returning = prior
           }
-          if changing { port.extendStrip(sides) }
+          if sides != port.stripInsets { port.extendStrip(sides) }
           // A plain group can stop UIKit's propagation. Use the same
           // remainder as a controller, including the indicator allowance.
           overlap.left = max(overlap.left, Float(sides.left))
