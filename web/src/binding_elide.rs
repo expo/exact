@@ -150,6 +150,7 @@ fn scalar_leaf(plan: &Plan, code: Code) -> Option<()> {
                         | Stdlib::Round
                         | Stdlib::Sin
                         | Stdlib::Cos
+                        | Stdlib::Sqrt
                         | Stdlib::Length
                         | Stdlib::IsEmpty
                         | Stdlib::Max

@@ -226,7 +226,7 @@ impl Lowerer<'_> {
 /// The functions a kept request's inputs may call: each a pure function of its arguments, so
 /// what it gives at boot is what the settlement gives. The clock, geometry and structure reads,
 /// locale formats, shared files and the router's moves are not on it.
-const PURE: [&str; 44] = [
+const PURE: [&str; 45] = [
     "length",
     "isEmpty",
     "toString",
@@ -265,6 +265,7 @@ const PURE: [&str; 44] = [
     "formatDecimal",
     "sin",
     "cos",
+    "sqrt",
     "sum",
     "sortBy",
     "toUpperCase",
