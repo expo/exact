@@ -1484,13 +1484,6 @@ pub fn check_plan_target(
     }
     if let Some(map) = map {
         map.check_host_support(target)?;
-    } else if !matches!(target, "ios" | "macos")
-        && exact_core_plan::native_tables::plan_uses_alert_default(plan)
-    {
-        return Err(vec![SourceMap::alert_default_error(
-            target,
-            Span::default(),
-        )]);
     }
     module_targets::check_plan_target(plan, target, map, input)?;
     match map.and_then(SourceMap::unpruned) {
