@@ -683,6 +683,12 @@ pub(crate) fn prepare_with_expanded_tier(
     };
     let single_use =
         |name: &str| allow_frames && (keyed.contains(name) || expanded.unexpanded.contains(name));
+    let mut inline_edits = HashSet::new();
+    for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
+        if instance != 0 && contract_syntax::inline::calls::joins_record_edits(action) {
+            inline_edits.insert(&expanded.instances[instance as usize].component);
+        }
+    }
     let keep_ids = needs_expanded_ids(file, expanded);
     // The classes that give a button the native look, or `None` when some class is placed.
     let native = file
@@ -771,6 +777,8 @@ pub(crate) fn prepare_with_expanded_tier(
             Err("task-needs-inline-owner")
         } else if stateless && typed && display_only(c, classes.is_some()) {
             Ok((false, BTreeSet::new()))
+        } else if inline_edits.contains(&c.name) {
+            Err("shared-record-edit")
         } else if allow_frames {
             crate::components_frames::framed_candidate(
                 c,

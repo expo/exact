@@ -365,6 +365,10 @@ func prepareHeaderSearch(
           let row: ExactSceneChromeItem = scene.row(id, .chromeitem),
           row.route == entry.node, row.header == chrome.header
         else { continue }
+        let hides = row.flags & (1 << 8) == 0
+        if item.hidesSearchBarWhenScrolling != hides {
+          item.hidesSearchBarWhenScrolling = hides
+        }
         field = node
         break
       }
@@ -402,7 +406,6 @@ func prepareHeaderSearch(
     search.searchBar.delegate = search.events
     search.delegate = search.events
     controller.definesPresentationContext = true
-    item.hidesSearchBarWhenScrolling = false
     #if NATIVE_HINTS
       // A tab stack can receive its item before the tab bar attaches.
       // UIKit can then place search in a toolbar that never appears.
@@ -424,7 +427,7 @@ func prepareHeaderSearch(
         nav.topViewController === controller, !nav.isNavigationBarHidden,
         controller.navigationItem.searchController === search, !search.isActive,
         let chrome: ExactSceneChrome = host.snapshot?.row(route, .chrome),
-        chrome.large == 1, chrome.scroll != 0,
+        chrome.title_mode == 1, chrome.scroll != 0,
         let scroll = host.views[chrome.scroll] as? UIScrollView,
         !scroll.isTracking, !scroll.isDecelerating,
         abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 0.5
