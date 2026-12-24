@@ -1607,6 +1607,7 @@ grow = [
   [62, "A label or paragraph in a font with a line gap measures and draws at the font's ascent, descent and gap, as it does with an authored line height, and an app without its own fonts links none of it."],
   [6, "The iOS development launcher warns when the prebuilt host omits a declared split and gives the app’s standalone build command without repeating it on every reload."],
   [16, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
 ]
 
 [[piece]]
