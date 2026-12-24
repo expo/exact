@@ -143,12 +143,11 @@ fn seeded_constant_text_nothing_reads_is_not_managed() {
     }
 }
 
-/// The report gives `settle` to a control whose own handler the page repairs, which its row marks.
-/// A key handler on a constant or unset choice leaves it to the platform (LLP 1172.011.000 §7).
+/// Only the first control has a handler. Its sibling always links the writer,
+/// so the report must follow the first control's own row (LLP 1172.011.000 §7).
 #[test]
 fn seeded_settle_is_reported_only_for_a_managed_choice() {
-    let states =
-        "  state draft = \"kept\"\n  state on = false\n  state pick = \"a\"\n  state last = \"\"\n";
+    let states = "  state draft = \"2024-02-29T12:30\"\n  state on = false\n  state pick = \"a\"\n  state last = \"\"\n";
     let actions = "  action note(text: string)\n    last = text\n  action bump\n    last = \"p\"\n";
     let options = ":\n        option \"a\" value=\"a\"\n        option \"b\" value=\"b\"";
     for (tag, kind, constant, bound, body) in [
@@ -160,6 +159,13 @@ fn seeded_settle_is_reported_only_for_a_managed_choice() {
             "",
         ),
         ("select", "", "value=\"b\"", "value=pick", options),
+        (
+            "input",
+            " type=\"datetime-local\"",
+            "value=\"2024-02-29T12:30\"",
+            "value=draft",
+            "",
+        ),
     ] {
         let settles = |field: &str| {
             let (html, needs) = published(
