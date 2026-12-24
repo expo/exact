@@ -1347,6 +1347,13 @@
       ]
     },
     {
+      "name": "lives", "format_extension": true, "live_extension": true,
+      "_comment": "LLP 1016.004. The HTTP sources declared `live`, in source order.",
+      "fields": [
+        {"name": "source", "codec": "idx:sources"}
+      ]
+    },
+    {
       "name": "time_zones", "format_extension": true,
       "_comment": "LLP 1172.013 E3. Lowercase IANA names in byte order, with TZif rules for utcOffsetAt. Aliases can share the same bytes.",
       "fields": [

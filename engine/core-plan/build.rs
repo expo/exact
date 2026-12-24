@@ -323,7 +323,7 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults, functions, zones) = product::selected("../../plan");
+    let (_, _, _, _, field_defaults, functions, live, zones) = product::selected("../../plan");
     if !zones {
         tables.retain(|t| t["name"] != "time_zones");
     }
@@ -332,6 +332,9 @@ fn main() {
     }
     if !field_defaults {
         tables.retain(|t| t["default_extension"] != true);
+    }
+    if !live {
+        tables.retain(|t| t["live_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);
