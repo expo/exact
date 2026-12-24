@@ -2,18 +2,25 @@
 //! needs the declarations without linking an adapter or a runtime hook.
 
 use crate::{bundle_error, BuildError};
-use exact_module_schema::{local, FieldDecl, TypeRef};
+use exact_module_schema::{FieldDecl, ModuleSchema, TypeRef};
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
 mod bytes;
+mod standard;
+
+pub(super) use standard::generated;
 
 const BRIDGE: &str = "node_modules/local/_bridge.ts";
 pub(super) const REEXPORT: &str = "\nexport { __exactLocalPump } from 'local/_bridge';\n";
 
 pub(super) fn binding(path: &str) -> bool {
-    path != BRIDGE && path.starts_with("node_modules/local/")
+    path != BRIDGE
+        && path
+            .strip_prefix("node_modules/")
+            .and_then(|path| path.strip_suffix(".ts"))
+            .is_some_and(generated)
 }
 
 pub(super) fn enabled(stage: &Path) -> bool {
@@ -21,13 +28,25 @@ pub(super) fn enabled(stage: &Path) -> bool {
 }
 
 pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result<(), BuildError> {
-    let schema = local::interface(app, id).map_err(bundle_error)?;
-    let dir = stage.join("node_modules/local");
-    fs::create_dir_all(&dir)?;
+    let schema = standard::interface(app, id).map_err(bundle_error)?;
+    let file = stage.join(format!("node_modules/{id}.ts"));
+    fs::create_dir_all(file.parent().expect("a package import has a scope"))?;
+    if runtime {
+        let bridge = stage.join(BRIDGE);
+        fs::create_dir_all(bridge.parent().expect("the bridge has a folder"))?;
+        fs::write(bridge, BRIDGE_TS)?;
+    }
+    fs::write(file, module(&schema, runtime, true))?;
+    Ok(())
+}
+
+/// The TypeScript module behind an import. A native call crosses as JSON,
+/// where `encode` turns bytes into text.
+fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
+    let id = &schema.package_id;
     let mut text = String::new();
     if runtime {
-        fs::write(stage.join(BRIDGE), BRIDGE_TS)?;
-        text.push_str("import {invoke as $invoke} from './_bridge';\n");
+        text.push_str("import {invoke as $invoke} from '../local/_bridge';\n");
     }
     for shape in &schema.shapes {
         writeln!(
@@ -48,7 +67,7 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
         writeln!(text, "export type {} = {members};", e.name).unwrap();
     }
     if runtime {
-        let mut codec = bytes::Conversions::new(&schema);
+        let mut codec = bytes::Conversions::new(schema);
         for op in &schema.operations {
             let args = if op.args.is_empty() {
                 String::new()
@@ -57,8 +76,15 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
             };
             let name = &op.name;
             let reply = ty(&op.result);
-            let options = codec.args(&op.args);
-            let body = codec.reply(&op.result, format!("$invoke('{id}#{name}',{options})"));
+            let options = match (op.args.is_empty(), encode) {
+                (false, false) => "options".to_owned(),
+                _ => codec.args(&op.args),
+            };
+            let call = format!("$invoke('{id}#{name}',{options})");
+            let body = match encode {
+                true => codec.reply(&op.result, call),
+                false => call,
+            };
             writeln!(
                 text,
                 "function _{name}({args}): Promise<{reply}> {{ return {body}; }}"
@@ -66,10 +92,9 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
             .unwrap();
             writeln!(text, "export {{ _{name} as {name} }};").unwrap();
         }
-        codec.emit(&schema, &mut text);
+        codec.emit(schema, &mut text);
     }
-    fs::write(stage.join(format!("node_modules/{id}.ts")), text)?;
-    Ok(())
+    text
 }
 
 fn fields(args: &[FieldDecl]) -> String {
@@ -159,10 +184,20 @@ pub fn bundle_local_esm(
         r##"
 export function invoke(op:string,args:unknown) {
     const i=op.indexOf("#");
-    return __exactNativeCall(op.slice(0,i),op.slice(i+1),args);
+    // The page names a standard package without its scope.
+    return __exactNativeCall(op.slice(0,i).replace("@exact/",""),op.slice(i+1),args);
 }
 "##,
     )?;
+    // The page decodes a call to an app-owned module. A standard package's
+    // adapter runs in this realm and takes the bytes themselves.
+    for (id, _) in standard::DECLARATIONS {
+        let file = stage.join(format!("node_modules/{id}.ts"));
+        if file.is_file() {
+            let schema = standard::interface(req.app_dir, id).map_err(bundle_error)?;
+            fs::write(file, module(&schema, true, false))?;
+        }
+    }
     let mut command = std::process::Command::new(tools.bundler());
     if maps.is_some() {
         command.args([

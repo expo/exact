@@ -69,10 +69,14 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
             TypeRef::Unit => Value::Null,
             other => Value::String(type_string(other, &enums)?),
         };
-        operations.push(json!({
+        let mut row = json!({
             "name": op.name, "slice": op.slice, "options": fields(&op.args)?,
             "answers": answers, "result": op.result, "grants": op.grants,
-        }));
+        });
+        if op.requires_user_activation {
+            row["activation"] = true.into();
+        }
+        operations.push(row);
     }
     let mut refusals = BTreeMap::new();
     let support = schema.providers.iter().flat_map(|p| &p.targets);

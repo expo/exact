@@ -1376,6 +1376,47 @@ fn a_malformed_implicit_import_preserves_the_next_view_package() {
 }
 
 #[test]
+fn typescript_cannot_import_a_call_that_needs_a_live_press() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App\n  view\n    text \"Hello\"\n",
+    );
+    app.manifest(&json!({"app": {"id": "example.hello", "name": "Hello"},
+        "packages": ["@exact/clipboard"], "grants": ["clipboard.read"]}));
+    for source in [
+        "import { readText } from '@exact/clipboard';\n",
+        "export { readText } from '@exact/clipboard';\n",
+    ] {
+        app.write("app.ts", source);
+        let errors = app.run(PREFLIGHT, 1);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0]["code"], "contract-ts-press", "{errors:?}");
+    }
+}
+
+#[test]
+fn a_native_host_refuses_the_clipboard_statement_from_typescript() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App\n  view\n    text \"Hello\"\n",
+    );
+    app.write("app.ts", "import { writeText } from '@exact/clipboard';\n");
+    app.manifest(&json!({"app": {"id": "example.hello", "name": "Hello"},
+        "packages": ["@exact/clipboard"], "grants": ["clipboard.write"]}));
+    let check = |host| {
+        let entry = app.0.join("app.contract");
+        contract::compile_path_for_build(&entry, Default::default(), Some(host))
+    };
+    let clean = |host| check(host).is_ok_and(|built| built.compiled.0.is_ok());
+    assert!(clean("web"));
+    for host in ["ios", "macos", "android", "linux"] {
+        assert!(!clean(host), "{host}");
+    }
+}
+
+#[test]
 fn a_package_imported_only_by_typescript_counts_in_the_roster() {
     let app = App::new();
     app.write(
@@ -1384,17 +1425,17 @@ fn a_package_imported_only_by_typescript_counts_in_the_roster() {
     );
     app.write("app.ts", "import './clipboard';\n");
     for (name, reexport) in [
-        ("readText", false),
-        (r"read\u0054ext", false),
-        (r#""read\u0054ext""#, false),
-        (r"read\u{54}ext", false),
-        (r#""read\x54ext""#, false),
-        (r#""read\u0054ext""#, true),
+        ("writeHtml", false),
+        (r"write\u0048tml", false),
+        (r#""write\u0048tml""#, false),
+        (r"write\u{48}tml", false),
+        (r#""write\x48tml""#, false),
+        (r#""write\u0048tml""#, true),
     ] {
         let source = if reexport {
             format!("export {{ {name} }} from '@exact/clipboard';\n")
         } else {
-            format!("import {{ {name} as read, type writeText }} from '@exact/clipboard';\nexport {{ read }};\n")
+            format!("import {{ {name} as write, type writeText }} from '@exact/clipboard';\nexport {{ write }};\n")
         };
         app.write("clipboard.ts", &source);
         app.manifest(&json!({"app": {"id": "example.hello", "name": "Hello"},
@@ -1402,10 +1443,10 @@ fn a_package_imported_only_by_typescript_counts_in_the_roster() {
         for args in [PREFLIGHT, BUILD] {
             let errors = app.run(args, 1);
             assert_eq!(errors.len(), 1, "{name}: {errors:?}");
-            assert_eq!(errors[0]["name"], "clipboard.read", "{name}: {errors:?}");
+            assert_eq!(errors[0]["name"], "clipboard.write", "{name}: {errors:?}");
         }
         app.manifest(&json!({"app": {"id": "example.hello", "name": "Hello"},
-            "packages": ["@exact/clipboard"], "grants": ["clipboard.read"]}));
+            "packages": ["@exact/clipboard"], "grants": ["clipboard.write"]}));
         app.run(PREFLIGHT, 0);
         let (plan, _) = contract::compile_path_all(&app.0.join("app.contract"), true).unwrap();
         assert_eq!(
@@ -1413,7 +1454,7 @@ fn a_package_imported_only_by_typescript_counts_in_the_roster() {
                 .iter()
                 .map(|row| plan.str(row.declared))
                 .collect::<Vec<_>>(),
-            ["readText"]
+            ["writeHtml"]
         );
     }
     std::fs::remove_file(app.0.join("clipboard.ts")).unwrap();

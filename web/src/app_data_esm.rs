@@ -216,7 +216,7 @@ pub(crate) fn prepare(
         let mut imports = parsed.module_record.requested_modules;
         let link = |specifier: &str, names: Vec<String>| {
             imports.remove(specifier);
-            if specifier.starts_with("local/") {
+            if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
                     if !plan.modules.iter().any(|m| {
                         m.send && plan.str(m.package) == specifier && plan.str(m.declared) == name

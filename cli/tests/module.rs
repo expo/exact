@@ -123,6 +123,81 @@ test "answered floating call":
 }
 
 #[test]
+fn typescript_calls_a_standard_package_with_a_test_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.near","name":"Near"},"packages":["@exact/location"],"grants":["geolocation"],
+"apple":{"permissions":{"NSLocationWhenInUseUsageDescription":"Shows what is near you."}},
+"permissions":{"android.permission.ACCESS_COARSE_LOCATION":"Shows what is near you."}}"#,
+    );
+    write(
+        "app.ts",
+        r#"import { getCurrentPosition, type GeolocationResult } from "@exact/location"
+export async function near(label: string): Promise<{ text: string }> {
+  const place: GeolocationResult = await getCurrentPosition()
+  return { text: place.coords ? `${label} ${place.coords.latitude}` : place.status }
+}
+"#,
+    );
+    write(
+        "app.contract",
+        r#"type Found = { text: string }
+component App:
+  mutation place as shape Found
+  action find:
+    send place = near("Near")
+  view:
+    column:
+      button "Find me" press=find testId="find"
+      text (match place { case some(p) => p.text, case none => "waiting" }) testId="place"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "located":
+  answer call "getCurrentPosition" with {"status":"located","coords":{"latitude":37.5,"longitude":-122.25,"accuracy":80}}
+  tap "find"
+  expect text "place" == "Near 37.5"
+test "refused":
+  answer call "getCurrentPosition" with {"status":"denied","coords":null}
+  tap "find"
+  expect text "place" == "denied"
+test "unanswered":
+  tap "find"
+"#,
+    );
+    let result = exact_cli::run(&["test".into()], app);
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert!(result.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
+        return;
+    }
+    let tests = &result.result["tests"];
+    for index in [0, 1] {
+        assert_eq!(tests[index]["failures"], serde_json::json!([]), "{tests}");
+    }
+    assert_eq!(
+        tests[2]["failures"],
+        serde_json::json!([
+            "No double for \"getCurrentPosition\". Add an answer call or fail call step."
+        ]),
+        "{tests}"
+    );
+    for host in ["web", "ios", "android"] {
+        let args = ["check".into(), host.into(), "app.contract".into()];
+        let checked = exact_cli::run(&args, app);
+        assert_eq!(
+            checked.verdict,
+            Verdict::Pass,
+            "{host}: {:?}",
+            checked.findings
+        );
+    }
+}
+
+#[test]
 fn local_module_starter_preserves_the_manifest_and_refuses_overwrites() {
     for packages in [
         r#"["@exact/clipboard"]"#,

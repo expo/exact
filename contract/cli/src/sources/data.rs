@@ -62,6 +62,18 @@ impl Loader<'_, '_> {
     ) -> Result<(), Vec<crate::CompileError>> {
         let directory = module.parent().unwrap_or(self.app_root);
         let names = imported(module, directory, &mut self.sources.fetch_grants, target)?;
+        let copies = |((_, id), used): (&(_, String), &ImportedNames)| {
+            id == "@exact/clipboard" && used.names.contains("writeText")
+        };
+        if let Some(host) = target.filter(|host| *host != "web" && names.iter().any(copies)) {
+            // Contract compiles this statement to a host command, so no
+            // provider is linked for TypeScript to call.
+            return Err(vec![super::name_error(
+                "contract-module-target-unsupported",
+                format!("On {host}, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action."),
+                Span::default(),
+            )]);
+        }
         self.load_packages(names)
     }
 
@@ -376,6 +388,19 @@ impl Loader<'_, '_> {
                     span,
                 )]);
             }
+        }
+        // A press reaches a Contract call. It is spent before TypeScript runs.
+        let press = declaration.iter().flat_map(|d| d["operations"].as_array());
+        if let Some(op) = press
+            .flatten()
+            .filter(|op| op["activation"] == true)
+            .find_map(|op| op["name"].as_str().filter(|op| names.contains(*op)))
+        {
+            return Err(vec![super::name_error(
+                "contract-ts-press",
+                format!("`{op}` from `{name}` must run directly from a press, so TypeScript cannot call it. Remove the import and use `{op}` in an action in Contract."),
+                span,
+            )]);
         }
         let all = imported.is_some_and(|bindings| bindings.all);
         let linked = self.sources.linked_locals.contains(name);

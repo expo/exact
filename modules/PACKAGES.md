@@ -65,8 +65,37 @@ Contract imports operations, result shapes, the `Map` view from
 For other standard streams and views, such as `networkChanges` or
 `Viewfinder`, `exact check` reports
 `contract-module-stream-unsupported` or
-`contract-module-view-unsupported`. `app.ts` cannot call a standard
-package: the web build refuses the import with `web.static-required`.
+`contract-module-view-unsupported`.
+
+## Call a package from TypeScript
+
+`app.ts` can import a package's operations and types. Each operation takes
+one options object and returns a promise. List the package and its grants in
+`app.json`, as you would for Contract.
+
+```ts
+import { getCurrentPosition } from "@exact/location";
+
+export async function whereAmI(): Promise<{ text: string }> {
+  const place = await getCurrentPosition();
+  return { text: place.coords ? `${place.coords.latitude}` : place.status };
+}
+```
+
+| Host | Operations `app.ts` can call |
+|---|---|
+| Web | Those in the table above, except the ones that need a press, plus `writePng` |
+| iOS | `getCurrentPosition`, `geolocationPermission`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `subscribePush` and `unsubscribePush` |
+| Android | `getCurrentPosition`, `geolocationPermission`, `startAudioRecording` and `stopAudioRecording` |
+| macOS | `startAudioRecording`, `stopAudioRecording` and `scheduleLocal` |
+
+An operation that needs a press runs only from a Contract action. Importing
+one, such as `openBrowser`, `readText` or `pickMedia`, reports
+`contract-ts-press`. Streams and views also stay in Contract. On iOS,
+Android and macOS, call `writeText` in Contract.
+
+In `exact test`, `answer call "getCurrentPosition" with …` answers the call
+from either language.
 
 ## Add a package
 
@@ -210,8 +239,10 @@ writes it and returns the sanitized HTML.
 
 `ClipboardText` is `{ text: string? }`, with no text when the clipboard
 is empty. Call `readText` from an action that a person starts, such as a
-button press. All five targets refuse the `writePng` import with
-`contract-module-bytes` because Contract cannot pass its `bytes` argument.
+button press. A Contract import of `writePng` reports
+`contract-module-bytes`, because Contract has no value for its `bytes`
+argument. On the web, [call it from `app.ts`](#call-a-package-from-typescript)
+with a `Uint8Array`.
 
 ### `@exact/device`
 
