@@ -680,10 +680,13 @@ impl<'a> NodeContext<'a> {
                             scroll_frame = format!(",scrollFrame:items[{index}][0]");
                         }
                         let value = keep(census, value)?;
-                        sizing = split::form_attrs(plan, node_site, b.expr, scope, &value);
                         let visit = (split && !plan.route_splits.is_empty())
                             .then(|| split::visit_id(plan, scope, node.arm))
                             .flatten();
+                        let identity = visit
+                            .as_ref()
+                            .map_or_else(|| value.clone(), |id| format!("String({id})"));
+                        sizing = split::form_attrs(plan, node_site, b.expr, scope, &identity);
                         let (key, top) = match visit.as_deref() {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
@@ -698,8 +701,7 @@ impl<'a> NodeContext<'a> {
                             if !plan.route_splits.is_empty() {
                                 attrs.push(format!("'data-exact-visit':{key}"));
                             }
-                            modal_key =
-                                visit.map_or_else(|| value.clone(), |id| format!("String({id})"));
+                            modal_key = identity;
                             if split::pane_width(plan, node_site, attrs) {
                                 split_key = Some(value);
                             }

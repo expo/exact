@@ -415,6 +415,7 @@ pub(crate) fn append_cold_modal_attrs(
     runner: &DevStyleSnapshot,
     site: usize,
     node: &exact_core_engine::SsrNode<'_>,
+    visit: Option<&str>,
     attrs: &mut String,
 ) {
     if owns_modal_presentation(plan, site)
@@ -427,6 +428,7 @@ pub(crate) fn append_cold_modal_attrs(
         if let Some(key) = node.props.str(PropId::NavigationKey).filter(|_| {
             node.props.str(PropId::NavigationPresentation) == Some("modal") && has_form_width(plan)
         }) {
+            let key = visit.unwrap_or(key);
             let name = tabs(plan, runner).and_then(|tabs| {
                 tabs.flat_map(|tab| tab.stack.iter())
                     .find(|visit| visit_key(visit).as_deref() == Some(key))

@@ -605,17 +605,31 @@ fn cold_form_uses_the_visited_routes_width_and_first_detent() {
         r#"extra "/extra" modal sizing="form" width=640 render=build
     sheet "/sheet" modal sizing="form" width=640 detents="fit-content""#,
     );
-    app_at(temp.path(), &source);
-    for dev in [false, true] {
-        let html = fs::read_to_string(publish(temp.path(), dev).join("sheet/index.html")).unwrap();
-        let sheet = pane(&html, "sheet");
-        assert!(sheet.contains(r#"data-sheet-width="640""#), "{sheet}");
-        assert!(
-            sheet.contains(r#"navigationdetent="fit-content""#),
-            "{sheet}"
-        );
-        assert!(!pane(&html, "list").contains("data-sheet-width"));
-        assert_eq!(html.matches("--sheet-width:640px").count(), 1);
+    // A split that the route declares also takes panes keyed by address.
+    let mut by_url = source.clone();
+    for (from, to) in [
+        ("home \"/\"", "home \"/\" split width=280 minWidth=600"),
+        (" navigationSplit=280", ""),
+        ("`${top(nav).id}`", "top(nav).url"),
+        ("navigationKey=`${visit.id}`", "navigationKey=visit.url"),
+    ] {
+        assert!(by_url.contains(from), "{from}");
+        by_url = by_url.replace(from, to);
+    }
+    for (key, source) in [("id", &source), ("url", &by_url)] {
+        let app = temp.path().join(key);
+        app_at(&app, source);
+        for dev in [false, true] {
+            let html = fs::read_to_string(publish(&app, dev).join("sheet/index.html")).unwrap();
+            let sheet = pane(&html, "sheet");
+            assert!(sheet.contains(r#"data-sheet-width="640""#), "{sheet}");
+            assert!(
+                sheet.contains(r#"navigationdetent="fit-content""#),
+                "{sheet}"
+            );
+            assert!(!pane(&html, "list").contains("data-sheet-width"));
+            assert_eq!(html.matches("--sheet-width:640px").count(), 1);
+        }
     }
 }
 
