@@ -1,4 +1,6 @@
 import {afterAll, expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 import {observedBrowser} from './observed-browser.mjs';
 import {contract} from './shapes.mjs';
 import {activateLoaded, publications, site} from './sites.mjs';
@@ -7,12 +9,60 @@ const base=contract({field:'enabled',next:'press',transition:'keep'},'request')
   .replace('button "Press"', 'button "Press" retainFocus=true')
   .replace('    editing = true','    submitted = draft\n    editing = true');
 const submit=base.replace('input value=draft input=edit','input value=draft input=edit submit=send');
-const docs=publications({
-  repeatedLogin: `component App:
-  state count = 0
+const signIn = `  state count = 0
   action signIn:
     count = count + 1
+`;
+const fields = `      input autocomplete="username" aria-label="Name"
+      input type="password" autocomplete="current-password" submit=signIn aria-label="Password"
+      text count.toString() testId="count"
+`;
+const routedLogin = `component App:
+${signIn}  action follow(url: string):
+    nav = go(nav, url)
   view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+`;
+// Enough conditional rows to split the route or share a deferred script across documents.
+const rows = n => Array.from({length:n}, (_, i) =>
+  '      if count == 0:\n        text `Item ' + i + ' quantity remaining is ${count}`\n').join('');
+const splitLogin = `routes nav:
+  start "/" render=build
+  home "/home" render=build
+  about "/about" render=build
+  notfound render=build
+${routedLogin}      if top(nav).name == "start":
+        link "Open" href="/home"
+        button "Add" press=signIn
+        text count.toString()
+      elif top(nav).name == "home":
+${(fields + rows(60)).replace(/^ +/gm, '  $&')}      else:
+        text "About"
+`;
+const deferredLogin = `routes nav:
+  start "/" render=build
+  a "/a" render=build
+  b "/b" render=build
+  c "/c" render=build
+  notfound render=build
+${routedLogin}      link "Open" href="/a"
+${fields}${rows(300)}`;
+const sharedLogin = `component App:
+${signIn}  view:
+    column:
+      Login(label="First", submitAction=signIn)
+      Login(label="Second", submitAction=signIn)
+      text count.toString() testId="count"
+${rows(160)}component Login(label: string, submitAction: action()):
+  view:
+    column:
+      input autocomplete="username" aria-label=label
+      input type="password" autocomplete="current-password" submit=submitAction aria-label="Password"
+`;
+const docs=publications({
+  splitLogin, deferredLogin, sharedLogin,
+  repeatedLogin: `component App:
+${signIn}  view:
     column:
       for group in [1, 2] key=group:
         column:
@@ -55,6 +105,101 @@ const docs=publications({
     '      input type="checkbox" checked=checked change=check aria-label="Check"\n',
 });
 afterAll(()=>docs.close());
+
+const splitDir = docs.dirs.get('splitLogin/release');
+test('static siblings of login fields ship no script', () => {
+  expect(readFileSync(join(splitDir, 'about/index.html'), 'utf8')).not.toContain('<script');
+});
+
+test('split login fields submit only from the password after in-page navigation', async () => {
+  const origin = site(splitDir);
+  const browser = await observedBrowser(), page = await browser.newPage();
+  try {
+    await page.goto(origin.url);
+    await page.getByText('Open').click();
+    await page.getByLabel('Name').press('Enter');
+    expect(origin.counts().scripts).toBe(1);
+    expect(origin.counts().chunks).toBeGreaterThan(0);
+    expect(await page.getByTestId('count').textContent()).toBe('0');
+    await page.getByLabel('Password').press('Enter');
+    expect(await page.getByTestId('count').textContent()).toBe('1');
+  } finally {
+    await browser.close().finally(origin.close);
+  }
+});
+
+for (const split of [true, false]) {
+  test(`login fields keep the original Enter target while loading a ${split ? 'route' : 'shared script'}`, async () => {
+    const origin = site(split ? splitDir : docs.dirs.get('deferredLogin/release'));
+    const browser = await observedBrowser(), page = await browser.newPage();
+    try {
+      origin.holdTemplate();
+      await page.goto(origin.url + (split ? 'home' : ''), {waitUntil:'commit'});
+      await page.locator(split ? 'script[type=importmap]' : 'script[defer]').waitFor({state:'attached'});
+      const user = page.getByLabel('Name'), password = page.getByLabel('Password');
+      await user.press('Enter');
+      await password.focus();
+      await origin.requested;
+      await password.press('Enter');
+      origin.release();
+      await page.waitForLoadState();
+      await page.getByTestId('count').filter({hasText:/^[1-9]/}).waitFor();
+      await user.press('Enter');
+      expect(await page.getByTestId('count').textContent()).toBe('1');
+    } finally {
+      await browser.close().finally(origin.close);
+    }
+  }, 15000);
+}
+
+test('shared login fields keep both form IDs through adoption', async () => {
+  const origin = site(docs.dirs.get('sharedLogin/release'), 'script');
+  const browser = await observedBrowser(), page = await browser.newPage();
+  const ids = () => page.locator('input').evaluateAll(fields => fields.map(n => n.form?.id));
+  try {
+    await page.goto(origin.url, {waitUntil:'commit'});
+    await origin.requested;
+    await page.getByLabel('Second').waitFor();
+    const [first,,second] = await ids();
+    expect(first).toBeTruthy();
+    expect(second).toBeTruthy();
+    expect(first).not.toBe(second);
+    origin.release();
+    await page.waitForLoadState();
+    await page.getByLabel('Password').last().press('Enter');
+    expect(await ids()).toEqual([first, first, second, second]);
+  } finally {
+    await browser.close().finally(origin.close);
+  }
+});
+
+test('embedded login fields submit only within their own light or shadow root', async () => {
+  const app = dirname(docs.dirs.get('login/release')), out = join(app, 'embed');
+  const result = Bun.spawnSync([docs.publisher, '--static-web', 'build', app, '--out', out, '--embed']);
+  expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+  const browser = await observedBrowser(), page = await browser.newPage();
+  try {
+    await page.evaluate(async source => {
+      const {mount} = await import(URL.createObjectURL(new Blob([source], {type:'text/javascript'})));
+      for (const shadow of [false, false, true]) {
+        mount(document.body.appendChild(document.createElement('div')), {shadow});
+      }
+    }, readFileSync(join(out, 'index.js'), 'utf8'));
+    const users = page.getByLabel('E-mail'), passwords = page.getByLabel('Password');
+    for (let i = 0; i < 3; i++) {
+      const user = users.nth(i), password = passwords.nth(i);
+      expect(await user.evaluate(n => !!n.form && n.form === n.parentElement.querySelector('[type=password]').form)).toBe(true);
+      await user.fill('user@example.invalid');
+      await password.fill('sample');
+      await user.press('Enter');
+      expect(await page.getByTestId('trace').nth(i).textContent()).toBe('');
+      await password.press('Enter');
+    }
+    expect(await page.getByTestId('trace').allTextContents()).toEqual(['S', 'S', 'S']);
+  } finally {
+    await browser.close();
+  }
+});
 
 async function frame(page) {
   return page.evaluate(()=>{

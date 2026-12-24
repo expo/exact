@@ -55,10 +55,12 @@ pub(crate) fn owner(plan: &Plan, site: usize, fragment: Option<&str>) -> Option<
     ))
 }
 
+fn scoped(plan: &Plan, site: usize) -> bool {
+    !plan.component_defs.is_empty() || props::idref::repeated_site(plan, site)
+}
+
 pub(crate) fn repeated(plan: &Plan) -> bool {
-    logins(plan)
-        .keys()
-        .any(|&site| props::idref::repeated_site(plan, site))
+    logins(plan).keys().any(|&site| scoped(plan, site))
 }
 
 pub(crate) fn needed(plan: &Plan) -> bool {
@@ -76,8 +78,31 @@ pub(crate) fn install(embedded: bool) -> String {
         "{capture:true,signal:routeEmbedAc.signal}",
         "true",
     );
-    let listener = include_str!("login-click.js").trim();
+    let listener = crate::events::compact_script(include_str!("login-click.js"));
     format!("r.addEventListener('click',{listener},{options});")
+}
+
+pub(crate) fn split_guard(plan: &Plan) -> String {
+    crate::control_emission::optional(needed(plan), || {
+        let listener = install(false);
+        format!("if(!r._login){{r._login=1;{listener}}}")
+    })
+}
+
+pub(crate) fn document(plan: &Plan, page: &mut crate::projection::Page) {
+    if !plan.facts.tx_split {
+        page.cold.login = needed(plan);
+        return;
+    }
+    // A deferred route drops its early recorder. Keep the guard ahead of
+    // the fields and let later route templates share it on this root.
+    let guard = split_guard(plan);
+    if !guard.is_empty() {
+        let script = format!(
+            "<script>{{const s=document.currentScript,r=s.parentNode;{guard}s.remove()}}</script>"
+        );
+        page.html.insert_str(0, &script);
+    }
 }
 
 pub(crate) fn open(html: &mut String, pane: Option<String>, login: Option<&str>, key: String) {
@@ -97,10 +122,10 @@ pub(crate) fn live(
     attrs: &mut Vec<String>,
 ) -> Option<String> {
     let base = owner(plan, site, fragment)?;
-    let id = if plan.component_defs.is_empty() && !props::idref::repeated_site(plan, site) {
-        format!("'{base}'")
-    } else {
+    let id = if scoped(plan, site) {
         format!("'{base}'+encodeURIComponent(k)")
+    } else {
+        format!("'{base}'")
     };
     if logins(plan)[&site] == site {
         Some(id)

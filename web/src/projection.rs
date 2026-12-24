@@ -464,7 +464,9 @@ pub(crate) fn project_plan<'p>(
             .map_err(unsupported)?;
     }
     let before = page.html.len();
-    page.cold.login = context.census.embed.is_none() && submit::needed(plan);
+    if !context.census.native && context.census.embed.is_none() {
+        submit::document(plan, &mut page);
+    }
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
