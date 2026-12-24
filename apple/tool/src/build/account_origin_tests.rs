@@ -263,17 +263,17 @@ fn an_account_app_with_delivery_names_the_account_scene() {
 
 #[test]
 fn account_collection_names_unavailable_movie_calls() {
+    use exact_module_schema::local::media::{PACKAGE_ID, VIDEO_CALLS};
     let app = account_app(true);
     let source = app.path().join("app.contract");
     let manifest = app.path().join("app.json");
     let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    doc["packages"] = serde_json::json!(["@exact/media"]);
+    doc["packages"] = serde_json::json!([PACKAGE_ID]);
     doc["grants"] = serde_json::json!(["media.camera", "media.microphone"]);
     doc["apple"] = serde_json::json!({"permissions":{
         "NSCameraUsageDescription":"Video","NSMicrophoneUsageDescription":"Sound"
     }});
     fs::write(manifest, doc.to_string()).unwrap();
-    let calls = exact_module_schema::local::media::VIDEO_CALLS;
     let text = fs::read_to_string(&source).unwrap().replace(
         "  action signIn:",
         "  mutation take as shape RecordingOutput
@@ -285,8 +285,8 @@ fn account_collection_names_unavailable_movie_calls() {
     fs::write(
         &source,
         format!(
-            "use {}, RecordingOutput from \"@exact/media\"\n{text}",
-            calls.join(", ")
+            "use {}, RecordingOutput from \"{PACKAGE_ID}\"\n{text}",
+            VIDEO_CALLS.join(", ")
         ),
     )
     .unwrap();
@@ -300,8 +300,8 @@ fn account_collection_names_unavailable_movie_calls() {
         .unwrap()
         .outcome()
         .findings;
-    assert_eq!(findings.len(), calls.len());
-    for call in calls {
+    assert_eq!(findings.len(), VIDEO_CALLS.len());
+    for call in VIDEO_CALLS {
         assert!(
             findings.iter().any(|f| f.message.contains(call)
                 && f.message.contains("standalone")
