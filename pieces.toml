@@ -417,6 +417,7 @@ grow = [
   [30, "Split web pages remember the focused control while the router loads so Back restores the right link even when static rows share a key or another link interrupts navigation."],
   [28, "Draw live routes and areas below tappable prices on the web. Install a local MapLibre view with an app-supplied style."],
   [169, "Run `on failed` handlers of mutations on the web once for each accepted failure, and keep the error with its send so that a retry cannot replace it."],
+  [191, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
 ]
 
 [[piece]]
@@ -2410,6 +2411,7 @@ grow = [
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [17, "Web lists keep typed text and local state with each row when a shared component displays its caller's children."],
   [130, "The iOS builder records generated style cases and selected readers so delivery can refuse incompatible updates before publication."],
+  [2, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
 ]
 
 [[piece]]
