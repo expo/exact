@@ -823,6 +823,7 @@ const NATIVE_ROWS: &[StyleId] = &[
     StyleId::JustifyContent,
     StyleId::FontSize,
     StyleId::FontWeight,
+    StyleId::FontFamily,
     StyleId::WhiteSpace,
     StyleId::LineClamp,
     StyleId::TextAlign,
@@ -1445,7 +1446,11 @@ fn face_counts(
             Node::Each { span, .. } => {
                 return err(
                     "lower-button-style-attr",
-                    "a native button's title and image are fixed in number: no `for` inside it; write a custom `button` for repeated children",
+                    if node.is_keyed_use() {
+                        "A native button cannot contain a call with `key=`. Use `button appearance=\"none\"` for a custom face."
+                    } else {
+                        "A native button cannot contain a `for` loop. Use `button appearance=\"none\"` for repeated children."
+                    },
                     *span,
                 )
             }

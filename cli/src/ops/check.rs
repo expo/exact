@@ -32,10 +32,9 @@ fn check_standalone(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<(), String> {
-    let Some((manifest, _)) = map
-        .admitted_manifest()
-        .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
-    else {
+    let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
+        m.data_actor().is_some() || m.frame_health_core() || m.json.get("share_target").is_some()
+    }) else {
         return Ok(());
     };
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
@@ -47,6 +46,14 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = direct_profile(request);
+    if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
+        if host != "ios" {
+            return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
+        }
+        if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
+            return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
+        }
+    }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
         host == "ios" && standalone && direct && arg("sign-identity").is_none(),
@@ -257,26 +264,23 @@ pub(super) fn check_source(
     stdin: bool,
     overlays: Option<contract::CompileSession>,
 ) -> Outcome {
-    let mut session = overlays;
     let path = request.cwd.join(target);
-
-    let mut report = if let Some(session) = session.as_mut() {
-        let source = session
+    let read_stdin = stdin && overlays.is_none();
+    let mut session = overlays.unwrap_or_default();
+    let source = if read_stdin {
+        match check_stdin() {
+            Ok(s) => Some(s),
+            Err(out) => return out,
+        }
+    } else {
+        session
             .contract_overlay(&path)
             .map(str::to_owned)
-            .or_else(|| std::fs::read_to_string(&path).ok());
-        match source {
-            Some(text) => session.check_path_source(&path, &text),
-            None => contract::check_path(&path),
-        }
-    } else if stdin {
-        let buf = match check_stdin() {
-            Ok(s) => s,
-            Err(out) => return out,
-        };
-        contract::check_path_source(&path, &buf)
-    } else {
-        contract::check_path(&path)
+            .or_else(|| std::fs::read_to_string(&path).ok())
+    };
+    let mut report = match source {
+        Some(text) => session.check_path_source_for_target(&path, &text, request.host),
+        None => contract::check_path(&path),
     };
 
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
@@ -294,11 +298,10 @@ pub(super) fn check_source(
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
             return None;
         }
-        let session = session.get_or_insert_with(contract::CompileSession::new);
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
-            target_findings = exact_static_web::check_session(&path, session);
+            target_findings = exact_static_web::check_session(&path, &mut session);
             if !report.ok && target_findings.iter().any(is_error) {
                 report.diagnostics.retain(|d| d.error.is_warning());
             }
@@ -386,6 +389,19 @@ pub(super) fn check_source(
         });
         lookup(span)
     };
+    if let (Some(host), Some(text)) = (request.host, report.files.get(&report.file)) {
+        for span in unsupported_bursts(text, target, host) {
+            let why = exact_session::test_driver::burst_refusal(host);
+            let mut diag = Diagnostic::new(ids::CHECK_FINDING, why);
+            diag.range = locate(&path, text, span);
+            findings.push(diag);
+        }
+        if !findings.is_empty() {
+            report
+                .diagnostics
+                .retain(|d| d.error.id != "analyze-no-component");
+        }
+    }
     let mut source_range = |file, span| {
         let text = report.files.get(Path::to_string_lossy(file).as_ref())?;
         locate(file, text.as_str(), span)
@@ -614,6 +630,10 @@ pub(super) fn check_source(
                         }
                         regions = app.regions;
                     }
+                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
+                        let hint = "Omit the player and its controls from the Linux entry.".into();
+                        refuse(message, Some("node.video".into()), Some(hint), [].into());
+                    }
                     Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
                     Err(message) => refuse(message, None, None, Default::default()),
                 }
@@ -766,6 +786,35 @@ pub(super) fn check_source(
 
 /// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
 const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
+
+// An app can include hostless tests. Only check the selected test file
+// or a case that explicitly asks for this host.
+fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_syntax::Span> {
+    if !text.contains("burst") {
+        return Vec::new();
+    }
+    let Some(file) = contract_syntax::parse_source_partial(text, 0)
+        .map_or_else(|partial| partial.file.map(|file| *file), Some)
+    else {
+        return Vec::new();
+    };
+    let tests_only = file.components.is_empty() || target.ends_with(".test.contract");
+    file.tests
+        .iter()
+        .filter(|t| {
+            if t.hosts.is_empty() {
+                tests_only
+            } else {
+                t.hosts.iter().any(|h| h == host)
+            }
+        })
+        .flat_map(|t| &t.steps)
+        .filter_map(|s| match s {
+            contract_syntax::Step::Burst { span, .. } => Some(*span),
+            _ => None,
+        })
+        .collect()
+}
 
 fn check_stdin() -> Result<String, Outcome> {
     read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {
