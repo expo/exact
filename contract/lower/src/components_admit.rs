@@ -1011,9 +1011,13 @@ pub(crate) fn prepare_with_expanded_tier(
             .flat_map(crate::components_frames::direct_use_targets)
             .collect();
         for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
-            // A component that a route names can read the router, which only the root owns.
+            // Only the root owns the router, which a component that a route names can read.
             if !held.contains(c.name.as_str())
                 || types.shapes.route_components.contains(&c.name)
+                    && file
+                        .routes
+                        .as_ref()
+                        .is_some_and(|r| crate::components_frames::mentions(c, &r.slot))
                 || !crate::components_frames::copyable(c, classes)
             {
                 continue;

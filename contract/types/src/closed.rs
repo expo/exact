@@ -405,44 +405,59 @@ pub(crate) fn select_unexpanded(file: &File, types: &Types) -> BTreeSet<String> 
 /// The components that supply the root element of a page: those that a route names, and
 /// those at the root of such a component's view. This element carries its visit's
 /// `navigationKey`, which a body shared by several pages cannot read.
-pub fn page_roots<'a>(file: &'a File, types: &'a Types) -> BTreeSet<&'a str> {
-    fn roots<'a>(nodes: &'a [Node], out: &mut Vec<&'a Node>) {
-        for node in nodes {
-            match node {
-                // `key=` on a use is a loop, and it needs the component's own frame.
-                Node::Element { .. } | Node::Each { .. } => {}
-                Node::Use { .. } | Node::Children { .. } => out.push(node),
-                _ => (node.child_lists().into_iter()).for_each(|list| roots(list, out)),
+pub fn page_roots<'a>(file: &'a File, types: &Types) -> BTreeSet<&'a str> {
+    let mut found = BTreeMap::new();
+    for c in &file.components {
+        if types.shapes.route_components.contains(&c.name) {
+            supply(&c.name, file, &mut found);
+        }
+    }
+    found.into_keys().collect()
+}
+
+/// The slots at the root of each component's view. The unnamed one is `children`.
+type RootSlots<'a> = BTreeMap<&'a str, Vec<Option<&'a str>>>;
+
+/// Notes the component and those that supply its root, and returns the slots there.
+fn supply<'a>(name: &'a str, file: &'a File, found: &mut RootSlots<'a>) -> Vec<Option<&'a str>> {
+    if let Some(slots) = found.get(name) {
+        return slots.clone();
+    }
+    found.insert(name, Vec::new());
+    let mut slots = Vec::new();
+    if let Some(c) = file.components.iter().find(|c| c.name == name) {
+        (c.view.iter()).for_each(|node| root_slots(node, file, found, &mut slots));
+        found.insert(name, slots.clone());
+    }
+    slots
+}
+
+fn root_slots<'a>(
+    node: &'a Node,
+    file: &'a File,
+    found: &mut RootSlots<'a>,
+    slots: &mut Vec<Option<&'a str>>,
+) {
+    match node {
+        // `key=` on a use is a loop, and it needs the component's own frame.
+        Node::Element { .. } | Node::Each { .. } => {}
+        Node::Children { .. } => slots.push(None),
+        Node::Slot { name, .. } => slots.push(name.as_deref()),
+        Node::Use { name, children, .. } => {
+            for slot in supply(name, file, found) {
+                for fill in children {
+                    let named = match fill {
+                        Node::Section { name, .. } => Some(name.as_str()),
+                        _ => None,
+                    };
+                    if named == slot {
+                        root_slots(fill, file, found, slots);
+                    }
+                }
             }
         }
+        _ => (node.children()).for_each(|child| root_slots(child, file, found, slots)),
     }
-    let views: BTreeMap<&str, Vec<&Node>> = (file.components.iter())
-        .map(|c| {
-            let mut out = Vec::new();
-            roots(&c.view, &mut out);
-            (c.name.as_str(), out)
-        })
-        .collect();
-    let mut found = BTreeSet::new();
-    let mut pending = Vec::new();
-    for name in &types.shapes.route_components {
-        if found.insert(name.as_str()) {
-            pending.extend(views.get(name.as_str()).into_iter().flatten().copied());
-        }
-    }
-    while let Some(node) = pending.pop() {
-        let Node::Use { name, children, .. } = node else {
-            continue;
-        };
-        let view = views.get(name.as_str()).map_or(&[][..], Vec::as_slice);
-        if view.iter().any(|n| matches!(n, Node::Children { .. })) {
-            roots(children, &mut pending);
-        }
-        if found.insert(name) {
-            pending.extend(view);
-        }
-    }
-    found
 }
 
 fn prune_closed_dag(file: &File, keep: &mut BTreeSet<String>) {

@@ -508,14 +508,28 @@ fn the_root_of_a_page_stays_out_of_a_shared_body() {
     let far = using("Far", "Page()");
     let fill = "Frame()\n      Badge()\n      Badge()";
     let filled = [using("Home", fill), using("Far", fill)].concat();
-    // Eight calls of one component leave the often used ones unexpanded for the checks.
+    // Eight calls of one component let the checks keep it unexpanded.
     let many = "Frame()\n      Badge()\n      Badge()\n      Badge()\n      Badge()";
     let often = [using("Home", many), using("Far", many)].concat();
+    let shell = "component Shell\n  slot\n  view\n    Pass()\n      children\n\
+                 component Pass\n  slot\n  view\n    children\n";
+    let passed = [
+        using("Home", "Shell()\n      Page()"),
+        using("Far", "Shell()\n      Page()"),
+    ];
+    let named = "component Panel\n  slot\n  slot body\n  view\n    @body\n";
+    let body = "Panel()\n      @body\n        Page()";
+    let bodies = [using("Home", body), using("Far", body)].concat();
     for (source, uses) in [
         (format!("{}{page}", routes("Page", "Page")), 0),
         (format!("{}{page}{home}{far}", routes("Home", "Far")), 0),
         (format!("{}{frame}{filled}", routes("Home", "Far")), 4),
         (format!("{}{frame}{often}", routes("Home", "Far")), 8),
+        (
+            format!("{}{page}{shell}{}", routes("Home", "Far"), passed.concat()),
+            0,
+        ),
+        (format!("{}{page}{named}{bodies}", routes("Home", "Far")), 0),
     ] {
         let (plan, keys) = routed(&source);
         // One on each of the three pages, and one on the app's root.
@@ -577,6 +591,65 @@ component Far
     text "Far"
 "#;
     assert_eq!(routed(listed).0.component_uses.len(), 2);
+}
+
+/// A page component that does not read the router can be copied into a keyed frame.
+#[test]
+fn a_page_component_stands_in_a_keyed_frame() {
+    let source = r#"routes nav
+  home "/" Home
+  notfound Lost
+component App
+  state selected = "a"
+  view
+    column
+      Card(name=selected) key=selected
+      outlet
+component Home
+  view
+    text "Home"
+component Lost
+  view
+    column role="note"
+      text "Lost"
+component Card(name: string)
+  state count = 0
+  view
+    column
+      text `${name} ${count}`
+      Lost()
+"#;
+    assert_eq!(routed(source).0.component_uses.len(), 1);
+}
+
+/// A record's field called `stack` is not the router's, also around an inline component.
+#[test]
+fn a_field_called_stack_draws_no_pages() {
+    let source = r#"type Deck = { stack: string[] }
+routes nav
+  home "/" Home
+  far "/far" Far
+component App
+  state deck: Deck = Deck(stack=["a", "b"])
+  view
+    column
+      for card in deck.stack key=card
+        Crumb(name=card)
+      outlet
+component Crumb(name: string)
+  view
+    column
+      text name
+component Home
+  view
+    with style(color="red")
+      Crumb(name="Home")
+component Far
+  view
+    text "Far"
+"#;
+    // One on each page, and one on the app's root.
+    assert_eq!(routed(source).1, 3);
 }
 
 /// A component that a route names reads the app's router wherever it stands, also in the
