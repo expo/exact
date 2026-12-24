@@ -202,7 +202,10 @@ private func checkShown(
   private func checkLinkMenu(in container: UIView, frame: CGRect, failures: inout [String])
     async throws
   {
-    let launch = SessionView(frame: frame, identity: 2, openAtCreation: false)
+    let launch = SessionView(frame: .zero, identity: 2, openAtCreation: false)
+    // A missing plan leaves no session to resize at first layout.
+    let session = launch.session
+    launch.session = nil
     let message = "turn CommitRefused"
     launch.refuse(message)
     #if DEVELOPMENT
@@ -210,8 +213,15 @@ private func checkShown(
     #else
       let expected = "Please try opening the app again."
     #endif
-    let labels = launch.subviews.compactMap { ($0 as? UILabel)?.text }
-    if labels != [expected] { failures.append("launch refusal showed \(labels)") }
+    for size in [frame.size, CGSize(width: frame.height, height: frame.width)] {
+      launch.frame.size = size
+      launch.layoutIfNeeded()
+      let labels = launch.subviews.compactMap { $0 as? UILabel }
+      if labels.map(\.text) != [expected] || labels.first?.frame != launch.bounds {
+        failures.append("launch refusal in \(launch.bounds) showed \(labels)")
+      }
+    }
+    launch.session = session
     launch.dispose()
 
     let host = testHost(in: container, frame: frame)

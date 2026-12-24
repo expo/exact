@@ -818,12 +818,12 @@ final class SessionView: UIView {
     let refusal = Refusal(message)
     failure = refusal
     guard Self.showDiagnostics || snapshot?.header.revision == 0 else { return }
-    let label = UILabel()
+    let label = UILabel(frame: bounds)
     label.text = Self.showDiagnostics ? message : "Please try opening the app again."
     label.textColor = .label
     label.font = .preferredFont(forTextStyle: .body)
     label.numberOfLines = 0
-    label.frame = bounds
+    label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addSubview(label)
     refusal.label = label
   }
