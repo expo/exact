@@ -5,26 +5,15 @@
 //    custom element mounting, reactive `setProps`, `load`/`message`/`press` event dispatch into
 //    Contract state, clean `destroy` on unmount, and nonce-dropped post-destroy events.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { cdpBrowser } from '../../tools/browser/launch.mjs';
-import { fixtureReady } from './support/browser.mjs';
+import { staticPublication } from '../serve/static-publication.mjs';
+import { fixtureReady, webPublisher } from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.webm': 'video/webm',
-  '.mp4': 'video/mp4',
-  '.json': 'application/json',
-};
-
-let temp, browser, session, server, mediaSite, nativeSite, metroSite, pipSite, routedSite;
+let temp, browser, session, server;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression, userGesture = false) => {
@@ -32,46 +21,38 @@ const evaluate = async (expression, userGesture = false) => {
   if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
   return result.result.value;
 };
+const until = (name, check) => fixtureReady({ evaluate }, name, check);
 
-async function openUrl(url, readyExpr) {
+async function openUrl(path, readyExpr) {
+  const url = new URL(path, server.url).href;
   await send('Page.navigate', { url });
-  await fixtureReady({ evaluate }, url, `location.href===${JSON.stringify(url)}&&document.readyState==='complete'&&(${readyExpr})`);
+  await until(url, `location.href===${JSON.stringify(url)}&&document.readyState==='complete'&&(${readyExpr})`);
 }
 
-function buildWeb(appDir, outDir, embed = false) {
-  const res = Bun.spawnSync(
-    ['cargo', 'test', '-q', '-p', 'exact-static-web', '--lib', 'media::tests::export_site_for_browser_test', '--', '--ignored'],
-    {
-      cwd: root,
-      env: { ...process.env, EXACT_BROWSER_APP: appDir, EXACT_BROWSER_OUT: outDir, EXACT_BROWSER_EMBED: String(embed) },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    },
-  );
-  if (res.exitCode !== 0) {
-    throw Error(`exact-static-web build failed:\n${res.stdout.toString()}\n${res.stderr.toString()}`);
+// Serve the same files and build receipt as a published app.
+function publish(cli, name, manifest, files, flags = []) {
+  const app = resolve(temp, name), out = app + '-site';
+  for (const [path, bytes] of Object.entries({ 'app.json': JSON.stringify(manifest), ...files })) {
+    const file = resolve(app, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes);
   }
+  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json', ...flags], {
+    cwd: root, stdout: 'pipe', stderr: 'pipe',
+  });
+  if (!result.success) throw Error(result.stdout.toString() + result.stderr.toString());
+  writeFileSync(out + '.json', result.stdout);
+  return staticPublication(out);
 }
 
 beforeAll(async () => {
   temp = mkdtempSync(resolve(tmpdir(), 'exact-media-native-'));
-
-  // --- Fixture 1: Video gallery with conditional slide transition & controlled playback ---
-  const mediaApp = resolve(temp, 'media-app');
-  mkdirSync(resolve(mediaApp, 'assets'), { recursive: true });
-  writeFileSync(
-    resolve(mediaApp, 'app.json'),
-    JSON.stringify({ name: 'VideoGallery', app: { id: 'dev.exact.videogallery', name: 'VideoGallery' } }),
-  );
-  // Real synthetic valid media is generated in-page via MediaRecorder/Canvas or served as minimal WebM.
-  // For deterministic offline headless Chrome playback without external codecs, also write an SVG poster.
-  writeFileSync(
-    resolve(mediaApp, 'assets/poster.svg'),
-    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#2468c0"/></svg>',
-  );
-  writeFileSync(
-    resolve(mediaApp, 'app.contract'),
-    `component App
+  const site = publish.bind(null, webPublisher(process.env.EXACT_WEB_PUBLISHER));
+  const source = name => readFileSync(resolve(root, name));
+  const video = { name: 'VideoGallery', app: { id: 'dev.exact.videogallery', name: 'VideoGallery' } };
+  const gallery = site('gallery', video, {
+    'assets/poster.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#2468c0"/></svg>',
+    'app.contract': `component App
   state slide = 0
   state paused = true
   state events = ""
@@ -117,14 +98,8 @@ beforeAll(async () => {
       if slide == 2
         text "photo-slide" testId="photo"
 `,
-  );
-  mediaSite = resolve(temp, 'media-site');
-  buildWeb(mediaApp, mediaSite);
-
-  const pipApp = resolve(temp, 'pip-app');
-  mkdirSync(pipApp);
-  writeFileSync(resolve(pipApp, 'app.json'), readFileSync(resolve(mediaApp, 'app.json')));
-  writeFileSync(resolve(pipApp, 'app.contract'), `type Page = { pictureInPictureEnabled: bool }
+  });
+  const player = { 'app.contract': `type Page = { pictureInPictureEnabled: bool }
 component App:
   resource page = exactPage() as shape Page
   state log = ""
@@ -160,10 +135,8 @@ component App:
       button "Next" press=replaceClip id="next"
       button "Switch" press=cyclePip id="switch"
       button "Toggle" press=toggle id="toggle"
-`);
-  pipSite = resolve(temp, 'pip-site');
-  buildWeb(pipApp, pipSite, true);
-  writeFileSync(resolve(pipApp, 'app.contract'), `routes nav:
+` };
+  const routed = site('routes', video, { 'app.contract': `routes nav:
   home "/" render=build
   other "/other" render=build
   notfound render=build
@@ -190,25 +163,13 @@ component App:
         button "Remove" press=remove id="remove"
         button "Next" press=next id="next"
       text log id="log"
-`);
-  routedSite = resolve(temp, 'routed-site');
-  buildWeb(pipApp, routedSite);
+` });
 
-  // --- Fixture 2: App-owned native view & module (`modules/web/index.js` ABI 1) ---
-  const nativeApp = resolve(temp, 'native-app');
-  mkdirSync(resolve(nativeApp, 'modules/web'), { recursive: true });
-  writeFileSync(
-    resolve(nativeApp, 'app.json'),
-    JSON.stringify({
-      name: 'NativeMap',
-      app: { id: 'dev.exact.nativemap', name: 'NativeMap' },
-      modules: ['demo-map'],
-      packages: ['local/hardware'],
-    }),
-  );
-  writeFileSync(
-    resolve(nativeApp, 'modules/web/index.js'),
-    `export const abi = 1;
+  const native = site('native', {
+    name: 'NativeMap', app: { id: 'dev.exact.nativemap', name: 'NativeMap' },
+    modules: ['demo-map'], packages: ['local/hardware'],
+  }, {
+    'modules/web/index.js': `export const abi = 1;
 export const roster = { 'demo-map': {} };
 const log = (globalThis.__nativeLog = []);
 export function create(tag, el, propsJson, emit) {
@@ -234,16 +195,8 @@ export function destroy(handle) {
   handle.emit(8, 'stale-after-destroy');
 }
 `,
-  );
-  const hardware = resolve(nativeApp, 'modules/hardware');
-  mkdirSync(resolve(hardware, 'web'), { recursive: true });
-  writeFileSync(
-    resolve(hardware, 'web/index.mjs'),
-    readFileSync(resolve(root, 'modules/packages/device/web/device.mjs')),
-  );
-  writeFileSync(
-    resolve(hardware, 'module.contract'),
-    `type DeviceInfo = {
+    'modules/hardware/web/index.mjs': source('modules/packages/device/web/device.mjs'),
+    'modules/hardware/module.contract': `type DeviceInfo = {
   os: string,
   arch: string,
   logicalCpus: int,
@@ -252,10 +205,7 @@ export function destroy(handle) {
 module:
   async getInfo() -> DeviceInfo
 `,
-  );
-  writeFileSync(
-    resolve(nativeApp, 'app.contract'),
-    `use getInfo, DeviceInfo from "local/hardware"
+    'app.contract': `use getInfo, DeviceInfo from "local/hardware"
 
 component App
   state platform = "Waiting"
@@ -293,24 +243,16 @@ component App
       if shown
         demo-map city="sf" level=zoom load=onLoad message=onMsg width=240 height=120 testId="map"
 `,
-  );
-  nativeSite = resolve(temp, 'native-site');
-  buildWeb(nativeApp, nativeSite);
+  });
 
-  // Observe the provider's layer and marker operations without fetching an SDK or tiles.
-  const metro = resolve(temp, 'metro');
-  metroSite = resolve(temp, 'metro-site');
-  const source = resolve(root, 'modules/schema/src/local/install/maps');
-  const sdk = resolve(metro, 'node_modules/maplibre-gl');
-  mkdirSync(resolve(metro, 'modules/maps/web'), { recursive: true });
-  mkdirSync(resolve(sdk, 'dist'), { recursive: true });
-  writeFileSync(resolve(metro, 'app.json'), '{"app":{"id":"example.metro","name":"Metro"},"packages":["local/maps"]}');
-  for (const [file, input] of [['app.contract', 'metro.contract'], ['modules/maps/module.contract', 'module.contract'],
-    ['modules/maps/web/index.mjs', 'index.mjs']]) {
-    writeFileSync(resolve(metro, file), readFileSync(resolve(source, input)));
-  }
-  writeFileSync(resolve(sdk, 'dist/maplibre-gl.css'), '');
-  writeFileSync(resolve(sdk, 'index.js'), `
+  const map = name => source('modules/schema/src/local/install/maps/' + name);
+  const metro = site('metro', { app: { id: 'example.metro', name: 'Metro' }, packages: ['local/maps'] }, {
+    'app.contract': map('metro.contract'),
+    'modules/maps/module.contract': map('module.contract'),
+    'modules/maps/web/index.mjs': map('index.mjs'),
+    'node_modules/maplibre-gl/dist/maplibre-gl.css': '',
+    // Observe layer and marker operations without fetching an SDK or tiles.
+    'node_modules/maplibre-gl/index.js': `
 export default {
   Map: class {
     layers = []
@@ -355,38 +297,31 @@ export default {
     remove() { this.button.remove() }
   },
 }
-`);
-  buildWeb(metro, metroSite);
+`,
+  });
 
-  // Serve the routed app at its declared path and share the WebM clip across fixtures.
-  let webmBytes = new Uint8Array(0);
+  const mounts = new Map([
+    ['/pip/embed/', site('embedded', video, player, ['--embed'])],
+    ['/pip/', site('player', video, player)],
+    ['/native/', native], ['/changed/', native], ['/metro/', metro],
+  ]);
+  let webmBytes = new Uint8Array();
   server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch(req) {
-      const url = new URL(req.url);
-      if (url.pathname === '/clip.webm') {
-        return new Response(webmBytes, {
-          headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
-        });
+    hostname: '127.0.0.1', port: 0,
+    async fetch(req) {
+      const { pathname, search } = new URL(req.url);
+      if (pathname === '/clip.webm') {
+        return new Response(webmBytes, { headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' } });
       }
-      const prefix = ['/native/', '/changed/', '/metro/', '/pip/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix ? nativeSite
-        : url.pathname === '/' && !url.search ? routedSite : mediaSite;
-      const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
-      const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
-      const full = resolve(siteRoot, clean);
-      try {
-        if (prefix === '/changed/' && rel.startsWith('/exact-pkg/local/hardware/')) {
-          return new Response('globalThis.replaced = true;\n' + readFileSync(full, 'utf8'), {
-            headers: { 'Content-Type': MIME['.mjs'] },
-          });
-        }
-        const bytes = readFileSync(full);
-        return new Response(bytes, { headers: { 'Content-Type': MIME[extname(full)] || 'application/octet-stream' } });
-      } catch {
-        return new Response('not found', { status: 404 });
-      }
+      const prefix = [...mounts.keys()].find(dir => pathname.startsWith(dir));
+      const page = mounts.get(prefix) ?? (search === '?gallery' || pathname.startsWith('/assets/') ? gallery : routed);
+      const path = prefix ? pathname.slice(prefix.length - 1) : pathname;
+      const { found, status, redirect } = await page(path + search);
+      if (redirect) return Response.redirect(new URL(redirect, req.url), status);
+      if (!found) return new Response('not found', { status });
+      const body = prefix === '/changed/' && path.startsWith('/exact-pkg/local/hardware/')
+        ? 'globalThis.replaced = true;\n' + found.body : found.body;
+      return new Response(body, { status, headers: { 'Content-Type': Bun.file(found.route).type } });
     },
   });
 
@@ -428,7 +363,7 @@ afterAll(async () => {
 });
 
 test('web <video> dispatches playback events and releases media only when its slide unmounts', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/?gallery`, `!!document.querySelector('[data-testid="v0"]')`);
+  await openUrl('/?gallery', `!!document.querySelector('[data-testid="v0"]')`);
 
   // Initially paused=true, muted=true, poster rewritten to hashed asset URL.
   const initial = await evaluate(`(() => {
@@ -442,17 +377,13 @@ test('web <video> dispatches playback events and releases media only when its sl
 
   // Click Play -> video starts playing and fires play event into Contract state.
   await evaluate(`document.querySelector('[data-testid="toggle"]').click();`);
-  await fixtureReady(
-    { evaluate },
-    'video playing with buffered data',
+  await until('video playing with buffered data',
     `(() => {
       const v = document.querySelector('[data-testid="v0"]');
       return v && !v.paused && v.readyState >= 2 && v.buffered.length > 0;
     })()`,
   );
-  await fixtureReady(
-    { evaluate },
-    'play event recorded',
+  await until('play event recorded',
     `document.querySelector('[data-testid="status"]').textContent.includes('play;')`,
   );
 
@@ -461,9 +392,7 @@ test('web <video> dispatches playback events and releases media only when its sl
 
   // The inert slide keeps its media but must stay paused despite paused=false.
   await evaluate(`document.querySelector('[data-testid="next"]').click();`);
-  await fixtureReady(
-    { evaluate },
-    'inert slide loaded its metadata',
+  await until('inert slide loaded its metadata',
     `document.querySelector('[data-testid="v1-inert"]')?.readyState >= HTMLMediaElement.HAVE_METADATA`,
   );
   const slide1 = await evaluate(`({
@@ -483,21 +412,17 @@ test('web <video> dispatches playback events and releases media only when its sl
 
   // Transition to slide 2 (still photo) -> back to slide 0 (video resumes cleanly because paused=false).
   await evaluate(`document.querySelector('[data-testid="next"]').click();`);
-  await fixtureReady({ evaluate }, 'slide 2 photo', `!!document.querySelector('[data-testid="photo"]')`);
+  await until('slide 2 photo', `!!document.querySelector('[data-testid="photo"]')`);
   await evaluate(`document.querySelector('[data-testid="next"]').click();`);
-  await fixtureReady(
-    { evaluate },
-    'slide 0 resumed',
+  await until('slide 0 resumed',
     `(() => { const v = document.querySelector('[data-testid="v0"]'); return v && !v.paused && v.readyState >= 2; })()`,
   );
 
-  await fixtureReady({ evaluate }, 'video played on', `document.querySelector('[data-testid="v0"]').currentTime > 0`);
+  await until('video played on', `document.querySelector('[data-testid="v0"]').currentTime > 0`);
 
   // Explicit pause via Contract state pauses element and fires pause event.
   await evaluate(`document.querySelector('[data-testid="toggle"]').click();`);
-  await fixtureReady(
-    { evaluate },
-    'video paused again',
+  await until('video paused again',
     `document.querySelector('[data-testid="v0"]').paused && document.querySelector('[data-testid="status"]').textContent.includes('pause;')`,
   );
 
@@ -524,7 +449,7 @@ async function enterFromBrowser() {
 }
 
 test('video picture in picture follows browser entry, exit, refusal and removal', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/pip/`,
+  await openUrl('/pip/',
     'document.getElementById("enabled")?.textContent==="true" && document.getElementById("clip")?.readyState>=HTMLMediaElement.HAVE_METADATA');
   const log = 'document.getElementById("log").textContent';
   const recorded = text => fixtureReady({ evaluate }, text, `${log}===${JSON.stringify(text)}`);
@@ -566,7 +491,7 @@ test('video picture in picture follows browser entry, exit, refusal and removal'
 }, 30000);
 
 test('removing a floating video finishes its exit before unloading or starting the next video', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/pip/?replace`,
+  await openUrl('/pip/?replace',
     'document.getElementById("clip")?.readyState>=1 && document.getElementById("other")?.readyState>=1');
   await enterFromBrowser();
   const result = await evaluate(`(async () => {
@@ -592,13 +517,13 @@ test('removing a floating video finishes its exit before unloading or starting t
     return order;
   })()`, true);
   expect(result).toEqual(['/clip.webm', 'exited', 'unload', 'request']);
-  await fixtureReady({ evaluate }, 'second video floating', 'document.pictureInPictureElement?.id==="other"');
+  await until('second video floating', 'document.pictureInPictureElement?.id==="other"');
   expect(await evaluate('document.getElementById("log").textContent')).toBe('in out ');
   await evaluate('document.exitPictureInPicture()');
 });
 
 test('a removed player keeps its request queued behind another video’s exit', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/pip/?queued`, 'document.getElementById("other")?.readyState>=1');
+  await openUrl('/pip/?queued', 'document.getElementById("other")?.readyState>=1');
   const order = await evaluate(`(async () => {
     const other = document.getElementById('other');
     other.disablePictureInPicture = false;
@@ -623,14 +548,14 @@ test('a removed player keeps its request queued behind another video’s exit', 
 });
 
 test('a shadow embed exits a detached picture before releasing its source', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/pip/?shadow`, 'true');
+  await openUrl('/pip/?shadow', 'true');
   await evaluate(`(async () => {
     const { mount } = await import('/pip/embed/index.js');
     const host = document.body.appendChild(document.createElement('div'));
     mount(host);
     window.embed = host.shadowRoot;
   })()`);
-  await fixtureReady({ evaluate }, 'shadow video', "embed.getElementById('clip')?.readyState>=1");
+  await until('shadow video', "embed.getElementById('clip')?.readyState>=1");
   expect(await evaluate(`(async () => {
     const clip = embed.getElementById('clip'), order = [];
     const exit = document.exitPictureInPicture.bind(document);
@@ -652,7 +577,7 @@ test('a shadow embed exits a detached picture before releasing its source', asyn
 
 for (const enters of [true, false]) {
   test(`after a resolved request, removal handles ${enters ? 'entry in the next task' : 'no entry'}`, async () => {
-    await openUrl(`http://127.0.0.1:${server.port}/pip/?enter=${enters}`, 'document.getElementById("clip")?.readyState>=1');
+    await openUrl(`/pip/?enter=${enters}`, 'document.getElementById("clip")?.readyState>=1');
     const result = await evaluate(`(async () => {
       const clip = document.getElementById('clip'), order = [];
       clip.requestPictureInPicture = async () => {
@@ -677,7 +602,7 @@ for (const enters of [true, false]) {
 }
 
 test('the first turn on a route can remove a floating video and report one leave', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/`, 'document.getElementById("clip")?.readyState>=1');
+  await openUrl('/', 'document.getElementById("clip")?.readyState>=1');
   await enterFromBrowser();
   expect(await evaluate(`(async () => {
     const clip = document.getElementById('clip');
@@ -689,7 +614,7 @@ test('the first turn on a route can remove a floating video and report one leave
 });
 
 test('a route that lost its player receives neither a late failure nor the browser leave', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/`, 'document.getElementById("clip")?.readyState>=1');
+  await openUrl('/', 'document.getElementById("clip")?.readyState>=1');
   await enterFromBrowser();
   expect(await evaluate(`(async () => {
     const clip = document.getElementById('clip');
@@ -705,7 +630,7 @@ test('a route that lost its player receives neither a late failure nor the brows
 });
 
 test('a missing exit API and nameless rejections deliver string error names', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/pip/?errors`, 'document.getElementById("clip")?.readyState>=1');
+  await openUrl('/pip/?errors', 'document.getElementById("clip")?.readyState>=1');
   await enterFromBrowser();
   const log = await evaluate(`(async () => {
     const clip = document.getElementById('clip');
@@ -725,7 +650,7 @@ test('a missing exit API and nameless rejections deliver string error names', as
 });
 
 test('removing a video during a rejected exit reports the failure once', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/pip/?exit`, 'document.getElementById("clip")?.readyState>=1');
+  await openUrl('/pip/?exit', 'document.getElementById("clip")?.readyState>=1');
   await enterFromBrowser();
   expect(await evaluate(`(async () => {
     const clip = document.getElementById('clip');
@@ -748,7 +673,7 @@ test('removing a video during a rejected exit reports the failure once', async (
 });
 
 test('missing and inert targets are skipped and a rejected start reaches the removed player once', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/pip/?pending`, 'document.getElementById("clip")?.readyState>=1');
+  await openUrl('/pip/?pending', 'document.getElementById("clip")?.readyState>=1');
   expect(await evaluate(`(async () => {
     const click = id => document.getElementById(id).click();
     const clip = document.getElementById('clip');
@@ -776,10 +701,10 @@ test('a browser without picture in picture reports false and one error', async (
     source: 'Object.defineProperty(document,"pictureInPictureEnabled",{value:false})',
   });
   try {
-    await openUrl(`http://127.0.0.1:${server.port}/pip/?disabled`, 'document.getElementById("clip")?.readyState>=HTMLMediaElement.HAVE_METADATA');
+    await openUrl('/pip/?disabled', 'document.getElementById("clip")?.readyState>=HTMLMediaElement.HAVE_METADATA');
     expect(await evaluate('document.getElementById("enabled").textContent')).toBe('false');
     await evaluate('document.getElementById("start").click()');
-    await fixtureReady({ evaluate }, 'PiP refusal', 'document.getElementById("log").textContent==="NotSupportedError "');
+    await until('PiP refusal', 'document.getElementById("log").textContent==="NotSupportedError "');
     expect(await evaluate('document.pictureInPictureElement')).toBeNull();
   } finally {
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
@@ -789,11 +714,11 @@ test('a browser without picture in picture reports false and one error', async (
 
 test('the unchanged device adapter runs as an app-owned package beside a legacy widget', async () => {
   await openUrl(
-    `http://127.0.0.1:${server.port}/native/`,
+    '/native/',
     `document.querySelector('[data-testid="map"]')?.textContent === 'sf@10'`,
   );
   await evaluate(`document.querySelector('[data-testid="inspect"]').click()`);
-  await fixtureReady({ evaluate }, 'device info', `document.querySelector('[data-testid="platform"]').textContent === 'web'`);
+  await until('device info', `document.querySelector('[data-testid="platform"]').textContent === 'web'`);
   expect(await evaluate(`performance.getEntriesByType("resource").map(r => new URL(r.name).pathname)
     .filter(path => path.includes('/exact-pkg/'))`)).toEqual([
     expect.stringMatching(/\/exact-pkg\/local\/hardware\/[0-9a-f]{64}\.mjs$/),
@@ -802,26 +727,24 @@ test('the unchanged device adapter runs as an app-owned package beside a legacy 
 
 test('a replaced provider never executes and the legacy widget stays interactive', async () => {
   await openUrl(
-    `http://127.0.0.1:${server.port}/changed/`,
+    '/changed/',
     `document.querySelector('[data-testid="map"]')?.textContent === 'sf@10'`,
   );
   await evaluate(`document.querySelector('[data-testid="inspect"]').click()`);
-  await fixtureReady({ evaluate }, 'changed asset refused', `document.querySelector('[data-testid="platform"]').textContent === 'Refused'`);
+  await until('changed asset refused', `document.querySelector('[data-testid="platform"]').textContent === 'Refused'`);
   expect(await evaluate(`'replaced' in globalThis`)).toBe(false);
   await evaluate(`document.querySelector('[data-testid="zoom"]').click()`);
-  await fixtureReady({ evaluate }, 'legacy after refusal', `document.querySelector('[data-testid="map"]').textContent === 'sf@11'`);
+  await until('legacy after refusal', `document.querySelector('[data-testid="map"]').textContent === 'sf@11'`);
 }, 60000);
 
 test('web app-owned native view mounts, updates props, emits events, destroys cleanly, and drops stale events', async () => {
   await openUrl(
-    `http://127.0.0.1:${server.port}/native/`,
+    '/native/',
     `document.querySelector('[data-testid="map"]')?.textContent === 'sf@10'`,
   );
 
   // Initial load event delivered into Contract state.
-  await fixtureReady(
-    { evaluate },
-    'native load delivered',
+  await until('native load delivered',
     `document.querySelector('[data-testid="state"]').textContent === 'loads:1|msg:|zoom:10'`,
   );
   const tag = await evaluate(`document.querySelector('[data-testid="map"]').localName`);
@@ -829,23 +752,19 @@ test('web app-owned native view mounts, updates props, emits events, destroys cl
 
   // Reactive prop update triggers setProps without recreating instance.
   await evaluate(`document.querySelector('[data-testid="zoom"]').click();`);
-  await fixtureReady(
-    { evaluate },
-    'native setProps applied',
+  await until('native setProps applied',
     `document.querySelector('[data-testid="map"]').textContent === 'sf@11'`,
   );
 
   // Click custom element -> emits message event into Contract state.
   await evaluate(`document.querySelector('[data-testid="map"]').click();`);
-  await fixtureReady(
-    { evaluate },
-    'native message delivered',
+  await until('native message delivered',
     `document.querySelector('[data-testid="state"]').textContent === 'loads:1|msg:pin:sf@11|zoom:11'`,
   );
 
   // Unmount via conditional region -> calls destroy() once and drops post-destroy late event!
   await evaluate(`document.querySelector('[data-testid="toggle"]').click();`);
-  await fixtureReady({ evaluate }, 'native unmounted', `!document.querySelector('[data-testid="map"]')`);
+  await until('native unmounted', `!document.querySelector('[data-testid="map"]')`);
   await new Promise((r) => setTimeout(r, 80));
 
   const afterUnmount = await evaluate(`({
@@ -859,7 +778,7 @@ test('web app-owned native view mounts, updates props, emits events, destroys cl
 }, 60000);
 
 test('metro overlays update beneath a retained price button', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/metro/`, 'window.metro?.layers.length === 3');
+  await openUrl('/metro/', 'window.metro?.layers.length === 3');
   expect(await evaluate('metro.camera')).toEqual({center: [20, 10], zoom: 13});
   expect(await evaluate('metro.layers.map(layer => layer.paint)')).toEqual([
     {'fill-color': '#64b5f6'}, {'line-color': '#164985', 'line-width': 2},
@@ -872,21 +791,21 @@ test('metro overlays update beneath a retained price button', async () => {
   await evaluate(`window.price = metro.pin; price.focus(); window.area = metro.layers[0];
     window.panned = metro.camera = {center: [21, 11], zoom: 14};
     document.querySelector('button').click()`);
-  await fixtureReady({ evaluate }, 'route hidden', 'metro.layers.length === 2 && metro.sources.size === 1');
+  await until('route hidden', 'metro.layers.length === 2 && metro.sources.size === 1');
   expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
   expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
   await evaluate("document.querySelector('button').click()");
-  await fixtureReady({ evaluate }, 'route restored', 'metro.layers.length === 3 && metro.sources.size === 2');
+  await until('route restored', 'metro.layers.length === 3 && metro.sources.size === 2');
   expect(await evaluate('price.getRootNode().activeElement === price')).toBe(true);
   expect(await evaluate('metro.camera === panned && metro.pin === price && metro.layers[0] === area')).toBe(true);
   expect(await evaluate('metro.getSource(metro.layers[2].source).geometry.type')).toBe('LineString');
   expect(await evaluate('price.getAttribute("aria-label")')).toBe('$249');
   await evaluate('price.click()');
-  await fixtureReady({ evaluate }, 'price selected', "document.body.innerText.includes('flat')");
+  await until('price selected', "document.body.innerText.includes('flat')");
 }, 60000);
 
 test('the price card lifts both control corners and pads only the part of the safe area inside the map', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/metro/?card`, 'window.metro?.pin');
+  await openUrl('/metro/?card', 'window.metro?.pin');
   await evaluate(`const host = metro.container.getRootNode().host;
     const spacer = document.createElement('div');
     host.before(spacer);
@@ -896,7 +815,7 @@ test('the price card lifts both control corners and pads only the part of the sa
     metro.camera = {center: [21, 11], zoom: 14};
     metro.pin.click()`);
   const check = async px => {
-    await fixtureReady({ evaluate }, 'map clearance ' + px, `clearance().every(v => v === ${px})`);
+    await until('map clearance ' + px, `clearance().every(v => v === ${px})`);
     expect(await evaluate('metro.camera')).toEqual({center: [21, 11], zoom: 14});
   };
   const resize = (height, deviceScaleFactor = 1) => send('Emulation.setDeviceMetricsOverride',
@@ -938,7 +857,7 @@ test('the price card lifts both control corners and pads only the part of the sa
 }, 60000);
 
 test('metro overlays change in place and the view retires its price button', async () => {
-  await openUrl(`http://127.0.0.1:${server.port}/metro/?edit`, 'window.metro?.layers.length === 3');
+  await openUrl('/metro/?edit', 'window.metro?.layers.length === 3');
   const result = await evaluate(`(async () => {
     const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
     const View = (await import(asset.name)).roster['map-view'].view;

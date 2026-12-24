@@ -542,17 +542,4 @@ mod tests {
         assert!(crate::projection::props::media_url("https://example.com/a.mp4").is_ok());
         assert!(crate::projection::props::media_url("assets/a.mp4").is_ok());
     }
-
-    #[test]
-    #[ignore = "invoked by web/tests/media-native-views-browser.test.mjs"]
-    fn export_site_for_browser_test() {
-        let app = std::path::PathBuf::from(std::env::var("EXACT_BROWSER_APP").unwrap());
-        let out = std::path::PathBuf::from(std::env::var("EXACT_BROWSER_OUT").unwrap());
-        crate::tests::publish(&app, &out);
-        if std::env::var("EXACT_BROWSER_EMBED").as_deref() == Ok("true") {
-            let build = crate::tests::options(&app, &out.join("embed"));
-            let result = crate::build_embed(&build, &Default::default());
-            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        }
-    }
 }
