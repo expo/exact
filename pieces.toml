@@ -1674,6 +1674,7 @@ grow = [
   [13, "An app with a `live` source gets its own Core archive, and other apps keep theirs."],
   [166, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
   [17, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
+  [204, "A reader shares a Safari page or a link into an iOS app, which gets the page's canonical address and title, and the address alone for a link that was held down."],
 ]
 
 [[piece]]
