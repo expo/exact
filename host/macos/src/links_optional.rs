@@ -739,6 +739,25 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
             else "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
     }
     let menus = selected.native_hints && selected.has_menu_host();
+    swift_sources!(swift; menus && selected.ordered_keys && selected.focus_events && selected.shortcuts => [r#"final class AppMenuBar: NSMenu {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if let window = (event.window ?? NSApp.keyWindow) as? ExactWindow,
+      let host = window.sessionView, host.isWindowKey, holdFocusEquivalent(host, event)
+    {
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+}
+
+@MainActor func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
+  host.flushPendingFocusOut()
+  guard let session = host.session else { return false }
+  return host.shortcutInput.holdEquivalent(event, session)
+}
+"#] else r#"typealias AppMenuBar = NSMenu
+@inline(__always) func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+"#);
     swift_sources!(swift; menus || (selected.native_hints && selected.nav_chrome) => [r#"private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
   var bytes = ArraySlice(raw.utf8)
   func nextPart() -> String {
@@ -888,6 +907,14 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
         } else {
             "@inline(__always) func macGlassPanel(_ dialogs: MacDialogHost, _ id: UInt32, _ snapshot: Snapshot, _ frame: NSRect) -> NSPanel? { nil }\n"
         },
+        optional(selected.material && selected.focus_events, r#"extension MacGlassPanel {
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    guard super.makeFirstResponder(responder) else { return false }
+    dialogs?.host?.responderChanged(in: self)
+    return true
+  }
+}
+"#),
         optional(!selected.page_zoom || selected.origin, "@inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }\n"),
         r#"func applyAppDialogCommands(_ host: SessionView, _ commands: [MacDialogCommand]) {
   (host.dialogHostStorage as? MacDialogHost)?.applyDialogCommands(commands)

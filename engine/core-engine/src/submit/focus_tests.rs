@@ -160,6 +160,9 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
         ("third", Focus, mask, "inc-Ioutc-O"),
         #[cfg(not(exact_mac_focus))]
         ("third", Focus, mask, "inc-I"),
+        #[cfg(exact_mac_focus)]
+        ("unnamed", Blur, mask, "self-"),
+        #[cfg(not(exact_mac_focus))]
         ("unnamed", Blur, flag::FIELDBLUR, "self-"),
     ] {
         let node = host.node(name);

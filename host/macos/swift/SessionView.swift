@@ -595,7 +595,11 @@ final class SessionView: SessionViewBase {
   func responderChanged(in owner: NSWindow) {
     guard macInputWindow(self) === owner else { return }
     let next = activeFocusedMacNodeId()
-    if let previous = fieldFocus, previous.node != next {
+    // Fields schedule their own blur when editing ends. Leave it pending until
+    // the next input or focus delivery, even when the window becomes responder.
+    if let previous = fieldFocus, previous.node != next,
+      snapshot?.node(previous.node)?.kind != SceneKind.field.rawValue
+    {
       fieldFocus?.ending = true
       flushPendingFocusOut()
     }
@@ -635,10 +639,13 @@ final class SessionView: SessionViewBase {
         fieldFocus = nil
       }
     }
-    guard allowed else { return }
+    // A disabled or inert control can still owe its pane the exit for this visit.
+    guard allowed || (macFocusEvents && !focused && node.kind != SceneKind.field.rawValue) else {
+      return
+    }
     if macFocusEvents || (node.flags & SceneFlag.fieldPolicy) != 0 {
       let wanted = focused ? SceneFlag.fieldFocus : SceneFlag.fieldBlur
-      if (node.flags & wanted) == 0 && !(macFocusEvents && focused) { return }
+      if (node.flags & wanted) == 0 { return }
     }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)

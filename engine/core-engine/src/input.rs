@@ -673,7 +673,17 @@ where
             }
             NativeEvent::Focus | NativeEvent::Blur => {
                 let check = kind == NativeEvent::Focus;
-                let Some(id) = self.live_native_slot(target, check) else {
+                let id = self.live_native_slot(target, check);
+                // Only the recorded responder can finish a visit after becoming inert.
+                #[cfg(exact_mac_focus)]
+                let id = id.or_else(|| {
+                    let (owner, _) = self.receiver.focus_out.as_ref()?;
+                    self.session
+                        .as_ref()?
+                        .shown_target(&self.view.numbers, target.node, target.generation)
+                        .filter(|slot| !check && slot == owner)
+                });
+                let Some(id) = id else {
                     return Verdict::Dropped;
                 };
                 #[cfg(exact_selection_events)]

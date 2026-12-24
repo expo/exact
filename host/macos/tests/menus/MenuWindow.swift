@@ -223,6 +223,15 @@ extension ExactMacAppDelegate {
     precondition(view("note") == nil && paneText("active").isEmpty)
     precondition(window.makeFirstResponder(host))
 
+    for name in ["target", "child"] {
+      precondition(window.makeFirstResponder(view(name)) && paneText("active") == "target")
+      press("block")
+      precondition(window.makeFirstResponder(host))
+      guard paneText("active").isEmpty, !handler.validateMenuItem(duplicate) else {
+        fatalError("missed exit from \(name), active \(paneText("active"))")
+      }
+      press("block")
+    }
     let receiver = CommandTarget()
     let previous = close.target
     close.target = receiver

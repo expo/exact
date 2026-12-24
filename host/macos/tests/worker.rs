@@ -254,6 +254,15 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
     for (binding, child, needed, ordered) in [
         ("", "text \"No keys\"", false, false),
         (
+            "",
+            r#"input aria-label="Find" blur=clear
+      button "Clear" -exact-menu="edit" press=clear
+      dialog id="edit" aria-label="Edit":
+        input aria-label="Title" focus=clear"#,
+            false,
+            false,
+        ),
+        (
             "focusin=clear",
             r#"button "Duplicate" -exact-menu="edit" press=clear"#,
             false,
@@ -341,9 +350,13 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
             let selected = select_for_plan(&plan, &config, true);
             let (_, swift) = emit_links(&selected);
             assert_eq!(selected.worker_engine, worker);
+            if selected.dialogs {
+                assert!(selected.field_keys);
+                assert!(!selected.archive_plan.mac_focus && !swift.contains("class MacDialogSheet"));
+            }
             assert_eq!(swift.contains("openingKeys.hold("), worker && needed);
             assert_eq!(
-                swift.contains("override func performKeyEquivalent("),
+                swift.contains("if super.performKeyEquivalent(with: event)"),
                 worker && (needed || ordered) && selected.field
             );
             assert_eq!(

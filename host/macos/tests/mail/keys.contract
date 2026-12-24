@@ -232,6 +232,8 @@ component App:
       row:
         button "Folder" aria-keyshortcuts="Meta+L" disabled=(active != "folder") press=record("F")
         button "Note" -exact-menu="edit" aria-keyshortcuts="Meta+J Meta+L" disabled=(active != "note") press=record("N")
+        if active == "note":
+          button "Inspect" -exact-menu="edit" aria-keyshortcuts="Meta+I" press=record("I")
         text owner testId="owner"
 
 component Pane(paneId: string, enter: action(string), leave: action(string), mounted: bool):

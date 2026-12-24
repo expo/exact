@@ -12,6 +12,9 @@ component Commands:
     muted = !muted
   action toggle:
     flag = !flag
+  state blocked = false
+  action block:
+    blocked = !blocked
   state active = ""
   state transitions = ""
   state copies = ""
@@ -101,6 +104,12 @@ component Commands:
       text(active, testId="active")
       text(transitions, testId="transitions")
       text(copies, testId="copies")
+      row:
+        column focusin=enter("target") focusout=leave("target"):
+          button "Target" testId="target" tabindex=-1 disabled=blocked press=block
+          row inert=blocked:
+            button "Child" testId="child" tabindex=-1 press=block
+        button "Block" testId="block" press=block
 
 component Pane(paneId: string, enter: action(string), leave: action(string), mounted: bool):
   view:

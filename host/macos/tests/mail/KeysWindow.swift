@@ -505,10 +505,13 @@ extension ExactMacAppDelegate {
     let folder = host.views[find("folder")!]!
     let note = host.views[find("note")!]!
     let copy = stroke("d", 2, .command)
-    guard
-      let duplicate = NSApp.mainMenu?.items.compactMap({ $0.submenu?.item(withTitle: "Duplicate") })
-        .first
-    else { fatalError("missing Duplicate") }
+    var duplicate: NSMenuItem {
+      guard
+        let item = NSApp.mainMenu?.items.compactMap({ $0.submenu?.item(withTitle: "Duplicate") })
+          .first
+      else { fatalError("missing Duplicate") }
+      return item
+    }
     precondition(host.focusMacNodeById(find("folder")!, notifyEngine: true))
     type("d", 2, .command)
     until("folder copy") { text("copies") == "folder" }
@@ -546,6 +549,14 @@ extension ExactMacAppDelegate {
     type("\u{19}", 48, .shift)
     precondition(window.performKeyEquivalent(with: stroke("l", 37, .command)))
     until("alternate to shortcut-only owner") { text("owner") == "NF" }
+    type("\t", 48)
+    let inspect = stroke("i", 34, .command)
+    let viaWindow = window.performKeyEquivalent(with: inspect)
+    let viaMenu = NSApp.mainMenu!.performKeyEquivalent(with: inspect)
+    guard viaWindow, viaMenu else {
+      fatalError("conditional shortcut via window \(viaWindow), menu \(viaMenu)")
+    }
+    until("conditional shortcut in both paths") { text("owner") == "NFII" }
     press("remove", "active", "")
     precondition(find("folder") == nil && !menus.validateMenuItem(duplicate))
     print("Checked key owners \(expected), worker=\(macCoreOffMain)")

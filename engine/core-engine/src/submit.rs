@@ -142,6 +142,10 @@ pub(super) fn focus_flags<const SELECT: u32>(
                 for handler in sites.plan.node(NodesId(site.declaration)).handlers.iter() {
                     flags |= match sites.plan.handler(handler).event {
                         EventKind::Focusin => flag::FIELDFOCUS,
+                        // A surviving listener needs the original route if the target retires.
+                        EventKind::Focusout if cfg!(exact_mac_focus) => {
+                            flag::FIELDFOCUS | flag::FIELDBLUR
+                        }
                         EventKind::Focusout => flag::FIELDBLUR,
                         _ => 0,
                     };

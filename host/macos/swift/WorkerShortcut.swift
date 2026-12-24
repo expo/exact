@@ -6,6 +6,7 @@ struct AppShortcutInput {
   var hasPendingKey: Bool { pending != nil }
   private enum Input {
     case key(NSEvent)
+    case equivalent(NSEvent)
     case shortcut(UInt32, UInt32)
   }
   private var events: ArraySlice<Input> = []
@@ -32,6 +33,14 @@ struct AppShortcutInput {
 
   mutating func waitingForFocus(_ session: UnsafeMutableRawPointer) -> Bool {
     focusPending && waiting(session)
+  }
+
+  // The new owner may not be mounted yet. Preserve AppKit's fallback if the
+  // settled scene has no command for this key.
+  mutating func holdEquivalent(_ event: NSEvent, _ session: UnsafeMutableRawPointer) -> Bool {
+    guard event.type == .keyDown, waitingForFocus(session) else { return false }
+    events.append(.equivalent(event))
+    return true
   }
 
   mutating func postFocus(
@@ -122,9 +131,15 @@ struct AppShortcutInput {
       while host.shortcutInput.pending == nil, let input = host.shortcutInput.events.popFirst() {
         guard !host.retired, Self.keyWindow(host) === window else { return }
         switch input {
-        case .key(let event):
+        case .key(let event), .equivalent(let event):
           guard event.window == nil || event.window === window else { return }
           if replayMacEdit(host, window, event) { continue }
+          if macFocusEvents, case .equivalent = input,
+            window.performKeyEquivalent(with: event)
+              || NSApp.mainMenu?.performKeyEquivalent(with: event) == true
+          {
+            continue
+          }
           window.sendEvent(event)
         case .shortcut(let node, let generation):
           guard host.performAccessiblePress(node, shortcut: true, queuedGeneration: generation)
