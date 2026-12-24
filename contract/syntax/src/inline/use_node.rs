@@ -806,13 +806,13 @@ fn prepare_use<'a>(
             ));
         }
     }
-    let resolve = |map: &BTreeMap<String, Expr>| {
+    let resolve = |derives: &[(&Binding, Expr)], map: &BTreeMap<String, Expr>| {
         let mut base = Subst::new(map, records)
             .with_value_only(&value_names)
             .with_resources(&lifted_resources);
         derives
             .iter()
-            .map(|(d, expr)| (*d, subst_expr(expr, &mut base)))
+            .map(|(d, expr)| (d.name.clone(), d.span, subst_expr(expr, &mut base)))
             .collect::<Vec<_>>()
     };
     let mut actions = Vec::with_capacity(c.actions.len());
@@ -841,8 +841,8 @@ fn prepare_use<'a>(
                 .entry(name.clone())
                 .or_insert_with(|| Expr::Ident(root.clone(), *span));
         }
-        for (d, expr) in resolve(&scope) {
-            scope.insert(d.name.clone(), expr);
+        for (name, _, expr) in resolve(&derives, &scope) {
+            scope.insert(name, expr);
         }
         let mut shared = Subst::new(&scope, records)
             .with_value_only(&value_names)
@@ -907,15 +907,19 @@ fn prepare_use<'a>(
             }
         }
     }
-    for (derive, expr) in resolve(&child_subst) {
+    // Bind a derive's repeated prop reads in the derive itself. The view and the
+    // instance's row then hold one expression, and a reader can share the row.
+    let shared = shared_props(c, &child_subst, ctx);
+    let (derives, unbound) = share_derive_props(&derives, &shared, &c.name);
+    for (name, declared, expr) in resolve(&derives, &child_subst) {
         ctx.thunks.push(Thunk {
-            name: lifted(&derive.name, n),
+            name: lifted(&name, n),
             expr: expr.clone(),
             owner,
             instance,
-            span: derive.span,
+            span: declared,
         });
-        child_subst.insert(derive.name.clone(), expr);
+        child_subst.insert(name, expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
     // Only lifted timers need slots that the root can reach.
@@ -1022,7 +1026,7 @@ fn prepare_use<'a>(
     } else {
         Cow::Borrowed(c.view.as_slice())
     };
-    if let Err(e) = share_instance_props(c, &mut view, &child_subst, &derives, &value_names, ctx) {
+    if let Err(e) = share_instance_props(c, &mut view, &shared, &unbound, ctx) {
         ctx.refuse(e.id, e.message, e.span);
         return None;
     }
@@ -1063,18 +1067,14 @@ fn expr_mentions_free(expr: &Expr, names: &BTreeSet<&str>) -> bool {
     }
 }
 
-/// Share the instance's repeated computed prop and inject reads in its
-/// renamed view (`share_view_props`).
-fn share_instance_props(
+/// The computed props and injects whose reads one evaluation can share. A prop that
+/// reads the clock is left to each read.
+fn shared_props(
     c: &Component,
-    view: &mut Cow<'_, [Node]>,
     child_subst: &BTreeMap<String, Expr>,
-    derives: &[(&Binding, Expr)],
-    value_names: &BTreeSet<String>,
     ctx: &Ctx<'_>,
-) -> Result<(), SyntaxError> {
-    let shared: BTreeSet<_> = c
-        .props
+) -> BTreeSet<String> {
+    c.props
         .iter()
         .chain(&c.injects)
         .filter(|p| !p.ty.as_ref().is_some_and(is_action))
@@ -1084,15 +1084,45 @@ fn share_instance_props(
             !reads(&child_subst[&p.name]).any(|r| readers.contains(&r))
         })
         .map(|p| p.name.clone())
-        .collect();
+        .collect()
+}
+
+/// Derives whose prop reads pass a budget when bound, with the refusal for a view that
+/// reads one. Another reader takes the derive as written.
+type Unbound = Vec<(String, SyntaxError)>;
+
+fn share_derive_props<'c>(
+    derives: &[(&'c Binding, Expr)],
+    shared: &BTreeSet<String>,
+    component: &str,
+) -> (Vec<(&'c Binding, Expr)>, Unbound) {
+    let names: BTreeSet<&str> = shared.iter().map(String::as_str).collect();
+    let mut unbound = Unbound::new();
+    let mut bind = |d: &Binding, e: &Expr| {
+        if !expr_mentions_free(e, &names) {
+            return e.clone();
+        }
+        derives::share_props(e, shared, component).unwrap_or_else(|error| {
+            unbound.push((d.name.clone(), error));
+            e.clone()
+        })
+    };
+    let bound = derives.iter().map(|(d, e)| (*d, bind(d, e))).collect();
+    (bound, unbound)
+}
+
+/// Share the instance's repeated computed prop and inject reads in its
+/// renamed view (`share_view_props`).
+fn share_instance_props(
+    c: &Component,
+    view: &mut Cow<'_, [Node]>,
+    shared: &BTreeSet<String>,
+    unbound: &Unbound,
+    ctx: &Ctx<'_>,
+) -> Result<(), SyntaxError> {
     if shared.is_empty() {
         return Ok(());
     }
-    let derive_map = derives
-        .iter()
-        .map(|(d, e)| (d.name.clone(), e.clone()))
-        .collect();
-    let mut derive_subst = Subst::new(&derive_map, ctx.records).with_value_only(value_names);
     let actions = c
         .actions
         .iter()
@@ -1107,8 +1137,8 @@ fn share_instance_props(
         .collect();
     share_view_props(
         view.to_mut(),
-        &mut derive_subst,
-        &shared,
+        shared,
+        unbound,
         &actions,
         c,
         ctx.file,
@@ -1172,8 +1202,8 @@ fn clock_readers(file: &File) -> BTreeSet<Reader<'_>> {
 #[allow(clippy::too_many_arguments)]
 fn share_view_props(
     nodes: &mut [Node],
-    derives: &mut Subst<'_, Expr>,
     shared: &BTreeSet<String>,
+    unbound: &Unbound,
     actions: &BTreeSet<String>,
     c: &Component,
     file: &File,
@@ -1186,13 +1216,17 @@ fn share_view_props(
         // The first refusal is kept; the expression it refused stays as it was.
         let mut refused = None;
         let mut share = |e: &Expr| {
-            let e = subst_expr(e, derives);
-            if !expr_mentions_free(&e, &shared_refs) {
-                return e;
+            for (derive, error) in unbound {
+                if expr_mentions_free(e, &BTreeSet::from([derive.as_str()])) {
+                    refused.get_or_insert_with(|| error.clone());
+                }
             }
-            derives::share_props(&e, shared, &c.name).unwrap_or_else(|error| {
+            if !expr_mentions_free(e, &shared_refs) {
+                return e.clone();
+            }
+            derives::share_props(e, shared, &c.name).unwrap_or_else(|error| {
                 refused.get_or_insert(error);
-                e
+                e.clone()
             })
         };
         match node {
@@ -1263,7 +1297,7 @@ fn share_view_props(
             return Err(error);
         }
         for children in node.child_lists_mut() {
-            share_view_props(children, derives, shared, actions, c, file, component_index)?;
+            share_view_props(children, shared, unbound, actions, c, file, component_index)?;
         }
     }
     Ok(())
