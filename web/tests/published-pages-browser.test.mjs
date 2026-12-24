@@ -218,3 +218,42 @@ component Mark(words: string):
     expect(await page.getByTestId('mark').allTextContents())
       .toEqual(['dim', 'still', 'dim', 'still', 'dim', 'still']);
   });
+
+// The guard reads a list, which the page keeps in a cache of its script.
+const guarded = field => `routes nav:
+  home "/"
+  private "/private"
+    when drafts == [saved] else redirect home
+  denied "/denied"
+    when drafts == ["b"] else redirect home
+component App:
+  state draft = "a"
+  state saved = "a"
+  derive drafts = [draft]
+  action keep:
+    draft = saved
+  view:
+    column:
+${field}      text drafts.join(",")
+      if top(nav).name == "home":
+        h1 "Home"
+      if top(nav).name == "private":
+        h1 "Private"
+      if top(nav).name == "denied":
+        h1 "Denied"
+component Counter():
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button \`\${count}\` press=add
+`;
+for (const [what, name, field] of [
+  ['a page whose components have state', 'guard-state', '      Counter()\n      Counter()\n'],
+  ['a page with a field', 'guard-field', '      input blur=keep aria-label="Draft"\n'],
+]) published(`a guard over a derived list opens and refuses ${what}`, name, guarded(field), '/private',
+  async page => {
+    await heading(page, 'Private');
+    await page.goto(new URL('/denied', page.url()).href);
+    await heading(page, 'Home');
+  });

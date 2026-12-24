@@ -392,7 +392,6 @@ pub(crate) fn script(
         let checks = crate::routes::emit_guards(plan, &reached)?;
         early_equality |= !startup && checks.contains("equal(");
         js.push_str(&checks);
-        js.push_if(!startup, "routeGuardEnforce();");
     }
     let f = &plan.facts;
     for flag in [
@@ -1222,6 +1221,8 @@ pub(crate) fn script(
     js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
     js.push_if(platform && (controls.ordinary || !remove_script), remove);
+    // A guard may read a derive, so the caches and the scopes above must exist.
+    js.push_if(guards && !startup, "routeGuardEnforce();");
     if plan.facts.tx_split {
         page.boot.writer.relative_to(js.len());
         js.push_str(crate::region_tx::TX_BOOT_MARK);
