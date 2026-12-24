@@ -1147,18 +1147,6 @@ impl Native {
         })
     }
 
-    pub(super) fn put_button(
-        &mut self,
-        parent: &Fixed,
-        c: &Control,
-        ack: u64,
-        sources: &mut raster::Sources,
-    ) {
-        // GTK exposes the button to accessibility when it acquires a parent.
-        self.apply(c, ack, sources);
-        parent.put(&self.widget, c.rect.x.into(), c.rect.y.into());
-    }
-
     #[allow(deprecated)]
     pub fn apply(&mut self, c: &Control, ack: u64, sources: &mut raster::Sources) {
         let w = &self.widget;

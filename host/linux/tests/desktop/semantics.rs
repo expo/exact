@@ -1062,60 +1062,112 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     }
 }
 
+fn button_window(input: Sender<Action>) -> WindowState {
+    let root = gtk4::Overlay::new();
+    let window = Window::builder().child(&root).build();
+    let fixed = Fixed::new();
+    root.set_child(Some(&fixed));
+    WindowState {
+        #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
+        projected: canvas::Display::new(unbounded().0, false),
+        #[cfg(feature = "transfers")]
+        transfers: drag::Controller::new(&root, input.clone(), Default::default()),
+        #[cfg(feature = "commands")]
+        commands: None,
+        #[cfg(feature = "commands")]
+        workspace: None,
+        gesture: None,
+        reorder: None,
+        receipt: Rc::default(),
+        name: String::new(),
+        url: String::new(),
+        ground: glib::Object::new(),
+        #[cfg(feature = "world-trial")]
+        game_output: None,
+        fixed,
+        layers: layers::Display::new(&root, &window, input.clone()),
+        editors: Rc::default(),
+        body: gtk4::ScrolledWindow::new(),
+        card: Rc::new(native::DialogSlot::new(&root)),
+        card_background: Default::default(),
+        mounts: Default::default(),
+        return_to: None,
+        back: None,
+        visit: Rc::default(),
+        serial: Rc::default(),
+        widgets: HashMap::new(),
+        spare: None,
+        sources: Default::default(),
+        #[cfg(feature = "providers")]
+        views: Default::default(),
+        window,
+        input,
+    }
+}
+
+fn label_matches(widget: &Widget, expected: &std::ffi::CStr) -> bool {
+    use gtk4::ffi;
+    // GTK's variadic label check takes a C string and returns an owned mismatch.
+    unsafe {
+        let mismatch: Option<glib::GString> =
+            glib::translate::from_glib_full(ffi::gtk_test_accessible_check_property(
+                widget.upcast_ref::<gtk4::Accessible>().as_ptr(),
+                ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                expected.as_ptr(),
+            ));
+        mismatch.is_none()
+    }
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_button_joins_the_parent_with_its_size_and_state() {
-    let (host, target) = counter();
-    let mut frames = replies(host, [Action::End]);
-    let c = frames[0]
-        .controls
-        .iter_mut()
-        .find(|c| c.target == target)
-        .unwrap();
-    c.rect.x = -7;
-    c.rect.y = 43;
-    c.enabled = false;
-    let fixed = Fixed::new();
-    let (tx, rx) = mpsc::channel();
-    let mut button = Native::bind(
-        c,
-        tx,
-        Rc::default(),
-        &Default::default(),
-        None,
-        #[cfg(feature = "providers")]
-        &Default::default(),
-    )
-    .unwrap();
-    let first = Rc::new(Cell::new(None));
-    let observed = first.clone();
-    button.widget.connect_parent_notify(move |child| {
-        if child.parent().is_some() {
-            observed.set(Some((
-                child.width_request(),
-                child.height_request(),
-                child.is_sensitive(),
-            )));
-        }
-    });
-    button.put_button(&fixed, c, 0, &mut Default::default());
-    assert_eq!(first.get(), Some((c.rect.w, c.rect.h, false)));
-    assert_eq!(
-        fixed
-            .child_transform(&button.widget)
-            .unwrap()
-            .to_translate(),
-        (-7., 43.)
-    );
-    c.enabled = true;
-    button.apply(c, 0, &mut Default::default());
-    assert!(button.widget.is_sensitive());
-    button
-        .widget
-        .downcast_ref::<Button>()
-        .unwrap()
-        .emit_clicked();
-    assert!(matches!(rx.try_recv(), Ok(Action::Press(t)) if t == target));
+    for (x, y) in [(0, 0), (-7, 43)] {
+        let (host, target) = counter();
+        let mut frames = replies(
+            host,
+            [Action::Presented(1), Action::Press(target), Action::End],
+        )
+        .into_iter();
+        let mut frame = frames.next().unwrap();
+        frame.controls.retain(|c| c.target == target);
+        let c = &mut frame.controls[0];
+        c.rect.x = x;
+        c.rect.y = y;
+        c.enabled = false;
+        let rect = c.rect;
+        let (tx, rx) = mpsc::channel();
+        let mut state = button_window(tx);
+        let first = Rc::new(Cell::new(None));
+        let observed = first.clone();
+        let children = state.fixed.observe_children();
+        children.connect_items_changed(move |list, at, _, added| {
+            if added != 0 && observed.get().is_none() {
+                let child = list.item(at).and_downcast::<Widget>().unwrap();
+                observed.set(Some((
+                    child.width_request(),
+                    child.height_request(),
+                    child.is_sensitive(),
+                    label_matches(&child, c"Advance"),
+                )));
+            }
+        });
+        state.present(frame).unwrap();
+        assert_eq!(first.get(), Some((rect.w, rect.h, false, true)));
+        let button = state.widgets[&target].widget.clone();
+        let pos = state
+            .fixed
+            .child_transform(&button)
+            .map(|t| t.to_translate())
+            .unwrap_or_default();
+        assert_eq!(pos, (x as f32, y as f32));
+        state.present(frames.next().unwrap()).unwrap();
+        assert_eq!(state.widgets[&target].widget, button);
+        assert!(button.is_sensitive());
+        button.downcast_ref::<Button>().unwrap().emit_clicked();
+        assert!(matches!(rx.try_recv(), Ok(Action::Press(t)) if t == target));
+        state.window.destroy();
+    }
 }
 
 #[gtk4::test]
