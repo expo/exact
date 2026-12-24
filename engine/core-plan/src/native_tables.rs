@@ -122,6 +122,11 @@ pub fn plan_uses_window_links(plan: &Plan) -> bool {
     window_links(plan, true)
 }
 
+/// Android sends a press, so Core resolves the window target before root navigation.
+pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
+    window_links(plan, false)
+}
+
 /// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
 /// the navigation root. Core gives that handler every followed link before the link's target,
 /// also in a shared component, whose declaration has no parent chain back to the root.
@@ -130,7 +135,7 @@ pub fn plan_uses_scene_links(plan: &Plan) -> bool {
         && window_links(plan, false)
 }
 
-// Only internal links send Navigate to Core. A computed href or target can
+// Only internal links open app windows. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
 fn window_links(plan: &Plan, appkit: bool) -> bool {
     plan.nodes.iter().any(|node| {
