@@ -1044,10 +1044,9 @@ struct MacPointerInput {
     );
     if selected.editor_keys {
         let expanded = exact_scene::state::EXPANDED;
-        let send = exact_scene::field_returnkey("send").unwrap();
         writeln!(
             swift,
-            "private let macSendReturn: UInt32 = {send}, macEditorExpanded: UInt32 = {expanded}"
+            "private let macSendReturn: UInt32 = 5, macEditorExpanded: UInt32 = {expanded}"
         )
         .unwrap();
         hooks! { swift, selected.key_capture;
