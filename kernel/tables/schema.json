@@ -2224,7 +2224,8 @@
         "relative",
         "absolute",
         "static",
-        "sticky"
+        "sticky",
+        "fixed"
       ],
       "default": "static"
     },

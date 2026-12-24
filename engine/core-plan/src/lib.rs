@@ -765,8 +765,10 @@ mod tags;
 mod terminal;
 mod translate;
 use rows::Sources;
-pub use tags::needs_conditional_descriptions;
-pub use translate::{href, mount_order, valid_href_scheme};
+#[cfg(not(exact_core_no_std))]
+pub use tags::fixed_transition;
+pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
+pub use translate::{fixed_position, href, mount_order, valid_href_scheme};
 
 use exact_core::layout_seam::Constraints;
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};

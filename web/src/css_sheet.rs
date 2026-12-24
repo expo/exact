@@ -7,6 +7,14 @@ use exact_plan::{BindingKind, NodesId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub(crate) fn uses_fixed(plan: &Plan) -> bool {
+    *plan.facts.fixed_position.get_or_init(|| {
+        plan.bindings
+            .iter()
+            .any(|b| exact_core_plan::fixed_position(plan, &b))
+    })
+}
+
 /// Format a CSS numeric value without `f32 -> f64` widening noise or `-0`.
 pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
     let n = n.into();

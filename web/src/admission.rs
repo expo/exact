@@ -267,11 +267,31 @@ fn authored_nodes(
     app: &Path,
     census: &mut crate::census::Census,
 ) {
+    use crate::plan::{bindings, first_prop, scalar_literal};
     use crate::projection::props;
+    use exact_kernel_style::{NodeType, PropId};
     let mut unnamed = std::collections::BTreeSet::new();
     for (site, node) in plan.view_nodes() {
         if node.node_type == exact_kernel_style::NodeType::Image as u8 {
             census.image_sites.push(site);
+        }
+        if crate::css_sheet::uses_fixed(plan)
+            && bindings(plan, &node).any(|b| exact_core_plan::fixed_position(plan, &b))
+            && crate::mode::ancestry(plan, crate::mode::parent(plan, &node)).any(|id| {
+                let ancestor = plan.node(id);
+                ancestor.node_type == NodeType::List as u8
+                    && first_prop(plan, &ancestor, PropId::Virtualized)
+                        .and_then(|b| scalar_literal(plan, b.expr))
+                        == Some(exact_plan::Value::Bool(true))
+            })
+        {
+            let mut diagnostic = refusal(
+                crate::diagnostic::INPUT,
+                "A virtualized row moves with its window. Put the fixed box outside the `list`.",
+                "Move the box beside the virtualized list",
+            );
+            diagnostic.range = provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), diagnostic);
         }
         if props::dialog(plan, &node)
             && !props::dialog_named(plan, site)

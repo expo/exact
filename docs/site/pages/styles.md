@@ -224,6 +224,27 @@ component App:
 
 From the default to the largest text size on iOS 27.3, the `1em` badge grows from 17 to 53 points with `-exact-headline` and from 12 to 43 with `-exact-caption1`.
 
+## Pin a header or button on the web
+
+Use `position="fixed"` to keep a box in view while the document scrolls. The header takes no space in the page, so give `main` enough top padding to show the first line below it.
+
+```contract
+component App:
+  view:
+    column:
+      header position="fixed" top=0 left=0 right=0 height=56 z-index=10 background-color="Canvas":
+        text "Header"
+      main padding-top=56:
+        column height=3000
+      button "Add" position="fixed" bottom=16 right=16 width=48 height=48
+```
+
+A fixed box creates a stacking context. Set `z-index` on the box to place it above other content. Use `inset=0` to fill the viewport or `inset-inline-end=16` to follow the reading direction.
+
+A transform, perspective, filter, backdrop filter or a transition of a transform or filter on an ancestor pins the box to that ancestor. A dialog, popover or sheet also pins its fixed descendants. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
+
+Native hosts refuse `position="fixed"`. Use `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside the pinned box.
+
 ## Safe areas and layout regions
 
 `env()` reads an inset that the host reports. Use it alone, or inside `calc()` or `max()`. `<edge>` is `top`, `right`, `bottom` or `left`.

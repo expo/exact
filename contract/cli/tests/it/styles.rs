@@ -163,7 +163,7 @@ fn enum_refusals_list_accepted_values_and_each_suggestion_compiles() {
         ("overflow", StyleId::OverflowX, "truncate"),
         ("object-fit", StyleId::ObjectFit, "stretch"),
         ("font-style", StyleId::FontStyle, "slanted"),
-        ("position", StyleId::PositionType, "fixed"),
+        ("position", StyleId::PositionType, "pinned"),
         ("border-style", StyleId::BorderStyleTop, "double"),
         ("align-self", StyleId::AlignSelf, "middle"),
         (
@@ -202,7 +202,6 @@ fn enum_refusals_list_accepted_values_and_each_suggestion_compiles() {
             assert_eq!(error.id, "lower-attr-value");
             assert_eq!(error.span.line, if named_style { 2 } else { 3 });
             let values = error.message.split_once("expected one of ").unwrap().1;
-            // A hint may follow the list (`position="fixed"`'s).
             let values = values.split_once("; ").map_or(values, |(list, _)| list);
             let expected = row
                 .enum_names()
@@ -855,7 +854,7 @@ component Pin
     assert!(
         error
             .message
-            .contains("must be `relative`, `absolute` or `sticky`"),
+            .contains("must be `relative`, `absolute`, `sticky` or `fixed`"),
         "{error:?}"
     );
     contract::compile(

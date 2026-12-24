@@ -144,6 +144,15 @@ pub(crate) fn sheets(
     let whole = census.embed.is_none() && census.fragment.is_none();
     let sheets = pick(whole, routes::split::sheet_style(plan));
     layout_css.push_str(sheets);
+    if crate::css_sheet::uses_fixed(plan)
+        && (routes::split::has_route_modal(plan)
+            || plan.view_nodes().any(|(_, node)| {
+                projection::props::dialog(plan, &node)
+                    || plan::first_prop(plan, &node, exact_kernel_style::PropId::Popover).is_some()
+            }))
+    {
+        layout_css.push_str(":where(dialog,[popover],[data-route-modal]){will-change:transform}");
+    }
     layout_css.push_str(html_css(&page.animation_style, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.grouped_style, HtmlCss::StyleElement).as_ref());
     layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());

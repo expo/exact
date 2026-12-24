@@ -287,3 +287,71 @@ fn root_height_main_artifacts_differ_only_in_selected_css() {
         changed.len()
     );
 }
+
+#[test]
+fn fixed_boxes_use_the_viewport_or_the_nearest_transform() {
+    let source = r#"component App:
+  view:
+    column position="relative" height=3000 testId="root":
+      header position="fixed" top=0 inset-inline-start=0 inset-inline-end=0 height=56 z-index=10 testId="header"
+      button "Add" position="fixed" right=16 bottom=16 width=48 height=48 appearance="none" testId="add"
+      box position="fixed" top=4000 left=0 width=20 height=20 testId="below"
+      box translate="17px 23px" width=200 height=120 testId="card":
+        column position="relative" width=100 height=60:
+          box position="fixed" direction="rtl" bottom=7 inset-inline-start=5 width=40 height=20 testId="badge"
+      box transition="translate 120ms" width=200 height=120 testId="panel":
+        box position="fixed" inset=10 testId="inside"
+      box filter="none" width=200 height=120:
+        box position="fixed" right=0 top=56 width=10 height=10 testId="outside"
+"#;
+    let (dir, result) = fixture(source, None);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
+    let plan = contract::compile(source).unwrap();
+    let runner = core_engine::TestRunner::boot(
+        plan,
+        (),
+        Viewport {
+            width: 800.,
+            height: 600.,
+            ..Default::default()
+        },
+        "/",
+    )
+    .unwrap();
+    let tree = runner.kernel();
+    let frames = runner.layout_frames(tree.roots()[0], 800., 600.).unwrap();
+    let mut boxes = serde_json::Map::new();
+    for (id, expected) in [
+        ("header", (0., 0., 800., 56.)),
+        ("add", (736., 536., 48., 48.)),
+        ("below", (0., 4000., 20., 20.)),
+        ("badge", (155., 93., 40., 20.)),
+        ("inside", (10., 130., 180., 100.)),
+        ("outside", (790., 56., 10., 10.)),
+    ] {
+        let key = tree.find_by_test_id(id)[0];
+        let f = frames[&key];
+        assert_eq!((f.x, f.y, f.width, f.height), expected, "{id}");
+        let frame = runner.scene().window_frame(runner.core_node(key)).unwrap();
+        assert_eq!(frame, expected, "scene {id}");
+        boxes.insert(id.into(), json!(frame));
+    }
+    if let Some(path) = std::env::var_os("EXACT_FIXED_CASE") {
+        let (surfaces, result) = fixture(
+            r#"component App:
+  view:
+    column height=3000 testId="root":
+      dialog id="notice" aria-label="Notice" width=200 height=120 padding=0 border-width=0:
+        box position="fixed" bottom=7 right=5 width=40 height=20
+      box id="menu" popover="manual" width=200 height=120 padding=0 border-width=0:
+        box position="fixed" bottom=7 right=5 width=40 height=20
+"#,
+            None,
+        );
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let surfaces = std::fs::read_to_string(surfaces.path().join("site/index.html")).unwrap();
+        let data = json!({"html":html,"boxes":boxes,"surfaces":surfaces});
+        std::fs::write(path, data.to_string()).unwrap();
+    }
+}

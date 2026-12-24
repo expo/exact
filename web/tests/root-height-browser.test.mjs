@@ -12,7 +12,8 @@ test('root percentages match the kernel and native document scrolling',async()=>
   try {
     const path=resolve(dir,'cases.json');
     const activePath=resolve(dir,'active.json');
-    const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','root_height'],{cwd:root,env:{...process.env,EXACT_ROOT_HEIGHT_CASES:path,EXACT_ROOT_HEIGHT_ACTIVE:activePath},stdout:'pipe',stderr:'pipe'});
+    const fixedPath=resolve(dir,'fixed.json');
+    const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','root_height'],{cwd:root,env:{...process.env,EXACT_ROOT_HEIGHT_CASES:path,EXACT_ROOT_HEIGHT_ACTIVE:activePath,EXACT_FIXED_CASE:fixedPath},stdout:'pipe',stderr:'pipe'});
     const [stdout,stderr]=await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text()]);
     expect(await child.exited,stdout+stderr).toBe(0);
     const data=JSON.parse(readFileSync(path,'utf8'));
@@ -76,6 +77,50 @@ test('root percentages match the kernel and native document scrolling',async()=>
         assertBoxes(await readBoxes(true),f.boxes,`embedded ${c.name}`);
         expect(await evaluate('getComputedStyle(document.documentElement).height')).not.toBe(f.height+'px');
       }
+    }
+    const fixed=JSON.parse(readFileSync(fixedPath,'utf8'));
+    await metrics(800,600);
+    await load(fixed.html);
+    const {badge,inside,...pinned}=fixed.boxes;
+    // Engine layout precedes transforms. Compare the badge in the card's coordinates.
+    function checkBadge({card,badge:[x,y,w,h]}){
+      assertBoxes({badge:[x-card[0],y-card[1],w,h]},{badge},'translated badge');
+    }
+    function checkFixed(boxes,scroll){
+      assertBoxes(boxes,pinned,'viewport');
+      assertBoxes(boxes,{card:[17,23-scroll,200,120]},'translated card');
+      const [x,y,w,h]=inside;
+      assertBoxes(boxes,{inside:[x,y-scroll,w,h]},'transition at rest');
+      checkBadge(boxes);
+    }
+    expect(await evaluate('document.scripts.length')).toBe(0);
+    expect(await evaluate('document.documentElement.scrollHeight')).toBe(3000);
+    checkFixed(await readBoxes(),0);
+    await evaluate('window.scrollTo(0,1200)');
+    await settle();
+    expect(await evaluate('window.scrollY')).toBe(1200);
+    const scrolled=await readBoxes();
+    checkFixed(scrolled,1200);
+    console.info('FIXED_SCROLL',JSON.stringify(scrolled));
+    await evaluate('document.querySelector("[data-testid=add]").style.position="absolute"');
+    const absolute=await readBoxes();
+    expect(()=>checkFixed(absolute,1200),'absolute seed').toThrow();
+    await evaluate(`document.querySelector('[data-testid=card]').style.translate='none'`);
+    const viewport=await readBoxes();
+    expect(viewport.badge).toEqual([755,573,40,20]);
+    expect(()=>checkBadge(viewport),'viewport-only seed').toThrow();
+    await evaluate(`document.querySelector('[data-testid=panel]').style.willChange='auto'`);
+    expect((await readBoxes()).inside).toEqual([10,10,780,580]);
+    await load(fixed.surfaces);
+    for(const [selector,open,close] of [['dialog','showModal','close'],['[popover]','showPopover','hidePopover']]){
+      const offset=await evaluate(`(()=>{
+        const el=document.querySelector('${selector}');
+        el.${open}();
+        const parent=el.getBoundingClientRect(),child=el.firstElementChild.getBoundingClientRect();
+        el.${close}();
+        return [child.x-parent.x,child.y-parent.y,child.width,child.height];
+      })()`);
+      expect(offset,selector).toEqual(badge);
     }
     const baseline=data.find(c=>c.name==='height'&&!c.tall);
     const embed=fragment=>`<!doctype html><style>body{margin:0}#mount{width:320px;height:480px}</style><div id="mount">${fragment}</div>`;

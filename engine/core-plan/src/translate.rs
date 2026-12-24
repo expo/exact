@@ -54,6 +54,16 @@ fn may_supply(p: &Plan, b: &BindingsRow, test: impl Fn(&str) -> bool) -> bool {
     !code::closed_string_words(p, b, |word| found |= test(word)) || found
 }
 
+/// A virtual row or native presenter must support every arm of a position choice.
+pub fn fixed_position(p: &Plan, b: &BindingsRow) -> bool {
+    const CHOICES: u32 = crate::STATEFUL | crate::POSITION_CHOICES | crate::GUARD_CALLS;
+    b.is_style(crate::vocab::StyleId::PositionType)
+        && code::binding_closed_values_with::<CHOICES>(p, b, true, |value| {
+            (value.as_str() != Some(crate::support::WEB_POSITION)).then_some(())
+        })
+        .is_none()
+}
+
 /// Only external destinations need the URL launcher.
 pub fn plan_uses_hrefs(p: &Plan) -> bool {
     let external = |s: &str| !s.is_empty() && (!s.starts_with('/') || s.starts_with("//"));
@@ -430,6 +440,9 @@ pub(super) fn scene<const SELECT: u32>(
 ) -> Result<Vec<u8>, String> {
     let mut indices = vec![0; p.nodes.len()];
     let mut program = LayoutProgram::new(space);
+    #[cfg(not(exact_core_no_std))]
+    let fixed = links.native.is_some_and(|t| t.style_snapshot)
+        && p.bindings.iter().any(|b| fixed_position(p, &b));
     for (index, &id) in nodes.iter().enumerate() {
         let n = p.node(id);
         let key = super::ordinal("node", catalog::NODES, n.node_type.into());
@@ -444,6 +457,14 @@ pub(super) fn scene<const SELECT: u32>(
         let mut rules = vec![StyleRule::initial_content_box()];
         if SELECT & crate::PROPERTY_WORDS != 0 {
             crate::tags::defaults::<false>(p, &n, &mut rules);
+        }
+        #[cfg(not(exact_core_no_std))]
+        if fixed && crate::tags::contains_fixed(p, &n) {
+            crate::tags::implied(
+                &mut rules,
+                StylePropId::FIXED_CONTAINER,
+                StyleValue::Keyword(1),
+            );
         }
         for binding_id in n.bindings.iter() {
             let b = p.binding(binding_id);

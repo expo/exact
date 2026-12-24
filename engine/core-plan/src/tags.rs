@@ -191,6 +191,45 @@ pub(super) fn implied(rules: &mut Vec<StyleRule>, property: P, value: V) {
     });
 }
 
+/// CSS Position 3 and Filter Effects. Mere positioning and overflow do not
+/// change the containing block of a fixed descendant.
+pub const FIXED_EFFECTS: &[StyleId] = &[
+    StyleId::Transform,
+    StyleId::Translate,
+    StyleId::Rotate,
+    StyleId::Scale,
+    StyleId::Perspective,
+    StyleId::Filter,
+    StyleId::BackdropFilter,
+];
+
+#[cfg(not(exact_core_no_std))]
+pub fn fixed_transition(rows: &exact_motion::Transitions) -> bool {
+    use exact_motion::{Property::*, TransitionProperty::*};
+    rows.0.iter().any(|t| {
+        matches!(
+            t.property,
+            All | Filter | Property(Translate | Rotate | Scale)
+        )
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(super) fn contains_fixed(p: &Plan, n: &NodesRow) -> bool {
+    node_bindings(p, n).any(|b| {
+        if b.is_style(StyleId::Transition) {
+            return literal(p, &b)
+                .and_then(|s| exact_motion::Transitions::parse(s).ok())
+                .is_some_and(|t| fixed_transition(&t));
+        }
+        if b.is_prop(PropId::NavigationPresentation) {
+            return matches!(literal(p, &b), Some("sheet" | "modal"));
+        }
+        b.style_id().is_some_and(|id| FIXED_EFFECTS.contains(&id))
+            && !matches!(literal(p, &b), Some("none" | "unset"))
+    })
+}
+
 pub(super) fn defaults<const REGIONAL: bool>(p: &Plan, n: &NodesRow, rules: &mut Vec<StyleRule>) {
     if n.node_type != NodeType::View as u8 {
         return;
