@@ -934,6 +934,31 @@ component App:
   await page.getByText(/^Depth 1 at/).waitFor();
 });
 
+published('a guarded page beside documents with Markdown', 'guard-documents', `routes nav:
+  home "/" render=build
+  article "/a/:slug" render=build pages=["first", "second"]
+  private "/private" render=client
+    when allowed else redirect home
+component App:
+  state allowed = true
+  action leave:
+    allowed = false
+  view:
+    column:
+      if top(nav).name == "home":
+        h1 "Home"
+      elif top(nav).name == "article":
+        h1 "Article"
+        text(top(nav).params.slug, markup="markdown")
+      elif top(nav).name == "private":
+        h1 "Private"
+        button "Leave" press=leave
+`, '/private', async page => {
+  await heading(page, 'Private');
+  await page.getByRole('button', {name: 'Leave'}).click();
+  await heading(page, 'Home');
+});
+
 published('a guard that reads the fragment decides with it', 'guard-fragment', `routes nav:
   home "/" render=request
   invite "/invite" render=request
@@ -973,14 +998,15 @@ ${follow}  view:
   expect(new URL(page.url()).pathname).toBe('/login');
 });
 
-for (const [what, history, from, to] of [
-  ['leaves the address around it alone', 'memory', '/around#part', '/around#part'],
-  ['changes the address it owns', 'document', '/private#part', '/login?next=%2Fprivate%23part'],
+for (const [what, history, guard, from, to] of [
+  ['leaves the address around it alone', 'memory', '"no" == "yes"', '/around#part', '/around#part'],
+  ['does not take the fragment around it for its own', 'memory', 'fragment(top(nav)) != ""', '/around#part', '/around#part'],
+  ['changes the address it owns', 'document', '"no" == "yes"', '/private#part', '/login?next=%2Fprivate%23part'],
 ]) test(`a guard of an embedded app ${what}`, async () => {
   const site = publish('guard-embed', `routes nav:
   home "/"
   private "/private"
-    when "no" == "yes" else redirect login
+    when ${guard} else redirect login
   login "/login"
     ?next: string = ""
 component App:

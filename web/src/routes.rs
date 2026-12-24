@@ -1173,7 +1173,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         };
         source.patch(HEADING_CHILD, recurse)?;
     }
-    let source = select_template(&source, "embed", plan.facts.embed_non_doc.get());
+    let embed = plan.facts.embed_non_doc.get();
+    // The fragment of the page around an embedded app must not decide a guard.
+    let own_hash = embed && !plan.route_guards.is_empty();
+    let source = source.replace("/*host-hash*/", pick(own_hash, "return;"));
+    let source = select_template(&source, "embed", embed);
     let waits = options.data_module && (redirects || !plan.route_guards.is_empty());
     let source = split_hooks(&source, waits);
     let source = select_template(&source, "keep-arrival", options.has_continuation);
