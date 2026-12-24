@@ -176,6 +176,11 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
         "host.android.v1.material-sp:14,16".into(),
         format!("host.android.v1.modules:{}", short(calls.as_bytes())),
         format!("host.android.v1.plan:{}", digest(b"plan")),
+        format!(
+            "host.android.v1.schema:{:016x}{:016x}",
+            exact_plan::FORMAT_DIGEST,
+            exact_schema::SCHEMA_DIGEST
+        ),
     ];
     assert_eq!(linked, expected.iter().collect::<Vec<_>>());
 }

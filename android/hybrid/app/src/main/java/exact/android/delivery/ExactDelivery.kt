@@ -1,14 +1,9 @@
 package exact.android
 
-import android.content.res.AssetManager
 import android.util.Log
-import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
-import java.io.InputStream
 import java.util.concurrent.Callable
-import java.util.concurrent.Future
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,20 +26,6 @@ internal object DeliveryNative {
     @JvmStatic external fun status(handle: Long): ByteArray
 }
 
-/** The files a build derives from one plan. An update replaces all of them or none. */
-private val PLAN_FILES = listOf("app.plan", "app.ibc", "vectors.bin")
-
-/** [PLAN_FILES] of the selected update, or of the APK. Opening one waits for the selection. */
-internal class ReleaseFiles(private val apk: AssetManager) {
-    /** The selected update's files by name, or null when the embedded release runs. */
-    @Volatile lateinit var update: Future<Map<String, ByteArray?>?>
-
-    fun open(name: String): InputStream {
-        val files = update.get() ?: return apk.open(name)
-        return ByteArrayInputStream(files[name] ?: throw FileNotFoundException("The update has no $name"))
-    }
-}
-
 /** The application of an APK with `delivery.json`. One release serves all its windows. */
 class ExactDeliveryApplication : ExactApplication() {
     /** Opened by the first activity, so a process started for anything else records no launch. */
@@ -63,11 +44,10 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
     /** Names the launch of the update that runs. 0 for the embedded release. */
     private var boot = 0L
     private val shown = AtomicBoolean()
-    /** A window runs this release, so no other window can replace it. */
-    private var opened = false
     private var appHandle = 0L
 
     val files = ReleaseFiles(app.assets).apply { update = work.submit(Callable { launch() }) }
+    val windows = ReleaseWindows(files, ::drop)
 
     /** Opens the store and selects a release. Any failure runs the embedded one. */
     private fun launch(): Map<String, ByteArray?>? = try {
@@ -88,36 +68,30 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
 
     private fun asset(name: String) = app.assets.open(name).use { it.readBytes() }
 
-    /**
-     * Every file of the selected update, or null for the embedded release. A launch that cannot
-     * read its update never reports a first frame, so it counts against the update.
-     */
+    /** Every file of the selected update, or null for the embedded release. */
     private fun selected(): Map<String, ByteArray?>? {
-        boot = 0L
-        val files = DeliveryNative.files(session, PLAN_FILES.joinToString("\n")) ?: return null
         boot = DeliveryNative.boot(session)
+        // Named before its files are read, so that a kill in between has a report.
         PriorExit.name(app, boot)
+        val files = DeliveryNative.files(session, PLAN_FILES.joinToString("\n")) ?: return null
         return PLAN_FILES.zip(files).toMap()
     }
 
+    /**
+     * Runs the embedded release after a [failure]. A selected update that did not open reports
+     * neither a first frame nor how the launch ended, so the launch counts against it.
+     */
     private fun embedded(failure: Throwable): Map<String, ByteArray?>? {
         Log.w(TAG, "Running the embedded release: ${failure.message}")
+        boot = 0L
+        runCatching { PriorExit.name(app, boot) }
         return null
     }
 
+    /** Drops an update that could not open a window, and selects the last healthy release. */
     @Synchronized
-    fun opened() {
-        opened = true
-    }
-
-    /**
-     * Drops an update that could not open a session. False if the embedded release failed, or
-     * if another window already runs this release.
-     */
-    @Synchronized
-    fun refuse(failure: Exception?): Boolean {
-        if (opened || files.update.get() == null) return false
-        Log.w(TAG, "The app refused the update: ${failure?.message}")
+    private fun drop(refusal: Exception?) {
+        Log.w(TAG, "The app refused the update: ${refusal?.message}")
         // Another window can hold the refused app, so its native object stays.
         appHandle = 0L
         files.update = work.submit(Callable {
@@ -128,7 +102,6 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
                 embedded(failure)
             }
         })
-        return true
     }
 
     @Synchronized
@@ -178,45 +151,11 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
     }
 }
 
-private val ExactActivity.delivery get() = (application as ExactDeliveryApplication).delivery
+internal val ExactActivity.delivery get() = (application as ExactDeliveryApplication).delivery
 
 internal fun ExactActivity.releaseFiles(): ReleaseFiles = delivery.files
 
 internal fun ExactActivity.releaseShown() = delivery.shown()
 
-/**
- * Opens a session from the selected release at [url]. An update that cannot open one is
- * dropped, and the release before it opens in the same launch.
- */
-internal inline fun ExactActivity.openRelease(url: String, open: (ReleaseFiles, String) -> Long): Long {
-    val delivery = (application as ExactDeliveryApplication).delivery
-    // Windows open in turn: a second one must not pair its plan with a release dropped meanwhile.
-    synchronized(delivery) {
-        var start = url
-        while (true) {
-            val refusal = try {
-                val session = open(delivery.files, start)
-                if (session != 0L) {
-                    delivery.opened()
-                    return session
-                }
-                null
-            } catch (failure: IOException) {
-                failure
-            } catch (failure: IllegalStateException) {
-                failure
-            }
-            if (start != "/") {
-                // Another app can choose the URL, so its refusal says nothing about the release.
-                Log.w(ExactDelivery.TAG, "Opening the app without its link: ${refusal?.message}")
-                start = "/"
-                continue
-            }
-            if (!delivery.refuse(refusal)) {
-                if (refusal != null) throw refusal
-                return 0L
-            }
-            start = url
-        }
-    }
-}
+internal inline fun ExactActivity.openRelease(url: String, open: (ReleaseFiles, String) -> Long): Long =
+    delivery.windows.open(url, open)

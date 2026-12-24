@@ -11,16 +11,25 @@ pub(crate) const LIB: &str = "lib/arm64-v8a/libexact_delivery.so";
 pub(crate) const APPLICATION: &str = "exact.android.ExactDeliveryApplication";
 pub(crate) const NATIVE: &str = "exact.android.DeliveryNative";
 pub(crate) const METHODS: [&str; 11] = [
-    "activate", "blob", "boot", "crashed", "files", "healthy", "open", "refuse", "shown", "stage", "status",
+    "activate", "blob", "boot", "crashed", "files", "healthy", "open", "refuse", "shown", "stage",
+    "status",
 ];
 
 pub(crate) struct Apk<'a> {
     pub expected: bool,
     pub allow_cleartext: bool,
     pub entries: &'a HashMap<&'a str, &'a [u8]>,
+    /// The SHA-256 of each entry's content.
+    pub contents: &'a HashMap<&'a str, [u8; 32]>,
     pub app_dir: Option<&'a Path>,
     pub dex: &'a HashSet<String>,
     pub tree: &'a str,
+}
+
+pub(crate) fn content(entry: &verify::Entry<'_>) -> Result<[u8; 32]> {
+    let mut hash = Sha256::new();
+    entry.extract(&mut hash)?;
+    Ok(hash.finalize().into())
 }
 
 pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
@@ -76,7 +85,10 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     let linked = &bootstrap.linked_capabilities;
     reject_if!(!linked.contains(ANDROID_HOST) || !linked.contains(&plan) =>
         "{BOOTSTRAP} does not list the host features of the packaged plan; rebuild the APK");
-    let id = apk_id(&bootstrap, apk.entries.iter().map(|(name, bytes)| (*name, *bytes)));
+    let id = apk_id(
+        &bootstrap,
+        apk.contents.iter().map(|(name, digest)| (*name, *digest)),
+    );
     reject_if!(bootstrap.embedded_bundle_id != Some(id) =>
         "{BOOTSTRAP} does not identify the packaged APK; rebuild it");
     if let Some(app) = apk.app_dir {
@@ -84,7 +96,9 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
         reject_if!(!source.linked_capabilities.is_subset(linked) =>
             "{BOOTSTRAP} lacks a capability that the app's delivery.json declares; rebuild the APK");
         source.linked_capabilities.clone_from(linked);
-        source.embedded_bundle_id.clone_from(&bootstrap.embedded_bundle_id);
+        source
+            .embedded_bundle_id
+            .clone_from(&bootstrap.embedded_bundle_id);
         reject_if!(source != bootstrap =>
             "{BOOTSTRAP} is not the app's delivery.json; rebuild the APK");
     }

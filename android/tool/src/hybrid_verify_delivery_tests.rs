@@ -1,15 +1,17 @@
 use crate::delivery::apk_id;
 use crate::delivery_fixture::{app_with, key, now, signed_root, DAY};
 use crate::hybrid_verify::delivery::{
-    check, Apk, APPLICATION, BOOTSTRAP, EMBEDDED, LIB, METHODS, NATIVE,
+    check, content, Apk, APPLICATION, BOOTSTRAP, EMBEDDED, LIB, METHODS, NATIVE,
 };
 use crate::hybrid_verify::{parse_verify_hybrid_args, verify_hybrid_with};
 use crate::hybrid_verify::{HybridExpectation, HybridVerifyOptions};
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, minimal_plan_bytes, MockTools};
+use crate::verify::Entry;
 use crate::Result;
 use exact_delivery::{encode_hex, Blob, DeliveryBootstrap, ANDROID_HOST, ANDROID_PLAN};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write;
 
 const PLAN: &[u8] = b"plan";
 
@@ -65,10 +67,16 @@ impl Built {
     fn identify(&mut self) {
         let mut bootstrap: DeliveryBootstrap =
             serde_json::from_slice(&self.entries[BOOTSTRAP]).unwrap();
-        let files = self.entries.iter().map(|(n, bytes)| (&**n, &**bytes));
+        let files = self.contents().into_iter();
         bootstrap.embedded_bundle_id = Some(apk_id(&bootstrap, files));
         let bootstrap = serde_json::to_vec(&bootstrap).unwrap();
         self.entries.insert(BOOTSTRAP.into(), bootstrap);
+    }
+
+    fn contents(&self) -> HashMap<&str, [u8; 32]> {
+        let digest = |bytes: &Vec<u8>| Sha256::digest(bytes).into();
+        let entries = self.entries.iter();
+        entries.map(|(n, bytes)| (&**n, digest(bytes))).collect()
     }
 
     fn check(&self, expected: bool) -> Result<()> {
@@ -77,6 +85,7 @@ impl Built {
             expected,
             allow_cleartext: self.cleartext,
             entries: &entries.collect(),
+            contents: &self.contents(),
             app_dir: Some(self.app.path()),
             dex: &self.dex,
             tree: &self.tools.tree,
@@ -156,6 +165,27 @@ fn the_packaged_lists_describe_the_packaged_plan() {
         error.contains("does not identify the packaged APK"),
         "{error}"
     );
+}
+
+#[test]
+fn compression_does_not_change_what_identifies_an_apk() {
+    let text = b"The license text of a bundled library, a library, a library.";
+    let mut deflated = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::best());
+    deflated.write_all(text).unwrap();
+    let deflated = deflated.finish().unwrap();
+    assert!(deflated.len() < text.len());
+    let mut crc = flate2::Crc::new();
+    crc.update(text);
+    let mut entry = Entry {
+        name: "assets/ExactNotices.txt",
+        method: 8,
+        crc: crc.sum(),
+        uncompressed_len: text.len(),
+        data: &deflated,
+    };
+    assert_eq!(content(&entry), Ok(Sha256::digest(text).into()));
+    entry.crc ^= 1;
+    assert!(content(&entry).unwrap_err().contains("CRC-32"));
 }
 
 #[test]

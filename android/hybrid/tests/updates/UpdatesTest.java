@@ -3,14 +3,22 @@ package exact.android;
 import android.app.ApplicationExitInfo;
 import android.content.res.AssetManager;
 import java.io.FileNotFoundException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import kotlin.Unit;
 
 /** The parts of the update client that decide without the system. */
 public final class UpdatesTest {
     public static void main(String[] args) throws Exception {
         filesOfOneRelease();
+        aRefusedLinkKeepsTheUpdate();
+        anOpenWindowKeepsItsRelease();
+        windowsOpenInTurn();
         endsOfALaunch();
         System.out.println("UpdatesTest passed");
     }
@@ -37,6 +45,74 @@ public final class UpdatesTest {
         } catch (FileNotFoundException expected) {
         }
         check(paired == null, "an update never runs with a file of the APK: " + paired);
+    }
+
+    /** The windows of a process that runs an update, whose refusal selects the APK's release. */
+    private static ReleaseWindows windows(List<String> dropped) {
+        Map<String, byte[]> update = new HashMap<>();
+        update.put("app.plan", "new plan".getBytes());
+        ReleaseFiles files = release(update);
+        return new ReleaseWindows(files, refusal -> {
+            dropped.add(String.valueOf(refusal));
+            files.setUpdate(CompletableFuture.completedFuture(null));
+            return Unit.INSTANCE;
+        });
+    }
+
+    private static void aRefusedLinkKeepsTheUpdate() {
+        List<String> dropped = new ArrayList<>();
+        List<String> opened = new ArrayList<>();
+        long session = windows(dropped).open("/away", (files, url) -> {
+            opened.add(url);
+            check(opened.size() < 3, "a refused link opens the app without it: " + opened);
+            if (!url.equals("/")) throw new IllegalStateException("no such route");
+            return 7L;
+        });
+        check(session == 7 && dropped.isEmpty(), "a refused link keeps the update: " + dropped);
+    }
+
+    private static void anOpenWindowKeepsItsRelease() {
+        List<String> dropped = new ArrayList<>();
+        ReleaseWindows windows = windows(dropped);
+        long first = windows.open("/", (files, url) -> plan(files).equals("new plan") ? 0L : 7L);
+        check(first == 7 && dropped.size() == 1, "a refused update gives way to the release before");
+
+        dropped.clear();
+        windows = windows(dropped);
+        windows.open("/", (files, url) -> 7L);
+        long second = windows.open("/", (files, url) -> 0L);
+        check(second == 0 && dropped.isEmpty(), "an open window keeps its release");
+    }
+
+    /** The second window starts while the first one still opens the update that it then refuses. */
+    private static void windowsOpenInTurn() throws Exception {
+        ReleaseWindows windows = windows(new ArrayList<>());
+        AtomicBoolean refused = new AtomicBoolean();
+        AtomicReference<String> second = new AtomicReference<>();
+        Thread other = new Thread(() -> windows.open("/", (files, url) -> {
+            second.set(plan(files));
+            return 8L;
+        }));
+        windows.open("/", (files, url) -> {
+            if (refused.getAndSet(true)) return 7L;
+            other.start();
+            long end = System.nanoTime() + 60_000_000_000L;
+            while (other.getState() != Thread.State.BLOCKED && second.get() == null) {
+                check(System.nanoTime() < end, "the second window neither waits nor opens");
+                Thread.onSpinWait();
+            }
+            return 0L;
+        });
+        other.join();
+        check("APK app.plan".equals(second.get()), "windows open in turn: " + second.get());
+    }
+
+    private static String plan(ReleaseFiles files) {
+        try {
+            return read(files, "app.plan");
+        } catch (Exception failure) {
+            throw new AssertionError(failure);
+        }
     }
 
     private static void endsOfALaunch() {

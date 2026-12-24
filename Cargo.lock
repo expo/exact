@@ -1564,6 +1564,7 @@ dependencies = [
  "exact-pkg-in-app-browser",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-schema",
  "exact-toolchain-api",
  "exact-vector",
  "flate2",

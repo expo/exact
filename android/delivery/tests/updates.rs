@@ -237,6 +237,25 @@ fn a_changed_file_and_a_missing_file_select_nothing() {
 }
 
 #[test]
+fn each_channel_keeps_its_own_updates_and_trust() {
+    let mut app = App::new();
+    app.update(&app.launch(), 1, ONE);
+    app.update(&app.launch(), 2, TWO);
+    app.fixture.root.channel = "beta".into();
+    let beta = app.launch();
+    assert_eq!(running(&beta), None, "no update of the other channel runs");
+    app.update(&beta, 1, ONE);
+    drop(beta);
+    assert_eq!(running(&app.launch()), pair(b"plan one", b"code one"));
+
+    app.fixture.root.channel = "stable".into();
+    let stable = app.launch();
+    assert_eq!(running(&stable), pair(b"plan two", b"code two"));
+    let refusal = stable.stage(&metadata(&app.signed(1, ONE)));
+    assert!(matches!(refusal, Err(Error::Trust(_))), "{refusal:?}");
+}
+
+#[test]
 fn a_refused_release_is_dropped_in_the_same_launch_and_not_selected_again() {
     let app = App::new();
     app.update(&app.launch(), 1, ONE);

@@ -184,22 +184,27 @@ each blob at `blobs/<sha256>` in the directory that contains it.
 The signer and the installed app refuse a manifest without the list, and
 one that names something the installed APK lacks, for example `capability
 host.android.v1.video`. The app keeps its current release. Ship a new APK
-instead, or remove the feature from the update. An app that has TypeScript in
-its APK also needs a new APK to remove the last of it.
+instead, or remove the feature from the update. If the name starts with
+`host.android.v1.schema`, the compiler changed: build the update with the
+Exact version of the APK. An app that has TypeScript in its APK also needs a
+new APK to remove the last of it.
 
 The app checks the origin once in each launch, after its first frame, and
-runs an update from the next launch. It returns to the last good release at
-once if it cannot open the update, and after two launches in a row that
-crash before their first frame or within 30 seconds after it. Android 11 and
-later tell the app how it ended, so memory pressure, a swipe from recents and
-a reinstall do not count. On Android 10, a launch that ends before its first
-frame counts whatever ended it.
+runs an update from the next launch. It returns to the last release that
+ran for 30 seconds, or to the one in the APK, at once if it cannot open
+the update, and after two launches in a row that crash before their first
+frame or within 30 seconds after it. Android 11 and later tell the app how
+it ended, so memory pressure, a swipe from recents and a reinstall do not
+count. On Android 10, a launch that ends before its first frame counts
+whatever ended it.
 
 A new APK starts with the release inside it and drops the updates that the
-device took for the APK before. It then takes the published update like a new
-install. Before you build an APK that is newer than the published update, set
-`targets_seq_floor` in `delivery.json` to that update's sequence. The APK then
-refuses it and every earlier one, and waits for a higher sequence.
+device took for the APK before. It then takes the published update like a
+new install, unless the device had dropped it. A dropped update needs a
+higher sequence to run again, also after a new APK. Before you build an
+APK that is newer than the published update, set `targets_seq_floor` in
+`delivery.json` to that update's sequence. The APK then refuses it and
+every earlier one, and waits for a higher sequence.
 
 ## Check one pair of updates
 

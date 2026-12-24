@@ -8,7 +8,9 @@
 mod jni;
 
 use exact_delivery::host::{CrashMarkerSlot, HostSession};
-use exact_delivery::{decode_hex, ActiveRelease, Blob, Error, PriorTermination, ReleaseId, Result};
+use exact_delivery::{
+    decode_hex, ActiveRelease, Blob, DeliveryBootstrap, Error, PriorTermination, ReleaseId, Result,
+};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs::{self, File};
@@ -38,7 +40,8 @@ fn unix_secs() -> Option<u64> {
 
 impl Updates {
     /// Selects the newest verified release, or the embedded one, and records the launch.
-    /// `root` is a directory only this app writes.
+    /// `root` is a directory only this app writes. Each domain and channel has its own store
+    /// there, so an APK of another channel can replace this one and take updates.
     pub fn open(
         bootstrap: &[u8],
         embedded: &[u8],
@@ -49,9 +52,13 @@ impl Updates {
         // the embedded bundle, and the Java host reads the embedded release from the APK.
         let apk = root.join("apk");
         fs::create_dir_all(&apk)?;
+        let stream: DeliveryBootstrap = serde_json::from_slice(bootstrap)?;
+        let stream = serde_json::to_vec(&(&stream.domain, &stream.channel))?;
         let session = HostSession::launch_bootstrap_assets_json(
             bootstrap,
-            root.join("store"),
+            root.join(exact_delivery::encode_hex(exact_trust::sha256_bytes(
+                &stream,
+            ))),
             apk,
             embedded,
             prior,

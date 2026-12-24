@@ -74,11 +74,12 @@ pub(crate) const PLAN_FILES: [&str; 3] = ["app.plan", "app.ibc", "vectors.bin"];
 /// Digests of the embedded files that an update can replace.
 pub(crate) const EMBEDDED: &str = "assets/delivery-assets.json";
 
-/// Identifies an APK by its bootstrap, code, libraries and assets, each file with its path in
-/// the APK. A device that finds another identity drops the updates it took for the APK before.
+/// Identifies an APK by its bootstrap, code, libraries and assets, each file by its path in the
+/// APK and the SHA-256 of its content, which compression does not change. A device that finds
+/// another identity drops the updates it took for the APK before.
 pub(crate) fn apk_id<'a>(
     bootstrap: &DeliveryBootstrap,
-    files: impl Iterator<Item = (&'a str, &'a [u8])>,
+    files: impl Iterator<Item = (&'a str, [u8; 32])>,
 ) -> String {
     let bootstrap = DeliveryBootstrap {
         embedded_bundle_id: None,
@@ -92,9 +93,9 @@ pub(crate) fn apk_id<'a>(
         .collect();
     let mut id = Sha256::new();
     id.update(serde_json::to_vec(&bootstrap).expect("a bootstrap is JSON"));
-    for (name, bytes) in files {
+    for (name, digest) in files {
         id.update(format!("{name}\0"));
-        id.update(Sha256::digest(bytes));
+        id.update(digest);
     }
     encode_hex(id.finalize().into())
 }
@@ -109,8 +110,7 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
     let source = app.join("delivery.json");
     let assets = &stage.join("assets");
     let facts = io(fs::read_to_string(facts), "read the build's facts")?;
-    let mut facts: BTreeMap<&str, &str> =
-        facts.lines().filter_map(|l| l.split_once('=')).collect();
+    let mut facts: BTreeMap<&str, &str> = facts.lines().filter_map(|l| l.split_once('=')).collect();
     let mut fact = |name: &str| {
         facts
             .remove(name)
@@ -121,7 +121,10 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
     let unsupported = [
         (fact("open-url")?, "openURL"),
         (fact("world")?, "a world"),
-        (assets.join("launch.exls").exists(), "requests that start at launch"),
+        (
+            assets.join("launch.exls").exists(),
+            "requests that start at launch",
+        ),
     ];
     if let Some((_, what)) = unsupported.iter().find(|(used, _)| *used) {
         return Err(format!(
@@ -178,15 +181,21 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
     let plan = encode_hex(plan.sha256);
     linked.insert(ANDROID_HOST.into());
     linked.insert(format!("{ANDROID_PLAN}{plan}"));
+    // The engine reads the plans of a compiler with its own schema and no others.
+    let schema = (exact_plan::FORMAT_DIGEST, exact_schema::SCHEMA_DIGEST);
+    linked.insert(format!(
+        "{ANDROID_HOST}.schema:{:016x}{:016x}",
+        schema.0, schema.1
+    ));
     linked.extend(features(assets, &facts, modules)?);
     let mut packaged = BTreeMap::new();
     for (folder, prefix) in [("assets", "assets/"), ("lib", "lib/"), ("dex", "")] {
         for (name, path) in files(&stage.join(folder))? {
             let bytes = io(fs::read(path), "read a packaged file")?;
-            packaged.insert(format!("{prefix}{name}"), bytes);
+            packaged.insert(format!("{prefix}{name}"), Sha256::digest(bytes).into());
         }
     }
-    let packaged = packaged.iter().map(|(name, bytes)| (&**name, &**bytes));
+    let packaged = packaged.iter().map(|(name, digest)| (&**name, *digest));
     bootstrap.embedded_bundle_id = Some(apk_id(&bootstrap, packaged));
     let store = |name: &str, body: serde_json::Result<Vec<u8>>| {
         let body = body.map_err(|error| format!("serialize {name}: {error}"))?;
@@ -230,7 +239,10 @@ fn features(
         .map(|(name, path)| Ok(format!("{name} {}\n", digest(path)?)))
         .collect();
     if !sources.is_empty() {
-        linked.insert(format!("{ANDROID_HOST}.modules:{}", short(code?.as_bytes())));
+        linked.insert(format!(
+            "{ANDROID_HOST}.modules:{}",
+            short(code?.as_bytes())
+        ));
     }
     let mut bundled = files(&assets.join("app_assets"))?;
     // Font stacks name the bundled fonts, so they stay with them.
@@ -239,7 +251,10 @@ fn features(
         bundled.insert("font-stacks.json".into(), stacks);
     }
     for (name, path) in bundled {
-        linked.insert(format!("{ANDROID_HOST}.file:assets/{name}#{}", digest(&path)?));
+        linked.insert(format!(
+            "{ANDROID_HOST}.file:assets/{name}#{}",
+            digest(&path)?
+        ));
     }
     Ok(linked)
 }

@@ -679,6 +679,7 @@ pub(crate) fn verify_hybrid_with(
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
 
     let mut entries = HashMap::with_capacity(dir.count);
+    let mut contents = HashMap::new();
     let mut core_entries = 0usize;
     let mut video_bytes = 0u64;
     let mut font_bytes = 0u64;
@@ -698,6 +699,9 @@ pub(crate) fn verify_hybrid_with(
         let item = item?;
         reject_if!(entries.insert(item.name, item.data).is_some() =>
             "duplicate hybrid APK entry {}", item.name);
+        if options.expect_delivery {
+            contents.insert(item.name, delivery::content(&item)?);
+        }
         let len = item.data.len() as u64;
         match item.name {
             "AndroidManifest.xml" => sizes.resources += len,
@@ -1152,6 +1156,7 @@ pub(crate) fn verify_hybrid_with(
         expected: options.expect_delivery,
         allow_cleartext: expected.allow_cleartext,
         entries: &entries,
+        contents: &contents,
         app_dir: options.app_dir.as_deref(),
         dex: &dex_classes,
         tree: &tree,

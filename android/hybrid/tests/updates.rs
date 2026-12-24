@@ -63,7 +63,7 @@ fn only_the_apk_and_the_store_choose_a_release() {
 }
 
 /// What the host must do once, and in this order.
-fn first_frame_fault(activity: &str, delivery: &str) -> Option<&'static str> {
+fn launch_fault(activity: &str, delivery: &str) -> Option<&'static str> {
     let part = |source: &str, from: &str, to: &str| -> String {
         let rest = source.split_once(from).map_or("", |(_, rest)| rest);
         rest.split_once(to).map_or("", |(part, _)| part).to_owned()
@@ -76,38 +76,45 @@ fn first_frame_fault(activity: &str, delivery: &str) -> Option<&'static str> {
     let shown = part(delivery, "    fun shown() {\n", "\n    }\n");
     let check = "attempt { UpdateDownload(app, session).run() }";
     let once = "if (!shown.compareAndSet(false, true)) return\n";
-    let open = part(delivery, "ExactActivity.openRelease(", "\n}\n");
-    let link = open.find("if (start != \"/\") {");
     if !frame.contains("releaseShown()") || delivery.matches("UpdateDownload(").count() != 1 {
         return Some("the first frame starts the check");
     }
     if !shown.trim_start().starts_with(once) || !shown.contains(check) {
         return Some("one check in each launch");
     }
-    if link.is_none() || link > open.find("delivery.refuse(") {
-        return Some("a refused link is not a fault of the release");
+    let selected = part(delivery, "private fun selected()", "\n    }\n");
+    let named = selected.find("PriorExit.name(app, boot)");
+    if named.is_none() || named > selected.find("DeliveryNative.files(") {
+        return Some("a kill while the files are read has a report");
+    }
+    let embedded = part(delivery, "private fun embedded(", "\n    }\n");
+    let unnamed = embedded.split_once("boot = 0L\n");
+    if !unnamed.is_some_and(|(_, rest)| rest.contains("PriorExit.name(app, boot)")) {
+        return Some("an update that did not open reports nothing");
     }
     None
 }
 
 #[test]
-fn the_first_frame_starts_one_check_and_a_link_drops_no_update() {
+fn a_launch_is_named_first_and_its_first_frame_starts_one_check() {
     let activity = read("ExactActivity.kt");
     let delivery = read("delivery/ExactDelivery.kt");
-    assert_eq!(first_frame_fault(&activity, &delivery), None);
+    assert_eq!(launch_fault(&activity, &delivery), None);
     let without = |source: &str, line: &str| {
         assert!(source.contains(line), "{line}");
         source.replacen(line, "", 1)
     };
     let no_frame = without(&activity, "        releaseShown()\n");
-    assert!(first_frame_fault(&no_frame, &delivery).is_some());
+    assert!(launch_fault(&no_frame, &delivery).is_some());
     for line in [
         "        if (!shown.compareAndSet(false, true)) return\n",
         "                attempt { UpdateDownload(app, session).run() }\n",
-        "            if (start != \"/\") {\n",
+        "        PriorExit.name(app, boot)\n",
+        "        boot = 0L\n",
+        "        runCatching { PriorExit.name(app, boot) }\n",
     ] {
         let seeded = without(&delivery, line);
-        assert!(first_frame_fault(&activity, &seeded).is_some(), "{line}");
+        assert!(launch_fault(&activity, &seeded).is_some(), "{line}");
     }
 }
 
@@ -245,20 +252,10 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.push(hybrid.join("tests/jvm/url/Grants.kt"));
     kotlin(&[&android, &shell, &stdlib], &host, &kt);
 
-    let from_apk = read("delivery/ExactDelivery.kt").replacen(
-        r#"files[name] ?: throw FileNotFoundException("The update has no $name")"#,
-        "files[name] ?: return apk.open(name)",
-        1,
-    );
-    assert!(from_apk.contains("?: return apk.open(name)"));
-    let seed = stage.path().join("ExactDelivery.kt");
-    std::fs::write(&seed, from_apk).unwrap();
-    kotlin(&[&host, &android, &shell, &stdlib], &seeded, &[seed]);
-
     javac(
         &[&android],
         &stubs,
-        &[hybrid.join("tests/updates/AssetManager.java")],
+        &["AssetManager.java", "Log.java"].map(|name| hybrid.join("tests/updates").join(name)),
     );
     javac(
         &[&stubs, &host, &android, &stdlib],
@@ -281,6 +278,30 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
         )
     };
     assert!(passes(&[&host]).0);
-    let (passed, stderr) = passes(&[&seeded, &host]);
-    assert!(!passed && stderr.contains("never runs with a file of the APK"));
+    let source = read("delivery/ReleaseWindows.kt");
+    let seed = stage.path().join("ReleaseWindows.kt");
+    for (protection, without, reason) in [
+        (
+            r#"files[name] ?: throw FileNotFoundException("The update has no $name")"#,
+            "files[name] ?: return apk.open(name)",
+            "never runs with a file of the APK",
+        ),
+        (r#"start = "/""#, "start = url", "opens the app without it"),
+        (
+            "opened = true",
+            "opened = false",
+            "an open window keeps its release",
+        ),
+        ("synchronized(this) {", "run {", "windows open in turn"),
+    ] {
+        assert_eq!(source.matches(protection).count(), 1, "{protection}");
+        std::fs::write(&seed, source.replacen(protection, without, 1)).unwrap();
+        kotlin(
+            &[&host, &android, &shell, &stdlib],
+            &seeded,
+            std::slice::from_ref(&seed),
+        );
+        let (passed, stderr) = passes(&[&seeded, &host]);
+        assert!(!passed && stderr.contains(reason), "{protection}: {stderr}");
+    }
 }
