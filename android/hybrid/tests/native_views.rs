@@ -1066,6 +1066,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg("-d")
             .arg(&test_classes)
             .arg(root.join("tests/jvm/NativeViewHostTest.kt"))
+            .arg(root.join("tests/jvm/NativeModuleContextTest.kt"))
             .arg(root.join("tests/jvm/NativeViewOcclusionAndLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeHandoffTest.kt"))

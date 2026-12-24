@@ -785,9 +785,9 @@ component App
     let node_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
             .unwrap();
-    let host_kt =
-        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactFieldHost.kt"))
-            .unwrap();
+    let host_kt = ["ExactFieldHost.kt", "EditorTraits.kt"].map(|name| {
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android").join(name)).unwrap()
+    });
     assert!(
         scene_kt.contains("FLAG_FIELD_MULTILINE = 1 shl 19"),
         "Scene.kt must define FLAG_FIELD_MULTILINE = 1 shl 19"
@@ -804,7 +804,7 @@ component App
         "edit.isSingleLine = !multiline",
     ] {
         assert!(
-            host_kt.contains(needle),
+            host_kt.iter().any(|text| text.contains(needle)),
             "ExactFieldHost.kt missing multiline contract `{needle}`"
         );
     }

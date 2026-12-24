@@ -51,18 +51,18 @@ open class ExactActivity : HapticActivity() {
         results.post(action)
     }
 
-    private val owner = OwnerGate("ExactOwner")
+    @JvmField internal val owner = OwnerGate("ExactOwner")
     private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
-    private val fieldResults = FieldResults { activityDestroyed }
+    @JvmField internal val fieldResults = FieldResults { activityDestroyed }
     private var ownerSettleWaiters: ArrayList<OwnerSettleWaiter>? = null
     private var lastIssuedFlightSeq: Long = 0L
     private var consecutiveDecodeFailures: Int = 0
     @Volatile private var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
-    private lateinit var httpCoordinator: OwnerHttpCoordinator
+    internal lateinit var httpCoordinator: OwnerHttpCoordinator
     private lateinit var keptStore: ExactKeptStore
-    private lateinit var preloadCache: ExactPreloadCache
+    internal lateinit var preloadCache: ExactPreloadCache
     private val quietScratch = FloatArray(2)
     private val readyImageUrls = ArrayList<String>(32)
 
@@ -79,7 +79,7 @@ open class ExactActivity : HapticActivity() {
     private val scene = SceneState()
     private val externalLink = ExactExternalLink()
 
-    @Volatile private var sessionHandle: Long = 0L
+    @Volatile @JvmField internal var sessionHandle: Long = 0L
     @Volatile private var appHandle: Long = 0L
     @Volatile private var scrollWakeCount: Int = 0
     private var windowSessionId: Long = 0L
@@ -793,33 +793,6 @@ open class ExactActivity : HapticActivity() {
         }
     }
 
-    fun deliverReuseUrl(url: String) {
-        owner.execute {
-            val h = sessionHandle
-            if (h != 0L) {
-                try {
-                    Native.open(h, url, nowMs())
-                    drainOwner()
-                } catch (_: UnsatisfiedLinkError) {
-                }
-            }
-        }
-    }
-
-    private fun syncAuthFenceAsync() {
-        owner.execute {
-            val h = sessionHandle
-            if (h != 0L) {
-                try {
-                    if (Native.syncAuthFence(h)) {
-                        drainOwner()
-                    }
-                } catch (_: UnsatisfiedLinkError) {
-                }
-            }
-        }
-    }
-
     private fun createBackCallback(gen: Int): OnBackInvokedCallback {
         if (ExactPredictiveBack.ENABLED && Build.VERSION.SDK_INT >= 34) {
             return Api34PredictiveBack.create(
@@ -1016,24 +989,6 @@ open class ExactActivity : HapticActivity() {
         }
     }
 
-    private fun settleField(
-        h: Long,
-        rev: Long,
-        nodeId: Int,
-        gen: Int,
-        accepted: Boolean,
-        onSettled: FieldSettlement,
-    ) {
-        val withheld = h != 0L && drainOwner() == DrainOutcome.WITHHELD
-        val targetSeq = if (withheld) Native.inFlightSeq(h) + 1L else 0L
-        val queued = h != 0L && try {
-            Native.fieldEditQueued(h, rev, nodeId, gen)
-        } catch (_: UnsatisfiedLinkError) {
-            false
-        }
-        postOwnerResult(fieldResults.Result(targetSeq, gen, accepted, queued, onSettled))
-    }
-
     private fun dispatchSettledWaiters(ready: ArrayList<() -> Unit>) {
         if (ready.isEmpty()) return
         postOwnerResult {
@@ -1059,7 +1014,7 @@ open class ExactActivity : HapticActivity() {
         }
     }
 
-    private fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
+    internal fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
         val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
@@ -1338,38 +1293,6 @@ open class ExactActivity : HapticActivity() {
         syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
     }
 
-    private fun dispatchHttp(
-        id: Long,
-        method: String,
-        url: String,
-        headers: List<Pair<String, String>>,
-        body: ByteArray,
-    ) {
-        val scheduleOnOwner: (() -> Unit) -> Unit = { task ->
-            owner.execute {
-                if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
-            }
-        }
-        val preloaded = preloadCache.take(method, url, headers, body)
-        val priority = if (method.equals("GET", true) || method.equals("HEAD", true)) {
-            HTTP_PRIORITY_NORMAL
-        } else {
-            HTTP_PRIORITY_HIGH
-        }
-        httpCoordinator.dispatch(
-            id = id,
-            method = method,
-            url = preloadCache.rewriteOrigin(url),
-            headers = headers,
-            body = body,
-            maxBytes = API_BODY_CEILING_BYTES,
-            priority = priority,
-            scheduleOwner = scheduleOnOwner,
-            preload = preloaded,
-            onAfterReply = { drainOwner() },
-        )
-    }
-
     private fun syncOverlays() {
         syncNativeFields()
         syncSceneImages()
@@ -1387,7 +1310,7 @@ open class ExactActivity : HapticActivity() {
         }
     }
 
-    private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
+    internal fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
         splashExit.finish()
@@ -1460,40 +1383,5 @@ open class ExactActivity : HapticActivity() {
             currentText: String,
             nodeText: String,
         ): Boolean = !hasFocus && !composing && currentText != nodeText
-
-        // All presenters must apply the scene before the owner acknowledges it (LLP 1247.000 D2).
-        internal inline fun publishAppliedScene(
-            isPosOnly: Boolean,
-            hasNativeViews: Boolean,
-            hasFields: Boolean,
-            hasCommands: Boolean,
-            commitPlacement: () -> Unit,
-            applyAuthoredScroll: () -> Unit,
-            syncImages: () -> Unit,
-            syncVideo: () -> Unit,
-            syncGestures: () -> Unit,
-            syncDialogs: () -> Unit,
-            syncFields: () -> Unit,
-            applyCommands: () -> Unit,
-            registerSplashExit: () -> Unit,
-            updateCanvas: () -> Unit,
-            finishAndAcknowledge: () -> Unit,
-        ) {
-            if (!isPosOnly) {
-                commitPlacement()
-                applyAuthoredScroll()
-            }
-            syncImages()
-            // The first video projection needs the same translation sample as the canvas.
-            val syncPlain = !isPosOnly && !hasNativeViews
-            if (syncPlain) syncGestures()
-            syncVideo()
-            if (syncPlain) syncDialogs()
-            if (hasFields) syncFields()
-            if (!isPosOnly && hasCommands) applyCommands()
-            registerSplashExit()
-            updateCanvas()
-            finishAndAcknowledge()
-        }
     }
 }
