@@ -32,6 +32,10 @@ func exact_session_set_modal_bounds(
 func exact_session_dismiss_modal(
   _ raw: UnsafeMutableRawPointer?, _ visit: UInt64, _ count: UInt32
 ) -> Bool { true }
+func settleBarSelection(_: SessionView, _: Bool) {}
+func exact_session_traverse(
+  _: UnsafeMutableRawPointer?, _: ExactSceneAcknowledgement, _: UInt32, _: UInt64, _: UInt64
+) -> Bool { true }
 func exact_session_back(_ raw: UnsafeMutableRawPointer?) -> Bool { true }
 func exact_snapshot_side_text(
   _ raw: UnsafeRawPointer?, _ table: UInt32, _ id: UInt64, _ count: UnsafeMutablePointer<Int>?
@@ -116,6 +120,7 @@ final class SessionView: UIView {
   var interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:]
   var interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:]
   var postedPops: [ObjectIdentifier: ObjectIdentifier] = [:]
+  var historyPops: [ObjectIdentifier: HistoryPop] = [:]
   var interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:]
   var interactiveChromeCoords: [ObjectIdentifier: ObjectIdentifier] = [:]
 

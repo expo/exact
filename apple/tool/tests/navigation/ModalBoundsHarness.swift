@@ -13,7 +13,13 @@ final class DraggingSheet: UINavigationController {
 }
 enum SceneTable: UInt32 { case paintorder = 1 }
 
-struct ExactSceneHeader { var whole: UInt32 = 0 }
+struct ExactSceneHeader {
+  var session: UInt64 = 7
+  var revision: UInt64 = 1
+  var generation: UInt32 = 1
+  var whole: UInt32 = 0
+}
+typealias ExactSceneAcknowledgement = ExactSceneHeader
 struct ExactSceneEntry {
   var visit: UInt64 = 0
   var node: UInt32 = 0
@@ -63,6 +69,10 @@ func exact_session_set_modal_bounds(
 func exact_session_dismiss_modal(_ raw: UnsafeMutableRawPointer?, _ visit: UInt64, _ count: UInt32)
   -> Bool
 { true }
+func settleBarSelection(_: SessionView, _: Bool) {}
+func exact_session_traverse(
+  _: UnsafeMutableRawPointer?, _: ExactSceneAcknowledgement, _: UInt32, _: UInt64, _: UInt64
+) -> Bool { true }
 func exact_session_back(_ raw: UnsafeMutableRawPointer?) -> Bool {
   guard let raw else { return false }
   Unmanaged<BoundsRecorder>.fromOpaque(raw).takeUnretainedValue().backs += 1
@@ -111,6 +121,7 @@ final class SessionView: UIView {
   var interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:]
   var interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:]
   var postedPops: [ObjectIdentifier: ObjectIdentifier] = [:]
+  var historyPops: [ObjectIdentifier: HistoryPop] = [:]
   var interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:]
   var interactiveChromeCoords: [ObjectIdentifier: ObjectIdentifier] = [:]
   var interactiveDriver: UIPercentDrivenInteractiveTransition?

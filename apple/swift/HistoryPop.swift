@@ -1,0 +1,50 @@
+import UIKit
+
+// A history choice can remove several controllers before UIKit calls didShow.
+// Carry the displayed visits across that interval, including a delayed or cancelled slide.
+@MainActor
+struct HistoryPop {
+  private let shown: ExactSceneAcknowledgement
+  private let outlet: UInt32
+  private let source, destination: UInt64
+  private weak var page: UIViewController?
+
+  init?(
+    _ host: SessionView, _ stack: (UInt32, [ExactSceneEntry]), _ page: UIViewController,
+    _ change: UIViewControllerTransitionCoordinator?, _ animated: Bool
+  ) {
+    let (outlet, entries) = stack
+    guard let header = host.snapshot?.header, let top = entries.last,
+      let target = entries.dropLast().last(where: { host.controllers[$0.visit] === page }),
+      target.visit != entries.dropLast().last?.visit,
+      let from = host.controllers[top.visit],
+      !animated
+        || (change?.viewController(forKey: .from) === from
+          && change?.viewController(forKey: .to) === page)
+    else { return nil }
+    shown = ExactSceneAcknowledgement(
+      session: header.session, revision: header.revision, generation: header.generation)
+    (self.outlet, source, destination, self.page) = (outlet, top.visit, target.visit, page)
+  }
+
+  func commit(
+    _ host: SessionView, _ current: UInt32, _ entries: [ExactSceneEntry],
+    _ controller: UIViewController
+  ) -> Bool {
+    guard let session = host.session, let header = host.snapshot?.header,
+      shown.session == header.session, shown.generation == header.generation,
+      shown.revision == header.revision, current == outlet, entries.last?.visit == source,
+      page === controller, host.controllers[destination] === controller,
+      let target = entries.dropLast(2).lastIndex(where: { $0.visit == destination })
+    else { return false }
+    #if BACK_GUARDS
+      if entries[(target + 1)...].contains(where: { $0.backGuarded }) { return false }
+    #endif
+    guard exact_session_traverse(session, shown, outlet, source, destination) else {
+      host.refuse(host.sessionError())
+      return false
+    }
+    host.runPosted()
+    return true
+  }
+}

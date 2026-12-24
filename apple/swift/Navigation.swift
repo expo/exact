@@ -72,6 +72,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   private func clearModalInteractiveState(_ group: UInt32, _ nav: UINavigationController) {
     let id = ObjectIdentifier(nav)
     postedPops[id] = nil
+    historyPops[id] = nil
     (interactiveDivergedNavs[id], interactiveChromeCoords[id]) = (nil, nil)
     if modals.navigation[group] == nil || modals.navigation[group] === nav {
       (interactiveReconcileModals[group], pendingModalBarHidden[group]) = (nil, nil)
@@ -100,6 +101,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     pendingBarHidden[outlet] = nil
     interactiveReconcileOutlets[outlet] = nil
     postedPops[id] = nil
+    historyPops[id] = nil
     interactiveDivergedNavs.removeValue(forKey: id)
     interactiveChromeCoords[id] = nil
   }
@@ -1266,6 +1268,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       postedPops[id] = nil
     }
     let stack = installing ? nil : popStack(nav)
+    historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
     #if NAV_CHROME
       preparePopChrome(nav, page, stack: stack, animated: animated)
     #else
@@ -1295,7 +1298,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   ) {
     // A later revision may have replaced the stack before this transition completed.
     guard navigationController.topViewController === viewController else { return }
-    let posted = postedPops.removeValue(forKey: ObjectIdentifier(navigationController)) != nil
+    let id = ObjectIdentifier(navigationController)
+    let posted = postedPops.removeValue(forKey: id) != nil
+    let history = historyPops.removeValue(forKey: id)
     #if BACK_GUARDS
       let guardedNavigation = navigationController as? GuardedNavigationController
       guardedNavigation?.updatePopGuard()
@@ -1311,6 +1316,13 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     guard !posted, let (outlet, entries) = popStack(navigationController) else { return }
     // Compare the shown platform destination with the entries; the native array is never the stack.
     guard let top = entries.last, controllers[top.visit] !== viewController else { return }
+    if let history {
+      if !history.commit(self, outlet, entries, viewController) {
+        settleBarSelection(self, false)
+        reconcileEntriesWithoutAnimation()
+      }
+      return
+    }
     let previous = entries.dropLast().last
     let result = searchDetailBase(viewController)
     if result == top.visit { return }
@@ -1318,6 +1330,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       previous.map({ controllers[$0.visit] === viewController }) == true
         || result == (previous?.visit ?? 0)
     else {
+      // A duplicate didShow can precede the traversal's publication.
+      if entries.dropLast(2).contains(where: { controllers[$0.visit] === viewController }) {
+        return
+      }
       return refuse(
         "pop destination differs from the previous scene entry; request a whole snapshot")
     }

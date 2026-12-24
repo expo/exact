@@ -375,7 +375,8 @@ fn run_probe(
 fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_tool::Result<()> {
     let swift_dir = repo_root().join("apple/swift");
     let applier_src = fs::read_to_string(swift_dir.join("Applier.swift")).unwrap();
-    let nav_src = fs::read_to_string(swift_dir.join("Navigation.swift")).unwrap();
+    let nav_src = fs::read_to_string(swift_dir.join("Navigation.swift")).unwrap()
+        + &fs::read_to_string(swift_dir.join("HistoryPop.swift")).unwrap();
     let modal_src = fs::read_to_string(swift_dir.join("ModalPresent.swift")).unwrap();
     let dialogs_src = fs::read_to_string(swift_dir.join("Dialogs.swift")).unwrap();
     let app_src = fs::read_to_string(swift_dir.join("App.swift")).unwrap();

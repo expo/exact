@@ -122,6 +122,7 @@ impl CapturedInputs {
             (true, session, "open", "bool", bytes_in),
             (true, session, "resize", "bool", "void *, float, float, float"),
             (true, session, "back", "bool", "void *"),
+            (navigation, session, "traverse", "bool", "void *, ExactSceneAcknowledgement, uint32_t, uint64_t, uint64_t"),
             (true, session, "dismiss_modal", "bool", "void *, uint64_t, uint32_t"),
             (navigation, session, "set_webpage_origin", "void", bytes_in),
             (navigation, session, "set_dual_screen", "void", "void *, bool"),

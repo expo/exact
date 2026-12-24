@@ -192,6 +192,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         r.join("apple/tool/tests/navigation/BackTransition.swift"),
         r.join("apple/swift/SplitHost.swift"),
         animation,
+        r.join("apple/swift/HistoryPop.swift"),
     ];
     let defines = ["NAV_CHROME", "BACK_GUARDS", "NATIVE_HINTS", "VIEWPORT"];
     let bin = tmp.path().join("pre_push_probe");
@@ -342,6 +343,12 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
             "guard animated, let change, !isInteractiveTransition(change)",
             "guard animated, let change",
             "swipe posted Back before completion",
+        ),
+        (
+            "omit-history",
+            "historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }",
+            "historyPops[id] = nil",
+            "history delivered the wrong traversal for selected",
         ),
         (
             "repeat-back",

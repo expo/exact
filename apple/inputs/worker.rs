@@ -1381,6 +1381,14 @@ worker_ffi! {
         posted
     }
 
+    #[cfg(any(exact_native, target_os = "ios"))]
+    unsafe fn exact_worker_traverse(
+        &mut s, shown: Acknowledgement, outlet: u32, source: u64, destination: u64,
+    ) -> bool {
+        let event = Event::Traverse { shown, outlet, source, destination };
+        s.worker.as_ref().is_some_and(|w| w.post_reserving_slot(event).is_ok())
+    }
+
     unsafe fn exact_worker_dismiss_modal(&mut s, modal_root_visit: u64, _count: u32) -> bool {
         s.worker.as_ref().is_some_and(|w| {
             w.post_reserving_slot(Event::DismissModal { modal_root_visit })
