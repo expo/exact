@@ -10,6 +10,10 @@ use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
 pub(crate) fn emit_wheel_links(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift;
+        selected.scroll || selected.wheel || selected.history_swipe => [include_str!("../swift/WheelDelta.swift")];
+        selected.scroll => [include_str!("../swift/LineWheel.swift")]
+    );
     swift_sources!(swift; selected.wheel => [r#"class MacTextBase: SceneBitmapView {
   var wheelNode: UInt32?
   var acceptsWheel: Bool { wheelNode != nil && NSApp?.currentEvent?.type == .scrollWheel }
@@ -349,8 +353,6 @@ struct MacInterest {
   @discardableResult @inline(__always) func dismiss(_ host: SessionView) -> Bool { false }
 }
 "#);
-    swift_sources!(swift; selected.hover => [include_str!("../swift/Hover.swift")]
-        else "extension SessionView { @inline(__always) func updateHover(_ hit: NSView?) {} }\n");
     emit_router_and_href_links(selected, header, swift);
     emit_dialog_and_menu_links(selected, swift);
     emit_chrome_material_and_scope_links(selected, swift);
@@ -1018,7 +1020,6 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   }
 }
 "#),
-        optional(!selected.page_zoom || selected.origin, "@inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }\n"),
         r#"func applyAppDialogCommands(_ host: SessionView, _ commands: [MacDialogCommand]) {
   (host.dialogHostStorage as? MacDialogHost)?.applyDialogCommands(commands)
 }
