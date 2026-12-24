@@ -100,18 +100,18 @@ fn refused(view: &str, hint: &str, mapped: bool) {
 
 // Plans emitted by the legacy spellings in their matching SVG contexts.
 const SVG_DIGESTS: &[&str] = &[
-    "cb68325ac4aa0084ccca910675ead2c4eea67c2fd0e93caf7eae04b137b58b11",
-    "b960fc92b54a904d01d6755e78867f8717a9fec7b9443c4907399bf56ac34986",
-    "cb82427c55ca0b387048d30e8a5c45e98ffe264bba7fe1de31f937d61ee9a50f",
-    "b8911ba8038c5928e4ef75873d32fb7b68050bc7dc4927e0993f9ac51c72e032",
-    "80230ac848b63e3378c9ab0b77429bd4f2d7659700d94d85ca398147c696ed25",
-    "98ae371e373820814e3bb2fdbe0dfa5193a67c204367b089faec27a40648b1cc",
-    "47f1b5186fa8f9a8cee77307bc869efa54fd318a1afaef30631377403911eecf",
-    "fa3eb307d43891d889d7391775802faada265c3b57d3b8e15c6e30d9ff02fcf9",
-    "58bb6c378836199ab01cd5f213465316879ea3df544baaea3588acf12aaf6f22",
-    "b3723735bece06895626052455b818f14b72da4329250dbf7ff8c9cee24721ac",
-    "48a1b24583d9f85b07dcfbfa9dc8b80cc879ef0ba71082fcd6061067536a6c89",
-    "da352fe45cfe2c4cc1554f640aa6816b8586dda622c14959788cc477e00f9ac1",
+    "469eb0eb88b2b322f81882cd67fa518becc8ff40500a83462e732b599eb0993f",
+    "363c8ac4249e5358435d341f7649d28a2849b30fd2ec9a2170d6a5c574aa4e8d",
+    "97966e14bd5ce3486e621df3318c747771dc5dd27f4ada1d68a54e89bc00ca6a",
+    "0e75aec6e839cc5aa4fe9422e07d3618bdc0f5272626c8a054f26e660f7fda40",
+    "c9b3613e9f3c47a42bb177ffb3ee24b84c3929a6015de8be9f2ba624d38a784d",
+    "ae99eacc76861f6281d846b429689b6598e65e2c619c1eee1045427137377fc3",
+    "f0ca6a5e78934a58a0673d94a2d585a01d1bbf23fa6ac29292bef84f8679c785",
+    "3a60220774fa530a000018fbc0a8e4869c8c6259c869f3df16a710deeb3c0db9",
+    "41ef98ea75dd141151a1d287c3956acbb75237da355385a5b11820cc0194f041",
+    "161d2a76043f5a632f73054b4428c7a4a310e423f2eaa69cc9e1e11fa28f9483",
+    "fac065dd90b0c4dd8b2127bf2f2e42891016460c4cb6814594ac61d9d7144690",
+    "9784a2d74bdcfc89ac7cb0e4b992cd8f116924ed17687864354a4409ba489446",
 ];
 
 #[test]
@@ -144,7 +144,7 @@ component App
         let (plan, sites) = compile_with_sites(source, mapped).unwrap();
         assert_eq!(
             sha(&plan),
-            "f1b8a523bdf89113689947b97c1d9562acebc1564554fce65ed6c796da45af22",
+            "51da70a63490496fb2e5f9679d3f4ab21309ac24ddd577fe3943e5ec0d258331",
         );
         if mapped {
             let sites = sites.unwrap();
@@ -378,7 +378,7 @@ fn authatt2_retired_spellings_are_refused_with_replacements() {
 
 /// The plan `list appearance="none"` lowered to before `listStyle` held the
 /// projection choice (the base control's build of the same view).
-const OWN_ROWS_DIGEST: &str = "05e04fa227baa604068e2c89d58a6fccaf32b0e7d3228f1c144057e7ef02610c";
+const OWN_ROWS_DIGEST: &str = "8660917cd6ec0de38f3b5002219686ae7ddb53da2a9606aec7e79e5a2c7f9a30";
 
 #[test]
 fn a_lists_projection_is_its_list_style() {
@@ -436,6 +436,40 @@ fn a_lists_projection_is_its_list_style() {
 }
 
 #[test]
+fn grouped_reorder_has_one_keyed_card_and_one_matching_grip() {
+    let source = include_str!("../../tests/fixtures/section-reorder.contract");
+    let start = source.find("        section:\n          header:").unwrap();
+    let end = source.rfind("        section:").unwrap();
+    let section = &source[start..end];
+    for mapped in [true, false] {
+        compile(source, mapped).unwrap();
+        for bad in [
+            format!("{source}{section}"),
+            source.replace("key=name", "key=i"),
+            source.replace("reorderFor=\"items\"", "reorderFor=\"elsewhere\""),
+            source
+                .replace("height=60", "height=60 delete=remove")
+                .replace(
+                    "  view:",
+                    "  action remove:\n    result = \"gone\"\n  view:",
+                ),
+            source.replace("touch-action=\"none\"", ""),
+            source.replace("reorderdrop=drop", "reorderdrop=drop reorderGroup=\"all\""),
+            source.replace("inset-grouped", "plain"),
+            source.replace("width=44", "width=0"),
+            source.replace("height=60", "height=24"),
+            source.replace(
+                "          header:",
+                "          row:\n            text \"Fixed\"\n          header:",
+            ),
+        ] {
+            let error = compile(&bad, mapped).unwrap_err();
+            assert_eq!(error[0].id, "lower-reorder-collection", "{bad}");
+        }
+    }
+}
+
+#[test]
 fn grouped_reorder_advice_offers_two_forms_that_compile() {
     let source = r#"component App
   state rows = ["a", "b"]
@@ -477,22 +511,22 @@ const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
     (
         "press",
         include_str!("fixtures/press.contract"),
-        "45b991a55a9784eb4b0ccd052caa6beb5c17214a1eac53e59d3e81d1bbaf4b1e",
+        "a893254796fca606e37909c5ef50c80034343185e1e47ad526745ef1e351882b",
     ),
     (
         "press-paint",
         include_str!("fixtures/press-paint.contract"),
-        "ed2bc8ce070f8d61ae3d1c7f8a37b455246c9dc96ac9fed2660ae5d4925ee966",
+        "cf63329741e7a7918b9a6b89f6b3b90a2ed0eb06dceb6828c262351d90f50ef3",
     ),
     (
         "rowsmore",
         include_str!("fixtures/rowsmore.contract"),
-        "9285849f20987eee68944be5983ae15049a49b568cf0f86abb8a4a8f5056442b",
+        "c405af3acdc0ad04558bd4813d353765b9c1694c1cb4bf21212b19ad4cac5953",
     ),
     (
         "motion-feel",
         include_str!("../../corpus/motion-feel.contract"),
-        "3fc6b26bcf9734e1606c36d7ca82e7db626a91141473916b3a1aa534f9e03c4b",
+        "9d59f1afc1bb6d863b886ae7a0e8d2c64212f0fd3fc001468f95b999ed539c1c",
     ),
 ];
 
