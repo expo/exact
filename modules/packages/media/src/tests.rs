@@ -814,10 +814,17 @@ fn video_needs_both_inputs_and_a_writer_on_the_target() {
             .contains(&GrantSpec::Capability { name: name.into() }));
     }
     for target in &s.providers[0].targets {
-        assert_eq!(
-            target.refusal_for_slice("video").is_none(),
-            target.target == Target::Ios
-        );
+        let refusal = target.refusal_for_slice("video");
+        assert_eq!(refusal.is_none(), target.target == Target::Ios);
+        if let Some(reason) = refusal {
+            for name in [START_VIDEO, MUTE_VIDEO, STOP_VIDEO, "iOS"] {
+                assert!(
+                    reason.contains(name),
+                    "{:?} omits {name}: {reason}",
+                    target.target
+                );
+            }
+        }
     }
     let (active, _) = reply_at(&MediaReducer.initial_state(), "startVideoRecording", 50);
     let (still_active, _) = reply_at(&active, "stopAudioRecording", 80);

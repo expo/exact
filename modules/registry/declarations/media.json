@@ -233,9 +233,9 @@
     }
   },
   "targetRefusals": {
-    "linux": "Embedded live viewfinder views are gated on LLP 1185.003 E1.",
-    "tvos": "No local camera or microphone capture on tvOS.",
-    "windows": "Embedded live viewfinder views are gated on LLP 1185.003 E1."
+    "linux": "No camera or microphone capture on this host. Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
+    "tvos": "No camera or microphone capture on this host. Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
+    "windows": "No camera or microphone capture on this host. Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app."
   },
   "version": "0.1.0",
   "views": {

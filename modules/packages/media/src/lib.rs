@@ -156,6 +156,9 @@ impl CaptureSession {
 }
 
 pub fn schema() -> ModuleSchema {
+    let video_hint =
+        format!("Use {START_VIDEO}, {MUTE_VIDEO} and {STOP_VIDEO} only in an iOS app.");
+    let no_capture = format!("No camera or microphone capture on this host. {video_hint}");
     let mut schema = ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -287,9 +290,7 @@ pub fn schema() -> ModuleSchema {
                     target: Target::Windows,
                     supported: false,
                     min_os: None,
-                    refusal_reason: Some(
-                        "Embedded live viewfinder views are gated on LLP 1185.003 E1.".into(),
-                    ),
+                    refusal_reason: Some(no_capture.clone()),
                     binding: None,
                     predicates: vec![],
                     receipt_class: ReceiptClass::Attended,
@@ -298,9 +299,7 @@ pub fn schema() -> ModuleSchema {
                     target: Target::Linux,
                     supported: false,
                     min_os: None,
-                    refusal_reason: Some(
-                        "Embedded live viewfinder views are gated on LLP 1185.003 E1.".into(),
-                    ),
+                    refusal_reason: Some(no_capture.clone()),
                     binding: None,
                     predicates: vec![],
                     receipt_class: ReceiptClass::Attended,
@@ -309,7 +308,7 @@ pub fn schema() -> ModuleSchema {
                     target: Target::Tvos,
                     supported: false,
                     min_os: None,
-                    refusal_reason: Some("No local camera or microphone capture on tvOS.".into()),
+                    refusal_reason: Some(no_capture),
                     binding: None,
                     predicates: vec![],
                     receipt_class: ReceiptClass::Attended,
@@ -484,9 +483,7 @@ pub fn schema() -> ModuleSchema {
                 field: SLICE_PREDICATE.into(),
                 allowed_values: vec![AUDIO.into(), "camera".into()],
             });
-            target.refusal_reason = Some(format!(
-                "Use {START_VIDEO}, {MUTE_VIDEO} and {STOP_VIDEO} only in an iOS app."
-            ));
+            target.refusal_reason = Some(video_hint.clone());
         }
     }
     schema.slices.push(video);
