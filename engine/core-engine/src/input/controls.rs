@@ -36,7 +36,8 @@ pub(crate) fn control_args(
             all(feature = "form-controls", not(exact_core_no_std))
         ))]
         Some(Kind::File) => {
-            // The open picker holds the count. The input can turn single before the files arrive.
+            // UIKit's open picker holds the count. The input can turn single before the files
+            // arrive. The desktop entries compare the count with the input themselves.
             let files = picked_files(value, true)?;
             (files, control_event(&Value::str(""), false))
         }
@@ -539,7 +540,9 @@ where
                 if !picker.as_ref().is_some_and(|p| {
                     !p.read_only
                         && p.file.as_ref().is_some_and(|file| {
-                            file.accept == selection.accept && file.multiple == selection.multiple
+                            file.accept == selection.accept
+                                && file.multiple == selection.multiple
+                                && file.admits(&selection.wire)
                         })
                 }) {
                     return Verdict::Dropped;

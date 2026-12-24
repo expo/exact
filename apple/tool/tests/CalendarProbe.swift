@@ -421,8 +421,14 @@ final class SessionView {
     if names.map(\.count) != [2, 2] { report("Lost files picked before the input turned single") }
     let one = await openFile(from: sheet)
     precondition(!one.allowsMultipleSelection)
+    host.events.removeAll()
+    scene.limits = .init(flags: 32, min: 0, max: 0)
+    file.apply(host, 8)
+    file.documentPicker(one, didPickDocumentsAt: [source, source])
     one.dismiss(animated: false)
-    file.documentPickerWasCancelled(one)
+    scene.authority = NSObject()
+    await wait { self.host.fileAuthority == nil }
+    if !host.events.isEmpty { report("Took two files from a picker for one") }
     sheet.dismiss(animated: false)
   }
   func run() async {
