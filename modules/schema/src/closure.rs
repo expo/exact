@@ -465,6 +465,12 @@ pub fn solve_closure(
                 .iter()
                 .chain(provider.required_config_keys.iter())
             {
+                if pkg == crate::local::NOTIFICATIONS
+                    && key == crate::local::WEB_VAPID
+                    && plan.target != Target::Web
+                {
+                    continue;
+                }
                 let present = pkg_cfg
                     .and_then(|m| m.get(key))
                     .is_some_and(|v| !v.trim().is_empty());

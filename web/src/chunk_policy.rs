@@ -144,7 +144,7 @@ pub(crate) fn policies(
                 ..Default::default()
             },
             verified_template_modules,
-            owned_worker,
+            owned_worker || files.contains_key(crate::modules::PUSH_WORKER),
         )
         .map_err(|e| format!("The policy of {file}: {e:?}"))?;
         policies.insert(file.clone(), policy.into());

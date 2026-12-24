@@ -296,9 +296,12 @@ impl PackageRequirements {
 
 pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
     package.starts_with("local/")
-        || (package == local::media::PACKAGE_ID
-            && group == "streams"
-            && name == local::media::LEVEL)
+        || group == "streams"
+            && matches!(
+                (package, name),
+                (local::media::PACKAGE_ID, local::media::LEVEL)
+                    | (local::NOTIFICATIONS, local::PUSH_EVENTS)
+            )
 }
 
 impl ModuleRequirements {
@@ -791,7 +794,17 @@ impl ModuleRequirements {
         let android = targets.is_empty() || targets.contains(&"android");
         for row in self.rows(active_reached.into_iter(), targets) {
             for key in &row.required_config_keys {
-                if nonempty(&manifest["config"][name][key]).is_none() {
+                let value = nonempty(&manifest["config"][name][key]);
+                if name == local::NOTIFICATIONS && key == local::WEB_VAPID {
+                    if targets.contains(&"web") && !value.is_some_and(local::vapid_encoding) {
+                        issues.named(
+                            if value.is_none() { "manifest-config-missing" } else { "manifest-value" },
+                            format!("{config_path}/{}", segment(key)),
+                            key,
+                            format!(r#"Set config["{name}"]["{key}"] to the unpadded base64url VAPID public key (65 bytes, uncompressed P-256)."#),
+                        );
+                    }
+                } else if value.is_none() {
                     issues.named(
                         "manifest-config-missing",
                         format!("{config_path}/{}", segment(key)),

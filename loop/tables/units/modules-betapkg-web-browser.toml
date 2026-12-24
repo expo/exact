@@ -20,6 +20,7 @@ paths = [
   "modules/packages/local-server/web",
   "modules/packages/media/web",
   "modules/packages/notifications/web",
+  "modules/packages/notifications/tests/alerts",
   "modules/packages/oauth/web",
   "modules/packages/photos/web",
   "modules/packages/sign-in/web",
