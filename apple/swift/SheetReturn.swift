@@ -67,8 +67,16 @@ import UIKit
     var target = mount
     var top = Double.nan
     var heading = false
-    guard exact_clock_shown_resolve_anchor(raw, anchor, &target, &top, &heading),
-      scene.header.revision == target.revision,
+    var pending = false
+    guard exact_clock_shown_resolve_anchor(raw, anchor, &target, &top, &heading, &pending) else {
+      // A close handler can queue another edit while the current revision is in flight.
+      if pending {
+        awaitingRevision = nil
+        dialogs.waitingForRow = self
+      }
+      return
+    }
+    guard scene.header.revision == target.revision,
       scene.node(target.node)?.generation == target.generation, !scene.inert(target.node)
     else { return }
     if heading {

@@ -151,12 +151,15 @@ where
         }
     }
 
-    pub fn resolve_list_anchor(&self, anchor: &ListAnchor) -> Option<(Target, ListDestination)> {
+    pub fn resolve_list_anchor(&self, anchor: &ListAnchor) -> Option<ListDestination> {
         let s = self.session.as_ref()?;
         let status = &self.view.status;
         let revision = self.view.scene.snapshot().header.revision;
-        if status.acknowledged_revision() != revision || status.has_scene(s.core()) {
+        if status.acknowledged_revision() != revision {
             return None;
+        }
+        if status.has_scene(s.core()) {
+            return Some(ListDestination::Pending);
         }
         let reader = s.reader();
         let mount = |slot| {
@@ -176,25 +179,23 @@ where
             } else if slot == anchor.list {
                 let list = mount(slot)?;
                 return match s.list_item_top(slot, anchor.item.as_ref()?)? {
-                    Some(top) => Some((list, ListDestination::Reveal(top))),
-                    None => Some((
-                        mount(naming_heading(&reader, slot)?)?,
-                        ListDestination::Heading,
-                    )),
+                    Some(top) => Some(ListDestination::Reveal(list, top)),
+                    None => naming_heading(&reader, slot, mount).map(ListDestination::Heading),
                 };
             } else {
                 return None;
             }
         }
-        Some((mount(slot)?, ListDestination::Control))
+        mount(slot).map(ListDestination::Control)
     }
 }
 
 #[derive(Debug, PartialEq)]
 pub enum ListDestination {
-    Control,
-    Reveal(f64),
-    Heading,
+    Pending,
+    Control(Target),
+    Reveal(Target, f64),
+    Heading(Target),
 }
 
 fn access_hidden(reader: &ReaderProjection, id: SlotId) -> bool {
@@ -222,7 +223,11 @@ fn access_hidden(reader: &ReaderProjection, id: SlotId) -> bool {
         .is_some()
 }
 
-fn naming_heading(reader: &ReaderProjection, list: SlotId) -> Option<SlotId> {
+fn naming_heading(
+    reader: &ReaderProjection,
+    list: SlotId,
+    mount: impl Fn(SlotId) -> Option<Target>,
+) -> Option<Target> {
     let name = carried_str(
         &reader.get(list)?.properties,
         PropId::AccessibilityLabelledBy,
@@ -238,14 +243,10 @@ fn naming_heading(reader: &ReaderProjection, list: SlotId) -> Option<SlotId> {
             r.properties
                 .string(StringProperty::Id)
                 .is_some_and(|s| s == id)
-        });
-    let heading = matches.next()?;
-    if matches.next().is_some()
-        || heading.properties.role() != Some(exact_scene::Role::Heading as u32)
-    {
-        return None;
-    }
-    Some(heading.id)
+        })
+        .filter_map(|r| Some((mount(r.id)?, r.properties.role())));
+    let (target, role) = matches.next()?;
+    (matches.next().is_none() && role == Some(exact_scene::Role::Heading as u32)).then_some(target)
 }
 
 fn slot_live(reader: &ReaderProjection, id: exact_core::SlotId) -> bool {

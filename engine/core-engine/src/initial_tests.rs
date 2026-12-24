@@ -767,14 +767,15 @@ fn sheet_opener_follows_the_control_through_a_list_window() {
     let anchor = host.engine.list_anchor(original).unwrap();
     assert_eq!(
         host.engine.resolve_list_anchor(&anchor),
-        Some((original, ListDestination::Control))
+        Some(ListDestination::Control(original))
     );
     host.apply(&Op::Scroll("feed"));
     host.apply(&Op::Present);
     let list = host.node("feed");
-    let (owner, top) = host.engine.resolve_list_anchor(&anchor).unwrap();
-    assert_eq!(owner.node, list);
-    assert_eq!(top, ListDestination::Reveal(48.));
+    let Some(ListDestination::Reveal(owner, top)) = host.engine.resolve_list_anchor(&anchor) else {
+        panic!("the original item still has a position in the list");
+    };
+    assert_eq!((owner.node, top), (list, 48.));
     host.engine.post(Event::Scroll {
         node: list,
         motion: ScrollMotion::Start,
@@ -791,11 +792,14 @@ fn sheet_opener_follows_the_control_through_a_list_window() {
     assert_ne!((button, generation), (current, remount.generation));
     assert_eq!(
         host.engine.resolve_list_anchor(&anchor),
-        Some((remount, ListDestination::Control))
+        Some(ListDestination::Control(remount))
     );
     assert!(host.engine.list_anchor(original).is_none());
     host.apply(&Op::Press("remove"));
-    assert!(host.engine.resolve_list_anchor(&anchor).is_none());
+    assert_eq!(
+        host.engine.resolve_list_anchor(&anchor),
+        Some(ListDestination::Pending)
+    );
     host.apply(&Op::Take);
     host.apply(&Op::StaleReceipt);
     assert!(host.engine.resolve_list_anchor(&anchor).is_none());
@@ -808,7 +812,7 @@ fn sheet_opener_follows_the_control_through_a_list_window() {
     );
     assert_eq!(
         host.engine.resolve_list_anchor(&anchor),
-        Some((target, ListDestination::Heading))
+        Some(ListDestination::Heading(target))
     );
 }
 
@@ -834,7 +838,9 @@ fn sheet_return_requires_deletion_and_one_current_naming_heading() {
       input value=title input=name aria-label="Heading ID" testId="name"
       button "Hide" press=hide testId="hide"
       button "Remove" press=remove testId="remove"
+      text "Covered" id="old" role="heading" display="none"
       text "Old" id="old" role="heading" testId="old-heading"
+      text "Hidden" id="current" role="heading" aria-hidden=true
       text "Answers" id="current" role="heading" aria-level=2 testId="heading"
       text "Answers" id="caption"
       column aria-hidden=true:
@@ -868,9 +874,11 @@ fn sheet_return_requires_deletion_and_one_current_naming_heading() {
     host.apply(&Op::Press("remove"));
     host.apply(&Op::Present);
     assert!(host.engine.resolve_list_anchor(&first).is_none());
-    let (target, destination) = host.engine.resolve_list_anchor(&second).unwrap();
-    assert_eq!(destination, ListDestination::Heading);
-    assert_eq!(target.node, host.node("heading"));
+    let heading = |host: &Host| match host.engine.resolve_list_anchor(&second) {
+        Some(ListDestination::Heading(target)) => target.node,
+        other => panic!("expected the visible naming heading, got {other:?}"),
+    };
+    assert_eq!(heading(&host), host.node("heading"));
     for id in [
         "",
         "missing",
@@ -885,6 +893,5 @@ fn sheet_return_requires_deletion_and_one_current_naming_heading() {
     }
     host.apply(&Op::Type("name", " old ".into()));
     host.apply(&Op::Present);
-    let (target, _) = host.engine.resolve_list_anchor(&second).unwrap();
-    assert_eq!(target.node, host.node("old-heading"));
+    assert_eq!(heading(&host), host.node("old-heading"));
 }

@@ -697,19 +697,18 @@ pub(crate) mod dialogs {
             target: &mut Target,
             top: &mut f64,
             heading: &mut bool,
+            pending: &mut bool,
         ) -> bool {
             let resolved = session
                 .engine()
                 .ok()
                 .and_then(|s| s.engine.resolve_list_anchor(anchor));
-            let Some((mount, destination)) = resolved else {
-                return false;
-            };
-            *target = mount;
-            *heading = matches!(destination, ListDestination::Heading);
-            *top = match destination {
-                ListDestination::Reveal(top) => top,
-                _ => f64::NAN,
+            *pending = matches!(resolved, Some(ListDestination::Pending));
+            *heading = matches!(resolved, Some(ListDestination::Heading(_)));
+            (*target, *top) = match resolved {
+                Some(ListDestination::Control(t) | ListDestination::Heading(t)) => (t, f64::NAN),
+                Some(ListDestination::Reveal(list, y)) => (list, y),
+                Some(ListDestination::Pending) | None => return false,
             };
             true
         }

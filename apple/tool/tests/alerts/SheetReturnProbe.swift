@@ -7,6 +7,7 @@ final class ListAnswer {
   var target: ExactSceneTarget?
   var top: Double = .nan
   var heading = false
+  var pending = false
 }
 
 func exact_clock_shown_list_anchor(
@@ -26,11 +27,15 @@ func exact_clock_shown_release_anchor(_: UnsafeMutableRawPointer) {}
 
 func exact_clock_shown_resolve_anchor(
   _ session: UnsafeMutableRawPointer, _ anchor: UnsafeMutableRawPointer,
-  _ target: inout ExactSceneTarget, _ top: inout Double, _ heading: inout Bool
+  _ target: inout ExactSceneTarget, _ top: inout Double, _ heading: inout Bool,
+  _ pending: inout Bool
 ) -> Bool {
   let answer = Unmanaged<ListAnswer>.fromOpaque(anchor).takeUnretainedValue()
   let owner = Unmanaged<ListAnswer>.fromOpaque(session).takeUnretainedValue()
-  guard answer === owner || answer === owner.other, let mount = answer.target else { return false }
+  pending = answer.pending
+  guard !pending, answer === owner || answer === owner.other, let mount = answer.target else {
+    return false
+  }
   (target, top, heading) = (mount, answer.top, answer.heading)
   return true
 }
@@ -105,7 +110,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let headings = [
       "deleted with heading", "mounted heading", "hidden heading", "clipped heading",
       "inert heading", "stale heading", "deleted during reveal", "obsolete acknowledgement",
-      "focus before heading", "refused heading",
+      "focus before heading", "refused heading", "close deletes", "close edits", "empty edit",
     ]
     let transitions = [
       "cancel reopen", "cancel same reopen", "reopen",
@@ -266,6 +271,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         host.views[4] = original
         node(4, .button, 2)
       case "deleted": break
+      case "close deletes", "close edits", "empty edit":
+        host.acknowledgement = true
+        answer.pending = true
+        if scenario == "empty edit" { mount(5, 2, "Replacement") }
+        expected = [["close", scenario == "close deletes" ? "Answers" : "Replacement"]]
       case "deleted with heading", "inert heading", "stale heading":
         resolveHeading()
         if scenario == "inert heading" { snapshot.inertNodes.insert(6) }
@@ -354,7 +364,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         check(opener == nil, "detached sheet retained its focus observer")
       }
       check(host.trace.first == ["show", "Details"], "initial show")
-      if scenario == "focus before fill" {
+      if answer.pending {
+        host.acknowledgement = nil
+        settleSheetReturn(host, true)
+        check(host.trace.count == 1, "returned before the close edit")
+        answer.pending = false
+        if scenario != "empty edit" { snapshot.header.revision += 1 }
+        if scenario == "close deletes" { resolveHeading() }
+        if scenario == "close edits" { mount(5, 2, "Replacement") }
+        settleSheetReturn(host, true)
+        settleSheetReturn(host, true)
+      } else if scenario == "focus before fill" {
         check(host.acknowledgement == nil && list.contentOffset.y == 0, "unwanted viewport")
         snapshot.header.revision += 1
         mount(5, 2, "Replacement")

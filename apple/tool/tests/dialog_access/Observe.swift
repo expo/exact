@@ -71,6 +71,17 @@ final class Observe: XCTestCase {
   }
   func testDevelopmentSheet() { sheet("development") }
   func testReleaseSheet() { sheet("release") }
+  func testReleaseListSheet() {
+    let subject = XCUIApplication(bundleIdentifier: "org.exact.dialog-access")
+    subject.launchArguments = ["--dialog-access-witness", "list"]
+    subject.launch()
+    let opener = subject.buttons["Answer B"]
+    XCTAssertTrue(opener.waitForExistence(timeout: 5))
+    opener.tap()
+    subject.buttons["Delete"].tap()
+    XCTAssertTrue(subject.staticTexts["Removed"].waitForExistence(timeout: 5))
+    XCTAssertFalse(opener.exists)
+  }
   func testSheetFocusSeed() { sheet("development", seed: "skips-native-sheet-focus") }
 
   func testMisdirectedSheet() {
