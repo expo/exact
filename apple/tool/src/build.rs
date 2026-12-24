@@ -106,7 +106,7 @@ pub use core_product::{
 pub mod dev_host;
 pub(crate) mod images;
 pub mod module_pack;
-pub use images::{image_data_swift, plan_uses_image_load, uses_image_data, ImageEvents};
+pub use images::{image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents};
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
 mod list_placement;
@@ -390,8 +390,10 @@ fn build_at(
         Some((compiled, bytes, vector_data))
     };
     // Account apps dispatch through the door. Their view is never a Session pointer.
-    let ibex_carrier = origin.is_none() && app_bytecode.is_some();
-    let app_http = ibex_carrier && app_http(app_bytecode.as_deref());
+    // A shared host links both before it has seen an app's code.
+    let live = resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
+    let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
     own.config.app_http = app_http;
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
@@ -1205,9 +1207,6 @@ fn build_at(
             local_drops: is_resident || selection::local_drops(&plan),
             images,
             image_companion: companion,
-            image_data: images && (reloadable || uses_image_data(&plan)),
-            image_edges: images && (reloadable || images::uses_edges(&plan)),
-            symbol_paint: images && (reloadable || images::uses_symbol_paint(&plan)),
             image_events,
             app_modules: own.packages.calls,
             background_calls: own.packages.background_calls,
@@ -1237,6 +1236,7 @@ fn build_at(
             ..hooks
         };
         hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
+        hooks.select_image_readers(&plan, reloadable);
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
         hooks.select_chrome_extras(flags.nav_chrome, &plan, reloadable, &mut sources);
         hooks.select_menus(
