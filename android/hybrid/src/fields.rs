@@ -51,7 +51,7 @@ pub struct DecodedFieldHints {
     pub placeholder_color: u32,
 }
 
-/// Pack editor traits into a single little-endian `u32` matching `EditorTraits.kt`.
+/// Pack editor traits into a single little-endian `u32` matching `ExactFieldHost.kt`.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub const fn pack_traits(
