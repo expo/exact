@@ -263,11 +263,11 @@ fn day_index(wall: f64) -> i64 {
     crate::float::floor(wall / 86_400_000.) as i64
 }
 
-/// One carry digit, 309 integer digits for the largest finite f64, two
-/// places for percent and up to 100 fraction digits. This also covers
-/// the smallest subnormal, whose shortest decimal ends at place 324.
+// Carry, largest finite f64, percent shift, fraction and first discarded digit.
+const DECIMAL_CAPACITY: usize = 1 + 309 + 2 + 100 + 1;
+
 struct Decimal {
-    bytes: [u8; 412],
+    bytes: [u8; DECIMAL_CAPACITY],
     end: usize,
     point: Option<usize>,
 }
@@ -288,7 +288,7 @@ impl Write for Decimal {
 
 impl Decimal {
     const EMPTY: Self = Self {
-        bytes: [b'0'; 412],
+        bytes: [b'0'; DECIMAL_CAPACITY],
         end: 1,
         point: None,
     };

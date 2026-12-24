@@ -330,6 +330,16 @@ fn number_formats_preserve_carries_even_ties_and_extreme_exponents() {
             number(f64::MAX, "decimal", Value::Number(100.), tag),
             Value::str(&format!("{large}{}", "0".repeat(100)))
         );
+        let sign = if tag.is_empty() { "%" } else { "\u{a0}%" };
+        let percent = format!(
+            "17{group}976{group}931{group}348{group}623{group}157{}{point}{}{sign}",
+            format!("{group}000").repeat(98),
+            "0".repeat(100)
+        );
+        assert_eq!(
+            number(f64::MAX, "percent", Value::Number(100.), tag),
+            Value::str(&percent)
+        );
     }
     for (n, decimal, compact) in [
         (1e-12, "0", "0,000000000001".to_owned()),
