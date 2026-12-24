@@ -768,11 +768,7 @@ impl IbexEngine {
         // Fresh-evaluation fallback (also handles modules whose top-level invokes host caps).
         let ibc_bytes = verified_ibc.expect("only template hits skip verification");
         let result = self.evaluate_fresh(ibc_bytes, grants, host_state, callbacks);
-        if result.is_err()
-            && artifact
-                .bytes
-                .starts_with(CompiledModule::STATELESS_PROFILE)
-        {
+        if result.is_err() && artifact::requires_profile(&artifact.bytes) {
             self.cached = None;
             self.release_idle_vm();
         }
