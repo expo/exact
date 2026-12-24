@@ -131,6 +131,10 @@ AppKit links the dynamic paint reader for open fill, stroke, caret colour, colou
 
 Android links the dynamic paint reader for open SVG fill, stroke and colour scheme. Only fill and stroke also select the sRGB parser. A closed choice between literals needs neither reader (`android_links_the_reader_for_open_vector_paint_and_colour_scheme`).
 
+For `color-scheme=(match ink { case some(_) => none, case none => "dark" })`, the native product links both the clear and the literal scheme. Either arm may clear the scheme. The other supplies `"dark"` or `"light"`. If the binding reads a derive, the linker follows it to the match. Only products with this match select its paint reader (`optional_colour_scheme_links_only_the_closed_pair`, `optional_colour_scheme_follows_a_derive`).
+
+A Badge with ink follows the surrounding scheme. Removing the ink restores the default scheme on the label or capsule. The local scheme updates on static nodes and inside regions (`optional_colour_scheme_follows_ink_on_static_and_regional_nodes`, `exact_content_draws_a_status_badge`).
+
 Signed letter spacing accepts pixels, em and rem. A binding that can return rem subscribes to changes in the body size. For line height, match linked declarations and theme tokens before reading the live value. A number or an explicit em factor follows the font size. Convert pixel lengths with the same checked rounding as measured text (`pixel_line_height_mounts_without_other_style_tables`). Unitless text cannot supply a factor (LLP 1172.004).
 
 A text colour can depend on the top route. When `top(nav)` chooses between literal colours, the product generator parses both alternatives and emits their light and dark channels. The route can change which pair the scene publishes without parsing a colour at runtime (`route_text_colour_tracks_the_selected_tab`).
@@ -1671,13 +1675,16 @@ When the two overlap, recompute the ranks. With four keyed rows,
 opacity on an unrelated box must add zero core row reads to a rotation
 (`unrelated_opacity_does_not_reread_the_rows_of_a_keyed_move`).
 
-A wrapper can move every snap target inside it. A list edit can
-change a handle’s row or index. Rebuild snap and reorder rows from
-the current reader. When those rows match and the structure and
-paint order hold, compare only the edited nodes against the retained
-projection. Otherwise compare the resulting tables with the
-acknowledged scene. Cache repeated declarations in these scenes.
-Read each mounted control’s role and value on every projection.
+An in-place edit to a leaf can change its own snap rows. Rebuild
+those rows alongside the leaf and retain the other targets. A wrapper
+can move every target inside it, scroll spacing can change outside the
+edited rows, and a list edit can change a reorder handle’s row or index.
+For edits to containers and plans with scroll spacing or reorder handles,
+rebuild the dependent tables from the current reader. When those tables
+match and the structure and paint order hold, compare only the edited
+nodes against the retained projection. Otherwise compare the resulting
+tables with the acknowledged scene. Cache repeated declarations in these
+scenes. Read each mounted control’s role and value on every projection.
 
 Reuse the window cache where the host already has one. Elsewhere
 only a snap or reorder plan allocates a cache. The authored rows
@@ -1726,6 +1733,13 @@ role, symbol, disabled state or another property that a bar could read,
 publish the rows alone. The cost of that must not depend on the length of
 the page
 (`an_edit_beside_native_bars_costs_the_same_in_a_page_of_any_length`).
+
+In `scene_wide_tests`, a timer tick and a scroll completion each change
+one label. With and without a navigation bar, both edits must project
+one node, copy zero retained bytes and compare the same number of entries
+at three and 91 pages. Compare every revision and the retained and
+applied tables with a full projection through a title change and the
+removal and return of a snap target.
 
 The `hidden_bar_list` tests require the same counts of comparisons,
 bytes copied and sites projected when unrelated labels grow from two

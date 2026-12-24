@@ -218,6 +218,30 @@ test('an unbound atom field keeps its labels across a turn',()=>atomPage(`${reci
   await field.locator('[data-exact-atom]').waitFor();
 }),15000);
 
+test('a Markdown block moves with its atom, and a plain atom field keeps its text',()=>atomPage(`
+  state draft = "Hi @ada now\\n\\nlast"
+  state note = "Hi @ada now\\n\\nlast"
+  state faces: AtomFace[] = ${mentionFaces}
+  action down(id: string):
+    format(id, "moveBlockDown")
+  view:
+    column:
+      textarea id="draft" aria-label="Draft" markup="markdown" atoms="mention" atomFaces=faces input=edit value=draft
+      textarea id="note" aria-label="Note" atoms="mention" atomFaces=faces value=note
+      button "Down" press=down("draft") tabindex=-1
+      button "Note down" press=down("note") tabindex=-1
+`,async(page,field,activate)=>{
+  await activate();
+  const note=page.getByLabel('Note',{exact:true});
+  for(const [editor,button,text] of [[field,'Down','last\n\nHi @ada now'],[note,'Note down','Hi @ada now\n\nlast']]){
+    await editor.locator('[data-exact-atom]').waitFor();
+    await editor.evaluate(n=>{n.focus();n.setSelectionRange(0,0)});
+    await page.getByRole('button',{name:button,exact:true}).evaluate(n=>n.click());
+    expect(await editor.evaluate(n=>n.value)).toBe(text);
+    expect(await editor.locator('[data-exact-atom]').textContent()).toBe('Ada');
+  }
+}),15000);
+
 const saveDraft=`  state sent = ""
   action save:
     sent = draft`;

@@ -22,7 +22,7 @@ pub(crate) struct Replies {
     pub editor: bool,
     styled: bool,
     pub atoms: bool,
-    markdown_editor: bool,
+    pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
     // Baking an earlier app resource can change the request index of a stream.
@@ -280,10 +280,18 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
                 js.push_str(&select(include_str!("styled_editor.js")));
             }
             js.push_str(&select(include_str!("editor.js")));
+            let moves = crate::commands::selected(plan).block_moves.get();
+            if moves {
+                js.push_str(&select(include_str!("block-move.js")));
+            }
             if !replies.markdown_editor && replies.sites.is_empty() {
                 include_bytes!(concat!(env!("OUT_DIR"), "/plain.wasm"))
+            } else if replies.atoms && moves {
+                include_bytes!(concat!(env!("OUT_DIR"), "/atom-moves.wasm"))
             } else if replies.atoms {
                 include_bytes!(concat!(env!("OUT_DIR"), "/atoms.wasm"))
+            } else if moves {
+                include_bytes!(concat!(env!("OUT_DIR"), "/moves.wasm"))
             } else {
                 include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm"))
             }

@@ -108,6 +108,8 @@ pub struct Sites {
     pub modal_detents: Box<[Span]>,
     /// First read of the click count, for hosts that cannot supply it.
     pub mouse_detail: Option<Span>,
+    /// First query of a split decision.
+    pub split_read: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
     /// First field with inline atoms, for host admission.
@@ -428,6 +430,7 @@ impl Sites {
                 Box::default()
             },
             mouse_detail: None,
+            split_read: None,
             share_paths: Default::default(),
             atoms: None,
             backdrop: None,

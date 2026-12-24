@@ -6,7 +6,12 @@ thread_local! {
 }
 #[no_mangle]
 pub extern "C" fn prepare(size: usize) -> *mut u8 {
-    if size > if cfg!(reader) { 16384 } else { 131072 } {
+    const LIMIT: usize = if cfg!(any(editor, atoms)) {
+        131072
+    } else {
+        16384
+    };
+    if size > LIMIT {
         return std::ptr::null_mut();
     }
     INPUT.with_borrow_mut(|input| {
@@ -156,6 +161,36 @@ pub extern "C" fn tables() -> *const u8 {
         OUTPUT.with_borrow_mut(|out| {
             out.clear();
             out.extend(ranges.iter().flat_map(|n| n.to_le_bytes()));
+            out.as_ptr()
+        })
+    })
+}
+
+#[cfg(moves)]
+#[no_mangle]
+pub extern "C" fn move_block(start: u32, end: u32, down: bool) -> *const u8 {
+    use exact_markdown::{BlockMove, Range};
+    let direction = if down { BlockMove::Down } else { BlockMove::Up };
+    INPUT.with_borrow(|bytes| {
+        let Some(edit) = std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|source| direction.edit(source, Range { start, end }))
+        else {
+            return std::ptr::null();
+        };
+        let [(span, text)] = edit.replacements.as_slice() else {
+            return std::ptr::null();
+        };
+        OUTPUT.with_borrow_mut(|out| {
+            let positions = [
+                span.start,
+                span.end,
+                edit.selection.start,
+                edit.selection.end,
+            ];
+            out.clear();
+            out.extend(positions.into_iter().flat_map(u32::to_le_bytes));
+            out.extend_from_slice(text.as_bytes());
             out.as_ptr()
         })
     })
