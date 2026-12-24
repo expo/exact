@@ -206,6 +206,7 @@ selection_flags! {
         arrangement: false,
         hatches: false,
         key_routes: false,
+        press_detail: false,
         file_picker: false,
         file_cancel: false,
         slider_text: false,
