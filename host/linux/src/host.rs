@@ -539,6 +539,12 @@ where
         })
     }
 
+    /// The dialog that commands name. Another element can have the same `testId`.
+    fn dialog(&self, id: &str) -> Option<u32> {
+        let mut nodes = self.companion.nodes.iter();
+        nodes.find_map(|(&node, meta)| (meta.id.as_deref() == Some(id)).then_some(node))
+    }
+
     /// The text of the node an author named `name`, as the applied revision holds it.
     pub fn text(&self, name: &str) -> Option<String> {
         let row = self.snapshot.row::<exact_scene::Text>(self.find(name)?);
@@ -1090,7 +1096,7 @@ where
     }
 
     fn close_dialog(&mut self, id: &str, request: bool) -> Result<(), String> {
-        let Some(node) = self.find(id) else {
+        let Some(node) = self.dialog(id) else {
             return Ok(());
         };
         if !self.companion.open_modals.iter().any(|s| s == id) {

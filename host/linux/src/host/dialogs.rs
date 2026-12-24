@@ -24,12 +24,6 @@ impl<
 where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
-    /// The dialog that commands name. Another element can have the same `testId`.
-    fn dialog(&self, id: &str) -> Option<u32> {
-        let mut nodes = self.companion.nodes.iter();
-        nodes.find_map(|(&node, meta)| (meta.id.as_deref() == Some(id)).then_some(node))
-    }
-
     /// An opened dialog takes the focus. A closed one returns it.
     pub(super) fn follow_dialogs(&mut self) {
         let top = crate::paint::open_dialogs(&self.companion).last();
