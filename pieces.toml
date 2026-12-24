@@ -423,6 +423,7 @@ grow = [
   [4, "The route checks verify that a full app opens every route at startup and matches cold entries across timer updates and history traversal."],
   [16, "Move blocks out of six contract and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [34, "Allocate web scope collections on first use. Start each retained scope empty."],
+  [49, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
 ]
 
 [[piece]]
