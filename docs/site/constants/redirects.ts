@@ -154,6 +154,7 @@ export const redirects: Record<string, string> = {
   '/docs/reference/developer/gpu-device-requirements': '/docs/exact2/reference/developer/gpu-device-requirements',
   '/docs/reference/developer/grouped-section-shadows': '/docs/exact2/reference/developer/grouped-section-shadows',
   '/docs/reference/developer/hermes-runtime-limits-and-timers': '/docs/exact2/reference/developer/hermes-runtime-limits-and-timers',
+  '/docs/reference/compiler-diagnostics/app-manifest': '/docs/reference/compiler-diagnostics/app-manifests',
   '/docs/reference/compiler-diagnostics/lowering': '/docs/reference/compiler-diagnostics',
   '/docs/reference/compiler-diagnostics/syntax': '/docs/reference/compiler-diagnostics',
   '/docs/reference/compiler-diagnostics/types': '/docs/reference/compiler-diagnostics',

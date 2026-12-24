@@ -571,7 +571,7 @@ export const sections: NavSection[] = [
           'lowering-s-to-z': 'Errors and warnings from lower-scheme to lower-zero: scrolling, sounds, states, SVG, symbols, themes, timers, tips, and unknown tags and names.',
           'imports-and-blocks': 'Errors from use lines, component members, packages, native module calls and TypeScript sources, and from task, sequence and style blocks.',
           'first-frame': 'Errors from baking the first frame: fields a built-in source does not answer, native modules and views, pickers, and boxes with no size.',
-          'app-manifest': 'Errors in app.json and what it lists: required members, packages, grants, permissions, sign-in, quick actions, tools and translated strings.',
+          'app-manifests': 'Errors in app.json and what it lists: required members, packages, grants, permissions, sign-in, quick actions, tools and translated strings.',
           'hosts-and-targets': 'Errors and warnings about one platform: images Android or iOS cannot load, styles a host does not draw, and features a build target lacks.',
           'design-files': 'Errors in an app.forma design file: tokens, roles, axes, component params, icons, contrast and the designs of packages.',
           'data-and-sources': 'Errors in static data files and declared sources: JSON that does not match its shape, paths, size limits, and duplicate or unknown fields.',

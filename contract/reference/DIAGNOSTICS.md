@@ -2,7 +2,7 @@
 
 For a [`check.finding`](../../diag/REFERENCE.md#check.finding) message such as `[type-unknown-name] unknown name`, look up the ID in brackets, or run `exact explain type-unknown-name` to read its entry in the terminal. In the output of `contract build app.contract --json`, look for the `id` field. If `exact check` reports the ID directly, as it does for `analyze-read-after-assign`, see the [diagnostic reference](../../diag/REFERENCE.md#compiler).
 
-This reference is generated from `contract/corpus/rejects.txt`, `contract/corpus/warnings.txt` and the compiler's source. An entry with an example shows the first program for that ID and the report from compiling it or baking its first frame. The report includes the line and column when available. An entry without an example lists the messages this generator reads from the compiler's source, with `…` in place of each value; the list may be incomplete, and some entries list none.
+This reference is generated from `contract/corpus/rejects.txt`, `contract/corpus/warnings.txt` and the compiler's source. An entry with an example shows the first program for that ID and the report from compiling it or baking its first frame. The report includes the line and column when available. For other IDs, the reference shows the messages it can extract from the compiler source. Each `…` stands for a value from your program. Some messages appear only in the compiler output.
 
 Choose a section by ID prefix.
 
@@ -19,7 +19,7 @@ Choose a section by ID prefix.
 - [Lowering S to Z](#lowering-s-to-z): `lower-s*` to `lower-z*`
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
-- [App manifest](#app-manifest): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
+- [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
 - [Hosts and targets](#hosts-and-targets): `android-*`, `event-stream-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
@@ -510,7 +510,7 @@ component App:
 ```
 
 ```text
-4:15 [syntax-expected] `bind=` is only supported on `input`, `textarea`, and `select`, not `text`
+4:15 [syntax-expected] `bind=` is only supported on `input`, `textarea`, `select` and virtualized `list`, not `text`
 ```
 
 ### `syntax-expected-attr`
@@ -3527,10 +3527,6 @@ preview "Bad":
 5:3 [type-preview-unknown-component] unknown component `MissingWidget`; declared components: `App`
 ```
 
-### `type-projection-fallback`
-
-This reference does not list the messages for this ID.
-
 ### `type-prop`
 
 ```contract
@@ -4833,7 +4829,7 @@ type Todo = {
 
 ### `analyze-property-read`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `analyze-resource-clock`
 
@@ -4985,7 +4981,7 @@ no .shells/keys.json, so button shortcuts are not checked against the game's `Ac
 
 ### `analyze-surface-arguments`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `analyze-surface-declaration`
 
@@ -5532,7 +5528,9 @@ component Child:
 
 ### `route-split-target`
 
-This reference does not list the messages for this ID.
+```text
+This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.
+```
 
 ### `route-split-width`
 
@@ -6118,11 +6116,11 @@ component P:
 
 ### `lower-class-limit`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `lower-class-name`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `lower-collection-argument`
 
@@ -6153,7 +6151,7 @@ virtualized lists nest one level deep: this list is inside a virtualized list th
 
 ### `lower-collection-envelope`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `lower-collection-estimate`
 
@@ -6252,7 +6250,7 @@ use a query parameter name of 1 to 256 bytes without whitespace, control charact
 
 ### `lower-collection-plan`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `lower-collection-pointer`
 
@@ -7143,7 +7141,7 @@ component T:
 
 ### `lower-invalid-plan`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `lower-invoker-tag`
 
@@ -7346,6 +7344,7 @@ component App:
 ### `lower-list-virtualized`
 
 ```text
+List `bind` requires `virtualized=true` and one keyed loop.
 `keep-mounted` names rows a virtualized list keeps mounted wherever its window is; it goes on `list virtualized=true`, whose rows are the only ones that unmount
 `reach-margin` sets how far ahead of an edge a virtualized list's `reachstart` and `reachend` fire; it goes on `list virtualized=true`
 `…` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)
@@ -7630,7 +7629,7 @@ component A:
 
 ### `lower-operand-limit`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `lower-option-parent`
 
@@ -8119,6 +8118,7 @@ component App:
 
 ```text
 child state `…` names a region that was not lowered
+mutation `…` has no enclosing arm
 ```
 
 ## Lowering S to Z
@@ -8236,7 +8236,7 @@ component App:
 
 ### `lower-selection`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `lower-share-picture`
 
@@ -8958,7 +8958,7 @@ app.json declares no entry `…`. Choose a declared entry from … or add it to 
 
 ### `contract-build-stdin`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-build-usage`
 
@@ -9109,11 +9109,11 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 
 ### `contract-module-requirement-unsupported`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-module-shape-name`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-module-state`
 
@@ -9174,7 +9174,7 @@ component A:
 
 ### `contract-output-write`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-package-unnamed`
 
@@ -9281,7 +9281,7 @@ missing TypeScript source map; rebuild ts-tools or set EXACT_TS_TOOLS_DIR to a d
 
 ### `contract-ts-public-env`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-ts-tools-missing`
 
@@ -9291,7 +9291,7 @@ TypeScript native driver unavailable; set `EXACT_TS_TOOLS_DIR` to the directory 
 
 ### `contract-types`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-typescript-unsupported`
 
@@ -9302,7 +9302,7 @@ The … entry does not support TypeScript data modules. Build the main app witho
 
 ### `contract-unreadable`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-use-builtin`
 
@@ -9418,7 +9418,7 @@ standard module `…` is not available in this tree; remove its import and uses 
 
 ### `contract-use-unreadable`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-use-unresolved`
 
@@ -9473,15 +9473,49 @@ Invalid default for `…` prop `…`
 
 ### `bake-binding-trap`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `bake-delivery-field`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
+
+### `bake-implementation-ambiguous`
+
+```text
+bake-implementation-ambiguous: … and … each implement … for web; name one in app.json implementations
+bake-implementation-ambiguous: … and … each implement … for …; name one in app.json: "implementations": { "…": { "…": "…" } }
+bake-implementation-ambiguous: …/… and …/… each implement … for web; name one in app.json implementations
+```
+
+### `bake-implementation-class`
+
+```text
+bake-implementation-class: … declares Rust sources and no "class"
+```
+
+### `bake-implementation-mismatch`
+
+```text
+bake-implementation-mismatch: … implements `…`, which names no version range of …; write `…@<range>`
+bake-implementation-mismatch: … implements …, and the installed … is …
+bake-implementation-mismatch: … implements …, which is not a version range of … (…)
+```
 
 ### `bake-implementation-missing`
 
-This reference does not list the messages for this ID.
+```text
+bake-implementation-missing: app.json names … for … on web, and … does not declare `…`; add it to dependencies
+bake-implementation-missing: app.json names … for … on web; install a provider that implements it for web
+bake-implementation-missing: app.json names … for … on …, and …
+bake-implementation-missing: … carries implementations for …, none for web; install a provider that implements … for web and name it in app.json implementations
+bake-implementation-missing: … declares … as its web JavaScript, and … is not a file; restore it or reinstall …
+```
+
+### `bake-implementation-source`
+
+```text
+bake-implementation-source: … names …: …
+```
 
 ### `bake-implementation-unbound`
 
@@ -9514,6 +9548,39 @@ component A:
 
 ```text
 [bake-midi-field] `Port` declares `channel`, which a MIDI port does not answer; it answers id, name, manufacturer, state
+```
+
+### `bake-native-class`
+
+```text
+bake-native-class: … declares "native" with no "class" naming a Rust type in …
+```
+
+### `bake-native-declaration`
+
+```text
+bake-native-declaration: …'s exact.json (…) cannot be read: …
+bake-native-declaration: …'s exact.json (…) is not JSON: …
+bake-native-declaration: …'s package.json exports …, which does not exist
+```
+
+### `bake-native-missing`
+
+```text
+bake-native-missing: the app depends on …, which is not installed: run bun install
+```
+
+### `bake-native-source`
+
+```text
+bake-native-source: … declares "native" with no "rust", the shim's root file
+bake-native-source: … names …: …
+```
+
+### `bake-native-twice`
+
+```text
+bake-native-twice: … and … each declare a native module (exact.json "native"), and an app has one: depend on one of them
 ```
 
 ### `bake-page-field`
@@ -9561,7 +9628,7 @@ component App:
 
 ### `bake-runner`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `bake-scheme-twice`
 
@@ -9577,7 +9644,7 @@ the image scheme `…:` is declared by … and by …: a scheme is one package's
 
 ### `bake-share-target`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `bake-surface-record`
 
@@ -9606,11 +9673,11 @@ component A:
 
 ### `bake-undeclared-data`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `bake-undeclared-hatch`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `bake-unknown-module`
 
@@ -9654,7 +9721,7 @@ component A:
 … has zero area (…×…) at …×…, so nothing can press it — give it children or a size
 ```
 
-## App manifest
+## App manifests
 
 ### `app-auth-required`
 
@@ -9899,7 +9966,7 @@ a second table for `…`
 
 ### `strings-message`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `strings-placeholder`
 
@@ -9909,7 +9976,7 @@ This reference does not list the messages for this ID.
 
 ### `strings-table`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `strings-unknown-key`
 
@@ -9919,7 +9986,7 @@ This reference does not list the messages for this ID.
 
 ### `strings-unreadable`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ## Hosts and targets
 
@@ -10005,7 +10072,7 @@ Rebuild the plan for … to read exactPage().platform
 
 ### `target-account-unsupported`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `target-secret-header`
 
@@ -10073,11 +10140,11 @@ a second `…` block: a design has one of each
 
 ### `forma-component`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `forma-contract-edit`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `forma-contrast`
 
@@ -10650,7 +10717,7 @@ component App:
 
 ### `forma-unreachable`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `forma-unreadable`
 
@@ -10943,7 +11010,7 @@ activity … preview: …
 
 ### `snapshot-app`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `snapshot-border`
 
@@ -10953,7 +11020,7 @@ This reference does not list the messages for this ID.
 
 ### `snapshot-class`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `snapshot-clock`
 
@@ -11064,7 +11131,7 @@ keep at most one link when declaring a small or accessory family, or declare onl
 
 ### `snapshot-manifest`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `snapshot-native`
 
@@ -11122,7 +11189,7 @@ rename the `…` router; the snapshot reader reserves that binding for entry dat
 
 ### `snapshot-refresh`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `snapshot-request`
 
@@ -11213,7 +11280,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 
 ### `watch-class`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `watch-component`
 
@@ -11241,7 +11308,7 @@ the watch draws an image from the app: an `app:/` path, a bundle-relative path, 
 
 ### `watch-manifest`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `watch-prop`
 
@@ -11405,11 +11472,11 @@ formatting would change the parsed program; source was not written
 
 ### `lean-unexpanded`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `migrate-scoped-property`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `preview-a11y-empty-label`
 
@@ -11442,7 +11509,7 @@ preview option `width` must be a finite positive number
 
 ### `preview-lint`
 
-This reference does not list the messages for this ID.
+Read the full message for this ID in the compiler output for your program.
 
 ### `preview-text-scale`
 

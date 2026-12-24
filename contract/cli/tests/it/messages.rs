@@ -45,7 +45,10 @@ pub fn read() -> Messages {
         .collect();
     let mut shared_constants = ModuleConstants::default();
     files.iter().for_each(|file| shared_constants.collect(file));
-    let shared_constants = unique(shared_constants.0);
+    let mut shared_constants = unique(shared_constants.0);
+    // This refusal is shared with hosts and lives outside the compiler crates.
+    let remedy = exact_plan::Plan::SPLIT_REMEDY;
+    shared_constants.insert("SPLIT_REMEDY".into(), syn::parse_quote!(#remedy));
     let mut shared_functions = Functions::new(true);
     files
         .iter()
@@ -877,7 +880,19 @@ impl<'a> Visit<'a> for Reader<'_> {
             }
         }
         let arguments = arguments(mac);
-        if arguments.is_empty() {
+        // Provider selection returns a formatted error. Preflight takes its
+        // diagnostic code from the text before the first colon.
+        if mac.path.is_ident("format") {
+            if let Some(format) = arguments.first().and_then(literal) {
+                if let Some((id, _)) = format.split_once(": ").filter(|(id, _)| is_id(id)) {
+                    let reports = self.format_texts(&format, &arguments[1..]);
+                    self.found
+                        .entry(id.into())
+                        .or_default()
+                        .extend(reports.into_iter().map(|t| t.value));
+                }
+            }
+        } else if arguments.is_empty() {
             let body = mac.tokens.to_string();
             let quoted = body.split('"').filter(|text| is_id(text));
             self.record(quoted.map(String::from).collect(), Vec::new());

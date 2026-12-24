@@ -164,7 +164,7 @@ const SECTIONS: &[Section] = &[
     section("Imports and blocks", &["contract-"]),
     section("First frame", &["bake-"]),
     section(
-        "App manifest",
+        "App manifests",
         &[
             "manifest-",
             "app-",
@@ -221,6 +221,7 @@ const NOT_DIAGNOSTICS: &[&str] = &[
     "scroll-snap-type",
     "text-transform",
     "time-zone",
+    "type-projection-fallback", // A reason in the component census.
 ];
 
 fn anchor(title: &str) -> String {
@@ -271,7 +272,7 @@ fn entry(id: &str, fixture: Option<&Fixture>, messages: &BTreeSet<String>) -> St
             format!("{context}```contract\n{source}```\n\n```text\n{report}\n```")
         }
         None if messages.is_empty() => {
-            "This reference does not list the messages for this ID.".into()
+            "Read the full message for this ID in the compiler output for your program.".into()
         }
         None => {
             let messages: Vec<_> = messages.iter().map(String::as_str).collect();
@@ -293,10 +294,10 @@ fn page(fixtures: &[Fixture], messages: &messages::Messages) -> String {
          This reference is generated from `contract/corpus/rejects.txt`, \
          `contract/corpus/warnings.txt` and the compiler's source. An entry with an example \
          shows the first program for that ID and the report from compiling it or baking its \
-         first frame. The report includes the line and column when available. An entry \
-         without an example lists the messages this generator reads from the compiler's \
-         source, with `…` in place of each value; the list may be incomplete, and some \
-         entries list none.\n\n\
+         first frame. The report includes the line and column when available. For other \
+         IDs, the reference shows the messages it can extract from the compiler source. \
+         Each `…` stands for a value from your program. Some messages appear only in the \
+         compiler output.\n\n\
          Choose a section by ID prefix.\n\n",
     );
     for section in SECTIONS {

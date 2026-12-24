@@ -24,18 +24,28 @@ fn summary(entry: &Entry) -> Value {
 
 pub fn run(request: &Request) -> Outcome {
     let Some(name) = request.target.as_deref() else {
-        let width = ENTRIES.iter().map(|e| e.id.name.len()).max().unwrap_or(0);
+        let entries: Vec<_> = ENTRIES
+            .iter()
+            .map(summary)
+            .chain(contract::diagnostics::entries().map(|entry| entry.summary()))
+            .collect();
+        fn field<'a>(entry: &'a Value, key: &str) -> &'a str {
+            entry[key].as_str().expect("diagnostic summary")
+        }
+        let width = entries
+            .iter()
+            .map(|e| field(e, "id").len())
+            .max()
+            .unwrap_or(0);
         let mut text = String::new();
-        for e in ENTRIES {
-            let class = serde_json::to_value(e.id.class).expect("JSON");
+        for entry in &entries {
             text.push_str(&format!(
                 "{:<width$}  {:<11}  {}\n",
-                e.id.name,
-                class.as_str().unwrap_or(""),
-                e.id.title
+                field(entry, "id"),
+                field(entry, "class"),
+                field(entry, "title")
             ));
         }
-        let entries: Vec<Value> = ENTRIES.iter().map(summary).collect();
         return Outcome::new(json!({ "entries": entries }), text);
     };
     let Some(entry) = exact_diag::catalog::find(name) else {

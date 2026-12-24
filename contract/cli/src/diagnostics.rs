@@ -13,28 +13,25 @@ pub struct Entry {
     messages: &'static str,
 }
 
+fn sections() -> impl Iterator<Item = (&'static str, &'static str)> {
+    PAGE.split("\n### `")
+        .skip(1)
+        .filter_map(|entry| entry.split_once('`'))
+}
+
 /// Every entry, in the page's order.
 pub fn entries() -> impl Iterator<Item = Entry> {
-    PAGE.split("\n### `").skip(1).filter_map(|entry| {
-        let (id, body) = entry.split_once('`')?;
-        let body = body.split("\n## ").next()?;
-        let note = body.split("```").next()?.trim();
-        Some(Entry {
-            id,
-            note: (!note.is_empty()).then_some(note),
-            example: fenced(body, "contract"),
-            messages: fenced(body, "text").unwrap_or_default(),
-        })
-    })
+    sections().map(|(id, body)| Entry::read(id, body))
 }
 
 /// The entry of `id`.
 pub fn find(id: &str) -> Option<Entry> {
-    entries().find(|entry| entry.id == id)
+    let (name, body) = sections().find(|(name, _)| *name == id)?;
+    Some(Entry::read(name, body))
 }
 
-fn fenced(body: &'static str, language: &str) -> Option<&'static str> {
-    let (_, rest) = body.split_once(&format!("```{language}\n"))?;
+fn fenced(body: &'static str, start: &str) -> Option<&'static str> {
+    let (_, rest) = body.split_once(start)?;
     rest.split_once("\n```").map(|(text, _)| text)
 }
 
@@ -44,6 +41,21 @@ fn indent(text: &str) -> String {
 }
 
 impl Entry {
+    fn read(id: &'static str, body: &'static str) -> Self {
+        let body = body.split("\n## ").next().unwrap();
+        let note = body.split("```").next().unwrap().trim();
+        Self {
+            id,
+            note: (!note.is_empty()).then_some(note),
+            example: fenced(body, "```contract\n"),
+            messages: fenced(body, "```text\n").unwrap_or_default(),
+        }
+    }
+
+    fn warning(&self) -> bool {
+        self.severity() == Some("warning")
+    }
+
     /// The example's severity. An entry without an example does not say it.
     pub fn severity(&self) -> Option<&'static str> {
         self.example?;
@@ -73,7 +85,12 @@ impl Entry {
             out.push_str(&format!("\n{note}\n"));
         }
         if let Some(example) = self.example {
-            out.push_str(&format!("\nFailing input:\n{}", indent(example)));
+            let label = if self.warning() {
+                "Example"
+            } else {
+                "Failing input"
+            };
+            out.push_str(&format!("\n{label} (app.contract):\n{}", indent(example)));
         }
         if !self.messages.is_empty() {
             let heading = match self.example {
@@ -85,24 +102,31 @@ impl Entry {
         out + &format!("\nReference: {}\n", self.doc())
     }
 
-    /// The entry in `exact explain <id> --json`.
-    pub fn detail(&self) -> Value {
+    /// The listing in `exact explain --json`.
+    pub fn summary(&self) -> Value {
         let mut detail = json!({
             "id": self.id,
             "layer": "contract",
             "class": "finding",
             "title": self.title(),
-            "messages": self.messages.lines().collect::<Vec<_>>(),
             "doc": self.doc(),
         });
         if let Some(severity) = self.severity() {
             detail["severity"] = json!(severity);
         }
+        detail
+    }
+
+    /// The entry in `exact explain <id> --json`.
+    pub fn detail(&self) -> Value {
+        let mut detail = self.summary();
+        detail["messages"] = json!(self.messages.lines().collect::<Vec<_>>());
         if let Some(note) = self.note {
             detail["note"] = json!(note);
         }
         if let Some(example) = self.example {
-            detail["failing"] = json!([{ "path": "app.contract", "text": format!("{example}\n") }]);
+            let key = if self.warning() { "example" } else { "failing" };
+            detail[key] = json!([{ "path": "app.contract", "text": format!("{example}\n") }]);
         }
         detail
     }

@@ -319,6 +319,44 @@ fn explain(id: &str) -> Envelope {
 }
 
 #[test]
+fn explain_lists_each_id_once_in_text_and_json() {
+    let list = run("exact explain", &[]);
+    let expected: BTreeSet<_> = ENTRIES
+        .iter()
+        .map(|entry| entry.id.name)
+        .chain(contract::diagnostics::entries().map(|entry| entry.id))
+        .collect();
+    let entries = list.result["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), expected.len());
+    let ids = entries.iter().map(|entry| entry["id"].as_str().unwrap());
+    assert!(ids.clone().eq(list
+        .text
+        .lines()
+        .map(|line| line.split_whitespace().next().unwrap())));
+    assert_eq!(ids.collect::<BTreeSet<_>>(), expected);
+}
+
+#[test]
+fn explain_distinguishes_warnings_from_failed_compilations() {
+    let warning = explain("lower-header-no-bar");
+    let entry = &warning.result["entries"][0];
+    assert_eq!(entry["severity"], "warning");
+    assert!(!warning.text.contains("Failing input"));
+    assert!(entry.get("failing").is_none());
+    assert!(entry["example"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("header"));
+}
+
+#[test]
+fn explain_shows_the_provider_version_remedy_from_preflight() {
+    let answer = explain("bake-implementation-mismatch");
+    assert_eq!(answer.verdict, Verdict::Pass);
+    assert!(answer.text.contains("write `…@<range>`"), "{}", answer.text);
+}
+
+#[test]
 fn explain_answers_every_compiler_id_within_its_schema() {
     let schema = exact_cli::schema::output(exact_cli::operation("explain").unwrap());
     let mut answered = 0;
@@ -330,7 +368,12 @@ fn explain_answers_every_compiler_id_within_its_schema() {
         assert!(errors.is_empty(), "{}: {errors:?}", entry.id);
         let shown = &json["result"]["entries"][0];
         assert_eq!(shown["id"], entry.id);
-        if let Some(source) = shown["failing"][0]["text"].as_str() {
+        let input = if shown["severity"] == "warning" {
+            "example"
+        } else {
+            "failing"
+        };
+        if let Some(source) = shown[input][0]["text"].as_str() {
             assert!(!source.contains("```"), "{}: {source}", entry.id);
             let report = shown["messages"][0].as_str().unwrap();
             assert!(report.contains(&format!("[{}]", entry.id)), "{report}");
@@ -355,6 +398,7 @@ fn explain_refuses_an_unknown_id_and_names_the_nearest() {
             Some("cli.unknown-verb"),
         ),
         ("web.static-required", "web/REFERENCE.md#refusals", None),
+        ("type-projection-fallback", "a diagnostic id", None),
     ] {
         let envelope = explain(id);
         assert_eq!(envelope.verdict, Verdict::Usage);

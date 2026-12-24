@@ -169,7 +169,7 @@ routes nav:
   docsReferenceCompilerDiagnosticsLoweringSToZ "/docs/reference/compiler-diagnostics/lowering-s-to-z" render=build
   docsReferenceCompilerDiagnosticsImportsAndBlocks "/docs/reference/compiler-diagnostics/imports-and-blocks" render=build
   docsReferenceCompilerDiagnosticsFirstFrame "/docs/reference/compiler-diagnostics/first-frame" render=build
-  docsReferenceCompilerDiagnosticsAppManifest "/docs/reference/compiler-diagnostics/app-manifest" render=build
+  docsReferenceCompilerDiagnosticsAppManifests "/docs/reference/compiler-diagnostics/app-manifests" render=build
   docsReferenceCompilerDiagnosticsHostsAndTargets "/docs/reference/compiler-diagnostics/hosts-and-targets" render=build
   docsReferenceCompilerDiagnosticsDesignFiles "/docs/reference/compiler-diagnostics/design-files" render=build
   docsReferenceCompilerDiagnosticsDataAndSources "/docs/reference/compiler-diagnostics/data-and-sources" render=build
