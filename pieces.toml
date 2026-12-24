@@ -511,6 +511,7 @@ grow = [
   [12, "Fetch the session on demand on a page whose widgets take presses. A page with a box that takes presses carries the key script for it."],
   [16, "A page loads the location adapter, lets its permission prompt wait outside the module call queue and keeps an installed package of the same name on its own provider."],
   [6, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
+  [7, "Opening an overlay over a page leaves the page behind it where the reader was."],
 ]
 
 [[piece]]
