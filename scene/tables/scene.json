@@ -514,7 +514,14 @@
     },
     {
       "name": "option",
-      "uikit": "button",
+      "uikit": {
+        "feature": "accessibility",
+        "element": true,
+        "traits": [
+          "button"
+        ],
+        "source": "A list option exposes a button with the selected trait while its key belongs to the selection."
+      },
       "appkit": "button",
       "name_from": "content",
       "control": true
