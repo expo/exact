@@ -12,21 +12,6 @@ fn compress_standalone_icons_for_both_device_families() {
 }
 
 #[test]
-fn module_sdk_registers_every_class_with_the_objective_c_runtime() {
-    use core_product::{Own, Selected};
-    for (action, trimmed) in [
-        (BuildAction::ModuleHost(Path::new("kit")), false),
-        (BuildAction::LinkOwn(Own::Core), true),
-    ] {
-        let flags = swift_link::macos_release_swift_flags(Selected::of(&action).has_app_swift());
-        assert_eq!(
-            flags.iter().any(|f| f == "-conditional-runtime-records"),
-            trimmed
-        );
-    }
-}
-
-#[test]
 fn the_installed_kit_binds_sdk_target_revision_and_each_input() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("apple/modules");

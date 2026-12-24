@@ -420,11 +420,6 @@ impl Selected {
             .transpose()
     }
 
-    /// The module SDK is compiled before the app's Swift joins it.
-    pub(super) fn has_app_swift(&self) -> bool {
-        self.module_host || swift_link::has_app_swift(&self.packages, false)
-    }
-
     pub(super) fn is_shared_host(&self) -> bool {
         self.module_host || self.is_dynamic_core()
     }
