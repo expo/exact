@@ -72,6 +72,7 @@ extension SessionView {
       ranked.sort { $0.rank < $1.rank }
       focusables.insert(contentsOf: ranked.map(\.view), at: 0)
     }
+    routeDividers.appendStops(to: &focusables, in: owner)
     firstContentStop = focusables.first
     lastContentStop = focusables.last
     let root = owner === window ? self : owner.contentView

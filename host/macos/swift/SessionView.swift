@@ -54,6 +54,7 @@ final class SessionView: SessionViewBase {
   var fieldMaterials = MacFieldMaterials()
   let routeRoots = AppRouteRoots()
   var routeOwners = AppRouteOwners()
+  let routeDividers = AppRouteDividers()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
@@ -411,6 +412,7 @@ final class SessionView: SessionViewBase {
         if !retired, self.session == session {
           pendingCompletions.retry(self)
           routeOwners.retry(self)
+          routeDividers.retry()
           routeSheets.retry(self)
           scrollGeometry.retry(self)
         }

@@ -5,27 +5,58 @@ import AppKit
 }
 
 @MainActor
-func syncMacRouteDividers(_ host: SessionView, _ snapshot: Snapshot) {
-  var old = host.subviews.compactMap { $0 as? MacRouteDivider }
-  for entry in snapshot.entries where entry.modal_group == 0 && entry.column < 2 {
-    guard let spec = macRouteDividers[entry.route], host.routeRoots.visible.contains(entry.node),
-      let page = host.views[entry.node], !snapshot.inert(entry.node),
-      snapshot.entries.contains(where: {
-        $0.outlet == entry.outlet && $0.column == entry.column + 1 && $0.modal_group == 0
-          && host.routeRoots.visible.contains($0.node)
-      })
-    else { continue }
-    let pane = page.convert(page.bounds, to: host)
-    let edge = host.userInterfaceLayoutDirection == .rightToLeft ? pane.minX : pane.maxX
-    guard pane.width > 0, pane.minY < host.bounds.maxY, edge > 0, edge < host.bounds.width else {
-      continue
-    }
-    let divider =
-      old.firstIndex { $0.route == entry.route }.map { old.remove(at: $0) } ?? MacRouteDivider()
-    divider.route = entry.route
-    divider.update(host, pane, edge, spec)
+final class AppRouteDividers {
+  private var active = [MacRouteDivider]()
+
+  func appendStops(to views: inout [NSView], in window: NSWindow) {
+    for divider in active where divider.window === window { views.append(divider) }
   }
-  for divider in old { divider.removeFromSuperview() }
+
+  func retry() {
+    for divider in active { divider.retry() }
+  }
+
+  func sync(_ host: SessionView, _ snapshot: Snapshot) {
+    var old = active
+    let count = active.count
+    active = []
+    let visible = snapshot.entries.filter {
+      $0.modal_group == 0 && $0.column < 3 && host.routeRoots.visible.contains($0.node)
+    }
+    for entry in visible where entry.column < 2 {
+      guard let spec = macRouteDividers[entry.route], !snapshot.inert(entry.node),
+        let page = host.views[entry.node],
+        let next = visible.first(where: {
+          $0.outlet == entry.outlet && $0.column == entry.column + 1
+        })
+      else { continue }
+      let pane = page.convert(page.bounds, to: host)
+      let placement = host.placement(entry.outlet, in: snapshot)
+      let outlet = placement.parent.convert(placement.frame, to: host)
+      let rtl = host.userInterfaceLayoutDirection == .rightToLeft
+      let edge = rtl ? pane.minX : pane.maxX
+      let bottom = outlet.height > 0 ? outlet.maxY : host.bounds.maxY
+      guard pane.width > 0, pane.minY < bottom, edge > outlet.minX, edge < outlet.maxX else {
+        continue
+      }
+      // The inner list can shrink to its minimum when the outer divider moves.
+      var other = rtl ? outlet.maxX - pane.maxX : pane.minX - outlet.minX
+      if entry.column == 0
+        && visible.contains(where: { $0.outlet == entry.outlet && $0.column == 2 })
+      {
+        other += macRouteDividers[next.route]?.1 ?? host.views[next.node]?.frame.width ?? 0
+      }
+      let limit = MacPaneResize.width(
+        proposal: spec.2, total: outlet.width, other: other, min: spec.1, max: spec.2, reserve: 240)
+      let divider =
+        old.firstIndex { $0.route == entry.route }.map { old.remove(at: $0) } ?? MacRouteDivider()
+      active.append(divider)
+      divider.route = entry.route
+      divider.update(host, pane, edge, bottom, spec.0, spec.1...limit)
+    }
+    if !old.isEmpty || active.count != count { host.keyViewLoopDirty = true }
+    for divider in old { divider.removeFromSuperview() }
+  }
 }
 
 private final class MacRouteDivider: MacDividers {
@@ -38,18 +69,17 @@ private final class MacRouteDivider: MacDividers {
   private var pending: CGFloat?
 
   func update(
-    _ host: SessionView, _ pane: CGRect, _ edge: CGFloat, _ spec: (CGFloat, CGFloat, CGFloat)
+    _ host: SessionView, _ pane: CGRect, _ edge: CGFloat, _ bottom: CGFloat,
+    _ width: CGFloat, _ range: ClosedRange<CGFloat>
   ) {
-    initial = spec.0
+    initial = width
     current = pane.width
     direction = edge == pane.maxX ? 1 : -1
-    let maxWidth = MacPaneResize.width(
-      proposal: spec.2, total: host.bounds.width, other: 0, min: spec.1, max: spec.2, reserve: 240)
-    limits = spec.1...maxWidth
+    limits = range
     // A route can be just one line of text. Its divider spans the column.
     frame = CGRect(
       x: edge - Self.reach, y: pane.minY, width: 2 * Self.reach,
-      height: host.bounds.maxY - pane.minY)
+      height: bottom - pane.minY)
     if host.subviews.last !== self { host.addSubview(self, positioned: .above, relativeTo: nil) }
     setAccessibilityElement(true)
     setAccessibilityRole(.splitter)
@@ -57,7 +87,10 @@ private final class MacRouteDivider: MacDividers {
     setAccessibilityMinValue(limits.lowerBound)
     setAccessibilityMaxValue(limits.upperBound)
     setAccessibilityValue(current)
-    if let pending { resize(pending, duringApply: true) }
+  }
+
+  func retry() {
+    if let pending { resize(pending, retrying: true) }
   }
 
   override var acceptsFirstResponder: Bool { true }
@@ -79,6 +112,12 @@ private final class MacRouteDivider: MacDividers {
 
   override func keyDown(with event: NSEvent) {
     switch event.keyCode {
+    case 48:
+      if event.modifierFlags.contains(.shift) {
+        window?.selectKeyView(preceding: self)
+      } else {
+        window?.selectKeyView(following: self)
+      }
     case 123: resize(current - 16 * direction)
     case 124: resize(current + 16 * direction)
     default: super.keyDown(with: event)
@@ -88,12 +127,12 @@ private final class MacRouteDivider: MacDividers {
   override func accessibilityPerformIncrement() -> Bool { resize(current + 16) }
   override func accessibilityPerformDecrement() -> Bool { resize(current - 16) }
 
-  @discardableResult private func resize(_ proposal: CGFloat, duringApply: Bool = false) -> Bool {
+  @discardableResult private func resize(_ proposal: CGFloat, retrying: Bool = false) -> Bool {
     guard let host = superview as? SessionView, let session = host.session else { return false }
     let width = max(limits.lowerBound, min(limits.upperBound, proposal.rounded()))
     let result = macSetSplitWidth(session, route, UInt32(width))
     pending = result == -2 ? width : nil
-    if result > 0 && !duringApply { host.take() }
+    if result > 0 && !retrying { host.take() }
     return result >= 0
   }
 }

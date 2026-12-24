@@ -1,6 +1,8 @@
 import AppKit
 
-let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [1: (440, 390, 610)]
+let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [
+  1: (440, 390, 610), 3: (300, 220, 420),
+]
 
 struct Snapshot {
   struct Entry { var outlet = 0, modal_group = 0, column = 0, node: UInt32 = 1, route: UInt32 = 1 }
@@ -10,6 +12,7 @@ struct Snapshot {
 }
 
 @MainActor func macSetSplitWidth(_ host: SessionView, _ route: UInt32, _ width: UInt32) -> Int32 {
+  if host.queueFull { return -2 }
   precondition(route == 1)
   host.views[1]?.setFrameSize(NSSize(width: Int(width), height: 16))
   return 1
@@ -18,7 +21,15 @@ struct Snapshot {
 final class SessionView: NSView {
   var session: SessionView? { self }
   var routeRoots = Snapshot()
-  let views: [UInt32: NSView] = [1: NSView()]
+  let routeDividers = AppRouteDividers()
+  var queueFull = false
+  var keyViewLoopDirty = true
+  var outlet = CGRect(x: 0, y: 0, width: 1200, height: 600)
+  let views: [UInt32: NSView] = [1: NSView(), 2: NSView()]
+
+  func placement(_ id: Int, in snapshot: Snapshot) -> (parent: NSView, frame: CGRect) {
+    (self, outlet)
+  }
   let article = NSTextField(wrappingLabelWithString: String(repeating: "An article. ", count: 60))
 
   func take() {
@@ -26,7 +37,7 @@ final class SessionView: NSView {
     let width = bounds.width - x
     let size = article.sizeThatFits(NSSize(width: width, height: 600))
     article.frame = NSRect(x: x, y: 0, width: width, height: size.height)
-    syncMacRouteDividers(self, routeRoots)
+    routeDividers.sync(self, routeRoots)
   }
 }
 
@@ -72,6 +83,12 @@ struct RouteDividerTests {
     precondition(divider.accessibilityMinValue() as? CGFloat == 390)
     precondition(divider.accessibilityMaxValue() as? CGFloat == 610)
     check(440)
+    var stops = [NSView]()
+    host.routeDividers.appendStops(to: &stops, in: window)
+    precondition(stops == [divider])
+    host.nextKeyView = stops.first
+    window.selectKeyView(following: host)
+    precondition(window.firstResponder === divider)
     mouse(.leftMouseDown, 440)
     mouse(.leftMouseDragged, 200)
     check(390)
@@ -91,6 +108,33 @@ struct RouteDividerTests {
     }
     mouse(.leftMouseDown, 610, clicks: 2)
     check(440)
+    mouse(.leftMouseDown, 440)
+    host.queueFull = true
+    mouse(.leftMouseDragged, 480)
+    mouse(.leftMouseDragged, 530)
+    mouse(.leftMouseUp, 530)
+    check(440)
+    host.queueFull = false
+    host.routeDividers.retry()
+    precondition(host.views[1]?.frame.width == 530)
+    host.take()
+    check(530)
+    mouse(.leftMouseDown, 530, clicks: 2)
+    host.outlet.size = CGSize(width: 720, height: 430)
+    host.take()
+    precondition(divider.accessibilityMaxValue() as? CGFloat == 480, "outlet width")
+    precondition(divider.frame.maxY == 430, "outlet height")
+    host.outlet.size.width = 1000
+    host.routeRoots.entries[1].route = 3
+    host.routeRoots.entries.append(.init(column: 2, node: 3, route: 4))
+    host.routeRoots.visible.insert(3)
+    let inner = host.views[2]!
+    inner.frame = CGRect(x: 440, y: 0, width: 300, height: 430)
+    host.addSubview(inner)
+    host.take()
+    precondition(divider.accessibilityMaxValue() as? CGFloat == 540, "inner minimum")
+    let second = host.hitTest(NSPoint(x: 740, y: 200)) as? MacDividers
+    precondition(second?.accessibilityMaxValue() as? CGFloat == 320, "outer width")
     host.routeRoots.entries[0].route = 2
     host.take()
     precondition(divider.superview == nil)

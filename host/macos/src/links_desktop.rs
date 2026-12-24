@@ -74,8 +74,13 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         swift.push_str(include_str!("../swift/RouteDivider.swift"));
     } else {
         swift.push_str(
-            "@inline(__always) func syncMacRouteDividers(_: SessionView, _: Snapshot) {}\n\
-             @inline(__always) func macRouteDividerCursor(_: NSView?) -> NSCursor? { nil }\n",
+            r#"struct AppRouteDividers {
+  @inline(__always) func sync(_: SessionView, _: Snapshot) {}
+  @inline(__always) func appendStops(to _: inout [NSView], in _: NSWindow) {}
+  @inline(__always) func retry() {}
+}
+@inline(__always) func macRouteDividerCursor(_: NSView?) -> NSCursor? { nil }
+"#,
         );
     }
     if selected.archive_plan.wakelock {
