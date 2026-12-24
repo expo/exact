@@ -90,8 +90,10 @@ pub(crate) fn class_split(
         let Some(style) = StyleId::from_bit(b.id.into()) else {
             continue;
         };
-        let separate = pointer.binding(id.0) || crate::resource::link_color(plan, &b, tag);
-        if !separate
+        let pointer_owned = pointer.binding(id.0);
+        let link_color = crate::resource::link_color(plan, &b, tag);
+        if !pointer_owned
+            && !link_color
             && exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
             && !follows_animation(plan, site, style)
         {
@@ -101,16 +103,11 @@ pub(crate) fn class_split(
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             continue;
         }
-        if separate {
+        if link_color && !b.written {
             hoist = Hoist::None;
-        } else if hoist == Hoist::Site {
+        } else if !pointer_owned && hoist == Hoist::Site {
             hoist = Hoist::Prefix;
         }
-    }
-    if hoist == Hoist::Prefix
-        && (crate::mode::retained(plan) || exact_plan_kernel_helpers::bridge::tuples(plan) > 1)
-    {
-        hoist = Hoist::None;
     }
     (excluded, hoist)
 }
@@ -343,14 +340,21 @@ impl Sheet {
         self.current_doc += 1;
     }
 
-    /// Reserve four high bits for up to eight workers and the publication.
-    /// A vector of entries spans fewer than the remaining bits can address.
-    pub(crate) fn for_thread(&self, index: usize) -> Self {
+    /// Reserve high bits with a globally unique non-zero worker tag so nested parallel workers
+    /// never collide on token IDs.
+    pub(crate) fn for_thread(&self, _index: usize) -> Self {
+        static NEXT_TAG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+        let shift = usize::BITS / 2;
+        let mask = (1usize << (usize::BITS - shift)) - 1;
+        let mut tag = NEXT_TAG.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & mask;
+        if tag == 0 {
+            tag = 1;
+        }
         Self {
             enabled: self.enabled,
             mark: self.mark.clone(),
             slot: self.slot.clone(),
-            base: (index + 1) << (usize::BITS - 4),
+            base: tag << shift,
             ..Self::default()
         }
     }
@@ -359,10 +363,17 @@ impl Sheet {
     /// follow `doc_offset` documents, so its tokens resolve without rewriting.
     pub(crate) fn merge(&mut self, other: Self, doc_offset: usize) {
         self.enabled &= other.enabled;
+        let mut remap = Vec::with_capacity(other.entries.len());
         for (local, entry) in other.entries.into_iter().enumerate() {
             let docs = entry.docs.into_iter().map(|doc| doc_offset + doc);
             let id = self.record(&entry.css, entry.uses, docs);
+            remap.push(id);
             self.aliases.insert(other.base + local, id);
+        }
+        for (token, local_id) in other.aliases {
+            if let Some(&mapped) = remap.get(local_id) {
+                self.aliases.insert(token, mapped);
+            }
         }
         self.current_doc = self.current_doc.max(doc_offset + other.current_doc);
     }
@@ -371,10 +382,17 @@ impl Sheet {
         self.aliases.get(&token).copied().unwrap_or(token)
     }
 
+    /// True when `css` declares the `direction:` property (not `flex-direction:`).
+    /// Needed so `inline_insets`'s `[style*='direction:...']` selector still matches.
+    fn has_direction_prop(css: &str) -> bool {
+        css.starts_with("direction:") || css.contains(";direction:")
+    }
+
     fn intern(&mut self, css: &str) -> Option<usize> {
         if !self.enabled
             || css.is_empty()
             || css.contains("revert-layer")
+            || Self::has_direction_prop(css)
             || css.contains(&self.mark)
         {
             return None;
@@ -491,7 +509,7 @@ impl Sheet {
                         .attr(kind, &normalized, census.css_sheet_used.as_mut())
                 };
                 match (share, hoist, live_styles.is_empty()) {
-                    (true, Hoist::Site, true) => {
+                    (true, Hoist::Site | Hoist::Prefix, true) => {
                         attrs.push(attr(b'J'));
                         return;
                     }
@@ -932,5 +950,30 @@ mod tests {
             !live_html.contains(";\"+\""),
             "adjacent static JS style literals must be folded"
         );
+    }
+
+    #[test]
+    fn direction_guard_allows_flex_direction_and_nested_worker_merge_remaps_aliases() {
+        assert!(Sheet::has_direction_prop("direction:rtl;"));
+        assert!(Sheet::has_direction_prop("display:flex;direction:ltr;"));
+        assert!(!Sheet::has_direction_prop("flex-direction:column;display:flex;"));
+
+        let mut root = Sheet {
+            enabled: true,
+            mark: "&".into(),
+            slot: "&S&".into(),
+            ..Sheet::default()
+        };
+        let mut outer = root.for_thread(0);
+        let mut inner = outer.for_thread(0);
+        let inner_tok = inner.intern("flex-direction:column;display:flex;").unwrap();
+        let outer_tok = outer.intern("padding:12px;").unwrap();
+        outer.merge(inner, 0);
+        root.merge(outer, 0);
+        assert_eq!(
+            root.entries[root.entry_id(inner_tok)].css.as_ref(),
+            "flex-direction:column;display:flex;"
+        );
+        assert_eq!(root.entries[root.entry_id(outer_tok)].css.as_ref(), "padding:12px;");
     }
 }

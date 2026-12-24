@@ -1234,11 +1234,15 @@ fn open(
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
-        page.html
-            .push_str(&census.css_sheet.html_prefix_attr(&static_css));
-        page.html
-            .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
-        page.html.push('"');
+        if dyn_css.is_empty() {
+            page.html.push_str(&census.css_sheet.html_attr(&static_css));
+        } else {
+            page.html
+                .push_str(&census.css_sheet.html_prefix_attr(&static_css));
+            page.html
+                .push_str(&styles::html_css(&dyn_css, styles::HtmlCss::Attribute));
+            page.html.push('"');
+        }
     } else if !css.is_empty() {
         if share && hoist == Hoist::Site {
             page.html.push_str(&census.css_sheet.html_attr(&css));

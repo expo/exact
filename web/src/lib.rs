@@ -567,6 +567,7 @@ fn prepare_inner(
         census.pointer = viewport_pointer::lower(&mut compiled);
         if !options.development && census.embed.is_none() {
             census.pointer.lower_sizes(&mut compiled);
+            census.pointer.lower_media_styles(&compiled);
         }
         grouped
     } else {
