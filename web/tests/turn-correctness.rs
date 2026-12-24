@@ -1068,8 +1068,9 @@ fn with_fixed_module_names(root: &Path, file: &str) -> String {
             let name = name.strip_suffix(".js")?.to_owned();
             // The integrity of a module spells the same digest in the other base64 alphabet.
             let integrity = name.replace('-', "+").replace('_', "/");
-            html.find(&name)?;
-            Some((html[map..].find(&name), name, integrity))
+            let place = |text: &str| text.find(&name).or_else(|| text.find(&integrity));
+            place(&html)?;
+            Some((place(&html[map..]), name, integrity))
         })
         .collect();
     modules.sort();
