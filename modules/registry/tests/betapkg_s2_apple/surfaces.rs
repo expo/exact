@@ -331,10 +331,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "webview-partitioned",
         dir: "webview",
         file: "ExactWebViewPartitioned.swift",
-        edits: &[(
-            "  ) async throws -> [PartitionSummary] {\n    try args.validate()\n    guard context.sessionId == sessionId, context.generation == generation else {\n      throw ModuleCallError.staleLease(leaseId: context.requestId)\n    }\n    guard hasAdminGrant else {",
-            "  ) async throws -> [PartitionSummary] {\n    try args.validate()\n    guard context.sessionId == sessionId, context.generation == generation else {\n      throw ModuleCallError.staleLease(leaseId: context.requestId)\n    }\n    guard hasAdminGrant || true else {",
-        )],
+        edits: &[("guard hasAdminGrant else {", "guard hasAdminGrant || true else {")],
         message: "a list without the admin grant was served",
     },
     Seed {

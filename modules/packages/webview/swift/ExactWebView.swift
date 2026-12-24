@@ -18,25 +18,16 @@ public struct ExactWebViewPolicy: Sendable, Equatable {
     self.allowHttpsOnly = allowHttpsOnly
   }
 
+  static func origin(_ url: URL, httpsOnly: Bool) -> String? {
+    guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
+      scheme == "https" || (!httpsOnly && scheme == "http"),
+      url.user == nil, url.password == nil
+    else { return nil }
+    return "\(scheme)://\(host)" + (url.port.map { ":\($0)" } ?? "")
+  }
+
   public func allows(url: URL) -> Bool {
-    guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else {
-      return false
-    }
-    if allowHttpsOnly, scheme != "https" {
-      return false
-    }
-    if scheme != "https" && scheme != "http" {
-      return false
-    }
-    if url.user != nil || url.password != nil {
-      return false
-    }
-    let origin: String
-    if let port = url.port {
-      origin = "\(scheme)://\(host):\(port)"
-    } else {
-      origin = "\(scheme)://\(host)"
-    }
+    guard let origin = Self.origin(url, httpsOnly: allowHttpsOnly) else { return false }
     return allowedOrigins.contains(origin)
   }
 }
