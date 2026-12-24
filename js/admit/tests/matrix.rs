@@ -26,6 +26,12 @@ fn seeded_native_intl_distinguishes_type_names_and_runtime_values() {
 fn seeded_finite_keys_keep_locale_requirements() {
     for (src, formatter) in [
         ("d[date ? 'toLocaleDateString' : 'toLocaleTimeString']('en-US')", "toLocaleDateString"),
+        ("const k = flag ? 'toLocaleString' : 'toString'; n[k]!()", "toLocaleString"),
+        ("const k = 'toLocaleString'; (n[k] as () => string)()", "toLocaleString"),
+        ("const k = 'toLocaleString'; (<() => string>n[k])()", "toLocaleString"),
+        ("const k = 'toLocaleString'; (n[k] satisfies () => string)()", "toLocaleString"),
+        ("const k = 'toLocaleString'; (n[k]<string>)()", "toLocaleString"),
+        ("const k = 'toLocaleString'; (n?.[k]!)()", "toLocaleString"),
         (r#"const m = "toLoc\u0061leString"; d[m]()"#, "toLocaleString"),
         ("function f(m) { return d[m]() } f('other'); f('toLocaleString')", "toLocaleString"),
         ("function f() { let m = 'other'; function set() { m = 'toLocaleTimeString' } return d[m]() }", "toLocaleTimeString"),
@@ -33,7 +39,7 @@ fn seeded_finite_keys_keep_locale_requirements() {
         let bundle = Bundle::new(src);
         let (used, required) = bundle.intl();
         assert!(used, "{src}");
-        let finding = required.unwrap();
+        let finding = required.expect(src);
         assert_eq!(finding.symbol, formatter);
         assert!(finding.reason.contains("formatDate"));
         assert_eq!(check_standalone(src, Default::default()).unwrap_err(), *finding);
@@ -44,6 +50,8 @@ fn seeded_finite_keys_keep_locale_requirements() {
             true,
         ),
         ("const m = 'toLocaleString'; d[m]", true),
+        ("const m = 'toLocaleString'; use(d[m]!)", true),
+        ("const m = 'toLocaleString'; d[m]!.other()", true),
         ("const m = 'toLocaleString'; d[left ? 'a' : 'b']()", false),
     ] {
         assert_eq!(Bundle::new(src).intl(), (used, None), "{src}");

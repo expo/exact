@@ -288,17 +288,29 @@ fn intl_property(name: &str) -> IntlUse {
     }
 }
 
+fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
+    let nodes = semantic.nodes();
+    loop {
+        match nodes.parent_kind(id) {
+            AstKind::ParenthesizedExpression(_)
+            | AstKind::ChainExpression(_)
+            | AstKind::TSAsExpression(_)
+            | AstKind::TSSatisfiesExpression(_)
+            | AstKind::TSInstantiationExpression(_)
+            | AstKind::TSNonNullExpression(_)
+            | AstKind::TSTypeAssertion(_) => id = nodes.parent_id(id),
+            AstKind::CallExpression(call) => return call.callee.node_id() == id,
+            _ => return false,
+        }
+    }
+}
+
 /// The manifest records possible uses. Only a runtime dependency on the
 /// missing provider prevents the native app carrier from running a bundle.
 fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals: &mut Locals) {
     let nodes = semantic.nodes();
     let scopes = semantic.scoping();
     for node in nodes.iter() {
-        let parent = || {
-            nodes
-                .ancestor_kinds(node.id())
-                .find(|kind| !matches!(kind, AstKind::ParenthesizedExpression(_)))
-        };
         let symbol = match node.kind() {
             AstKind::IdentifierReference(id) if id.name == "Intl" => {
                 let Some(reference) = id.reference_id.get() else {
@@ -313,7 +325,9 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                     continue;
                 }
                 locals.uses_intl = true;
-                let parent = parent();
+                let parent = nodes
+                    .ancestor_kinds(node.id())
+                    .find(|kind| !matches!(kind, AstKind::ParenthesizedExpression(_)));
                 if matches!(parent, Some(AstKind::UnaryExpression(op)) if op.operator == UnaryOperator::Typeof)
                 {
                     continue;
@@ -342,10 +356,7 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                 match usage {
                     IntlUse::Formatter(i) => {
                         locals.uses_intl = true;
-                        let Some(AstKind::CallExpression(call)) = parent() else {
-                            continue;
-                        };
-                        if call.callee.get_inner_expression().span() != node.span() {
+                        if !directly_called(semantic, node.id()) {
                             continue;
                         }
                         FORMATTERS[i as usize].to_owned()

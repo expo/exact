@@ -140,9 +140,11 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
 Native app builds check the emitted module for uses of `Intl` (LLP 1172.005 E14).
 The stateless app carrier has no locale catalogue. Before emitting app bytecode,
 reject reads of the global and direct calls to `toLocaleString`, `toLocaleDateString`
-and `toLocaleTimeString`. Apply the same checks to every name a computed key
-can select (LLP 1192.000 D1). Name the use and point to Contract's `formatNumber` and
-`formatDate`. Apply the same rule to standalone test entries. A local binding
+and `toLocaleTimeString`. For a finite choice of literal keys proved under
+LLP 1192.000 D1, check each alternative. Parentheses, optional chaining and
+erased TypeScript assertions preserve a direct call such as `n[k]!()`.
+Name the use and point to Contract's `formatNumber` and `formatDate`.
+Apply the same rule to standalone test entries. A local binding
 named `Intl` and a bare `typeof Intl` probe need no catalogue. Reading
 `typeof Intl.NumberFormat` evaluates `Intl` and requires it.
 
