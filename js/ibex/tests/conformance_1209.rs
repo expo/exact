@@ -903,7 +903,9 @@ fn seeded_package_effects_match_the_active_grants() {
         } else {
             r#""""#
         };
-        let module = package(&source.replace("AT_INIT", start)).with_grants(StatelessGrants::BOTH);
+        let module = package(&source.replace("AT_INIT", start))
+            .with_grants(StatelessGrants::BOTH)
+            .confined_stateless();
         for grants in [
             StatelessGrants::default(),
             StatelessGrants::CLOCK,

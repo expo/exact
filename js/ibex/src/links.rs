@@ -1,7 +1,6 @@
 //! Native prelude selection for a fixed app module. A host that accepts
 //! replacement bytecode keeps the full prelude.
 
-use exact_js_api::StatelessGrants;
 use exact_plan::code_links::{NO_DIGEST, NO_URL};
 use ibex_bc::decode::{decode_inst, DecodedOp};
 use ibex_bc::verify_module_header;
@@ -22,9 +21,9 @@ pub fn for_module(ibc: &[u8]) -> String {
 }
 
 fn bindings(ibc: &[u8]) -> Option<(bool, bool)> {
-    let view = verify_module_header(ibc).ok()?;
-    let trailer = ibc.get(crate::ibc_end(&view)?..)?;
-    let crypto = StatelessGrants::decode(trailer)?.0.crypto_random;
+    let module = crate::verified_module(ibc).ok()?;
+    let view = verify_module_header(module.ibc).ok()?;
+    let crypto = module.grants.crypto_random;
     let mut url = false;
     let mut digest = false;
     for i in 0..view.header.num_strings {

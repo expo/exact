@@ -188,6 +188,7 @@ impl IbexActorRuntime {
     ) -> Result<(), RuntimeFault> {
         let engine = self.engine.as_mut().unwrap();
         engine.check_engine_and_format(module.module())?;
+        crate::check_profile(&module.module().bytes, None)?;
         let config = carrier.map_or(&self.config, |app| app.engine().config());
         if let Some(realm) = &self.realm {
             if !module.matches(&realm.module) || *config != engine.config {
@@ -490,6 +491,9 @@ impl IbexActorRuntime {
             });
         }
         let engine = self.engine.as_mut().unwrap();
+        if self.mode == ExecutionMode::BuildBake {
+            crate::check_profile(&module.bytes, None)?;
+        }
         let outcome = engine.call_stateless(module, export, args, signature)?;
         if self.mode == ExecutionMode::BuildBake
             && (outcome.entropy_draws > 0 || outcome.clock_reads > 0)

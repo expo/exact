@@ -87,6 +87,7 @@ impl IbexAppCarrier {
 
     /// Open a carrier from a decoded [`Plan`] and precompiled `ibc_bytes`.
     pub fn from_plan(plan: Plan, ibc_bytes: Vec<u8>, config: EngineConfig) -> Result<Self, String> {
+        crate::check_profile(&ibc_bytes, Some(&config)).map_err(|e| e.to_string())?;
         verify_ibc_bytes(&ibc_bytes).map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();
         let mut shapes = PlanShapes::new(&plan);

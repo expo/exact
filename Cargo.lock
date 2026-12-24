@@ -2749,6 +2749,7 @@ dependencies = [
  "exact-engine-api",
  "exact-js-value",
  "exact-plan",
+ "sha2 0.10.9",
 ]
 
 [[package]]
