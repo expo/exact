@@ -190,13 +190,36 @@ extension NavigationChecks {
       guard await toggleBanner("Show banner", on: form, open: true) else {
         return check(false, "sheet banner did not reopen")
       }
-      press("Dismiss form")
-      guard await waitUntil({ ready(root) && root?.presentedViewController == nil }) else {
-        return check(false, "form did not close")
+      press("Pick")
+      guard await waitUntil({ ready(form.presentedViewController) && shows("Picking") }) else {
+        return check(false, "missing picker before form dismissal")
       }
+      // The app removes the route while the provider still covers it.
+      button("Dismiss form")?.sendActions(for: .touchUpInside)
+      guard
+        await waitUntil({
+          ready(root) && root?.presentedViewController == nil && !shows("Picking")
+        })
+      else { return check(false, "form or picker stayed open") }
       check(
         await toggleBanner("Banner", on: root, open: true),
         "dismissed form kept the banner open")
+      check(!shows("late"), "retired picker delivered a reply")
+      press("Banner")
+      press("Open form")
+      guard await waitUntil({ ready(root?.presentedViewController) && shows("Root refused") }),
+        let next = root?.presentedViewController as? UINavigationController,
+        let page = next.topViewController, let presentation = next.presentationController,
+        await toggleBanner("Show banner", on: next, open: true), let pick = button("Pick")
+      else { return check(false, "missing banner before native dismissal") }
+      // A Back handler can leave the scene unchanged.
+      var dismissed = false
+      host.backSink = { _ in dismissed = true }
+      host.presentationControllerWillDismiss(presentation)
+      next.dismiss(animated: false) { host.presentationControllerDidDismiss(presentation) }
+      check(await waitUntil { dismissed }, "native dismissal did not report Back")
+      check(!pick.isDescendant(of: page.view), "native dismissal kept the banner mounted")
+      host.backSink = nil
     }
   }
 }

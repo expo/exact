@@ -776,6 +776,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     modals.order.removeAll { $0 == group }
     modals.reportedBounds.removeValue(forKey: group)
     let outlet = modals.outlets.removeValue(forKey: group) ?? 0
+    #if ALERTS
+      dialogues.reconcilePresented(report: true)
+    #endif
     guard let current = modalEntryGroups().last, current.group == group,
       let root = current.entries.first, owner.visit == root.visit, root.node == owner.node,
       snapshot?.node(owner.node)?.generation == owner.generation

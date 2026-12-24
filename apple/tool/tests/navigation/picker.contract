@@ -84,4 +84,4 @@ component App:
               button "Close" commandfor="editor" command="close"
       column id="banner" popover="manual" position="absolute" top=180 left=0 right=0 background-color="white" padding=16:
         button "Pick" press=attach
-        text outcome
+        text (pending(result) ? "Picking" : outcome)

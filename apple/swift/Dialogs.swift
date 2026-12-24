@@ -126,7 +126,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     if retiring { noteRetiredPresentation() }
     return item
   }
-  private func reconcilePresented(report: Bool = false) {
+  func reconcilePresented(report: Bool = false) {
     guard !presented.isEmpty else { return }
     let live = Set(rawChain().map(\.0))
     let detached = presented.filter { id, _ in
