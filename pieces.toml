@@ -559,6 +559,7 @@ grow = [
   [39, "Hostless tests catch a lost key when focus moves before a reply arrives."],
   [14, "The command that creates or installs a local module checks the app's manifest through the handle that locks it and replaces it by a rename, which is what lets app authors use it on Windows."],
   [7, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
+  [9, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
 ]
 
 [[piece]]
@@ -3759,6 +3760,7 @@ grow = [
   [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
   [369, "Android apps share one locked library runtime and package only the features, queries, metadata and private activities they approve."],
   [6, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
+  [133, "Direct Android APKs carry the app’s version and build number, and Android checks, build plans and signed package verification enforce the same values before publication."],
 ]
 
 [[piece]]
