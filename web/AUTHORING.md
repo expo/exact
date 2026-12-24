@@ -83,7 +83,7 @@ Keep route paths, redirect sources and `web_entries` outside the directories and
 
 ## Routes with parameters
 
-A route with a parameter without static `pages=` publishes one HTML shell for the entire pattern. For a matching address such as `/entries/one`, use `routes.json` to find the shell and serve it with HTTP status 200. The browser uses the requested address to render the route.
+A route with a parameter without static `pages=` publishes one HTML shell for the entire pattern. For a matching address such as `/entries/one`, use `routes.json` to find the shell and serve it with HTTP status 200. The browser uses the requested address to render the route. If one document serves every path, a single stack can [slide between pages](REFERENCE.md#slide-between-pages-in-one-document) on push, Back and Forward.
 
 ```contract
 routes nav:
@@ -105,46 +105,6 @@ component App:
 - **Reserved literals.** See [overlapping routes](REFERENCE.md#overlapping-routes) for when to set `web_routes.reserved_literals`, how to order the routes and which arguments `path()` accepts.
 - **Static page sets.** To prerender one document per slug, declare `render=build pages=<expr>` on a route with one parameter. The expression returns a `string[]` at build time. For example, load `data items: Item[] from "./items.json"` and write `pages=items.map(i => i.slug)`. The app can list up to 32,768 pages on one route or across several routes. Literal routes do not count. Pages that need no live bindings ship without script. Unlisted slugs fall through to `404.html`, and `--previous` builds require a `redirect` before removing a published slug. The `"web_host": "exact-path"` setting accepts static page sets and refuses external `pages=source(...)` calls and open parameterized routes.
 - **Build-time data.** Declare a finite list of URLs in `web.url_states` and map request URLs to response files in `web.snapshots`. See the [snapshot example](../apps/web-fixture/products) and the [URL snapshots guide](REFERENCE.md#url-snapshots).
-
-## Slide between pages in one document
-
-For a web app with a single stack, set `web_routes` in the web app’s `app.json`.
-
-```json
-{
-  "app": {"id": "dev.exact.pages", "name": "Pages"},
-  "web_routes": {"client_shell": true, "transition": "slide"}
-}
-```
-
-Serve the generated `index.html` at every route and serve the files under `assets/` at their own paths. Keep each navigation press to a single router write. This example slides Detail in from the right and slides its snapshot out on Back. The browser can show the snapshot even after the app releases the visit.
-
-```contract
-routes nav:
-  home "/":
-    detail "/detail"
-
-component App:
-  action showDetail(url: string):
-    nav = push(nav, url)
-  action returnHome:
-    nav = back(nav)
-  view:
-    main navigationKey=top(nav).id.toString() width="100%" height="100%":
-      for entry in stack(nav) key=entry.id:
-        if entry.name == "home":
-          column navigationKey=entry.id.toString() position="absolute" inset=0 background-color="light-dark(#114488, #113355)":
-            h1 "Home"
-            button "Open" press=showDetail("/detail")
-        if entry.name == "detail":
-          column navigationKey=entry.id.toString() position="absolute" inset=0 background-color="light-dark(#ffaa33, #774400)" testId="detail":
-            h1 "Detail"
-            button "Return" press=returnHome
-```
-
-Browser Back and Forward play the same 280 ms slide when they remove or add one visit. A new navigation can interrupt it. The browser suspends pointer hits on the captured page during the slide. Turning on reduced motion ends a running slide and skips new ones. Browsers without typed view transitions change pages immediately.
-
-Use one standalone client stack without tabs, splits or modal routes. Document loads, links and actions that also change other state keep their usual behavior. Omit `transition` for native targets or to publish without the slide script and CSS.
 
 ## When a page ships script
 
