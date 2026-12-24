@@ -259,7 +259,7 @@ open class TextMeasurer(
     }
 
     private fun newPaint(size: Float, face: Typeface, tabularNums: Boolean, spacing: Float) =
-        LabelPaint(density).also {
+        LabelPaint(TextPaint.ANTI_ALIAS_FLAG).also {
             it.textSize = size * density
             it.typeface = face
             if (tabularNums) it.fontFeatureSettings = "tnum"
@@ -333,7 +333,7 @@ open class TextMeasurer(
     ) {
         val entry = measuredPaint(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val paint = entry.paint
-        val pitch = if (lineHeight == 0f) paint.normalLine else lineHeight
+        val pitch = if (FONT_LINES && lineHeight == 0f) paint.normalLine(density) else lineHeight
         val width = if (maxWidth.isFinite() && maxWidth <= 1e6f) ceil(maxWidth.coerceAtLeast(0f) * density).toInt() else Int.MAX_VALUE
         if (text.indexOf('\n') < 0) {
             val natural = plainLineWidth(text, shortLine, paint::measureText) { chars, n ->
@@ -352,11 +352,13 @@ open class TextMeasurer(
         measureLines(text, paint, width, pitch, maxLines, out)
     }
 
-    internal open fun normalLine(text: CharSequence, paint: LabelPaint): Float = paint.normalLine
+    /** The paint whose normal line every line of the text takes, or null for each run's own metrics. */
+    internal open fun linePaint(text: CharSequence, paint: LabelPaint): LabelPaint? = paint
 
     internal fun layout(
         text: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int,
         align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 1,
+        linePaint: TextPaint = paint,
     ): StaticLayout {
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx.coerceAtLeast(1))
             .setAlignment(align)
@@ -367,7 +369,7 @@ open class TextMeasurer(
         }
         if (lineHeight.isFinite() && lineHeight > 0f) {
             val pitch = (lineHeight * density).roundToInt()
-            val natural = paint.layoutAdvancePx(pitch)
+            val natural = linePaint.layoutAdvancePx(pitch)
             if (natural > 0) builder.setLineSpacing((pitch - natural).toFloat(), 1f)
         }
         return builder.build()
@@ -375,10 +377,12 @@ open class TextMeasurer(
 
     protected fun measureLines(
         content: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int, out: FloatArray,
+        linePaint: TextPaint = paint,
     ) {
         val fm = paint.fontMetrics
         // JNI uses the sign bit of the line limit to request an alphabetic end edge.
-        val layout = layout(content, paint, widthPx, lineHeight, if (TEXT_BOX) maxLines and Int.MAX_VALUE else maxLines)
+        val limit = if (TEXT_BOX) maxLines and Int.MAX_VALUE else maxLines
+        val layout = layout(content, paint, widthPx, lineHeight, limit, linePaint = linePaint)
         var widest = 0f
         for (i in 0 until layout.lineCount) {
             val lw = layout.getLineWidth(i)
@@ -399,27 +403,12 @@ open class TextMeasurer(
             out,
         )
         if (TEXT_BOX && maxLines < 0 && layout.lineCount > 0) {
-            val shift = lineLeadingShiftPx(fm.ascent, fm.descent, lineHeight * density)
+            // A paragraph of several runs draws without the shift.
+            val shift = if (content is android.text.Spanned) 0f else lineLeadingShiftPx(fm.ascent, fm.descent, lineHeight * density)
             out[1] = (layout.getLineBaseline(layout.lineCount - 1) + shift) / density
             out[2] = clampBaseline((firstBaseline + shift) / density, out[1])
         }
     }
-}
-
-class LabelPaint(private val scale: Float) : TextPaint(ANTI_ALIAS_FLAG) {
-    // Android leaves a font's line gap out of its lines. Labels in such a font
-    // use this height in place of an authored one. Other fonts have no value (0).
-    internal var normalLine = -1f
-        get() {
-            if (field < 0f) field = normalLineHeight(fontMetrics, scale)
-            return field
-        }
-        private set
-}
-
-internal fun normalLineHeight(metrics: Paint.FontMetrics, density: Float): Float {
-    fun dp(px: Float) = (px / density).roundToInt()
-    return if (metrics.leading > 0f) (dp(-metrics.ascent) + dp(metrics.descent) + dp(metrics.leading)).toFloat() else 0f
 }
 
 internal fun TextPaint.layoutAdvancePx(pitch: Int): Int {

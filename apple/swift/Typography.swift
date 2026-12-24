@@ -10,7 +10,7 @@ func typographyBaseline(_ font: UIFont, _ height: CGFloat?) -> CGFloat {
 }
 
 // The system fonts have no line gap. Apps with other fonts link the concrete overloads.
-@inline(__always) func normalLineHeight(_: some UIFont) -> CGFloat? { nil }
+@inline(__always) func normalLineHeight(_: @autoclosure () -> some UIFont) -> CGFloat? { nil }
 @inline(__always) func normalLineHeight(_: some NSAttributedString) -> CGFloat? { nil }
 
 func lineAttributes(

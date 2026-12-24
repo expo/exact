@@ -85,7 +85,8 @@ private final class TextBoxLabel: TypographyLabel {
   // The scene rounds heights to 1/64 point. Recover a complete line when
   // that rounding alone would make UILabel drop the last one.
   let restored = max(0, box.height - padding + cuts.top + cuts.bottom)
-  let unit = height ?? (1 / max(1, label.traitCollection.displayScale))
+  let unit =
+    height ?? normalLineHeight(label.font) ?? (1 / max(1, label.traitCollection.displayScale))
   let complete = unit > 0 ? (restored / unit).rounded() * unit : restored
   let drawn = abs(complete - restored) <= 1.0 / 64 ? complete : restored
   return CGRect(x: box.minX, y: box.minY - cuts.top, width: box.width, height: drawn + padding)

@@ -87,17 +87,14 @@ fn every_run_reaches_the_c_callback() {
 unsafe extern "C" fn offer(
     _: *const MeasureRun,
     _: usize,
-    _paragraph: *const MeasureParagraph,
+    paragraph: *const MeasureParagraph,
     _: *const u8,
     _: usize,
     width: f32,
     out: *mut Metrics,
 ) {
     (*out).width = width;
-    #[cfg(exact_native)]
-    {
-        (*out).height = (*_paragraph).field as f32;
-    }
+    (*out).height = (*paragraph).field as f32;
 }
 
 #[test]
@@ -130,7 +127,6 @@ fn intrinsic_offers_survive_the_styled_callback() {
     }
 }
 
-#[cfg(exact_native)]
 #[test]
 fn measurement_names_the_kind_of_editor() {
     let base = TextStyle::initial();

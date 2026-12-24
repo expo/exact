@@ -41,7 +41,7 @@ fn style(
 
 fn fill_styled(
     r: &Measurement<'_>,
-    _field: u32,
+    field: u32,
     mut push_run: impl FnMut(MeasureRun),
     mut push: impl FnMut(&str) -> (u32, u32),
 ) -> (MeasureParagraph, f32) {
@@ -68,8 +68,7 @@ fn fill_styled(
         hyphens: p.hyphens as u32,
         trim: p.text_box_trim as u32,
         edge: p.text_box_edge as u32,
-        #[cfg(exact_native)]
-        field: _field,
+        field,
     };
     use exact_scene::text::AxisOffer::{Definite, MaxContent, MinContent};
     use exact_schema::WhiteSpace::{Nowrap, Pre};
@@ -89,11 +88,9 @@ impl StyledPlatform for PlatformStyledMeasure {
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
         self.request(r, 0)
     }
-    #[cfg(exact_native)]
     fn measure_single_line_field(&self, r: &Measurement<'_>) -> Metrics {
         self.request(r, 1)
     }
-    #[cfg(exact_native)]
     fn measure_field(&self, r: &Measurement<'_>) -> Metrics {
         self.request(r, 2)
     }

@@ -11,6 +11,8 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.TypedValue
 import android.view.View.MeasureSpec
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -44,6 +46,60 @@ internal fun checkRunBackground(draw: CanvasPrimitives) {
     bitmap.recycle()
 }
 
+private class Run(val text: String, val size: Float = 32f, val family: Int = 8, val weight: Int = 400)
+
+/** Paragraphs whose runs share a line of 48 dp keep it in measurement and drawing. Others keep the platform's lines. */
+internal fun checkParagraphs(draw: CanvasPrimitives, measurer: PlanTextMeasurer, density: Float, failures: MutableList<String>) {
+    val shared = listOf(Run("One two "), Run("three four", weight = 600))
+    val mixed = listOf(Run("One two "), Run("three four", 20f))
+    for ((runs, size) in listOf(shared to 32f, shared to 16f, mixed to 32f)) for (clamp in listOf(0, 2)) {
+        val scene = SceneState()
+        val label = SceneNode(1).apply {
+            kind = KIND_TEXT
+            fontSize = size
+            fontFamily = 8
+            maxLines = clamp
+            textFlags = 128 // end the last line in an ellipsis
+            children = IntArray(runs.size) { it + 2 }
+        }
+        val records = ByteBuffer.allocate(runs.size * 18).order(ByteOrder.LITTLE_ENDIAN)
+        var end = 0
+        runs.forEachIndexed { index, run ->
+            scene.nodes[index + 2] = SceneNode(index + 2).apply {
+                kind = KIND_TEXT
+                parentId = 1
+                text = run.text
+                fontSize = run.size
+                fontFamily = run.family
+                fontWeight = run.weight
+            }
+            end += run.text.length
+            records.putInt(end).putFloat(run.size).putShort(run.weight.toShort()).putShort(run.family.toShort())
+                .put(0).put(0).putFloat(0f)
+        }
+        val text = runs.joinToString("") { it.text }
+        fun height(limit: Int, lineHeight: Float = 0f, parent: Float = size) = FloatArray(3).also {
+            measurer.measureRuns(text, parent, 400, 8, false, lineHeight, 0f, false, 110f, limit, it, records.array())
+        }[1]
+
+        draw.drawParagraph(null, scene, label, 110 * density, Color.BLACK)
+        val layout = checkNotNull(label.cachedLayout)
+        val baselines = (0 until layout.lineCount).map { layout.getLineBaseline(it) }
+        val name = "density=$density paragraph of ${runs.map { it.size }} in $size clamped to $clamp"
+        if (runs === shared) {
+            val lines = if (clamp == 0) 4 else clamp
+            val steps = baselines.zipWithNext { a, b -> b - a }.toSet()
+            if (baselines.size != lines || steps != setOf((48 * density).roundToInt())) failures.add("$name drew $baselines")
+            val authored = height(clamp, 48f, 32f)
+            if (height(clamp) != authored) failures.add("$name measured ${height(clamp)}, authored $authored")
+        } else if (layout.spacingAdd != 0f || height(clamp) != ceil(layout.height / density)) {
+            failures.add("$name measured ${height(clamp)}, drew ${layout.height} px spaced by ${layout.spacingAdd}")
+        }
+        val trimmed = height(clamp or Int.MIN_VALUE)
+        if (trimmed != baselines.last() / density) failures.add("$name trimmed at $trimmed, drew $baselines")
+    }
+}
+
 class LineHeightTest : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         Native.ensureLoaded()
@@ -58,7 +114,10 @@ class LineHeightTest : Instrumentation() {
                 val scene = measure(plan, measurer)
                 val nodes = scene.nodes.values.filter { it.kind == KIND_TEXT || it.kind == KIND_FIELD }
                 check(nodes.size == 19)
-                if (registry != null) checkNormalLines(draw, nodes, density, failures)
+                if (registry != null) {
+                    checkNormalLines(draw, nodes, density, failures)
+                    checkParagraphs(draw, measurer, density, failures)
+                }
                 for (node in nodes.filter { ' ' in it.text }) {
                     val paint = measurer.drawPaintFor(node, if (node.hasTextColor) node.textColor else Color.BLACK)
                     val metrics = paint.fontMetricsInt
@@ -68,7 +127,7 @@ class LineHeightTest : Instrumentation() {
                     val frame = (node.height * density).roundToInt()
                     val width = node.width * density
                     val field = node.kind == KIND_FIELD
-                    val line = if (node.lineHeight > 0f || field) node.lineHeight else paint.normalLine
+                    val line = if (node.lineHeight > 0f || field) node.lineHeight else paint.normalLine(density)
                     val pitch = if (line > 0f) (line * density).roundToInt() else natural
                     val tight = pitch < natural
                     val lines = node.text.count { it == ' ' } + 1

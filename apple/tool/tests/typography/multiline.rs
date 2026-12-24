@@ -17,6 +17,10 @@ fn repo_root() -> PathBuf {
 }
 
 fn compile_swift(files: &[&Path], out_bin: &Path) {
+    compile_swift_with(&["TYPOGRAPHY", "NATIVE_HINTS"], files, out_bin);
+}
+
+fn compile_swift_with(flags: &[&str], files: &[&Path], out_bin: &Path) {
     let sdk_out = Command::new("xcrun")
         .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
         .output()
@@ -37,11 +41,8 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         format!("{arch}-apple-ios16.0-simulator"),
         "-swift-version".to_owned(),
         "5".to_owned(),
-        "-D".to_owned(),
-        "TYPOGRAPHY".to_owned(),
-        "-D".to_owned(),
-        "NATIVE_HINTS".to_owned(),
     ];
+    args.extend(flags.iter().map(|flag| format!("-D{flag}")));
     for file in files {
         if file.extension().is_some_and(|ext| ext == "h") {
             args.push("-import-objc-header".to_owned());
@@ -60,6 +61,9 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[path = "line_gap.rs"]
+mod line_gap;
 
 const HARNESS: &str = r#"
 import CoreText
@@ -116,6 +120,7 @@ struct ExactSceneMeasureParagraph {
   var hyphens: UInt32 = 0
   var trim: UInt32 = 0
   var edge: UInt32 = 0
+  var field: UInt32 = 0
 }
 enum SceneKernelDirection: UInt32 { case ltr = 0, rtl = 1 }
 enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
@@ -879,7 +884,6 @@ struct MultilineLineHeightMain {
     descenders()
     tallerBoxes()
     naturalHeights()
-    lineGap()
     preformattedPath()
     textBoxes()
     groupedParagraphs()
@@ -993,7 +997,6 @@ fn multiline_line_height_measurement_matches_rendered_label() {
         "swift/TextBox",
         "swift/TextSelectionLayout",
         "fonts/LineHeight",
-        "fonts/NormalLine",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .join("\n");
@@ -1055,22 +1058,6 @@ fn multiline_line_height_measurement_matches_rendered_label() {
             "insets.map { _ in CGFloat.zero }",
             "FAIL: padded text needs the full last line",
         ),
-        (
-            "font.leading > 0",
-            "font.leading > 99",
-            "FAIL: line gap over",
-        ),
-        (
-            "label.font, line, label",
-            "label.font, height, label",
-            "FAIL: line gap drew",
-        ),
-        (
-            "height ?? normalLineHeight(font)",
-            "height",
-            "FAIL: line gap below",
-        ),
-        ("if line != next {", "if false {", "FAIL: mixed line gap"),
     ] {
         let seed = typo_src.replace(find, replace);
         assert_ne!(seed, typo_src);

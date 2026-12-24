@@ -413,8 +413,8 @@ final class StyledTextMeasurer {
   ) -> ExactSceneMetrics {
     let metrics = resources.measure(runs, paragraph, bytes, width) { self.font($0, bytes) }
     #if FIELD && NATIVE_HINTS
-      // Only the native scene header declares this member. The sample's width is stable;
-      // UIKit supplies the space around the line in the editor, and the box adds padding.
+      // The sample's width is stable. UIKit supplies the space around the line in the
+      // editor, and the box adds padding.
       if paragraph.field == 1, Thread.isMainThread, let run = runs.first {
         let editor = UITextField()
         editor.font = font(run.style, bytes)
