@@ -390,12 +390,23 @@ component App:
     draft = "custom"
     status = "done"
   view:
-    button draft press=edit
-    if filter == "all" || status == filter:
-      text "Shown"
+    column:
+      button draft press=edit
+      if filter == "all" || status == filter:
+        text "Shown"
 "#,
     )
     .unwrap();
+}
+
+#[test]
+fn a_root_without_a_default_is_told_to_write_one() {
+    let err = contract::compile(
+        "component Label:\n  inject:\n    accent: string\n  view:\n    text accent\n",
+    )
+    .unwrap_err();
+    assert_eq!(err.id, "syntax-missing-provide", "{err}");
+    assert!(err.message.contains("write a default"), "{err}");
 }
 
 #[test]

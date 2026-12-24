@@ -157,6 +157,14 @@ fn refuse_missing_injects<'a>(
         return;
     }
     let them = if absent.len() == 1 { "it" } else { "them" };
+    if std::ptr::eq(c, &ctx.file.components[0]) {
+        ctx.errors[*at].message = format!(
+            "`{0}` injects {names}, and no component is above the app's root: \
+             write a default after the type, or use `{0}` in a component that provides {them}",
+            c.name
+        );
+        return;
+    }
     ctx.errors[*at].message = format!(
         "`{}` injects {names}, and no component above this use provides {them}: \
          in this component or one that uses it, write a `provide` section with \
