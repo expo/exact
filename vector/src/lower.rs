@@ -752,6 +752,9 @@ impl<'a, const META: bool> Lowering<'a, META> {
         self.scratch.bindings_buf = b;
         let kids = slice_by_site(self.children, site, |&(p, _, _)| p);
         if container {
+            if ty == SvgDefs && kids.is_empty() {
+                return self.refuse(site, "an empty <defs>", "Remove the empty container");
+            }
             let mut shapes = Vec::new();
             for &(_, _, child) in kids {
                 if ty != SvgDefs {

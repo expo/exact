@@ -36,6 +36,7 @@ fn rejected_clips_name_the_site_and_publish_nothing() {
         ("rect x=8 y=1 width=4 height=6", "use href=\"#window\"", "plain shapes", false),
         ("rect x=8", "rect clip-path=\"url(#slot)\" x=8", "nested", true),
         ("rect x=8", "rect x=(hot ? 1 : 8)", "dynamic x", true),
+        ("defs:", "defs\n        defs:", "empty <defs>", false),
         ("defs:", "defs:\n          rect width=1 height=1", "<defs>", false),
         ("defs:", "defs:\n          clipPath id=\"other\"", "unused", true),
         ("defs:", "mask id=\"fade\"\n        defs:", "unused <mask>", true),
