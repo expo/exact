@@ -615,7 +615,8 @@ extension MacImageLoader {
     view.configure(
       source: url.absoluteString, kind: 0, fit: 4, tint: nil, label: "Icon", scale: 2, loader: self,
       onNatural: nil)
-    precondition(view.currentImage === images[4]!.cgImage && view.imageLayer.contentsScale == 2)
+    let drawn = view.layer!.sublayers!.first { $0.contents as AnyObject? === images[4]!.cgImage }
+    precondition(drawn!.contentsScale == 2)
     expectNoNetwork()
   }
 
