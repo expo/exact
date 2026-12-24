@@ -132,7 +132,19 @@ import MapKit
     func badgeCenter() -> CGPoint {
       badge.convert(NSPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: nil)
     }
-    wait { abs(badgeCenter().x - point.x) < 1 }
+    // MapKit updates the annotation frame before the displayed layer catches up.
+    wait {
+      window.displayIfNeeded()
+      CATransaction.flush()
+      guard abs(badgeCenter().x - point.x) < 1,
+        let layer = badge.layer, let drawn = layer.presentation(),
+        let root = camera.layer, let surface = root.presentation()
+      else { return false }
+      let target = layer.convert(layer.bounds, to: root)
+      let frame = drawn.convert(drawn.bounds, to: surface)
+      return drawn.opacity > 0 && abs(frame.midX - target.midX) < 1
+        && abs(frame.midY - target.midY) < 1
+    }
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
       let click = NSEvent.mouseEvent(
         with: type, location: badgeCenter(), modifierFlags: [],
