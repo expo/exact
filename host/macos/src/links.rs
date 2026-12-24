@@ -166,7 +166,12 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
              @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n",
         );
     }
+    if !selected.field || !selected.archive_plan.composition {
+        swift.push_str("struct MacPendingCompletions { @inline(__always) func retry(_ host: SessionView) {} }\n");
+    }
     if selected.field {
+        swift_sources!(swift; selected.archive_plan.composition => [include_str!("../swift/Composition.swift")]
+            else include_str!("../swift/CompositionStub.swift"));
         let area = if selected.markdown_editor {
             "MacMarkdownArea"
         } else {
