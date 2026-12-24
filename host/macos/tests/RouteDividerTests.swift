@@ -62,7 +62,6 @@ struct RouteDividerTests {
     window.contentView = host
     host.addSubview(host.views[1]!)
     host.addSubview(host.article)
-    host.addSubview(host.views[2]!)
     _ = macSetSplitWidth(host, 1, 440)
     host.take()
     guard let divider = host.hitTest(NSPoint(x: 440, y: 200)) as? MacDividers else {

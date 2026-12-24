@@ -60,7 +60,9 @@ final class AppRouteDividers {
       active.append(divider)
       divider.route = entry.route
       // An unpainted outlet can be flattened into its parent.
-      let last = visible.last { $0.outlet == entry.outlet }
+      let last = visible.last {
+        $0.outlet == entry.outlet && host.views[$0.node]?.superview != nil
+      }
       let anchor = host.views[entry.outlet] ?? last.flatMap { host.views[$0.node] } ?? page
       divider.update(host, anchor, pane, edge, bottom, spec.0, spec.1...limit)
     }
