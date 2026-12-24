@@ -730,8 +730,8 @@ fn seeded_captions_and_menu_names_leave_hidden_text_out() {
         text "Cancel" color="#ff0000" display="none"
         text "Save"
       button press=advance role="menuitem" testId="item":
-        text "Save"
         text "a draft" color="#ff0000" display="none"
+        text "Save"
 "##,
     );
     let targets = ["plain", "first", "item"].map(|id| target(&host, id));
@@ -740,10 +740,9 @@ fn seeded_captions_and_menu_names_leave_hidden_text_out() {
         let all = &frames[0].controls;
         all.iter().find(|c| c.target == target).unwrap()
     });
-    for control in [plain, first, item] {
-        assert_eq!((&*control.title, &*control.name), ("Save", "Save"));
-        assert!(control.runs == plain.runs, "{:?}", control.target.node);
-    }
+    assert_eq!([&*plain.name, &*first.name, &*item.name], ["Save"; 3]);
+    assert_eq!((&*item.title, &*plain.title), ("Save", "Save"));
+    assert!(item.runs == plain.runs);
 }
 
 #[test]

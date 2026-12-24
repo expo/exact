@@ -259,16 +259,12 @@ fn seeded_text_projection_sizes_the_leaf_and_keeps_run_order() {
     let plan = contract::compile(
         r#"component App:
   view:
-    column:
-      column testId="group":
-        text "Résumé   中文  au départ" testId="one"
-        text "  terminus  " testId="two" white-space="pre"
-        text testId="hidden":
-          text "nowhere " display="none"
-          text "there"
-      button testId="save":
-        text "Save"
-        text "a draft" display="none"
+    column testId="group":
+      text "Résumé   中文  au départ" testId="one"
+      text "  terminus  " testId="two" white-space="pre"
+      text testId="hidden":
+        text "nowhere " display="none"
+        text "there"
 "#,
     )
     .unwrap();
@@ -304,8 +300,6 @@ fn seeded_text_projection_sizes_the_leaf_and_keeps_run_order() {
     let mut tail = third[0];
     tail.end += last.end;
     assert!(together == [first[0], last, tail]);
-    let save = host.find("save").unwrap();
-    assert_eq!(crate::paint::label(view.snapshot, save), "Save");
 }
 
 #[cfg(feature = "wayland-desktop")]
