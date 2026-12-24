@@ -185,13 +185,17 @@ internal object VideoPlaybackTest {
             val replay = millis >= clip.player.duration
             clip.told(if (replay) "seek 0 start" else "start", "Play after seeking to $target")
         }
-        clip.player.complete()
-        clip.leaveAndReturn(offScreen = {
-            clip.row(PAUSED, position = 75f)
-            clip.row(PLAYING, position = 75f)
-        })
-        clip.player.prepare()
-        clip.told("volume 1.0,1.0 start", "Play after seeking past the end off screen")
+        fun playOffScreen(target: Float, expected: String) {
+            clip.player.complete()
+            clip.leaveAndReturn(offScreen = {
+                clip.row(PAUSED, position = target)
+                clip.row(PLAYING, position = target)
+            })
+            clip.player.prepare()
+            clip.told("volume 1.0,1.0 $expected", "Play after seeking to $target off screen")
+        }
+        playOffScreen(75f, "start")
+        playOffScreen(5f, "seek 5000 closest start")
     }
 
     private fun beforePreparation() {
