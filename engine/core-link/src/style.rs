@@ -1173,8 +1173,19 @@ pub(super) fn open_roles(
     binding: &BindingsRow,
     parse: exact_core_plan::StyleLink,
     arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
+    android: bool,
 ) -> Option<()> {
     use exact_plan::{bytecode, Opcode, StrId};
+    if android {
+        let mut result = Some(());
+        open_words(plan, binding, |word| {
+            if roles::role(word).is_some() {
+                let value = Value::str(word);
+                result = result.and_then(|_| arm(&value, parse(plan, binding, &value)?));
+            }
+        });
+        return result;
+    }
     let mut word = None;
     for step in bytecode::transitive_instructions(plan, &plan.code_at(binding.expr)) {
         let step = step.ok()?;
@@ -1256,13 +1267,49 @@ fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
                     for (at, action) in plan.actions.iter().enumerate() {
                         if action.writes.iter().any(sets) {
                             bodies.push((action.body, Some(id)));
-                            let calls = plan.handlers.iter().filter(|h| h.action.0 as usize == at);
-                            let args = calls.flat_map(|h| h.args.iter());
-                            bodies.extend(args.map(|arg| (plan.arg(arg).expr, None)));
+                            action_arguments(plan, exact_plan::ActionsId(at as u32), |arg| {
+                                bodies.push((arg, None));
+                            });
                         }
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+}
+
+// A shared component's handler names an action parameter. Each use supplies
+// its target and may bind some arguments before the handler supplies the rest.
+fn action_arguments(
+    plan: &Plan,
+    target: exact_plan::ActionsId,
+    mut visit: impl FnMut(exact_plan::Code),
+) {
+    let mut actions = vec![target];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(action) = actions.pop() {
+        if !seen.insert(action) {
+            continue;
+        }
+        for handler in plan.handlers.iter().filter(|h| h.action == action) {
+            for arg in handler.args.iter() {
+                visit(plan.arg(arg).expr);
+            }
+        }
+        for frame in plan.component_use_frames.iter() {
+            let def = plan.component_use(frame.use_id).def;
+            let Some(params) = plan.def_frame(def) else {
+                continue;
+            };
+            for (param, arg) in params.action_props.iter().zip(frame.action_args.iter()) {
+                let supplied = plan.component_use_action(arg);
+                if supplied.target == action {
+                    actions.push(param);
+                    for arg in supplied.curried.iter() {
+                        visit(plan.arg(arg).expr);
+                    }
+                }
             }
         }
     }

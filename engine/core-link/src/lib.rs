@@ -1116,7 +1116,13 @@ fn style_entries(
                         && matches!(field, Some(F::Fill | F::Stroke))
                 {
                     open_srgb = true;
-                    style::open_roles(p, &b, parse_fn, &mut arm)?;
+                    style::open_roles(
+                        p,
+                        &b,
+                        parse_fn,
+                        &mut arm,
+                        host == AdmissionHost::AndroidCanvas,
+                    )?;
                 }
                 if native::supports_open_paint(host, id, field) {
                     // Identical alternatives also reach the open reader. Resolve border

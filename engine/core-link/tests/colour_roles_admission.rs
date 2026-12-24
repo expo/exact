@@ -715,3 +715,25 @@ fn appkit_open_paints_match_the_linked_values() {
         }
     }
 }
+
+#[test]
+fn android_open_colour_follows_shared_component_actions() {
+    let plan = contract::compile(
+        r##"component App:
+  state ink = "#abc"
+  action set(next: string):
+    ink = next
+  view:
+    column background-color=ink:
+      Tint(choose=set)
+      Tint(choose=set)
+component Tint(choose: action(string)):
+  view:
+    button "Tint" press=choose("AccentColor")
+"##,
+    )
+    .unwrap();
+    assert!(!plan.component_use_actions.is_empty());
+    let links = exact_core_link::emit_android(&plan).unwrap();
+    assert!(links.contains("PaintField::Background, "));
+}
