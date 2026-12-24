@@ -4,20 +4,26 @@ let shareGroup = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPath
   .absoluteString
 let sharePrefix = "/share?text="
 
-@MainActor final class Scene {
+@MainActor final class UIScene: NSObject {
+  static let didActivateNotification = Notification.Name("active")
   enum State { case foregroundActive, background }
   var activationState = State.foregroundActive
 }
-@MainActor final class Window { let windowScene: Scene? = Scene() }
-@MainActor final class ScreenController { var soleSession: SessionView? }
+@MainActor final class Window { let windowScene: UIScene? = UIScene() }
+@MainActor final class ScreenController: NSObject { var soleSession: SessionView? }
 @MainActor final class SessionView {
   let window: Window? = Window()
   var session: Int? = 1
-  var failure: String?
+  var failure: NSObject?
   var opened: [String] = []
   var refuse = false
   func open(_ url: String) {
-    if refuse { failure = "refused" } else { opened.append(url) }
+    if refuse {
+      failure = NSObject()
+    } else {
+      failure = nil
+      opened.append(url)
+    }
   }
 }
 
@@ -66,7 +72,7 @@ let sharePrefix = "/share?text="
     await receiveSharedText(screen, foreground: false)?.value
     precondition(session.opened == ["/share?text=a%2Bb"])
     precondition(receiveSharedText(screen, foreground: false) == nil)
-    session.failure = "refused"
+    session.failure = NSObject()
     await receiveSharedText(screen, foreground: true)?.value
     precondition(session.opened.count == 1)
     session.failure = nil
@@ -75,9 +81,22 @@ let sharePrefix = "/share?text="
     precondition(session.failure != nil)
     var count = try inbox.pending().count
     precondition(count == 29)
-    try await inbox.deliver { text in text == full }
+    session.refuse = false
+    await receiveSharedText(screen, foreground: true)?.value
     count = try inbox.pending().count
-    precondition(count == 28)
+    precondition(count == 28, "a refused share must be retried on the next entry")
+    precondition(session.opened.last?.removingPercentEncoding == sharePrefix + full)
+    let scene = session.window!.windowScene!
+    scene.activationState = .background
+    await receiveSharedText(screen, foreground: true)?.value
+    precondition(session.opened.count == 2)
+    scene.activationState = .foregroundActive
+    NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+    let deadline = Date().addingTimeInterval(10)
+    while try inbox.pending().count == 28 && Date() < deadline {
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    precondition(session.opened.count == 3, "activation missed a pending share")
     precondition(ShareInbox.text(NSAttributedString(string: "abc")) == "abc")
     precondition(ShareInbox.text(Data([0xff]) as NSData) == nil)
     precondition(ShareInbox.text(inbox.directory as NSURL) == nil)

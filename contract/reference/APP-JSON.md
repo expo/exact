@@ -103,7 +103,7 @@ Declare the receiving route and the name of its text query parameter in `app.jso
 
 Read the value with `searchParam(top(nav), "text")` on `/share`. The extension accepts one inline text item up to 65,536 UTF-8 bytes. It keeps the text of an attributed string and ignores formatting. Share text directly, without a file attachment. The extension saves the text and returns to the sender.
 
-The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If the user needs to sign in, save the text in persistent app state when the route opens.
+The inbox holds up to 32 shares. On each foreground entry the app opens the oldest valid share once the receiving view is ready. It removes the item after the route opens. If opening fails, the app tries the same item on the next foreground entry. If the user needs to sign in, save the text in persistent app state when the route opens.
 
 Use a single-window app without collections, Canvas drawers or worlds. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
 
