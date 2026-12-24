@@ -679,6 +679,7 @@ grow = [
   [312, "An app with native modules for Windows gets one program of its own: the check reads the modules, the build compiles and stamps the program, and the plan names a missing tool."],
   [1, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],
+  [13, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
 ]
 
 [[piece]]
@@ -821,6 +822,7 @@ grow = [
   [25, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
   [11, "The iOS development host accepts `overflow-wrap=\"anywhere\"` on the text that owns a paragraph and refuses it where a run would need its own wrapping."],
   [135, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
+  [15, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
 ]
 
 [[piece]]
@@ -1734,6 +1736,7 @@ grow = [
   [21, "UIKit charts use the original series for accessibility and the displayed positions for scrubbing while leaving vertical drags to the scroll view."],
   [2, "The AppKit window report passes on whether a screen reader runs."],
   [46, "A label in a list measured off the main thread wraps at the longest piece of text that cannot break, as on the main thread, with the break hints that UIKit draws in pre-wrapped text."],
+  [325, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
 ]
 
 [[piece]]
@@ -3899,6 +3902,7 @@ grow = [
   [116, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
   [206, "The optional audio provider lets apps schedule overlapping samples on one playback clock and read the current take on standalone iOS, Android and web."],
   [59, "The generator writes the Windows interface of a module from the same declaration as the Linux one, and refuses what Windows cannot run yet."],
+  [151, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
 ]
 
 [[piece]]
