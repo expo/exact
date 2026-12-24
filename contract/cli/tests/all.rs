@@ -19,3 +19,4 @@ mod read_after_write;
 mod termination_coverage;
 #[path = "vnext/main.rs"]
 mod vnext;
+mod inject_probe;
