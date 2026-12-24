@@ -870,6 +870,8 @@ impl Session {
             .snapshot
             .accepts_target(&Target::new(revision, node, generation))
         {
+            #[cfg(all(exact_native, exact_dialogs))]
+            self.dialogs.note_text(&self.snapshot, node, false);
             return false;
         }
         #[cfg(exact_native)]
@@ -879,7 +881,10 @@ impl Session {
                 return self.choose(node, choices, &value, now_ms);
             }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
-            self.run_displayed(revision, generation, input, now_ms, false)
+            let accepted = self.run_displayed(revision, generation, input, now_ms, false);
+            #[cfg(exact_dialogs)]
+            self.dialogs.note_text(&self.snapshot, node, accepted);
+            accepted
         }
         #[cfg(not(exact_native))]
         {
@@ -1084,7 +1089,12 @@ impl Session {
                 }
                 return accepted;
             }
-            self.run_displayed(revision, generation, ev.into(), now_ms, press)
+            let accepted = self.run_displayed(revision, generation, ev.into(), now_ms, press);
+            #[cfg(exact_dialogs)]
+            if kind == NativeEvent::ControlChange {
+                self.dialogs.note_text(&self.snapshot, node, accepted);
+            }
+            accepted
         }
         #[cfg(not(exact_native))]
         {

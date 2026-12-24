@@ -10,6 +10,10 @@ mod wire;
 #[path = "dialogs/route_sheets.rs"]
 mod route_sheets;
 
+#[cfg(all(exact_native, exact_dialogs))]
+#[path = "dialogs/prompts.rs"]
+mod prompts;
+
 #[cfg(not(exact_dialogs))]
 #[path = "dialogs/unlinked.rs"]
 mod unlinked;
