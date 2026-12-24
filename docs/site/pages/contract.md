@@ -361,7 +361,9 @@ component App:
 
 The two labels show `$12.50` and `$25.00`. On the web, `floor`, `ceil`, `round`, `max`, `min` and `toFixed` also work when the number changes.
 
-For a distance, write `sqrt(x * x + y * y)`. To place a point on a circle, use `cx + r * cos(angle)` and `cy + r * sin(angle)` with the angle in radians. All three functions work in a package’s `fn` and in a live `derive`. The web prints the same digits as the native hosts, including after a state change.
+For a distance, write `sqrt(x * x + y * y)`. To place a point on a circle, use `cx + r * cos(angle)` and `cy + r * sin(angle)` with the angle in radians. To recover the angle from a gesture, write `atan2(dy, dx)`. The vertical distance comes first.
+
+Use `cbrt(x)` for a real cube root, including when `x` is negative. Use `pow(x, y)` for other powers, `exp(-rate * time)` for exponential decay and `log(x)` for a natural logarithm. These functions work in a package’s `fn` and in a live `derive`. The web prints the same digits as the native hosts, including after a state change.
 
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
@@ -395,7 +397,7 @@ component App:
       text(cheap ? "Something is under $5" : "Nothing is under $5")
 ```
 
-Contract has no `sort`, `reduce`, `pow` or `parseInt`. `sortBy(xs, x => key)` sorts by a key, and `contract vocab <name>` tells you what to use for a name that Contract does not have. `contract vocab --all` lists every function, and [Contract function rules](../../@main/contract/reference/docs/contract-grammar.md) gives each one's result and an example.
+Contract has no `sort`, `reduce` or `parseInt`. `sortBy(xs, x => key)` sorts by a key, and `contract vocab <name>` tells you what to use for a name that Contract does not have. `contract vocab --all` lists every function, and [Contract function rules](../../@main/contract/reference/docs/contract-grammar.md) gives each one's result and an example.
 
 ## State, derives and actions
 
