@@ -263,7 +263,7 @@ where
         let safe = self.window.layout_env().safe_area;
         let mut edges = 0;
         let credit = |i: usize| {
-            if style.padding[i].math_input().is_some() {
+            if matches!(style.padding[i], exact_core::style_ir::StyleValue::Math(_)) {
                 limits[i].map(|limit| used[i].min(limit) as f32 / 64.)
             } else {
                 direct[i].map(|units| (units as f32 / 64.).min(safe[i]))
