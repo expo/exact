@@ -298,6 +298,35 @@ fn split_read_follows_painted_clickable_and_accessible_columns() {
     assert_eq!(d.host.url(), "/item");
 }
 
+#[test]
+fn a_split_button_distinguishes_window_menus_from_visit_zero() {
+    let menu = r#"      column id="menu" popover="auto" role="menu" position="absolute" width=140:
+        button "Choice" role="menuitem" popovertarget="menu" popovertargetaction="hide" testId="choice" width="100%" height=44
+"#;
+    for (before, visible) in [("component Shortcuts:", true), ("component Inbox:", false)] {
+        let source = include_str!("../split.contract")
+            .replace("press=add width", r#"popovertarget="menu" width"#)
+            .replace(before, &format!("{menu}{before}"));
+        let mut d = Driver::launch(&source, "/", 720);
+        let choice = d.host.find("choice").unwrap();
+        let shown = |d: &Driver| {
+            d.host
+                .presented()
+                .unwrap()
+                .controls
+                .iter()
+                .any(|c| c.node == choice)
+        };
+        assert!(!shown(&d));
+        d.tap("add");
+        assert_eq!(shown(&d), visible, "{before}");
+        if visible {
+            d.key("Escape");
+            assert!(!shown(&d));
+        }
+    }
+}
+
 pub(super) fn break_split_index(plan: &mut exact_plan::Plan) {
     let record = plan.type_(plan.resources[0].ty);
     let id = record.fields.iter().next().unwrap();

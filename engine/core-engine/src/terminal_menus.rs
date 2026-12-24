@@ -14,7 +14,8 @@ pub struct Popover {
 pub struct Occurrence {
     pub node: u32,
     pub generation: u32,
-    visit: u64,
+    /// The first visit is zero. A window menu has none.
+    visit: Option<u64>,
     surface: Option<u32>,
 }
 
@@ -51,14 +52,12 @@ impl TerminalCompanion {
     pub fn mounted(&self, scene: &Snapshot, node: u32) -> Option<Occurrence> {
         let n = scene.item(node)?.node;
         let entries = scene.entries();
-        let visit = ancestors(scene, node)
-            .find_map(|id| {
-                entries
-                    .iter()
-                    .find(|(e, _)| e.node == id)
-                    .map(|(e, _)| e.visit)
-            })
-            .unwrap_or_default();
+        let visit = ancestors(scene, node).find_map(|id| {
+            entries
+                .iter()
+                .find(|(e, _)| e.node == id)
+                .map(|(e, _)| e.visit)
+        });
         let surface = ancestors(scene, node).find(|id| {
             self.nodes
                 .get(id)
@@ -79,8 +78,9 @@ impl TerminalCompanion {
         })
     }
 
-    /// A repeated id in another mounted visit is independent. Within the
-    /// same surface ambiguity disables the action, even for a hidden root.
+    /// A repeated id in another mounted visit is independent. A menu button
+    /// also reaches the window's own menus. Within the same surface ambiguity
+    /// disables the action, even for a hidden root.
     pub fn resolve_id(
         &self,
         scene: &Snapshot,
@@ -91,12 +91,17 @@ impl TerminalCompanion {
         if id.is_empty() {
             return None;
         }
+        let opens = self
+            .nodes
+            .get(&from.node)
+            .is_some_and(|m| m.popover.is_some());
         let mut candidates = self.nodes.iter().filter_map(|(&n, m)| {
             if m.id.as_deref() != Some(id) || covered(n) {
                 return None;
             }
             let to = self.mounted(scene, n)?;
-            (from.visit == to.visit && from.surface == to.surface).then_some(to)
+            let shared = opens && to.visit.is_none() && self.menu_root(n);
+            ((from.visit == to.visit || shared) && from.surface == to.surface).then_some(to)
         });
         let first = candidates.next()?;
         candidates.next().is_none().then_some(first)

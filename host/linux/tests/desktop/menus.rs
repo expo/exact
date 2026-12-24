@@ -212,3 +212,47 @@ fn seeded_disabled_or_ambiguous_target_must_not_dispatch() {
         assert_eq!(host.text("selection").as_deref(), Some("small"));
     }
 }
+
+#[test]
+fn a_button_in_a_visit_opens_and_closes_a_window_menu() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  state count = 0
+  action choose:
+    count = count + 1
+  view:
+    column width="100%" height="100%":
+      main navigationBack="back" width="100%" flex=1:
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
+            button "Open" popovertarget="shared" testId="open"
+      text `Chosen ${count}` testId="count"
+      column id="shared" popover="auto" role="menu" position="absolute":
+        button "Choose" role="menuitem" press=choose popovertarget="shared" popovertargetaction="hide" testId="choice"
+"#;
+    let mut host = menu_host(source, (390, 410));
+    for (action, visible, count) in [
+        ("open", true, "Chosen 0"),
+        ("choice", false, "Chosen 1"),
+        ("open", true, "Chosen 1"),
+        ("Escape", false, "Chosen 1"),
+    ] {
+        if action == "Escape" {
+            host.key(exact_linux::Key::Named("Escape")).unwrap();
+        } else {
+            host.press(host.find(action).unwrap()).unwrap();
+        }
+        host.frame().unwrap();
+        assert_eq!(host.text("count").as_deref(), Some(count));
+        assert_eq!(
+            host.stage()
+                .controls
+                .iter()
+                .any(|c| Some(c.node) == host.find("choice")),
+            visible,
+            "{action}"
+        );
+    }
+}
