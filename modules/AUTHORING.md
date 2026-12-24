@@ -116,7 +116,8 @@ you plan to use.
 
 Run `exact module install speech-synthesis`. Start speech from a button
 and pass the language of the text as a BCP 47 tag. A new call replaces
-the current utterance. The `speech` module is for microphone input.
+the current utterance, even while the voice loads. The `speech` module
+is for microphone input.
 
 ```contract
 use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "local/speech-synthesis"
@@ -144,7 +145,9 @@ count UTF-16 code units. In `🍵を飲む`, start 2 and length 1 select `を`.
 Clear the highlight when the length is zero. Stop, completion and errors
 clear the ID too. The voice chooses the boundaries. Some browsers and
 Android engines speak without reporting a usable range. On the web,
-canceling speech clears the browser window’s speech queue.
+canceling this module’s active utterance clears the window’s speech
+queue. Calling `cancelSpeech()` while the module is idle leaves the
+queue alone.
 
 ## Port a label scanner
 

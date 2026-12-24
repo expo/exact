@@ -24,7 +24,7 @@ export function implementation(context, host = globalThis) {
       const u = new host.SpeechSynthesisUtterance(text);
       u.lang = lang;
       const id = String(++serial);
-      const splitsPair = i => (text.charCodeAt(i) & 0xfc00) === 0xdc00;
+      const splitsPair = i => i < text.length && (text.charCodeAt(i) & 0xfc00) === 0xdc00;
       u.onboundary = ({charIndex: start, charLength: length}) => {
         if (active !== u || !Number.isInteger(start) || !Number.isInteger(length) ||
             start < 0 || length <= 0 || start + length > text.length ||

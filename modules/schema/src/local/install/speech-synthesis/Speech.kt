@@ -1,6 +1,5 @@
 package exact.local.speech_synthesis
 
-import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -10,12 +9,17 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
+import kotlin.coroutines.startCoroutine
 import kotlin.coroutines.suspendCoroutine
 
 private fun ExactModuleContext.reader() = service(Reader::class.java) { Reader() }
 
-suspend fun speak(context: ExactModuleContext, text: String, lang: String): SpeechUtteranceInfo =
-    context.reader().speak(checkNotNull(context.androidContext).applicationContext, text, lang)
+suspend fun speak(context: ExactModuleContext, text: String, lang: String): SpeechUtteranceInfo {
+    val reader = context.reader()
+    return suspendCoroutine { reply ->
+        reader.main.post { suspend { reader.speak(context, text, lang) }.startCoroutine(reply) }
+    }
+}
 
 suspend fun cancelSpeech(context: ExactModuleContext) {
     val reader = context.reader()
@@ -51,6 +55,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
     val idle = SpeechSynthesisState(utterance = "", charIndex = 0.0, charLength = 0.0)
     private var engine: TextToSpeech? = null
     private var initializing: Continuation<Int>? = null
+    private var closed = false
     private var text = ""
     private val readers = mutableSetOf<Subscription>()
     private var state = idle
@@ -65,7 +70,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         }
 
     fun read(sub: Subscription, last: SpeechSynthesisState?, next: Continuation<SpeechSynthesisState?>) {
-        if (sub.closed) return next.resume(null)
+        if (closed || sub.closed) return next.resume(null)
         readers.add(sub)
         if (last === state) sub.waiting = next else next.resume(state)
     }
@@ -77,12 +82,17 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         sub.waiting = null
     }
 
-    suspend fun speak(app: Context, input: String, lang: String): SpeechUtteranceInfo {
+    private fun onMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else main.post(action)
+    }
+
+    suspend fun speak(context: ExactModuleContext, input: String, lang: String): SpeechUtteranceInfo {
+        check(!closed)
+        val app = checkNotNull(context.androidContext).applicationContext
         require(input.isNotEmpty() && lang.isNotEmpty())
         stop()
         if (engine == null) {
             val status = suspendCoroutine<Int> { reply ->
-                initializing = reply
                 engine = TextToSpeech(app) { result ->
                     main.post {
                         if (initializing === reply) {
@@ -91,6 +101,8 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
                         }
                     }
                 }
+                initializing = reply
+                context.onStop { onMain { if (initializing === reply) stop() } }
             }
             if (status != TextToSpeech.SUCCESS) {
                 engine?.shutdown()
@@ -142,7 +154,9 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         }
     }
 
-    override fun close() {
+    override fun close() = onMain {
+        closed = true
+        readers.toList().forEach(::remove)
         stop()
         engine?.shutdown()
         engine = null

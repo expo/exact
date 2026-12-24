@@ -56,17 +56,24 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     guard !text.isEmpty, !lang.isEmpty else {
       throw ModuleCallError.declaredRefusal(reason: "Supply text and an installed voice language.")
     }
+    try Task.checkCancellation()
     stop()
     let id = UUID().uuidString
     state = SpeechSynthesisState(utterance: id, charIndex: 0, charLength: 0)
     // Language lookup can wait on the system voice service. Keep Stop available.
-    return try await withCheckedThrowingContinuation { reply in
-      pending = reply
-      voices.async { [weak self] in
-        let selected = AVSpeechSynthesisVoice(language: lang)
-        DispatchQueue.main.async { [weak self] in
-          self?.begin(text, id: id, voice: selected)
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { reply in
+        pending = reply
+        voices.async { [weak self] in
+          let selected = AVSpeechSynthesisVoice(language: lang)
+          DispatchQueue.main.async { [weak self] in
+            self?.begin(text, id: id, voice: selected)
+          }
         }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        if self?.state.utterance == id { self?.stop() }
       }
     }
   }

@@ -4,13 +4,16 @@ import {implementation} from "./index.mjs";
 
 test("only the speaking utterance can move or clear a UTF-16 mark", async () => {
   let current;
+  let cancels = 0;
   const reader = implementation({}, {
     SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
     speechSynthesis: {
       speak(u) { current = u; },
-      cancel() { current.onerror(); },
+      cancel() { cancels++; current.onerror(); },
     },
   });
+  reader.cancelSpeech();
+  assert.equal(cancels, 0);
   const stream = reader.speechSynthesisState();
   const take = async () => (await stream.next()).value;
   const idle = {utterance: "", charIndex: 0, charLength: 0};
@@ -22,6 +25,9 @@ test("only the speaking utterance can move or clear a UTF-16 mark", async () => 
   const mark = await take();
   assert.equal(mark.utterance, tea.id);
   assert.equal(first.text.slice(mark.charIndex, mark.charIndex + mark.charLength), "を");
+
+  first.onboundary({charIndex: 4, charLength: 1});
+  assert.deepEqual(await take(), {utterance: tea.id, charIndex: 4, charLength: 1});
 
   const next = reader.speak({text: "本を読む", lang: "ja-JP"});
   assert.notEqual(next.id, tea.id);
@@ -37,10 +43,13 @@ test("only the speaking utterance can move or clear a UTF-16 mark", async () => 
   current.onboundary({charIndex: 1, charLength: 1});
   assert.deepEqual(await take(), idle);
 
+  reader.cancelSpeech();
+  assert.equal(cancels, 1);
   reader.speak({text: "🍵", lang: "ja-JP"});
   current.onboundary({charIndex: 0, charLength: 1});
   assert.equal((await take()).charLength, 0);
   reader.cancelSpeech();
+  assert.equal(cancels, 2);
   current.onboundary({charIndex: 0, charLength: 2});
   assert.deepEqual(await take(), idle);
   const pending = stream.next();

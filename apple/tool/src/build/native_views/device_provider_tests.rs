@@ -203,3 +203,31 @@ precondition(!again)
         );
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
+    let source = local::install::files("speech-synthesis")
+        .unwrap()
+        .into_iter()
+        .find(|(name, _)| name == "apple/Provider.swift")
+        .unwrap()
+        .1;
+    // Compile the reader with a controllable voice service in place of AVFoundation.
+    let reader = &source[source.find("@MainActor").unwrap()..];
+    let fixture = include_str!("SpeechReaderTest.swift");
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("Reader.swift");
+    fs::write(&main, format!("{fixture}\n{reader}")).unwrap();
+    let program = dir.path().join("reader");
+    let mut compile = std::process::Command::new("xcrun");
+    compile
+        .args(["swiftc", "-swift-version", "6", "-parse-as-library"])
+        .arg(main)
+        .arg("-o")
+        .arg(&program);
+    for mut command in [compile, std::process::Command::new(&program)] {
+        let result = command.output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+}

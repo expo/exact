@@ -1124,6 +1124,9 @@ component Reader:
     let plan = contract::compile_path(&entry).unwrap();
     let out = temp.path().join("stage");
     stage_android_native_views(&plan, &app, &out).unwrap();
+    // A speech request must be replaceable while the engine loads the voice.
+    let calls = std::fs::read_to_string(out.join("calls.kt")).unwrap();
+    assert!(!calls.contains("local/speech-synthesis/speak"));
     let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
     assert_eq!(
         manifest
