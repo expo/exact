@@ -513,6 +513,12 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
+            self.list_disabled(expanded)
+        } else {
+            None
+        };
+        let expanded = disabled.as_deref().unwrap_or(expanded);
         let states = if has_state_part {
             let mut implied: Vec<(&str, Expr)> = t
                 .fixed_styles
@@ -917,8 +923,8 @@ impl Lowerer<'_> {
                 origins.resize(bindings.len(), Origin::Own(None));
             }
         }
-        if !self.list_actions.actions.is_empty() {
-            if let Some(binding) = self.list_binding(tag, expanded, children, scope, locals)? {
+        if tag == "scroll" && !self.list_actions.actions.is_empty() {
+            if let Some(binding) = self.list_binding(expanded, children, scope, locals)? {
                 bindings.push(binding);
                 if let Some(origins) = &mut origins {
                     origins.push(Origin::Own(None));

@@ -684,7 +684,7 @@ fn lower_body<'a>(
         } else {
             None
         };
-        l.local_write(&a.body, &mut writes);
+        l.local_write(a, ex.action_instances[i], &mut writes);
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
@@ -1297,7 +1297,7 @@ impl<'a> Lowerer<'a> {
         )?;
         let outer = self.list_actions.row.take();
         if !self.list_actions.actions.is_empty()
-            && (self.row_depth == 1 || parent_tag == Some("list"))
+            && (self.row_depth == 1 && outer.is_none() || parent_tag == Some("list"))
         {
             self.list_actions.row = Some((arm0, key.clone()));
         }

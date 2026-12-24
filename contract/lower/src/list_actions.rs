@@ -2,7 +2,7 @@
 //! settle the mutation. The view projects that outcome at the captured keys
 //! in the originating list, even when a button has since been recycled.
 use crate::{err, expr, prop_row, LowerError, Lowerer, IMPLIED};
-use contract_syntax::{Attr, Expr, MutationMode, Node, Span, Stmt};
+use contract_syntax::{Attr, BinOp, Expr, MutationMode, Node, Span, Stmt};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::PropId;
 use exact_plan::{
@@ -10,6 +10,8 @@ use exact_plan::{
     Value,
 };
 use std::collections::BTreeMap;
+
+pub(super) const PENDING: &str = "@listPending";
 
 #[derive(Default)]
 pub(super) struct ListActions {
@@ -30,9 +32,17 @@ impl Invocation {
             .field(0)
             .call(Stdlib::First)
             .simple(Opcode::Unwrap)
-            .load_param(1)
-            .record(self.ty)
-            .store_slot(self.target);
+            .load_param(1);
+        if self.mutation.is_none() {
+            // Both Apple hosts clamp requests before the start to the closed
+            // position. Alternate -1 and -2 so another synchronous press
+            // moves the row again without an intervening pending frame.
+            asm.number(-3.)
+                .load_slot(self.target)
+                .field(2)
+                .simple(Opcode::Sub);
+        }
+        asm.record(self.ty).store_slot(self.target);
     }
 }
 
@@ -45,33 +55,64 @@ impl Lowerer<'_> {
         let action = &self.root.actions[index];
         let effects = action.effects();
         let mut sends = effects.iter().filter(|e| e.send);
-        let mutation = if let Some(send) = sends.next() {
-            let m = self.mutation_names[send.target];
-            if sends.next().is_some()
+        let send = sends.next();
+        let invalid = send.is_some_and(|send| {
+            sends.next().is_some()
                 || !matches!(action.body.last(), Some(Stmt::Send { .. }))
-                || self.root.mutations[m].mode != MutationMode::Newest
+                || self.root.mutations[self.mutation_names[send.target]].mode
+                    != MutationMode::Newest
+                || effects.iter().any(|e| !e.send && e.target == send.target)
                 || self.root.actions.iter().enumerate().any(|(i, a)| {
-                    i != index
-                        && a.effects()
-                            .iter()
-                            .any(|other| other.send && other.target == send.target)
+                    i != index && a.effects().iter().any(|other| other.target == send.target)
                 })
+        });
+        if invalid || self.has_local_effect(&action.body) {
+            return err("lower-handler-type", format!("`{}` takes a `ListActionEvent`. Use one terminal `send` to its own mutation. Omit `queue`, `parallel`, local effects and other writes to that mutation, or use a synchronous confirmation action.", action.name), action.span);
+        }
+        let mutation = send.map(|e| self.mutations[self.mutation_names[e.target]]);
+        let sync = mutation.is_none();
+        // A synchronous turn has no outstanding work. Its last target can be
+        // shared across all confirmations, including two on the same row.
+        if sync {
+            if let Some(previous) = self
+                .list_actions
+                .actions
+                .values()
+                .find(|a| a.mutation.is_none())
             {
-                return err("lower-handler-type", format!("`{}` takes a `ListActionEvent`. End it with one terminal `send` to its own mutation without `queue` or `parallel`, or use a synchronous confirmation action.", action.name), action.span);
+                writes.push(previous.target);
+                return Ok(*previous);
             }
-            Some(self.mutations[m])
+        }
+        let record = if sync { "@list/confirmation" } else { "@list" };
+        let ty = if let Some(&ty) = self.ty_ids.get(record) {
+            ty
         } else {
-            None
+            let key = self.ty_id(&Ty::String)?;
+            let number = self.ty_id(&Ty::Number)?;
+            let mut fields = vec![("key", key), ("list", number)];
+            if sync {
+                fields.push(("offset", number));
+            }
+            let ty = self.b.record(record, &fields);
+            self.ty_ids.insert(record.into(), ty);
+            ty
         };
-        let key = self.ty_id(&Ty::String)?;
-        let list = self.ty_id(&Ty::Number)?;
-        let ty = self.b.record("@list", &[("key", key), ("list", list)]);
         let mut init = Asm::new();
-        init.str(self.b.str("")).number(-1.).record(ty);
+        init.str(self.b.str("")).number(-1.);
+        if sync {
+            init.number(-1.);
+        }
+        init.record(ty);
         let empty = self.b.code(init);
-        let name = format!("@list/{}", action.name);
+        let name = if sync {
+            "@list".into()
+        } else {
+            format!("@list/{}", action.name)
+        };
         let target = self.b.slot(&name, ty, empty);
         if let Some(sites) = &mut self.sites {
+            sites.list_action.get_or_insert(action.span);
             sites.slots.push(crate::Declared {
                 name,
                 ..sites.actions[index].clone()
@@ -103,9 +144,6 @@ impl Lowerer<'_> {
         if !ty.is_string() {
             return err("lower-handler-type", "A `ListActionEvent` needs string keys. Use a string key or pass the row key to a button action explicitly.", span);
         }
-        if let Some(sites) = &mut self.sites {
-            sites.list_action.get_or_insert(span);
-        }
         asm.list(1).record(self.ty_ids["ListActionEvent"]);
         Ok(vec![
             self.b.code(asm),
@@ -113,121 +151,168 @@ impl Lowerer<'_> {
         ])
     }
 
-    fn invocation(&self, attrs: &[Attr]) -> Option<Invocation> {
-        let press = attrs.iter().find(|a| a.name == "press")?;
+    fn invocation<'a>(&self, attrs: &'a [Attr]) -> Option<(&'a Attr, Invocation)> {
+        let press = attrs.iter().rfind(|a| a.name == "press")?;
         let (_, _, i, _) = self.handler_target(press).ok()?;
-        self.list_actions.actions.get(&self.actions[i]).copied()
+        Some((press, *self.list_actions.actions.get(&self.actions[i])?))
     }
 
     fn targeted(
         &mut self,
         asm: &mut Asm,
         invocation: Invocation,
+        list: f64,
+        key: &Expr,
         scope: &Scope,
         mut locals: u16,
     ) -> Result<(), LowerError> {
-        let (list, key) = self.list_actions.row.clone().unwrap();
         let other = asm.label();
         let end = asm.label();
         asm.load_slot(invocation.target)
             .field(1)
-            .number(list.0.into())
+            .number(list)
             .simple(Opcode::Eq)
             .jump_if_false(other);
         asm.load_slot(invocation.target).field(0);
-        expr::compile(self, asm, &key, scope, &mut locals)?;
+        expr::compile(self, asm, key, scope, &mut locals)?;
         asm.simple(Opcode::Eq).jump(end);
         asm.place(other).bool(false).place(end);
         Ok(())
     }
 
+    // Fold the same predicate into both input acceptance and :disabled.
+    pub(super) fn list_disabled(&self, attrs: &[Attr]) -> Option<Vec<Attr>> {
+        let (list, key) = self.list_actions.row.as_ref()?;
+        let (press, invocation) = self.invocation(attrs)?;
+        invocation.mutation?;
+        let span = press.span;
+        // The development map compiles state choices again outside this row.
+        let pending = Expr::Call(
+            PENDING.into(),
+            vec![
+                press.value.clone(),
+                Expr::Number(list.0.into(), span),
+                key.clone(),
+            ],
+            span,
+        );
+        let mut rows = attrs.to_vec();
+        if let Some(a) = rows.iter_mut().rfind(|a| a.name == "disabled") {
+            a.value = Expr::Binary(
+                BinOp::Or,
+                Box::new(pending),
+                Box::new(a.value.clone()),
+                span,
+            );
+        } else {
+            rows.push(Attr {
+                name: "disabled".into(),
+                value: pending,
+                written: IMPLIED,
+                span,
+            });
+        }
+        Some(rows)
+    }
+
+    pub(super) fn list_pending(
+        &mut self,
+        asm: &mut Asm,
+        action: &Expr,
+        list: f64,
+        key: &Expr,
+        scope: &Scope,
+        locals: u16,
+    ) -> Result<Ty, LowerError> {
+        let (name, _) = crate::components_frames::split_action_arg(action).unwrap();
+        let invocation = self.list_actions.actions[&self.actions[self.action_names[name]]];
+        let idle = asm.label();
+        let end = asm.label();
+        asm.pending_mutation(invocation.mutation.unwrap())
+            .jump_if_false(idle);
+        self.targeted(asm, invocation, list, key, scope, locals)?;
+        asm.jump(end).place(idle).bool(false).place(end);
+        Ok(Ty::Bool)
+    }
+
     pub(super) fn list_binding(
         &mut self,
-        tag: &str,
         attrs: &[Attr],
         children: &[Node],
         scope: &Scope,
-        mut locals: u16,
+        locals: u16,
     ) -> Result<Option<BindingsRow>, LowerError> {
-        if self.list_actions.row.is_none() {
+        let Some((list, key)) = self.list_actions.row.clone() else {
+            return Ok(None);
+        };
+        let Some(content) = attrs.iter().rfind(|a| a.name == "swipeContent") else {
+            return Ok(None);
+        };
+        let is_content = crate::swipe_rows::content_matcher(&content.value);
+        let mut actions = BTreeMap::new();
+        let mut stack: Vec<_> = children.iter().collect();
+        while let Some(node) = stack.pop() {
+            match node {
+                Node::Each { .. } => continue,
+                Node::Element { tag, attrs, .. } => {
+                    if tag == "scroll" || tag == "list" || is_content(attrs) {
+                        continue;
+                    }
+                    if tag == "button" {
+                        if let Some((_, action)) = self.invocation(attrs) {
+                            // Check a synchronous confirmation last so a settled
+                            // write cannot hide its next close request.
+                            actions.insert((action.mutation.is_none(), action.target.0), action);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            stack.extend(node.children());
+        }
+        if actions.is_empty() {
             return Ok(None);
         }
+        if let Some(a) = attrs.iter().rfind(|a| a.name == "scrollLeft") {
+            return err("lower-handler-type", "Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.", a.span);
+        }
+        let generated = attrs
+            .iter()
+            .any(|a| a.name == "swipeTrailing" && !a.written);
         let mut asm = Asm::new();
-        let prop = match tag {
-            "button" => {
-                let Some(invocation) = self.invocation(attrs) else {
-                    return Ok(None);
-                };
-                let Some(m) = invocation.mutation else {
-                    return Ok(None);
-                };
-                let idle = asm.label();
-                let end = asm.label();
-                // Every input path checks the live disabled binding, including
-                // a press posted before the host receives the pending frame.
-                asm.pending_mutation(m).jump_if_false(idle);
-                self.targeted(&mut asm, invocation, scope, locals)?;
-                asm.jump_if_false(idle).bool(true).jump(end).place(idle);
-                if let Some(disabled) = attrs.iter().find(|a| a.name == "disabled") {
-                    expr::compile(self, &mut asm, &disabled.value, scope, &mut locals)?;
-                } else {
-                    asm.bool(false);
-                }
-                asm.place(end);
-                PropId::Disabled
+        let pending = asm.label();
+        let end = asm.label();
+        // The generated row tells UIKit to leave Delete revealed on release.
+        if generated && actions.values().any(|a| a.mutation.is_some()) {
+            asm.number(0.).simple(Opcode::Some);
+        } else {
+            asm.simple(Opcode::None);
+        }
+        // Keep the settled request on the stack until every matching action
+        // has been checked. A pending write always takes precedence.
+        for action in actions.values().copied() {
+            let next = asm.label();
+            self.targeted(&mut asm, action, list.0.into(), &key, scope, locals)?;
+            asm.jump_if_false(next);
+            if let Some(m) = action.mutation {
+                asm.pending_mutation(m)
+                    .simple(Opcode::Not)
+                    .jump_if_false(pending);
+                asm.simple(Opcode::Pop).number(0.);
+            } else {
+                asm.simple(Opcode::Pop).load_slot(action.target).field(2);
             }
-            "scroll" if attrs.iter().any(|a| a.name == "swipeContent") => {
-                let actions = children
-                    .iter()
-                    .filter_map(|child| match child {
-                        Node::Element { tag, attrs, .. } if tag == "button" => {
-                            self.invocation(attrs)
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                if actions.is_empty() {
-                    return Ok(None);
-                }
-                if let Some(a) = attrs.iter().find(|a| a.name == "scrollLeft") {
-                    return err("lower-handler-type", "Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.", a.span);
-                }
-                let generated = attrs
-                    .iter()
-                    .any(|a| a.name == "swipeTrailing" && !a.written);
-                if generated && actions.iter().all(|a| a.mutation.is_none()) {
-                    return Ok(None);
-                }
-                let close = asm.label();
-                let end = asm.label();
-                let pending = asm.label();
-                for action in actions {
-                    let next = asm.label();
-                    self.targeted(&mut asm, action, scope, locals)?;
-                    asm.jump_if_false(next);
-                    if let Some(m) = action.mutation {
-                        asm.pending_mutation(m).jump_if_false(close).jump(pending);
-                    } else {
-                        asm.jump(close);
-                    }
-                    asm.place(next);
-                }
-                if generated {
-                    asm.jump(close);
-                }
-                // Withdraw the last request during a retry. Both Apple hosts
-                // apply a fresh zero offset once, after success or failure.
-                asm.place(pending)
-                    .simple(Opcode::None)
-                    .jump(end)
-                    .place(close)
-                    .number(0.)
-                    .simple(Opcode::Some)
-                    .place(end);
-                PropId::ScrollLeft
-            }
-            _ => return Ok(None),
-        };
-        Ok(Some(prop_row(prop, self.b.code(asm), IMPLIED)))
+            asm.simple(Opcode::Some).place(next);
+        }
+        asm.jump(end)
+            .place(pending)
+            .simple(Opcode::Pop)
+            .simple(Opcode::None)
+            .place(end);
+        Ok(Some(prop_row(
+            PropId::ScrollLeft,
+            self.b.code(asm),
+            IMPLIED,
+        )))
     }
 }
