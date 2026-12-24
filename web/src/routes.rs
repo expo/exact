@@ -960,7 +960,9 @@ pub(crate) fn layered(plan: &Plan) -> bool {
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
         plan.router.is_some()
-            && !(plan.handlers.is_empty() && plan.timers.is_empty())
+            && (!plan.handlers.is_empty()
+                || !plan.timers.is_empty()
+                || split::declared_sheets(plan) && has_href(plan))
             && crate::resource::outlet_key(plan).is_some()
             && (reached(plan).stack || reached(plan).tabs)
             && (reached(plan).can_stack

@@ -36,13 +36,12 @@ fn stack_depth(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> Option<u64> {
 }
 
 // Two entries can have the same URL. The stack row identifies the visit.
-pub(crate) fn visit_id(
+pub(crate) fn visit_entry(
     plan: &Plan,
     scope: &crate::expr::Scope,
     arm: Option<exact_plan::ArmsId>,
 ) -> Option<String> {
-    let entry = scope.row_item(plan, stack_depth(plan, arm)?)?;
-    Some(format!("{entry}[0]"))
+    scope.row_item(plan, stack_depth(plan, arm)?)
 }
 
 pub(crate) fn cold_visit_key(
@@ -283,6 +282,10 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
+pub(crate) fn declared_sheets(plan: &Plan) -> bool {
+    !plan.facts.route_options.sheets.is_empty()
+}
+
 pub(crate) fn has_form_width(plan: &Plan) -> bool {
     !plan.route_form_widths.is_empty()
 }
@@ -304,12 +307,97 @@ fn sheet_rows<'a>(plan: &'a Plan<'a>, site: usize) -> impl Iterator<Item = (&'a 
         })
 }
 
+pub(crate) fn sheet_notes(
+    plan: &Plan,
+    map: &contract::SourceMap,
+    app: &std::path::Path,
+) -> Vec<exact_diag::Diagnostic> {
+    if !declared_sheets(plan) {
+        return Vec::new();
+    }
+    let callers = std::cell::LazyCell::new(|| super::kept::callers(plan));
+    let mut notes = Vec::new();
+    for (site, node) in plan.nodes.iter().enumerate() {
+        let literal = |id| props::direct(plan, site, id);
+        let mode = literal(PropId::NavigationPresentation) == Some("modal");
+        let stops = literal(PropId::NavigationDetent);
+        if !(mode || stops.is_some()) || !pane(plan, site) {
+            continue;
+        }
+        let Some((_, routes)) = node
+            .arm
+            .and_then(|arm| super::kept::arm_frame(plan, arm, &callers))
+        else {
+            continue;
+        };
+        let &[name] = routes.as_slice() else { continue };
+        if !plan.facts.route_options.sheets.contains(name) {
+            continue;
+        }
+        let same = stops.is_some_and(|value| {
+            plan.routes.iter().any(|r| {
+                plan.str(r.name) == name && value.split_ascii_whitespace().eq(plan.sheet_stops(r))
+            })
+        });
+        let remove = match (mode, same) {
+            (true, true) => "`navigationPresentation` and `navigationDetent`",
+            (true, false) => "`navigationPresentation`",
+            (false, true) => "`navigationDetent`",
+            _ => continue,
+        };
+        let mut note = exact_diag::Diagnostic::new(
+            crate::diagnostic::REPEATED_SHEET,
+            format!("The `{name}` route already declares this sheet. Remove {remove} from its outer element."),
+        );
+        note.doc = "docs/site/pages/navigation.md#sheets".into();
+        note.range = crate::provenance::range(map, site, app).ok();
+        notes.push(note);
+    }
+    notes
+}
+
+fn sheet_template(plan: &Plan, source: &str) -> String {
+    let resize = plan
+        .routes
+        .iter()
+        .any(|r| plan.sheet_stops(r).nth(1).is_some());
+    super::select_template(source, "resize", resize)
+}
+
+pub(crate) fn sheet_runtime(plan: &Plan) -> String {
+    let mut sizes = plan.route_form_widths.iter().peekable();
+    let sheets: Vec<_> = plan
+        .routes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, route)| {
+            let width = sizes
+                .next_if(|row| row.route.0 as usize == i)
+                .map(|row| row.width);
+            let name = plan.str(route.name);
+            if !plan.facts.route_options.sheets.contains(name) {
+                return None;
+            }
+            let stops: Vec<_> = plan.sheet_stops(route).collect();
+            Some(serde_json::json!([name, [stops, width]]))
+        })
+        .collect();
+    let specs =
+        crate::sanitize::escape_inline_script(&serde_json::Value::Array(sheets).to_string());
+    let runtime = sheet_template(plan, include_str!("route-sheet.js"));
+    format!("const routeSheets=new Map({specs});{runtime}")
+}
+
 const MODAL: &str = "[navigationpresentation=modal]";
 
 pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
     plan.router?;
-    if crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent) {
+    if crate::plan::has_prop(plan.view_bindings(), PropId::NavigationDetent)
+        || declared_sheets(plan) && !has_route_modal(plan)
+    {
         Some(MODAL)
+    } else if declared_sheets(plan) {
+        Some("[navigationpresentation=modal]:where([data-route-sheet],[data-sheet-width],[navigationdetent])")
     } else {
         // A width alone must not turn unrelated modal pages into cards.
         has_form_width(plan).then_some(
@@ -320,11 +408,18 @@ pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
 
 pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     use std::fmt::Write;
-    let css = include_str!("route-sheet.css");
-    if !has_form_width(plan) {
-        return css.replace("var(--sheet-width,35rem)", "35rem");
-    }
+    let css = super::select_template(
+        include_str!("route-sheet.css"),
+        "dialog",
+        declared_sheets(plan),
+    );
     let mut out = css.replace(MODAL, selector);
+    if declared_sheets(plan) {
+        out.push_str(&sheet_template(plan, include_str!("route-dialog.css")));
+    }
+    if !has_form_width(plan) {
+        return out.replace("var(--sheet-width,35rem)", "35rem");
+    }
     let mut seen = std::collections::BTreeSet::new();
     for size in &plan.route_form_widths {
         let width = size.width;

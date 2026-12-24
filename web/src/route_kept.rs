@@ -21,9 +21,9 @@ struct OwnSlot<'p> {
     key: SlotKey<'p>,
 }
 
-type Callers = BTreeMap<RegionsId, Vec<Option<ArmsId>>>;
+pub(super) type Callers = BTreeMap<RegionsId, Vec<Option<ArmsId>>>;
 
-fn callers(plan: &Plan) -> Callers {
+pub(super) fn callers(plan: &Plan) -> Callers {
     let mut callers = Callers::new();
     for def in &plan.component_defs {
         callers.insert(plan.arm(def.arm).region, Vec::new());
@@ -47,7 +47,7 @@ fn callers(plan: &Plan) -> Callers {
 }
 
 // Every path must belong to a visit, and two uses cannot own the same route.
-fn arm_frame<'p>(
+pub(super) fn arm_frame<'p>(
     plan: &'p Plan,
     start_arm: ArmsId,
     callers: &Callers,

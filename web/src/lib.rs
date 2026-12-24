@@ -649,6 +649,9 @@ fn prepare_inner(
     output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
+    if standalone {
+        plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
+    }
     census.read_settings(manifest, &plan)?;
     plan.facts.mounted_refs = census.mounted_refs;
     census.web_auth = contract::web_auth(manifest).ok().flatten();
@@ -1231,6 +1234,7 @@ fn prepare_inner(
     warnings.extend(type_warning);
     if census.refusals.is_empty() {
         warnings.extend(motion_warning);
+        warnings.extend(routes::split::sheet_notes(&plan, map, app));
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));

@@ -981,6 +981,12 @@ pub(crate) fn script(
     };
     if routed {
         routes.push_str(&crate::route_window::runtime(plan, census, data_module));
+        if crate::routes::split::declared_sheets(plan) {
+            routes.push_str(&crate::routes::split::sheet_runtime(plan));
+            row_hooks
+                .record
+                .push_str("if(row.sheet)routeSheetMount(node,row.sheet);");
+        }
     }
     let (guard, mut inert) = panes
         .then(|| crate::output::inert_patch(plan, controls.change, split))

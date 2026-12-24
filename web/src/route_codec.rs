@@ -57,6 +57,7 @@ pub(crate) struct CodecSpec {
 pub(crate) struct Options {
     pub(crate) external_paths: contract_syntax::ExternalPaths,
     pub(crate) client_shell: bool,
+    pub(crate) sheets: std::collections::BTreeSet<String>,
     pub(crate) slide: bool,
     preserve_query_order: bool,
     pub(crate) reserve_literals: bool,

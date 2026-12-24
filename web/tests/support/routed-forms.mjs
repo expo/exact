@@ -1,6 +1,28 @@
 import { test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { suiteBrowser } from '../../../tools/browser/launch.mjs';
+
+const sheetSource = `routes nav:
+  home "/" Home:
+    settings "/settings" modal detents="medium,large" Settings
+component App:
+  view:
+    main navigationKey=top(nav).id.toString() width="100%" height="100%":
+      outlet
+component Home:
+  view:
+    column position="absolute" inset=0 overflow="auto" testId="list":
+      text "List" height=1100 flex-shrink=0
+      link "Open settings" href=path("settings")
+      text "End" height=400 flex-shrink=0
+component Settings:
+  view:
+    column position="absolute" inset=0 testId="sheet":
+      header:
+        text "Settings" role="heading" aria-level=1
+      link "Back" href=path("home")
+`;
 
 export function registerRoutedForms(build, visit) {
   const config = {name:'Results', app:{id:'dev.exact.results', name:'Results'}, web_routes:{client_shell:true}};
@@ -11,6 +33,92 @@ export function registerRoutedForms(build, visit) {
     return visit(readFileSync(join(out, file), 'utf8'), run,
       path => path.startsWith('/assets/') ? new Response(Bun.file(join(out, path))) : undefined);
   }
+
+  for (const engine of ['chromium','webkit','firefox']) {
+    test(`a route alone presents a sheet in ${engine}`, async () => {
+      const {result,out} = build(`sheet-${engine}`, sheetSource, false, shell);
+      expect(result.exitCode, result.stdout.toString()).toBe(0);
+      const host = engine === 'chromium' ? undefined : await suiteBrowser(engine);
+      try {
+        await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+          const resize = (width,height=823) => page.setViewportSize({width,height});
+          await resize(412);
+          await page.goto(url.href);
+          const link = page.getByRole('link',{name:'Open settings'});
+          const list = page.getByTestId('list');
+          const dialog = page.getByRole('dialog',{name:'Settings'});
+          const offset = () => list.evaluate(node => node.scrollTop);
+          await link.scrollIntoViewIfNeeded();
+          const before = await offset();
+          expect(before).toBeGreaterThan(0);
+          await link.click();
+          const pane = page.getByTestId('sheet');
+          expect((await pane.boundingBox()).height).toBeCloseTo(411.5, 1);
+          expect(await dialog.getAttribute('aria-modal')).toBe('true');
+          expect(await list.getAttribute('inert')).toBe('');
+          await page.waitForSelector('[role=dialog]:focus-within');
+          await page.keyboard.press('Escape');
+          await page.waitForURL(url.href);
+          await page.waitForSelector('a:focus');
+          expect(await offset()).toBe(before);
+          if (engine !== 'chromium') return;
+          await link.click();
+          const handle = dialog.getByRole('button',{name:'Resize'});
+          await handle.click();
+          expect((await dialog.boundingBox()).height).toBe(811);
+          const box = await handle.boundingBox();
+          await page.mouse.move(box.x+10,box.y+10);
+          await page.mouse.down();
+          await page.mouse.move(box.x+10,box.y+110);
+          expect((await dialog.boundingBox()).height).toBe(711);
+          await page.mouse.move(box.x+10,box.y+360);
+          await page.mouse.up();
+          expect((await dialog.boundingBox()).height).toBe(411.5);
+          await resize(1200);
+          const card = await dialog.boundingBox();
+          expect(card.width).toBe(560);
+          expect(card.x).toBe(320);
+          expect(card.y*2+card.height).toBe(823);
+          await page.mouse.click(10,10);
+          await page.waitForURL(url.href);
+          await resize(412,400);
+          await link.click();
+          expect((await dialog.boundingBox()).height).toBe(200);
+          await page.reload();
+          expect((await pane.boundingBox()).height).toBe(400);
+          expect(await page.getByRole('dialog').count()).toBe(0);
+          await page.getByRole('link',{name:'Back'}).click();
+          await page.waitForURL(url.href);
+        },path => path.startsWith('/assets/') ? new Response(Bun.file(join(out,path))) : undefined, host);
+      } finally {
+        await host?.close();
+      }
+    });
+  }
+
+  test('Escape and backdrop presses ask the fitted sheet to leave', async () => {
+    const source = sheetSource.replace('medium,large','fit-content')
+      .replace('main navigationKey', 'main navigationBack="back" navigationKey')
+      .replace('component Settings:', `component Settings:
+  state attempts = 0
+  action cancel:
+    attempts = attempts + 1`)
+      .replace('link "Back" href=path("home")', `text attempts.toString() testId="attempts"
+      button "Cancel" id="back" press=cancel`);
+    await open('guarded-sheet',source,true,shell,async (page,url) => {
+      await page.setViewportSize({width:412,height:823});
+      await page.goto(url.href);
+      await page.getByText('Open settings').click();
+      const sheet = page.getByRole('dialog',{name:'Settings'});
+      const box = await sheet.boundingBox();
+      expect(box.height).toBeLessThan(150);
+      expect(box.y+box.height).toBe(823);
+      expect(await sheet.getByRole('button',{name:'Resize'}).count()).toBe(0);
+      await page.keyboard.press('Escape');
+      await page.mouse.click(10,10);
+      expect(await sheet.getByTestId('attempts').textContent()).toBe('2');
+    });
+  });
 
   for (const dev of [false, true]) {
     test(`a routed form regains its preferred width (dev=${dev})`, async () => {

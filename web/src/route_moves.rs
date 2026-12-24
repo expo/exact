@@ -75,7 +75,8 @@ pub(crate) fn operations(plan: &Plan) -> Operations {
     // Development can invoke route operations without an authored call.
     let dev = plan.facts.development;
     Operations {
-        back: dev || calls.back,
+        back: dev || calls.back || super::split::declared_sheets(plan),
+        shorten: calls.shorten || super::split::declared_sheets(plan),
         replace: dev
             || calls.replace
             || plan.route_hold_slot().is_some()
