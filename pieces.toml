@@ -398,7 +398,7 @@ grow = [
   [21, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
   [3, "Web pages pass the marker of a sandboxed preview through the style escaper before it enters the page."],
   [23, "The publisher asks whether the small script holds each action of a page and selects the script with turns otherwise."],
-  [219, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
+  [29, "A split web route keeps the keyed list renderer and separate cache entries whenever one of its reachable loops is not a plain range, so a fetched list beside a fixed range still draws and keeps its drafts and focus."],
 ]
 
 [[piece]]
@@ -539,7 +539,6 @@ grow = [
   [2, "A web player can show its own element full screen and reset its controls when that ends."],
   [17, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [4, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
-  [5, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
 ]
 
 [[piece]]
@@ -4549,7 +4548,6 @@ grow = [
   [50, "Expand checked opaque PNGs into native pixels and preserve RGBA for catalogue callers (LLP 1231.000 D3)."],
   [2, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
   [3, "A macOS app can switch text and regional formats together in each window and restore the system settings even when a local collection supplies the content."],
-  [18, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
 ]
 
 [[piece]]
