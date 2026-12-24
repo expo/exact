@@ -87,6 +87,17 @@ extension ExactMacAppDelegate {
     precondition(style?.minimumLineHeight == 22.75 && style?.maximumLineHeight == 0)
     precondition(rich.typingAttributes[.paragraphStyle] as? NSParagraphStyle == style)
     precondition(host.snapshot?.node(richID)?.height == 68.25)
+    guard let decimalID = find("decimal"),
+      let decimal = host.views[decimalID] as? SceneTextAreaScroll,
+      let scene = host.snapshot?.node(decimalID)
+    else { fatalError("missing plain draft") }
+    guard scene.height == 65.09375, decimal.textArea.frame.height == decimal.contentSize.height
+    else {
+      fatalError(
+        "Plain draft scene \(scene.height), document \(decimal.textArea.frame.height) in \(decimal.contentSize.height)"
+      )
+    }
+    checkZoomedDraft(in: window)
     let fullSize = richScroll.frame.size
     precondition(rich.frame.height == richScroll.contentSize.height)
     richScroll.setFrameSize(NSSize(width: fullSize.width, height: 44))
@@ -266,6 +277,40 @@ extension ExactMacAppDelegate {
     probe.keyDown(with: shortcut)
     precondition(probe.pastes == 2 && probe.string == "a plain 🌊")
   }
+}
+
+@MainActor private func checkZoomedDraft(in window: NSWindow) {
+  let page = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+  window.contentView!.addSubview(page)
+  defer { page.removeFromSuperview() }
+  let scale = 0.5 / window.backingScaleFactor
+  page.scaleUnitSquare(to: NSSize(width: scale, height: scale))
+  let frame = NSRect(x: 0, y: 101, width: 240, height: 67.5)
+  let snapped = PixelGrid(scale: 0.5).snapRect(frame, origin: frame.origin)
+  let scroll = SceneTextAreaScroll(frame: snapped)
+  page.addSubview(scroll)
+  scroll.borderType = .noBorder
+  let editor = MacAreaView(nodeId: 0, frame: .zero)
+  scroll.documentView = editor
+  editor.growingHeight = frame.height
+  editor.applyContentBox(NSEdgeInsets(), in: scroll)
+  editor.applyPlainStyle(.systemFont(ofSize: 14), .labelColor)
+  editor.applyControlledValue("One\nTwo\nThree")
+  var style = ExactSceneTextStyle()
+  style.line_height_set = 1
+  style.line_height = 22.5
+  editor.applyGrowingEditor(style)
+  window.layoutIfNeeded()
+  guard let layout = editor.textLayoutManager else { fatalError("missing draft layout") }
+  layout.ensureLayout(for: layout.documentRange)
+  precondition(layout.usageBoundsForTextContainer.height == frame.height)
+  precondition(scroll.contentSize.height == 66 && editor.frame.height == 66)
+  // During reflow the usage bounds can be empty even though the last line still overflows.
+  editor.growingHeight = frame.height - 1.0 / 64
+  layout.invalidateLayout(for: layout.documentRange)
+  editor.setFrameSize(editor.frame.size)
+  editor.scroll(NSPoint(x: 0, y: editor.bounds.height))
+  precondition(scroll.documentVisibleRect.maxY >= frame.height)
 }
 
 @MainActor private func checkFixedEditor(_ scroll: SceneTextAreaScroll, in window: NSWindow) {

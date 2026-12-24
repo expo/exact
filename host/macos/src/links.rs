@@ -155,6 +155,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     if selected.markdown_editor {
         header.push_str(include_str!("../../../apple/include/Markdown.h"));
         swift.push_str(include_str!("../../../apple/selection/MarkdownEdit.swift"));
+        hooks! { swift, selected.growing_textarea;
+            @MainActor "keepMacTypingStyle(_ area: SceneTextAreaView, _ typing: inout [NSAttributedString.Key: Any])" =>
+                "if let style = area.defaultParagraphStyle { typing[.paragraphStyle] = style }";
+        }
         swift.push_str(
             &include_str!("../swift/Markdown.swift").replace("$schemes", &href_schemes()),
         );

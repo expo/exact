@@ -22,14 +22,18 @@ class MacGrowingArea: MacGrowingBase {
 
   private func fitted(_ size: NSSize) -> NSSize {
     let visible = minSize.height
-    guard let growingHeight, visible > 0, size.height >= visible, size.height <= visible + 1,
-      let used = textLayoutManager?.usageBoundsForTextContainer.height,
-      let insets = enclosingScrollView?.contentView.contentInsets
+    guard let growingHeight, visible > 0, size.height >= visible,
+      let clip = enclosingScrollView?.contentView
     else { return size }
-    // TextKit rounds the document up. Compare its unrounded extent, including
-    // padding, with the space the scene granted before snapping either edge.
-    let content = used + 2 * textContainerInset.height
-    guard content < visible + 1 else { return size }
+    // Snapping both edges can cost a backing pixel. TextKit rounds the document up.
+    let pixel = clip.convertFromBacking(NSSize(width: 1, height: 1)).height
+    guard size.height < visible + pixel + 1,
+      let used = textLayoutManager?.usageBoundsForTextContainer.height, used > 0
+    else { return size }
+    // Match the engine's 1/64-point grid before comparing against an authored cap.
+    let content = CGFloat((Float(used) * 64).rounded()) / 64 + 2 * textContainerInset.height
+    guard content <= visible + pixel else { return size }
+    let insets = clip.contentInsets
     let limit = growingHeight - insets.top - insets.bottom
     let height = content <= max(visible, limit) ? visible : max(size.height, ceil(content))
     return NSSize(width: size.width, height: height)

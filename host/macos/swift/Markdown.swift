@@ -227,7 +227,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
     storage.endEditing()
     if copy == nil {
       var typing = base
-      typing[.paragraphStyle] = area.defaultParagraphStyle
+      keepMacTypingStyle(area, &typing)
       area.typingAttributes = typing
     }
   }
