@@ -342,6 +342,7 @@ pub(super) struct SwiftHooks {
     pub field_input: bool,
     pub field_keys: bool,
     pub shortcuts: bool,
+    pub press_detail: bool,
     pub menu_commands: bool,
     pub button_hints: bool,
     pub textarea: bool,
@@ -361,7 +362,7 @@ pub(super) struct SwiftHooks {
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub video: bool,
-    pub audio: bool,
+    pub playback: crate::admit::Playback,
     pub native_views: bool,
     pub hatches: bool,
     pub app_modules: bool,
@@ -386,6 +387,7 @@ pub(super) struct SwiftHooks {
     pub motion: bool,
     pub native_tab_bar: bool,
     pub custom_fonts: bool,
+    pub font_lines: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,
@@ -593,6 +595,27 @@ impl SwiftHooks {
         if self.snap {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
+        }
+        let end_reveal = self.scroll
+            && self.owner.element_scroll
+            && (self.owner.smooth_end || self.owner.reloadable);
+        if end_reveal {
+            let _ = writeln!(out, "typealias EndRevealScrollBase = {scroll}");
+            out.push_str(include_str!("../../../swift/EndReveal.swift"));
+            scroll = "EndRevealScroll";
+        }
+        if !self.row_recycle {
+            if end_reveal {
+                out.push_str(include_str!("../../../swift/ScrollInterruption.swift"));
+            } else if self.snap {
+                *out += "extension SessionView: UIScrollViewDelegate {\n";
+                out.method(
+                    "",
+                    "scrollViewWillBeginDragging(_ scroll: UIScrollView)",
+                    "beginSnapDrag(self, scroll)",
+                );
+                *out += "}\n";
+            }
         }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
         if self.row_recycle && (self.owner.scroll_completion || universal) {
@@ -881,6 +904,8 @@ impl SwiftHooks {
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
+            self.press_detail => [include_str!("../../../swift/PressDetail.swift")]
+                else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, detail: 0) } }\n";
             self.shortcuts => [
                 include_str!("../../../swift/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
@@ -1036,6 +1061,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.when(self.text_styles, "@inline(__always) func resolveCustomMeasureFontHook(_ measurer: StyledTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> UIFont? { measurerCustomFontsHost(for: measurer).resolveUIFont(family: family, size: size, weight: weight, slant: slant) }\n");
             out.when(self.worker_engine, "@inline(__always) func resolveWorkerCustomFontHook(_ measurer: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? { family >= 3 ? workerCustomFontsHost(for: measurer).resolveCTFont(family: family, size: size, weight: weight, slant: slant) : nil }\n");
         }
+        out.when(
+            self.font_lines && self.worker_engine && self.typography,
+            include_str!("../../../worker/NormalLine.swift"),
+        );
         self.emit_viewport_hooks(out);
         swift_sources! { out;
             self.images && self.row_recycle => ["func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n"];
@@ -1073,6 +1102,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         if !self.header_search {
             super::captured_inputs::no_header_search(out);
+        } else if !self.owner.search_controls && !self.owner.reloadable {
+            out.push_str("@inline(__always) func searchControlUpdate(_: Snapshot, _: Set<UInt32>, _: Set<UInt32>) -> Bool { false }\n");
+            out.push_str("extension SearchEvents { @inline(__always) func syncSearchControls(_ host: SessionView, _ bar: UISearchBar, _ scene: Snapshot) {} }\n");
+        } else if !self.select_control {
+            out.push_str("extension SearchEvents { @inline(__always) func syncSearchScopes(_: SessionView, _: UISearchBar, _: Snapshot, _: ExactSceneChromeItem?) {} }\n");
         }
         window_hooks::emit_owner_hooks(out, self);
         out.when(self.ibex_carrier && !self.app_http, super::APP_HTTP_STUB);
