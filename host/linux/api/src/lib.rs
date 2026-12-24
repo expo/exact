@@ -32,6 +32,7 @@ mod world;
 pub use world::{Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
+use exact_core_plan::locale_repair;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use images::{
@@ -616,15 +617,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        let images = &app.images.files;
         if app.payload.is_some()
             || app.binding.is_some()
             || motion
             || app.images.remote()
-            || app
-                .images
-                .files
-                .keys()
-                .any(|key| !key.starts_with("symbol:"))
+            || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
             || p.sources.len() != 1
             || p.str(p.sources[0].name) != "exactSurface"
@@ -665,7 +663,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("Linux cannot report compositionend. Use submit instead.".into());
     }
     if !missing.is_empty() {
-        return Err(format!("Remove {missing:?} from the Linux entry"));
+        let mut message = format!("Remove {missing:?} from the Linux entry");
+        exact_core_plan::lists::repair::<{ u32::MAX }>(&missing, &mut message);
+        for hint in missing.keys().filter_map(|k| locale_repair(k)) {
+            message.push_str(". ");
+            message.push_str(hint);
+        }
+        return Err(message);
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
