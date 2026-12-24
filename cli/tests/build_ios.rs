@@ -1474,3 +1474,7 @@ component App:
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     refuses("check ios", "action");
 }
+
+#[cfg(target_os = "macos")]
+#[path = "build_ios/icons.rs"]
+mod icons;
