@@ -48,7 +48,7 @@ pub(super) struct Selected {
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
     pub(super) links: Option<String>,
-    pub(super) bodies: Option<Vec<Vec<u8>>>,
+    pub(super) delivery: Option<delivery::LinkedValues>,
 }
 
 impl Options {
@@ -448,6 +448,7 @@ impl Selected {
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
+            self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
             self.config.key_routes = crate::selection::window_keys(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
@@ -468,7 +469,7 @@ impl Selected {
                 failure.unwrap_or_else(|| Failure::finding(message, &build_fix("device")))
             })?);
             if !self.development && !self.config.worlds {
-                self.bodies = Some(delivery::linked_bodies(plan, images)?);
+                self.delivery = Some(delivery::LinkedValues::collect(plan, images)?);
             }
         }
         header.clear();
@@ -566,12 +567,12 @@ impl Selected {
                 );
                 let archive = build_target_core_archive(out, &plan, self.links.as_deref())?;
                 #[cfg(unix)]
-                if self.bodies.is_some() {
+                if self.delivery.is_some() {
                     let deps = fs::read_to_string(archive.with_extension("d"))?;
                     let source = out.join("core-links.rs");
                     reject_if!(!catalogue::dependencies(&deps)?.any(|p| p == source)
                         || fs::read_to_string(source).ok() != self.links =>
-                        "The archive did not compile the selected evaluator. Rebuild without Cargo overrides.".into());
+                        "The archive did not compile the selected evaluator and styles. Rebuild without Cargo overrides.".into());
                 }
                 Ok(archive)
             }
@@ -731,6 +732,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.tier2, TIER2_TEXT),
         (plan.switch_control, "exact_switch_control"),
         (plan.select_control, "exact_select_control"),
+        (plan.live_options, "exact_live_options"),
         (plan.grouped_rows, "exact_grouped_rows"),
         (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
@@ -821,6 +823,7 @@ fn dynamic_recipe(
         (ios, "exact_switch_control"),
         (ios, "exact_grouped_rows"),
         (true, "exact_select_control"),
+        (ios, "exact_live_options"),
     ]));
     catalogue_flags(&mut flags, catalogue, images);
     if flags.contains(&"exact_native") {
@@ -902,7 +905,9 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
+    pub reader_links: bool,
     pub mac_table: bool,
+    pub mac_type_select: bool,
     pub selection_events: bool,
     pub composition: bool,
     pub field_length: bool,
@@ -933,6 +938,7 @@ pub struct CoreArchivePlan {
     pub shortcut_rows: bool,
     pub button_hints: bool,
     pub invokers: bool,
+    pub interest: bool,
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
@@ -942,6 +948,7 @@ pub struct CoreArchivePlan {
     pub bound_path: bool,
     pub date_picker: bool,
     pub select_control: bool,
+    pub live_options: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
     pub localized: bool,
@@ -1072,6 +1079,7 @@ fn host_cfgs(
         (mac && dynamic, SELECTS),
         (mac && dynamic, DYNAMIC),
         (mac && plan.shared_settings, SHARED_SETTINGS),
+        (mac && plan.interest, "exact_interest"),
         (mac && plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.selection_events, "exact_selection_events"),
@@ -1081,7 +1089,9 @@ fn host_cfgs(
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
+        (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
+        (mac && plan.mac_type_select, "exact_mac_type_select"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),
     ])
@@ -1104,6 +1114,7 @@ pub fn build_target_dynamic_core_archive(
         cfgs.extend([
             "exact_host_appkit",
             "exact_mac_selection",
+            "exact_interest",
             "exact_geometry_observers",
         ]);
     }
