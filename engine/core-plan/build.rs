@@ -84,8 +84,8 @@ macro_rules! admission {
                 };
                 emit(&format!("prop.{}", prop.name()), rule);
             }
-            let vectors = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
-                || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
+            let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
             let field = if vectors {
                 paint_field::field::<true>
             } else {
@@ -102,7 +102,7 @@ macro_rules! admission {
                 };
                 if let Some(prop) = text {
                     emit(&format!("style.{name}"), &format!("Style(P::{prop})"));
-                } else if field(name).is_some() {
+                } else if field(name).is_some_and(|f| host_tool || native || !f.is_timeline()) {
                     emit(&format!("style.{name}"), &format!("Paint({})", id as u16));
                 }
             }
@@ -244,6 +244,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
@@ -323,12 +324,15 @@ fn main() {
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults, functions) = product::selected("../../plan");
+    let (_, _, _, _, field_defaults, functions, live) = product::selected("../../plan");
     if !functions {
         tables.retain(|t| t["function_extension"] != true);
     }
     if !field_defaults {
         tables.retain(|t| t["default_extension"] != true);
+    }
+    if !live {
+        tables.retain(|t| t["live_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         tables.retain(|t| t["timer_extension"] != true);

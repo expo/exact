@@ -61,6 +61,8 @@ pub use exact_core_data::{
     Issued as IssuedCall, IssuedHttp, Target as WorkTarget, TicketState,
 };
 pub use exact_core_eval::{untyped, ReadSite, Trap};
+#[cfg(not(exact_core_no_std))]
+pub use paint::parse_keyframe_animation;
 mod field;
 pub mod icons;
 pub use field::style_refusal;
@@ -216,6 +218,8 @@ pub struct ListRows {
 mod columns;
 mod links;
 pub use columns::{carried_kind, needs_columns, ColumnLink, COLUMNS};
+#[cfg(exact_live_reads)]
+pub use exact_core_data::feeds::{Heard, Hearing};
 pub use exact_core_data::host_facts;
 pub use exact_core_data::kept;
 pub use exact_core_data::terminal_surface;
@@ -281,6 +285,8 @@ impl Decoder {
             failures,
             timer_delays: timer_delays && !cfg!(exact_literal_timers),
             refusals: false,
+            #[cfg(exact_live_reads)]
+            lives: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
             #[cfg(exact_functions)]
@@ -321,6 +327,16 @@ impl Decoder {
             reader
         }
         #[cfg(not(exact_functions))]
+        self
+    }
+
+    #[cfg_attr(not(exact_live_reads), allow(unused_mut))]
+    pub const fn with_live_reads(mut self) -> Self {
+        #[cfg(exact_live_reads)]
+        {
+            self.tables.lives = true;
+            self.validate = self.tables.validator();
+        }
         self
     }
 
@@ -645,6 +661,10 @@ impl Links {
             if self.decoder.tables.functions && key == "table.functions" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_live_reads)]
+            if self.decoder.tables.lives && key == "table.lives" {
+                return Some(Lower::Metadata);
+            }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
                 return metadata(
@@ -815,10 +835,11 @@ pub use exact_core::vm::{Admission, Counts};
 pub use style_selection::{
     binds_focus_or_link, grid_column_count, grid_guard_in_scope, grid_style_links,
     grid_template_id, grid_templates, measures_typography, needs_offset_bases, needs_paint_order,
-    position_choices, selectable_group, selectable_text, selection_binding, style_operand,
-    suppress_focus_ring, typography_style, unread_rows, unread_style, unsupported_blocks,
-    uses_focus_ring_override, uses_selectable_paragraph, uses_selection_group, uses_text_selection,
-    OffsetLink, StyleOptOuts, OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
+    paragraph_context_menu, paragraph_menu_veto, position_choices, selectable_group,
+    selectable_text, selection_binding, style_operand, suppress_focus_ring, typography_style,
+    unread_rows, unread_style, unsupported_blocks, uses_focus_ring_override,
+    uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
+    OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
     linked_declaration, linked_literal, names_text_style, plan_uses_hrefs, plan_uses_link_role,
