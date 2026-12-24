@@ -112,6 +112,8 @@ pub struct Sites {
     pub mouse_detail: Option<Span>,
     /// Suppression checkboxes, once per declaration.
     pub alert_checkboxes: std::collections::BTreeSet<Span>,
+    /// First keyed list selection binding.
+    pub list_selection: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
@@ -120,6 +122,8 @@ pub struct Sites {
     pub atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
+    /// First drop that needs a host with section-local row positions.
+    pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
     pub textarea_dismissal: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
@@ -442,10 +446,12 @@ impl Sites {
             grid_reorder: Default::default(),
             mouse_detail: None,
             alert_checkboxes: Default::default(),
+            list_selection: None,
             split_read: None,
             share_paths: Default::default(),
             atoms: None,
             backdrop: None,
+            section_reorder: None,
             textarea_dismissal: None,
             svg_filters: Default::default(),
             scale_pair: None,
