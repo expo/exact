@@ -1277,11 +1277,19 @@ fn only_a_length_in_lines_links_the_line_height() {
         ("min-height=\"2lh\"", "Set(Length(2048))"),
         ("padding-top=\"calc(1lh + 2ch)\"", "Set(Length(2048))"),
         ("margin-top=\"calc(space.md + 1lh)\"", "Set(Length(1536))"),
+        (
+            "margin-top=\"calc(space.md - 1.5lh)\"",
+            "Set(Length(-1024))",
+        ),
+        ("padding-top=\"calc(space.md - 0.6lh)\"", "Set(Length(0))"),
     ] {
         let links = exact_core_link::emit_terminal(&plan(style)).unwrap();
         assert!(links.contains(value), "{style}: {links}");
         assert!(!links.contains("MATH_TABLE"), "{style}: {links}");
     }
+    // A calculation without a line is the same as in any other product.
+    let font = exact_core_link::emit_terminal(&plan("font-size=\"calc(1rem + 2vw)\"")).unwrap();
+    assert!(font.contains("Set(Math("), "{font}");
     // A live height keeps its calculation, and the driver reads the unit as the row.
     let live = "component App\n  state n = 2\n  action grow\n    n = n + 1\n  view\n    button \"Hi\" press=grow height=`calc(2lh + ${n}px)`\n";
     let links = exact_core_link::emit_terminal(&contract::compile(live).unwrap()).unwrap();

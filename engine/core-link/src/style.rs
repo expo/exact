@@ -10,7 +10,7 @@
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
 use super::{Declaration, Direction, StyleValue};
 use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey};
-use exact_kernel_style::style::{calc, metrics::Column, roles, theme::typeface};
+use exact_kernel_style::style::{calc, cells, metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
 
@@ -737,10 +737,10 @@ fn terminal_rows(
     declared: Declaration,
 ) -> Option<Declaration> {
     match (column, declared) {
-        (Column::Terminal, Declaration::Set(StyleValue::Math(id))) => {
-            let length = math::dimension(id)?.in_rows();
-            let row = super::style_operand(StyleId::from_bit(u32::from(b.id))?)?;
-            box_values::dimension(row, length, value).map(Declaration::Set)
+        (Column::Terminal, Declaration::Set(StyleValue::Math(id))) if math::in_lines(id) => {
+            let style = StyleId::from_bit(u32::from(b.id))?;
+            let length = cells::terminal_length(style, math::dimension(id)?)?;
+            box_values::dimension(super::style_operand(style)?, length, value).map(Declaration::Set)
         }
         (_, declared) => Some(declared),
     }

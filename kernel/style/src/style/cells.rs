@@ -102,6 +102,12 @@ pub fn parse(text: &str) -> Option<f32> {
     Some(super::parse_css_f32(number)? * scale)
 }
 
+/// The length of a terminal's row `id`, where an `lh` is a row of cells, in the row's range.
+#[doc(hidden)]
+pub fn terminal_length(id: StyleId, length: Dimension) -> Option<Dimension> {
+    super::calc::signed(id, length.in_rows(), true).ok()
+}
+
 /// Whether layout resolves an `lh` on the row from the element's line height.
 /// The other rows read it as a terminal's row.
 #[doc(hidden)]
