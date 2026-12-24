@@ -41,7 +41,7 @@ pub(crate) struct Selection {
     reveal: bool,
     seek: bool,
     /// A command can scroll. Focusing a field brings it into view.
-    pub(crate) scrolls: bool,
+    scrolls: bool,
     geometry: bool,
     range: bool,
     popover: bool,
@@ -692,6 +692,13 @@ impl Selection {
         self.field_dialog && plan.facts.route_blur.get()
     }
 
+    /// A command can scroll before the frame that places the page. The root then keeps the
+    /// placement, and the turn runs it before its commands. A placement that has run takes the
+    /// next epoch, so its own frame does not run it again.
+    pub(crate) fn places(&self, plan: &Plan) -> bool {
+        self.scrolls && !crate::route_scroll::scroll_kinds(plan).is_empty()
+    }
+
     pub(crate) fn queues_window(&self, plan: &Plan, data_module: bool) -> bool {
         self.replayed_window && (plan.facts.route_blur.get() || crate::regions::redirects(plan))
             || self.open_window
@@ -929,8 +936,7 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
-        let placed = crate::routes::activated(plan, development)
-            && crate::route_scroll::placed_by_command(plan);
+        let placed = crate::routes::activated(plan, development) && selection.places(plan);
         let turn = crate::routes::select_template(&turn, "scroll-command", placed);
         script.push_str(&crate::routes::select_template(
             &turn,

@@ -117,10 +117,18 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
 
   test('a relative scroll starts at the position that the page restores', async () => {
     await page('release', source, async p => {
-      await p.evaluate(`release().then(()=>{${root}.querySelector('${byTestId('box')}').scrollTop=200;return release()})`);
-      await p.evaluate(`setTimeout(()=>location.reload());globalThis.old=true`);
-      await p.evaluate(`new Promise(done=>{const wait=()=>!globalThis.old&&document.readyState==='complete'?done():setTimeout(wait);wait()})`)
-        .catch(() => {});
+      const before = await p.evaluate(`(async()=>{
+        const box = () => ${root}.querySelector('${byTestId('box')}');
+        await release();
+        box().scrollTop = 200;
+        await release();
+        ${root}.querySelector('${byTestId('nudge')}').click();
+        await release();
+        hold();
+        await navigation.back().finished;
+        return box().scrollTop;
+      })()`);
+      expect(before, 'the frame that restores the page still waits').not.toBe(200);
       expect(await run(p, 'bump', 'box')).toBe(290);
     }, {seed:held});
   });
