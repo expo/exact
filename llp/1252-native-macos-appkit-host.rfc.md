@@ -311,6 +311,7 @@ release window and a virtualized list on the worker.
    - Keep ordinary buttons subject to AppKit's Keyboard Navigation setting. Explicit nonnegative ranks participate even when it is off. A custom pressable with its own key handler or an explicit rank can take focus on a click. If it or an ancestor sets `retainFocus=true`, leave focus where it was. Resolve this through the current scene so a group needs no view and a binding can change between clicks.
    - A focused box handles Tab and Shift-Tab before a key listener, including when explicit focus placed it at a negative rank. Leave modified shortcuts and ordinary keys to the responder chain. Hit test a focusable box after its children and before allowing a window drag. The mail key exercises check both directions through a custom listener, explicit focus at a skipped box, Control-Tab delivery and click eligibility.
    - A button click leaves the first responder and its selection in place, including on a toolbar that sets `retainFocus`. Like a native button, a scene button declines key status on mouse-down. It still accepts explicit focus and keyboard traversal. An app action can request a different focus.
+   - A press on blank space ends a field's edit, as in a browser, in the window, a sheet, a dialog and a popover. AppKit passes a press that no view handles up to the root view, and the root ends the edit there. In a popover, whose window has AppKit's own root, the view around its content does so. A press in the field's text, on an ordinary button, on a box with pointer handlers that takes no focus, or on the blank space of a container with `retainFocus=true` keeps it. A press on the bezel of a one-line field starts its edit again, as AppKit does. In an app with fields, give each such container a view, so that the root finds the container under the press. The root asks the host's hit test with every box counted. The view takes no press itself unless the container has a `hover` handler, and a binding can change the answer between presses. A field in an alert keeps AppKit's behavior. `blank_press_ends_editing_on_main` and `blank_press_ends_editing_on_worker` press these places in every surface except an alert.
    - Space presses the focused control. Return and keypad Enter activate a link. For a button or pressable, read the nearest ancestor's `-exact-return-presses` from the displayed scene, including groups with no native view. Under `descendants`, activate it as for Space. Under `none` or with no declaration, leave Return to the responder chain. A modified key remains available to the shortcut or key handler. Link the ancestor lookup only for plans that use the property.
    - A click that activates an inactive window also presses the control under it, as it does a native button. A disabled scene button, link or pressable box, and one with `pointer-events: none`, leave the click to the window. A box inside a pressable box answers for it, and so does the space around a switch. `painted_controls_in_the_title_bar_receive_clicks` clicks a control in an inactive window and asks each view under the pointer.
    - Select the native `KeyboardHints` rank reader when the plan uses `tabindex`. Keep negative ranks out of the key-view loop without changing explicit focus, click handling or accessibility order. Visit positive ranks first, in ascending order with ties in reading order. Follow with zero and implicit stops in reading order. Sort only the positive ranks. Adding, changing or removing a rank invalidates the loop for its next traversal. From a focused negative rank, resume at the next eligible stop in reading order in the requested direction. Leave native validation to AppKit.
@@ -1112,6 +1113,31 @@ The AppKit navigation scroll test sends wheel events through nested views
 and records them at the native boundary. This avoids starting a tracking
 loop that would wait for physical input on a Mac with a graphical login.
 
+#### Mouse wheel distance and motion
+
+Use 40 window points for each line reported by a mouse wheel. AppKit has
+already accelerated the line count. Report both axes in points with
+`deltaMode` zero. Keep precise deltas, gesture phases and momentum on
+AppKit's native path.
+
+For a phase-less line event, convert that distance to the scroll view's
+coordinates. Add it to the pending destination and clamp to the document.
+A nested view at its destination limit passes the next outward tick to
+its parent. Leave Command, Control and Option gestures to AppKit.
+
+Use the browser wheel curve from `cc/animation/scroll_offset_animation_curve.cc`.
+For a distance of *p* display pixels, take `(14 - p / 60) / 60` seconds,
+clamped to 100–200 ms. Subtract the delivery delay. Start with
+`cubic-bezier(0.42, 0, 0.58, 1)`. On another tick, sample position and
+velocity at its timestamp. Match that velocity with the new curve's
+initial slope. When moving toward the target, limit the duration to
+2.5 times the remaining distance divided by speed.
+
+With Reduce Motion, disabled scroll animation or an offscreen window,
+move immediately. The WheelLine fixture shows both the passive event
+and the resulting offset. Five lines down from the top give
+`deltaY 200, deltaMode 0, scrollTop 200`.
+
 #### Wheel handlers and history swipes
 
 Wheel, history swipe and `navigationHistory` require the native scene
@@ -1164,7 +1190,7 @@ overlapping buttons and a tab strip as their ancestors change state.
 
 Start a window hit at the top of the AppKit view hierarchy in window coordinates. A toolbar can take the point before the next scene moves the underlying control. Use a hit for hover, cursor, context menus, pointer capture or text drops only when it belongs to the active viewport. An uncovered control can accept input inside additional safe-area padding. A safe-area rectangle cannot decide which view owns the point.
 
-When the window loses key status, end the drag and the hover independently. Send one leave to the live hover owner and clear the local cursor without setting the cursor in another window. Ignore late motion and cursor updates while inactive. The pointer exercises check the leave count and the next entry after reactivation.
+When the window loses key status, end the drag and the hover independently. Send one leave to each live hover owner and clear the local cursor without setting the cursor in another window. Ignore late motion and cursor updates while inactive. The pointer exercises check the leave count and the next entry after reactivation.
 
 The document and its route sheets share one primary pointer capture. Only the foreground input window can begin one. Its viewport is the session view in a document and the flipped content pane in a route sheet. Accept only hits inside that viewport. Leave unclaimed events and separate native dialog windows to AppKit.
 
@@ -2697,14 +2723,24 @@ target out of view before trying its old menu again. It also sends
 right clicks to a plain row and a button inside a listening row
 (LLP 1258.001 D2).
 
-A hover handler can run on the same worker as a virtualized list. From
-one AppKit hit, the nearest enabled ancestor or hit view with a hover
-handler owns the transition. A button inside that row can take clicks and
-set the hand cursor without hiding the row action. Post leave and enter
-against one displayed revision, then take the next one. During live
-scrolling clear the old target before recycling and wait until settlement
-to hit-test for a new hover target. The mail test moves onto Archive,
-crosses into a sibling row and scrolls that row out of view and back.
+Start at the scene node that owns the AppKit hit, including a field, form
+control, video or selectable paragraph. Follow its scene parents through
+layout groups that have no view of their own. Enter each enabled hover
+listener from the outside in. Leave from the inside out.
+Moving between children keeps the parent hovered. Post all crossings against
+one displayed revision before taking another. A press without prior motion
+delivers pointer down before the hover it causes and before release. Only
+apps with hover listeners repeat the hit after pointer down. Check that
+the receiving window still owns the pointer because a handler can open a
+sheet. This hit updates hover without starting a tooltip delay or changing
+the cursor.
+
+Keep the generation of each entered node. A panel or a disabled state can
+block entry while the same mount still needs its leave. When a list moves,
+leave its rows before reuse. The scroll view and its ancestors stay hovered
+while the pointer remains over them. Wait for scrolling to settle before
+hit-testing the rows again. The mail test moves onto Archive, crosses into
+a sibling row and scrolls that row out of view and back.
 
 Raster images, system symbols and SVG can appear in a worker list.
 An option whose icon comes from data shows the same system symbol as a
@@ -3414,9 +3450,10 @@ does not establish physical input latency.
 
 ## 11. Drawing and ordering during live scrolling
 
-For wheel events without a gesture phase or momentum, the receiving
-scroll view stays live until 120 ms after the last event. A native
-gesture takes over settlement if it begins during that interval.
+For wheel events without a gesture phase or momentum, keep the receiving
+scroll view live for at least 120 ms after the last event and through
+70 ms after the planned last frame. A native gesture takes over
+settlement if it begins during that interval.
 The navigation check moves the clip eight times inside the quiet
 band and expects one final report.
 
