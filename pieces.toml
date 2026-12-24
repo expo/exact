@@ -477,6 +477,7 @@ grow = [
   [24, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [92, "A conditional editor can close while accepted saves finish and refresh their resources without changing a reopened editor."],
   [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
+  [159, "Apps keep first-legend controls and links usable in disabled fieldsets during click replay, route slides, keyboard navigation and gestures, including in shared components and slots."],
 ]
 
 [[piece]]
