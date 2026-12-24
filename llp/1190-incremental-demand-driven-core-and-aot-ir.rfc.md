@@ -125,7 +125,7 @@ For wide-gamut backgrounds, pressed backgrounds and borders, the product generat
 
 On each border side, an `includes()` condition can choose between two literal colours. Whether the condition appears inline or in a `derive`, UIKit and AppKit links carry both colours without the runtime parser. Android needs no dynamic palette for that choice. If either branch uses `currentcolor`, a visible solid border needs a literal text colour or a host that supports colour roles (`includes_keeps_border_colour_choices_closed_on_every_side`).
 
-Android checks a colour read from a literal record initializer at the binding. If the initial value of an open colour cannot be read at mount, clear that declaration and report the error in the journal. The activity can still mount the view and apply a later valid value.
+Android checks a colour read from a literal record initializer at the binding. When an ordinary binding first mounts outside a region, an unreadable open colour clears the declaration and adds a journal entry. A later valid value can replace it. An invalid update to mounted paint refuses the press and any accompanying text changes. Conditional and repeated rows use a separate publisher that still refuses an unreadable initial colour.
 
 Android links a system colour that reaches an open style through state. Follow the assigning action through each component use, including arguments bound by the caller and those supplied by the handler. An argument can supply a label or a length token. Link only values the colour reader accepts so one unrelated argument cannot remove the product’s style reader.
 

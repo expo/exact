@@ -1039,11 +1039,14 @@ component App:
   state palette = Palette(ink="invalid-colour")
   action fix:
     palette = Palette(ink="#123456")
+  action spoil:
+    palette = Palette(ink="invalid-colour")
   view:
     column {row}=palette.ink border-top-width=2:
       text palette.ink testId="status"
       input aria-label="Name" testId="name"
       button "Fix" press=fix testId="fix"
+      button "Spoil" press=spoil testId="spoil"
 "##
         );
         let plan = contract::compile(&source).unwrap();
@@ -1070,6 +1073,15 @@ component App:
             "#123456",
             "{row}"
         );
+        // The development text reader unsets invalid ink. Paint uses the product's refusal path.
+        if row != "color" {
+            let spoil = scene.by_test_id("spoil").unwrap();
+            assert!(
+                !session.press(scene.revision, spoil, scene.nodes[&spoil].generation, 20),
+                "{row}"
+            );
+            assert!(session.take_delta().is_none(), "{row}");
+        }
         if row == "caret-color" {
             assert_eq!(
                 scene.nodes[&scene.by_test_id("name").unwrap()].caret_color,
