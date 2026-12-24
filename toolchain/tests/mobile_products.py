@@ -403,6 +403,12 @@ class Products(ActivityRepack, unittest.TestCase):
                     release.distribution(self.root, meta)
                 with patch.dict(signed, {key: ["Default"]}):
                     release.distribution(self.root, meta)
+                    meta["healthkit"] = True
+                    grants[release.HEALTH] = True
+                    with self.assertRaisesRegex(ValueError, release.HEALTH):
+                        release.distribution(self.root, meta)
+                    signed[release.HEALTH] = True
+                    release.distribution(self.root, meta)
                     del signed[group]
                     with self.assertRaisesRegex(ValueError, group):
                         release.distribution(self.root, meta)
