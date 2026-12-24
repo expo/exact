@@ -546,7 +546,9 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
 
 /// Whether a modal route in `p` declares the heights at which its sheet rests.
 pub fn plan_uses_route_sheets(p: &Plan) -> bool {
-    p.routes.iter().any(|route| p.sheet_stops(route).next().is_some())
+    p.routes
+        .iter()
+        .any(|route| p.sheet_stops(route).next().is_some())
 }
 
 fn video_nodes(p: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {
