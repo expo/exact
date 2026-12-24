@@ -641,7 +641,7 @@ fn build_at(
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
         if fold_env {
-            sources.push(root().join("apple/swift/FoldHost.swift"));
+            sources.push(root().join("apple/fold/FoldHost.swift"));
             sources.swift(
                 selection::viewport_preferences(&plan),
                 "swift/ViewportPreferences",
@@ -993,6 +993,7 @@ fn build_at(
                     companion,
                     accessible: hooks.accessibility,
                     navigation,
+                    back_history: hooks.back_history,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
                     core_in_app: navigation && own.is_core(),
