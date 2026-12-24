@@ -9,6 +9,14 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
     var gone = false
         private set
 
+    // Keep the doctype first so the browser retains the page's layout mode.
+    fun inlineHtml(bytes: ByteArray): ByteArray {
+        if (!scripts) return bytes
+        val html = bytes.decodeToString()
+        val end = Regex("""(?i)^\uFEFF?\s*<!doctype\s[^>]*>""").find(html)?.value?.length ?: 0
+        return StringBuilder(html).insert(end, "<script>$LINK_POLICY</script>").toString().toByteArray()
+    }
+
     fun start() {
         pending = !gone
     }
@@ -27,6 +35,17 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
     }
 
     companion object {
-        fun link(scheme: String?) = scheme == "http" || scheme == "https"
+        fun link(scheme: String?) = scheme.equals("http", true) || scheme.equals("https", true)
     }
 }
+
+// WebView runs javascript: links locally, outside the navigation delegate.
+internal const val BLOCKED = "Blocked iframe link scheme"
+internal const val LINK_POLICY = """
+    addEventListener("click", event => {
+      if (event.composedPath().some(item => item.protocol === "javascript:")) {
+        event.preventDefault();
+        console.warn("$BLOCKED");
+      }
+    }, true)
+"""

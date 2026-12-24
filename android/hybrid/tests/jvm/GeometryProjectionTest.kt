@@ -542,6 +542,13 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
         "translucent alpha-245 overlay must not hide native view",
     )
     cover.bgColor = 0xFF000000.toInt()
+    val frame = occScene.nodes.getValue(2)
+    frame.kind = KIND_FRAME
+    check(occScene.projectFrame(frame, 0, 300f) { null } == null)
+    cover.opacity = 0f
+    check(occScene.projectFrame(frame, 0, 300f) { null } != null)
+    cover.opacity = 1f
+    frame.kind = KIND_NATIVE_VIEW
     cover.width = 99f
     requireHybridEquals(
         false,

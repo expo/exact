@@ -294,6 +294,7 @@ class ExactCanvasView(
         val k = scene.nodes[id]?.kind
         val vidCheck = if (EXACT_NATIVE_VIEWS_ENABLED) (videoSpecAncestorCheck ?: videoAncestorCheck) else videoAncestorCheck
         return k == KIND_VIDEO ||
+            (WEB_FRAMES && scene.frames?.hasFrameIn(id) == true) ||
             (nativeViewsEnabled && k == KIND_NATIVE_VIEW) ||
             vidCheck?.invoke(id) == true ||
             (nativeViewsEnabled && (nativeViewSpecAncestorCheck ?: nativeViewAncestorCheck)?.invoke(id) == true)
@@ -302,7 +303,9 @@ class ExactCanvasView(
     private fun outgoingHasRenderConflict(pb: PredictiveBackController): Boolean {
         val outId = pb.outgoingNodeId
         if (outId == 0 || scene.nodes[outId] == null) return false
-        if (nodeHasRenderOverlay(outId) || (EXACT_NATIVE_VIEWS_ENABLED && pb.anyIncomingMatches(::nodeHasRenderOverlay))) {
+        if (nodeHasRenderOverlay(outId) ||
+            ((EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) && pb.anyIncomingMatches(::nodeHasRenderOverlay))
+        ) {
             return true
         }
         val gt = gestures.transformFor(outId)

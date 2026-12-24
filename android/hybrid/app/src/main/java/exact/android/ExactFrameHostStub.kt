@@ -14,5 +14,6 @@ internal class ExactFrameHost(
     override fun invoke(buf: ByteBuffer) {}
     fun clear(hard: Boolean) {}
     fun pause(paused: Boolean) {}
+    fun hasFrameIn(id: Int) = false
     fun sync() {}
 }

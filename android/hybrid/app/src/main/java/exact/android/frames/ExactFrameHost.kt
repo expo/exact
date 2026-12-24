@@ -16,9 +16,52 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 internal const val WEB_FRAMES = true
-private const val KIND_FRAME = 11
+internal const val KIND_FRAME = 11
 
 internal val SceneState.frames get() = videoTailHook as? ExactFrameHost
+
+private const val EXWF = 0x46575845
+private const val EXWR = 0x52575845
+
+internal fun SceneState.readFrameTail(
+    buf: ByteBuffer,
+    pages: MutableMap<Int, FrameDocument>,
+    reloads: MutableList<Int>,
+) {
+    fun tag() = if (buf.remaining() >= 4) buf.getInt(buf.position()) else 0
+    if (tag() != EXWF && tag() != EXWR) return
+    val updates = mutableMapOf<Int, FrameDocument>()
+    val commands = mutableListOf<Int>()
+    while (true) {
+        val kind = tag()
+        if (kind != EXWF && kind != EXWR) break
+        check(buf.remaining() >= if (kind == EXWF) 13 else 8) { "truncated iframe record" }
+        buf.int
+        val id = buf.int
+        check(id > 0) { "invalid iframe id" }
+        if (kind == EXWR) {
+            commands.add(id)
+        } else {
+            val flags = buf.get().toInt()
+            check(flags in 0..3) { "invalid iframe flags" }
+            updates[id] = FrameDocument(readUtf8(buf), flags)
+        }
+    }
+    pages.putAll(updates)
+    reloads.addAll(commands)
+}
+
+internal fun SceneState.projectFrame(
+    node: SceneNode,
+    hidden: Int,
+    height: Float,
+    transform: (Int) -> GestureController.TransformState?,
+) = projectMediaGeometry(this, node, hidden, transform)?.takeUnless {
+    coveredByLaterSibling(
+        node.id, it.visLeft, it.visTop, it.visRight, it.visBottom, transform, height,
+        strictOpaqueUnrounded = EXACT_NATIVE_VIEWS_ENABLED, hiddenReorderRowId = hidden,
+    )
+}
 
 internal class ExactFrameHost(
     private val root: FrameLayout,
@@ -33,22 +76,10 @@ internal class ExactFrameHost(
 
     override fun invoke(buf: ByteBuffer) {
         applyVideo?.invoke(buf)
-        while (buf.remaining() >= 4) {
-            when (buf.getInt(buf.position())) {
-                0x46575845 -> { // EXWF
-                    buf.int
-                    val id = buf.int
-                    val flags = buf.get().toInt()
-                    pages[id] = FrameDocument(scene.readUtf8(buf), flags)
-                }
-                0x52575845 -> { // EXWR
-                    buf.int
-                    reloads.add(buf.int)
-                }
-                else -> break
-            }
-        }
+        scene.readFrameTail(buf, pages, reloads)
     }
+
+    fun hasFrameIn(id: Int) = pages.keys.any { ExactPredictiveBack.isDescendantOrSelf(scene, it, id) }
 
     fun clear(hard: Boolean) {
         pages.clear()
@@ -76,7 +107,7 @@ internal class ExactFrameHost(
             val node = scene.nodes[id] ?: continue
             val mount = mounts.getOrPut(id) { Mount(node, page) }
             if (mount.page.gone) continue
-            val p = projectMediaGeometry(scene, node, canvas.hiddenReorderRowId(), canvas::gestureTransform)
+            val p = scene.projectFrame(node, canvas.hiddenReorderRowId(), canvas.height / canvas.density, canvas::gestureTransform)
             mount.visibility = if (p == null) View.INVISIBLE else View.VISIBLE
             if (p != null) mount.place(node, p)
         }
@@ -173,7 +204,6 @@ internal class ExactFrameHost(
 }
 
 private const val TAG = "ExactFrame"
-private const val BLOCKED = "Blocked iframe link scheme"
 
 private class FrameClient(
     private val page: FrameDocument,
@@ -192,7 +222,7 @@ private class FrameClient(
                 return WebResourceResponse("text/html", "UTF-8", 400, "Bad data", emptyMap(), null)
             }
         } else source.toByteArray()
-        return WebResourceResponse("text/html", "UTF-8", bytes.inputStream())
+        return WebResourceResponse("text/html", "UTF-8", page.inlineHtml(bytes).inputStream())
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -203,18 +233,12 @@ private class FrameClient(
 
     override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) = page.start()
 
+    override fun onPageCommitVisible(view: WebView, url: String) {
+        if (page.scripts && (!page.inline || url != this.url)) view.evaluateJavascript(LINK_POLICY, null)
+    }
+
     override fun onPageFinished(view: WebView, url: String) {
         if (view.url != url || !page.finish()) return
-        // WebView executes javascript: links locally, outside the navigation delegate.
-        if (page.scripts) view.evaluateJavascript("""
-            addEventListener("click", event => {
-              const link = event.target.closest("a[href],area[href]");
-              if (link && link.protocol === "javascript:") {
-                event.preventDefault();
-                console.warn("$BLOCKED");
-              }
-            }, true)
-        """, null)
         if (page.listens) loaded()
     }
 
