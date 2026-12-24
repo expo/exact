@@ -2,6 +2,7 @@
 use crate::control_emission::pick;
 pub(crate) use crate::control_emission::select_template;
 use crate::events::Template;
+use crate::resource::sources;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
 use crate::{
     active::{events::replace_once, reached, single_visit, visit_row},
@@ -694,7 +695,7 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
 // provide navigation for a keyed view that depends on the opening URL.
 pub(crate) fn session_state(plan: &Plan) -> bool {
     !plan.resource_pages.is_empty()
-        || (input(plan) && enabled(plan) || crate::resource::sources::platforms(plan))
+        || (input(plan) && enabled(plan) || sources::platforms(plan))
         || scalar_session(plan)
         || crate::static_pages::is_scalar_session(plan)
         || crate::admission::live(plan)
@@ -872,8 +873,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         .unwrap()
         .0;
     let runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
-    let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     let view = crate::resource::children(plan, None, None, census)?;
+    let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     census.emitted_component_defs.clear();
     let view_functions = census.view_functions.take();
     let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;
@@ -1203,7 +1204,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "cold-continuation", crate::regions::eligible(plan));
     let source = select_template(&source, "continuation", options.has_continuation);
     let source = select_template(&source, "startup", options.startup);
-    let viewport = crate::resource::sources::platforms(plan);
     let source = select_template(&source, "refresh", requests::refreshable(plan));
     let mut source = select_template(&source, "hydrate", options.hydrate);
     if plan.facts.development {
@@ -1215,14 +1215,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "esm-sweep", esm_sweep);
     let source = select_template(&source, "esm-batch", esm && !esm_sweep);
     let source = select_template(&source, "gate-sweep", sweep);
-    let source = select_template(&source, "platform-gates", viewport);
+    let source = select_template(&source, "platform-gates", sources::platforms(plan));
     let source = select_template(&source, "page-gates", !plan.resource_pages.is_empty());
+    let source = select_template(&source, "input-gates", sources::tracks_inputs(plan));
     let source = select_template(&source, "world-gates", plan.facts.worlds.enabled());
-    let source = select_template(
-        &source,
-        "route-gates",
-        viewport || !plan.resources.is_empty(),
-    );
+    let source = select_template(&source, "route-gates", !plan.resources.is_empty());
     let source = select_template(&source, "route-delivery", !options.deferred_local);
     let source = select_template(&source, "tab-focus", plan.routes.iter().any(|r| r.tab));
     let autofocus = plan.facts.route_options.client_shell
