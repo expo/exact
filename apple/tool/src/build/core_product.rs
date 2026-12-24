@@ -938,6 +938,7 @@ pub struct CoreArchivePlan {
     pub button_hints: bool,
     pub press_detail: bool,
     pub invokers: bool,
+    pub interest: bool,
     pub arrangement: bool,
     pub hatches: bool,
     pub key_routes: bool,
@@ -1077,6 +1078,7 @@ fn host_cfgs(
         (mac && dynamic, SELECTS),
         (mac && dynamic, DYNAMIC),
         (mac && plan.shared_settings, SHARED_SETTINGS),
+        (mac && plan.interest, "exact_interest"),
         (mac && plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.selection_events, "exact_selection_events"),
@@ -1111,6 +1113,7 @@ pub fn build_target_dynamic_core_archive(
         cfgs.extend([
             "exact_host_appkit",
             "exact_mac_selection",
+            "exact_interest",
             "exact_geometry_observers",
         ]);
     }
