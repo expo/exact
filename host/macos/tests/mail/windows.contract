@@ -26,8 +26,13 @@ component App:
   action edit:
     draft = "unsent"
   action follow(url: string):
-    deliveries = deliveries + 1
-    nav = go(nav, url)
+    if url == path("singleton", source="utility://quiet"):
+      setWindowOpacity(0.75)
+    else:
+      deliveries = deliveries + 1
+      if url == path("singleton", source="utility://refused"):
+        openWindow(draft)
+      nav = go(nav, url)
   action putAway:
     exitFullscreen()
     setPageZoom(1)
@@ -98,6 +103,7 @@ component App:
         outlet
         button "Edit" press=edit testId="edit"
         button "Duplicate" press=duplicate testId="duplicate"
+        button "Sign out" press=signOut testId="reset"
       if top(nav).name == "singleton" || top(nav).name == "fresh":
         text searchParam(top(nav), "source") testId="source"
       text `${deliveries} opens ${draft}` testId="deliveries"

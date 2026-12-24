@@ -34,38 +34,50 @@
   var epoch: UInt64 = 0
   var accepted = false
   var waiting: UInt64 = 0
-  private var pending: [String] = []
+  private(set) var pending: [String] = []
+
+  private func reset(to epoch: UInt64) {
+    pending.removeAll()
+    waiting = 0
+    accepted = false
+    self.epoch = epoch
+  }
 
   func receive(_ url: String, _ view: SessionView, _ epoch: UInt64) {
     guard !view.retired, epoch == exact_app_auth_epoch(view.appHandle) else { return }
-    if self.epoch != epoch {
-      pending.removeAll()
-      accepted = false
-      waiting = 0
-      self.epoch = epoch
+    if self.epoch != epoch { reset(to: epoch) }
+    pending.append(url)
+    if pending.count == 1 { submit(view) }
+  }
+
+  private func submit(_ view: SessionView) {
+    guard !accepted, waiting == 0, let url = pending.first, !view.retired,
+      view.firstFrameTime != nil,
+      let session = view.session, epoch == exact_app_auth_epoch(view.appHandle)
+    else { return }
+    // A full worker queue requests a wake. Leave the URL first in line until then.
+    guard send(session, url) else { return }
+    pending.removeFirst()
+    if accepted {
+      view.take()
+    } else if waiting == 0 {
+      view.presentRefusal(view.sessionError())
+      finish(view)
     }
-    guard waiting == 0, view.firstFrameTime != nil, let session = view.session else {
-      pending.append(url)
-      return
-    }
-    if send(session, url) { view.take() }
   }
 
   func finish(_ view: SessionView) {
-    guard accepted || !pending.isEmpty, !view.retired, view.firstFrameTime != nil,
-      let win = view.window as? ExactWindow,
-      epoch == exact_app_auth_epoch(view.appHandle)
-    else { return }
+    guard accepted || waiting != 0 || !pending.isEmpty else { return }
+    let current = exact_app_auth_epoch(view.appHandle)
+    guard epoch == current, !view.retired else { return reset(to: current) }
+    guard view.firstFrameTime != nil, let win = view.window as? ExactWindow else { return }
     if accepted {
       accepted = false
       showMacWindow(win)
     }
     if waiting == 0, !pending.isEmpty {
-      let batch = pending
-      pending.removeAll()
-      DispatchQueue.main.async { [weak view, epoch] in
-        guard let view else { return }
-        for url in batch { self.receive(url, view, epoch) }
+      DispatchQueue.main.async { [weak view] in
+        if let view { self.submit(view) }
       }
     }
   }

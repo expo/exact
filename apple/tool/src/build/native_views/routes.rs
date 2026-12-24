@@ -5,6 +5,10 @@ use super::local::Packages;
 use std::fmt::Write;
 
 impl Packages {
+    pub fn has_protocol_handlers(&self) -> bool {
+        !self.routes.is_empty()
+    }
+
     pub fn url_schemes(&self) -> Vec<String> {
         self.routes.keys().chain(&self.callbacks).cloned().collect()
     }

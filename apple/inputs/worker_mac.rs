@@ -134,12 +134,18 @@ impl WorkerCore {
 }
 
 worker_ffi! {
+    /// Return 1 with the open sequence, 0 to retry on wake or -1 on refusal.
+    ///
     /// # Safety
-    /// Supply a live session and readable bytes for a mapped local route.
-    unsafe fn exact_worker_protocol_open(&s, url: *const u8, len: usize) -> u64 {
-        let_or_return!(Some(worker) = &s.worker => 0);
-        let_or_return!(Ok(route) = core::str::from_utf8(slice::from_raw_parts(url, len)) => 0);
-        worker.open(route).unwrap_or(0)
+    /// Supply a live session, readable local route and writable sequence.
+    unsafe fn exact_worker_protocol_open(
+        &mut s, url: *const u8, len: usize, sequence: *mut u64
+    ) -> i32 {
+        let_or_return!(Ok(route) = core::str::from_utf8(slice::from_raw_parts(url, len)) => -1);
+        s.post_window("protocol open", (-1, 0), |worker| {
+            *sequence = worker.open_or_wake(route)?;
+            Ok(*sequence)
+        })
     }
 
     /// # Safety

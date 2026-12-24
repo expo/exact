@@ -561,15 +561,14 @@ fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut S
         );
         swift.push_str(include_str!("../swift/ProtocolOpens.swift"));
         swift_sources!(header; selected.worker_engine => [
-            "uint64_t exact_worker_protocol_open(void *, const uint8_t *, size_t);\n",
+            "int32_t exact_worker_protocol_open(void *, const uint8_t *, size_t, uint64_t *);\n",
             "void *exact_worker_take_protocol(void *, uint64_t *, bool *);\n"
         ]);
         swift_sources!(swift; selected.worker_engine => [r#"extension AppProtocolOpens {
   func send(_ session: UnsafeMutableRawPointer, _ url: String) -> Bool {
-    waiting = Array(url.utf8).withUnsafeBufferPointer {
-      exact_worker_protocol_open(session, $0.baseAddress, $0.count)
+    Array(url.utf8).withUnsafeBufferPointer {
+      exact_worker_protocol_open(session, $0.baseAddress, $0.count, &waiting) != 0
     }
-    return waiting != 0
   }
   func take(_ session: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
     if waiting == 0 { return exact_session_take(session) }
@@ -581,7 +580,7 @@ fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut S
     accepted = Array(url.utf8).withUnsafeBufferPointer {
       exact_session_open(session, $0.baseAddress, $0.count)
     }
-    return accepted
+    return true
   }
   func take(_ session: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
     exact_session_take(session)
