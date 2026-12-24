@@ -16,10 +16,10 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Folders of the UIKit host whose files are compiled only for an app that uses the feature.
-/// They keep the source rules of `swift` and share its limit on distinct flags; its limits on
-/// lines and `#if` directives count `swift` alone.
-const OPTIONAL_HOSTS: &[&str] = &["fold", "search"];
+/// Folders of the UIKit host whose files are compiled only when a feature of the app, or a host
+/// that can reload it, selects them. They keep the source rules of `swift` and share its limit on
+/// distinct flags; its limits on lines and `#if` directives count `swift` alone.
+const OPTIONAL_HOSTS: &[&str] = &["accessibility", "fold", "keyboard", "panes", "search"];
 
 fn swift_files(folder: &str) -> Vec<std::path::PathBuf> {
     fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
@@ -104,7 +104,7 @@ fn swift_submit_delegate_is_counted_as_source() {
 
 #[test]
 fn before_ios_17_identifier_containers_leave_the_voiceover_projection_alone() {
-    let identifiers = include_str!("../swift/TestIdentifiers.swift");
+    let identifiers = include_str!("../accessibility/TestIdentifiers.swift");
     let projection = |source: &str| {
         source
             .split_once("func identifiedContainer(")
@@ -122,7 +122,7 @@ fn before_ios_17_identifier_containers_leave_the_voiceover_projection_alone() {
     let seed = identifiers.replace(anchor, "guard forAutomation");
     assert!(!projection(&seed));
     assert!(identifiers.contains("view.accessibilityIdentifier = identifier"));
-    let access = include_str!("../swift/Accessibility.swift");
+    let access = include_str!("../accessibility/Accessibility.swift");
     assert!(access.contains("return [element] + (role.hidesChildren ? [] : children())"));
 }
 
@@ -261,8 +261,8 @@ fn swift_preprocessor_flags_do_not_grow() {
         all_flags.extend(flags);
     }
     assert!(
-        total_directives <= 568,
-        "apple/swift has {total_directives} #if/#elseif directives, ceiling 568; use generated Links.swift hooks instead of new #if matrices"
+        total_directives <= 536,
+        "apple/swift has {total_directives} #if/#elseif directives, ceiling 536; use generated Links.swift hooks instead of new #if matrices"
     );
     assert!(
         all_flags.len() <= 53,
@@ -475,7 +475,6 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "ScrollButton.swift",
         "DeleteDismissal.swift",
         "LinkOffer.swift",
-        "FieldKeys.swift",
         "TextMeasureTypography.swift",
         "MarkdownMenu.swift",
         "SessionChain.swift",
@@ -501,7 +500,6 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "InlineParagraph.swift",
         "TextMeasurement.swift",
         "Field.swift",
-        "Inspector.swift",
         "SheetReturn.swift",
     ] {
         assert!(
@@ -557,7 +555,7 @@ fn chat_list_recycling_ime_keyboard_and_live_region_guards_hold() {
     let field = include_str!("../swift/Field.swift");
     let viewport = include_str!("../swift/Viewport.swift");
     let app = include_str!("../swift/App.swift");
-    let access = include_str!("../swift/Accessibility.swift");
+    let access = include_str!("../accessibility/Accessibility.swift");
     let vectors = include_str!("../vectors/Host.swift");
 
     for (name, src, needle) in [
@@ -599,7 +597,7 @@ fn bundled_plan_requests_safe_mapping() {
 #[test]
 fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
     let nav = include_str!("../swift/Navigation.swift");
-    let split = include_str!("../swift/SplitHost.swift");
+    let split = include_str!("../panes/SplitHost.swift");
     let window = include_str!("../swift/WindowHost.swift");
     let app = include_str!("../swift/App.swift");
 
@@ -1218,7 +1216,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let viewport = include_str!("../swift/Viewport.swift");
     assert!(area.contains("func textInputResetRecycled()"));
     assert!(area.contains("contentOffset = .zero"));
-    assert!(include_str!("../swift/FieldKeys.swift").contains("any TextInputView"));
+    assert!(include_str!("../keyboard/FieldKeys.swift").contains("any TextInputView"));
     assert!(comp.contains("func fieldCompletion(_ field: any TextInputView"));
     let port = part(apply, "func scrollPort(", "\n      }");
     assert!(port.contains(

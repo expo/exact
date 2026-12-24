@@ -144,6 +144,7 @@ extension NSTextField {
       let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
     else { return }
     let rect = cell.drawingRect(forBounds: bounds)
+    clearMacEditorInset(clip)
     if clip.frame != rect { clip.frame = rect }
   }
 }
@@ -537,7 +538,6 @@ class SceneTextAreaView: NSTextView {
     writingValue = false
     syncPlaceholderVisibility()
     publishEdit()
-    selectionWatch.selectionChanged()
     return true
   }
 
@@ -776,6 +776,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
     self.nodeId = nodeId
     super.init(frame: frame)
     installLineCell(SceneSecureTextFieldCell(textCell: ""))
+    keepMacSecureLine(self)
     delegate = self
   }
 
@@ -858,6 +859,7 @@ extension MacTextDraft {
   func handleLineCommand(_ sel: Selector, in editor: NSTextView) -> Bool {
     host?.prepareFieldTraversal(sel, editor: editor)
     if sel != #selector(NSResponder.insertNewline(_:)) || editor.hasMarkedText() { return false }
+    if macPromptReturn(host, nodeId, editor) { return true }
     host?.deliverFieldSubmit(nodeId: nodeId)
     return true
   }
@@ -867,6 +869,7 @@ extension MacTextDraft {
     if complete == nil { pendingValue = nil }
     if !changeOnly, let host { _ = commitDraft(to: host, id: nodeId) }
     complete?()
+    selectionWatch.edited()
   }
 }
 

@@ -26,6 +26,7 @@ mod calls;
 mod checks;
 pub use checks::{can_unify, style_value};
 mod closed;
+pub use closed::page_roots;
 mod collections;
 pub use collections::collection_count_error;
 mod component;
@@ -101,7 +102,13 @@ use contract_syntax::{
 use exact_plan::Stdlib;
 use frame::Frame;
 use injects::check_injects;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 /// A closed type.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,9 +252,11 @@ pub struct Shapes {
     /// Set while the expanded root is checked: a comparison a substituted
     /// child body makes is flagged here, and judged as written
     /// (`enums::check_authored_root`).
-    pub(crate) expanded_comparison: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) expanded_comparison: Option<Arc<AtomicBool>>,
     /// Expression spans where a number-carried `Id<T, number>` widens to string.
     pub(crate) id_prints: Arc<std::sync::Mutex<std::collections::BTreeSet<Span>>>,
+    /// Set by a read of `PointerEvent.characterRange` (`selection::drop_unread_character`).
+    pub(crate) reads_character: Arc<AtomicBool>,
     track_list_maxima: bool,
     collections: Option<Box<collections::Collections>>,
     /// Declarations refused without stopping the check: each field of an origin
@@ -272,6 +281,9 @@ impl Shapes {
 
     /// A field's position and borrowed type in a shape.
     pub fn field(&self, shape: &str, name: &str) -> Option<(usize, &Ty)> {
+        if selection::is_character(shape, name) {
+            self.reads_character.store(true, Ordering::Relaxed);
+        }
         records::field(self, shape, name)
     }
 }
@@ -717,7 +729,7 @@ pub fn check_declarations(
         .map(|m| m.name.clone())
         .collect();
     routes::declare(file, &mut shapes)?;
-    selection::declare(&mut shapes);
+    selection::declare(file, &mut shapes);
     geometry::declare(&mut shapes);
     decorations::declare(&mut shapes);
     failure::declare(&mut shapes);
@@ -764,6 +776,7 @@ pub fn check_declarations(
     }
     shapes.collections = collections::declare(file, &shapes)?;
     shapes.refused = collections::unheld_fields(file, &shapes);
+    prop_defaults::check_fields(file, &shapes)?;
     static_data::declare(file, &mut shapes)?;
     declared::record(file, &mut shapes);
     // Declare all signatures first so a file `fn` shadows even a later
@@ -1018,6 +1031,7 @@ fn check_with_sites(
     contract_syntax::hygiene(&mut expanded, file);
     let holes = sink.holes;
     if sink.errors.is_empty() {
+        selection::drop_unread_character(&mut types.shapes);
         (
             Ok(Checked {
                 file,

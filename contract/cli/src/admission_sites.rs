@@ -130,6 +130,16 @@ fn image_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
 }
 
 impl SourceMap {
+    pub(crate) fn alert_default_error(target: &str, span: Span) -> CompileError {
+        contract_lower::LowerError {
+            id: "lower-attr-value",
+            span,
+            message: format!(
+                r#"`{target}` does not support `-exact-return-presses="default"`. Remove it or use an explicit confirmation control."#
+            ),
+        }.into()
+    }
+
     /// Reads in the actions that survived publication pruning.
     pub fn event_fields(&self) -> &contract_lower::EventFields {
         &self.sites.event_fields
@@ -147,6 +157,12 @@ impl SourceMap {
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        if let Some(span) = sites
+            .alert_default
+            .filter(|_| !matches!(target, "ios" | "macos"))
+        {
+            errors.push(Self::alert_default_error(target, span));
+        }
         if let Some(error) = sites
             .form_width
             .and_then(|span| crate::module_targets::form_width_refusal(target, span))
@@ -258,6 +274,12 @@ impl SourceMap {
             errors.push(refusal(
                 "mouse-detail-target", read.first,
                 format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
+            ));
+        }
+        if let Some(read) = sites.event_fields.get("PointerEvent.characterRange") {
+            errors.push(refusal(
+                "character-range-target", read.first,
+                format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web."),
             ));
         }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {

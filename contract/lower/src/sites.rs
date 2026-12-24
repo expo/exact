@@ -150,6 +150,8 @@ pub struct Sites {
     pub textarea_dismissal: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
+    /// First explicit default button in an alert.
+    pub alert_default: Option<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
     /// Explicit iframe sizing declarations, including the default `auto`.
@@ -329,6 +331,7 @@ impl Sites {
     ) {
         let name = match (shape, field) {
             ("MouseEvent", "detail") => "MouseEvent.detail",
+            ("PointerEvent", "characterRange") => "PointerEvent.characterRange",
             ("FocusEvent", "within") => {
                 self.reads_saved_focus |= !matches!(source, Some((Expr::Ident(name, _), scope))
                     if matches!(scope.lookup(name), Some((Ref::Param(_), _))));
@@ -544,6 +547,7 @@ impl Sites {
             section_reorder: None,
             textarea_dismissal: None,
             svg_filters: Default::default(),
+            alert_default: None,
             scale_pair: None,
             frame_sizing: Default::default(),
             interest: None,
