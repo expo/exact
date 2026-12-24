@@ -34,14 +34,9 @@ internal class ImageMount(node: SceneNode, private val sceneGeneration: Int) {
         if (recovering) token = node.inputIdentity()
         return node.inputToken === token
     }
-
-    fun target(key: ImageCacheKey?): ImageRequest {
-        val old = request
-        if (old != null && old.key == key) return old
-        return ImageRequest(this, key).also { request = it }
-    }
 }
 
+/** A resize can replace a pending outcome, but cannot reopen a delivered mount. */
 internal class ImageRequest(val mount: ImageMount, val key: ImageCacheKey?) {
     val kind = AtomicInteger()
     var deferred = false
@@ -62,7 +57,8 @@ internal class ImageResults(
         recovering = true
     }
 
-    fun sync(specs: List<ImageDemandSpec>): Boolean {
+    /** Returns whether results held during a recovery are ready to deliver. */
+    fun beginScene(): Boolean {
         // Covered routes and closed dialogs keep their mounts but leave the demand list.
         active.values.removeAll {
             it.demanded = false
@@ -70,20 +66,24 @@ internal class ImageResults(
             if (retired) it.request = null
             retired
         }
+        val recovered = recovering
         recovering = false
-        for (spec in specs) {
-            val node = scene.nodes[spec.nodeId] ?: continue
-            if (node.kind != KIND_IMAGE || node.imageUrl != spec.url) continue
-            val mount = active.getOrPut(node.id) { ImageMount(node, scene.generation) }
-            mount.demanded = true
-            spec.mount = mount.takeUnless { it.delivered }
-            val request = mount.request ?: continue
-            if (request.deferred && !mount.blocked(scene)) {
-                request.deferred = false
-                ready.add(request)
-            }
-        }
-        return !posting && ready.isNotEmpty()
+        return recovered && ready.isNotEmpty()
+    }
+
+    fun demand(spec: ImageDemandSpec, key: ImageCacheKey?): Boolean {
+        spec.request = null
+        val node = scene.nodes[spec.nodeId] ?: return false
+        if (node.kind != KIND_IMAGE || node.imageUrl != spec.url) return false
+        val mount = active.getOrPut(node.id) { ImageMount(node, scene.generation) }
+        mount.demanded = true
+        if (mount.delivered) return false
+        val request = mount.request?.takeIf { it.key == key } ?: ImageRequest(mount, key).also { mount.request = it }
+        spec.request = request
+        if (!request.deferred || mount.blocked(scene)) return false
+        request.deferred = false
+        ready.add(request)
+        return true
     }
 
     fun complete(request: ImageRequest, loaded: Boolean): Boolean {
@@ -128,17 +128,18 @@ internal class ImageResults(
 
 open class ImageTarget {
     internal var nodeId = 0
-    internal var mount: ImageMount? = null
+    internal var request: ImageRequest? = null
 }
 
 open class ImageEventHost {
     internal var results: ImageResults? = null
 
-    internal fun syncTargets(specs: List<ImageDemandSpec>) = results?.sync(specs) == true
+    internal fun beginTargets() = results?.beginScene() == true
+    internal fun demandTarget(spec: ImageDemandSpec, key: ImageCacheKey?) = results?.demand(spec, key) == true
     internal fun flushTargets() = results?.flush()
 
-    internal fun reportCached(spec: ImageDemandSpec?, key: ImageCacheKey?, loaded: Boolean): Boolean {
-        val request = spec?.mount?.target(key) ?: return false
+    internal fun reportCached(spec: ImageDemandSpec?, loaded: Boolean): Boolean {
+        val request = spec?.request ?: return false
         return results?.complete(request, loaded) == true
     }
 
@@ -153,8 +154,8 @@ internal open class FlightTargets {
     private var listeners: MutableMap<ImageMount, ImageRequest>? = null
     private val decoded = HashSet<ImageCacheKey>()
 
-    internal fun listen(spec: ImageDemandSpec?, key: ImageCacheKey) {
-        val request = spec?.mount?.target(key) ?: return
+    internal fun listen(spec: ImageDemandSpec?) {
+        val request = spec?.request ?: return
         val targets = listeners ?: LinkedHashMap<ImageMount, ImageRequest>().also { listeners = it }
         targets[request.mount] = request
     }
