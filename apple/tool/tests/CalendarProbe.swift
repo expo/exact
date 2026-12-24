@@ -53,11 +53,16 @@ final class SessionView {
   var views = [UInt32: UIView]()
   var events = [String]()
   var turns = 0
+  weak var timeAuthority: NSObject?
   weak var fileAuthority: NSObject?
   var fileRevisions = [UInt64]()
   var acceptedEvents = 2
   func postNativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent, value: String) -> Bool {
     precondition(target.target.generation == snapshot?.generation)
+    if target.target.node == 9 || target.target.node == 10 {
+      precondition(target.target.revision == snapshot?.header.revision)
+      precondition(target.authority === timeAuthority)
+    }
     if target.target.node == 8 {
       precondition(target.authority === fileAuthority)
       fileRevisions.append(target.target.revision)
@@ -84,7 +89,15 @@ final class SessionView {
 
 @MainActor final class WindowDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
-  let owner = UIViewController()
+  final class Presenter: UIViewController {
+    var refuse = false
+    override func present(
+      _ panel: UIViewController, animated: Bool, completion: (() -> Void)? = nil
+    ) {
+      if !refuse { super.present(panel, animated: animated, completion: completion) }
+    }
+  }
+  let owner = Presenter()
   let host = SessionView()
   let scene = Snapshot()
   let picker = SceneDatePicker()
@@ -142,7 +155,7 @@ final class SessionView {
     scene.limits = nil
     func update(_ text: String) {
       scene.day = text
-      time.apply(host, 9)
+      time.apply(host, UInt32(time.tag))
       time.layoutIfNeeded()
     }
     func empty() {
@@ -152,6 +165,7 @@ final class SessionView {
     }
     func openTime() async -> (UIDatePicker, UIBarButtonItem, UIBarButtonItem) {
       await wait { self.owner.presentedViewController == nil }
+      host.timeAuthority = scene.authority
       time.sendActions(for: .primaryActionTriggered)
       await wait {
         self.owner.presentedViewController?.view.window != nil
@@ -171,7 +185,24 @@ final class SessionView {
     }
     update("")
     empty()
+    owner.refuse = true
+    host.timeAuthority = scene.authority
+    time.sendActions(for: .primaryActionTriggered)
+    scene.authority = NSObject()
+    precondition(host.timeAuthority == nil)
+    owner.refuse = false
+    let (_, _, dismissed) = await openTime()
+    let panel = owner.presentedViewController!
+    let presentation = panel.presentationController!
+    panel.dismiss(animated: false)
+    await wait { self.owner.presentedViewController == nil }
+    // Programmatic dismissal does not send the interactive dismissal callback.
+    presentation.delegate?.presentationControllerDidDismiss?(presentation)
+    scene.authority = NSObject()
+    if host.timeAuthority != nil { report("Dismissed time still owns input") }
+    empty()
     let (draft, cancel, cancelled) = await openTime()
+    tap(dismissed)
     precondition(draft.minimumDate == nil && draft.maximumDate == nil)
     draft.setDate(Date(timeIntervalSince1970: 3660), animated: false)
     draft.sendActions(for: .valueChanged)
@@ -181,6 +212,9 @@ final class SessionView {
     empty()
     let (suggestion, _, done) = await openTime()
     let minute = PickerValue.display(suggestion.date, isTime: true)!
+    scene.header.revision += 3
+    scene.authority = NSObject()
+    update("")
     tap(cancelled)
     precondition(host.events.isEmpty)
     tap(done)
@@ -191,7 +225,9 @@ final class SessionView {
     update(minute)
     precondition(time.configuration?.image == nil && time.titleLabel?.window != nil)
     precondition(time.titleLabel?.text == time.configuration?.title)
-    precondition(time.accessibilityValue == minute)
+    precondition(time.accessibilityValue == time.titleLabel?.text)
+    update("13:30")
+    precondition(time.titleLabel?.text != nil && time.accessibilityValue == time.titleLabel?.text)
     let (_, _, saved) = await openTime()
     update("")
     await wait { self.owner.presentedViewController == nil }
@@ -199,14 +235,24 @@ final class SessionView {
     let (_, _, stale) = await openTime()
     scene.generation += 1
     update("")
+    let (_, _, reused) = await openTime()
+    host.views[9] = nil
+    host.views[10] = time
+    time.tag = 10
+    update("")
     let (_, _, unbounded) = await openTime()
     scene.limits = .init(flags: 24, min: 60, max: 90)
+    update("")
+    let (limited, cancelLimit, _) = await openTime()
+    precondition((3600...5400).contains(limited.date.timeIntervalSince1970))
+    tap(cancelLimit)
     update("09:30")
     let (wheel, _, accept) = await openTime()
     precondition(wheel.minimumDate?.timeIntervalSince1970 == 3600)
     precondition(wheel.maximumDate?.timeIntervalSince1970 == 5400)
-    precondition(wheel.date.timeIntervalSince1970 == 5400 && time.accessibilityValue == "01:30")
-    for old in [saved, stale, unbounded] { tap(old) }
+    precondition(
+      wheel.date.timeIntervalSince1970 == 5400 && time.accessibilityValue == time.titleLabel?.text)
+    for old in [saved, stale, reused, unbounded] { tap(old) }
     wheel.setDate(Date(timeIntervalSince1970: 3660), animated: false)
     wheel.sendActions(for: .valueChanged)
     precondition(host.events.isEmpty)

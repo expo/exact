@@ -19,7 +19,7 @@ final class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerD
     configuration?.title = time.timeTitle
     configuration?.image = time.valid ? nil : UIImage(systemName: "clock")
     accessibilityLabel = snapshot.name(id)
-    accessibilityValue = time.valid ? PickerValue.display(time.chosen, isTime: true) : nil
+    accessibilityValue = configuration?.title
   }
 
   override func didMoveToWindow() {
@@ -56,19 +56,24 @@ final class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerD
     panel.preferredContentSize = wheel.intrinsicContentSize
     panel.popoverPresentationController?.adaptiveSheetPresentationController.detents = [.medium()]
     panel.presentationController?.delegate = self
+    present(panel, from: owner)
+    guard panel.presentingViewController != nil else { return }
     sheet = panel
     target = input
-    present(panel, from: owner)
   }
 
   @objc private func finish(_ sender: UIBarButtonItem) {
     guard let sheet, sheet.presentingViewController != nil, !sheet.isBeingDismissed,
-      let page = sheet.topViewController, let wheel = page.view as? UIDatePicker, let target
+      let page = sheet.topViewController, let wheel = page.view as? UIDatePicker, var input = target
     else { return }
     if sender === page.navigationItem.leftBarButtonItem { return close() }
     guard sender === page.navigationItem.rightBarButtonItem else { return }
     close()
-    if let text = PickerValue.display(wheel.date, isTime: true) { deliver(target, text) }
+    guard let snapshot = host?.snapshot, let text = PickerValue.display(wheel.date, isTime: true)
+    else { return }
+    // Keep the opening session and mount across unrelated redraws.
+    input.target.revision = snapshot.header.revision
+    deliver(input, text)
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
