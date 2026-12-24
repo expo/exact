@@ -42,14 +42,20 @@ pub(crate) fn select(plan: &Plan) -> Selection {
     all
 }
 
-fn controls_panel(plan: &Plan, site: usize) -> bool {
-    let Some(names) = props::literal(plan, site, PropId::AccessibilityControls) else {
-        return crate::output::plan_has_tabpanel(plan);
-    };
-    names.split_ascii_whitespace().any(|name| {
-        props::idref::target_site(plan, Some(site), name)
-            .is_ok_and(|target| crate::output::is_tabpanel(plan, target))
-    })
+fn values(plan: &Plan, site: usize, prop: PropId) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    if let Some(binding) = props::binding(plan, site, prop) {
+        let mut scope = expr::Scope::at_arm(plan, plan.node(exact_plan::NodesId(site as u32)).arm);
+        scope.finite_items = true;
+        scope.validate_only = prop != PropId::AccessibilityRole;
+        let _ = expr::finite(plan, binding.expr, &scope, &mut |value| {
+            if let Some(name) = value.as_str() {
+                names.insert(name.to_owned());
+            }
+            Ok(String::new())
+        });
+    }
+    names
 }
 
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
@@ -57,6 +63,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         return Selection::default();
     }
     let mut lists = BTreeMap::new();
+    let mut panel_sites = BTreeSet::new();
+    let mut mounted_ids = BTreeSet::new();
     let mut members = Vec::new();
     let mut authored = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
@@ -65,27 +73,23 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut guarded = plan.unselected();
     guarded.facts.route_arms = (!arms.is_empty()).then_some(arms);
     for (id, node) in plan.nodes.iter().enumerate() {
-        let role = props::binding(plan, id, PropId::AccessibilityRole);
         let button = node.node_type == NodeType::Control as u8
             || node.node_type == NodeType::Pressable as u8;
         let focusable = button
             || node.node_type == NodeType::TextInput as u8
             || node.node_type == NodeType::Text as u8 && props::has_prop(plan, id, PropId::Href);
-        if (role.is_none() && !focusable)
+        if (!focusable && !props::has_prop(plan, id, PropId::AccessibilityRole))
             || !crate::regions::included(&guarded, node.parent, node.arm)
         {
             continue;
         }
-        let mut roles = BTreeSet::new();
-        if let Some(binding) = role {
-            let mut scope = crate::expr::Scope::at_arm(&guarded, node.arm);
-            scope.finite_items = true;
-            let _ = expr::finite(&guarded, binding.expr, &scope, &mut |value| {
-                if let Some(role) = value.as_str() {
-                    roles.insert(role.to_owned());
-                }
-                Ok(String::new())
-            });
+        let roles = values(&guarded, id, PropId::AccessibilityRole);
+        if roles.contains("tabpanel") {
+            panel_sites.insert(id);
+            // A mounted reference may name a panel in a different conditional arm.
+            if plan.facts.mounted_refs {
+                mounted_ids.extend(values(&guarded, id, PropId::Id));
+            }
         }
         let handles_keys = node.handlers.iter().any(|h| {
             crate::active::events::admit(plan.handler(h).event)
@@ -103,6 +107,17 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             members.push((id, roles, handles_keys, button));
         }
     }
+    let controls_panel = |site| {
+        !panel_sites.is_empty()
+            && values(&guarded, site, PropId::AccessibilityControls)
+                .iter()
+                .flat_map(|names| names.split_ascii_whitespace())
+                .any(|name| {
+                    mounted_ids.contains(name)
+                        || props::idref::target_site(plan, Some(site), name)
+                            .is_ok_and(|target| panel_sites.contains(&target))
+                })
+    };
     let mut panels = BTreeSet::new();
     let mut roving = BTreeSet::new();
     let mut held = BTreeSet::new();
@@ -138,7 +153,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 || menu && (changing || !seen_menus.insert(parent.0))
             {
                 roving.insert(parent.0);
-            } else if tab && has(PropId::AccessibilityControls) && controls_panel(plan, id) {
+            } else if tab && controls_panel(id) {
                 panels.insert(parent.0);
             }
             owned = groups.len() == 1;

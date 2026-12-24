@@ -2,11 +2,13 @@ use super::*;
 
 #[test]
 fn select_detects_unauthored_and_authored_tablists() {
-    for (target, handler, keys, authored) in [
-        ("pane", "keyup=remember", Keys::Guarded, BTreeSet::from([1])),
-        ("pane", "", Keys::Panels, BTreeSet::new()),
-        ("hint", "", Keys::Tabs, BTreeSet::new()),
-        ("", "", Keys::Tabs, BTreeSet::new()),
+    for (target, handler, keys) in [
+        (r#""pane""#, "keyup=remember", Keys::Guarded),
+        (r#""pane""#, "", Keys::Panels),
+        (r#""hint""#, "", Keys::Tabs),
+        (r#""""#, "", Keys::Tabs),
+        (r#"(key == "a" ? "hint" : "tip")"#, "", Keys::Tabs),
+        (r#"(key == "a" ? "pane" : "tip")"#, "", Keys::Panels),
     ] {
         let compiled = contract::compile(&format!(
             r#"component App:
@@ -16,18 +18,28 @@ fn select_detects_unauthored_and_authored_tablists() {
   view:
     column:
       row role="tablist":
-        button role="tab" aria-controls="{target}" {handler}:
+        button role="tab" aria-controls={target} {handler}:
           text key
       row role="tablist":
         button role="tab":
           text "Two"
       column role="tabpanel" id="pane"
       text "Help" role="tooltip" id="hint"
+      text "Tip" role="tooltip" id="tip"
 "#
         ))
         .unwrap();
         let selection = select(&Plan::new(&compiled));
-        assert_eq!(selection.script.and_then(|s| s.keys), Some(keys));
+        assert_eq!(
+            selection.script.and_then(|s| s.keys),
+            Some(keys),
+            "{target}"
+        );
+        let authored = if handler.is_empty() {
+            BTreeSet::new()
+        } else {
+            BTreeSet::from([1])
+        };
         assert_eq!(selection.authored, authored);
     }
 }
