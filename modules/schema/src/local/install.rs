@@ -1,89 +1,40 @@
 //! Sources copied into the app by the module installer.
 pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
-    macro_rules! apple {
-        ($name:literal) => {
-            vec![
-                (
-                    "module.contract".into(),
-                    include_str!(concat!("install/", $name, "/module.contract")).into(),
-                ),
-                (
-                    "apple/Provider.swift".into(),
-                    include_str!(concat!("install/", $name, "/Provider.swift")).into(),
-                ),
-            ]
+    // Embed the contract at the module root. Copy each other file beside it
+    // or under the host that loads it.
+    macro_rules! package {
+        ($module:literal, $($file:literal $(=> $host:literal)?),+ $(,)?) => {
+            ($module, &[
+                ("module.contract", include_str!(concat!("install/", $module, "/module.contract"))),
+                $((
+                    concat!($($host, "/",)? $file),
+                    include_str!(concat!("install/", $module, "/", $file)),
+                )),+
+            ] as &[(&str, &str)])
         };
     }
-    Ok(match name {
-        "audio" => vec![
-            ("module.contract".into(), include_str!("install/audio/module.contract").into()),
-            ("ios/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
-            ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
-            ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
-        ],
-        "storage" => {
-            let mut files = apple!("storage");
-            files.push((
-                "apple/Files.swift".into(),
-                include_str!("install/storage/Files.swift").into(),
-            ));
-            files.push((
-                "android/Storage.kt".into(),
-                include_str!("install/storage/Storage.kt").into(),
-            ));
-            files
-        }
-        "contacts" => apple!("contacts"),
-        "maps" => vec![
-            (
-                "module.contract".into(),
-                include_str!("install/maps/module.contract").into(),
-            ),
-            (
-                "package.json".into(),
-                include_str!("install/maps/package.json").into(),
-            ),
-            (
-                "web/index.mjs".into(),
-                include_str!("install/maps/index.mjs").into(),
-            ),
-        ],
-        "reminders" => apple!("reminders"),
-        "scanner" => apple!("scanner"),
-        "speech" => apple!("speech"),
-        "speech-synthesis" => {
-            let mut files = apple!("speech-synthesis");
-            files.extend([
-                (
-                    "android/Speech.kt".into(),
-                    include_str!("install/speech-synthesis/Speech.kt").into(),
-                ),
-                (
-                    "android/AndroidManifest.xml".into(),
-                    include_str!("install/speech-synthesis/AndroidManifest.xml").into(),
-                ),
-                (
-                    "web/index.mjs".into(),
-                    include_str!("install/speech-synthesis/index.mjs").into(),
-                ),
-            ]);
-            files
-        }
-        "camera" => {
-            let mut files = apple!("camera");
-            files.push((
-                "web/index.mjs".into(),
-                include_str!("install/camera/index.mjs").into(),
-            ));
-            files
-        }
-        _ => {
-            return Err(
-                "Choose audio, camera, contacts, maps, reminders, scanner, speech, speech-synthesis or storage."
-                    .into(),
-            )
-        }
-    })
+    let packages = [
+        package!("audio", "Provider.swift" => "ios", "Audio.kt" => "android", "index.mjs" => "web"),
+        package!("camera", "Provider.swift" => "apple", "index.mjs" => "web"),
+        package!("contacts", "Provider.swift" => "apple"),
+        package!("maps", "package.json", "index.mjs" => "web"),
+        package!("reminders", "Provider.swift" => "apple"),
+        package!("scanner", "Provider.swift" => "apple"),
+        package!("speech", "Provider.swift" => "apple"),
+        package!("speech-synthesis", "Provider.swift" => "apple",
+            "Speech.kt" => "android",
+            "AndroidManifest.xml" => "android",
+            "index.mjs" => "web",),
+        package!("storage", "Provider.swift" => "apple", "Files.swift" => "apple", "Storage.kt" => "android"),
+    ];
+    let Some((_, entries)) = packages.into_iter().find(|(module, _)| *module == name) else {
+        let [others @ .., last] = packages.map(|(module, _)| module);
+        return Err(format!("Choose {} or {last}.", others.join(", ")));
+    };
+    Ok(entries
+        .iter()
+        .map(|&(path, text)| (path.into(), text.into()))
+        .collect())
 }
 
 /// A new package has one working call on each target.
