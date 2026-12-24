@@ -2047,10 +2047,10 @@ Walks check errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
 `expect request`, `expect no requests` or `expect fetch "prefix" [method M]`
 with `times == N` or `has header "name"`. Failures replay in fresh sessions.
-Long walks return a handle."""
+Waits for the walk. A new walk stops an older one."""
 handler = "crate::ops::verify::verify"
 flags = [
-    { name = "handle", help = "Return the walk's handle immediately; take its receipt with exact wait." },
+    { name = "handle", help = "Return a handle at once, for exact wait." },
 ]
 hosts = []
 args = [
@@ -2059,9 +2059,9 @@ args = [
     { name = "merge", type = "string", required = false, help = "State merge: key (default), exact-state, or path." },
 ]
 side_effects = ["writes-files", "spawns"]
-progress = "none"
+progress = "events"
 cancellation = "instant"
-refusals = ["session.no-app", "session.refused", "verify.false", "verify.incomplete"]
+refusals = ["session.no-app", "session.not-running", "session.refused", "verify.false", "verify.incomplete"]
 refused = '{ "type": "object", "description": "Refused once the session answered: the checkpoint it stands at.", "additionalProperties": false, "required": ["checkpoint"], "properties": { "checkpoint": { "type": "string" } } }'
 output_defs = "verification"
 output = '''

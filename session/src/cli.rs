@@ -11,9 +11,10 @@ use exact_engine_api::{Answered, CapabilityInfo, Event, Question, Reply, Ticket,
 use exact_op::{Outcome, Request};
 use exact_session_host::{Answered as Hosted, Record, StyleChange, Through};
 use serde_json::{json, Value};
-use std::io::BufRead;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Instant;
 
 #[path = "lookup.rs"]
 mod lookup;
@@ -1279,12 +1280,13 @@ pub fn leases(_: &Request) -> Outcome {
     }
 }
 
-/// How long `verify` waits for its receipt before it answers with the walk's handle.
-const VERIFY_WAIT_MS: u64 = 5_000;
+/// How often `verify` says that it still runs (LLP 1172.010 E5).
+const WALK_PROGRESS_MS: u64 = 5_000;
 
 /// The receipt for the app in the current directory, which its session walks with no host
-/// (LLP 1172.025 A8), attaching or starting it; a walk that outlasts a short wait, or one
-/// asked with `--handle`, answers with its handle, and `exact wait` takes the receipt.
+/// (LLP 1172.025 A8), attaching or starting it. It waits for the walk to end, however long
+/// that takes, so its exit code is the receipt's. With `--handle` it answers at once with the
+/// walk's handle, and `exact wait` takes the receipt.
 pub fn verify(request: &Request) -> Outcome {
     let connected = app(request).and_then(|app| start(&app, Some("verify")));
     acted(request, connected, |client| {
@@ -1298,13 +1300,17 @@ pub fn verify(request: &Request) -> Outcome {
         if request.flag("handle") {
             return Ok(handle_outcome(info, client.checkpoint()));
         }
-        match wait_handle(client, info.handle.clone(), VERIFY_WAIT_MS) {
-            Err(d) if d.id == ids::SESSION_WAIT_MISSED.name => {
-                let handles = ask(client, Op::Handles, pick!(Answer::Handles, h => h))?;
-                let now = handles.into_iter().find(|h| h.handle == info.handle);
-                Ok(handle_outcome(now.unwrap_or(info), client.checkpoint()))
+        let started = Instant::now();
+        loop {
+            match wait_handle(client, info.handle.clone(), WALK_PROGRESS_MS) {
+                Err(d) if d.id == ids::SESSION_WAIT_MISSED.name => {
+                    let seconds = started.elapsed().as_secs();
+                    let line = format!("exact verify: {} still runs ({seconds} s)", info.handle);
+                    // A closed stderr loses the line and not the receipt.
+                    let _ = writeln!(std::io::stderr(), "{line}");
+                }
+                done => return done,
             }
-            done => done,
         }
     })
 }

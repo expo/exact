@@ -4733,7 +4733,7 @@ Walks check errors, controls, reachability, URLs and reply order.
 Exhaustive walks keep every path. In app.test.contract use
 `expect request`, `expect no requests` or `expect fetch "prefix" [method M]`
 with `times == N` or `has header "name"`. Failures replay in fresh sessions.
-Long walks return a handle.
+Waits for the walk. A new walk stops an older one.
 
 Hosts: none; it takes no host.
 Target: none.
@@ -4742,11 +4742,11 @@ Arguments:
   --states <integer>  optional. States visited, at most (default 400).
   --merge <string>  optional. State merge: key (default), exact-state, or path.
 Flags:
-  --handle  Return the walk's handle immediately; take its receipt with exact wait.
+  --handle  Return a handle at once, for exact wait.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
-Progress: none. Cancellation: instant.
-Refusals: session.no-app, session.refused, verify.false, verify.incomplete, and the parser's.
+Progress: events. Cancellation: instant.
+Refusals: session.no-app, session.not-running, session.refused, verify.false, verify.incomplete, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

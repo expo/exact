@@ -399,7 +399,7 @@ Each claim is `held`, `false` or `unknown`. The verdict is `verified (hostless)`
 
 `exact verify` also reports a claim for each test in `app.test.contract`. Each test starts in a fresh session with request counts at zero. It runs the same steps and fixtures as `exact test`, even when the walk has a lower depth limit. A test that needs a host is `unknown`.
 
-The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`. A long walk can return a handle at once (`--handle`); take its receipt with `exact wait`.
+The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`. The command waits until the walk ends and prints a line to stderr every 5 seconds. With `--handle` it returns a handle at once and exits with 0 before there is a verdict; take the receipt and its exit code with `exact wait <handle> --within <ms>`. If you stop the command, the walk goes on and `exact wait` can still take its receipt. An app has one walk at a time: a new `exact verify` stops an older one, and `exact close` stops the walk.
 
 The walk has no host. It withholds HTTP replies in its main run, holds time still unless the app declares timers (when it may advance to the next timer deadline), and measures text in a monospace font. For an origin collection, each hostless replay starts a fresh writer in a temporary directory. The walk begins signed out and treats sign-in as cancelled. Run the app on a host to check what it looks like.
 

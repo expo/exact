@@ -37,13 +37,7 @@ fn run(dir: &Path, words: &[&str]) -> Value {
 }
 
 fn run_seeded(dir: &Path, words: &[&str], seed: Option<&str>) -> Value {
-    let (envelope, _) = checked(dir, words, seed);
-    if words[0] == "verify" && !words.contains(&"--handle") {
-        if let Some(handle) = envelope["result"]["handle"]["handle"].as_str() {
-            return run(dir, &["wait", handle, "--within", "60000"]);
-        }
-    }
-    envelope
+    checked(dir, words, seed).0
 }
 
 fn checked(dir: &Path, words: &[&str], seed: Option<&str>) -> (Value, Value) {

@@ -1776,6 +1776,7 @@ grow = [
   [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
   [89, "A session runs one `exact verify` walk at a time, stops it when a newer walk starts or the session closes, and answers for a walk that panics."],
+  [4, "`exact verify` waits for the verdict of its walk instead of passing after five seconds."],
 ]
 
 [[piece]]

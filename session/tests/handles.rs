@@ -499,3 +499,58 @@ fn pending_host_wait_does_not_resurrect_closed_host_or_duplicate_start_open() {
         "the single host must close cleanly without leaks"
     );
 }
+
+/// The session misses the first wait and answers the second with a false claim. The command's
+/// verdict is that claim.
+#[test]
+fn verify_waits_past_a_missed_wait_for_the_walks_own_verdict() {
+    use exact_session::api::{self, OpenVerdict, Reply};
+    let scratch = support::Scratch::new("verify-waits");
+    let app = scratch.0.join("app");
+    support::copy_app(&app);
+    let socket = exact_session::socket(&exact_session::default_dir(&app).unwrap());
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let walk = json!({"handle": "s/verify-1", "kind": "verify", "host": "hostless", "url": "",
+        "started_at_ms": 0, "state": "running", "stage": "walk", "stage_elapsed_ms": 0});
+    let done = OpenVerdict {
+        result: json!({"checkpoint": "0.0"}),
+        text: "the receipt".into(),
+        findings: vec![exact_diag::Diagnostic::new(
+            exact_diag::ids::VERIFY_FALSE,
+            "no",
+        )],
+    };
+    let replies = [
+        Ok(Answer::Handle(serde_json::from_value(walk).unwrap())),
+        Err(Refused::new(Code::Missed, "not within the bound")),
+        Ok(Answer::OpenDone(done)),
+    ];
+    let session = std::thread::spawn(move || {
+        let (mut to, _) = listener.accept().unwrap();
+        let mut from = std::io::BufReader::new(to.try_clone().unwrap());
+        for (seq, result) in (1..).zip(replies) {
+            let _: Option<api::Request> = api::receive(&mut from).unwrap();
+            let checkpoint = "0.0".into();
+            let reply = Reply {
+                seq,
+                checkpoint,
+                result,
+            };
+            api::send(&mut to, &reply).unwrap();
+        }
+    });
+    let outcome = exact_session::cli::verify(&exact_op::Request {
+        verb: "verify",
+        host: None,
+        target: None,
+        flags: [("handle", false)].into(),
+        args: [("depth", None), ("states", None), ("merge", None)].into(),
+        argv: vec![],
+        cwd: app,
+    });
+    session.join().unwrap();
+    std::fs::remove_file(socket).unwrap();
+    assert_eq!(outcome.text, "the receipt");
+    assert_eq!(outcome.findings[0].id, "verify.false");
+}
