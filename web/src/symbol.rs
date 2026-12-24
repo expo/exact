@@ -22,7 +22,6 @@ pub(crate) fn is_symbol(plan: &Plan, source: &str) -> bool {
 /// The kinds of source an image can select.
 #[derive(Default)]
 struct Sources {
-    symbol: bool,
     template: bool,
     url: bool,
     /// Some names exist only at run time.
@@ -38,8 +37,10 @@ impl Sources {
             found.add(plan, &source);
             return found;
         }
-        // Keep the probe's expression helpers out of the publication.
-        let probe = plan.unselected();
+        // Keep the probe's expression helpers out of the publication. The probe has no
+        // templates: choosing its writer would ask for these sources again.
+        let mut probe = plan.unselected();
+        probe.facts.templates = Default::default();
         let mut scope = Scope::at_arm(&probe, node.arm);
         scope.finite_items = true;
         scope.string_choices = true;
@@ -55,15 +56,10 @@ impl Sources {
         if plan.facts.templates.contains_key(source) {
             self.template = true;
         } else if source.starts_with("symbol:") {
-            self.symbol = true;
             self.missing = self.missing.take().or(symbol(plan, source).err());
         } else {
             self.url = true;
         }
-    }
-
-    fn only_artwork(&self) -> bool {
-        (self.symbol || self.template) && !self.url && !self.open
     }
 }
 
@@ -234,7 +230,7 @@ pub(crate) fn decorative(plan: &Plan, site: usize, initial: Option<bool>) -> boo
         }
     }
     // Unmounted rows and changing bindings also need the live emitter's
-    // decision.
+    // decision. Keep the probe's expression helpers out of the publication.
     let probe = plan.unselected();
     let mut scope = Scope::at_arm(&probe, node.arm);
     scope.finite_items = true;
@@ -242,8 +238,14 @@ pub(crate) fn decorative(plan: &Plan, site: usize, initial: Option<bool>) -> boo
     symbol_control(&probe, id)
         .live(&probe, &scope)
         .is_ok_and(|hidden| hidden.as_deref() == Some("true"))
-        && crate::plan::first_prop(plan, &node, PropId::ImageSource)
-            .is_some_and(|b| Sources::of(plan, &node, b.expr).only_artwork())
+        && crate::plan::first_prop(plan, &node, PropId::ImageSource).is_some_and(|b| {
+            let sources = Sources::of(plan, &node, b.expr);
+            if sources.template {
+                return !sources.url && !sources.open && sources.missing.is_none();
+            }
+            crate::projection::nodes::plan_element_in(&probe, &node, Some(&scope))
+                .is_ok_and(|(tag, _)| tag == "svg")
+        })
 }
 
 impl SymbolControl {
@@ -481,7 +483,7 @@ pub(super) fn live_source(
         // The page checks an icon name that is built from live data.
         let listed = plan.icons.is_empty();
         if crate::plan::first_style(plan, &node, StyleId::TintColor).is_some()
-            && (sources.url || sources.open && listed)
+            && if sources.open { listed } else { sources.url }
         {
             return Err(super::RASTER_TINT.into());
         }

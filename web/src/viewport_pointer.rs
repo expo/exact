@@ -348,7 +348,8 @@ fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
     }
 }
 
-pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
+/// `templates` keeps tints live, because a tinted template needs more than a color.
+pub(crate) fn lower(plan: &mut exact_plan::Plan, templates: bool) -> Sheet {
     let mut sheet = Sheet::default();
     if !declared(plan) {
         return sheet;
@@ -375,6 +376,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
             };
             if !styles::STYLES.iter().any(|(id, ..)| *id == style)
                 || style == StyleId::TextColor && !plan.axes.is_empty()
+                || style == StyleId::TintColor && templates
             {
                 continue;
             }

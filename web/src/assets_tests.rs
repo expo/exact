@@ -231,7 +231,68 @@ component App:
     }
     fs::write(app.join("app.json"), manifest).unwrap();
     fs::write(path.join("badge.svg"), svg.replace("width=", "x=")).unwrap();
-    crate::regressions_tests::refused(&options, "needs a width and height in pixels");
+    let refused = crate::build(&options);
+    assert!(
+        refused.findings[0]
+            .message
+            .contains("needs a width and height in pixels"),
+        "{:?}",
+        refused.findings
+    );
+}
+
+#[test]
+fn a_template_reaches_modules_pointer_tints_and_leaves_posters_alone() {
+    const BADGE: &str = r#"      image "assets/poster.svg" alt="Badge" width=8 height=8"#;
+    let source = format!(
+        r##"type Device = {{pointer: string}}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+{BADGE} -exact-tint-color=(device.pointer == "coarse" ? "#ff0000" : "#0000ff")
+      video src="https://example.com/film.mp4" poster="assets/poster.svg" aria-label="Film"
+"##
+    );
+    let (dir, mut options) = crate::regressions_tests::fixture(&source);
+    fs::create_dir_all(options.app.join("assets")).unwrap();
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#;
+    let hashed = |name: &str, bytes: &str| {
+        let path = format!("assets/{name}.svg");
+        fs::write(options.app.join(&path), bytes).unwrap();
+        hashed_path(&path, &format!("{:x}", Sha256::digest(bytes)))
+    };
+    let poster = hashed("poster", &svg.replace('8', "9"));
+    let badge = hashed("badge", svg);
+    fs::write(
+        options.app.join("app.json"),
+        r#"{"app":{"name":"Badges","id":"dev.exact.badges"},"web_image_templates":{"assets/poster.svg":"assets/badge.svg"}}"#,
+    )
+    .unwrap();
+    let published = |out: &Path, page: &str| {
+        let page = fs::read_to_string(out.join(page)).unwrap();
+        assert!(page.contains(&badge) && out.join(&badge).is_file());
+        assert!(page.contains("--exact-template:"), "{page}");
+        page
+    };
+    options.development = false;
+    let result = crate::build(&options);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = published(&options.out, "index.html");
+    assert!(page.contains(&poster) && options.out.join(&poster).is_file());
+
+    let image =
+        format!("component App:\n  view:\n    column:\n{BADGE} -exact-tint-color=\"red\"\n");
+    fs::write(options.app.join("app.contract"), image).unwrap();
+    options.out = dir.path().join("module");
+    let result = crate::build_embed(&options, &Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    published(&options.out, "index.js");
+    options.out = dir.path().join("fragment");
+    options.fragment = Some("App".into());
+    let result = crate::build(&options);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    published(&options.out, "index.html");
 }
 
 #[test]
@@ -272,8 +333,12 @@ fn seeded_template_names_keep_the_image_checks() {
             "no licensed portable web glyph",
         ),
         (
-            r#"image (on ? "stamp" : "symbol:sf/missing-glyph")"#.into(),
+            r#"image (on ? "stamp" : "symbol:sf/missing-glyph") alt="Badge""#.into(),
             "no licensed portable web glyph",
+        ),
+        (
+            r#"image (on ? "stamp" : "symbol:sf/missing-glyph")"#.into(),
+            "no text alternative",
         ),
         (
             r#"image (on ? "symbol:add" : "/photo.png") alt="Badge""#.into(),
@@ -294,7 +359,13 @@ fn seeded_template_names_keep_the_image_checks() {
         (r#"image name"#.into(), "no text alternative"),
     ] {
         write(&image);
-        crate::regressions_tests::refused(&options, why);
+        let refused = crate::build(&options);
+        assert!(
+            refused.findings.iter().any(|d| d.message.contains(why)),
+            "{image}: {:?}",
+            refused.findings
+        );
+        assert!(!options.out.exists());
     }
     for image in [
         r#"image (on ? "stamp" : "icons/seal")"#.to_owned(),

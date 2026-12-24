@@ -552,7 +552,8 @@ fn prepare_inner(
     let comparing = timed();
     let grouped_pointer = if options.fragment.is_none() {
         let grouped = grouped::pointer_checks(&compiled);
-        census.pointer = viewport_pointer::lower(&mut compiled);
+        census.pointer =
+            viewport_pointer::lower(&mut compiled, manifest["web_image_templates"].is_object());
         if !options.development && census.embed.is_none() {
             census.pointer.lower_sizes(&mut compiled);
         }

@@ -928,7 +928,10 @@ pub(crate) fn collect(
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
     let mut sources = Vec::new();
-    let mut dynamic_seeds: Vec<(Code, Option<ArmsId>)> = Vec::new();
+    // Only an image reads a template name, which can look like a path. Its choices are
+    // walked apart from those of a video.
+    let template = |source: &str| templates.get(source).is_some();
+    let mut dynamic_seeds: [Vec<(Code, Option<ArmsId>)>; 2] = Default::default();
     for (_, node) in plan.view_nodes() {
         for binding in crate::plan::bindings(plan, &node) {
             let is_media_src = binding.id == PropId::Src as u16
@@ -940,18 +943,19 @@ pub(crate) fn collect(
             {
                 continue;
             }
+            let named = templates.is_object() && binding.id == PropId::ImageSource as u16;
             match crate::lowering::text(plan, binding.expr) {
-                // A template name can look like a path.
-                Ok(Some(source)) if templates.get(&source).is_some() => {}
+                Ok(Some(source)) if named && template(&source) => {}
                 Ok(Some(source)) => sources.push(source),
-                _ => dynamic_seeds.push((binding.expr, node.arm)),
+                _ => dynamic_seeds[usize::from(named)].push((binding.expr, node.arm)),
             }
         }
     }
-    if !dynamic_seeds.is_empty() {
-        let mut found = dynamic_asset_sources(plan, &dynamic_seeds);
-        found.retain(|source| templates.get(source).is_none());
-        sources.extend(found);
+    for (named, seeds) in dynamic_seeds.iter().enumerate() {
+        if !seeds.is_empty() {
+            let found = dynamic_asset_sources(plan, seeds).into_iter();
+            sources.extend(found.filter(|source| named == 0 || !template(source)));
+        }
     }
     let fonts: BTreeSet<_> = plan
         .faces
