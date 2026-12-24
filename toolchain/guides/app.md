@@ -190,10 +190,10 @@ its APK also needs a new APK to remove the last of it.
 The app checks the origin once in each launch, after its first frame, and
 runs an update from the next launch. It returns to the last good release at
 once if it cannot open the update, and after two launches in a row that
-crash within 30 seconds of their first frame. Android 11 and later tell the
-app how it ended, so memory pressure, a swipe from recents and a reinstall
-do not count. On Android 10, a launch that ends before its first frame
-counts whatever ended it.
+crash before their first frame or within 30 seconds after it. Android 11 and
+later tell the app how it ended, so memory pressure, a swipe from recents and
+a reinstall do not count. On Android 10, a launch that ends before its first
+frame counts whatever ended it.
 
 A new APK starts with the release inside it and drops the updates that the
 device took for the APK before. It then takes the published update like a new
