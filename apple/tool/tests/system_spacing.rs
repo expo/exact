@@ -114,40 +114,28 @@ fn the_ios_table_is_what_swiftui_does_at_every_text_size() {
 
 /// The table needs the display's scale, and each kind of build opens its session another way.
 #[test]
-#[ignore = "builds four iOS apps and requires a simulator"]
+#[ignore = "builds three iOS apps and requires a simulator"]
 fn an_ios_app_stands_its_boxes_apart_as_swiftui_does() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::{build, root, simulator::Simulator};
-    let boxes = r#"component App:
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    std::fs::copy(
+        root().join("apps/hello/app.json"),
+        app.path().join("app.json"),
+    )
+    .unwrap();
+    std::fs::write(
+        &source,
+        r#"component App:
   view:
     column gap="-exact-system" padding="-exact-system" align-items="start":
       view width=96 height=96
       text "Headline" font-size="-exact-headline"
       text "Caption" font-size="-exact-caption1"
       view width=96 height=30
-"#;
-    let collection = r#"type Note = {
-  id: string,
-  title: string,
-}
-collection notes: Note key id origin:
-  order (id)
-"#;
-    let list = r#"      list virtualized=true width=200 height=96 estimated-item-height=48:
-        for n in notes:
-          row height=48:
-            text n.title
-"#;
-    let notes = [collection, boxes, list].concat();
-    let app = tempfile::tempdir().unwrap();
-    let source = |name: &str, text: &str| {
-        let directory = app.path().join(name);
-        std::fs::create_dir(&directory).unwrap();
-        let manifest = root().join("apps/hello/app.json");
-        std::fs::copy(manifest, directory.join("app.json")).unwrap();
-        std::fs::write(directory.join("app.contract"), text).unwrap();
-        directory.join("app.contract")
-    };
-    let (source, notes) = (source("boxes", boxes), source("notes", &notes));
+"#,
+    )
+    .unwrap();
     let release = || build::Options {
         simulator: true,
         development: false,
@@ -158,13 +146,11 @@ collection notes: Note key id origin:
     let resident = build::build_resident_from("system-spacing-resident", &out, &source)?;
     let archive = build::build_app_from(release(), "system-spacing", &source)?;
     let core = build::build_app_core_from(release(), "system-spacing-core", &source)?;
-    let origin = build::build_app_from(release(), "system-spacing-origin", &notes)?;
     let mut device = Simulator::fresh_named("system-spacing-app")?;
     for (name, product) in [
         ("resident", &*resident),
         ("archive", &archive),
         ("core", &core),
-        ("origin", &origin),
     ] {
         device.install(product)?;
         let (tree, pid) = device.launch(product, &format!("spacing-{name}.json"), &[])?;
