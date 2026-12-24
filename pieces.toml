@@ -487,6 +487,7 @@ grow = [
   [13, "Bring the byte checks of routed pages back under their limits. Keep the records that an answer repeats only if the answer holds a list."],
   [13, "Refresh a list after its pending save is cancelled. Setting a mutation's value while its newest send is pending cancels the send."],
   [151, "Web apps can press focused widgets with the keyboard, also in embeds, across routes, beside app shortcuts and before a deferred page has started."],
+  [6, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
@@ -668,6 +669,7 @@ grow = [
   [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
   [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
   [13, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
+  [13, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
@@ -1720,6 +1722,7 @@ grow = [
   [5, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
   [51, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [26, "UIKit apps keep the current page usable after a refused turn, honor taps outside painted dialogs and adaptive sheets, and keep focus out of hidden editors."],
+  [383, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
