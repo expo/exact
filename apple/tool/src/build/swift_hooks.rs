@@ -933,7 +933,7 @@ struct HistoryPop {
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
-            self.press_detail => [include_str!("../../../swift/PressDetail.swift")]
+            self.press_detail => [include_str!("../../../press/PressDetail.swift")]
                 else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, value: \"\") } }\n";
             self.shortcuts => [
                 include_str!("../../../swift/Shortcuts.swift"),

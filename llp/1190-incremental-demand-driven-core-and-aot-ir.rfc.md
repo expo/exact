@@ -1982,8 +1982,9 @@ touchless UIKit controls that cannot supply a count. Native AppKit
 toolbar, menu and status items and alert buttons supply the same
 zeroes as an activation without a pointer.
 Check the payload before action delivery. Bind the fields in declaration
-order and retain the original input for replay. Only link the mobile
-count reader when a press can take the record.
+order and retain the original input for replay. Link the UIKit touch
+reader in `apple/press` only when a press reads the record or the host
+accepts a replacement plan.
 
 The host applies a displayed dialog or popover invocation. If its button
 has no press handler, accept the activation with or without a count.
