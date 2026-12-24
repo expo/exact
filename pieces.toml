@@ -513,6 +513,7 @@ grow = [
   [6, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
   [121, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
   [74, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
+  [71, "Send a web command to the page on top. An action can open a page and then focus, scroll or select something on it."],
 ]
 
 [[piece]]
