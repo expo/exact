@@ -27,10 +27,10 @@ pub(crate) fn loads(plan: &Plan) -> bool {
 
 /// Whether one of these expressions shows a text of the reader's language, also as an argument
 /// of a component.
-pub(crate) fn translated(plan: &Plan, shown: Vec<Code>) -> bool {
+pub(crate) fn translated(plan: &Plan, shown: impl Iterator<Item = Code>) -> bool {
     let mut found = false;
     if loads(plan) {
-        crate::active::view_inputs(plan, shown, false, |op, id| {
+        crate::active::view_inputs(plan, shown.collect(), false, |op, id| {
             found |= op == Opcode::LoadSlot && plan.locale.is_some_and(|slot| slot.0 == id);
         });
     }

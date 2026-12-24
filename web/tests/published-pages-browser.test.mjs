@@ -999,10 +999,10 @@ ${view}`, '/private', async (page, mode) => {
 });
 
 published('a page beside a guarded one knows its depth and fragment', 'guard-depth', `routes nav:
-  home "/" render=request
+  constructor "/" render=request
   item "/item/:id" render=request
   private "/private" render=request
-    when "no" == "yes" else redirect home
+    when "no" == "yes" else redirect constructor
 component App:
   view:
     text \`Depth \${depth(nav)} at \${fragment(top(nav))}\`

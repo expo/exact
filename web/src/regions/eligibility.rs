@@ -235,11 +235,10 @@ pub(crate) fn guarded_page(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
 }
 
 pub(super) fn refusable(plan: &Plan, name: &str) -> bool {
-    let page = plan
-        .routes
-        .iter()
-        .position(|row| plan.str(row.name) == name);
-    page.is_some_and(|page| opening_guards(plan, page).next().is_some())
+    let mut rows = plan.routes.iter();
+    !plan.route_guards.is_empty()
+        && (rows.position(|row| plan.str(row.name) == name))
+            .is_some_and(|page| opening_guards(plan, page).next().is_some())
 }
 
 /// The guards that `routeGuardEnforce` asks when a page opens: its own, those of the pages below
@@ -248,7 +247,10 @@ pub(crate) fn opening_guards<'a>(
     plan: &'a Plan,
     page: usize,
 ) -> impl Iterator<Item = &'a exact_plan::RouteGuardsRow> {
-    let below = super::cold::ancestors(plan, page);
+    let below = match plan.route_guards.is_empty() {
+        true => Vec::new(),
+        false => super::cold::ancestors(plan, page),
+    };
     plan.route_guards.iter().filter(move |guard| {
         let route = guard.route.0 as usize;
         route == page || below.contains(&route) || plan.routes[route].tab

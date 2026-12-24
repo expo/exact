@@ -24,12 +24,11 @@ pub(super) fn script(
     let mut handlers = vec![];
     let mut written = BTreeSet::new();
     let visible = runner.visible_views(|_, _| false);
-    let shown = || -> Vec<Code> {
+    let shown = || {
         let sites = visible.iter().map(|&view| runner.view_site(view).unwrap());
         sites
             .flat_map(|site| crate::plan::bindings(plan, &plan.node(site)).map(|b| b.expr))
             .chain(active::placement(plan))
-            .collect()
     };
     // The small script cannot load the texts of another language.
     if crate::texts::translated(plan, shown()) {
@@ -76,7 +75,7 @@ pub(super) fn script(
     }
     let reads_url = |code| crate::url_inputs::reads(plan, code, false).is_some();
     if handlers.is_empty() {
-        if plan.query_params.is_empty() && shown().into_iter().any(reads_url) {
+        if plan.query_params.is_empty() && shown().any(reads_url) {
             return Ok(None);
         }
         return Ok(native_navigation(plan, runner)?.then(String::new));

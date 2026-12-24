@@ -235,15 +235,23 @@ pub(crate) fn beside_documents(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeM
         .filter(|(_, name)| documents.contains(name.as_str()))
         .map(|(&id, _)| (id, 1))
         .collect();
-    let mut view = plan.selection();
-    view.facts.route_arms = Some(arms.clone());
-    let drawn =
-        |(id, node)| !emitted_node(&view, &node) || crate::markup::content(plan, id).is_ok();
-    if plan.view_nodes().all(drawn) {
+    if draws_markdown(plan, &arms) {
         arms
     } else {
         selection(plan, runner)
     }
+}
+
+/// Whether a live view of the page can draw all of its Markdown.
+pub(crate) fn has_live_view(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
+    draws_markdown(plan, &selection(plan, runner))
+}
+
+fn draws_markdown(plan: &Plan, arms: &BTreeMap<u32, usize>) -> bool {
+    let mut view = plan.selection();
+    view.facts.route_arms = Some(arms.clone());
+    plan.view_nodes()
+        .all(|(id, node)| !emitted_node(&view, &node) || crate::markup::content(plan, id).is_ok())
 }
 
 pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, usize> {

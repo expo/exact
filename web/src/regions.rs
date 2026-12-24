@@ -34,7 +34,7 @@ pub(crate) use eligibility::{
 use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
-    beside_documents, every_page_lists, one_page, route_candidates, selection,
+    beside_documents, every_page_lists, has_live_view, one_page, route_candidates, selection,
     unmatched_name_guard, NameGuards,
 };
 

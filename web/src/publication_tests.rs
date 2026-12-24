@@ -1378,3 +1378,30 @@ component App:
     let page = std::str::from_utf8(&site.files["private/index.html"]).unwrap();
     assert!(page.contains(crate::routes::requests::guard_opening(false)));
 }
+
+#[test]
+fn markdown_documents_above_a_page_with_an_open_guard_are_published_settled() {
+    const APP: &str = r#"routes nav:
+  home "/" render=client
+    when fragment(top(nav)) == "" else redirect login
+  article "/a/:slug" render=build pages=["first", "second"]
+  login "/login" render=client
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        h1 "home"
+      elif top(nav).name == "article":
+        text(top(nav).params.slug, markup="markdown")
+      else:
+        h1 "login"
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(APP);
+    let site = crate::prepare(&request).unwrap();
+    let page = |file: &str| std::str::from_utf8(&site.files[file]).unwrap().to_owned();
+    for slug in ["first", "second"] {
+        let article = page(&format!("a/{slug}/index.html"));
+        assert!(article.contains(&format!("<p>{slug}</p>")), "{article}");
+    }
+    assert!(page("index.html").contains("routeGuardEnforce"));
+}
