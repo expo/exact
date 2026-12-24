@@ -330,7 +330,7 @@ pub(crate) fn script(
             census.settings.as_ref(),
         )?);
     }
-    let adoption_inputs = crate::active::adoption(plan);
+    let adoption_inputs = crate::viewport_list::adoption(plan);
     let mut published = String::new();
     for (i, id) in reached.iter().enumerate() {
         census.record(format!("slot {id}"), "script");
@@ -540,7 +540,7 @@ pub(crate) fn script(
         .any(|(site, _)| shapes.site(site).is_some());
     let mut adopt_site = page.cold.bind_action(plan, shaped);
     adopt_site.push_if(
-        page.window_baked && adoption_inputs.page,
+        page.window_baked && adoption_inputs.platform,
         "if(row.windowPitch!==undefined)windowRows(node,row);",
     );
     if !controls.ordinary && controls.activates_early() {
@@ -675,7 +675,14 @@ pub(crate) fn script(
     let locals = instances
         && !cold_patch
         && (page.cold.actions() || page.cold.reader)
-        && adoption_inputs.capture_locals(plan, &mut runtime)?;
+        && adoption_inputs.initialize
+        && adoption_inputs.locals;
+    if locals {
+        runtime.patch(
+            "/*mode.body*/",
+            "captured=publishedLocals;try{/*mode.body*/}finally{captured=null;}",
+        )?;
+    }
     let window_pins = census.mode_children && crate::window_mode::managed_pins(plan);
     let runtime = crate::window_mode::turn(plan, runtime, window_pins)?;
     let runtime = crate::leaf_updates::turn(plan, runtime)?;
@@ -1292,7 +1299,7 @@ pub(crate) fn script(
     let isolated = !cold_patch && (!projection.is_empty() || adoption_inputs.initialize);
     let defer = isolated
         && !locals
-        && !adoption_inputs.page
+        && !adoption_inputs.platform
         && projection.is_empty()
         && !startup
         && !cooperative
@@ -1301,7 +1308,8 @@ pub(crate) fn script(
         && !controls.activates_early();
     let mut adoption = crate::routes::requests::adopt(plan).to_owned();
     if isolated {
-        adoption_inputs.wire(plan, &mut js, &mut head, &projection, defer, locals)?;
+        let capture = locals.then_some(&instance_slots);
+        adoption_inputs.wire(plan, &mut js, &mut head, &projection, defer, capture)?;
         adoption = adoption.replace("view()", "publishedView()");
     }
     if startup {
@@ -1365,15 +1373,10 @@ pub(crate) fn script(
             if cooperative {
                 // The route loader owns both pauses and keeps capturing presses
                 // until it calls the continuation with the prepared descriptors.
+                let view = if isolated { "publishedView" } else { "view" };
                 js.push_str("for(const body of queued)turn(body);}turn.boot=[];");
-                js.push_str(if isolated {
-                    "const resume=activate.bind(null,publishedView());"
-                } else {
-                    "const resume=activate.bind(null,view());"
-                });
-                js.push_str(concat!(
-                    "if(document.currentScript)resume();else return [coldMatch,resume];"
-                ));
+                write!(js, "const resume=activate.bind(null,{view}());").unwrap();
+                js.push_str("if(document.currentScript)resume();else return [coldMatch,resume];");
             }
         }
         js.push_str("})();</script>");

@@ -158,6 +158,38 @@ pages.triple = pages.nested.replace('[2,1] : [1,2]', '[3,2,1] : [1,2,3]');
 pages.retryRows = pages.reverse.replace('  action increment:', `  derive value = 10 / ((page.onLine && count == 0) ? 0 : 1)
   action increment:`).replace('text `${count}`', 'button "Accept" press=increment\n      text `${value}`');
 
+const viewport = pages.badge.replace('component App:', 'type VP = { width: number }\ncomponent App:')
+  .replace('  view:', '  resource vp = exactViewport() as shape VP\n  view:')
+  .replace('        Badge(ready=page.navigationType != "")\n', '')
+  .replace('      for i', '      Badge(ready=page.navigationType != "")\n      for i');
+pages.viewport = viewport.replace('[1,2]', '(vp.width > 1000 ? [2,1] : [1,2])')
+  .replace('\n\ncomponent Badge:', '\n      input aria-label="Tail"\n\ncomponent Badge:');
+pages.resizeRetry = viewport.replace('  view:', `  derive value = 10 / ((page.navigationType != "" && vp.width > 1000) ? 0 : 1)
+  view:`).replace('      Badge(', '      text `${value}`\n      Badge(');
+pages.unrelated = pages.badge.replace('  view:', '  state good = true\n  view:')
+  .replace('      for i', '      text (page.navigationType != "" ? "Loaded" : "Loading")\n      for i')
+  .replace('ready=page.navigationType != ""', 'ready=good');
+
+pages.routed = `routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+type Page = { navigationType: string }
+component App:
+  resource page = exactPage() as shape Page
+  state chosen = ""
+  action pick(value: string):
+    chosen = chosen + value
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      text chosen
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=\`\${visit.id}\`:
+          if visit.name == "home":
+            Choice(name=page.navigationType == "" ? "blue" : "green", pick=pick)
+
+component Choice:${pages.choice.split("component Choice:")[1]}`;
+
 let browser, published;
 beforeAll(async () => {
   published = publications(pages);
@@ -174,6 +206,7 @@ for (const mode of ['release', 'development']) {
     const server = site(dir, 'script');
     const page = await browser.newPage();
     try {
+      if (kind === 'viewport' || kind === 'resizeRetry') await page.setViewportSize({width:1280, height:800});
       const loaded = page.goto(server.url);
       await page.waitForSelector('input, button');
       if (kind === 'early') {
@@ -181,9 +214,9 @@ for (const mode of ['release', 'development']) {
           await page.getByLabel('Draft').fill(edit);
           await page.getByRole('button').click();
         }
-      } else if (kind === 'choice' || kind === 'keptChoice') {
+      } else if (['choice', 'keptChoice', 'routed'].includes(kind)) {
         await page.getByRole('button').click();
-        if (kind === 'keptChoice') await page.getByRole('button').click();
+        if (kind !== 'choice') await page.getByRole('button').click();
       } else if (kind !== 'retry') {
         if (['branch', 'pending', 'platform'].includes(kind)) expect(await page.innerText('body')).toBe('0\nOffline');
         if (kind === 'persist' || kind === 'restored') {
@@ -209,10 +242,11 @@ for (const mode of ['release', 'development']) {
         expect(await page.locator('button').count()).toBe(0);
         return expect(await text()).toBe('blue');
       }
-      if (kind === 'keptChoice') {
-        expect(await text()).toBe('green\nblueblue');
+      if (kind === 'keptChoice' || kind === 'routed') {
+        const output = value => kind === 'routed' ? value + '\ngreen' : 'green\n' + value;
+        expect(await text()).toBe(output('blueblue'));
         await page.getByRole('button').click();
-        return expect(await text()).toBe('green\nbluebluegreen');
+        return expect(await text()).toBe(output('bluebluegreen'));
       }
       if (kind === 'retry') {
         expect(await text()).toBe('Accept\n10\nNo');
@@ -227,9 +261,25 @@ for (const mode of ['release', 'development']) {
         await page.getByRole('button', {name:'Add'}).evaluate(node => node.click());
         expect(await text()).toBe('1\nAdd');
       }
+      if (kind === 'unrelated') {
+        expect(await text()).toBe('Loaded\nYes\nYes');
+        expect(readFileSync(join(dir, 'index.html'), 'utf8').includes('awaitingSample')).toBe(false);
+      }
+      if (kind === 'resizeRetry') {
+        expect(await text()).toBe('10\nNo');
+        await page.evaluate(() => {
+          window.writes = 0;
+          window.stamps = new MutationObserver(records => writes += records.length);
+          stamps.observe(selected, {attributes:true, attributeFilter:['data-k']});
+        });
+        await page.setViewportSize({width:600, height:800});
+        await page.getByText('Yes', {exact:true}).waitFor();
+        expect(await page.evaluate(() => writes + stamps.takeRecords().length)).toBe(0);
+      }
+      if (kind === 'viewport') expect(await text()).toBe('Yes');
       if (kind === 'badge') expect(await text()).toBe('Yes\nYes');
       if (kind === 'window') expect(await text()).toBe('Online\nOnline');
-      const reverse = ['reverse', 'persist', 'nested', 'retryRows'].includes(kind);
+      const reverse = ['reverse', 'viewport', 'persist', 'nested', 'retryRows'].includes(kind);
       expect(await page.evaluate(() => {
         const note = selected;
         return [

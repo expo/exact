@@ -1396,20 +1396,30 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
         return false;
     }
     let mut changes = false;
-    placement_inputs(plan, false, |op, id| match op {
+    view_inputs(plan, placement(plan), false, |op, id| match op {
         Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
         op => changes |= reads_request_state(op),
     });
     changes
 }
 
-fn placement_inputs(plan: &Plan, initializers: bool, mut read: impl FnMut(Opcode, u32)) {
-    let inputs = plan
-        .regions
+pub(crate) fn placement(plan: &Plan) -> Vec<Code> {
+    plan.regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
         .flat_map(|r| [r.subject, r.key])
-        .collect();
+        .collect()
+}
+
+pub(crate) fn view_inputs(
+    plan: &Plan,
+    inputs: Vec<Code>,
+    initializers: bool,
+    mut read: impl FnMut(Opcode, u32),
+) {
+    if inputs.is_empty() {
+        return;
+    }
     // A shared component's prop reads the corresponding argument at each call.
     let mut args = BTreeMap::<_, Vec<_>>::new();
     for site in &plan.component_uses {
@@ -1433,45 +1443,6 @@ fn placement_inputs(plan: &Plan, initializers: bool, mut read: impl FnMut(Opcode
             }
         }
     });
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct Adoption {
-    pub page: bool,
-    pub persisted: bool,
-    pub current: BTreeSet<u32>,
-    pub pending: BTreeSet<u32>,
-    pub initialize: bool,
-}
-
-/// Only inputs to site selection, key order or local state need a cold projection.
-pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
-    plan.facts.adoption.get_or_init(|| {
-        let mut a = Adoption::default();
-        let page =
-            |r: &exact_plan::ResourcesRow| plan.str(r.source) == exact_plan_analysis::page::SOURCE;
-        let pages = plan.resources.iter().any(page);
-        if !pages && !crate::web_persist::has_persisted_slots(plan) {
-            return a;
-        }
-        placement_inputs(plan, true, |op, id| match op {
-            Opcode::LoadSlot => a.persisted |= plan.slots[id as usize].persist,
-            Opcode::CurrentResource if pages => {
-                a.current.insert(id);
-            }
-            Opcode::PendingResource if pages => {
-                a.pending.insert(id);
-            }
-            op if reads_resource(op) => a.page |= page(&plan.resources[id as usize]),
-            _ => {}
-        });
-        a.initialize = pages
-            && plan
-                .slots
-                .iter()
-                .any(|slot| crate::resource::sources::delayed(plan, slot));
-        a
-    })
 }
 
 // A static document settles its own route. Live navigation has a separate runtime.

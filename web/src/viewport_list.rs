@@ -1,10 +1,67 @@
 //! Platform turns retain list regions as DOM ranges; no element wraps their rows.
+use crate::active::{placement, reads_resource, view_inputs};
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
-use exact_plan::RegionKind;
+use exact_plan::{Opcode, RegionKind};
+use std::collections::BTreeSet;
+
 type Checked<T> = Result<T, String>;
-impl crate::active::Adoption {
+
+#[derive(Clone, Default)]
+pub(crate) struct Adoption {
+    pub platform: bool,
+    pub persisted: bool,
+    pub current: BTreeSet<u32>,
+    pub pending: BTreeSet<u32>,
+    pub initialize: bool,
+    pub locals: bool,
+}
+
+/// Only inputs to site selection, key order or local state need a cold projection.
+pub(crate) fn adoption<'a>(plan: &'a Plan) -> &'a Adoption {
+    plan.facts.adoption.get_or_init(|| {
+        let mut a = Adoption::default();
+        let page =
+            |r: &exact_plan::ResourcesRow| plan.str(r.source) == exact_plan_analysis::page::SOURCE;
+        let pages = plan.resources.iter().any(page);
+        if !pages && !crate::web_persist::has_persisted_slots(plan) {
+            return a;
+        }
+        let sampled =
+            |id: u32| crate::resource::sources::platform(plan, &plan.resources[id as usize]);
+        view_inputs(plan, placement(plan), true, |op, id| match op {
+            Opcode::LoadSlot => a.persisted |= plan.slots[id as usize].persist,
+            Opcode::CurrentResource if pages => {
+                a.current.insert(id);
+            }
+            Opcode::PendingResource if pages => {
+                a.pending.insert(id);
+            }
+            op if pages && reads_resource(op) => a.platform |= sampled(id),
+            _ => {}
+        });
+        if pages {
+            let mut init = Vec::new();
+            for slot in &plan.slots {
+                if crate::resource::sources::delayed(plan, slot) {
+                    init.push(slot.init);
+                    a.locals |= slot.owner.is_some();
+                }
+            }
+            view_inputs(plan, init, true, |op, id| match op {
+                Opcode::LoadItem | Opcode::LoadBound | Opcode::LoadIndex => {
+                    a.initialize |= a.platform
+                }
+                op if reads_resource(op) => a.initialize |= sampled(id),
+                _ => {}
+            });
+        }
+        a
+    })
+}
+
+impl Adoption {
     pub(crate) fn projection(&self, plan: &Plan, mut init: String) -> String {
         use std::fmt::Write;
         for (i, row) in plan.resources.iter().enumerate() {
@@ -21,23 +78,6 @@ impl crate::active::Adoption {
         init
     }
 
-    /// Early handlers read their published local arguments. A write to the
-    /// same slot supersedes that value for the next event in the queue.
-    pub(crate) fn capture_locals(&self, plan: &Plan, runtime: &mut String) -> Checked<bool> {
-        let needed = self.initialize
-            && plan
-                .slots
-                .iter()
-                .any(|slot| slot.owner.is_some() && crate::resource::sources::delayed(plan, slot));
-        if needed {
-            runtime.patch(
-                "/*mode.body*/",
-                "captured=publishedLocals;try{/*mode.body*/}finally{captured=null;}",
-            )?;
-        }
-        Ok(needed)
-    }
-
     /// Build the descriptors for the published tree in a separate transaction.
     /// Only the first live turn may retain component state and cached rows.
     pub(crate) fn wire(
@@ -47,21 +87,23 @@ impl crate::active::Adoption {
         head: &mut String,
         init: &str,
         defer: bool,
-        locals: bool,
+        capture: Option<&crate::routes::InstanceSlots>,
     ) -> Checked<()> {
         if defer {
+            js.push_str("let adopted=false;");
             js.after(
                 "function commitView(){",
-                "if(awaitingSample)adopt(r,prepared);",
+                "if(!adopted){adopt(r,prepared);adopted=true;}",
             )?;
             js.push_if(
                 plan.facts.development,
-                "if(globalThis.exactSessionCold)adopt(r,view());",
+                "if(globalThis.exactSessionCold){adopt(r,view());adopted=true;}",
             );
             return Ok(());
         }
-        if locals {
-            js.push_str("let publishedLocals,captured;");
+        // An early read uses its published argument until a queued write replaces it.
+        js.push_if(capture.is_some(), "let publishedLocals,captured;");
+        if capture.is_some_and(|slots| slots.ordinary) {
             head.patch("routeLocal(slot,key)", "routeLocal(slot,key,false)")?;
             head.before(
                 "if(!routeLocals.has(identity))routeLocals.set(identity,",
@@ -75,7 +117,19 @@ impl crate::active::Adoption {
         js.push_str("function publishedView(){const saved=snapshot();");
         js.push_str(init);
         js.push_str("const rows=view();");
-        js.push_if(locals, "publishedLocals=routeLocals;");
+        js.push_if(capture.is_some(), "publishedLocals=routeLocals;");
+        if capture.is_some_and(|slots| slots.keeps()) {
+            // Visit ids are numbers. Ordinary local keys are strings.
+            js.push_str("for(const id in keptRows)publishedLocals.set(+id,keptRows[id].slice());");
+            head.before(
+                "if(!writing){",
+                concat!(
+                    "if(captured?.has(id)){const old=captured.get(id);",
+                    "if(writing)delete old[position];",
+                    "else if(init===undefined&&position in old)return old[position];}"
+                ),
+            )?;
+        }
         js.push_str("putBack(saved);");
         js.push_if(enabled(plan), "viewportRegions.clear();");
         js.push_if(plan.facts.cache_journal.get(),"bindingCache.clear();regionCache.clear();if(typeof deriveCache!=='undefined')deriveCache.clear();");
@@ -209,8 +263,8 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     } else {
         RUNTIME.to_owned()
     };
-    let cold = crate::active::adoption(plan);
-    if cold.page || cold.persisted || !cold.current.is_empty() || !cold.pending.is_empty() {
+    let cold = adoption(plan);
+    if cold.platform || cold.persisted || !cold.current.is_empty() || !cold.pending.is_empty() {
         // A newly marked range can already have siblings on both sides.
         // Find its physical ends before placing the rows in live key order.
         runtime.patch("const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);",concat!(
@@ -453,7 +507,7 @@ function adopt(parent,rows){
 "#;
 
 pub(crate) fn adopt_rows(plan: &Plan, development: bool, startup: bool) -> &'static str {
-    if startup || !enabled(plan) && crate::active::adoption(plan).persisted {
+    if startup || !enabled(plan) && adoption(plan).persisted {
         if development {
             "const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;if(children.length!==rows.length){hostAdoptionAgrees=false;return;}rows.forEach((row,i)=>{const node=children[i];"
         } else {

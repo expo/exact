@@ -208,8 +208,8 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
     }
     let mut initial = format!("[{}]", defaults.join(","));
     if let Some((baked, _)) = plan.facts.viewport_bake.get(&row.name.0) {
-        let inputs = crate::active::adoption(plan);
-        if inputs.page || inputs.initialize {
+        let inputs = crate::viewport_list::adoption(plan);
+        if inputs.platform || inputs.initialize {
             initial = value(baked)?;
         }
     }
@@ -398,7 +398,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.after("do{changed=false;", "for(const i of platformRows){const row=resources[i],before=row.enabled;platformGate(row,forced.has(i));if(row.enabled!==before)changed=true;}",
         )?;
     }
-    let initialize = crate::active::adoption(plan).initialize;
+    let initialize = crate::viewport_list::adoption(plan).initialize;
     if initialize {
         runtime.push_str("let awaitingSample=true;");
         runtime.after("commitView();", "awaitingSample=false;")?;
