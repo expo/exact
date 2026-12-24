@@ -88,7 +88,7 @@ final class SceneVideoView: UIView {
   }
 
   var isAudiblyPlaying: Bool {
-    !isPaused && !isMuted && player != nil
+    !isPaused && !isMuted && volume > 0 && player != nil
   }
 
   /// A new `position` seeks to that second. -1 leaves the playhead alone.

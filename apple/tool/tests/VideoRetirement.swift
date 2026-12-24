@@ -97,6 +97,13 @@ extension SceneVideoView {
           flags: flags, fit: 0, volume: volume, rate: rate, position: position))
       session.syncVideoFace(1)
     }
+    author(0, 0, 1, -1)
+    precondition(
+      player.rate == 1 && !player.isMuted && player.volume == 0 && !audioSessionActivated,
+      "silent playback activated the audio session")
+    author(0, 0.2, 1, -1)
+    precondition(audioSessionActivated, "raising the volume did not activate the audio session")
+    author(1 | 4, 0.2, 1, -1)
     author(1 | 4, 0.5, 2, 4)
     precondition(player.volume == 0.5 && player.rate == 0, "a new speed started a paused video")
     waitFor("a paused video did not seek") { abs(player.currentTime().seconds - 4) < 0.05 }
