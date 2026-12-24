@@ -225,7 +225,7 @@ pub fn fixed_boundary(p: &Plan, n: &NodesRow) -> bool {
             });
         }
         if b.is_prop(PropId::NavigationPresentation) {
-            return crate::code::result_has(p, b.expr, |s| matches!(s, "sheet" | "modal"));
+            return matches!(literal(p, &b), Some("sheet" | "modal"));
         }
         b.is_prop(PropId::Popover)
             || b.is_prop(PropId::SemanticTag) && literal(p, &b) == Some("dialog")

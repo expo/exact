@@ -538,6 +538,10 @@ pub(crate) fn project_plan<'p>(
         page.part_style
             .push_str(":popover-open){display:none!important}");
     }
+    page.part_style.push_if(
+        crate::css_sheet::fixed_in_presented(plan),
+        "[navigationpresentation=modal],[navigationpresentation=sheet]{will-change:transform}",
+    );
     context.census.local_insets |= plan.facts.local_insets.get();
     if split {
         page.split_style = crate::routes::split::style_for(plan, context.census.embed.is_some());

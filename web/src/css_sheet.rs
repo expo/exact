@@ -71,6 +71,17 @@ pub(crate) fn fixed_context(plan: &Plan, site: NodesId) -> &'static str {
     }
 }
 
+/// Whether a pane around a fixed box is presented on some visits only. Those visits
+/// carry an attribute, so a rule marks the pane there and leaves the others alone.
+pub(crate) fn fixed_in_presented(plan: &Plan) -> bool {
+    let property = exact_kernel_style::PropId::NavigationPresentation;
+    fixed_ancestors(plan).iter().any(|id| {
+        let site = id.0 as usize;
+        crate::routes::split::owns_modal_presentation(plan, site)
+            && crate::projection::props::literal(plan, site, property).is_none()
+    })
+}
+
 /// Format a CSS numeric value without `f32 -> f64` widening noise or `-0`.
 pub(crate) fn fmt_css_num(n: impl Into<f64>) -> String {
     let n = n.into();

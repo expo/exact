@@ -482,6 +482,10 @@ impl<'a> NodeContext<'a> {
             attrs.push("'data-route-frame':k".into());
         }
         let mut scroll_frame = String::new();
+        let fixed = crate::css_sheet::fixed_context(plan, NodesId(id as u32));
+        if !fixed.is_empty() {
+            style_parts.static_css.push(quote(fixed));
+        }
         let default_css = crate::projection::nodes::default_css(
             NodeType::from_wire(node.node_type).ok_or("node kind beyond the schema")?,
             mode::style(plan, &node, StyleId::OverflowY).is_some(),
@@ -498,7 +502,7 @@ impl<'a> NodeContext<'a> {
             .is_some_and(|b| crate::projection::nodes::keep_style(tag, b.id, b.written));
         let implied = demand.reads && !has_color;
         let fallback = if pressable { "unset" } else { "revert-layer" };
-        let mut base = crate::css_sheet::fixed_context(plan, NodesId(id as u32)).to_owned();
+        let mut base = String::new();
         if pressable {
             attrs.push("type:\"button\"".into());
             let reset = props::pressable_reset(plan, id);
