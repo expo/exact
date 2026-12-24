@@ -5454,6 +5454,7 @@ grow = [
   [10, "Shows the requested rows of a visible list before it accepts input."],
   [69, "Paints the box of shaped labels and reports their character bounds to accessibility."],
   [20, "Hands keys that a popover declines to the session that owns it."],
+  [7, "Sets the requested weight of Mac system text between regular and bold."],
 ]
 
 [[piece]]
