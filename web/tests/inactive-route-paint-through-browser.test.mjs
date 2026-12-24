@@ -134,7 +134,7 @@ component App:
   action leave:
     nav = back(nav)
   view:
-    column gap=12:
+    column gap=12 padding=20:
       text "Above"
       outlet
       text "Below"
