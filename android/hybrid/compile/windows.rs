@@ -15,6 +15,7 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 pub(crate) struct Features {
     stub_inputs: bool,
     field_length: bool,
+    field_scheme: bool,
     keyboard: bool,
     images: bool,
     image_sizes: bool,
@@ -70,13 +71,16 @@ impl Features {
         if image_sizes {
             flags.push("--cfg=exact_android_image_sizes");
         }
-        if link::plan_uses_color_scheme(plan) || link::plan_uses_accent_color(plan) {
+        let scheme = link::plan_uses_color_scheme(plan);
+        let keyboard = crate::uses_ime(plan);
+        if scheme || link::plan_uses_accent_color(plan) {
             flags.push("--cfg=exact_scene_admission");
         }
         Self {
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
-            keyboard: crate::uses_ime(plan),
+            keyboard,
+            field_scheme: scheme && keyboard,
             images,
             image_sizes,
             tier2,
@@ -132,6 +136,7 @@ impl Features {
             (self.decoration, "text", "TextDecoration"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.field_length, "fields", "FieldLength"),
+            (self.field_scheme, "fields", "FieldScheme"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
@@ -346,6 +351,7 @@ pub(crate) fn compile_rust(
     )?;
     for (selected, flag) in [
         (features.field_length, "--cfg=exact_field_length"),
+        (features.field_scheme, "--cfg=exact_field_scheme"),
         (!features.stub_inputs, "--cfg=exact_single_line_inputs"),
         (features.colours, "--cfg=exact_dynamic_colours"),
         (features.child_order, "--cfg=exact_android_child_order"),

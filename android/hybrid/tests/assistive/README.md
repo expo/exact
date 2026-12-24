@@ -44,6 +44,7 @@ probe=android/hybrid/tests/assistive
 set --
 for file in "$host"/*.kt; do
     case "$file" in
+        */FieldSchemeStub.kt|*/CaretStub.kt|*/ExactDynamicPaletteStub.kt) continue ;;
         */GrowingFieldStub.kt|*/LayoutMotionStub.kt) continue ;;
         */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/BoxShadowStub.kt|*/StatusBarStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
     esac
@@ -52,6 +53,7 @@ done
 kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/test.jar" "$@" \
     "$host"/predictiveback/*.kt \
     "$host/window/StatusBar.kt" "$host/paint/BoxShadow.kt" \
+    "$host/fields/FieldScheme.kt" "$host/fields/Caret.kt" "$host/colours/ExactDynamicPalette.kt" \
     "$host/fields/GrowingField.kt" "$host/layout/LayoutMotion.kt" \
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \
     "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" "$host/scroll/RoundedClips.kt" \

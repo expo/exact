@@ -746,6 +746,11 @@ if [ "$profile" != host-dev ] && [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
 fi
+field_scheme=0
+if [ "$has_color_scheme$has_keyboard" = 11 ]; then
+    field_scheme=1
+    rustflags="--cfg exact_field_scheme $rustflags"
+fi
 [ "$profile" != host-dev ] || field_length=1
 if [ "$field_length" = 1 ]; then
     rustflags="--cfg exact_field_length $rustflags"
@@ -939,6 +944,7 @@ for f in "$host_dir"/*.kt; do
         "$has_transforms:transforms/ExactTransforms.kt" \
         "$has_gradients:gradients/ExactGradients.kt" \
         "$has_backdrop_blur:backdrop/ExactBackdropBlur.kt" \
+        "$field_scheme:fields/FieldScheme.kt" \
         "$field_length:fields/FieldLength.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
@@ -1207,6 +1213,7 @@ compile_host() {
             ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
             ExactPageStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
+            FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
             InputEditTextStubKt.class GrowingFieldStubKt.class FieldLengthStubKt.class
     )
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
