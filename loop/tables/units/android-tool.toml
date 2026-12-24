@@ -1,7 +1,7 @@
-check = "cargo test -p exact-android-tool --lib -- --skip native_views::"
-measured_ms = 3303
-budget_ms = 6700
-readings_ms = [3303, 2214, 2133, 2011, 1841]
+check = "cargo test -p exact-android-tool --lib --test preflight -- --skip native_views::"
+measured_ms = 2551
+budget_ms = 5200
+readings_ms = [2340, 2349, 2392, 2551, 2475]
 
 gate = true
 

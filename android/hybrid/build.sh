@@ -63,35 +63,6 @@ if [ -f "$app_dir/delivery.json" ]; then
     echo "warning: The Android hybrid builder omits delivery.json, so this build cannot receive signed updates. See toolchain/guides/app.md." >&2
 fi
 
-pkg_override=$pkg
-if [ -f "$app_dir/app.json" ]; then
-    if [ -z "$pkg" ]; then
-        pkg=$(python3 - "$app_dir/app.json" <<'PYEOF'
-import json, re, sys
-with open(sys.argv[1]) as source:
-    manifest = json.load(source)
-host = manifest.get("host", {})
-if not isinstance(host, dict) or not isinstance(host.get("android", {}), dict):
-    sys.exit("Use an object for host.android in app.json")
-android = host.get("android", {})
-if "id" in android:
-    sys.exit("Use host.android.applicationId instead of host.android.id")
-if "applicationId" in android:
-    package = android["applicationId"]
-    if not isinstance(package, str) or not re.fullmatch(r"[A-Za-z]\w*(?:\.[A-Za-z]\w*)+", package, re.ASCII):
-        sys.exit("Invalid host.android.applicationId")
-    print(package)
-else:
-    print(manifest.get("app", {}).get("id") or manifest.get("id") or "org.exact.app")
-PYEOF
-)
-    fi
-    if [ -z "$app_name" ]; then
-        app_name=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("app",{}).get("name") or d.get("name") or "Exact")' "$app_dir/app.json")
-    fi
-fi
-pkg=$(printf '%s' "${pkg:-org.exact.app}" | tr '-' '_')
-app_name="${app_name:-Exact}"
 installed=0
 storage="$root/target/android"
 export_kit="${EXACT_ANDROID_EXPORT:-}"
@@ -112,6 +83,21 @@ host_tool() (
     exec cargo run --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev \
         -p "$name" --bin "$name" -- "$@"
 )
+out_dir=$storage
+if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
+mkdir -p "$out_dir" "$storage"
+
+# The package and numeric fields cannot contain colons. The label can.
+format=apk
+if [ -n "$play_input" ]; then format=play; fi
+settings=$(host_tool exact-android-tool hybrid-manifest "$app_dir" "$format")
+IFS=: read -r app_id version_code version_name rest <<EOF
+$settings
+EOF
+pkg_override=$pkg
+pkg=$(printf '%s' "${pkg:-$app_id}" | tr '-' '_')
+app_name="${app_name:-${settings#*:*:*:}}"
+
 android_recipe() {
     # The version script's contents matter. Its absolute producer path does not.
     python3 -I - "$stage" "$1" "$links" "$profile" "$rustflags" "$cargo_feature_flags" "$api_level" <<'PYEOF'
@@ -150,8 +136,6 @@ select_android_library() (
 )
 out_apk="${out_apk:-$storage/$pkg.apk}"
 
-out_dir=$(dirname -- "$out_apk")
-mkdir -p "$out_dir" "$storage"
 out_dir=$(CDPATH= cd -P -- "$out_dir" && pwd)
 out_apk="$out_dir/$(basename -- "$out_apk")"
 stage=$(mktemp -d "$out_dir/.exact-stage.XXXXXX")
@@ -1355,6 +1339,12 @@ fi
 set --
 if [ -f "$nv_stage/src/resources.zip" ]; then
     set -- --stable-ids "$nv_stage/src/resource-ids.txt" "$nv_stage/src/resources.zip"
+fi
+if [ -n "$version_code" ]; then
+    set -- "$@" --version-code "$version_code"
+fi
+if [ -n "$version_name" ]; then
+    set -- "$@" --version-name "$version_name"
 fi
 "$build_tools/aapt2" link \
     -I "$android_jar" \
