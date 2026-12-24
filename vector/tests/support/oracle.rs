@@ -76,7 +76,9 @@ pub fn oracle(source: &str) -> Vec<Value> {
         .into_iter()
         .map(|id| {
             let root = snap.view_node(id).unwrap();
-            let (vw, vh) = svg::view_box(root.props).map(|vb| (vb.width, vb.height)).unwrap_or((24., 24.));
+            let (vw, vh) = svg::view_box(root.props)
+                .map(|vb| (vb.width, vb.height))
+                .unwrap_or((24., 24.));
             let env = exact_kernel_style::Env::default();
             let vp = SvgViewport { width: vw, height: vh, env: &env };
             let mut paths = vec![];
@@ -116,7 +118,9 @@ pub fn paint_sites(source: &str) -> Vec<Vec<(u32, u8, String)>> {
         .into_iter()
         .map(|id| {
             let root = snap.view_node(id).unwrap();
-            let (vw, vh) = svg::view_box(root.props).map(|vb| (vb.width, vb.height)).unwrap_or((24., 24.));
+            let (vw, vh) = svg::view_box(root.props)
+                .map(|vb| (vb.width, vb.height))
+                .unwrap_or((24., 24.));
             let env = exact_kernel_style::Env::default();
             let vp = SvgViewport { width: vw, height: vh, env: &env };
             let mut rows = vec![];
@@ -126,7 +130,11 @@ pub fn paint_sites(source: &str) -> Vec<Vec<(u32, u8, String)>> {
                 } else {
                     resolve_paint(&Paint::CurrentColor, style)
                 };
-                let stroke = if style.mask.has(StyleId::Stroke) { resolve_paint(&style.stroke, style) } else { None };
+                let stroke = if style.mask.has(StyleId::Stroke) {
+                    resolve_paint(&style.stroke, style)
+                } else {
+                    None
+                };
                 let (channel, paint) = match (fill, stroke) {
                     (Some(fill), None) => (0, fill),
                     (None, Some(stroke)) => (1, stroke),

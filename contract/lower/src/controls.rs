@@ -1186,35 +1186,15 @@ fn face_counts(
                 }
                 let omitted = lower.without_inherited(attrs);
                 let attrs = omitted.as_deref().unwrap_or(attrs);
-                let class = lower
-                    .class_rows(attrs)?
-                    .map(|(_, rows)| rows)
-                    .unwrap_or_default();
+                let class = lower.class_rows(attrs)?.map(|(_, rows)| rows).unwrap_or_default();
                 for a in class.iter().chain(attrs) {
-                    if matches!(a.name.as_str(), "class" | "testId") {
-                        continue;
-                    }
+                    if matches!(a.name.as_str(), "class" | "testId") { continue; }
                     let allowed = match crate::tags::attr(&a.name) {
                         Some(crate::tags::AttrTarget::Styles(rows)) => rows.iter().all(|r| {
                             if tag == "text" {
-                                matches!(
-                                    r,
-                                    StyleId::FontSize
-                                        | StyleId::FontWeight
-                                        | StyleId::TextColor
-                                        | StyleId::WhiteSpace
-                                        | StyleId::LineClamp
-                                        | StyleId::TextAlign
-                                )
+                                matches!(r, StyleId::FontSize | StyleId::FontWeight | StyleId::TextColor | StyleId::WhiteSpace | StyleId::LineClamp | StyleId::TextAlign)
                             } else {
-                                matches!(
-                                    r,
-                                    StyleId::TintColor
-                                        | StyleId::FontSize
-                                        | StyleId::FontWeight
-                                        | StyleId::SymbolRendering
-                                        | StyleId::SymbolPalette
-                                )
+                                matches!(r, StyleId::TintColor | StyleId::FontSize | StyleId::FontWeight | StyleId::SymbolRendering | StyleId::SymbolPalette)
                             }
                         }),
                         _ => false,
