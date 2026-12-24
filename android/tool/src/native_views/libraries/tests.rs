@@ -70,8 +70,15 @@ fn seeded_only_a_library_can_name_the_api_it_targets() {
         ("AndroidManifest.xml", 1),
     ] {
         let mut errors = Vec::new();
-        let input = (source.to_owned(), xml.into());
-        manifest(input, 29, &mut Requests::new(), &mut errors);
+        let input = (source.to_owned(), xml.into(), None);
+        let mut requests = Requests::new();
+        manifest(
+            input,
+            29,
+            &mut requests,
+            &mut errors,
+            &mut Default::default(),
+        );
         assert_eq!(errors.len(), refused, "{source}: {errors:?}");
     }
 }
