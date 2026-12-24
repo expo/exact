@@ -358,6 +358,8 @@ pub(crate) fn project_plan<'p>(
     page.cold.routed = plan.router.is_some();
     census.layout_defaults = styles::LayoutDefaults::default();
     census.editable_button_layout = false;
+    census.input = false;
+    census.events_multiple = false;
     census.root_height = false;
     census.local_insets = 0;
     census.paired_paint = false;

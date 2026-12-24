@@ -709,6 +709,8 @@ pub(crate) fn project_again(
             census.shared_log = logged.then_some(choices);
             census.own_scripts = !logged;
             census.css_sheet.resume();
+            // Scripts of the first projection record other events, and its inspector is published.
+            census.activation_cache = census.activation_cache.take().map(|_| Default::default());
             let alone = Alone {
                 snapshot,
                 without_drawing,
