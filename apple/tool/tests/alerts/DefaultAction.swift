@@ -6,6 +6,8 @@ final class Observe: XCTestCase {
     app.launch()
     let open = app.buttons["discard"]
     let keep = app.alerts.buttons["Weiter bearbeiten"].firstMatch
+    // Connect the simulated hardware keyboard before presenting the alert.
+    app.typeKey("j", modifierFlags: [])
     open.tap()
     XCTAssertTrue(keep.isEnabled)
     // On the simulator, a newline sends hardware Return (HID 40). The

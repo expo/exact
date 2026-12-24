@@ -105,14 +105,30 @@ extension ExactMacAppDelegate {
     click("Save", fieldID: "pending")
     until("change before Save") { host.snapshot?.text(find("saved")!) == "Review" }
 
-    let retiring = open("Review")
+    let deferred = open("Review", button: "commit", fieldID: "pending")
+    deferred.selectAll(nil)
+    deferred.deleteBackward(nil)
+    precondition(action("Save").isEnabled)
+    key("\r", 36)
+    until("Return commits empty name") { host.snapshot?.text(find("draft")!) == "" }
+    guard dialogs.openDialogCount == 1, !action("Save").isEnabled else {
+      fatalError("Return closed the prompt after clearing the name")
+    }
+    deferred.insertText("Changed", replacementRange: deferred.selectedRange())
+    precondition(!action("Save").isEnabled)
+    key("\r", 36)
+    until("Return saves the committed name") {
+      window.attachedSheet == nil && host.snapshot?.text(find("saved")!) == "Changed"
+    }
+
+    let retiring = open("Changed")
     let opening = dialogs.openAlerts.values.first!
     retiring.selectAll(nil)
     retiring.deleteBackward(nil)
     until("removed field") { find("name") == nil }
     until("retired prompt") { window.attachedSheet == nil && dialogs.openDialogCount == 0 }
     dialogs.finishAlert(opening, .alertFirstButtonReturn)
-    precondition(host.snapshot?.text(find("saved")!) == "Review")
+    precondition(host.snapshot?.text(find("saved")!) == "Changed")
     precondition(host.snapshot?.text(find("draft")!) == "")
 
     _ = open("", button: "commit", fieldID: "pending")

@@ -37,6 +37,9 @@ fn return_uses_the_enabled_default_alert_action() -> Result<()> {
         text "Unsaved edits will be lost."
         button "Delete" press=remove destructive=true commandfor="discard" command="close"
         button "Weiter bearbeiten" commandfor="discard" command="close" -exact-return-presses="default" disabled=actionDisabled
+      button "Enable action" press=enableAction
+  action enableAction:
+    actionDisabled = false
 "#);
     fs::write(&source, app).map_err(|e| e.to_string())?;
     fs::copy(fixture.join("app.json"), tmp.path().join("app.json")).map_err(|e| e.to_string())?;

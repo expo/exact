@@ -249,9 +249,14 @@ final class AlertChecks {
         let keep = alert.actions[1]
         check(alert.actions[0].style == .destructive && alert.actions[0].isEnabled, "Delete")
         check(keep.style == .cancel && alert.preferredAction === keep, "preferred cancel")
-        check(keep.isEnabled == (stage == 1), "default enabled state")
-        if stage == 2 { return finish() }
-        update("Disable action")
+        let capturesReturn =
+          alert.keyCommands?.contains {
+            $0.input == "\r" && $0.modifierFlags.isEmpty && $0.wantsPriorityOverSystemBehavior
+          } == true
+        check(keep.isEnabled == (stage != 2), "default enabled state")
+        check(capturesReturn == !keep.isEnabled, "capture Return only while disabled")
+        if stage == 3 { return finish() }
+        update(stage == 1 ? "Disable action" : "Enable action")
       }
       stage += 1
       DispatchQueue.main.async { self.next() }

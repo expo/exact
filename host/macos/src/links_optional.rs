@@ -818,16 +818,29 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
 @inline(__always) func syncAppMenuCommands(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool, changed: Set<UInt32>, removed: [UInt32], reordered: Bool) {}
 "#);
     hooks! { swift, selected.prompt_fields && selected.alert_default;
-        "macPromptReturn(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{
+        @MainActor "macPromptReturn(_ host: SessionView?, _ id: UInt32, _ editor: NSTextView) -> Bool" => [r#"{
   guard let host, let node = host.snapshot?.node(id), node.flags & SceneFlag.fieldSubmit == 0,
     let dialogs = host.dialogHostStorage as? MacDialogHost,
     let sheet = editor.window, sheet.firstResponder === editor,
     let prompt = dialogs.openAlerts.values.first(where: { $0.window === sheet }),
     prompt.actions.contains(where: \.preferred)
   else { return false }
-  if let button = sheet.defaultButtonCell?.controlView as? NSButton, button.isEnabled {
-    button.performClick(nil)
+  guard host.commitActiveFieldDraft(for: id) else { return true }
+  // The edit can disable Save or retire this prompt. A worker can publish it later.
+  let draft = editor.string
+  func pressWhenReady() {
+    guard dialogs.ownsAlert(prompt), sheet.firstResponder === editor,
+      host.snapshot?.node(id)?.generation == node.generation,
+      !editor.hasMarkedText(), macSameUTF8(editor.string, draft)
+    else { return }
+    if !macFieldSettled(host, node) && !macEditsSettled(host, includingModules: false) {
+      guard !host.retired, host.sessionError().isEmpty else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2)) { pressWhenReady() }
+    } else if let button = sheet.defaultButtonCell?.controlView as? NSButton, button.isEnabled {
+      button.performClick(nil)
+    }
   }
+  pressWhenReady()
   return true
 }"#], "false";
     }
