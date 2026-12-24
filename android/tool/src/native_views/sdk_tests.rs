@@ -692,8 +692,8 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
+    use crate::hybrid_fixture::zip;
     use crate::hybrid_verify::{component_tree, normalize_package};
-    use crate::tests::zip;
     let package = normalize_package(&std::env::var("EXACT_ANDROID_PACKAGE").unwrap()).unwrap();
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
@@ -805,7 +805,7 @@ fn approve_library(root: &Path, components: &str, jar: &[u8]) {
     );
     fs::create_dir_all(root.join("android")).unwrap();
     fs::write(root.join("android/AndroidManifest.xml"), &xml).unwrap();
-    let aar = crate::tests::zip(
+    let aar = crate::hybrid_fixture::zip(
         &[
             ("AndroidManifest.xml", xml.as_bytes(), 0),
             ("classes.jar", jar, 0),
