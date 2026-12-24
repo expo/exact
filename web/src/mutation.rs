@@ -55,6 +55,7 @@ pub(crate) fn script(
     };
     let hover = kinds.contains(&E::Hover);
     let retire = (if cold { hover } else { plan_hover })
+        || events::picture_lifecycle(&kinds)
         || kinds.contains(&E::Beforeunload)
         || kinds.contains(&E::Resize)
         || kinds.contains(&E::Pointerdown);
@@ -1024,6 +1025,7 @@ pub(crate) fn script(
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
+    row_hooks.source_selection = events::selects_source(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));
     row_hooks.client_shell = plan.facts.route_options.client_shell;

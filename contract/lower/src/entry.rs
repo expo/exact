@@ -320,7 +320,7 @@ fn lower_for_port_tier(
     origin: Option<&mut Origin>,
     tier: ComponentTier,
     options: LowerOptions,
-    capture_out: Option<&mut LowerCapture>,
+    mut capture_out: Option<&mut LowerCapture>,
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
     check_no_typed_holes(checked.file)?;
@@ -340,16 +340,29 @@ fn lower_for_port_tier(
     };
     let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
-    let full = lower_expanded(checked, assets, args, warned, origin, options, capture_out)?;
+    let captured = capture_out.as_deref_mut();
+    let full = lower_expanded(checked, assets, args, warned, origin, options, captured)?;
     let Some(next) = full.pruned else {
         return Ok(full.output);
     };
     // Only the full expansion can supply all diagnostics and their sites.
     let args = (capture, profile, next.tier);
-    let Ok(lowered) = lower_expanded(&next.checked, assets, args, None, None, next.options, None)
-    else {
+    let mut own = LowerCapture::default();
+    let captured = Some(&mut own);
+    let Ok(lowered) = lower_expanded(
+        &next.checked,
+        assets,
+        args,
+        None,
+        None,
+        next.options,
+        captured,
+    ) else {
         return Ok(full.output);
     };
+    if let Some(captured) = capture_out {
+        captured.delays = own.delays;
+    }
     let (plan, mut sites) = lowered.output;
     if let Some(sites) = &mut sites {
         let (full_plan, full_sites) = full.output;
@@ -463,7 +476,6 @@ fn lower_expanded<'a>(
     let ordinary = origin.is_none();
     let retry = (ordinary && full_ex.decided_arms && full_ex.unexpanded.is_empty())
         .then(|| options.clone());
-    let check_delays = options.check_delays;
     let mut cx = LowerCx::from_options(options);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
@@ -537,9 +549,6 @@ fn lower_expanded<'a>(
         warnings::refusals_view(&full_ex.root.view)
     };
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
-    if let Some(check) = check_delays {
-        check(&plan, &cx.delay_spans)?;
-    }
     // Check every declaration before dropping private entries. Collection
     // envelopes also refer to actions by id outside the ordinary plan.
     if ordinary {

@@ -3,21 +3,21 @@
 //! initializer is and evaluated by the runner at each commit.
 
 use crate::{err_one, LowerError, Lowerer};
-use contract_syntax::{Expr, File, Sequence, Span, Task, TaskKind};
+use contract_syntax::{Expr, File, Sequence, Task, TaskKind};
 use contract_types::Scope;
 use exact_plan::{SequencesRow, Value};
 
 /// Apply the same interval rule to literals and to delays resolved at build time.
-pub fn timer_interval(kind: TaskKind, ms: f64, at: Span) -> Result<u32, Vec<LowerError>> {
+pub fn timer_interval(t: &Task, ms: f64) -> Result<u32, Vec<LowerError>> {
     if ms.is_finite() && ms.fract() == 0.0 && ms >= 1.0 && ms <= u32::MAX as f64 {
         return Ok(ms as u32);
     }
-    let word = if kind == TaskKind::Every {
+    let word = if t.kind == TaskKind::Every {
         "every"
     } else {
         "after"
     };
-    let hint = match kind {
+    let hint = match t.kind {
         TaskKind::After if ms < 1.0 => ": write `after(1, …)`, the soonest, which runs a commit after the one that armed it, as the web's `setTimeout(f, 0)` runs after the current task",
         TaskKind::Every if ms < 1.0 => ": a tick each display frame is `every(frame, …)`",
         _ if ms > u32::MAX as f64 => ". Use at most 4,294,967,295 ms",
@@ -26,7 +26,7 @@ pub fn timer_interval(kind: TaskKind, ms: f64, at: Span) -> Result<u32, Vec<Lowe
     Err(err_one(
         "lower-timer-interval",
         format!("`{word}` needs a whole number of milliseconds, at least 1; given {ms}{hint}"),
-        at,
+        t.timer.2,
     ))
 }
 
@@ -114,12 +114,12 @@ impl Lowerer<'_> {
             } else if t.kind == TaskKind::Frame {
                 self.b.frame_timer(action)
             } else if let Expr::Number(ms, _) = &t.timer.0 {
-                let ms = timer_interval(t.kind, *ms, t.timer.2)?;
+                let ms = timer_interval(t, *ms)?;
                 self.b.timer(ms, action, t.kind == TaskKind::After)
             } else {
                 check_duration(t)?;
                 let delay = self.expr_code(&t.timer.0, scope, 0).map_err(|e| vec![e])?;
-                self.cx.delay_spans.push(t.timer.2);
+                self.cx.delays.push(t.clone());
                 self.b.computed_after(delay, action)
             };
             let mut wait = 0;
