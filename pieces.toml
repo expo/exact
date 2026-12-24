@@ -1612,6 +1612,7 @@ grow = [
   [43, "UIKit keeps commands and URL openings with the frame that presents them and restores link actions when an app repairs a failed projection."],
   [129, "Lets a phone app send chosen saved states to its watch app, and lets the watch app take each one in a single turn when it can hold it."],
   [2, "A full swipe keeps Delete visible until the write finishes or the next horizontal drag dismisses it."],
+  [200, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
 ]
 
 [[piece]]
@@ -2522,6 +2523,7 @@ grow = [
   [219, "The core keeps the text of password fields out of the turn record on every way an action can copy it, and drops edits to a field that the app has made read-only."],
   [16, "Lets a host settle root states that arrive from another device in one turn, and leaves every state alone when the turn is refused."],
   [39, "A host can list every literal that a page may give a style, and ask whether a list holds only the rows near its port."],
+  [22, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
 ]
 
 [[piece]]
@@ -5175,6 +5177,7 @@ grow = [
   [118, "An empty Apple time input shows a clock and keeps its suggested minute in a native editor until the user accepts it."],
   [1, "A settings list can move a keyed row within one section while keeping other sections fixed and rejecting drops outside that section."],
   [1, "Names the watch state switch among those that a macOS build leaves off."],
+  [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
 ]
 
 [[piece]]
