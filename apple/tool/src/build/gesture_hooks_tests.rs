@@ -433,11 +433,6 @@ fn only_position_readers_project_the_lift() {
 
 #[test]
 fn only_a_press_that_reads_the_record_links_the_touch_sample() {
-    use crate::build::{
-        core_product::{Own, Selected},
-        BuildAction,
-    };
-    let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
     let mut plain = None;
     for (params, value, reads) in [
         ("", "1", false),
@@ -452,7 +447,7 @@ fn only_a_press_that_reads_the_record_links_the_touch_sample() {
             button: true,
             ..Default::default()
         };
-        hooks.select_gestures(&plan, &own, None);
+        hooks.press_detail = plan.reads_mouse_record();
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(links.contains("touch.location(in: control)"), reads);

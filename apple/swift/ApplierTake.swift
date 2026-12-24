@@ -368,11 +368,9 @@ extension SessionView {
     }
   }
 
-  @objc func press(_ control: UIControl) {
-    press(control, value: "")
-  }
+  private func pointerPress<T>(_ target: T, value: String) -> Bool { false }
 
-  func press(_ control: UIControl, value: String) {
+  func controlPress(_ control: UIControl, value: String) {
     guard let snapshot = snapshot,
       views[UInt32(clamping: control.tag)] === control,
       let n = snapshot.node(UInt32(control.tag)), !snapshot.inert(n.node),
@@ -411,9 +409,7 @@ extension SessionView {
         }
       }
     #endif
-    dispatchPress(
-      n.node, target: pressTarget(n.node, n.generation, in: snapshot), snapshot: snapshot,
-      value: value)
+    dispatchPress(n.node, generation: n.generation, snapshot: snapshot, value: value)
   }
 
   private func pressTarget(_ node: UInt32, _ generation: UInt32, in snapshot: Snapshot)
@@ -422,14 +418,14 @@ extension SessionView {
     ExactSceneTarget(revision: snapshot.header.revision, node: node, generation: generation)
   }
 
-  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {
+  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot, value: String = "") {
     let target = pressTarget(node, generation, in: snapshot)
-    dispatchPress(node, target: target, snapshot: snapshot)
+    dispatchPress(node, target: target, snapshot: snapshot, value: value)
   }
 
   private func dispatchPress(
     _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
-    shown: CapturedPress? = nil, value: String = ""
+    shown: CapturedPress? = nil, value: String
   ) {
     if let node {
       if followHref(node) { return }
@@ -444,14 +440,12 @@ extension SessionView {
       #endif
     #endif
     #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-      if let input = shown ?? snapshot?.shown(target),
-        !postPressPoint(self, target, input, value)
-      {
+      if let input = shown ?? snapshot?.shown(target), !pointerPress(input, value: value) {
         deliverPress(input)
       }
     #elseif !CAPTURED_SESSION
       guard let session = session else { return }
-      if postPressPoint(self, target, nil, value) { return }
+      if pointerPress(target, value: value) { return }
       var press = target
       guard exact_session_press(session, &press) else { return refuse(sessionError()) }
       runPosted(activation: true)
@@ -594,9 +588,3 @@ private struct NoModalFields {
 }
 
 @inline(__always) private func modalFields(_: some UIView) -> NoModalFields { .init() }
-
-@MainActor func pressSelector(_: some UIView) -> Selector { #selector(SessionView.press(_:)) }
-
-@MainActor private func postPressPoint(
-  _: some UIView, _: ExactSceneTarget, _: SessionView.CapturedPress?, _: String
-) -> Bool { false }

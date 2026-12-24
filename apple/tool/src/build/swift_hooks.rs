@@ -342,6 +342,7 @@ pub(super) struct SwiftHooks {
     pub field_input: bool,
     pub field_keys: bool,
     pub shortcuts: bool,
+    pub press_detail: bool,
     pub menu_commands: bool,
     pub button_hints: bool,
     pub textarea: bool,
@@ -361,7 +362,7 @@ pub(super) struct SwiftHooks {
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub video: bool,
-    pub audio: bool,
+    pub playback: crate::admit::Playback,
     pub native_views: bool,
     pub hatches: bool,
     pub app_modules: bool,
@@ -459,7 +460,6 @@ pub(super) struct SwiftHooks {
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
-    pub press_point: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
     pub account_view: bool,
@@ -627,13 +627,13 @@ impl SwiftHooks {
         let _ = writeln!(
             out,
             "typealias PlatformControl = {}\ntypealias PlatformScroll = {}\ntypealias PlatformBox = {}\ntypealias PlatformLabel = {}",
-            swift(self.press_point && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", "SceneControlBase")),
+            swift(self.press_detail && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", "SceneControlBase")),
             swift(self.appearance, "SceneScroll", scroll),
             swift(self.appearance, "SceneBox", "UIView"),
             swift(self.typography, "TypographyLabel", label)
         );
         self.emit_scroll_base(out, scroll);
-        self.emit_press_point(out);
+        self.emit_press_activation(out);
         swift_sources! { out;
             self.scroll_touch && !self.hrefs => ["typealias LinkFeedbackControl = UIControl\n"];
             !self.scroll_touch && self.hrefs => ["typealias SceneControlBase = LinkFeedbackControl\n"];
@@ -905,6 +905,8 @@ impl SwiftHooks {
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
+            self.press_detail => [include_str!("../../../swift/PressDetail.swift")]
+                else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, value: \"\") } }\n";
             self.shortcuts => [
                 include_str!("../../../swift/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),

@@ -157,21 +157,42 @@ impl Plan {
         self.takes_event_record(super::EventKind::Press, 0)
     }
 
-    /// Select native pointer delivery only when an action uses the event.
-    pub fn reads_mouse_record(&self) -> bool {
-        self.takes_record(
-            self.handlers
-                .iter()
-                .filter(|h| h.event == super::EventKind::Press),
-            0,
-            Some(0),
-        )
+    /// A direct projection only needs the fields it reads. Any other use can
+    /// forward the whole record to another action.
+    fn reads_mouse_field(&self, id: ActionsId, first: u32) -> bool {
+        let action = self.action(id);
+        let event = action.params.len - 1;
+        let mut code = crate::bytecode::instructions_of(self.code_at(action.body))
+            .flatten()
+            .peekable();
+        while let Some(op) = code.next() {
+            if op.op == crate::Opcode::LoadParam
+                && op.args[0] as u32 == event
+                && !code.peek().is_some_and(|next| {
+                    next.op == crate::Opcode::Field && (next.args[0] as u32) < first
+                })
+            {
+                return true;
+            }
+        }
+        false
     }
 
-    /// The last two MouseEvent fields need a conversion into the handler's space.
+    /// Whether a native press must supply a pointer sample.
+    pub fn reads_mouse_record(&self) -> bool {
+        let presses = self
+            .handlers
+            .iter()
+            .filter(|h| h.event == super::EventKind::Press);
+        self.takes_record(presses, 0, |id| self.reads_mouse_field(id, 0))
+    }
+
+    /// Whether this handler uses the local point or forwards the whole record.
     pub fn reads_mouse_offsets(&self, handler: &super::HandlersRow) -> bool {
         handler.event == super::EventKind::Press
-            && self.takes_record(core::iter::once(handler), 0, Some(7))
+            && self.takes_record(core::iter::once(handler), 0, |id| {
+                self.reads_mouse_field(id, 7)
+            })
     }
 
     /// Whether the host needs to project recognized taps into local coordinates.
@@ -182,49 +203,24 @@ impl Plan {
     /// Whether this handler needs the position after its callers bind their arguments.
     pub fn takes_tap_position(&self, handler: &super::HandlersRow) -> bool {
         handler.event == super::EventKind::Dblclick
-            && self.takes_record(core::iter::once(handler), 0, None)
+            && self.takes_record(core::iter::once(handler), 0, |_| true)
     }
 
     /// Follow action props through component uses, counting the event's scalar arguments.
     /// Only the shortest bound prefix for each action can expose a trailing parameter.
     pub fn takes_event_record(&self, event: super::EventKind, scalars: u32) -> bool {
-        self.takes_record(
-            self.handlers.iter().filter(|h| h.event == event),
-            scalars,
-            None,
-        )
+        let handlers = self.handlers.iter().filter(|h| h.event == event);
+        self.takes_record(handlers, scalars, |_| true)
     }
 
-    fn takes_record<'a>(
+    /// Whether one of these handlers supplies a trailing record to a selected action.
+    pub fn takes_record<'a>(
         &self,
         mut handlers: impl Iterator<Item = &'a super::HandlersRow>,
         scalars: u32,
-        first_field: Option<u32>,
+        selected: impl Fn(super::ActionsId) -> bool,
     ) -> bool {
-        let needs = |id, bound| {
-            let action = self.action(id);
-            if action.params.len <= bound {
-                return false;
-            }
-            let Some(first) = first_field else {
-                return true;
-            };
-            // Any use other than immediate projection can pass the whole record on.
-            let mut code = crate::bytecode::instructions_of(self.code_at(action.body))
-                .flatten()
-                .peekable();
-            while let Some(op) = code.next() {
-                if op.op == crate::Opcode::LoadParam
-                    && op.args[0] as u32 == bound
-                    && !code.peek().is_some_and(|next| {
-                        next.op == crate::Opcode::Field && (next.args[0] as u32) < first
-                    })
-                {
-                    return true;
-                }
-            }
-            false
-        };
+        let takes = |action, bound| self.action(action).params.len > bound && selected(action);
         let mut min_prop = u32::MAX;
         let mut max_prop = 0u32;
         for df in self.component_def_frames.iter() {
@@ -234,7 +230,7 @@ impl Plan {
             }
         }
         if min_prop >= max_prop {
-            return handlers.any(|h| needs(h.action, h.args.len.saturating_add(scalars)));
+            return handlers.any(|h| takes(h.action, h.args.len.saturating_add(scalars)));
         }
         const INLINE: usize = 32;
         let mut pending: SmallStack<(u32, u32, u32, u32), INLINE> = SmallStack::default();
@@ -247,7 +243,7 @@ impl Plan {
             let bound = h.args.len.saturating_add(scalars);
             if let Some((def, slot)) = prop_of(h.action) {
                 pending.push((h.action.0, def.0, slot, bound));
-            } else if needs(h.action, bound) {
+            } else if takes(h.action, bound) {
                 return true;
             }
         }
@@ -285,7 +281,7 @@ impl Plan {
                         let next_bound = bound.saturating_add(arg.curried.len);
                         if let Some((next_def, next_slot)) = prop_of(arg.target) {
                             pending.push((arg.target.0, next_def.0, next_slot, next_bound));
-                        } else if needs(arg.target, next_bound) {
+                        } else if takes(arg.target, next_bound) {
                             return true;
                         }
                     }

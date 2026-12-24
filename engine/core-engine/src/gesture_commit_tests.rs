@@ -6,7 +6,7 @@ fn press_records_require_four_modifier_bits_and_a_positive_click_count() {
     let mouse = |s: &str| super::mouse(s, [4., 6.]);
     for value in [
         "",
-        "1,2,0,1",
+        "1,2,0",
         "1,2,3,4,5",
         "1,2,16,1,0,0",
         "1,2,0,0,0,0",
@@ -14,6 +14,10 @@ fn press_records_require_four_modifier_bits_and_a_positive_click_count() {
     ] {
         assert!(mouse(value).is_none(), "{value}");
     }
+    assert_eq!(
+        mouse("1,2,0,1"),
+        Some(exact_core_plan::mouse_record(0, 1., 2., 1., [0.; 2]))
+    );
     for invalid in ["-1", "1.5", "NaN", "1e80"] {
         assert!(mouse(&format!("1,2,{invalid},1,0,0")).is_none());
         assert!(mouse(&format!("1,2,0,{invalid},0,0")).is_none());

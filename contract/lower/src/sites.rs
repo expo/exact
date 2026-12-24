@@ -140,6 +140,10 @@ pub struct Sites {
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
     pub commands: Option<std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>>,
+    /// Actions that read the click count, including inlined callees.
+    pub mouse_detail_actions: Vec<exact_plan::ActionsId>,
+    /// Readers of the handler-local point on each axis.
+    pub mouse_offset_actions: [Vec<exact_plan::ActionsId>; 2],
     /// Authored writes keyed by action index (high 32 bits) and instruction offset.
     pub writes: Vec<(u64, Span)>,
 }
@@ -461,6 +465,8 @@ impl Sites {
             frame_sizing: Default::default(),
             interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
+            mouse_detail_actions: Vec::new(),
+            mouse_offset_actions: Default::default(),
             commands: matches!(
                 capture,
                 CaptureSites::Admission | CaptureSites::Publication { .. }

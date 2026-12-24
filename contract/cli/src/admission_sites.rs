@@ -39,6 +39,9 @@ pub fn binding_declarations(
     uses
 }
 
+#[path = "press_detail.rs"]
+mod press_detail;
+
 pub(crate) fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
         id: "lower-reorder-collection",
@@ -144,20 +147,43 @@ impl SourceMap {
                 ),
             ));
         }
-        if !matches!(target, "ios" | "macos" | "web") {
-            if let Some(span) = sites.mouse_detail {
+        if sites.mouse_detail.is_some() && matches!(target, "ios" | "android") {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            if let Some((node, kind)) =
+                press_detail::unsupported(plan, &sites.mouse_detail_actions, target)
+            {
                 errors.push(refusal(
-                    "mouse-detail-target", span,
-                    format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, iOS or macOS."),
+                    "mouse-detail-target", sites.nodes[node].span,
+                    format!("On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page."),
                 ));
             }
-            for (field, span) in ["offsetX", "offsetY"].into_iter().zip(sites.mouse_offsets) {
-                if let Some(span) = span {
+        }
+        let counts = matches!(target, "macos" | "ios" | "android");
+        if let Some(span) = sites.mouse_detail.filter(|_| !counts) {
+            errors.push(refusal(
+                "mouse-detail-target", span,
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
+            ));
+        }
+        for (axis, field) in ["offsetX", "offsetY"].into_iter().enumerate() {
+            let Some(span) = sites.mouse_offsets[axis] else {
+                continue;
+            };
+            if target == "ios" {
+                let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+                if let Some((node, kind)) =
+                    press_detail::unsupported(plan, &sites.mouse_offset_actions[axis], target)
+                {
                     errors.push(refusal(
-                        "mouse-offset-target", span,
-                        format!("`{target}` cannot locate a press within its element. Omit `MouseEvent.{field}` or target web, iOS or macOS."),
+                        "mouse-offset-target", sites.nodes[node].span,
+                        format!("On iOS a native {kind} supplies no press point. Omit `MouseEvent.{field}` here or use an ordinary button in the page."),
                     ));
                 }
+            } else if !matches!(target, "macos" | "web") {
+                errors.push(refusal(
+                    "mouse-offset-target", span,
+                    format!("`{target}` cannot locate a press within its element. Omit `MouseEvent.{field}` or target web, iOS or macOS."),
+                ));
             }
         }
         if let Some(span) = sites.section_reorder {

@@ -53,15 +53,8 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 }
 
 impl SwiftHooks {
-    pub(super) fn emit_press_point(&self, out: &mut String) {
-        return_if!(!self.press_point);
-        out.push_str(include_str!("../../../swift/PressPoint.swift"));
-        let input = swift(
-            self.captured_shown || self.canvas_field_events,
-            "shown",
-            "NativeTarget(target: target)",
-        );
-        let _ = writeln!(out, "@MainActor func pressInput(_ target: ExactSceneTarget, _ shown: SessionView.CapturedPress?) -> NativeTarget? {{ {input} }}");
+    pub(super) fn emit_press_activation(&self, out: &mut String) {
+        return_if!(!self.press_detail);
         let control = swift(
             self.appearance,
             "extension SceneControl",

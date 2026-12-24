@@ -46,10 +46,21 @@ pub(super) fn padding_edge(scene: &exact_scene::Snapshot, node: u32) -> [f64; 2]
 }
 
 pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<Value> {
-    let [x, y, flags, detail, local_x, local_y] = parse_n(value, 6)?[..] else {
+    // Android supplies the count without an element point.
+    let count = if value.matches(',').count() == 3 {
+        4
+    } else {
+        6
+    };
+    let nums = parse_n(value, count)?;
+    let [x, y, flags, detail, ..] = nums[..] else {
         return None;
     };
-    if ![x, y, local_x, local_y]
+    let offset = match nums[4..] {
+        [u, v] => [u - edge[0], v - edge[1]],
+        _ => [0.; 2],
+    };
+    if ![x, y, offset[0], offset[1]]
         .iter()
         .all(|&n| (n as f32).is_finite())
         || !(0.0..=15.0).contains(&flags)
@@ -64,7 +75,7 @@ pub(super) fn mouse(value: &str, edge: [f64; 2]) -> Option<Value> {
         x,
         y,
         detail,
-        [local_x - edge[0], local_y - edge[1]],
+        offset,
     ))
 }
 

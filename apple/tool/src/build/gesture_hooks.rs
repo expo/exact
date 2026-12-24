@@ -36,18 +36,6 @@ uint32_t exact_gesture_reorder_available_actions(void *, uint64_t, void *, Exact
 bool exact_gesture_reorder_step_action(void *, uint64_t, uint32_t, uint64_t, double);\n";
 
 impl super::SwiftHooks {
-    pub(in crate::build) fn configure_press(
-        &self,
-        config: &mut crate::build::core_product::CoreArchivePlan,
-    ) {
-        config.gestures = self.gestures;
-        config.press_point = self.press_point;
-    }
-
-    pub(in crate::build) fn direct_input(&self) -> bool {
-        self.alerts || self.hrefs || self.hover || self.refresh || self.press_point
-    }
-
     pub(in crate::build) fn select_gestures(
         &mut self,
         plan: &exact_plan::Plan,
@@ -58,7 +46,6 @@ impl super::SwiftHooks {
         self.gestures = template || super::needs_gesture_bridge(plan);
         self.gesture_commits = template || plan_uses_gesture_commits(plan);
         self.tap_positions = template || plan.uses_tap_positions();
-        self.press_point = template || resident.is_some() || plan.reads_mouse_record();
         // A resident UIKit host can admit its first pan after linking the text seed.
         self.layout_pan = if template || resident.is_some_and(|recipe| !recipe.kind.draws()) {
             Some(LayoutPan {

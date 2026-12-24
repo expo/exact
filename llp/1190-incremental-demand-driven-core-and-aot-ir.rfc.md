@@ -1940,17 +1940,42 @@ AppKit admits a layout `pan` without a gesture program or pointer handler. The t
 A press may take a trailing `MouseEvent`. Resolve the mounted component
 action and its bound arguments before checking whether the action needs
 this record. Two uses of one row can have different signatures. Fill an
-unsupplied record with false modifiers and zeros for both points and
-`detail` on keyboard or assistive activation. Web, UIKit and AppKit supply
-the platform click or tap count and local `offsetX` and `offsetY`. Other
-hosts refuse reads of those fields. Measure from the handler's padding
-edge in logical pixels, undoing ancestor and element transforms. A child
-hit keeps that origin. For a pointer activation, Apple hosts send finite
-client x and y, four integral modifier bits, a positive integer count
-and finite local x and y from the border box. Validate before delivery.
-Subtract the displayed left and top borders once for both presses and
-double taps. Bind fields in declaration order and retain the original
-input for replay.
+unsupplied record with false modifiers, zero client and local points and a
+zero click count for keyboard or assistive activation without a pointer.
+On web and AppKit, `detail` is the platform click count. On iOS a
+`UIControl` reads `tapCount` from the ending touch of its `touchUpInside`
+event. The Android canvas counts accepted releases on the same mounted
+target from the same pointer source within the platform double-tap time
+and distance. An interrupted sequence breaks the count. A release after
+a hold can still be a click. A shortcut without a pointer supplies zero.
+
+Check each press that reads `detail`, including through a component action
+prop. Refuse the read on native alert buttons on both mobile hosts and
+on native navigation bar, toolbar, tab bar and menu items on iOS. Their
+callbacks carry no touch. On iOS, interactive glass backgrounds and
+segmented radio groups also forward the action without its touch. Use
+an ordinary button on the page when the action needs a count. Products
+that link the iOS press reader keep live list rows so the button gets
+the ending touch even in a device release build.
+
+A native pointer activation carries finite client x and y, the four
+integral modifier bits and a positive integer click count, in that order.
+Android leaves the coordinates and modifiers at their defaults. UIKit
+and AppKit append the finite local x and y in the handler’s border box.
+The engine subtracts the displayed left and top borders once for both
+presses and double taps. On the web and Apple hosts, `offsetX` and
+`offsetY` give logical pixels from the handler’s padding edge. Undo
+scrolling and transforms on the element and its ancestors. A child hit
+keeps the same origin. Refuse reads on other hosts and on the same
+touchless UIKit controls that cannot supply a count.
+Check the payload before action delivery. Bind the fields in declaration
+order and retain the original input for replay. Only link the mobile
+count reader when a press can take the record.
+
+The host applies a displayed dialog or popover invocation. If its button
+has no press handler, accept the activation with or without a count.
+Dispatching a second press could refuse the popover or change the modal
+stack before the host acts.
 
 On a desktop display, queue a completed primary click as `MousePress`
 (LLP 1231 D11). Require finite layout coordinates and a mask in

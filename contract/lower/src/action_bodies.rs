@@ -55,6 +55,13 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
     if let Some(sites) = sites {
         let mut retained = keep.iter();
         sites.actions.retain(|_| *retained.next().unwrap());
+        for actions in sites
+            .mouse_offset_actions
+            .iter_mut()
+            .chain(std::iter::once(&mut sites.mouse_detail_actions))
+        {
+            *actions = actions.iter().filter_map(|id| ids[id.0 as usize]).collect();
+        }
         sites.writes.retain_mut(|(pc, _)| {
             let Some(id) = ids[(*pc >> 32) as usize] else {
                 return false;
