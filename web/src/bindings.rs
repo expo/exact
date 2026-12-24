@@ -14,6 +14,48 @@ pub(crate) mod stops;
 #[path = "binding-styles.rs"]
 pub(crate) mod styles;
 
+pub(crate) fn direct_prop(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    id: exact_kernel_style::PropId,
+) -> bool {
+    use crate::projection::{nodes, props};
+    use exact_kernel_style::{NodeType, PropId::*};
+    let kind = NodeType::from_wire(node.node_type);
+    match id {
+        Text | ImageSource | AccessibilityInvalid | Refreshing | AccessibilityPressed => true,
+        Src => kind == Some(NodeType::WebView),
+        Value if kind == Some(NodeType::TextInput) => true,
+        AccessibilityLabel if kind == Some(NodeType::Image) => true,
+        AccessibilityLabel | Title if props::dialog(plan, node) => true,
+        // Managed fields settle these attributes with the form's control writes.
+        Disabled | Placeholder | AccessibilityExpanded | AccessibilityLabel | Title => {
+            !nodes::controlled(plan)
+        }
+        Value => {
+            !nodes::controlled(plan)
+                && nodes::plan_element(plan, node).is_ok_and(|(tag, _)| tag == "progress")
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn needs_turns(plan: &Plan) -> bool {
+    use crate::{active, projection::props};
+    use exact_kernel_style::PropId;
+    use exact_plan::BindingKind;
+
+    plan.view_nodes().any(|(_, node)| {
+        crate::plan::bindings(plan, &node).any(|b| {
+            b.kind == BindingKind::Prop
+                && PropId::from_wire(b.id).is_some_and(|id| !direct_prop(plan, &node, id))
+                && !props::fixed_markup(plan, &node, &b)
+                && active::depends(plan, b.expr)
+                && crate::regions::emitted_node(plan, &node)
+        })
+    })
+}
+
 pub(crate) fn length(binding: &exact_plan::BindingsRow) -> bool {
     use crate::projection::styles::{disposition, Disposition, Printer};
     binding.kind == exact_plan::BindingKind::Style
@@ -94,8 +136,8 @@ pub(crate) fn dead_length_arms<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<ArmsId> {
             .any(|b| live_length(plan, &b) || length(&b) && fixed_value(plan, b.expr).is_some())
         {
             let mut constants = Plan::new(plan);
-            // A guard's value does not depend on the page's actions, which ask for these arms.
-            constants.facts.refused_action = false.into();
+            // Script selection reads these arms. A guard's constant value is independent of it.
+            constants.facts.scalar_fallback = false.into();
             let scope = Scope::proof_scan();
             for region in &plan.regions {
                 let selected = match (
