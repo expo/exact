@@ -9,7 +9,7 @@ final class ExactLatestSamples<Element: Sendable> {
   // consumer takes it, even if the previous encode spans several frames.
   private let ready = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
   private let context: ExactModuleContext
-  private var frame: ExactTicket?
+  private(set) var frame: ExactTicket?
   private var pending: Element?
   private var finished = false
 
@@ -33,8 +33,9 @@ final class ExactLatestSamples<Element: Sendable> {
   }
 
   func finish(flushing: Bool) {
-    finished = true
     if !flushing { pending = nil }
+    guard !finished else { return }
+    finished = true
     flush()
     ready.continuation.finish()
   }
@@ -54,6 +55,7 @@ final class ExactLatestSamples<Element: Sendable> {
   func deliver(_ publish: @MainActor (Data) -> Bool, encode: @Sendable (Element) throws -> Data)
     async throws -> Data
   {
+    defer { finish(flushing: false) }
     let encoder = Encoder()
     var last: Data?
     for await _ in ready.stream {
@@ -61,9 +63,9 @@ final class ExactLatestSamples<Element: Sendable> {
       pending = nil
       let result = await encoder.encode(value, using: encode)
       try Swift.Task.checkCancellation()
-      // Only a newer frame or the final flush can supersede this frame.
-      if pending != nil && frame == nil { continue }
       let sample = try result.get()
+      // A newer frame or final flush can replace a sample, never a refusal.
+      if pending != nil && frame == nil { continue }
       guard publish(sample) else { throw CancellationError() }
       last = sample
     }
@@ -76,17 +78,20 @@ final class ExactLatestSamples<Element: Sendable> {
     _ input: AsyncStream<Element>, _ publish: @MainActor (Data) -> Bool,
     encode: @Sendable (Element) throws -> Data
   ) async throws -> Data {
-    async let producer: Void = receive(input)
-    let last = try await deliver(publish, encode: encode)
-    await producer
-    return last
-  }
-
-  private func receive(_ input: AsyncStream<Element>) async {
-    for await element in input {
-      if Swift.Task.isCancelled { break }
-      offer(element)
+    // An unfolding stream can stay suspended after cancellation. Retire the
+    // request without waiting for the provider or keeping its context alive.
+    let producer = Swift.Task { @MainActor [weak self] in
+      for await element in input {
+        guard !Swift.Task.isCancelled else { return }
+        self?.offer(element)
+      }
+      self?.finish(flushing: !Swift.Task.isCancelled)
     }
-    finish(flushing: !Swift.Task.isCancelled)
+    defer { producer.cancel() }
+    return try await Swift.withTaskCancellationHandler {
+      try await deliver(publish, encode: encode)
+    } onCancel: {
+      producer.cancel()
+    }
   }
 }

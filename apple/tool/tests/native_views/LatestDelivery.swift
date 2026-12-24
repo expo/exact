@@ -9,7 +9,9 @@ import Foundation
 
 @MainActor
 func verifyLatestDelivery() async throws {
-  for cancel in [false, true] {
+  await verifyIdleProvider()
+  enum Outcome { case delivered, cancelled, invalid }
+  for outcome in [Outcome.delivered, .cancelled, .invalid] {
     let context = ExactModuleContext()
     defer { context.close() }
     let latest = ExactLatestSamples<Int>(context)
@@ -25,6 +27,7 @@ func verifyLatestDelivery() async throws {
         started.continuation.yield(value)
         if value == 1 {
           precondition(release.wait(timeout: .now() + 30) == .success)
+          if outcome == .invalid { return try JSONEncoder().encode(Double.nan) }
         }
         return Data(String(value).utf8)
       }
@@ -64,8 +67,8 @@ func verifyLatestDelivery() async throws {
       latest.flush()
     }
     latest.offer(1000)
-    if cancel { request.cancel() }
-    latest.finish(flushing: !cancel)
+    if outcome == .cancelled { request.cancel() }
+    latest.finish(flushing: outcome != .cancelled)
     latest.offer(1001)
     latest.flush()
     release.signal()
@@ -73,12 +76,63 @@ func verifyLatestDelivery() async throws {
     started.continuation.finish()
     var rest: [Int] = []
     while let value = await encodes.next() { rest.append(value) }
-    if cancel {
+    switch outcome {
+    case .cancelled:
       guard case .failure(is CancellationError) = result else { fatalError("expected retirement") }
       precondition(rest.isEmpty && published.isEmpty)
-    } else {
+    case .invalid:
+      guard case .failure(is EncodingError) = result else { fatalError("lost encoding refusal") }
+      precondition(rest.isEmpty && published.isEmpty)
+    case .delivered:
       let last = try result.get()
       precondition(rest == [1000] && published == [last] && last == Data("1000".utf8))
     }
+  }
+}
+
+@MainActor
+private func verifyIdleProvider() async {
+  let deadline = Swift.Task {
+    try await Swift.Task.sleep(for: .seconds(30))
+    fatalError("retirement waited for a provider pull")
+  }
+  defer { deadline.cancel() }
+  for cancel in [false, true] {
+    let context = ExactModuleContext()
+    defer { context.close() }
+    context.isLive = { false }  // Only the test can flush the pending frame.
+    let latest = ExactLatestSamples<Int>(context)
+    let pulls = AsyncStream<CheckedContinuation<Int?, Never>>.makeStream()
+    let input = AsyncStream<Int>(unfolding: {
+      let value = await withCheckedContinuation { pulls.continuation.yield($0) }
+      if value == nil {
+        precondition(Swift.Task.isCancelled)
+        pulls.continuation.finish()
+      }
+      return value
+    })
+    var attempts = 0
+    let request = Swift.Task {
+      try await latest.observe(
+        input,
+        { _ in
+          attempts += 1
+          return false
+        }
+      ) { try JSONEncoder().encode($0) }
+    }
+    var iterator = pulls.stream.makeAsyncIterator()
+    let first = await iterator.next()!
+    first.resume(returning: 1)
+    let idle = await iterator.next()!
+    precondition(latest.frame != nil)
+    // The provider cannot complete this pull until the host has retired the request.
+    if cancel { request.cancel() } else { latest.flush() }
+    let result = await request.result
+    idle.resume(returning: nil)
+    let end = await iterator.next()
+    precondition(end == nil)
+    guard case .failure(is CancellationError) = result else { fatalError("expected retirement") }
+    precondition(latest.frame == nil && attempts == (cancel ? 0 : 1))
   }
 }
