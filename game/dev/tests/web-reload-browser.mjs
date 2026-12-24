@@ -745,6 +745,78 @@ try {
     document.body.style.height = '430px';
   });
   assert.deepEqual(await bounds(), [[300, 150], [300, 150]]);
+  // Exercise the same page with CSS anchors and with local layout coordinates.
+  const frame = async (width, height) => {
+    await surfaceAt(width * 2, height * 2);
+    const [input, picture] = await hud.evaluate(() => [...document.querySelectorAll('canvas')].map(canvas => {
+      const { x, y, width, height } = canvas.getBoundingClientRect();
+      return [width, height, x, y, canvas.clientWidth, canvas.clientHeight, getComputedStyle(canvas).paddingTop, getComputedStyle(canvas).borderRadius];
+    }));
+    assert.deepEqual(input.slice(0, 2), [width, height]);
+    assert.deepEqual(picture, input);
+    return input;
+  };
+  for (const anchored of [true, false]) {
+    await hud.evaluate(async anchored => {
+      window.__exactReload.close();
+      const input = document.querySelector('canvas');
+      input.id = 'surface';
+      input.width = 640;
+      input.height = 360;
+      input.style.cssText = '';
+      document.body.style.width = '100%';
+      const sheet = document.createElement('style');
+      sheet.id = 'sizes';
+      sheet.textContent = `
+        #surface { width:640px; height:auto; margin:auto; transform-origin:0 0 }
+        @media(max-width:500px) { #surface { width:100% } }
+        .capped #surface { width:100%; max-width:640px }
+        .framed #surface { box-sizing:border-box; height:360px; border:20px solid white; padding:10px; border-radius:24px }
+        .small #surface { transform:scale(.5) }
+        .moving #surface { transition:width 1s linear }`;
+      document.head.append(sheet);
+      const { open } = await import('./host.mjs');
+      const supports = CSS.supports;
+      if (!anchored) CSS.supports = () => false;
+      try { await open(input); } finally { CSS.supports = supports; }
+      return !!input.style.anchorName;
+    }, anchored).then(value => assert.equal(value, anchored));
+    await frame(640, 360);
+    for (const width of [320, 800]) {
+      await metrics.send('Emulation.setDeviceMetricsOverride', { width, height: 430, deviceScaleFactor: 2, mobile: false });
+      await frame(Math.min(640, width), width === 320 ? 180 : 360);
+    }
+    await hud.evaluate(() => { document.body.className = 'capped'; });
+    const capped = await frame(640, 360);
+    assert.equal(capped[2], 80);
+    await hud.evaluate(() => { document.body.className = 'framed'; });
+    const framed = await frame(640, 360);
+    assert.deepEqual(framed.slice(4), [600, 320, '10px', '24px']);
+    await hud.evaluate(() => { document.body.className = 'framed small'; });
+    await frame(320, 180);
+    await hud.evaluate(() => { document.body.className = 'small'; });
+    await frame(320, 180);
+    await hud.evaluate(() => { document.body.style.transform = 'scale(.5)'; });
+    await frame(160, 90);
+    await hud.evaluate(() => {
+      document.body.style.transform = '';
+      document.body.className = 'moving';
+      const input = document.querySelector('#surface');
+      input.getBoundingClientRect();
+      input.style.width = '320px';
+      const transition = input.getAnimations().find(a => a.transitionProperty === 'width');
+      transition.pause();
+      transition.currentTime = 500;
+    });
+    await frame(480, 270);
+    await hud.evaluate(() => document.querySelector('#surface').getAnimations()[0].finish());
+    await frame(320, 180);
+    await hud.evaluate(() => {
+      document.body.className = '';
+      document.querySelector('#sizes').remove();
+      document.querySelector('#surface').removeAttribute('id');
+    });
+  }
   // Closing while a replacement finishes its draw also cancels the navigation.
   await hud.evaluate(() => {
     const send = Worker.prototype.postMessage;

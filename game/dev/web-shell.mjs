@@ -180,17 +180,38 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     close: () => shell.close(),
   };
   const scale = () => Math.min(devicePixelRatio || 1, options.maxPixelRatio ?? Infinity) * (options.renderScale ?? 1);
+  function align(picture) {
+    const source = getComputedStyle(authorCanvas);
+    // Keep the frame on the input. Leave the same space around the drawing.
+    picture.borderStyle = 'solid';
+    picture.borderColor = 'transparent';
+    picture.borderWidth = source.borderWidth;
+    picture.borderRadius = source.borderRadius;
+    picture.padding = source.padding;
+    // Anchor sizes include transforms. Use local dimensions when a transform
+    // must also scale the frame, or the picture would scale twice.
+    const transforms = ['transform', 'translate', 'rotate', 'scale'];
+    if (anchor && transforms.every(key => source[key] === 'none')) {
+      for (const key of transforms) picture[key] = 'none';
+      picture.boxSizing = 'border-box';
+      picture.inset = 'anchor(top) auto auto anchor(left)';
+      picture.width = 'anchor-size(width)';
+      picture.height = 'anchor-size(height)';
+    } else {
+      picture.left = authorCanvas.offsetLeft + 'px';
+      picture.top = authorCanvas.offsetTop + 'px';
+      for (const key of ['boxSizing', 'width', 'height', 'transformOrigin', ...transforms]) {
+        picture[key] = source[key];
+      }
+    }
+  }
   // Sample again on completion so a slow surface skips intermediate sizes.
   function resized() {
     const view = active;
-    if (!view || hold || view.resizing) return;
+    if (!view) return;
+    align(view.canvas.style);
+    if (hold || view.resizing) return;
     const { width, height } = authorCanvas.getBoundingClientRect();
-    if (!anchor) {
-      Object.assign(view.canvas.style, {
-        left: `${authorCanvas.offsetLeft}px`, top: `${authorCanvas.offsetTop}px`,
-        width: `${width}px`, height: `${height}px`,
-      });
-    }
     const size = { width, height, scale: scale() };
     if (!width || !height || JSON.stringify(size) === JSON.stringify(view.size)) return;
     view.size = size;
@@ -200,8 +221,13 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       if (active === view) resized();
     });
   }
+  const styles = new MutationObserver(resized);
+  for (let node = authorCanvas; node; node = node.parentElement) {
+    styles.observe(node, { attributeFilter: ['class', 'style', 'hidden'] });
+  }
   const resize = new ResizeObserver(resized);
   resize.observe(authorCanvas);
+  if (authorCanvas.parentElement) resize.observe(authorCanvas.parentElement);
   function resumeInput(swapped) {
     const queued = hold;
     hold = null;
@@ -231,13 +257,16 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     const controller = new AbortController();
     const listen = (target, type, handler) =>
       target.addEventListener(type, handler, { signal: controller.signal });
+    for (const event of ['pointerenter', 'pointerleave', 'focusin', 'focusout', 'transitionend', 'animationend']) {
+      listen(authorCanvas, event, resized);
+    }
     function ratioChanged() {
       const query = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
       query.addEventListener('change', ratioChanged, { once: true, signal: controller.signal });
       resized();
     }
     ratioChanged();
-    if (!anchor) listen(window, 'resize', resized);
+    listen(window, 'resize', resized);
     bind({
       canvas: authorCanvas, options, keys: keyMap, BRIDGE: bridge,
       held: heldCodes, contacts, buttons, listen, request, failure,
@@ -302,12 +331,8 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       all: 'initial', position: 'absolute', pointerEvents: 'none', visibility: 'hidden',
       zIndex: getComputedStyle(authorCanvas).zIndex,
     });
-    if (anchor) {
-      canvas.style.positionAnchor = anchor;
-      canvas.style.inset = 'anchor(top) auto auto anchor(left)';
-      canvas.style.width = 'anchor-size(width)';
-      canvas.style.height = 'anchor-size(height)';
-    }
+    if (anchor) canvas.style.positionAnchor = anchor;
+    align(canvas.style);
     authorCanvas.after(canvas);
     const offscreen = canvas.transferControlToOffscreen();
     const client = createWorkerClient('/dev/web-worker.mjs');
@@ -472,6 +497,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       heldCodes.clear();
       buttons.clear();
       contacts.clear();
+      styles.disconnect();
       resize.disconnect();
       listeners.abort();
       ready.reject(new Error('session closed; fix: open a new game'));
