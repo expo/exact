@@ -186,9 +186,19 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
     let missing = keys.len();
     let len = rows.iter().map(|r| usize::from(r.0) + 1).max().unwrap_or(0);
     let mut index = vec![missing; len];
+    let mut unlinked = String::new();
     for &(id, name) in rows {
         let key = format!("{kind}.{name}");
-        index[id as usize] = keys.iter().position(|k| k == &key).unwrap_or(missing);
+        if let Some(rule) = keys.iter().position(|k| k == &key) {
+            index[id as usize] = rule;
+        } else if kind == "style" {
+            index[id as usize] = missing + unlinked.len();
+            unlinked.push_str(name);
+            unlinked.push('\0');
+        }
+    }
+    if kind == "style" {
+        writeln!(out, "const UNLINKED_STYLES: &str = {unlinked:?};").unwrap();
     }
     let table = kind.to_uppercase();
     writeln!(out, "const {table}_RULES: &[u16] = &{index:?};").unwrap();
@@ -321,20 +331,22 @@ fn main() {
         "PROPS",
         properties().map(|v| (v as u16, v.name())),
     );
+    // Tests compare the product's admission keys with every schema row.
+    out.push_str("#[cfg(test)]\n");
     names(
         &mut out,
         "STYLES",
         StyleId::ALL.map(|v| (v as u16, v.name())),
     );
     let tables = format["tables"].as_array_mut().unwrap();
-    let (_, _, _, _, field_defaults, functions, live) = product::selected("../../plan");
-    if !functions {
+    let selected = product::selected("../../plan");
+    if !selected.functions {
         tables.retain(|t| t["function_extension"] != true);
     }
-    if !field_defaults {
+    if !selected.field_defaults {
         tables.retain(|t| t["default_extension"] != true);
     }
-    if !live {
+    if !selected.live {
         tables.retain(|t| t["live_extension"] != true);
     }
     if env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
