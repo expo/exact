@@ -410,6 +410,7 @@ grow = [
   [205, "Apps can quote one original Markdown range across rendered paragraphs and app-drawn blocks while keeping hidden destinations and clearing stale selections."],
   [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [219, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
+  [137, "A site split by routes loads the reader for a page's data with the first page that needs it, and pages that only show text publish without it, so a person who opens such a page downloads about a fifth of the script."],
 ]
 
 [[piece]]
