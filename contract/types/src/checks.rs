@@ -4,7 +4,7 @@ use super::{err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError,
 use contract_syntax::{
     class, Attr, Component, Expr, File, Node, Owner, Span, TypeExpr, UnOp, HOST_COMMANDS,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 mod commands;
 use commands::{into_view_args, picker_args, root_font_size_args, save_file_args, share_args};
