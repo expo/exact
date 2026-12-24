@@ -506,6 +506,7 @@ grow = [
   [8, "A published button is as wide as the longest title it can show before any script runs."],
   [123, "Web menus focus the requested item even when it loads later, shared buttons respect toolbar key handlers, and Tab returns to the checked radio or selected tab."],
   [647, "A release build can require a route to load separately, and reads from the published files which routes do and why the others do not."],
+  [78, "The web publisher names each module, gesture and preview script by its contents, so that apps on one origin keep their own."],
 ]
 
 [[piece]]
