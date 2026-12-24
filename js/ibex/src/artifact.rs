@@ -110,3 +110,57 @@ fn ibc_end(view: &ibex_bc::ModuleView<'_>) -> Option<usize> {
     }
     Some(end)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::IbexEngine;
+    use exact_js_api::JsEngine;
+    use exact_js_ibex_compile::compile_module;
+
+    #[cfg(exact_ibex_raw_only)]
+    #[test]
+    fn seeded_raw_only_reader_refuses_xsc1() {
+        let raw = compile_module("app.js", "export function run(){ return 1 }").unwrap();
+        let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+        engine.call_stateless(&raw, "run", &[], None).unwrap();
+        let wrapped = raw.confined_stateless();
+        assert!(!requires_profile(&wrapped.bytes));
+        assert!(matches!(
+            engine.call_stateless(&wrapped, "run", &[], None),
+            Err(RuntimeFault::InvalidBytecode { .. })
+        ));
+    }
+
+    #[cfg(not(exact_ibex_raw_only))]
+    #[test]
+    fn seeded_failed_initialization_drops_the_cache_and_pooled_vm() {
+        let good = compile_module("app.js", "let n = 0; export function run(){ return ++n; }")
+            .unwrap()
+            .confined_stateless();
+        let failed = compile_module(
+            "init.js",
+            "Date.now(); throw new Error('initialized'); export function run(){}",
+        )
+        .unwrap()
+        .with_grants(StatelessGrants::CLOCK)
+        .confined_stateless();
+        let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+        let call = |e: &mut IbexEngine, m: &CompiledModule| e.call_stateless(m, "run", &[], None);
+        let first = call(&mut engine, &good).unwrap();
+        assert_eq!(engine.live_vm_count(), 1);
+        assert!(engine.cached.is_some());
+        for _ in 0..2 {
+            let error = call(&mut engine, &failed).unwrap_err();
+            assert!(
+                matches!(error, RuntimeFault::RuntimeError { ref detail, .. } if detail.contains("initialized")),
+                "{error}"
+            );
+            assert_eq!(
+                (engine.live_vm_count(), engine.cached.is_some()),
+                (0, false)
+            );
+            assert_eq!(call(&mut engine, &good).unwrap(), first);
+        }
+    }
+}
