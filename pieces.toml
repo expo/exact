@@ -463,6 +463,7 @@ grow = [
   [102, "A shared library screen can switch between its list and sidebar shortcuts as the web outlet changes size while keeping the selected detail."],
   [15, "Web pages keep the components of a column current and draw those of a pointer condition in their place."],
   [1, "The web host reserves the data word that carries a routed form's preferred width."],
+  [25, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
 ]
 
 [[piece]]
@@ -2580,6 +2581,7 @@ grow = [
   [78, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
   [2, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
   [218, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
+  [35, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
 ]
 
 [[piece]]
