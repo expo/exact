@@ -411,6 +411,44 @@ component App:
 }
 
 #[test]
+fn field_defaults_support_none_empty_lists_and_enum_strings() {
+    let app = r#"enum Status = "open" | "closed"
+type Row = {
+  note: string? = none,
+  tags: string[] = [],
+  recent: number[4] = [],
+  flags: bool[]? = [],
+  status: Status = "open",
+  prev: Status? = "closed",
+}
+component App:
+  derive row = Row()
+  view:
+    text "row"
+"#;
+    let runner = boot(app);
+    assert_eq!(
+        runner.derive("row"),
+        Some(&Value::record(vec![
+            Value::NONE,
+            Value::list(Vec::new()),
+            Value::list(Vec::new()),
+            Value::some(Value::list(Vec::new())),
+            Value::str("open"),
+            Value::some(Value::str("closed")),
+        ]))
+    );
+    let invalid_enum = r#"enum Status = "open" | "closed"
+type Row = { status: Status = "bogus" }
+component App:
+  derive row = Row()
+  view:
+    text "row"
+"#;
+    assert!(contract::compile(invalid_enum).is_err());
+}
+
+#[test]
 fn field_defaults_reach_nested_calls_sources_and_handlers() {
     let source = r#"type Row = { n: number = 7 }
 type Box = { rows: Row[] }
@@ -443,11 +481,8 @@ fn field_defaults_are_checked_at_the_literal_even_on_unused_shapes() {
         ("number", "false", "number"),
         ("string", "`hi`", "literal"),
         ("string", "42", "string"),
-        ("number?", "none", "later"),
-        ("number[4]", "[]", "later"),
-        ("bool?", "none", "later"),
-        ("bool[]", "[]", "later"),
-        ("bool[]?", "[]", "later"),
+        ("bool", "none", "literal"),
+        ("bool", "[]", "literal"),
         ("bool[]", "[true]", "literal"),
         ("number", "1e400", "too large"),
     ] {

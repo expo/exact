@@ -283,3 +283,36 @@ fn field_defaults_refuse_duplicate_mistyped_and_nonfinite_rows() {
     bad.field_defaults[0].literal = overflow;
     check(bad);
 }
+
+#[test]
+fn field_defaults_validate_enum_members_and_optional_empty_lists() {
+    use exact_plan::{builder::PlanBuilder, FieldsId, Plan, TypeKind, Value};
+    let mut b = PlanBuilder::new(0, 0);
+    let status = b.string_enum(&["open".into(), "closed".into()]);
+    let str_ty = b.primitive(TypeKind::String);
+    let list_ty = b.list(str_ty);
+    let opt_list_ty = b.option(list_ty);
+    let row_ty = b.record("Row", &[("status", status), ("tags", opt_list_ty)]);
+    let row_fields = b.plan().type_(row_ty).fields;
+    let status_field = FieldsId(row_fields.start);
+    let tags_field = FieldsId(row_fields.start + 1);
+    b.field_default(status_field, TypeKind::String, "open");
+    b.field_default(tags_field, TypeKind::List, "");
+    let bogus = b.str("bogus");
+    let plan = b.finish().unwrap();
+    let decoded = Plan::decode(&plan.encode()).unwrap();
+    assert_eq!(
+        decoded.default_value(decoded.default_for(status_field).unwrap()),
+        Some(Value::str("open")),
+    );
+    assert_eq!(
+        decoded.default_value(decoded.default_for(tags_field).unwrap()),
+        Some(Value::some(Value::list(Vec::new()))),
+    );
+    let mut bad = plan.clone();
+    bad.field_defaults[0].literal = bogus;
+    assert!(Plan::decode(&bad.encode()).is_err());
+    let mut bad_list = plan;
+    bad_list.field_defaults[1].literal = bogus;
+    assert!(Plan::decode(&bad_list.encode()).is_err());
+}

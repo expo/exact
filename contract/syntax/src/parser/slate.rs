@@ -67,17 +67,14 @@ impl Parser<'_> {
             }
             TokenKind::Str(s) => ("string", FieldLiteral::String(s)),
             TokenKind::Ident(t) if t == "none" && optional => {
-                return Err(refuse(
-                    "`none` defaults are reserved for a later release. Omit the default.",
-                ));
+                ("none", FieldLiteral::None)
             }
             TokenKind::Punct("[")
                 if self.at_punct("]")
                     && matches!(scalar, TypeExpr::List(..) | TypeExpr::BoundedList(..)) =>
             {
-                return Err(refuse(
-                    "`[]` defaults are reserved for a later release. Omit the default.",
-                ));
+                self.next();
+                ("list", FieldLiteral::EmptyList)
             }
             _ => return Err(refuse(expected)),
         };
@@ -87,9 +84,12 @@ impl Parser<'_> {
         ) {
             return Err(refuse(expected));
         }
-        match scalar {
-            TypeExpr::Named(t, _) if t == name => {}
-            TypeExpr::Named(t, _) => {
+        match (name, scalar) {
+            ("none", _) if optional => {}
+            ("list", TypeExpr::List(..) | TypeExpr::BoundedList(..)) => {}
+            ("string", TypeExpr::Named(t, _)) if t == "string" || t.chars().next().is_some_and(char::is_uppercase) => {}
+            (_, TypeExpr::Named(t, _)) if t == name => {}
+            (_, TypeExpr::Named(t, _)) => {
                 return Err(refuse(&format!(
                     "expected a `{t}` default, found a `{name}` literal"
                 )))

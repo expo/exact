@@ -29,16 +29,37 @@ impl Plan {
     pub fn default_value(&self, row: &FieldDefaultsRow) -> Option<Value> {
         let field = self.fields.get(row.field.0 as usize)?;
         let ty = self.types.get(field.ty.0 as usize)?;
+        let text = self.strings.get(row.literal.0 as usize)?;
         let optional = ty.kind == TypeKind::Option;
+        if row.kind == TypeKind::Option && optional {
+            return text.is_empty().then_some(Value::Option(None));
+        }
         let scalar = if optional {
             self.types.get(ty.elem?.0 as usize)?
         } else {
             ty
         };
-        if row.kind != scalar.kind || !scalar.fields.is_empty() {
+        if row.kind == TypeKind::List && scalar.kind == TypeKind::List {
+            if !text.is_empty() {
+                return None;
+            }
+            let empty = Value::list(Vec::new());
+            return Some(if optional { Value::some(empty) } else { empty });
+        }
+        if row.kind != scalar.kind {
             return None;
         }
-        let text = self.strings.get(row.literal.0 as usize)?;
+        if !scalar.fields.is_empty() && row.kind != TypeKind::String {
+            return None;
+        }
+        if !scalar.fields.is_empty()
+            && !scalar
+                .fields
+                .iter()
+                .any(|id| self.fields.get(id.0 as usize).is_some_and(|f| self.str(f.name) == text))
+        {
+            return None;
+        }
         let value = match row.kind {
             TypeKind::Bool => Value::Bool(text.parse().ok()?),
             TypeKind::Number => {
