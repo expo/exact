@@ -1,4 +1,4 @@
-//! Text the platform shapes: the runs a session sends with its first scene and after a change of environment.
+//! Text the platform shapes: the glyph runs of the first delta, and the revision that a changed environment raises.
 use super::*;
 
 #[test]

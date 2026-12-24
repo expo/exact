@@ -75,9 +75,6 @@ fn android_http_settlement_redaction_and_handle_registration_contracts_hold() {
         platform.lines().count() < 1500,
         "PlatformHttpEngineBackend.kt must stay under 1500 lines"
     );
-    let activity = activity
-        + &std::fs::read_to_string(root.join("app/src/main/java/exact/android/OwnerDispatch.kt"))
-            .unwrap();
 
     // 1. Owner retires each outstanding HTTP request once through OwnerHttpCoordinator across
     //    both abort and reply delivery, and settledness reads tracker.isSettled(...).
