@@ -81,9 +81,13 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
         shaper_hook,
     )?;
     core.set_layout_driver(driver);
-    let (order, marker) = translate::schedule(p, links.regions);
+    let (order, marker) = if links.mounts_scene() {
+        translate::schedule(p, links.regions)
+    } else {
+        Default::default()
+    };
     let stateful_flag = needs_session(p, used, links.opcodes);
-    if SELECT & crate::MOUNTED_STYLE != 0 {
+    if SELECT & crate::MOUNTED_STYLE != 0 && links.mounts_scene() {
         session.styles = crate::baked::mount_operands(&session.plan, links, stateful_flag);
         if let Some(paint) = session.styles.as_ref().and_then(|s| s.paint()) {
             if !p.theme.is_empty() && links.theme.is_some_and(|t| t.batch.is_some()) {
