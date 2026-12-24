@@ -565,6 +565,33 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.list(id).is_some_and(|l| l.remeasure)
     }
 
+    /// An earlier refill for slow UIKit samples inside the ordinary quiet interval.
+    /// Edge retention can keep the same mounted rows through the next refill.
+    pub fn window_coast_interval(&self, id: SlotId) -> Option<(f64, f64)> {
+        let list = self.list(id)?;
+        let (height, _, _) = list.port?;
+        let [above, below] = list.lead_mult;
+        if above == below
+            || above.min(below) != 1.
+            || list.retain_rows
+            || list.options.estimate > height - height * QUIET_MARGIN
+            || !self.state.as_ref()?.region.as_ref()?.uikit
+        {
+            return None;
+        }
+        let index = list.index.borrow();
+        let at = list.quiet_origin.unwrap_or(list.offset) + index.leading();
+        let travel = height * crate::lists::quiet_fling_travel(above.max(below));
+        let mut rows = list.mounted_row_indices();
+        if above > below && rows.next()? > 0 {
+            Some((at - travel, f64::INFINITY))
+        } else if below > above && rows.next_back()? + 1 < index.len() {
+            Some((f64::NEG_INFINITY, at + travel))
+        } else {
+            None
+        }
+    }
+
     /// Scroll offset interval along the main axis over which the currently mounted,
     /// measured window keeps its buffer and crosses no active end-edge threshold.
     pub fn window_quiet_interval(&self, id: SlotId) -> Option<(f64, f64)> {
@@ -635,23 +662,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             index.prefix(last + 1)? - height - guard
         };
-        // A stationary pane resize extends both sides. A tall card may not
-        // fit even once in the ordinary quiet distance.
-        let [above, below] = list.lead_mult;
-        if above != below
-            && above.min(below) == 1.
-            && list.options.estimate <= height - guard
-            && self.state.as_ref()?.region.as_ref()?.uikit
-        {
-            // Measure travel from the same origin as the next report, including padding.
-            let at = list.quiet_origin.unwrap_or(list.offset);
-            let travel = height * crate::lists::quiet_fling_travel(above.max(below));
-            if above > below && first > 0 {
-                lo = lo.max(at - travel);
-            } else if below > above && last + 1 < index.len() {
-                hi = hi.min(at + travel);
-            }
-        }
         if list.options.follow_end {
             let bottom_edge = index.max_offset(height) - 2.0;
             hi = hi.min(bottom_edge);

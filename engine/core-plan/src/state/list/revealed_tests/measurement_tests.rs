@@ -21,29 +21,17 @@ fn quiet_steps_keep_the_reader_and_refill_from_the_last_report() {
             settle(s, list, start - direction * 200.);
             settle(s, list, start);
         }
-        // A 200-point report leaves 190 points of measured travel. UIKit
-        // requests another report after 105 points of the 300-point lead.
-        let uikit = crate::DYNAMIC
-            .admission_host()
-            .uikit_viewport(crate::DYNAMIC.style_column);
-        let stride = if uikit { 6.5 } else { 12.5 };
+        // A 200-point report leaves 190 points of measured travel in front.
         for i in 1..=16 {
-            let distance = if i == 16 { 200. } else { f64::from(i) * stride };
-            let at = start + direction * distance;
+            let at = start + direction * f64::from(i) * 12.5;
             settle(&mut every, other, at);
             assert_eq!(quiet.move_quiet_window(id, at), i < 16);
             if i == 16 {
                 settle(&mut quiet, id, at);
-                let (mut lo, mut hi) =
-                    crate::lists::fixed_row_interval(start, at, 200., 3200., 40.).unwrap();
-                if uikit {
-                    if direction > 0. {
-                        hi = at + 105.;
-                    } else {
-                        lo = at - 105.;
-                    }
-                }
-                assert_eq!(quiet.window_quiet_interval(id), Some((lo, hi)));
+                assert_eq!(
+                    quiet.window_quiet_interval(id),
+                    crate::lists::fixed_row_interval(start, at, 200., 3200., 40.)
+                );
             }
             assert_eq!(quiet.window_position(id), every.window_position(other));
             assert_eq!(
@@ -79,7 +67,7 @@ fn resizing_after_quiet_travel_matches_reporting_every_step() {
             let mut s = crate::boot(&plan, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
             drain(&mut s);
             let id = s.target("window").unwrap();
-            settle(&mut s, id, 1000.);
+            settle(&mut s, id, 1200.);
             settle(&mut s, id, 1400.);
             // The final resize makes the 150 points of travel exceed three viewports.
             for at in [1450., 1500., 1550.] {
@@ -685,14 +673,19 @@ fn uikit_quiet_steps_gradually_reduce_the_fling_buffer() {
 
         // UIKit skips small steps inside the quiet interval.
         let mut reports = 0;
-        let mut quiet = s.window_quiet_interval(id).unwrap();
+        let interval = |s: &Session| {
+            let (lo, hi) = s.window_quiet_interval(id).unwrap();
+            s.window_coast_interval(id)
+                .map_or((lo, hi), |(a, b)| (lo.max(a), hi.min(b)))
+        };
+        let mut quiet = interval(&s);
         for _ in 0..64 {
             travel += 32.;
             let at = start + direction * travel;
             if !(quiet.0..=quiet.1).contains(&at) {
                 settle(&mut s, id, at);
                 reports += 1;
-                quiet = s.window_quiet_interval(id).unwrap();
+                quiet = interval(&s);
                 let next = front(&s);
                 assert!(
                     (edge..=edge + 6).contains(&next),
@@ -720,11 +713,11 @@ fn uikit_only_shortens_quiet_travel_for_small_rows_without_a_scroll_handler() {
         view height=280
 "#;
     // At 280 points a row just fits the ordinary quiet distance.
-    for (height, limit) in [("280", 1220.), ("281", 1490.)] {
+    for (height, limit) in [("280", Some(1220.)), ("281", None)] {
         let (mut s, id) = uikit_list(&source.replace("280", height), 800);
         settle(&mut s, id, 0.);
         settle(&mut s, id, 800.);
-        assert_eq!(s.window_quiet_interval(id).unwrap().1, limit, "{height}");
+        assert_eq!(s.window_coast_interval(id).map(|q| q.1), limit, "{height}");
     }
     let source = source
         .replace("280", "65")
@@ -736,4 +729,27 @@ fn uikit_only_shortens_quiet_travel_for_small_rows_without_a_scroll_handler() {
     assert_eq!(mounted_rows(&s, id).last(), Some(&70));
     settle(&mut s, id, 1632.);
     assert_eq!(mounted_rows(&s, id).last(), Some(&49));
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn uikit_does_not_refill_a_retained_end_early() {
+    let source = r#"component App
+  view
+    list virtualized=true listStyle="none" height=800 width=120 estimated-item-height=65 testId="window"
+      for i in range(36) key=i
+        view height=65
+"#;
+    for (start, at, expected) in [
+        (0., 400., (f64::NEG_INFINITY, 825.)),
+        (1540., 1140., (715., f64::INFINITY)),
+    ] {
+        let (mut s, id) = uikit_list(source, 800);
+        for offset in [0., 800., start, at] {
+            settle(&mut s, id, offset);
+        }
+        assert_eq!(mounted_rows(&s, id).len(), 36);
+        assert_eq!(s.window_coast_interval(id), None);
+        assert_eq!(s.window_quiet_interval(id), Some(expected));
+    }
 }
