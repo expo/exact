@@ -420,3 +420,76 @@ fn a_saved_read_must_still_select_a_read_before_linking() {
         }
     }
 }
+
+#[test]
+fn stream_options_are_named_and_checked_before_target_admission() {
+    let app = crate::diagnostics::App::new("stream-keys");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.deck","name":"Deck"},"packages":["local/meter"]}"#,
+    );
+    app.write(
+        "modules/meter/web/index.mjs",
+        "export function observeDeck() {}",
+    );
+    app.write(
+        "modules/meter/module.contract",
+        "type DeckPage = { title: string }
+module:
+  stream observeDeck(deckID: string, search: string, sort: string): DeckPage latest-value",
+    );
+    let source = r#"use observeDeck, DeckPage from "local/meter"
+component App:
+  state visible = true
+  state deckID = "birds"
+  state search = "red"
+  state sort = "title"
+  resource page = observeDeck(deckID=deckID, search=search, sort=sort) when visible as shape DeckPage else empty()
+  view:
+    text page.title
+"#;
+    let path = app.write("app.contract", source);
+    let plan = contract::compile_path(&path).unwrap();
+    assert!(plan.modules[0].live);
+    assert_eq!(plan.resources[0].args.len, 1);
+    let wire: serde_json::Value =
+        serde_json::from_str(plan.str(plan.modules[0].substitute)).unwrap();
+    assert_eq!(wire["schemaWire"]["sort"]["wire"]["kind"], "string");
+    assert_eq!(wire["stream"]["kind"], "latest-value");
+    let mut session = contract::CompileSession::default();
+    for host in ["ios", "macos", "android", "web", "linux"] {
+        let errors = session
+            .check_target(&path, Some(host), &mut Default::default())
+            .err()
+            .unwrap();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.id == "contract-module-target-unsupported"
+                    && e.message.contains("observeDeck")
+                    && e.message.contains("read")
+                    && e.message.contains(host)),
+            "{host}: {errors:?}"
+        );
+    }
+    for (args, id, repair) in [
+        (
+            "deckID=deckID, search=search",
+            "contract-module-argument",
+            "sort",
+        ),
+        (
+            "deckID, search, sort",
+            "contract-module-positional",
+            "name=value",
+        ),
+    ] {
+        app.write(
+            "app.contract",
+            &source.replace("deckID=deckID, search=search, sort=sort", args),
+        );
+        let error = contract::compile_path(&path).unwrap_err();
+        assert_eq!(error.id, id, "{error:?}");
+        assert!(error.message.contains(repair), "{error:?}");
+    }
+}

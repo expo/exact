@@ -70,6 +70,7 @@ module:
   async read(value: string, count: number) -> string
   async mark() -> unit
   read searchCards(deckID: string, query: string, offset: number) -> Sample
+  stream observeDeck(deckID: string, search: string, sort: option<string>): Sample latest-value
   view meter-view:
     prop paused: boolean = false
     prop status: string
@@ -619,4 +620,36 @@ component App:
     assert!(!engine.accepts_reply(&current));
     assert_eq!(engine.deliver(&refresh, reply("tit")), Verdict::Accepted);
     expect(&mut engine, "tit");
+}
+
+#[test]
+fn stream_keys_preserve_filter_boundaries_and_optional_values() {
+    let (plan, mut engine, _) = boot_with_source(
+        r#"use observeDeck, Sample from "local/meter"
+component App:
+  resource first = observeDeck(search="bc", deckID="a") as shape Sample
+  resource second = observeDeck(deckID="ab", search="c") as shape Sample
+  resource third = observeDeck(deckID="a", sort="", search="bc") as shape Sample
+  view:
+    text first.code
+"#,
+    );
+    let calls = engine.take_calls();
+    assert_eq!(calls.len(), 3);
+    for (call, (deck, search, sort)) in calls.iter().zip([
+        ("a", "bc", Value::NONE),
+        ("ab", "c", Value::NONE),
+        ("a", "bc", Value::some(Value::str(""))),
+    ]) {
+        let row = plan.module_named(&call.source).unwrap();
+        assert!(row.live && !row.send);
+        assert_eq!(
+            Value::from_bytes(&call.args).unwrap(),
+            Value::list(vec![Value::record(vec![
+                Value::str(deck),
+                Value::str(search),
+                sort
+            ])])
+        );
+    }
 }
