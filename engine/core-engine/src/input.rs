@@ -59,10 +59,31 @@ fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'s
 #[cfg(any(exact_native, exact_engine_development))]
 pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
     match event {
-        Event::Text { text, .. } | Event::Paste { text, .. } => text.clear(),
+        Event::Text { text, .. }
+        | Event::Paste { text, .. }
+        | Event::Field {
+            action: FieldAction::Change(text),
+            ..
+        } => {
+            // A handler can copy the edit without leaving it in the field.
+            if !text.is_empty() {
+                let mut quoted = String::new();
+                exact_plan::value::quote_json(text, &mut quoted);
+                let typed = &quoted[1..quoted.len() - 1];
+                for write in writes {
+                    if write.value.contains(typed) {
+                        fields::hide_strings(&mut write.value, |s| {
+                            s[1..s.len() - 1].contains(typed)
+                        });
+                    }
+                }
+            }
+            text.clear();
+            return;
+        }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         Event::Key { key, .. } => key.clear(),
-        Event::Shown { input, .. } => mask(input, &mut []),
+        Event::Shown { input, .. } => return mask(input, writes),
         Event::Observed { record, value } => {
             record.value_offset = 0;
             record.value_count = 0;
@@ -70,12 +91,9 @@ pub(super) fn mask(event: &mut Event, writes: &mut [Write]) {
         }
         #[cfg(exact_native)]
         Event::Native { value, .. } => value.clear(),
-        Event::Field {
-            action: FieldAction::Change(text),
-            ..
-        } => text.clear(),
         _ => {}
     }
+    // Native key and composition payloads can yield several different strings.
     for write in writes {
         write.value = format!("\"{MASKED}\"");
     }

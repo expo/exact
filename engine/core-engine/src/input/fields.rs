@@ -18,7 +18,7 @@ where
 }
 
 #[cfg(any(exact_native, exact_engine_development))]
-pub(crate) use passwords::{declared, Passwords};
+pub(crate) use passwords::{declared, hide_strings, Passwords};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -111,30 +111,36 @@ mod passwords {
     }
 
     impl Passwords {
-        /// Match whole strings because a password can be a comma.
         pub(crate) fn hide(&self, value: &mut String) {
-            if !self.texts.iter().any(|text| value.contains(text.as_str())) {
-                return;
+            if self.texts.iter().any(|text| value.contains(text.as_str())) {
+                hide_strings(value, |s| self.texts.iter().any(|text| text == s));
             }
-            let shown = core::mem::take(value);
-            let mut rest = shown.as_str();
-            while let Some(start) = rest.find('"') {
-                let mut escaped = false;
-                let end = rest[start + 1..].find(|c| {
-                    let closes = c == '"' && !escaped;
-                    escaped = c == '\\' && !escaped;
-                    closes
-                });
-                let Some(end) = end else { break };
-                let (before, string) = rest.split_at(start);
-                let (string, after) = string.split_at(end + 2);
-                value.push_str(before);
-                let private = self.texts.iter().any(|text| text == string);
-                value.push_str(if private { "\"•••\"" } else { string });
-                rest = after;
-            }
-            value.push_str(rest);
         }
+    }
+
+    /// Match only inside quoted strings because a password can be a comma.
+    pub(crate) fn hide_strings(value: &mut String, private: impl Fn(&str) -> bool) {
+        let shown = core::mem::take(value);
+        let mut rest = shown.as_str();
+        while let Some(start) = rest.find('"') {
+            let mut escaped = false;
+            let end = rest[start + 1..].find(|c| {
+                let closes = c == '"' && !escaped;
+                escaped = c == '\\' && !escaped;
+                closes
+            });
+            let Some(end) = end else { break };
+            let (before, string) = rest.split_at(start);
+            let (string, after) = string.split_at(end + 2);
+            value.push_str(before);
+            value.push_str(if private(string) {
+                "\"•••\""
+            } else {
+                string
+            });
+            rest = after;
+        }
+        value.push_str(rest);
     }
 
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>

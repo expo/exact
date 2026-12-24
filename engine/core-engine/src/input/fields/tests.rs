@@ -494,3 +494,59 @@ fn an_unmounted_email_or_text_field_keeps_its_value_readable() {
     assert_eq!(draft.value, "\"plain text\"");
     assert!(fields.engine.view.sites.passwords.is_none());
 }
+
+#[cfg(exact_engine_development)]
+#[test]
+fn a_password_edit_preserves_other_writes_and_their_old_values() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = ""
+  state dirty = false
+  state error = "Try again"
+  state sent = ""
+  state message = ""
+  action edit(value: string):
+    if dirty:
+      sent = value
+      draft = ""
+    else:
+      draft = value
+    dirty = true
+    error = ""
+    message = "PIN=" + value
+  view:
+    input type="password" value=draft input=edit aria-label="Password" testId="field"
+"#,
+    );
+    let edit = |fields: &mut Fields, text: &str| {
+        let node = fields.node("field");
+        let event = Event::Text {
+            node,
+            text: text.into(),
+        };
+        assert_eq!(fields.engine.post(event), Verdict::Queued);
+        assert_eq!(fields.engine.run(), Verdict::Accepted);
+    };
+    edit(&mut fields, "first secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let old = &fields.engine.detail(turn.index).unwrap().old;
+    let change = |i: usize| {
+        let w = &turn.writes[i];
+        (
+            w.slot.as_str(),
+            old[i].as_deref().unwrap(),
+            w.value.as_str(),
+        )
+    };
+    assert_eq!(change(0), ("draft", "\"\"", "\"•••\""));
+    assert_eq!(change(1), ("dirty", "false", "true"));
+    assert_eq!(change(2), ("error", "\"Try again\"", "\"\""));
+    assert_eq!(change(3), ("message", "\"\"", "\"•••\""));
+    edit(&mut fields, "next secret");
+    let turn = fields.engine.latest_turn().unwrap();
+    let detail = fields.engine.detail(turn.index).unwrap();
+    assert_eq!(fields.state("sent"), "next secret");
+    let draft = turn.writes.iter().position(|w| w.slot == "draft").unwrap();
+    assert_eq!(detail.old[draft].as_deref(), Some("\"•••\""));
+    assert!(!format!("{turn:?} {detail:?}").contains("secret"));
+}

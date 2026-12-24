@@ -800,15 +800,25 @@ where
         detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
+                // A previous edit may have written a copy outside the field.
                 let mut value = value.clone();
+                if secure && value != "\"\"" && value.contains('"') {
+                    let previous = self
+                        .log
+                        .turns
+                        .iter()
+                        .rev()
+                        .skip(1)
+                        .flat_map(|t| t.writes.iter().rev())
+                        .find(|w| w.slot == write.slot);
+                    if let Some(w) = previous.filter(|w| w.value.contains("\"•••\"")) {
+                        value.clone_from(&w.value);
+                    }
+                }
                 if let Some(passwords) = &self.view.sites.passwords {
                     passwords.hide(&mut value);
                 }
-                *old = Some(if secure {
-                    "\"•••\"".into()
-                } else {
-                    value
-                });
+                *old = Some(value);
             }
         }
         if secure && detail.refusal.is_some() {
