@@ -678,7 +678,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("Linux cannot report compositionend. Use submit instead.".into());
     }
     if !missing.is_empty() {
-        let mut reason = format!("Linux engine does not admit {missing:?}");
+        let mut reason = format!("Remove {missing:?} from the Linux entry");
         exact_core_plan::lists::repair::<{ u32::MAX }>(&missing, &mut reason);
         return Err(reason);
     }
