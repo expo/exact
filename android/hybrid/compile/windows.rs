@@ -20,6 +20,7 @@ pub(crate) struct Features {
     image_sizes: bool,
     paragraphs: bool,
     inline_controls: bool,
+    progress: bool,
     decoration: bool,
     overflow: bool,
     scroll_snap: bool,
@@ -50,7 +51,7 @@ impl Features {
         let images = link::plan_uses_images(plan);
         let image_sizes = exact_core_plan::native_tables::uses_image_sizes(plan);
         let tier2 = link::plan_needs_tier2_text(plan);
-        let colours = link::plan_uses_colour_roles(plan);
+        let colours = link::plan_uses_android_palette(plan);
         let material = link::material_sp(plan);
         let decoration = link::plan_uses_text_decoration(plan);
         let typography =
@@ -84,6 +85,7 @@ impl Features {
             child_order: crate::needs_child_order(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
+            progress: link::plan_uses_android_progress(plan),
             decoration,
             colours,
             material,
@@ -128,6 +130,7 @@ impl Features {
             (self.child_order, "order", "ChildOrder"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
+            (self.progress, "controls", "Progress"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
             (self.colours, "colours", "ExactDynamicPalette"),
             (self.paragraphs, "paragraph", "Paragraph"),

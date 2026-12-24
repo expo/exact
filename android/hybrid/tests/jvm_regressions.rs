@@ -519,6 +519,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/WheelScrollStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/MaterialBackdropStubKt.class")).unwrap();
     for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
         fs::remove_file(stub_classes.join(format!("exact/android/{class}.class"))).unwrap();
@@ -556,6 +557,11 @@ object PlainStubParityTest {
                 "getTextCursorDrawable",
                 "nativeCursorFilter",
                 "caretColor",
+                "ProgressStubKt",
+                "drawProgress",
+                "ProgressKt",
+                "prepareRings",
+                "trackRing",
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
                 "BoxShadowStubKt",
@@ -591,6 +597,9 @@ object PlainStubParityTest {
     );
     for (classes, selected) in [(&full_classes, true), (&stub_classes, false)] {
         let host = classes.join("exact/android");
+        for class in ["ProgressOwner.class", "ProgressKt.class"] {
+            assert_eq!(host.join(class).exists(), selected, "{class}");
+        }
         let controller = fs::read(host.join("GestureController.class")).unwrap();
         let create = b"gestureCreate";
         assert_eq!(
@@ -838,6 +847,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/MaterialBackdropStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();
