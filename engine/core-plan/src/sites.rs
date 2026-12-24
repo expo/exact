@@ -124,6 +124,57 @@ pub(super) fn native_paragraph<const SELECT: u32>(
     true
 }
 
+/// The paragraphs with nested text that a native reader cannot show and copy as one text. An
+/// element with text beside its runs is one of them. Once a plan needs the glyph renderer, it draws
+/// every paragraph with runs.
+pub(super) fn split_paragraphs<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
+) -> alloc::collections::BTreeSet<NodesId> {
+    let p = mounts.plan;
+    let nodes = || p.nodes.iter().enumerate();
+    if nodes().any(|(_, n)| crate::tier2::promotions(p, &n).next().is_some()) {
+        return nodes().map(|(i, _)| NodesId(i as u32)).collect();
+    }
+    let text = |id| p.node(id).node_type == NodeType::Text as u8;
+    let mut split = alloc::collections::BTreeSet::new();
+    for (_, n) in nodes() {
+        let above: Vec<_> = mounts
+            .ancestors_until(n.parent, n.arm, Some(&text), |id, _, _| !text(id))
+            .into_iter()
+            .collect();
+        let beside = |&id: &NodesId| text(id) && !crate::reads_runs(p, id);
+        if !reader_run(p, &n) || above.iter().any(beside) {
+            split.extend(above);
+        }
+    }
+    split
+}
+
+/// AppKit's reader knows the text, font, colour and link of a run. It cannot show a background,
+/// hide a run or take its press.
+fn reader_run(p: &Plan, n: &NodesRow) -> bool {
+    use PropId::{AccessibilityRole, FontShorthand, Href, SemanticTag, TestId, Text};
+    use StyleId::*;
+    n.node_type == NodeType::Text as u8
+        && n.handlers.is_empty()
+        && node_bindings(p, n).all(|b| match b.style_id() {
+            None => {
+                b.is_prop(Text)
+                    || b.is_prop(Href)
+                    || b.is_prop(TestId)
+                    || b.is_prop(FontShorthand)
+                    || b.is_prop(AccessibilityRole) && !b.written
+                    || b.is_prop(SemanticTag) && matches!(b.direct_text(p), Some("strong" | "em"))
+            }
+            Some(UserSelect) => crate::selection_binding(p, &b),
+            Some(
+                FontSize | FontWeight | FontStyle | FontFamily | FontVariantNumeric | LetterSpacing
+                | TextColor | TextDecorationLine | TextTransform | WhiteSpace,
+            ) => true,
+            _ => false,
+        })
+}
+
 /// UIKit paints these fills directly on one box. A border or unequal
 /// radii would put part of the paint in a separate layer.
 fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
