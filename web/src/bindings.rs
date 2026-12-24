@@ -1053,6 +1053,16 @@ pub(crate) fn cache_runtime(
     let journal = field_runtime(plan, scopes);
     Ok(format!("{journal}{runtime}"))
 }
+
+pub(crate) const MODE_SHEET: &str = "const modeSheet=Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'));";
+
+pub(crate) fn skip_sheet(source: &mut String) -> Result<(), String> {
+    source.patch(
+        "for(const row of rows){let node=",
+        "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node=",
+    )
+}
+
 pub(crate) fn dom(
     source: &str,
     sheet: bool,
@@ -1061,7 +1071,12 @@ pub(crate) fn dom(
     placement: &str,
 ) -> Result<String, String> {
     let mut source = source.to_owned();
-    let guard = if sheet { "if(n!==modeSheet)" } else { "" };
+    let guard = if sheet {
+        skip_sheet(&mut source)?;
+        "if(n!==modeSheet)"
+    } else {
+        ""
+    };
     let (open, close) = if scans {
         ("{$work.domScans++;", "}")
     } else {
@@ -1074,14 +1089,6 @@ pub(crate) fn dom(
         (
             "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
             old.as_str(),
-        ),
-        (
-            "for(const row of rows){let node=",
-            if sheet {
-                "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node="
-            } else {
-                "for(const row of rows){let node="
-            },
         ),
         (
             "function patch(parent,rows){",
