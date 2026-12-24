@@ -649,6 +649,21 @@ pub(crate) fn unreached(
 }
 
 type UniqueNames = Vec<HashMap<(Kind, String), String>>;
+
+/// The program-unique names of the components that take `style: sizing?`.
+pub(super) fn sized_components(
+    units: &[super::Unit],
+    unique: &[HashMap<(Kind, String), String>],
+) -> HashSet<String> {
+    let mut sized = HashSet::new();
+    for (unit, names) in units.iter().zip(unique) {
+        for component in contract_syntax::sized_components(&unit.file) {
+            let name = (Kind::Component, component.name.clone());
+            sized.extend(names.get(&name).cloned());
+        }
+    }
+    sized
+}
 pub(super) type ImportScopes = (UniqueNames, Vec<Scope>);
 
 impl Loader<'_, '_> {
@@ -690,7 +705,11 @@ impl Loader<'_, '_> {
             {
                 // A view-only package has no operation row to carry its pinned schema.
                 if provider == MAPS_PROVIDER {
-                    view.extension = format!("schema:core:{}", self.sources.digests[index]);
+                    view.extension = format!(
+                        "{}{}",
+                        exact_module_schema::local::maps::CAMERA,
+                        self.sources.digests[index]
+                    );
                 }
                 for ((kind, name), to) in names.iter_mut() {
                     if *kind == Kind::Call

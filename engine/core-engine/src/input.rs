@@ -484,6 +484,20 @@ where
     }
 
     pub(super) fn dispatch(&mut self, event: &mut Event, writes: &mut Vec<Write>) -> Verdict {
+        self.dispatch_event(
+            event,
+            writes,
+            #[cfg(exact_engine_development)]
+            None,
+        )
+    }
+
+    pub(super) fn dispatch_event(
+        &mut self,
+        event: &mut Event,
+        writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
+    ) -> Verdict {
         let Some(session) = &mut self.session else {
             return if matches!(event, Event::Observed { .. }) {
                 Verdict::Dropped
@@ -563,6 +577,18 @@ where
                     if let Some((k @ (Kind::Date | Kind::Time), _)) = site {
                         return self.dispatch_date_or_time_text(id, k, text, writes);
                     }
+                    #[cfg(not(exact_core_product))]
+                    if let Some((control, _)) = site.filter(|(kind, _)| *kind != Kind::Field) {
+                        if let Some(verdict) = self.dispatch_hostless_control(
+                            id,
+                            Some((control, text)),
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            detail,
+                        ) {
+                            return verdict;
+                        }
+                    }
                     let control = site.and_then(|(_, site)| self.view.sites.control(site));
                     let value = if carried::control_is(Some(props), control, "range") {
                         match text.trim().parse::<f64>() {
@@ -611,7 +637,13 @@ where
                             }
                         }
                         #[cfg(not(exact_core_product))]
-                        if let Some(verdict) = self.dispatch_toggle_press(id, writes) {
+                        if let Some(verdict) = self.dispatch_hostless_control(
+                            id,
+                            None,
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            detail,
+                        ) {
                             return verdict;
                         }
                         // Hosts report a refused turn as an error and ignore a dropped press.
@@ -626,7 +658,13 @@ where
                         let sample = self.prepare_input();
                         let session = self.session.as_mut().expect("mounted target");
                         let result = session.dispatch_press_at(id, sample, &|| {
-                            exact_core_plan::mouse_record(modifiers, x.into(), y.into(), 1.)
+                            exact_core_plan::mouse_record(
+                                modifiers,
+                                x.into(),
+                                y.into(),
+                                1.,
+                                [0.; 2],
+                            )
                         });
                         return self.finish_input(id, EventKind::Press, result, writes);
                     }
@@ -944,7 +982,7 @@ where
                 }
                 if kind == NativeEvent::Contextmenu {
                     #[cfg(exact_host_appkit)]
-                    return match gesture_commit::parse_core_gesture_commit(kind, value) {
+                    return match gesture_commit::parse_core_gesture_commit(kind, value, [0.; 2]) {
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
                     };
@@ -960,7 +998,15 @@ where
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
             #[cfg(exact_mac_paste)]
             NativeEvent::Paste => {
-                let Some(record) = controls::clipboard_event(value).filter(|_| request == 0) else {
+                #[cfg(not(exact_mac_paste_html))]
+                let record = controls::clipboard_event(value).filter(|_| request == 0);
+                #[cfg(exact_mac_paste_html)]
+                let record = controls::clipboard_html_event(
+                    value,
+                    request,
+                    exact_core_plan::paste_html_required(&self.plan),
+                );
+                let Some(record) = record else {
                     return Verdict::AppRefused;
                 };
                 match listener() {
@@ -1086,7 +1132,8 @@ where
             EventKind::Press
                 if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
             {
-                let Some(record) = gesture_commit::mouse(value) else {
+                let edge = gesture_commit::padding_edge(self.view.scene.snapshot(), target.node);
+                let Some(record) = gesture_commit::mouse(value, edge) else {
                     return Verdict::AppRefused;
                 };
                 // The host applies a published invocation. Links and other defaults still need Press.

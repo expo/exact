@@ -13,6 +13,7 @@ pub struct Selection {
     pub field_defaults: bool,
     pub functions: bool,
     pub live: bool,
+    pub zones: bool,
 }
 
 impl Selection {
@@ -27,6 +28,8 @@ impl Selection {
             field_defaults: links.contains(code_links::FIELD_DEFAULTS),
             functions: links.contains(code_links::FUNCTIONS),
             live: links.contains(code_links::LIVE_READS),
+            zones: links.contains("calls::utc_offset_at")
+                || links.contains("lower: exact_core_eval::lower"),
         }
     }
 }
@@ -45,11 +48,15 @@ pub fn selected(plan: &str) -> Selection {
     if selection.live {
         println!("cargo:rustc-cfg=exact_live_reads");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_time_zones)");
+    if selection.zones {
+        println!("cargo:rustc-cfg=exact_time_zones");
+    }
     selection
 }
 
 fn readers(plan: &str) -> Selection {
-    let whole = |flat, field_defaults, functions, live| Selection {
+    let whole = |flat, field_defaults, functions, live, zones| Selection {
         flat,
         url: true,
         digest: true,
@@ -58,6 +65,7 @@ fn readers(plan: &str) -> Selection {
         field_defaults,
         functions,
         live,
+        zones,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -70,7 +78,7 @@ fn readers(plan: &str) -> Selection {
         for paged in [false, true] {
             for defaults in [false, true] {
                 if base.unwrap_or(code) == code_links::archive(paged, defaults) {
-                    return whole(!paged, defaults, base.is_some(), live.is_some());
+                    return whole(!paged, defaults, base.is_some(), live.is_some(), true);
                 }
             }
         }
@@ -81,15 +89,29 @@ fn readers(plan: &str) -> Selection {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
             println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
             if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return whole(false, false, false, false);
+                return whole(false, false, false, false, false);
             }
         }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
-        return whole(false, defaults, functions, live);
+        let zones = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
+        return whole(false, defaults, functions, live, zones);
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
     Selection::fixed(&std::fs::read_to_string(path).expect("read the generated core links"))
+}
+
+/// The cascade and the admission table must select the same properties.
+#[allow(dead_code)]
+pub fn inline_sides() -> bool {
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    let Some(path) = std::env::var_os("EXACT_CORE_LINKS").map(std::path::PathBuf::from) else {
+        return true;
+    };
+    println!("cargo:rerun-if-changed={}", path.display());
+    std::fs::read_to_string(path)
+        .expect("read the generated core links")
+        .contains(code_links::INLINE_SIDES)
 }

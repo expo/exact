@@ -89,8 +89,42 @@ fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     code.place(start).jump(start);
     let wire = code.finish();
     let bodies = BTreeSet::from([exact_plan::CodeSlice::borrowed(&wire)]);
-    let err = capped_bodies(&mut String::new(), bodies).unwrap_err();
+    let plan = exact_plan::builder::PlanBuilder::new(0, 0)
+        .finish()
+        .unwrap();
+    let err = capped_bodies(&plan, &mut String::new(), bodies).unwrap_err();
     assert!(err.contains("backward jump"), "{err}");
+}
+
+#[test]
+fn only_an_item_count_over_a_list_links_the_membership_index() {
+    for (expr, needed) in [
+        ("visible.filter(id => selected.includes(id)).length", true),
+        (
+            "visible.filter((id, i) => selected.includes(i)).length",
+            false,
+        ),
+        (r#"["a"].filter(id => query.includes(id)).length"#, false),
+    ] {
+        let program = format!(
+            r#"component App:
+  state visible = [1, 2]
+  state selected = [2]
+  state query = "abc"
+  derive count = {expr}
+  view:
+    text count.toString()
+"#
+        );
+        let plan = contract::compile(&program).unwrap();
+        let links = emit(&plan).unwrap();
+        let mut capped = String::new();
+        let body = plan.code_at(plan.derives[0].body);
+        capped_bodies(&plan, &mut capped, BTreeSet::from([body])).unwrap();
+        for output in [links, capped] {
+            assert_eq!(output.contains("op::membership_count"), needed, "{expr}");
+        }
+    }
 }
 
 fn android_targets() -> [NativeTarget; 2] {
@@ -791,5 +825,25 @@ fn linked_colours_reject_replacements_and_contextual_rows() {
         let p = b.finish().unwrap();
         let read = exact_core_plan::theme_linked_colour(&p, "divider", &[("divider", css)]);
         assert_eq!(read, expected, "{value} {role} {slices:?}");
+    }
+}
+
+#[test]
+fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
+    use exact_plan::code_links::INLINE_SIDES;
+    for (attrs, linked) in [
+        ("padding-left=3", false),
+        ("padding-inline-start=3", true),
+        ("margin-inline=4", true),
+        ("position=\"relative\" inset-inline-end=8", true),
+    ] {
+        let plan =
+            contract::compile(&format!("component App:\n  view:\n    column {attrs}\n")).unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(INLINE_SIDES), linked, "{attrs}");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(INLINE_SIDES).count(), 1);
+        }
     }
 }
