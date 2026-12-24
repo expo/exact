@@ -1376,3 +1376,15 @@ fn seeded_ios_speech_capture_cannot_take_over_call_audio() {
     app.file("app.json", &doc.to_string());
     release_for(&app.0, Target::Ios, "calls", &["local/speech"]).unwrap();
 }
+
+#[test]
+fn web_speech_ranges_follow_the_active_utterance() {
+    let output = std::process::Command::new("bun")
+        .args([
+            "test",
+            "./src/local/install/speech-synthesis/range.test.mjs",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
