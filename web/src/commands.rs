@@ -54,6 +54,7 @@ pub(crate) struct Selection {
     event_commands: bool,
     module_command: bool,
     pub(crate) scheme: bool,
+    pub(crate) locale: bool,
     pub(crate) root_font: bool,
     haptic: bool,
     pub window: bool,
@@ -68,14 +69,14 @@ pub(crate) struct Selection {
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
     let selection = selected(plan);
-    selection.browser || selection.scheme
+    selection.browser || selection.scheme || selection.locale
 }
 pub(crate) fn browser(plan: &Plan) -> bool {
     selected(plan).browser
 }
 /// Whether a synchronous handler reaches an activation-requiring browser command
 /// (`openWindow` / `focus`). `showModal` requires no transient user activation under the
-/// HTML Living Standard and async reply turns (`mutation.then`) run without user activation.
+/// HTML Living Standard and mutation completion turns run without user activation.
 pub(crate) fn requires_sync_activation(plan: &Plan) -> bool {
     selected(plan).activation_gated_handler
 }
@@ -127,7 +128,7 @@ fn command_roots(plan: &Plan) -> Vec<Code> {
         return crate::regions::codes(plan);
     }
     let mut roots = crate::active::handler_roots(plan, |_| true);
-    let replies = plan.mutations.iter().filter_map(|m| m.then);
+    let replies = plan.mutation_actions();
     let timers = plan.timers.iter().map(|t| t.action);
     let actions = replies.chain(timers).chain(plan.facts.replies.actions());
     roots.extend(actions.map(|id| plan.action(id).body));
@@ -176,6 +177,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             match name {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
+                "setLocale" => seen.locale = true,
                 "openWindow" => seen.open_window = true,
                 "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
                 "sendGameMessage" => seen.game_message = true,
@@ -239,6 +241,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 name,
                 "setMode"
                     | "setScheme"
+                    | "setLocale"
                     | "setRootFontSize"
                     | "haptic"
                     | "showModal"
@@ -380,9 +383,9 @@ fn can_remove_dialog(plan: &Plan, body: Code, dialog: usize) -> bool {
             [region.subject, region.key]
         })
         .collect();
-    crate::active::walk(plan, inputs)
-        .iter()
-        .any(|op| op.op == Opcode::LoadSlot && writes.contains(&(op.args[0] as u32)))
+    plan.any_instruction(inputs, |op| {
+        op.op == Opcode::LoadSlot && writes.contains(&(op.args[0] as u32))
+    })
 }
 
 pub(crate) fn lower(
@@ -396,6 +399,12 @@ pub(crate) fn lower(
             return Err("setScheme needs light, dark or system".into());
         };
         return Ok(format!("chooseScheme({value});"));
+    }
+    if name == "setLocale" {
+        let [tag] = args else {
+            return Err("setLocale needs one language tag".into());
+        };
+        return Ok(format!("setLocale({tag});"));
     }
     if name == "setMode" {
         let [axis, value] = args else {
@@ -634,6 +643,7 @@ impl Selection {
             || self.game_message
             || self.module_command
             || self.root_font
+            || self.locale
             || self.haptic
             || self.close_dialog
             || self.dialog && self.defer_dialog
@@ -847,8 +857,11 @@ pub(crate) fn wire(
         if data_module {
             runtime = module_turn(&runtime)?;
         }
-        let turn =
+        let mut turn =
             crate::routes::select_template(include_str!("focus-turn.js"), "module", data_module);
+        if selection.locale {
+            crate::texts::publish(plan, &mut turn)?;
+        }
         script.push_str(&crate::routes::select_template(
             &turn,
             "commit-blur",
