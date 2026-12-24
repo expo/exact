@@ -135,38 +135,6 @@ helpers! {
 }
 
 impl Helper {
-    #[cfg(test)]
-    pub(crate) fn name(self) -> Option<&'static str> {
-        Some(match self {
-            Helper::Equal => "equal",
-            Helper::Slice => "$slice",
-            Helper::Number => "$num",
-            Helper::Parsed => "$parsed",
-            Helper::Fixed => "$fixed",
-            Helper::Decimal => "$decimal",
-            Helper::Styled => "$styled",
-            Helper::Range => "$range",
-            Helper::CalendarDiff => "$calendarDiff",
-            Helper::Date => "$date",
-            Helper::Weekday => "$weekday",
-            Helper::Day => "$day",
-            Helper::Time => "$time",
-            Helper::Sort => "$sort",
-            Helper::EscapeHtml => "$escapeHtml",
-            Helper::Data => "$dataValue",
-            Helper::SelectIds
-            | Helper::StringExtent
-            | Helper::CheckedConcat
-            | Helper::CheckedText
-            | Helper::CheckedJoin
-            | Helper::CheckedList
-            | Helper::RangeLimit
-            | Helper::InvalidLength
-            | Helper::Finite
-            | Helper::FiniteParts => return None,
-        })
-    }
-
     pub(crate) const fn measure_value() -> &'static str {
         measure_value!()
     }

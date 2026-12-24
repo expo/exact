@@ -907,7 +907,7 @@ fn seeded_wrong_lowerings_and_an_unused_helper_are_refused() {
 fn helper_rows() -> Vec<(&'static str, &'static str)> {
     super::expr::Helper::ALL
         .iter()
-        .filter_map(|h| Some((h.name()?, h.source())))
+        .filter_map(|h| h.example().map(|(name, _)| (name, h.source())))
         .collect()
 }
 
