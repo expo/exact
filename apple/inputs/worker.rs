@@ -1270,8 +1270,10 @@ impl WorkerSession {
         let editing = match input {
             Event::Text { .. } => true,
             #[cfg(exact_native)]
-            Event::Native { kind, .. } => match kind {
-                exact_scene::NativeEvent::ControlChange => cfg!(exact_select_control),
+            Event::Native { kind, request, .. } => match kind {
+                exact_scene::NativeEvent::ControlChange => {
+                    cfg!(exact_select_control) && request == exact_scene::Kind::Select as u64
+                }
                 exact_scene::NativeEvent::CompositionEnd => cfg!(exact_composition),
                 exact_scene::NativeEvent::RangeReplacement => cfg!(exact_mac_replacements),
                 _ => false,

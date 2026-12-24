@@ -196,7 +196,7 @@ struct MacPasteHTML: Sendable {
             ));
         }
     }
-    if selected.field || (selected.form_controls && selected.native_hints) {
+    if selected.field || selected.archive_plan.select_control {
         swift_sources!(header; selected.worker_engine => ["bool exact_worker_field_settled(void *, uint32_t, uint32_t);\n"]);
         swift_sources!(swift; selected.worker_engine => [r#"@MainActor func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool {
   guard let session = host.session else { return false }

@@ -12,8 +12,9 @@ import AppKit
     session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
   let change =
     !emitChange
-    || postAppNativeEvent(
-      session, target, SceneNativeEvent.controlchange.rawValue, value, snapshot)
+    || postAppNativeEventWithRequest(
+      session, target, SceneNativeEvent.controlchange.rawValue,
+      macTracksSelectPicks ? UInt64(node.kind) : 0, value, snapshot)
   host.take()
   return input && change
 }
@@ -141,7 +142,7 @@ final class SceneSelectView: MacFormView {
     popup.removeAllItems()
   }
 
-  fileprivate func updateChoices(_ snapshot: Snapshot) {
+  func updateChoices(_ snapshot: Snapshot) {
     func option(_ id: UInt32) -> Choice? {
       guard let node = snapshot.node(id) else { return nil }
       let title = snapshot.text(id)
@@ -187,19 +188,6 @@ final class SceneSelectView: MacFormView {
     guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled else { return }
     host?.selectPicks.insert(nodeId)
     send(choices[index].value)
-  }
-}
-
-typealias MacSelectPicks = Set<UInt32>
-
-extension SessionView {
-  func finishSelectPicks() {
-    guard !selectPicks.isEmpty, let snapshot else { return }
-    for id in selectPicks {
-      if let node = snapshot.node(id), !macFieldSettled(self, node) { continue }
-      selectPicks.remove(id)
-      (views[id] as? SceneSelectView)?.updateChoices(snapshot)
-    }
   }
 }
 

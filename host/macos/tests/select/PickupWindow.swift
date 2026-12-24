@@ -10,7 +10,8 @@ extension ExactMacAppDelegate {
       }
     }
     until { host.snapshot != nil && macEditsSettled(host) }
-    guard let scene = host.snapshot,
+    guard let scene = host.snapshot, let session = host.session,
+      let hours = scene.order.first(where: { scene.name($0) == "Hours" }),
       let fruit = scene.order.first(where: { scene.name($0) == "Fruit" }),
       let select = host.views[fruit] as? SceneSelectView
     else { fatalError("missing fruit control") }
@@ -51,15 +52,36 @@ extension ExactMacAppDelegate {
     pick("o", 31)
     checkFruit("Apple", 1)
     host.routeSheets.applying = true
+    // Keep the worker's label change in flight until after the native pick.
+    var earlier: Revision?
+    if macCoreOffMain {
+      precondition(host.performAccessiblePress(hours))
+      until {
+        earlier = host.protocolOpens.take(session).map(Revision.init)
+        return earlier != nil
+      }
+    }
     pick("p", 35)
     var history = [fruitButton.title]
+    if let earlier {
+      try! host.apply(earlier)
+      precondition(
+        fruitButton.accessibilityLabel() == "Fresh fruit" && scene.text(fruit) == "apple")
+      history.append(fruitButton.title)
+      let h = earlier.header
+      var ack = ExactSceneAcknowledgement(
+        session: h.session, revision: h.revision, generation: h.generation)
+      precondition(acknowledgeAppRevision(host, session, &ack))
+    }
     host.routeSheets.applying = false
     host.take()
     until {
       history.append(fruitButton.title)
       return macEditsSettled(host)
     }
-    precondition(history.allSatisfy { $0 == "Pear" }, "accepted title history: \(history)")
+    guard history.allSatisfy({ $0 == "Pear" }) else {
+      fatalError("accepted title history: \(history)")
+    }
     checkFruit("Pear", 2)
     precondition(fruitButton.itemTitles == ["Granny Smith", "Pear", "Other"])
     let revision = scene.header.revision
@@ -77,8 +99,7 @@ extension ExactMacAppDelegate {
     guard let pickup = scene.order.first(where: { scene.name($0) == "Pickup" }),
       let control = host.views[pickup] as? SceneSelectView,
       let lock = scene.order.first(where: { scene.name($0) == "Lock" }),
-      let swap = scene.order.first(where: { scene.name($0) == "Swap keys" }),
-      let hours = scene.order.first(where: { scene.name($0) == "Hours" })
+      let swap = scene.order.first(where: { scene.name($0) == "Swap keys" })
     else { fatalError("missing pickup controls") }
     let popup = control.popup
     func check(_ row: Int, _ value: String) {
