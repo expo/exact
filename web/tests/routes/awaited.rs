@@ -34,8 +34,9 @@ pub fn observations() -> Vec<Value> {
     }).collect()
 }
 /// Writes the same letters for the name of each module, and zeros for the plan digest in the key of
-/// saved replies. Both are digests, whose letters alone move the Brotli size of a page. The module
-/// with that key is listed as `kept`, because its name changes with every plan format.
+/// saved replies. Both are digests, whose letters alone move the Brotli size of a page. Every change
+/// of the shared runtime renames the modules, so they are listed by size: `regions/1.js` has the
+/// largest raw and the largest Brotli size.
 fn without_digests(site: &std::path::Path, files: &Value) -> Vec<Value> {
     let files = files.as_array().unwrap().iter();
     let files = files.map(|row| row["file"].as_str().unwrap());
@@ -44,20 +45,28 @@ fn without_digests(site: &std::path::Path, files: &Value) -> Vec<Value> {
         .map(|file| &file["regions/".len()..file.len() - ".js".len()])
         .collect();
     let key = "KEPT_PRE='exact:kept:v1:";
-    files
+    let (mut scripts, mut rows): (Vec<_>, Vec<_>) = files
         .map(|file| {
             let mut text = std::fs::read_to_string(site.join(file)).unwrap();
             for module in &modules {
                 text = text.replace(*module, &"module".repeat(8)[..module.len()]);
             }
-            let digest = text.find(key).map(|at| at + key.len());
-            if let Some(at) = digest {
+            if let Some(at) = text.find(key).map(|at| at + key.len()) {
                 text.replace_range(at..at + 12, "000000000000");
             }
-            let file = digest.map_or(file, |_| "regions/kept.js");
             json!({"file":file,"raw":text.len(),"brotli":super::script_brotli(&text)})
         })
-        .collect()
+        .partition(|row| row["file"].as_str().unwrap().starts_with("regions/"));
+    for size in ["raw", "brotli"] {
+        let mut sizes: Vec<_> = scripts.iter().map(|row| row[size].as_u64()).collect();
+        sizes.sort_by(|a, b| b.cmp(a));
+        for (index, (row, value)) in scripts.iter_mut().zip(sizes).enumerate() {
+            row["file"] = json!(format!("regions/{}.js", index + 1));
+            row[size] = json!(value);
+        }
+    }
+    rows.extend(scripts);
+    rows
 }
 pub fn validate(rows: &[Value], results: &[Value]) -> Vec<String> {
     let mut failures = vec![];
