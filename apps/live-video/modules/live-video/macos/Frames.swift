@@ -19,6 +19,7 @@ struct FrameReader {
   private var configuration: Data?
   private var sequence: UInt64 = 0
   private var scan = 0
+  private var inScan = false
   private static let limit = 8 << 20
 
   init(jpeg: Bool) { self.jpeg = jpeg }
@@ -64,8 +65,7 @@ struct FrameReader {
       }
       buffer.removeFirst(start.lowerBound - buffer.startIndex)
     }
-    // Skip every length-delimited segment. Metadata can contain a complete
-    // thumbnail, including its own end marker, anywhere before a scan.
+    // Metadata before the first scan can contain a complete thumbnail.
     scan = max(scan, 2)
     let count = try buffer.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Int? in
       while scan < bytes.count {
@@ -76,15 +76,20 @@ struct FrameReader {
         }
         scan = start.distance(to: marker)
         guard scan + 1 < bytes.count else { return nil }
-        switch bytes[scan + 1] {
+        let code = bytes[scan + 1]
+        switch code {
         case 0xd8: throw VideoFailure.malformed
         case 0xd9: return scan + 2
         case 0xff: scan += 1
-        case 0x00, 0x01, 0xd0...0xd7: scan += 2
+        case 0x00, 0xd0...0xd7: scan += 2
+        case 0x01 where !inScan: scan += 2
         default:
+          // Only SOS and DNL carry lengths in the scan. A bogus length can skip the next part.
+          guard !inScan || code == 0xda || code == 0xdc else { throw VideoFailure.malformed }
           guard scan + 4 <= bytes.count else { return nil }
           let length = Int(bytes[scan + 2]) * 256 + Int(bytes[scan + 3])
           guard length >= 2 else { throw VideoFailure.malformed }
+          if code == 0xda { inScan = true }
           scan += 2 + length
         }
       }
@@ -95,6 +100,7 @@ struct FrameReader {
     let image = buffer.prefix(count)
     buffer.removeFirst(count)
     scan = 0
+    inScan = false
     return image
   }
 }
@@ -152,13 +158,16 @@ final class FrameDecoder {
     let sample = try CMSampleBuffer(
       dataBuffer: block, formatDescription: format,
       numSamples: 1, sampleTimings: [], sampleSizes: [unit.bytes.count])
+    // With asynchronous and temporal processing disabled the callback runs before return.
+    nonisolated(unsafe) var callbackStatus: OSStatus?
     let status = VTDecompressionSessionDecodeFrame(
       session, sampleBuffer: sample, flags: [],
       infoFlagsOut: nil
     ) { status, _, image, _, _ in
+      callbackStatus = status
       if status == noErr, let image, let frame = try? VideoFrame(image) { output(frame) }
     }
-    guard status == noErr else { throw VideoFailure.decode }
+    guard status == noErr, callbackStatus == noErr else { throw VideoFailure.decode }
     sequence = unit.sequence
   }
 

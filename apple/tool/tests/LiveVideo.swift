@@ -102,6 +102,16 @@ private func record(_ tag: UInt8, _ data: Data) -> Data {
   withUnsafeBytes(of: UInt32(data.count + 1).bigEndian) { Data($0) } + Data([tag]) + data
 }
 
+private func pixelBuffer(_ width: Int, _ height: Int) -> CVPixelBuffer {
+  var buffer: CVPixelBuffer?
+  precondition(
+    CVPixelBufferCreate(
+      nil, width, height, kCVPixelFormatType_32BGRA,
+      nil, &buffer) == kCVReturnSuccess)
+  CIContext().render(CIImage(cgImage: picture(width, height)), to: buffer!)
+  return buffer!
+}
+
 private func avcc(_ width: Int, _ height: Int) -> Data {
   var encoder: VTCompressionSession?
   precondition(
@@ -112,12 +122,7 @@ private func avcc(_ width: Int, _ height: Int) -> Data {
       compressionSessionOut: &encoder) == noErr)
   let session = encoder!
   defer { VTCompressionSessionInvalidate(session) }
-  var buffer: CVPixelBuffer?
-  precondition(
-    CVPixelBufferCreate(
-      nil, width, height, kCVPixelFormatType_32BGRA,
-      nil, &buffer) == kCVReturnSuccess)
-  CIContext().render(CIImage(cgImage: picture(width, height)), to: buffer!)
+  let buffer = pixelBuffer(width, height)
   let output = OSAllocatedUnfairLock(initialState: Data())
   precondition(
     VTSessionSetProperty(
@@ -126,7 +131,7 @@ private func avcc(_ width: Int, _ height: Int) -> Data {
   for index: Int64 in 0...1 {
     precondition(
       VTCompressionSessionEncodeFrame(
-        session, imageBuffer: buffer!, presentationTimeStamp: CMTime(value: index, timescale: 30),
+        session, imageBuffer: buffer, presentationTimeStamp: CMTime(value: index, timescale: 30),
         duration: .invalid, frameProperties: nil, infoFlagsOut: nil
       ) { status, _, sample in
         precondition(status == noErr)
@@ -169,27 +174,11 @@ struct Playback {
     precondition(VideoSource("HTTPS://example.org/frames", format: "mjpeg") != nil)
     precondition(VideoSource("http://example.org", format: "avcc") == nil)
     precondition(VideoSource("https://example.org", format: "unknown") == nil)
-    // A comment precedes an APP1 thumbnail with its own end marker.
-    let image = Data([
-      0xff, 0xd8, 0xff, 0xfe, 0, 3, 42, 0xff, 0xe1, 0, 6, 0xff, 0xd8, 0xff, 0xd9, 0xff, 0xd9,
-    ])
-    let pair = image + image
-    for split in 0...pair.count {
-      var reader = FrameReader(jpeg: true)
-      var images: [Data] = []
-      try reader.append(pair.prefix(split)) { images.append($0.bytes) }
-      try reader.append(pair.dropFirst(split)) { images.append($0.bytes) }
-      precondition(images == [image, image], "Truncated JPEG at split \(split)")
-    }
-    let limit = 8 << 20
-    let truncated = image.dropLast(2) + Data([0xff, 0xd8, 0xff, 0xe0])
-    let oversized = Data([0xff, 0xd8]) + Data(count: limit - 3) + Data([0xff, 0xd9])
-    for (jpeg, invalid) in [
-      (true, truncated), (true, oversized), (false, Data([0, 0, 0, 0])),
-      (false, Data([0xff, 0xff, 0xff, 0xff])), (false, Data([0, 128, 0, 1])),
-      (false, record(1, Data(count: 65536))), (false, record(3, Data([1]))),
+    for invalid in [
+      Data([0, 0, 0, 0]), Data([0xff, 0xff, 0xff, 0xff]), Data([0, 128, 0, 1]),
+      record(1, Data(count: 65536)), record(3, Data([1])),
     ] {
-      var reader = FrameReader(jpeg: jpeg)
+      var reader = FrameReader(jpeg: false)
       try expectMalformed {
         try reader.append(invalid) { _ in preconditionFailure("accepted invalid unit") }
       }
@@ -230,6 +219,14 @@ struct Playback {
     }
     precondition(units.map(\.key) == [true, false, true, false, true, false])
     let decoder = FrameDecoder()
+    let corrupt = AccessUnit(
+      bytes: Data([0]), configuration: units[0].configuration, key: true, sequence: 1)
+    do {
+      try decoder.decode(corrupt) { _ in preconditionFailure("Decoded a corrupt keyframe") }
+      preconditionFailure("Accepted a corrupt keyframe")
+    } catch VideoFailure.decode {}
+    try decoder.decode(units[1]) { _ in preconditionFailure("Used a failed reference") }
+
     let decoded = OSAllocatedUnfairLock(initialState: [UInt64]())
     // Lose the second keyframe. Only its dependent frame must be skipped.
     for unit in units where unit.sequence != 3 {
@@ -254,6 +251,34 @@ struct Playback {
       // The producer must close the connection even if the view has not drained its frames.
       withExtendedLifetime(stream) { server.expectDisconnect() }
     }
+  }
+
+  private static func checkBusyLayer(_ screen: VideoSurface, _ server: Server, _ data: Data) throws
+  {
+    let layer = screen.layer!.sublayers!.first as! AVSampleBufferDisplayLayer
+    let renderer = layer.sampleBufferRenderer
+    // Keep the layer full across the network read, even as it moves samples into the decoder.
+    layer.controlTimebase = try CMTimebase(sourceClock: CMClock.hostTimeClock)
+    let pixels = pixelBuffer(32, 32)
+    let format = try CMVideoFormatDescription(imageBuffer: pixels)
+    for index: Int64 in 1...12 {
+      let sample = try CMSampleBuffer(
+        imageBuffer: pixels, formatDescription: format,
+        sampleTiming: CMSampleTimingInfo(
+          duration: .invalid, presentationTimeStamp: CMTime(value: index, timescale: 1),
+          decodeTimeStamp: .invalid))
+      renderer.enqueue(sample)
+    }
+    precondition(!renderer.isReadyForMoreMediaData)
+    let deadline = screen.stallDeadline!
+    server.send(data)
+    until { screen.stallDeadline != deadline }
+    precondition(screen.stallDeadline != nil, "A full layer triggered a network timeout")
+    precondition(!renderer.isReadyForMoreMediaData)
+    precondition(screen.videoSize == .zero)
+    renderer.flush()
+    layer.controlTimebase = nil
+    until { renderer.isReadyForMoreMediaData }
   }
 
   // Hold the consumer until the producer has finished. Only the final picture may survive.
@@ -331,6 +356,7 @@ struct Playback {
       server.begin(type: mime)
       let preview = jpeg(240, 160)
       let first = multipart(preview)
+      try checkBusyLayer(screen!, server, first)
       server.send(first.prefix(49))
       server.send(first.dropFirst(49) + first)
       until { !sizes.isEmpty }

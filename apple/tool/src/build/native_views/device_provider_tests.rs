@@ -492,6 +492,16 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn live_video_reads_fragmented_jpegs() {
+    let frames = root().join("apps/live-video/modules/live-video/macos/Frames.swift");
+    run_provider(
+        include_str!("../../../tests/LiveVideoReader.swift"),
+        &fs::read_to_string(frames).unwrap(),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn live_video_plays_generated_frames() {
     use std::process::Command;
     let dir = tempfile::tempdir().unwrap();

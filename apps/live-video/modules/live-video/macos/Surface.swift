@@ -12,6 +12,7 @@ final class VideoSurface: NSView {
   private var stalledOnce = false
   private var rotation = 0
   private(set) var videoSize = CGSize.zero
+  var stallDeadline: Date? { timeout?.fireDate }
   var playing: ((CGSize) -> Void)?
   var stalled: ((String) -> Void)?
 
@@ -110,11 +111,11 @@ final class VideoSurface: NSView {
   }
 
   private func present(_ frame: VideoFrame) {
+    timeout?.fireDate = Date(timeIntervalSinceNow: 3)
     let renderer = display.sampleBufferRenderer
     if renderer.status == .failed { renderer.flush() }
     guard renderer.isReadyForMoreMediaData else { return }
     renderer.enqueue(frame.sample)
-    timeout?.fireDate = Date(timeIntervalSinceNow: 3)
     if frame.size != videoSize {
       videoSize = frame.size
       stalledOnce = false
