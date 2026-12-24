@@ -1,7 +1,12 @@
 //! Session-scoped cold inline dispatch across registered solvers.
 use super::*;
+use core::num::NonZeroU64;
 
 impl LayoutCheckpoints {
+    pub(crate) fn unbounded(&self) -> bool {
+        self.0.get().remaining >= UNBOUNDED
+    }
+
     /// Drive a checkpointed operation synchronously to completion without per-unit
     /// yields, spending up to `budget.remaining` in one pass. Callers that need
     /// bounded-turn preemption must use [`Self::poll`].
@@ -42,7 +47,7 @@ impl SolverRegistry {
 }
 
 /// One child answer observed by a parent during a synchronous cold-inline run under `TX`.
-/// Holds no arena refcounts: every referenced fragment is retained inside the returned root tree.
+/// Holds no arena refcounts during the run.
 #[derive(Clone, Copy)]
 pub struct ColdObs {
     pub parent: NodeKey,
@@ -52,10 +57,10 @@ pub struct ColdObs {
     pub child_solver: Solver,
     /// `Some(serial)` when `child` was solved fresh inside this cold-inline pass (store
     /// in `NodeCache` and assign `obs.run_serial`); `None` when reused verbatim from `prev`/cache.
-    pub child_run: Option<u64>,
+    pub child_run: Option<NonZeroU64>,
+    /// Its space is the question.
     pub fragment: FragmentId,
-    pub space: SpaceId,
-    /// True if the parent depended on child content beyond `Layout(space)`.
+    /// True if the parent depended on child content beyond that question.
     pub ineligible: bool,
     /// True if the parent also measured this child with an unconstrained block axis
     /// (`fixed[1] = None`, `available[1] = MaxContent`, `ignore_own_size[1] = true`)
@@ -67,6 +72,8 @@ pub struct ColdObs {
     /// The parent read only the max-content width, and `intrinsic_sizes` holds the
     /// lower bound for min-content that a max-content-only question answers.
     pub max_content_only: bool,
+    /// Set for a record that holds its fragment while a resize waits to be recorded.
+    pub held: bool,
 }
 
 #[derive(Default)]
@@ -130,6 +137,41 @@ const UNBOUNDED: u32 = u32::MAX / 2;
 type General<'a> =
     dyn Fn(&mut JobState, &mut Work, Question, &mut Budget) -> Option<FrameAnswer> + 'a;
 
+/// The content widths found by a run, and whether only the max-content width counts. Those of
+/// earlier runs no longer count, and leave their room to the next.
+#[derive(Default)]
+pub struct WidthMemos {
+    pub(super) pages: Pages<(u32, bool, MinMaxSizes)>,
+    pub(super) run: u32,
+}
+impl WidthMemos {
+    /// The most memos that keep their room.
+    const KEPT: usize = 1024;
+
+    #[inline]
+    pub fn get(&self, node: &NodeKey) -> Option<(bool, MinMaxSizes)> {
+        let &(run, max_only, sizes) = self.pages.get(node)?;
+        (run == self.run).then_some((max_only, sizes))
+    }
+    #[inline]
+    pub fn insert(&mut self, node: NodeKey, max_only: bool, sizes: MinMaxSizes) {
+        self.pages.insert(node, (self.run, max_only, sizes));
+    }
+    pub(crate) fn remove(&mut self, node: &NodeKey) {
+        self.pages.remove(node);
+    }
+    /// Starts another run.
+    pub(crate) fn forget(&mut self, arena: &FragmentArena) {
+        self.run = self.run.wrapping_add(1);
+        if self.run == 0 || self.pages.len() > Self::KEPT {
+            self.retire(arena);
+        }
+    }
+    pub(crate) fn retire(&mut self, arena: &FragmentArena) {
+        core::mem::take(&mut self.pages).retire(arena);
+    }
+}
+
 /// Mutable session context for synchronous cold inline fast paths.
 /// Uses the job's existing `SolverRegistry` and shared stateless dispatch frames,
 /// so unused solvers link no code (P9) and deep recursion allocates no frames.
@@ -137,7 +179,7 @@ pub struct ColdContext<'a> {
     /// The job's memos, out of `state` while the context lives.
     pub leaf_memos: &'a mut Pages<LeafMemo>,
     /// The run's memos, out of `work` while the context lives.
-    pub intrinsic_memos: &'a mut Pages<(bool, MinMaxSizes)>,
+    pub intrinsic_memos: &'a mut WidthMemos,
     pub prev: Option<FragmentId>,
     transient_decline: bool,
     recording: bool,
@@ -174,6 +216,12 @@ impl<'a> ColdContext<'a> {
         let outer = self.general_held;
         self.general_held |= hold;
         outer
+    }
+
+    /// Whether the turn only resizes a root.
+    #[inline]
+    pub fn resizes(&self) -> bool {
+        self.state.deferred.collecting.is_some()
     }
 
     /// The levels this run's solvers may descend.
@@ -251,22 +299,37 @@ impl<'a> ColdContext<'a> {
             .or_else(|| self.state.caches.observation(&node)?.accepted())
     }
 
-    /// True iff `node` is a held patched boundary or has a held patched descendant whose
-    /// `prev` fragment must not be reused verbatim.
+    /// Whether `node` is a boundary that held, or has one below that its answers do not hold.
     #[inline]
     pub fn has_patched(&self, node: NodeKey) -> bool {
-        self.patches && (self.state.patched_live.contains_key(&node) || self.holds_patched(node))
+        self.patches
+            && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
     }
 
-    /// True iff a boundary held below `node` since its answers were cached: they still
-    /// hold what the boundary replaced (`LayoutJob::retire_patched`).
-    fn holds_patched(&self, node: NodeKey) -> bool {
-        self.patches
-            && self
-                .state
-                .caches
-                .observation(&node)
-                .is_some_and(|o| o.has_patched_descendant)
+    /// Whether `fragment`, which an earlier layout placed for `node`, holds a layout that a
+    /// boundary has replaced.
+    #[inline]
+    pub(crate) fn outdated(&self, node: NodeKey, fragment: FragmentId) -> bool {
+        self.has_patched(node)
+            || self.patches
+                && (self.state.caches.observation(&node))
+                    .is_some_and(|o| o.held == Held::Renewed && o.accepted() != Some(fragment))
+    }
+
+    /// Whether `node` stands as a layout of its container at `placed` put it, in `fragment`.
+    /// A new inset moves a relative box, whose own layout keeps its epoch.
+    #[inline]
+    pub fn stands(
+        &self,
+        ctx: &StepContext<'_>,
+        node: NodeKey,
+        fragment: FragmentId,
+        placed: Epoch,
+    ) -> bool {
+        let epoch = ctx.tree.epoch(node);
+        ctx.tree.style_epoch(node) <= placed
+            && !self.outdated(node, fragment)
+            && (ctx.arena).with(fragment, |f| f.node == node && f.key.1 == epoch)
     }
 
     /// True iff this cold-inline pass must record `TX` observations for incremental revalidation.
@@ -342,12 +405,18 @@ impl<'a> ColdContext<'a> {
         }
     }
 
+    /// Whether this pass records each run anew, so that no serial of an earlier one stands.
+    #[inline]
+    pub(crate) fn records_anew(&self) -> bool {
+        self.prev_of_this_run || self.state.deferred.over_waiting()
+    }
+
     /// The serial of the run that made `node`'s `prev`, or `None` when no observation of
     /// that run is applied, or a later run has replaced them: `prev` can be an older answer
     /// that a parent found again.
     #[inline]
     pub fn prev_serial(&self, node: NodeKey) -> Option<u64> {
-        if self.prev_of_this_run || self.state.deferred.over_waiting() {
+        if self.records_anew() {
             return None;
         }
         // Every child records anew what a run asks that shares another serial.
@@ -355,7 +424,7 @@ impl<'a> ColdContext<'a> {
         self.state
             .caches
             .observation(&node)
-            .filter(|o| o.accepted() == self.prev)
+            .filter(|o| o.accepted() == self.prev && !o.mixed())
             .map(|o| o.run_serial)
             .filter(|&s| s != 0 && (joins.is_none_or(|run| run == s)))
     }
@@ -400,29 +469,21 @@ impl<'a> ColdContext<'a> {
         self.has_caches() && self.state.caches.contains_key(&node)
     }
 
-    /// Look up an already-cached `Layout` fragment for `node` at `(space, epoch)`,
+    /// Look up an already-cached `Layout` fragment for `node` in `space`,
     /// returning a retained `FragmentId` on hit (e.g. a boundary already revalidated in `TX`).
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub fn lookup_cached(
-        &self,
-        arena: &FragmentArena,
-        node: NodeKey,
-        solver: Solver,
+        &mut self,
+        ctx: &StepContext<'_>,
+        (node, info): (NodeKey, &NodeInfo<'_>),
         space: &ConstraintSpace,
-        deps: &SubtreeDeps,
-        hints: SubtreeHints,
-        epoch: Epoch,
     ) -> Option<FragmentId> {
-        if self.holds_patched(node) {
-            return None;
-        }
+        let arena = ctx.arena;
+        self.state.renew(ctx.tree, node);
         let cache = self.state.caches.get(&node)?;
-        let norm = space.normalize_for(deps, hints);
-        let space_id = arena.lookup_normalized_space(&norm)?;
-        let (frag_id, _) = cache.lookup(solver, CacheKind::Layout, (space_id, epoch))?;
-        arena.retain(frag_id);
-        Some(frag_id)
+        let id = cache.layout_in(info.style.display.child_solver(), info, space)?;
+        arena.retain(id);
+        Some(id)
     }
 
     /// True if `node` already dynamically declined cold-inline during this layout run.
@@ -465,7 +526,8 @@ impl<'a> ColdContext<'a> {
     }
 
     /// Ask `solver` to answer `kind` synchronously via its cold inline fast path,
-    /// optionally reusing clean children from `prev`.
+    /// optionally reusing clean children from `prev`. The solver that asks is `used` levels
+    /// below where this solver's levels began, and the answer has one fewer than are left.
     /// Returns `None` when the solver declines or is not registered.
     #[inline]
     pub fn try_answer(
@@ -474,9 +536,12 @@ impl<'a> ColdContext<'a> {
         kind: &QuestionKind,
         ctx: &StepContext<'_>,
         prev: Option<FragmentId>,
+        used: u8,
         budget: &mut Budget,
     ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-        if ctx.provisional.is_some()
+        let levels = self.work.cold_depth;
+        if levels <= used + 1
+            || ctx.provisional.is_some()
             || !self.has_builtin(solver)
             || (!self.work.cold_declined.is_empty() && self.work.cold_declined.contains(&ctx.node))
         {
@@ -487,7 +552,9 @@ impl<'a> ColdContext<'a> {
         let saved_prev = core::mem::replace(&mut self.prev, prev);
         let saved_transient = core::mem::replace(&mut self.transient_decline, false);
         let obs_mark = self.obs_mark();
+        self.work.cold_depth = levels - used - 1;
         let res = frame.try_answer_cold_inline(kind, ctx, self, budget);
+        self.work.cold_depth = levels;
         let transient = core::mem::replace(&mut self.transient_decline, saved_transient);
         self.prev = saved_prev;
         if !matches!(res, Some(Ok(_))) {
@@ -551,9 +618,16 @@ fn probe_builtin(
     ok
 }
 
-/// The serial the pass's run `run` shares with an earlier one.
-fn shared_with(shared: &[(u64, u64)], run: u64) -> Option<u64> {
-    shared.iter().find(|r| r.0 == run).map(|r| r.1)
+/// For each run of a cold pass, which counted on from this serial, the serial it shares with
+/// an earlier run of its box, or 0.
+#[derive(Clone, Copy)]
+pub(crate) struct Shared<'a>(pub(crate) u64, pub(crate) &'a [u64]);
+
+impl Shared<'_> {
+    fn with(self, run: u64) -> Option<u64> {
+        let at = run.checked_sub(self.0 + 1)?;
+        self.1.get(at as usize).copied().filter(|&run| run != 0)
+    }
 }
 
 impl<T: LayoutTree> Asking<'_, T> {
@@ -566,7 +640,7 @@ impl<T: LayoutTree> Asking<'_, T> {
     pub(crate) fn drain_cold_observations(
         &mut self,
         work: &mut Work,
-        kind: CacheKind,
+        (layout, kind): (FragmentId, CacheKind),
         joins: Option<u64>,
     ) -> u64 {
         let serial = work.cold_obs.last_serial;
@@ -582,9 +656,16 @@ impl<T: LayoutTree> Asking<'_, T> {
         }
         work.cold_obs.last_serial = 0;
         let mut records = core::mem::take(&mut work.cold_obs.records);
-        let shared = joins.map(|run| self.shared_runs(&records, serial, run));
-        let shared = shared.as_deref().unwrap_or_default();
+        let base = self.state.pass_serial;
         self.state.pass_serial = work.cold_obs.pass_serial;
+        // The records of a pass that waits join nothing, so a resize looks for nothing to join.
+        let waits = self.state.deferred.collecting.is_some();
+        let shared = if joins.is_some() || self.state.any_standing && !waits {
+            self.shared_runs(&records, base, joins.map(|joins| (serial, joins)))
+        } else {
+            Vec::new()
+        };
+        let shared = Shared(base, &shared);
         let asked = &mut work.cold_obs.drained_questions;
         *asked = asked.saturating_add(records.len() as u32);
         #[cfg(debug_assertions)]
@@ -596,7 +677,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             *asked = asked.saturating_add(leaves.count() as u32);
         }
         if let Some(root) = self.state.deferred.collecting {
-            self.keep_records(root, records);
+            self.keep_records(root, (layout, serial), base, records);
         } else {
             self.apply_records(&records, shared);
             records.clear();
@@ -610,25 +691,32 @@ impl<T: LayoutTree> Asking<'_, T> {
                 &self.state.arena,
                 bnode,
                 bfrag,
-                shared_with(shared, bserial).unwrap_or(bserial),
+                shared.with(bserial).unwrap_or(bserial),
             );
         }
         if bookmarks.capacity() <= 64 {
             work.cold_obs.bookmarks = bookmarks;
         }
-        shared_with(shared, serial).unwrap_or(serial)
+        shared.with(serial).unwrap_or(serial)
+    }
+
+    /// Whether a fast run of `node` recorded less of a child than it read of it. An edit below
+    /// such a child goes on to `node`.
+    pub(crate) fn leaves_gaps(&self, node: NodeKey) -> bool {
+        self.state
+            .caches
+            .observation(&node)
+            .is_some_and(|obs| obs.gaps())
     }
 
     /// Records what the boxes of a cold pass asked.
-    pub(crate) fn apply_records(&mut self, records: &[ColdObs], shared: &[(u64, u64)]) {
+    pub(crate) fn apply_records(&mut self, records: &[ColdObs], shared: Shared<'_>) {
         let mut last_parent: Option<(NodeKey, Epoch)> = None;
         for rec in records {
             let info = self.tree.node_info(rec.child);
             if rec.child_run.is_some() {
-                self.state
-                    .caches
-                    .cache_for(&self.state.arena, rec.child)
-                    .store(rec.child_solver, CacheKind::Layout, rec.fragment);
+                let cache = self.state.caches.cache_for(&self.state.arena, rec.child);
+                cache.store(rec.child_solver, CacheKind::Layout, rec.fragment);
             }
             let parent_epoch = match last_parent {
                 Some((p, ep)) if p == rec.parent => ep,
@@ -638,20 +726,26 @@ impl<T: LayoutTree> Asking<'_, T> {
                     ep
                 }
             };
-            let joins = shared_with(shared, rec.parent_run);
+            if rec.ineligible {
+                if let Some(obs) = self.state.caches.observation_mut(&rec.parent) {
+                    obs.set_gaps();
+                }
+            }
+            let joins = shared.with(rec.parent_run);
             let caller = Some(&Caller {
                 node: rec.parent,
                 solver: rec.parent_solver,
                 epoch: parent_epoch,
                 run: joins.unwrap_or(rec.parent_run),
                 joined: joins.is_some(),
+                earlier: joins.is_some_and(|run| run <= self.state.txn.run_before),
                 measuring: false,
             });
-            let child_run = rec
-                .child_run
-                .map(|run| shared_with(shared, run).unwrap_or(run));
+            let run = rec.child_run.map(NonZeroU64::get);
+            let child_run = run.map(|run| shared.with(run).unwrap_or(run));
+            let space_id = self.state.arena.with(rec.fragment, |f| f.key.0);
             let space = (rec.intrinsic_sizes.is_some() || rec.measure_unconstrained_block)
-                .then(|| self.state.arena.space(rec.space));
+                .then(|| self.state.arena.space(space_id));
             let intrinsic_input = rec.intrinsic_sizes.map(|sizes| {
                 let space = space.unwrap();
                 let inp = IntrinsicInput {
@@ -709,35 +803,53 @@ impl<T: LayoutTree> Asking<'_, T> {
                 caller,
                 rec.child,
                 rec.child_solver,
-                CacheInput::Box(CacheKind::Layout, rec.space, child_epoch),
+                CacheInput::Box(CacheKind::Layout, space_id, child_epoch),
                 FrameAnswer::Layout(rec.fragment),
                 child_run,
                 rec.ineligible,
             );
+            #[cfg(debug_assertions)]
+            if rec.ineligible {
+                let obs = self.state.caches.observation(&rec.child);
+                let stops = obs.is_some_and(|obs| obs.missed == Missed::Nothing);
+                assert!(!stops, "{:?} has a gap and is a boundary", rec.child);
+            }
         }
     }
 
-    /// The runs of a cold pass that go on with an earlier run of their box, each with the
-    /// serial it shares: the pass's own run `serial`, and those of the boxes below.
+    /// What `Shared` holds for a pass that counted on from `base`. `own` is the pass's own run
+    /// and the serial it shares.
     #[inline(never)]
-    fn shared_runs(&self, records: &[ColdObs], serial: u64, joins: u64) -> Vec<(u64, u64)> {
-        let mut shared = alloc::vec![(serial, joins)];
+    fn shared_runs(&self, records: &[ColdObs], base: u64, own: Option<(u64, u64)>) -> Vec<u64> {
+        let at = |run: u64| run.checked_sub(base + 1).map(|at| at as usize);
+        let mut shared = alloc::vec![0; (self.state.pass_serial - base) as usize];
+        if let Some((at, joins)) = own.and_then(|(run, joins)| Some((at(run)?, joins))) {
+            shared[at] = joins;
+        }
         // A box's answer is recorded after what it asked.
         for rec in records.iter().rev() {
-            let Some(run) = rec.child_run else { continue };
-            let Some(&(_, joins)) = shared.iter().find(|r| r.0 == rec.parent_run) else {
+            let Some(run) = rec.child_run.and_then(|run| at(run.get())) else {
                 continue;
             };
+            let joins = at(rec.parent_run).map(|at| shared[at]);
+            // A caller that shares nothing holds only what stands.
+            if joins == Some(0)
+                && (self.state.caches.observation(&rec.child)).is_none_or(|o| o.standing == 0)
+            {
+                continue;
+            }
+            let joins = joins.filter(|&run| run != 0);
             let caller = Caller {
                 node: rec.parent,
                 solver: rec.parent_solver,
                 epoch: self.tree.epoch(rec.parent),
-                run: joins,
-                joined: true,
+                run: joins.unwrap_or(rec.parent_run),
+                joined: joins.is_some(),
+                earlier: joins.is_some_and(|run| run <= self.state.txn.run_before),
                 measuring: false,
             };
             if let Some(joins) = self.state.joins(rec.child, &caller) {
-                shared.push((run, joins));
+                shared[run] = joins;
             }
         }
         shared
@@ -764,18 +876,19 @@ impl<T: LayoutTree> Asking<'_, T> {
             && budget.remaining > 1
             && match input {
                 CacheInput::Box(CacheKind::Layout, ..) => {
-                    !self.state.patched_live.contains_key(&q.node)
+                    !self.state.patched_live.contains_key(&q.node) || !self.leaves_gaps(q.node)
                 }
                 _ => false,
             };
-        let any_patched = self.state.any_patched_descendant || !self.state.patched_live.is_empty();
+        let any_patched = !self.state.deferred.follows()
+            && (self.state.any_patched_descendant || !self.state.patched_live.is_empty());
         let whole = !work.record_observations && !any_patched && budget.remaining >= UNBOUNDED;
         let prev_for_node = if record_tx_cold {
             self.state
                 .caches
                 .observation(&q.node)
                 .and_then(|o| o.accepted())
-        } else if work.dirty_prev.is_empty() {
+        } else {
             // Asked again in a run that records nothing, a box reuses what its last answer can.
             whole
                 .then(|| {
@@ -785,13 +898,9 @@ impl<T: LayoutTree> Asking<'_, T> {
                         .latest_layout(self.tree.epoch(q.node))
                 })
                 .flatten()
-        } else {
-            work.dirty_prev
-                .iter()
-                .find(|(n, _)| *n == q.node)
-                .map(|(_, id)| *id)
         };
         let allow_cold = self.state.builtin_solvers[slot] == 2
+            && work.cold_depth > 0
             && (!work.record_observations || record_tx_cold)
             && (matches!(q.kind, QuestionKind::Intrinsic(_))
                 || !work.cold_declined.contains(&q.node));
@@ -865,93 +974,14 @@ impl<T: LayoutTree> Asking<'_, T> {
         });
         self.state.leaf_memos = leaf_memos;
         work.intrinsic_memos = intrinsic_memos;
-        if used_cold {
-            work.used_cold = true;
-        } else {
+        if !used_cold {
             work.cold_obs.clear();
         }
         inline_res
     }
 
-    #[cold]
-    #[inline(never)]
-    fn seed_caches_along_dirty_path(
-        &mut self,
-        root_frag: FragmentId,
-        seed_caches: bool,
-        dirty_prev: &mut Vec<(NodeKey, FragmentId)>,
-    ) {
-        let mut stack = Vec::with_capacity(8);
-        let mut children = Vec::new();
-        stack.push(root_frag);
-        while let Some(fid) = stack.pop() {
-            children.clear();
-            self.state.arena.with(fid, |f| {
-                children.extend(f.children.iter().map(|c| c.fragment));
-            });
-            for &cid in &children {
-                let (cnode, cspace, cepoch, cprov, has_children) =
-                    self.state.arena.with(cid, |f| {
-                        (
-                            f.node,
-                            f.key.0,
-                            f.key.1,
-                            f.provisional,
-                            !f.children.is_empty(),
-                        )
-                    });
-                if !self.tree.contains(cnode) || cprov.is_some() || cspace == SpaceId::default() {
-                    continue;
-                }
-                if self.tree.epoch(cnode) != cepoch {
-                    if has_children {
-                        if dirty_prev.len() < 64 {
-                            dirty_prev.push((cnode, cid));
-                        }
-                        stack.push(cid);
-                    }
-                    continue;
-                }
-                if !seed_caches {
-                    continue;
-                }
-                let cs = self.tree.style(cnode);
-                if cs.position == Position::Sticky || cs.establishes_columns() {
-                    continue;
-                }
-                let solver = match cs.display {
-                    Display::Flex | Display::InlineFlex => Solver::Flex,
-                    Display::Grid
-                    | Display::InlineGrid
-                    | Display::GridLanes
-                    | Display::InlineGridLanes => Solver::Grid,
-                    Display::Block => Solver::Block,
-                    _ => continue,
-                };
-                let cache = self.state.caches.cache_for(&self.state.arena, cnode);
-                if cache
-                    .lookup(solver, CacheKind::Layout, (cspace, cepoch))
-                    .is_none()
-                {
-                    cache.store(solver, CacheKind::Layout, cid);
-                }
-            }
-        }
-    }
-
-    #[inline]
-    pub(crate) fn tx_root_cold_ok(&self, work: &Work, q: &Question, input: CacheInput) -> bool {
-        !work.record_observations
-            || (q.solver == Solver::Grid
-                && matches!(
-                    input,
-                    CacheInput::Box(CacheKind::Layout | CacheKind::Measure, ..)
-                )
-                && !self.state.patched_live.contains_key(&q.node)
-                && (self.state.bookmarks.get(&q.node).is_none()
-                    || self.tree.style(q.node).display.is_grid_lanes()))
-    }
-
+    /// Tries the fast path on a root that `LayoutJob::start` asked without a budget. `None`
+    /// leaves its frame on the stack.
     #[inline(never)]
     pub(crate) fn try_root_cold(
         &mut self,
@@ -962,126 +992,18 @@ impl<T: LayoutTree> Asking<'_, T> {
         if !self.registry.is_default() || budget.remaining <= 1 {
             return None;
         }
+        let top = w.stack.last()?;
+        let (node, solver, input) = (top.node, top.solver_id, top.input);
+        let q = Question { solver, node, kind };
+        let answer = match self.try_ask_inline(w, &q, input, budget)? {
+            Ok(answer) => answer,
+            // The refusal releases what the frame holds.
+            Err(refusal) => return Some(Err(refusal)),
+        };
         let top = w.stack.pop()?;
-        let is_tx_grid_box = w.record_observations
-            && top.solver_id == Solver::Grid
-            && matches!(
-                top.input,
-                CacheInput::Box(CacheKind::Layout | CacheKind::Measure, ..)
-            )
-            && !self.state.patched_live.contains_key(&top.node);
-        let record_tx_cold =
-            is_tx_grid_box && matches!(top.input, CacheInput::Box(CacheKind::Layout, ..));
-        if (w.record_observations && !is_tx_grid_box)
-            || top.provisional.is_some()
-            || !top.solver.allows_cold_inline_dispatch()
-        {
-            w.stack.push(top);
-            return None;
-        }
-        let key = match top.input {
-            CacheInput::Box(_, s, e) => Some((s, e)),
-            _ => None,
-        };
-        let prev_root = if is_tx_grid_box {
-            self.state
-                .caches
-                .observation(&top.node)
-                .and_then(|o| o.accepted())
-        } else if !self.state.txn.active && !self.state.any_patched_descendant {
-            self.state
-                .accepted
-                .filter(|&p| self.state.arena.with(p, |f| f.node == top.node))
-        } else {
-            None
-        };
-        if record_tx_cold {
-            w.cold_obs.reset(self.state.pass_serial);
-        } else {
-            w.cold_obs.clear();
-        }
-        let any_patched = self.state.any_patched_descendant || !self.state.patched_live.is_empty();
-        let arena = self.state.arena.clone();
-        let ctx = StepContext {
-            prior: None,
-            tree: self.tree,
-            arena: &arena,
-            node: top.node,
-            key,
-            child: None,
-            child_proof: None,
-            provisional: top.provisional,
-            shaping: &[],
-            inline_cache: None,
-        };
-        let mut leaf_memos = core::mem::take(&mut self.state.leaf_memos);
-        let mut intrinsic_memos = core::mem::take(&mut w.intrinsic_memos);
-        let mut cold = ColdContext {
-            leaf_memos: &mut leaf_memos,
-            intrinsic_memos: &mut intrinsic_memos,
-            prev: prev_root,
-            transient_decline: false,
-            recording: record_tx_cold,
-            patches: is_tx_grid_box && any_patched,
-            bookmarks: is_tx_grid_box,
-            registry: self.registry,
-            state: self.state,
-            work: w,
-            general: None,
-            general_held: false,
-            answers_taken: 0,
-            prev_holds_taken: !record_tx_cold,
-            prev_of_this_run: false,
-        };
-        let res = top
-            .solver
-            .try_answer_cold_inline(&kind, &ctx, &mut cold, budget);
-        self.state.leaf_memos = leaf_memos;
-        w.intrinsic_memos = intrinsic_memos;
-        match res {
-            Some(Ok(answer)) => {
-                w.used_cold = true;
-                w.recycle_frame(top.solver_id, top.solver);
-                self.finish_inline_answer(
-                    w,
-                    top.caller.as_ref(),
-                    top.node,
-                    top.solver_id,
-                    top.input,
-                    answer,
-                );
-                Some(Ok(()))
-            }
-            Some(Err(e)) => {
-                w.cold_obs.clear();
-                if let CacheInput::Box(_, id, _) = top.input {
-                    self.state.arena.release_space(id);
-                }
-                Some(Err(e))
-            }
-            None => {
-                w.cold_obs.clear();
-                if budget.remaining > 1 {
-                    w.cold_declined.insert(top.node);
-                }
-                if !is_tx_grid_box {
-                    if let Some(prev) = prev_root {
-                        let (prev_space, prev_epoch) =
-                            self.state.arena.with(prev, |f| (f.key.0, f.key.1));
-                        if key.is_some_and(|(s, e)| s == prev_space && e != prev_epoch) {
-                            w.warm_same_space = true;
-                            let seed_caches = self.state.last_layout_used_cold;
-                            self.seed_caches_along_dirty_path(prev, seed_caches, &mut w.dirty_prev);
-                            if seed_caches {
-                                self.state.last_layout_used_cold = false;
-                            }
-                        }
-                    }
-                }
-                w.stack.push(top);
-                None
-            }
-        }
+        w.recycle_frame(solver, top.solver);
+        self.finish_inline_answer(w, top.caller.as_ref(), node, solver, input, answer);
+        Some(Ok(()))
     }
 
     #[inline(never)]
@@ -1118,7 +1040,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     !self.state.txn.active && !work.record_observations,
                 );
                 if work.record_observations {
-                    let serial = self.drain_cold_observations(work, kind, joins);
+                    let serial = self.drain_cold_observations(work, (id, kind), joins);
                     if work.stack.is_empty() {
                         self.state.last_root_run_serial = serial;
                     } else {

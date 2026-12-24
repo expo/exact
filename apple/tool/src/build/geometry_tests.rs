@@ -51,10 +51,10 @@ component App
         assert_eq!(selection::viewport(&plan), needs_insets);
         assert_eq!(selection::appkit_viewport(&plan), needs_insets);
         assert_eq!(owner_policy(&plan).enabled, needs_insets);
-        assert!(!owner_policy(&plan).inset_padding);
-        assert!(!owner_policy(&plan).regions);
+        assert!(!owner_policy(&plan).insets.padding);
+        assert!(!owner_policy(&plan).insets.regions);
         let margins = contract::compile(&source.replace("safeArea:", "layoutMargins:")).unwrap();
-        assert_eq!(owner_policy(&margins).regions, needs_insets);
+        assert_eq!(owner_policy(&margins).insets.regions, needs_insets);
     }
 }
 
@@ -79,9 +79,9 @@ component App
             contract::compile(&source.replace("FIRST", first).replace("SECOND", second)).unwrap();
         let fixed = owner_policy(&plan);
         let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
-        assert!(fixed.enabled && fixed.regions && fixed.reserved);
+        assert!(fixed.enabled && fixed.insets.regions && fixed.insets.reserved);
         assert!(loaded.controller && loaded.regions && loaded.reserved);
-        assert!(!fixed.view_geometry && !fixed.inset_padding && !loaded.padding);
+        assert!(!fixed.view_geometry && !fixed.insets.padding && !loaded.padding);
     }
 }
 
@@ -102,7 +102,7 @@ component App
     .unwrap();
     assert!(owner_policy(&plan).chain);
     assert!(owner_policy(&plan).enabled);
-    assert!(!owner_policy(&plan).regions);
+    assert!(!owner_policy(&plan).insets.regions);
     assert_eq!(selection::appkit_window_insets(&plan), (true, true));
     let plain = contract::compile("component App\n  view\n    text \"Plain\"\n").unwrap();
     assert!(!owner_policy(&plain).chain);
@@ -162,7 +162,7 @@ component App
         assert_eq!(out.contains("KeyboardHost.keyboardGuide(in:"), followed);
         assert_eq!(out.contains("activeWhenNearEdge:"), tracking, "{field}");
         assert_eq!(out.contains("activeWhenAwayFrom:"), tracking, "{field}");
-        assert!(!policy.regions && !policy.chain && !policy.inset_padding);
+        assert!(!policy.insets.regions && !policy.chain && !policy.insets.padding);
     }
 }
 
@@ -309,7 +309,7 @@ component App
         assert_eq!(policy.sidebar, sidebar);
         assert!(!policy.bar_width);
         assert!(!policy.chain);
-        assert!(!policy.owner_keyboard && !policy.regions && !policy.inset_padding);
+        assert!(!policy.owner_keyboard && !policy.insets.regions && !policy.insets.padding);
         assert!(!selection::native_chain(&plan));
         assert_eq!(selection::appkit_window_insets(&plan), (false, false));
     }
@@ -349,6 +349,9 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
             hooks.emit(&mut out);
             for entry in [
                 "exact_session_reads_native_hierarchy",
+                "func wantsReserved(_ view: SessionView) -> Bool { loadedRoutes(view)?.insets.reserved == true }",
+                "func usesOwnerRegions(_ view: SessionView) -> Bool { loadedRoutes(view)?.insets.regions == true }",
+                "func usesScrollPadding(_ view: SessionView) -> Bool { loadedRoutes(view)?.insets.padding == true }",
                 "route != 0 && usesLoadedOwners(view)",
                 "func usesOwnerViewport(_ view: SessionView) -> Bool { usesLoadedOwners(view, routed: true) }",
                 "func usesScrollTerms(_ view: SessionView) -> Bool { usesLoadedOwners(view) }",
@@ -403,7 +406,7 @@ component App
         let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
         assert!(loaded.controller, "{field}");
         assert_eq!(loaded.regions, regions, "{field}");
-        assert_eq!(owner_policy(&plan).regions, regions, "{field}");
+        assert_eq!(owner_policy(&plan).insets.regions, regions, "{field}");
         let hooks = crate::build::swift_hooks::SwiftHooks {
             owner: owner_policy(&plan),
             viewport: true,
@@ -641,7 +644,7 @@ component App
     let policy = owner_policy(&plan);
     assert!(policy.enabled && policy.bar_width && policy.samples_bands());
     assert!(!policy.chain && !policy.sidebar && !policy.keyboard_guide);
-    assert!(!policy.regions && !policy.inset_padding);
+    assert!(!policy.insets.regions && !policy.insets.padding);
 }
 
 #[test]
@@ -661,7 +664,7 @@ component App
         let policy = owner_policy(&plan);
         assert!(policy.enabled && policy.bar_width && policy.samples_bands());
         assert!(!policy.chain && !policy.sidebar && !policy.keyboard_guide);
-        assert!(!policy.regions && !policy.inset_padding);
+        assert!(!policy.insets.regions && !policy.insets.padding);
     }
 }
 
@@ -679,8 +682,8 @@ component App
 "#;
         let plan = contract::compile(&source.replace("SPACE", space)).unwrap();
         let policy = owner_policy(&plan);
-        assert!(policy.enabled && policy.inset_padding);
-        assert!(policy.view_geometry && policy.regions);
+        assert!(policy.enabled && policy.insets.padding);
+        assert!(policy.view_geometry && policy.insets.regions);
         assert!(!policy.chain && !policy.bar_width && !policy.keyboard_guide);
         assert_eq!(selection::appkit_window_insets(&plan), expected);
     }
@@ -780,10 +783,10 @@ component App
             if enabled { ", regions: Region[]?" } else { "" },
         );
         let policy = owner_policy(&contract::compile(&source).unwrap());
-        assert_eq!(policy.reserved, enabled);
+        assert_eq!(policy.insets.reserved, enabled);
         assert_eq!(policy.samples_bands(), enabled);
         assert_eq!(policy.enabled, enabled);
-        assert!(!policy.chain && !policy.keyboard_guide && !policy.regions);
+        assert!(!policy.chain && !policy.keyboard_guide && !policy.insets.regions);
     }
 }
 
@@ -829,4 +832,88 @@ component App:
     ).unwrap();
     assert!(!owner_policy(&standalone).reports_owners());
     assert!(!exact_apple_session::inset_readers::inset_readers(&standalone).controller);
+}
+
+#[test]
+fn split_collapsed_is_checked_before_linking_and_again_at_load() {
+    use exact_core_link::{
+        dynamic, emit_android, emit_appkit, emit_appkit_development, emit_uikit,
+        emit_uikit_development,
+    };
+    use exact_core_plan::{Admitted, StyleColumn};
+    use exact_plan::Plan;
+
+    let source = r#"
+routes nav:
+  home "/" split width=300:
+    item "/item"
+component App:
+  state name = "home"
+  view:
+    text `${splitCollapsed(nav, "home")}`
+"#;
+    let query = r#"splitCollapsed(nav, "home")"#;
+    for bad in [
+        r#"nav, "item""#,
+        r#"nav, "missing""#,
+        "nav, name",
+        r#"name, "home""#,
+    ] {
+        let err = contract::compile(&source.replace(query, &format!("splitCollapsed({bad})")))
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("splitCollapsed"), "{err}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.example.inbox","name":"Inbox"}}"#,
+    )
+    .unwrap();
+    let preflight = |src: &str| {
+        std::fs::write(app.join("app.contract"), src).unwrap();
+        crate::build::resident::Resident::preflight("inbox", app)
+    };
+    let nonreader = source.replace(query, "true");
+    preflight(&nonreader).unwrap();
+    let err = preflight(source).unwrap_err().to_string();
+    assert!(
+        err.contains("splitCollapsed") && err.contains("standalone"),
+        "{err}"
+    );
+    let plain = contract::compile(&nonreader).unwrap();
+    let reader = contract::compile(source).unwrap();
+    let plan = Plan::decode(&reader.encode()).unwrap();
+    assert!(plain.resources.is_empty());
+    assert_eq!(plan.resources.len(), 1);
+    for emit in [
+        emit_uikit,
+        emit_appkit,
+        emit_uikit_development,
+        emit_appkit_development,
+    ] {
+        for (p, reads) in [(&plain, false), (&plan, true)] {
+            let links = emit(p, false, false, true, false).unwrap();
+            assert_eq!(links.contains(".with_split_reads()"), reads);
+        }
+    }
+    assert_eq!(emit_android(&plan).unwrap_err(), Plan::SPLIT_REMEDY);
+    for host in contract::MODULE_TARGETS {
+        let result =
+            contract::check_plan_target(&plan, host, None, std::path::Path::new("app.contract"));
+        match *host {
+            "ios" | "macos" | "linux" | "windows" | "web" => result.unwrap(),
+            _ => assert_eq!(result.unwrap_err()[0].message, Plan::SPLIT_REMEDY),
+        }
+    }
+    let load = |p: &Plan, links| Admitted::<true, { u32::MAX }>::new(p, links).is_ok();
+    let links = dynamic(StyleColumn::Ios);
+    assert!(load(&plain, links));
+    assert!(!load(&plan, links));
+    let selected = exact_core_link::split_readers(links, false);
+    assert!(load(&plan, selected));
+    let mut invalid = plan;
+    invalid.route_splits.clear();
+    assert!(!load(&invalid, selected));
 }

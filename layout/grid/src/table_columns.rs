@@ -104,6 +104,10 @@ impl TableColumns {
     }
 
     pub fn caption(&mut self, min: LayoutUnit) {
+        // A caption alone spans one implicit track. No cell starts it.
+        if let [only] = self.columns.as_mut_slice() {
+            only.starts = true;
+        }
         self.floor = self.floor.max(min);
     }
 
@@ -191,7 +195,7 @@ fn spread(columns: &mut [Column], cell: &CellWidths, gap: i64) {
             });
         }
     }
-    let least = fit(columns, cell.min - gaps, cell.sized);
+    let least = fit(columns, cell.min - gaps, true);
     for (column, min) in columns.iter_mut().zip(least) {
         column.min = column.min.max(min);
     }

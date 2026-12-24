@@ -4,7 +4,8 @@
 extern crate alloc;
 
 #[cfg(exact_core_no_std)]
-pub(crate) mod no_std_prelude {
+#[doc(hidden)]
+pub mod no_std_prelude {
     pub use alloc::{
         borrow::ToOwned,
         boxed::Box,
@@ -79,7 +80,8 @@ mod cold_absolute;
 mod cold_child;
 pub use cold_absolute::{AbsoluteBox, AbsoluteParent};
 pub use cold_child::{
-    border_box, childless_needs_tracks, rect_fits_in_box, sized_by_tracks, ChildSummary,
+    border_box, childless_needs_tracks, leaf_baseline, rect_fits_in_box, sized_by_tracks,
+    ChildSummary,
 };
 pub mod fragment;
 mod host;

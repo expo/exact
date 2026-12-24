@@ -248,12 +248,21 @@ impl ConstraintSpace {
         self.normalize_for(deps, SubtreeHints::UNPROVEN)
     }
 
+    /// Whether the box sets the width that percentages inside it refer to, and reads no
+    /// percentage of its container's to do so.
+    #[inline(always)]
+    fn own_box_reads_no_inline_basis(&self, hints: SubtreeHints) -> bool {
+        if self.fixed[0].is_some() {
+            hints.node_no_inline_basis_at_given_width()
+        } else {
+            hints.node_fixed_px_inline() && !self.ignore_own_size[0]
+        }
+    }
+
     #[inline]
     pub fn normalize_in_place(&mut self, deps: &SubtreeDeps, hints: SubtreeHints) {
         if !deps.reads_basis(0, self.orthogonal_flow)
-            || (hints.node_no_own_inline_basis()
-                && (self.fixed[0].is_some()
-                    || (hints.node_fixed_px_inline() && !self.ignore_own_size[0]))
+            || (self.own_box_reads_no_inline_basis(hints)
                 && self.fragmentainer.is_none()
                 && self.writing.mode == WritingMode::HorizontalTb)
         {
@@ -286,6 +295,23 @@ impl ConstraintSpace {
         if self.exclusions.is_none() && self.clearance_floor.is_none() && deps.clearance == 0 {
             self.bfc_offset = None;
         }
+    }
+
+    /// Whether `self`, a space some box was laid out in, is `asked` normalized for that box.
+    /// Normalizing keeps every fixed size and can only change `available[0]` to max-content,
+    /// so in a resize the width alone mostly answers.
+    #[inline(always)]
+    pub fn answers(&self, asked: &Self, info: &crate::style::NodeInfo<'_>) -> bool {
+        let same_width = self.fixed[0] == asked.fixed[0]
+            && (self.available[0] == asked.available[0]
+                || self.available[0] == Available::MaxContent);
+        debug_assert!(same_width || !self.is_normal_form_of(asked, info));
+        same_width && self.is_normal_form_of(asked, info)
+    }
+
+    #[inline(never)]
+    fn is_normal_form_of(&self, asked: &Self, info: &crate::style::NodeInfo<'_>) -> bool {
+        *self == asked.normalize_for(info.deps, info.hints)
     }
 
     #[inline]
@@ -431,10 +457,7 @@ impl ConstraintSpace {
         }
         let horiz = self.writing.mode == WritingMode::HorizontalTb;
         let p0 = if !deps.reads_basis(0, false)
-            || (hints.node_no_own_inline_basis()
-                && (self.fixed[0].is_some()
-                    || (hints.node_fixed_px_inline() && !self.ignore_own_size[0]))
-                && horiz)
+            || (self.own_box_reads_no_inline_basis(hints) && horiz)
         {
             None
         } else {
@@ -517,6 +540,11 @@ pub struct ExclusionRect {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ExclusionSpace {
     pub rects: Box<[ExclusionRect]>,
+    /// Block offset in the shared formatting context from which lines
+    /// and boxes reuse float bands. `None` means no query has needed a
+    /// band. `LayoutUnit::MIN` retains every float. This offset is part
+    /// of the intern key because identical rectangles can yield different gaps.
+    pub bands_from: Option<LayoutUnit>,
 }
 
 fn remove_interned(
@@ -640,7 +668,7 @@ impl Default for SpaceInterner {
         Self {
             next: 0,
             by_value: HashTable::new(),
-            values: Pages::with_first_page_capacity(64),
+            values: Pages::dense(),
             recent: [(0, EMPTY_SPACE_SLOT); RECENT_SPACES],
             last_id: EMPTY_SPACE_SLOT,
             last_compact: RARE_COMPACT,
@@ -786,10 +814,6 @@ impl SpaceInterner {
         make: impl FnOnce() -> SpaceEntry,
     ) -> SpaceId {
         let values = &mut self.values;
-        if self.by_value.len() == 1 && self.by_value.capacity() < 64 {
-            self.by_value
-                .reserve(64, |&id| values.get(&id).expect("unknown space").hash);
-        }
         let sid = match self.by_value.entry(
             hash,
             |&id| values.get(&id).is_some_and(|e| e.hash == hash && eq(e)),
@@ -803,11 +827,16 @@ impl SpaceInterner {
             Entry::Vacant(vac) => {
                 let id = self.next;
                 self.next = id.checked_add(1).expect("interner exhausted");
-                values.insert_fresh(id, make());
+                values.insert_fresh_with(id, make);
                 vac.insert(id);
                 SpaceId(id)
             }
         };
+        // The 8th space makes room for a screen's, instead of at every doubling.
+        if self.by_value.len() == 7 && self.by_value.capacity() == 7 {
+            self.by_value
+                .reserve(64, |&id| values.get(&id).expect("unknown space").hash);
+        }
         self.recent[slot] = (hash, sid);
         sid
     }
@@ -863,32 +892,29 @@ impl SpaceInterner {
             self.values.get(other).expect("unknown space").hash
         });
     }
-    #[inline]
+    /// Whether that was the last reference. Public for tests.
     pub fn release(&mut self, id: SpaceId) -> bool {
-        let entry = self.values.get_mut(&id.0).expect("unknown space");
-        entry.refs -= 1;
-        if entry.refs > 0 {
-            return false;
-        }
-        let entry = self.values.remove(&id.0).unwrap();
-        self.remove_key(id, entry.hash);
-        true
+        self.release_edges(id);
+        self.get(id).is_none()
     }
     #[inline]
     pub fn release_edges(
         &mut self,
         id: SpaceId,
     ) -> (Option<ExclusionSpaceId>, Option<BreakTokenId>) {
-        let entry = self.values.get_mut(&id.0).expect("unknown space");
-        let edges = if (entry.compact[0] & RARE_COMPACT_BIT) != 0 {
-            (entry.value.exclusions, entry.value.incoming_break)
-        } else {
-            (None, None)
-        };
-        entry.refs -= 1;
-        if entry.refs == 0 {
-            let entry = self.values.remove(&id.0).unwrap();
-            self.remove_key(id, entry.hash);
+        let mut edges = (None, None);
+        let hash = self.values.vacate(&id.0, |slot| {
+            let entry = slot.as_mut().expect("unknown space");
+            if (entry.compact[0] & RARE_COMPACT_BIT) != 0 {
+                edges = (entry.value.exclusions, entry.value.incoming_break);
+            }
+            entry.refs -= 1;
+            let hash = (entry.refs == 0).then_some(entry.hash)?;
+            *slot = None;
+            Some(hash)
+        });
+        if let Some(hash) = hash {
+            self.remove_key(id, hash);
         }
         edges
     }

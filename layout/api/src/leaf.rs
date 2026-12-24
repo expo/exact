@@ -37,6 +37,15 @@ impl LeafSizing {
     pub fn is_replaced(self) -> bool {
         matches!(self, Self::Replaced { .. })
     }
+
+    pub(crate) fn ratio_from_host(self) -> bool {
+        matches!(
+            self,
+            Self::Replaced {
+                ratio_from_host: true
+            }
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +59,9 @@ pub enum LeafFailure {
 pub struct LeafMetrics {
     pub size: [U; 2],
     pub has_natural_size: bool,
+    /// Whether a percentage width resolves against zero in the least contribution (CSS Sizing 3
+    /// §5.2.2), as a text field's does.
+    pub compresses: bool,
     pub contributions: [MinMaxSizes; 2],
     pub ratio: Option<f64>,
     pub baseline: Option<U>,
@@ -102,6 +114,7 @@ impl LeafMetrics {
         Self {
             size,
             has_natural_size: true,
+            compresses: false,
             contributions: size.map(MinMaxSizes::fixed),
             ratio: None,
             baseline: None,
@@ -109,11 +122,35 @@ impl LeafMetrics {
         }
     }
 
-    /// Whether lines reach past the box. One within a unit of its offer fits.
+    #[cold]
+    fn compress(&mut self, tree: &dyn LayoutTree, node: NodeKey) {
+        let (style, calc) = (tree.style(node), tree.calc_table());
+        let width = resolve_length(style.size[0], Some(ZERO), calc);
+        let edges = box_edges(style, Some(ZERO), calc);
+        if let (true, Ok(Some(width)), Ok([edges, _])) =
+            (style.size[0].reads_basis(calc), width, edges)
+        {
+            let widths = &mut self.contributions[0];
+            widths.min_content = style.box_sizing.border_size(width, edges) - edges;
+            widths.max_content = widths.max_content.max(widths.min_content);
+        }
+    }
+
+    /// How far the lines reach across. One within a unit of its offer fits.
+    #[inline]
+    fn reach(&self) -> U {
+        let past = self.widest_line > self.size[0] + U::from_raw(1);
+        if past {
+            self.widest_line
+        } else {
+            self.size[0]
+        }
+    }
+
+    /// Whether lines reach past the box.
     #[inline]
     fn overflows(&self) -> bool {
-        self.widest_line > self.size[0] + U::from_raw(1)
-            || self.contributions[1].max_content > self.size[1]
+        self.reach() > self.size[0] || self.contributions[1].max_content > self.size[1]
     }
 
     fn cacheable(&self, width: Option<U>) -> bool {
@@ -317,7 +354,9 @@ impl SimpleTree {
             .set(node, source.map(Some));
         if was != present {
             self.set_node_has_leaf(node, present);
-            self.refresh_node_flags(node, None);
+            if !present {
+                self.refresh_node_flags(node, None);
+            }
         }
         if was != present || old_final != new_final {
             self.bump_natural_gen();
@@ -373,21 +412,15 @@ pub(crate) fn apply_block_offer(
     {
         return Ok(());
     }
-    let fills = match style.leaf_sizing {
-        LeafSizing::Block { .. } => {
-            space.ignore_own_size[0]
-                || resolve_length(style.size[0], space.percent_basis[0], tree.calc_table())?
-                    .is_none()
-        }
-        LeafSizing::BlockText => {
-            // An aligned box with a keyword limit fits its content instead.
-            let fits = space.auto_inline == AutoInline::FitContent && style.has_intrinsic_bounds(0);
-            !fits
-                && !space.ignore_own_size[0]
-                && resolve_length(style.size[0], space.percent_basis[0], tree.calc_table())?
-                    .is_none()
-        }
-        _ => false,
+    let calc = tree.calc_table();
+    let automatic = resolve_length(style.size[0], space.percent_basis[0], calc)?.is_none();
+    let ignored = space.ignore_own_size[0];
+    let fills = if style.leaf_sizing == LeafSizing::BlockText {
+        // An aligned box with a keyword limit fits its content instead.
+        let fits = space.auto_inline == AutoInline::FitContent && style.has_intrinsic_bounds(0);
+        automatic && !ignored && !fits
+    } else {
+        automatic || ignored
     };
     if fills && fills_block(tree, node, style) {
         space.fixed[0] = Some((width, Definite(true)));
@@ -397,10 +430,18 @@ pub(crate) fn apply_block_offer(
 
 /// Whether a leaf's automatic inline size fills its offer, as a block's does in block flow.
 fn fills_block(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
-    (style.leaf_sizing != LeafSizing::BlockText || style.float == FloatSide::None)
-        && tree
-            .parent(node)
-            .is_none_or(|p| matches!(tree.style(p).display, Display::Block | Display::InlineBlock))
+    let can_fill = match style.leaf_sizing {
+        LeafSizing::BlockText => style.float == FloatSide::None,
+        LeafSizing::Block { .. } => true,
+        _ => false,
+    };
+    can_fill
+        && tree.parent(node).is_none_or(|p| {
+            matches!(
+                tree.style(p).display,
+                Display::Block | Display::FlowRoot | Display::InlineBlock
+            )
+        })
 }
 
 pub(crate) fn frame(kind: &QuestionKind, source: Option<Source>) -> Box<dyn SolverFrame> {
@@ -464,7 +505,7 @@ fn read_memoized_miss(
 
 /// Whether lines that reach past the box show there.
 #[cold]
-fn shows_overflow(source: &dyn MeasureLeaf, tree: &dyn LayoutTree, node: NodeKey) -> bool {
+pub fn shows_overflow(source: &dyn MeasureLeaf, tree: &dyn LayoutTree, node: NodeKey) -> bool {
     source.text_can_overflow() && tree.style(node).overflow.contains(&Overflow::Visible)
 }
 
@@ -501,18 +542,18 @@ pub fn measure_leaf_cached(
         .get(&node)
         .filter(|m| m.epoch == epoch && m.env == env)
         .and_then(|m| lookup_memo(m, Some(src), known, false));
-    let m = hit.or_else(|| {
-        let m = src.measure(known).ok().filter(|m| m.cacheable(known[0]))?;
-        if m.overflows() && shows_overflow(src, tree, node) {
-            return None;
+    let fits = |m: &LeafMetrics| !(m.overflows() && shows_overflow(src, tree, node));
+    let measure = || {
+        let mut m = src.measure(known).ok()?;
+        if m.compresses {
+            m.compress(tree, node);
         }
+        let m = Some(m).filter(|m| m.cacheable(known[0]) && fits(m))?;
         let inv = known[0].and_then(|_| invariant_from(src, tree, node, m.widest_line));
         record_memo(leaf_memos.current(node, epoch, env), known, &m, inv);
         Some(m)
-    })?;
-    if m.overflows() && shows_overflow(src, tree, node) {
-        return None;
-    }
+    };
+    let m = hit.or_else(measure).filter(fits)?;
     Some((
         known[0].unwrap_or(m.contributions[0].min_content),
         known[0].unwrap_or(m.contributions[0].max_content),
@@ -587,18 +628,13 @@ impl LeafConstraints {
         let resolve_axis = |values: [LengthValue; 2]| -> Result<_, UnitDiagnostic> {
             let mut out = [None; 2];
             for a in 0..2 {
-                if values[a].is_stretch() {
-                    out[a] = space
-                        .border_size(style, a, values[a], edges[a], calc)?
-                        .map(|v| v - edges[a]);
-                } else if values[a] != LengthValue::Auto {
-                    let inset = match style.box_sizing {
-                        BoxSizing::ContentBox => style.gutter_extent(a),
-                        BoxSizing::BorderBox => edges[a],
-                    };
-                    out[a] = resolve_length(values[a], space.percent_basis[a], calc)?
-                        .map(|v| (v - inset).max(ZERO));
-                }
+                let size = if values[a].is_stretch() {
+                    space.border_size(style, a, values[a], edges[a], calc)?
+                } else {
+                    resolve_length(values[a], space.percent_basis[a], calc)?
+                        .map(|v| style.specified_border_size(v, a, edges[a]))
+                };
+                out[a] = size.map(|v| v - edges[a]);
             }
             Ok(out)
         };
@@ -624,10 +660,7 @@ impl LeafConstraints {
         };
         if intrinsic_query && style.leaf_sizing.is_replaced() && space.percent_basis[0].is_none() {
             if let Some(v) = resolve_length(style.min_size[0], Some(ZERO), calc)? {
-                min[0] = match style.box_sizing {
-                    BoxSizing::ContentBox => v.max(ZERO),
-                    BoxSizing::BorderBox => (v - edges[0]).max(ZERO),
-                };
+                min[0] = style.box_sizing.border_size(v, edges[0]) - edges[0];
             }
         }
         let mut max = if style.max_size == [LengthValue::Auto; 2] {
@@ -719,10 +752,11 @@ fn read_memoized(
     allow_definite_reuse: bool,
     memos: Option<&mut Pages<LeafMemo>>,
 ) -> Result<LeafMetrics, LayoutRefusal> {
-    let can_memo = !matches!(
-        ctx.tree.style(ctx.node).leaf_sizing,
-        LeafSizing::Block { .. }
-    ) && source.is_some_and(|s| s.natural_block_is_final());
+    let style = ctx.tree.style(ctx.node);
+    // A memo holds what the host said, which is not the size of a contained object.
+    let can_memo = !matches!(style.leaf_sizing, LeafSizing::Block { .. })
+        && source.is_some_and(|s| s.natural_block_is_final())
+        && contained_object(style).is_none();
     let Some(memos) = memos.filter(|_| can_memo) else {
         return read(source, ctx, known);
     };
@@ -752,23 +786,50 @@ fn read_em_block(
     Ok(answer)
 }
 
+/// The size overrides of a replaced object under size containment.
+#[inline]
+fn contained_object(style: &BoxStyle) -> Option<&SizeContainment> {
+    if !style.leaf_sizing.is_replaced() {
+        return None;
+    }
+    style.size_containment()
+}
+
 #[inline(never)]
 fn read(
     source: Option<&dyn MeasureLeaf>,
     ctx: &StepContext<'_>,
     known: [Option<U>; 2],
 ) -> Result<LeafMetrics, LayoutRefusal> {
-    if let LeafSizing::Block { em } = ctx.tree.style(ctx.node).leaf_sizing {
+    let style = ctx.tree.style(ctx.node);
+    if let LeafSizing::Block { em } = style.leaf_sizing {
         return read_em_block(em, ctx, known);
     }
-    let answer = source
+    // CSS Containment 2 §3.1 removes the object's natural ratio as well as
+    // its dimensions. The host is still asked, at the size this leaves, for
+    // the object's baseline.
+    let contained = contained_object(style)
+        .map(|size| {
+            let inner = [size.inline, size.block].map(|size| size.unwrap_or(ZERO));
+            LeafMetrics::fixed(inner).measure(known)
+        })
+        .transpose()
+        .map_err(LayoutRefusal::Leaf)?;
+    let known = contained.map_or(known, |object| object.size.map(Some));
+    let mut answer = source
         .ok_or(LeafFailure::Unavailable)
         .and_then(|source| source.measure(known))
         .map_err(LayoutRefusal::Leaf)?;
+    if answer.compresses {
+        answer.compress(ctx.tree, ctx.node);
+    }
     if !answer.valid(known) {
         return Err(LayoutRefusal::Leaf(LeafFailure::InvalidReply));
     }
-    Ok(answer)
+    Ok(contained.map_or(answer, |object| LeafMetrics {
+        baseline: answer.baseline,
+        ..object
+    }))
 }
 
 #[cold]
@@ -832,14 +893,8 @@ fn answer(
     let allow_definite_reuse = style.aspect_ratio.is_none()
         && !style.leaf_sizing.is_replaced()
         && !source.is_some_and(|source| source.text_can_overflow());
-    let authored = AspectRatio::preferred(style.aspect_ratio)?.filter(|_| {
-        !matches!(
-            style.leaf_sizing,
-            LeafSizing::Replaced {
-                ratio_from_host: true
-            }
-        )
-    });
+    let authored = AspectRatio::preferred(style.aspect_ratio)?
+        .filter(|_| !style.leaf_sizing.ratio_from_host());
     let replaced = style.leaf_sizing.is_replaced();
     let intrinsic_bounds = !space.ignore_own_bounds[0] && style.has_intrinsic_bounds(0);
     let probe = if replaced
@@ -1109,6 +1164,18 @@ fn answer_complex(
                 _ => None,
             };
             let sizes = match (axis, known[1 - axis]) {
+                (_, block) if has_ratio && !replaced => {
+                    let upper = match max[1] {
+                        U::MAX => U::MAX,
+                        max => transfer(1, max)?,
+                    };
+                    InlineTransfer {
+                        size: block.map(|v| transfer(1, v)).transpose()?,
+                        limits: [transfer(1, min[1])?, upper],
+                        content_minimum: style.ratio_can_grow_to_content(0),
+                    }
+                    .apply(answer.contributions[0])
+                }
                 (0, Some(block))
                     if has_ratio
                         && answer.has_natural_size
@@ -1163,11 +1230,11 @@ fn answer_complex(
             known[axis] = known[axis].map(|v| clamp_bounds(axis, min, max, v));
         }
     }
-    if has_ratio && style.leaf_sizing == LeafSizing::BlockText && !style.has_intrinsic_bounds(1) {
+    if has_ratio && !replaced {
         // The block solver's steps for a preferred ratio (CSS Sizing 4 §§5.1–5.2).
         let mut size = known;
         let mut grows = [false; 2];
-        if size == [None; 2] && !space.ignore_own_bounds[0] {
+        if size == [None; 2] && !space.ignore_own_size[0] {
             if style.min_size[1] != LengthValue::Auto {
                 min[0] = clamp_bounds(0, min, max, transfer(1, min[1])?);
             }
@@ -1207,10 +1274,12 @@ fn answer_complex(
             _ => least,
         };
         let mut measured = read(source, ctx, [Some(width), None])?;
-        let height = match size[1] {
+        let transferred = transfer(0, width)?;
+        let limited = space.fit_ratio_block(style, size[1], [min[1], max[1]], || Some(transferred));
+        let height = match limited.or(size[1]) {
             Some(height) => height,
             None => {
-                let height = clamp(1, transfer(0, width)?);
+                let height = clamp(1, transferred);
                 if space.ratio_block_grows_to_content(style) {
                     height.max(clamp(1, measured.size[1]))
                 } else {
@@ -1303,16 +1372,6 @@ fn answer_complex(
             size = size_for(revised[0], revised[1])?;
         }
     }
-    if matches!(
-        style.leaf_sizing,
-        LeafSizing::Intrinsic | LeafSizing::Button
-    ) && style.aspect_ratio.is_some()
-        && style.size[1] == LengthValue::Auto
-        && style.automatic_content_minimum(1)
-    {
-        let floor = clamp(1, answer.contributions[1].min_content) + edges[1];
-        size[1] = size[1].max(floor);
-    }
     let final_known = [0, 1].map(|a| Some(size[a] - edges[a]));
     if final_known.map(Option::unwrap) != measured.size {
         measured = read(source, ctx, final_known)?;
@@ -1333,7 +1392,7 @@ fn text_overflow(
     measured: &LeafMetrics,
 ) -> LayoutRect {
     let inset = style.padding_edge_inset();
-    let width = measured.widest_line.max(measured.size[0]);
+    let width = measured.reach();
     let text = LayoutSize {
         width,
         height: measured.contributions[1].max_content,

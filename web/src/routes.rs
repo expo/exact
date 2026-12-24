@@ -1,5 +1,6 @@
 //! Pattern documents and their URL projection (LLP 1172.011).
 use crate::control_emission::pick;
+pub(crate) use crate::control_emission::select_template;
 use crate::events::Template;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
 use crate::{
@@ -9,7 +10,7 @@ use crate::{
     plan::Plan,
     projection::{nodes, props, Page},
 };
-use exact_plan::{RenderPolicy, TypeKind};
+use exact_plan::{Plan as RawPlan, RenderPolicy, RoutesRow, TypeKind};
 use serde_json::json;
 use std::collections::BTreeSet;
 #[path = "route_codec.rs"]
@@ -27,10 +28,12 @@ mod fragments;
 #[path = "route_moves.rs"]
 mod moves;
 use crate::sanitize::wrap_fragment_href as fragment_href;
-pub(crate) use fragments::fragment_link;
+pub(crate) use fragments::{fragment_link, unmatched_link};
 pub(crate) use moves::{back_or_select, moves_router, operations, Operations};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
+#[path = "route_slide.rs"]
+pub(crate) mod slide;
 #[path = "route_split.rs"]
 pub(crate) mod split;
 
@@ -109,8 +112,43 @@ fn forward<T: Clone + Default>(
     Some(joins.is_empty())
 }
 
+/// The attributes of a link with a computed address, and whether the browser can have to open it.
+pub(crate) fn link(plan: &Plan, code: exact_plan::Code, value: &str) -> (String, bool) {
+    let away = opens_unmatched(plan) && unmatched_link(plan, code);
+    let (helper, marks, href) = if away {
+        ("routeLink", "...h", "h.href")
+    } else {
+        ("routeHref", "href:h", "h")
+    };
+    let attributes = if plan.facts.route_options.external_paths.is_empty() {
+        format!("{}{helper}({value})", if away { "..." } else { "href:" })
+    } else {
+        format!("...((s,h={helper}(s))=>({{{marks},'data-exact-local':+(s!=={href})}}))({value})")
+    };
+    (attributes, away)
+}
+
 fn external_anchor(plan: &Plan, anchor: &str) -> Option<String> {
-    external_test(&plan.facts.route_options.external_paths).map(|test| format!("(a=>a?.origin===location.origin&&a.dataset.exactLocal!=='1'&&{test}(a.getAttribute('href')||''))({anchor})"))
+    let external = external_test(&plan.facts.route_options.external_paths).map(|test| format!("(a=>a?.origin===location.origin&&a.dataset.exactLocal!=='1'&&{test}(a.getAttribute('href')||''))({anchor})"));
+    if !opens_unmatched(plan) {
+        return external;
+    }
+    let away = format!("{anchor}?.dataset.exactAway==='1'");
+    Some(external.map_or_else(|| format!("({away})"), |test| format!("({away}||{test})")))
+}
+
+/// Whether a link can take an address that no route matches. The app has no `notfound` route to
+/// show for it, so `routeLink` marks the link and every listener leaves it to the browser.
+pub(crate) fn opens_unmatched(plan: &Plan) -> bool {
+    *plan.facts.view.opens_unmatched.get_or_init(|| {
+        plan.router.is_some()
+            && !plan.routes.iter().any(|route| route.notfound)
+            && plan.view_nodes().any(|(_, node)| {
+                node.node_type != exact_kernel_style::NodeType::SvgUse as u8
+                    && crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::Href)
+                        .is_some_and(|href| unmatched_link(plan, href.expr))
+            })
+    })
 }
 
 pub(crate) fn external_guard(plan: &Plan, anchor: &str) -> String {
@@ -237,6 +275,7 @@ pub(crate) fn href_helper(plan: &Plan) -> Result<String, String> {
         let start = "function routeHref(r){";
         source.patch(start, &format!("{start}{guard}"))?;
     }
+    source.push_if(opens_unmatched(plan), include_str!("route-link.js"));
     Ok(source)
 }
 
@@ -262,8 +301,8 @@ fn navigation_helpers(
         plan.fetch_named("exactSignOut").is_some(),
         "if(a?.exactSignOut)return;",
     );
-    let mut js = checked_route_hooks(
-        include_str!("route-links.js").into(),
+    let mut js = crate::bindings::hooks(
+        include_str!("route-links.js"),
         &[
             ("/*startup*/", if startup { "adoption||" } else { "" }),
             ("/*native-link*/", NATIVE_LINK),
@@ -351,7 +390,7 @@ fn navigation_helpers(
         js.push_str("}});\n");
     } else if plan.facts.tx_split {
         js.push_str(crate::tx_opt::TX_NAV_HANDLER);
-        js.push_str("}}});\n");
+        js.push_str("}}catch(error){if(!event.signal.aborted)location.reload();}}});\n");
     } else {
         js.push_str("handler(){traversing='link';try{routeInput(destination,owner);}finally{traversing=false;");
         js.push_str("}}});\n");
@@ -373,6 +412,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.router.is_some()
         && (has_navigate_handler(plan)
             || retained(plan) && client(plan)
+            || plan.reads_split()
             || (split::selected(plan) || crate::route_window::enabled(plan))
                 && !plan.handlers.is_empty()
             || crate::admission::live(plan)
@@ -732,13 +772,15 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         if scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
             || requests::has_refresh(plan)
-            || !joined(plan) && reached(plan).moves
+            || reached(plan).moves && (!joined(plan) || crate::active::writes_again(plan))
         {
             selected.facts.transactional.get_or_init(|| true);
         }
         crate::mutation::script(&selected, page, census, census.development, Some(plan))?;
         let materials = selected.facts.materials.take();
         plan.facts.materials.borrow_mut().extend(materials);
+        let part_rules = selected.facts.part_rules.take();
+        plan.facts.part_rules.borrow_mut().extend(part_rules);
         page.route_href |= selected.facts.route_href.get();
         let mut script = std::mem::take(&mut page.activation);
         if !census.refusals.is_empty() {
@@ -828,8 +870,10 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         .0;
     let runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
-    let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;
     let view = crate::resource::children(plan, None, None, census)?;
+    census.emitted_component_defs.clear();
+    let view_functions = census.view_functions.take();
+    let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     js.push_str(&runtime);
     crate::list_maximum::route_helpers(plan, &mut js);
@@ -839,6 +883,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     if crate::route_window::enabled(plan) {
         js.push_str(&crate::route_window::runtime(plan, census, false));
     }
+    js.push_str(&view_functions);
     js.push_str("const view=()=>");
     js.push_str(&view);
     js.push_str(";patch(r,view());addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});})();</script>");
@@ -905,18 +950,17 @@ fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
         let parent = stack_parent(plan);
         plan.router.is_some()
-            && !plan.handlers.is_empty()
+            && !(plan.handlers.is_empty() && plan.timers.is_empty())
             && crate::resource::outlet_key(plan).is_some()
-            && reached(plan).stack
             && (reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some()))
-            && plan.nodes.iter().any(|node| entry_frame(plan, &node))
+            && crate::resource::shows_visits(plan)
     })
 }
 
 pub(crate) fn joined(plan: &Plan) -> bool {
     *plan.facts.joined.get_or_init(|| {
         if plan.handlers.is_empty() {
-            return false;
+            return plan.reads_split() || keyed_stack(plan);
         }
         let keeps_state =
             plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
@@ -949,25 +993,22 @@ pub(crate) fn first_root(plan: &Plan) -> Option<usize> {
     let root = plan.routes.iter().position(|r| r.tab).unwrap_or(0);
     plan.routes.get(root).filter(|r| !r.notfound).map(|_| root)
 }
-pub(crate) fn multiple_roots(plan: &Plan) -> bool {
-    let routes = plan.routes.iter();
-    let mut roots = routes.filter(|r| !r.notfound && r.parent.is_none());
-    roots.nth(1).is_some()
+pub(crate) fn roots(plan: &RawPlan) -> impl Iterator<Item = (usize, &RoutesRow)> + Clone {
+    plan.routes
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.notfound && r.parent.is_none())
 }
-pub(crate) fn select_template(mut rest: &str, choice: &str, selected: bool) -> String {
-    let start = format!("/*{choice}{{*/");
-    let end = format!("/*}}{choice}*/");
-    let mut out = String::with_capacity(rest.len());
-    // contains can rule out the long suffix after the last marker with a vectorized search.
-    while rest.contains(&start) {
-        let (head, tail) = rest.split_once(&start).unwrap();
-        out.push_str(head);
-        let (yes, tail) = tail.split_once("/*}else{*/").expect("route alternative");
-        let (no, tail) = tail.split_once(&end).expect("route alternative end");
-        out.push_str(if selected { yes } else { no });
-        rest = tail;
-    }
-    out + rest
+
+pub(crate) fn multiple_roots(plan: &Plan) -> bool {
+    roots(plan).nth(1).is_some()
+}
+
+pub(crate) fn declared_ancestors(plan: &RawPlan, index: usize) -> impl Iterator<Item = usize> + '_ {
+    std::iter::successors(Some(index), |&i| {
+        Some(plan.routes.get(i)?.parent?.0 as usize)
+    })
+    .skip(1)
 }
 
 // These hooks apply to the fixed focus template before authored code enters.
@@ -982,7 +1023,7 @@ const PLAIN_HEADING: &[(&str, &str)] = &[
 ];
 
 // A top-level destination opens above the first tab, implicit when none is declared.
-pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&exact_plan::RoutesRow) -> Option<u32> {
+pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> {
     let root = first_root(plan).map(|i| (plan.routes[i].name, i as u32));
     move |r| {
         let implicit = root.filter(|&(name, _)| !r.tab && !r.notfound && r.name != name);
@@ -993,7 +1034,6 @@ pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&exact_plan::RoutesRow) -> Op
 fn record_key(plan: &Plan) -> serde_json::Value {
     #[cfg(test)]
     crate::census::record_visit(&plan.facts.publication_work.scope_key_builds);
-    use exact_plan::RoutesRow;
     let text = |id| plan.str(id);
     let parent = stack_parent(plan);
     let row = |r: &RoutesRow| (text(r.name), text(r.pattern), parent(r), r.tab, r.notfound);
@@ -1047,9 +1087,14 @@ pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
         || crate::commands::selected(plan).queues_window(plan, data_module)
 }
 
+/// Whether the router keeps more than one stack, so that one can be left.
+pub(crate) fn tab_contexts(plan: &Plan) -> bool {
+    plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
+}
+
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     use exact_kernel_style::PropId;
-    use exact_plan::{Opcode, RoutesRow};
+    use exact_plan::Opcode;
     let (root, _) = plan
         .nodes_at(None, None)
         .next()
@@ -1066,6 +1111,9 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         })
         .collect::<Vec<_>>();
     let pane = match frames.as_slice() {
+        _ if !plan.route_splits.is_empty() => {
+            format!(r#"r.querySelector(`[data-exact-visit="${{visit[0]}}"]`)||{root}"#)
+        }
         [] => root,
         [frame] => format!(r#"r.querySelector(`[data-k$=',"${{visit[0]}}:0"]]']{frame}`)||{root}"#),
         _ => format!(
@@ -1106,7 +1154,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     )?;
     source = select_template(&source, "overlay-scroll", overlay);
     if !plan.nodes.iter().any(|node| entry_frame(plan, &node)) {
-        source = checked_route_hooks(source, PLAIN_HEADING)?;
+        source.patch_all(PLAIN_HEADING)?;
         // Preserve the shorter Brotli spelling for each existing pane selection.
         let recurse = if frames.is_empty() {
             "const first=routeHeading(child);if(first)return first;"
@@ -1115,7 +1163,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         } else {
             "const heading=routeHeading(child);if(heading)return heading;"
         };
-        source = checked_route_hooks(source, &[(HEADING_CHILD, recurse)])?;
+        source.patch(HEADING_CHILD, recurse)?;
     }
     let source = select_template(&source, "embed", plan.facts.embed_non_doc.get());
     let waits = options.data_module && (redirects || !plan.route_guards.is_empty());
@@ -1177,8 +1225,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .iter()
         .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     let source = select_template(&source, "modal", has_modal);
-    let has_tab_contexts = plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2;
-    let source = select_template(&source, "tab-contexts", has_tab_contexts);
+    let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", ops.reset);
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
@@ -1187,16 +1234,14 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let other_tabs = multiple_roots(plan);
     let source = select_template(&source, "other-tabs", other_tabs);
     let fixed_root = fallback && !other_tabs && !parameterized;
-    let source = select_template(&source, "fixed-root", fixed_root && root.is_some());
-    let source = if fallback || !expanded {
+    let mut source = select_template(&source, "fixed-root", fixed_root && root.is_some());
+    if fallback || !expanded {
         let root = match root {
             Some(root) if !expanded || fixed_root || !visit_params => format!("routeRows[{root}]"),
             _ => "routeRows.find(r=>!r.notfound&&r.parent===null)".into(),
         };
-        checked_route_hooks(source, &[("/*fallback.root*/", &root)])?
-    } else {
-        source
-    };
+        source.patch("/*fallback.root*/", &root)?;
+    }
     let slots = crate::resource::slots(plan);
     let source = kept::session(plan, &source, plan.facts.development)?;
     let source = select_template(&source, "split-push", !plan.route_splits.is_empty());
@@ -1236,8 +1281,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
             ",[data-route-top=false],[data-route-top=false] *",
         )
     };
-    checked_route_hooks(
-        source,
+    crate::bindings::hooks(
+        &source,
         &[
             ("/*arrival.cover*/", covered),
             ("/*arrival.pane*/", &pane),
@@ -1279,18 +1324,14 @@ pub(crate) fn commit_body(plan: &Plan, routed: bool) -> &'static str {
     }
 }
 pub(crate) fn session_template() -> Result<String, String> {
-    let hooks = [
-        ("/*route.path*/", include_str!("route-path.js").trim()),
-        ("/*route.valid*/", include_str!("route-valid.js").trim()),
-        ("/*route.ancestor*/", ROUTE_ANCESTOR.trim()),
-    ];
-    checked_route_hooks(include_str!("route-session.js").into(), &hooks)
-}
-
-fn checked_route_hooks(script: String, hooks: &[(&str, &str)]) -> Result<String, String> {
-    hooks
-        .iter()
-        .try_fold(script, |body, &(from, to)| replace_once(&body, from, to))
+    crate::bindings::hooks(
+        include_str!("route-session.js"),
+        &[
+            ("/*route.path*/", include_str!("route-path.js").trim()),
+            ("/*route.valid*/", include_str!("route-valid.js").trim()),
+            ("/*route.ancestor*/", ROUTE_ANCESTOR.trim()),
+        ],
+    )
 }
 #[cfg(test)]
 #[path = "routes_tests.rs"]

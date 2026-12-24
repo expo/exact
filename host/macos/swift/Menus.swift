@@ -170,7 +170,7 @@ struct MacProjectedMenuItem: Equatable {
 /// The delegate owns one menu bar. Only the key session can dispatch its commands.
 @MainActor
 final class MacMainMenuController: NSObject {
-  private weak var activeHost: MacMenuHost?
+  private(set) weak var activeHost: MacMenuHost?
   private weak var bar: NSMenu?
   private let standard = MacStandardMenus()
   private var deactivating = false
@@ -365,7 +365,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     // Only a command with a shortcut can take one from a standard item.
     var standard: [NSMenuItem] = []
     if projectedItems.contains(where: { $0.chord != nil }) {
-      let edit = mainMenu.items.first { $0.submenu?.title == "Edit" }
+      let edit = mainMenu.items.first { $0.identifier?.rawValue == "Edit" }
       standard = [mainMenu.items.first, edit].flatMap { $0?.submenu?.items ?? [] }
     }
     let sections = Dictionary(grouping: projectedItems, by: \.menuTitle)
@@ -377,8 +377,11 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       let shared =
         title.isEmpty
         ? mainMenu.items.first?.submenu
-        : mainMenu.items.dropFirst().first { $0.submenu?.title == title }?.submenu
-      let submenu = shared ?? NSMenu(title: title)
+        : mainMenu.items.dropFirst().first { $0.identifier?.rawValue == title }?.submenu
+      let position = Self.menuPositions[title]
+      let label = position == nil ? title : macMenuTitle(title)
+      let topItem = shared == nil ? macMenuSection(title, title: label) : nil
+      guard let submenu = shared ?? topItem?.submenu else { continue }
       var index = 0
       func insert(_ item: NSMenuItem) {
         submenu.insertItem(item, at: index)
@@ -419,11 +422,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         insert(item)
       }
       if title.isEmpty && index < submenu.numberOfItems { insert(.separator()) }
-      if shared != nil { continue }
-      let topItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-      topItem.submenu = submenu
+      guard let topItem else { continue }
       let slot = mainMenu.items.dropFirst().firstIndex {
-        (Self.menuPositions[$0.submenu?.title ?? ""] ?? 5) > (Self.menuPositions[title] ?? 5)
+        (Self.menuPositions[$0.identifier?.rawValue ?? ""] ?? 5) > (position ?? 5)
       }
       mainMenu.insertItem(topItem, at: slot ?? mainMenu.numberOfItems)
       inserted.append(topItem)
@@ -535,6 +536,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let host, host.isWindowKey, event.window == nil || event.window === host.window,
       let chord = MacKeyChord.from(event)
     else { return false }
+    if macFocusEvents && holdFocusEquivalent(host, event) { return true }
     return dispatchShortcut(chord)
   }
 
@@ -553,6 +555,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       return host.performAccessiblePress(id, shortcut: host.isWindowKey)
     }
   }
+
+  var hasMenuRequest: Bool { context != nil }
 
   func requestMenu(for id: UInt32, at point: NSPoint) -> Bool {
     guard let host, let session = host.session, let snapshot = host.snapshot else { return false }
@@ -578,7 +582,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       }
       at = snapshot.parent(owner)
     }
-    guard let target = context?.owner ?? listener, let node = snapshot.node(target) else {
+    guard let target = appContextHandler(snapshot, context?.owner, listener),
+      let node = snapshot.node(target)
+    else {
       return false
     }
     let shown = ExactSceneTarget(
@@ -648,6 +654,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let host, host.isWindowKey, let snapshot = host.snapshot,
       let id = UInt32(exactly: item.tag), let node = snapshot.node(id)
     else { return false }
+    if macFocusEvents, let session = host.session, host.shortcutInput.waitingForFocus(session) {
+      return false
+    }
     if item.action == #selector(handleProjectedMenuItem(_:)) {
       guard let main = NSApp.mainMenu, item.menu?.supermenu === main,
         host.hasCommandLayout(node, in: snapshot)
@@ -678,7 +687,7 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
-    _ id: UInt32, content: NSView, anchor: Anchor, transient: Bool,
+    _ id: UInt32, content: NSView, anchor: Anchor, edge: NSRectEdge, transient: Bool,
     onClose: @escaping (UInt32) -> Void
   )
     -> Bool
@@ -691,7 +700,7 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     pop.behavior = transient ? .transient : .applicationDefined
     pop.delegate = self
     pop.contentViewController = vc
-    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: .maxY)
+    pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
     guard pop.isShown else { return false }
     active[id] = (pop, onClose)
     return true

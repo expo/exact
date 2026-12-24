@@ -37,8 +37,9 @@ extension ExactMacAppDelegate {
       ("", nil, "", []),
       ("Quit Menu Commands", #selector(NSApplication.terminate(_:)), "q", command),
     ]
-    guard app.items.count == expected.count,
-      zip(app.items, expected).allSatisfy({ item, entry in
+    guard app.items.count == expected.count + 2, app.items[0].submenu?.title == "Services",
+      app.items[1].isSeparatorItem,
+      zip(app.items.dropFirst(2), expected).allSatisfy({ item, entry in
         item.title == entry.0 && item.action == entry.1 && item.target == nil
           && item.keyEquivalent == entry.2
           && (item.isSeparatorItem || item.keyEquivalentModifierMask == entry.3)
@@ -174,6 +175,62 @@ extension ExactMacAppDelegate {
         with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
         windowNumber: window.windowNumber, context: nil, characters: value,
         charactersIgnoringModifiers: value, isARepeat: false, keyCode: code)!
+    }
+    func paneText(_ name: String) -> String {
+      host.snapshot!.text(host.testIds.first { $0.value == name }!.key)
+    }
+    func press(_ name: String) {
+      precondition(host.performAccessiblePress(host.testIds.first { $0.value == name }!.key))
+    }
+    let duplicate = edit.item(withTitle: "Duplicate")!
+    let copyKey = key("d", .command, 2)
+    let folder = view("folder")!
+    let note = view("note")!
+    precondition(window.makeFirstResponder(folder))
+    window.sendEvent(key("\t", [], 48))
+    guard window.firstResponder === note, paneText("active") == "note",
+      paneText("transitions") == "+folder-folder+note"
+    else {
+      fatalError(
+        "Tab to note=\(window.firstResponder === note), active=\(paneText("active")), events=\(paneText("transitions")), Duplicate=\(handler.validateMenuItem(duplicate))"
+      )
+    }
+    func duplicateSelection(_ enabled: Bool, _ expected: String) {
+      edit.update()
+      precondition(duplicate.isEnabled == enabled && handler.validateMenuItem(duplicate) == enabled)
+      precondition(window.performKeyEquivalent(with: copyKey) == enabled)
+      // AppKit can consume a disabled equivalent without invoking its action.
+      _ = bar.performKeyEquivalent(with: copyKey)
+      choose(duplicate)
+      guard paneText("copies") == expected else {
+        fatalError("expected \(expected), received \(paneText("copies"))")
+      }
+    }
+    duplicateSelection(true, "notenotenote")
+    window.sendEvent(key("\u{19}", .shift, 48))
+    precondition(window.firstResponder === folder)
+    duplicateSelection(true, "notenotenotefolderfolderfolder")
+    press("go")
+    precondition(window.firstResponder === note)
+    press("go")
+    window.sendEvent(key("\t", [], 48))
+    precondition(window.firstResponder === view("detail"))
+    precondition(paneText("transitions") == "+folder-folder+note-note+folder-folder+note-note+note")
+    press("lock")
+    duplicateSelection(false, "notenotenotefolderfolderfolder")
+    press("go")
+    press("remove")
+    precondition(view("note") == nil && paneText("active").isEmpty)
+    precondition(window.makeFirstResponder(host))
+
+    for name in ["target", "child"] {
+      precondition(window.makeFirstResponder(view(name)) && paneText("active") == "target")
+      press("block")
+      precondition(window.makeFirstResponder(host))
+      guard paneText("active").isEmpty, !handler.validateMenuItem(duplicate) else {
+        fatalError("missed exit from \(name), active \(paneText("active"))")
+      }
+      press("block")
     }
     let receiver = CommandTarget()
     let previous = close.target

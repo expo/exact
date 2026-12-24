@@ -2,9 +2,8 @@
 //! and linked capabilities. The plan roster supplies the exhaustive domain.
 
 use super::Disposition;
-use exact_core_eval::{Scope, Step, Trap};
 use exact_plan::bytecode::{stdlib_checks_string_extent, stdlib_list_stepped};
-use exact_plan::{Opcode, SlotsId, Stdlib, Value};
+use exact_plan::{Opcode, Stdlib};
 
 const ACTION: &str = "an action's parameter or effect, lowered into the page's turn; compared by the press, feed and saves fixtures";
 const GEOMETRY: &str = "an action's layout read; the page carries no layout reader";
@@ -43,6 +42,7 @@ pub(crate) const fn opcode(op: Opcode) -> Disposition {
         O::Jump | O::JumpIfFalse | O::JumpIfNone => Lowered("a conditional expression or statements, with equal arm stack shapes"),
         O::Unwrap | O::Pop | O::BindLocal | O::DropLocal | O::Return => Lowered("the stack discipline it states"),
         O::LoadLocal => Lowered("the local, by its index from the first"),
+        O::CallFn => Elsewhere("arithmetic functions, checked by the scalar and mapped score pages"),
         O::Call => Lowered("by the function's own disposition"),
         O::Map => Lowered("{0}.map((x,i)=>body)"),
         O::Filter => Lowered("{0}.filter((x,i)=>body)"),
@@ -105,7 +105,8 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatDate => Lowered("$date({0},{1},{2})"),
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
         F::FormatNumber => Lowered("$decimal({0})"),
-        F::FormatDecimal | F::CalendarDiff => Refused(INTL),
+        F::CalendarDiff => Lowered("$calendarDiff({0},{1},{2})"),
+        F::FormatDecimal => Refused(INTL),
         F::T => Lowered("$t({0},{1},{2})"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
         F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint => Refused(GEOMETRY),
@@ -156,27 +157,39 @@ pub(crate) fn can_refuse(function: Stdlib) -> bool {
     check(function) != CallCheck::Total
 }
 
-pub(super) struct CallScope<'a> {
-    pub(super) params: &'a [Value],
-}
-impl Scope for CallScope<'_> {
-    fn slot(&mut self, _: SlotsId, pc: usize) -> Result<Value, Trap> {
-        Err(Trap::Malformed { pc })
-    }
-    fn executable(&self, _: u32) -> Option<std::rc::Rc<[Step]>> {
-        None
-    }
-    fn cut(&self, _: Option<u32>) -> Option<u16> {
-        Some(0)
-    }
-    fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
-        self.params
-            .get(index as usize)
-            .cloned()
-            .ok_or(Trap::BadParam { pc, index })
-    }
-}
-
 #[cfg(test)]
 #[path = "expr_calls_tests.rs"]
 mod tests;
+
+/// Use the same numbered placeholders as the standard arithmetic forms.
+pub(crate) fn arithmetic_fn(
+    plan: &super::Plan,
+    row: &exact_plan::FunctionsRow,
+) -> super::Checked<String> {
+    let scope = super::Scope {
+        fn_arity: row.arity,
+        ..Default::default()
+    };
+    super::lower(plan, row.body, &scope)
+}
+
+/// Substitute names and unsigned integers directly. Bind each computed argument
+/// once in source order. The dollar prefix cannot capture a substituted name.
+pub(crate) fn arithmetic_call(form: &str, mut args: Vec<String>) -> String {
+    let mut params = Vec::new();
+    let mut inputs = Vec::new();
+    for (i, arg) in args.iter_mut().enumerate() {
+        if arg.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            continue;
+        }
+        let name = format!("$f{i}");
+        inputs.push(std::mem::replace(arg, name.clone()));
+        params.push(name);
+    }
+    let body = super::print(form, &args);
+    if params.is_empty() {
+        body
+    } else {
+        format!("(({})=>{body})({})", params.join(","), inputs.join(","))
+    }
+}

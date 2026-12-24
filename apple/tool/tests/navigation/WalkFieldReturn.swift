@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WebKit
 
 // Compare with the native modifier on the same display, outside the measured page.
 @available(iOS 17.0, *)
@@ -135,13 +136,38 @@ final class WalkKeyboard {
 
     func walkFieldKeys(_ step: [String: String], _ h: SessionView) throws {
       if let name = step["keyboard-return"] { try walkFieldReturn(name, step, h) }
-      guard let phase = step["keyboard-fit"], let window = h.window,
-        let field = editField(h, named: "Secret")
-      else { return }
+      guard let phase = step["keyboard-fit"], let window = h.window else { return }
+      let area = h.views.values.first { $0 is UITextView }
+      guard let field = area ?? editField(h, named: "Secret") else {
+        throw NSError(domain: "keyboard resize needs a mounted editor", code: 1)
+      }
+      let list = h.views.values.first { $0 is UIScrollView && !($0 is UITextView) }
       let layer = window.layer
       let index = walk.count - 1
+      func record(_ when: String) {
+        // The composer can move with its parent while its own frame stays fixed.
+        func box(_ view: UIView) -> CGRect? {
+          if when != "shown" { return view.convert(view.bounds, to: window) }
+          guard let shown = view.layer.presentation(), let root = layer.presentation() else {
+            return nil
+          }
+          return shown.convert(shown.bounds, to: root)
+        }
+        guard let editor = box(field) else { return }
+        walk[index][when + "Y"] = editor.midY
+        if let list, let port = box(list) {
+          walk[index][when + "Gap"] = editor.minY - port.maxY
+        }
+      }
+      let tick = 1.0 / 60
+      if phase == "tick" {
+        record("shown")
+        if step["lag-list"] != nil { list?.layer.timeOffset += tick }
+        layer.timeOffset += 0.5 - tick
+        return
+      }
       if phase == "read" {
-        walk[index]["shownY"] = field.layer.presentation()?.frame.midY
+        record("shown")
         let end = layer.timeOffset + 1
         layer.speed = 1
         layer.timeOffset = 0
@@ -149,7 +175,7 @@ final class WalkKeyboard {
         layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - end
         return
       }
-      // Hold the layer clock halfway through a linear keyboard transition.
+      // Hold the linear keyboard transition after one tick, then halfway through.
       let start = layer.convertTime(CACurrentMediaTime(), from: nil)
       layer.speed = 0
       layer.timeOffset = start
@@ -157,7 +183,7 @@ final class WalkKeyboard {
       let name =
         phase == "show"
         ? UIResponder.keyboardWillChangeFrameNotification : UIResponder.keyboardWillHideNotification
-      walk[index]["startY"] = field.frame.midY
+      record("start")
       NotificationCenter.default.post(
         name: name, object: nil,
         userInfo: [
@@ -166,10 +192,11 @@ final class WalkKeyboard {
           UIResponder.keyboardAnimationDurationUserInfoKey: 1.0,
           UIResponder.keyboardAnimationCurveUserInfoKey: UIView.AnimationCurve.linear.rawValue,
         ])
-      walk[index]["endY"] = field.frame.midY
+      record("end")
       if step["snap-field"] != nil { field.layer.removeAllAnimations() }
       CATransaction.flush()
-      layer.timeOffset = start + 0.5
+      if step["lag-list"] != nil { list?.layer.timeOffset -= tick }
+      layer.timeOffset = start + tick
     }
 
     func walkFieldReturn(_ name: String, _ step: [String: String], _ h: SessionView) throws {
@@ -365,13 +392,91 @@ extension FrameObserver {
     action.performWithSender(item, target: nil)
   }
 
+  @MainActor private func guideList(_ host: SessionView) -> UICollectionView? {
+    host.views.first { host.testIdentifier($0.key) == "sa-native-list" }?.value
+      .subviews.compactMap { $0 as? UICollectionView }.first
+  }
+
+  @MainActor private func exerciseList(_ change: String, _ list: UICollectionView) {
+    let guest = IndexPath(item: 0, section: 1)
+    if let item = Int(change) {
+      let path = IndexPath(item: item, section: 0)
+      list.scrollToItem(at: path, at: .centeredVertically, animated: false)
+      list.layoutIfNeeded()
+      guard list.cellForItem(at: path) != nil else { return }
+      list.delegate?.collectionView?(list, didSelectItemAt: path)
+    } else if change == "show" {
+      list.scrollToItem(at: guest, at: .bottom, animated: false)
+    } else if change == "narrow" {
+      captureController(list)?.additionalSafeAreaInsets.right = 64
+    } else if change == "read",
+      let web = list.cellForItem(at: guest)?.contentView.subviews.first as? WKWebView,
+      web.window != nil
+    {
+      let checkpoint = walk.count - 1
+      let local = web.safeAreaInsets
+      walk[checkpoint]["webGuide"] = [local.top, local.right, local.bottom, local.left]
+      walk[checkpoint]["webFrame"] = rect(web.bounds)
+      let query = """
+        (() => {
+          const style = getComputedStyle(document.body);
+          return {origin: performance.timeOrigin, text: document.querySelector('output').textContent,
+            edges: ['Top','Right','Bottom','Left'].map(side => parseFloat(style['padding' + side]))};
+        })()
+        """
+      web.evaluateJavaScript(query) { [weak self] result, _ in
+        self?.walk[checkpoint]["css"] = result
+      }
+    }
+  }
+
   @MainActor func moveWalkScroll(
     _ step: [String: String], _ scroll: UIScrollView?, _ h: SessionView
   ) {
+    if let width = step["window-width"].flatMap(Double.init), let window = h.window {
+      if #available(iOS 17.0, *) {
+        window.traitOverrides.horizontalSizeClass = width < 600 ? .compact : .regular
+      }
+      let height = step["window-height"].flatMap(Double.init) ?? window.bounds.height
+      window.frame.size = CGSize(width: width, height: height)
+      window.layoutIfNeeded()
+    }
+    if let y = step["sheet-offset"].flatMap(Double.init),
+      let sheet = h.modals.navigation.values.first,
+      let port = sheet.topViewController?.contentScrollView(for: .top)
+    {
+      port.contentOffset.y = y - port.adjustedContentInset.top
+    }
+    if let change = step["guide-list"], let list = guideList(h) {
+      exerciseList(change, list)
+    }
+    if let change = step["note-edge"],
+      let note = h.views.first(where: { h.testIdentifier($0.key) == "sa-native-area" })?.value
+        as? UITextView
+    {
+      if change == "end" {
+        let end = note.contentSize.height + note.adjustedContentInset.bottom - note.bounds.height
+        note.setContentOffset(
+          CGPoint(x: 0, y: max(-note.adjustedContentInset.top, end)), animated: false)
+      } else if change == "select" {
+        note.selectedRange = NSRange(location: 1, length: 3)
+      } else if let extra = Double(change), let owner = captureController(note) {
+        owner.additionalSafeAreaInsets.bottom = CGFloat(extra)
+      }
+    }
+    if step["check-search"] == "stacked",
+      let item = h.navigation.values.first?.topViewController?.navigationItem
+    {
+      // UIKit decides whether to use the bottom toolbar when search attaches.
+      item.preferredSearchBarPlacement = .stacked
+      if #available(iOS 26.0, *) { item.searchBarPlacementAllowsToolbarIntegration = false }
+    }
     if let value = step["scroll"], let scroll {
       let inset = scroll.adjustedContentInset
       let end = max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
-      if let y = value == "end" ? end : Double(value).map({ CGFloat($0) }) {
+      if value == "start" {
+        scroll.setContentOffset(CGPoint(x: 0, y: -inset.top), animated: false)
+      } else if let y = value == "end" ? end : Double(value).map({ CGFloat($0) }) {
         scroll.setContentOffset(CGPoint(x: 0, y: y), animated: false)
       }
     }
@@ -402,6 +507,49 @@ extension FrameObserver {
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["guide-list"] != nil, let list = guideList(h),
+      let layout = list.collectionViewLayout as? UICollectionViewCompositionalLayout
+    {
+      let regions: [UIContentInsetsReference] = [
+        .automatic, .none, .safeArea, .layoutMargins, .readableContent,
+      ]
+      reading["reference"] = regions.firstIndex(of: layout.configuration.contentInsetsReference)
+      reading["listID"] = String(describing: ObjectIdentifier(list))
+      reading["controllerList"] = captureController(list)?.contentScrollView(for: .top) === list
+      reading["automatic"] = list.contentInsetAdjustmentBehavior == .automatic
+      reading["listFrame"] = rect(list.convert(list.bounds, to: window))
+      if let owner = captureController(list)?.viewIfLoaded {
+        reading["controllerFrame"] = rect(owner.convert(owner.bounds, to: window))
+      }
+      reading["right"] = list.safeAreaInsets.right
+      if let row = layout.layoutAttributesForItem(at: IndexPath(item: 0, section: 1)) {
+        reading["pageRow"] = rect(row.frame)
+      }
+    }
+    if steps.first?["note-edge"] != nil,
+      let note = h.views.first(where: { h.testIdentifier($0.key) == "sa-native-area" })?.value
+        as? UITextView, note.window === window, let page = captureController(note)?.viewIfLoaded
+    {
+      let inset = note.textContainerInset
+      let adjusted = note.adjustedContentInset
+      func caret(_ position: UITextPosition) -> [Double] {
+        rect(note.convert(note.caretRect(for: position), to: window))
+      }
+      reading["note"] =
+        [
+          "id": String(describing: ObjectIdentifier(note)),
+          "owner": rect(page.convert(page.bounds, to: window)),
+          "safe": rect(page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window)),
+          "frame": rect(note.convert(note.bounds, to: window)),
+          "first": caret(note.beginningOfDocument),
+          "last": caret(note.endOfDocument),
+          "container": [inset.top, inset.right, inset.bottom, inset.left],
+          "adjusted": [adjusted.top, adjusted.right, adjusted.bottom, adjusted.left],
+          "selection": [note.selectedRange.location, note.selectedRange.length],
+          "text": note.text ?? "",
+          "offset": note.contentOffset.y,
+        ] as [String: Any]
+    }
     if steps.first?["check-capture"] != nil {
       var capture: [String: Any] = [:]
       for (key, view) in h.views where view.window === window {
@@ -475,9 +623,13 @@ extension FrameObserver {
       let nav = h.navigation.values.first(where: {
         $0.viewIfLoaded?.window === window && !$0.view.isHidden
       }),
-      let search = nav.topViewController?.navigationItem.searchController
+      let item = nav.topViewController?.navigationItem, let search = item.searchController
     {
       let field = search.searchBar.searchTextField
+      reading["searchStacked"] = item.searchBarPlacement == .stacked
+      reading["searchHides"] = item.hidesSearchBarWhenScrolling
+      reading["searchController"] = String(describing: ObjectIdentifier(search))
+      reading["searchEditor"] = String(describing: ObjectIdentifier(field))
       if field.window === window {
         reading["searchField"] = rect(field.convert(field.bounds, to: window))
       }

@@ -474,7 +474,7 @@ fn seeded_retiring_photos_stops_the_next_read_and_discards_the_first() {
 }
 
 #[test]
-fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
+fn hourly_seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
     use exact_windows::{Display, Input};
     use std::time::Duration;
     let dir = tempfile::tempdir().unwrap();
@@ -619,7 +619,7 @@ fn seeded_thumbnails_follow_the_visible_group_and_keep_bad_files_in_place() {
 }
 
 #[test]
-fn seeded_folder_reveal_cannot_edit_the_filter_copy_or_repeat() {
+fn hourly_seeded_folder_reveal_cannot_edit_the_filter_copy_or_repeat() {
     let root = tempfile::tempdir().unwrap();
     let source = include_str!("../../../../apps/files/app.contract");
     let scroll = r#"scrollIntoView("entries", revealKey, block="nearest")"#;
@@ -717,7 +717,7 @@ fn seeded_back_reveals_the_folder_once_and_uses_its_new_row() {
 }
 
 #[test]
-fn seeded_back_returns_to_the_parent_page_and_name_search() {
+fn hourly_seeded_back_returns_to_the_parent_page_and_name_search() {
     use exact_windows::{Display, Held, Input};
     use std::{sync::mpsc, time::Duration};
 
@@ -823,7 +823,7 @@ fn seeded_back_returns_to_the_parent_page_and_name_search() {
 }
 
 #[test]
-fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
+fn hourly_seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     use exact_windows::{Display, Input};
     use std::{sync::mpsc, time::Duration};
 
@@ -1403,4 +1403,20 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
         .text("detail")
         .unwrap()
         .starts_with("Ticket 512"));
+}
+
+#[test]
+fn seeded_wic_photos_fail_as_pictures_when_the_stream_is_invalid() {
+    use selection::{listing, settle};
+    let (root, mut app, _, wait) = listing(&["a.AVIF".into(), "b.heic".into()]);
+    fs::write(root.path().join("a.AVIF"), b"\0\0\0\x10ftypavif\0\0\0\0").unwrap();
+    press(&mut app, "photos");
+    settle(&mut app, &wait);
+    for tile in ["tile-0", "tile-1"] {
+        assert!(app.host.find(tile).is_some());
+    }
+    press(&mut app, "tile-0");
+    press(&mut app, "preview");
+    settle(&mut app, &wait);
+    assert!(app.host.find("preview-error").is_some());
 }

@@ -56,13 +56,19 @@ struct Placed {
     table: SlotId,
     area: TableArea,
     spans: (u32, u32),
-    flat: bool,
+    /// How many the grid it is in has.
+    columns: u32,
+    /// Its anonymous table, if the table has them.
     grid: usize,
+    /// The anonymous cell around it, if any.
+    cell: Option<usize>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Anonymous {
     columns: u32,
+    /// Whether it is a cell and not a table.
+    cell: bool,
     parts: Vec<SlotId>,
     node: Option<NodeKey>,
 }
@@ -73,16 +79,7 @@ struct Formed {
     context: Option<Context>,
     parts: Vec<SlotId>,
     anon: Vec<Anonymous>,
-    /// The table's padding and borders, which its caption covers.
-    edges: Option<([LengthValue; 4], LayoutSides)>,
     nested: bool,
-}
-
-struct Item {
-    slot: SlotId,
-    area: TableArea,
-    spans: (u32, u32),
-    grid: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -93,8 +90,8 @@ pub(crate) struct Tables {
     formed: BTreeMap<SlotId, Formed>,
     placed: BTreeMap<SlotId, Placed>,
     spans: BTreeMap<SlotId, (Option<u32>, Option<u32>)>,
-    anon_owner: BTreeMap<NodeKey, SlotId>,
-    anon_offsets: BTreeMap<NodeKey, LayoutPoint>,
+    /// The boxes without a slot, and where each is placed.
+    anon: BTreeMap<NodeKey, LayoutPoint>,
 }
 
 impl Tables {
@@ -153,6 +150,13 @@ impl CoreLayoutDriver {
         Part::of(meta.kind)
     }
 
+    /// Whether an authored `display` makes a row group, row or cell a box like any other.
+    fn is_plain(&self, part: SlotId) -> bool {
+        self.nodes
+            .find(&slot_key(part))
+            .is_some_and(|meta| meta.style.written(StylePropId::DISPLAY))
+    }
+
     fn table_context(&self, slot: SlotId) -> Option<Context> {
         let meta = self.nodes.find(&slot_key(slot))?;
         let own = || {
@@ -165,16 +169,12 @@ impl CoreLayoutDriver {
         match Part::of(meta.kind)? {
             Part::Table if !meta.style.written(StylePropId::DISPLAY) => Some(Context::Table),
             Part::Table => Some(own()),
-            Part::Group | Part::Row => match self.table_context(meta.parent?)? {
-                Context::Items => Some(own()),
-                Context::Block
-                    if meta.style.written(StylePropId::DISPLAY)
-                        && meta.style.display != CoreDisplay::None =>
-                {
-                    Some(own())
-                }
-                _ => None,
-            },
+            Part::Group | Part::Row => {
+                self.part_of(meta.parent?)?;
+                let item = self.table_context(meta.parent?) == Some(Context::Items);
+                let plain = self.is_plain(slot) && meta.style.display != CoreDisplay::None;
+                (item || plain).then(own)
+            }
             _ => None,
         }
     }
@@ -184,25 +184,24 @@ impl CoreLayoutDriver {
             return None;
         }
         let parent = self.nodes.find(&slot_key(slot))?.parent?;
-        let table = match (self.part_of(slot)?, self.part_of(parent)?) {
+        match (self.part_of(slot)?, self.part_of(parent)?) {
             (Part::Caption | Part::Group | Part::Row, Part::Table) => {
-                (self.table_context(parent) != Some(Context::Items)).then_some(parent)?
+                (self.table_context(parent) != Some(Context::Items)).then_some(parent)
             }
-            (Part::Row, Part::Group) if self.table_context(parent) == Some(Context::Block) => {
-                parent
+            (Part::Row, Part::Group) => match self.table_context(parent) {
+                Some(Context::Block) => Some(parent),
+                Some(Context::Items) => None,
+                _ => {
+                    let table = self.nodes.find(&slot_key(parent))?.parent?;
+                    (self.part_of(table) == Some(Part::Table)).then_some(table)
+                }
+            },
+            (Part::Cell, Part::Row) if self.table_context(parent) == Some(Context::Block) => {
+                (!self.is_plain(slot)).then_some(parent)
             }
-            (Part::Row, Part::Group) if self.table_context(parent) == Some(Context::Items) => {
-                return None;
-            }
-            (Part::Row, Part::Group) => {
-                let table = self.nodes.find(&slot_key(parent))?.parent?;
-                (self.part_of(table) == Some(Part::Table)).then_some(table)?
-            }
-            (Part::Cell, Part::Row) if self.table_context(parent) == Some(Context::Block) => parent,
-            (Part::Cell, Part::Row) => return self.table_of(parent),
-            _ => return None,
-        };
-        Some(table)
+            (Part::Cell, Part::Row) => self.table_of(parent),
+            _ => None,
+        }
     }
 
     fn nearest_table_owner(&self, slot: SlotId) -> Option<SlotId> {
@@ -211,8 +210,8 @@ impl CoreLayoutDriver {
             if self.table_context(s).is_some() {
                 return Some(s);
             }
-            if let Some(t) = self.tables.as_deref().and_then(|t| t.placed.get(&s)) {
-                return Some(t.table);
+            if let Some(table) = self.table_placing(s) {
+                return Some(table);
             }
             cur = self.nodes.find(&slot_key(s)).and_then(|m| m.parent);
         }
@@ -227,7 +226,10 @@ impl CoreLayoutDriver {
             self.nodes.find(&slot_key(meta.parent?))
         };
         core::iter::successors(parent(table), |meta| {
-            let out_of_flow = POSITION[usize::from(meta.style.position)] == Position::Absolute;
+            let out_of_flow = matches!(
+                POSITION[usize::from(meta.style.position)],
+                Position::Absolute | Position::Fixed
+            );
             self.nodes
                 .find(&slot_key(meta.parent.filter(|_| !out_of_flow)?))
         })
@@ -254,48 +256,34 @@ impl CoreLayoutDriver {
 
     fn mark_table_stale_for(&mut self, slot: SlotId) {
         let owner = self.nearest_table_owner(slot);
-        let placed = self
-            .tables
-            .as_deref()
-            .and_then(|t| t.placed.get(&slot).map(|p| p.table));
-        let formed = self
-            .tables
-            .as_deref()
-            .is_some_and(|t| t.formed.contains_key(&slot));
-        if owner.is_none() && placed.is_none() && !formed {
-            return;
-        }
-        let tables = self.tables_mut();
-        if let Some(t) = owner {
-            tables.stale.insert(t);
-        }
-        if let Some(t) = placed {
-            tables.stale.insert(t);
-        }
-        if formed {
-            tables.stale.insert(slot);
+        let tables = self.tables.as_deref();
+        let placed = self.table_placing(slot);
+        let formed = tables.is_some_and(|t| t.formed.contains_key(&slot));
+        let stale = [owner, placed, formed.then_some(slot)];
+        if stale.iter().any(Option::is_some) {
+            self.tables_mut().stale.extend(stale.into_iter().flatten());
         }
     }
 
+    fn tracks_table_children(&self, slot: SlotId) -> bool {
+        self.nodes
+            .find(&slot_key(slot))
+            .is_some_and(|m| tracks_dom_children(m.kind))
+    }
+
     pub(crate) fn table_on_mount(&mut self, id: SlotId, parent: Option<SlotId>, kind: LayoutKind) {
-        let parent_tracks = parent.is_some_and(|p| {
-            self.nodes
-                .find(&slot_key(p))
-                .is_some_and(|m| tracks_dom_children(m.kind))
-        });
-        if !kind.is_table_part() && !parent_tracks {
+        let tracked = parent.filter(|&p| self.tracks_table_children(p));
+        if !kind.is_table_part() && tracked.is_none() {
             return;
         }
-        {
-            let tables = self.tables_mut();
-            if tracks_dom_children(kind) {
-                tables.dom_children.entry(id).or_default();
-            }
-            if let Some(p) = parent.filter(|_| parent_tracks) {
-                let list = tables.dom_children.entry(p).or_default();
-                if !list.contains(&id) {
-                    list.push(id);
-                }
+        let children = &mut self.tables_mut().dom_children;
+        if tracks_dom_children(kind) {
+            children.entry(id).or_default();
+        }
+        if let Some(p) = tracked {
+            let list = children.entry(p).or_default();
+            if !list.contains(&id) {
+                list.push(id);
             }
         }
         self.mark_stale_pair(id, parent);
@@ -316,20 +304,13 @@ impl CoreLayoutDriver {
         parent: SlotId,
         before: Option<SlotId>,
     ) -> bool {
-        let tracks = self
-            .nodes
-            .find(&slot_key(parent))
-            .is_some_and(|m| tracks_dom_children(m.kind));
-        if !tracks {
+        if !self.tracks_table_children(parent) {
             return false;
         }
-        {
-            let tables = self.tables_mut();
-            let list = tables.dom_children.entry(parent).or_default();
-            list.retain(|&c| c != id);
-            let at = before.and_then(|b| list.iter().position(|&c| c == b));
-            list.insert(at.unwrap_or(list.len()), id);
-        }
+        let list = self.tables_mut().dom_children.entry(parent).or_default();
+        list.retain(|&c| c != id);
+        let at = before.and_then(|b| list.iter().position(|&c| c == b));
+        list.insert(at.unwrap_or(list.len()), id);
         self.mark_table_stale_for(parent);
         true
     }
@@ -341,9 +322,7 @@ impl CoreLayoutDriver {
         let parent = self.nodes.find(&slot_key(id)).and_then(|m| m.parent);
         let involved = kind.is_table_part()
             || self.tables.as_deref().is_some_and(|t| {
-                t.formed.contains_key(&id)
-                    || t.placed.contains_key(&id)
-                    || parent.is_some_and(|p| t.formed.contains_key(&p))
+                t.affects(id) || parent.is_some_and(|p| t.formed.contains_key(&p))
             });
         if !involved {
             return;
@@ -376,15 +355,10 @@ impl CoreLayoutDriver {
     }
 
     pub(crate) fn table_set_span(&mut self, id: SlotId, row: bool, span: Option<u32>) {
-        let changed = {
-            let tables = self.tables_mut();
-            let entry = tables.spans.entry(id).or_default();
-            let field = if row { &mut entry.1 } else { &mut entry.0 };
-            let changed = *field != span;
+        let entry = self.tables_mut().spans.entry(id).or_default();
+        let field = if row { &mut entry.1 } else { &mut entry.0 };
+        if *field != span {
             *field = span;
-            changed
-        };
-        if changed {
             self.mark_table_stale_for(id);
         }
     }
@@ -429,8 +403,7 @@ impl CoreLayoutDriver {
             }
             let mut nodes = Vec::new();
             for node in removed.anon.into_iter().filter_map(|g| g.node) {
-                tables.anon_owner.remove(&node);
-                tables.anon_offsets.remove(&node);
+                tables.anon.remove(&node);
                 nodes.push(node);
             }
             (removed.parts, nodes)
@@ -455,25 +428,30 @@ impl CoreLayoutDriver {
         parts: impl Iterator<Item = SlotId>,
     ) -> Result<(), CoreFault> {
         for slot in parts {
-            if self
-                .tables
-                .as_deref()
-                .is_some_and(|t| t.placed.contains_key(&slot))
-            {
+            if self.table_placing(slot).is_some() {
                 continue;
             }
             let Some(key) = self.key_of(slot) else {
                 continue;
             };
-            let kids = self.slot_keys(self.dom_children_of(slot));
-            self.set_solver_children(key, &kids);
+            // One with a context of its own sees to its children.
+            if self.table_context(slot).is_none() {
+                let kids = self.slot_keys(self.dom_children_of(slot));
+                self.set_solver_children(key, &kids);
+            }
             self.restyle_slot(slot)?;
         }
         Ok(())
     }
 
     fn slot_keys(&self, slots: &[SlotId]) -> Vec<NodeKey> {
-        slots.iter().filter_map(|&s| self.key_of(s)).collect()
+        slots.iter().filter_map(|&s| self.flow_key(s)).collect()
+    }
+
+    /// The box of `slot`, unless it lies in the top layer and not in its parent.
+    fn flow_key(&self, slot: SlotId) -> Option<NodeKey> {
+        let meta = self.nodes.find(&slot_key(slot))?;
+        meta.key.filter(|_| meta.viewport().is_none())
     }
 
     fn remove_anon_grid(&mut self, anon: NodeKey) {
@@ -486,40 +464,38 @@ impl CoreLayoutDriver {
         key: NodeKey,
         offset: Option<LayoutPoint>,
     ) -> bool {
-        let Some(tables) = self.tables.as_deref() else {
-            return false;
-        };
-        if !tables.anon_owner.contains_key(&key) {
-            return false;
+        let tables = self.tables.as_deref();
+        let owned = tables.is_some_and(|t| t.anon.contains_key(&key));
+        if let Some(offset) = offset.filter(|_| owned) {
+            self.tables_mut().anon.insert(key, offset);
         }
-        if let Some(offset) = offset {
-            self.tables_mut().anon_offsets.insert(key, offset);
-        }
-        true
+        owned
     }
 
-    pub(crate) fn table_anon_offset(
+    /// The table that places this cell, row or row group, past the boxes between them.
+    pub(crate) fn table_placing(&self, slot: SlotId) -> Option<SlotId> {
+        Some(self.tables.as_deref()?.placed.get(&slot)?.table)
+    }
+
+    /// The nearest box with a slot that `meta` is placed in, and its offset there.
+    pub(crate) fn placement_past_tables(
         &self,
-        placed_parent: Option<NodeKey>,
-        dom_parent: SlotId,
-    ) -> Option<LayoutPoint> {
-        let key = placed_parent?;
-        let tables = self.tables.as_deref()?;
-        if tables.anon_owner.get(&key) == Some(&dom_parent) {
-            Some(tables.anon_offsets.get(&key).copied().unwrap_or_default())
-        } else {
-            None
+        meta: &crate::NodeMeta,
+    ) -> (Option<NodeKey>, LayoutPoint) {
+        let (mut parent, mut at) = (meta.placed_parent, meta.placed_offset);
+        let anon = self.tables.as_deref().map(|t| &t.anon);
+        while let Some(offset) = parent.and_then(|key| anon?.get(&key)) {
+            at.x = at.x + offset.x;
+            at.y = at.y + offset.y;
+            parent = parent.and_then(|key| self.job.tree().parent(key));
         }
+        (parent, at)
     }
 
     fn cell_spans(&self, slot: SlotId) -> (u32, u32) {
-        let Some((col, row)) = self
-            .tables
-            .as_deref()
-            .and_then(|t| t.spans.get(&slot).copied())
-        else {
-            return (1, 1);
-        };
+        let tables = self.tables.as_deref();
+        let spans = tables.and_then(|t| t.spans.get(&slot).copied());
+        let (col, row) = spans.unwrap_or_default();
         (col.unwrap_or(1), row.unwrap_or(1))
     }
 
@@ -536,55 +512,45 @@ impl CoreLayoutDriver {
             .is_some_and(|m| m.style.display != CoreDisplay::None && !m.is_caption)
     }
 
-    fn form(&self, table: SlotId) -> (Formed, Vec<Item>) {
-        let ctx = self.table_context(table);
-        if ctx.is_none() || ctx == Some(Context::Items) {
-            return (
-                Formed {
-                    context: ctx,
-                    ..Formed::default()
-                },
-                Vec::new(),
-            );
-        }
+    fn form(&self, table: SlotId) -> (Formed, Vec<(SlotId, Placed)>) {
+        let context = self.table_context(table);
         let children = self.dom_children_of(table);
-        if ctx == Some(Context::Table) {
-            return self.form_grid(table, children, ctx);
-        }
         let mut formed = Formed {
-            context: ctx,
+            context,
             ..Formed::default()
         };
         let mut placed = Vec::new();
+        match context {
+            None | Some(Context::Items) => return (formed, placed),
+            Some(Context::Table) => return self.form_grid(table, children, context),
+            Some(Context::Block) => {}
+        }
         let shown: Vec<SlotId> = children
             .iter()
             .copied()
             .filter(|&c| self.is_shown(c))
             .collect();
-        let mut i = 0;
-        while i < shown.len() {
-            if self.table_of(shown[i]) != Some(table) {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            while i < shown.len() && self.table_of(shown[i]) == Some(table) {
-                i += 1;
-            }
-            let (grid, mut items) = self.form_grid(table, &shown[start..i], ctx);
+        // Visible children of another context separate anonymous grids.
+        for run in shown
+            .split(|&c| self.table_of(c) != Some(table))
+            .filter(|run| !run.is_empty())
+        {
+            let (grid, mut items) = self.form_grid(table, run, context);
             if grid.parts.is_empty() {
                 continue;
             }
             let grid_idx = formed.anon.len();
-            for item in &mut items {
+            for item in items.iter_mut().map(|item| &mut item.1) {
                 item.grid = grid_idx;
+                item.cell = item.cell.map(|at| grid_idx + 1 + at);
             }
             formed.parts.extend(&grid.parts);
             formed.anon.push(Anonymous {
                 columns: grid.columns,
                 parts: grid.parts,
-                node: None,
+                ..Default::default()
             });
+            formed.anon.extend(grid.anon);
             placed.extend(items);
         }
         (formed, placed)
@@ -595,15 +561,19 @@ impl CoreLayoutDriver {
         table: SlotId,
         children: &[SlotId],
         ctx: Option<Context>,
-    ) -> (Formed, Vec<Item>) {
+    ) -> (Formed, Vec<(SlotId, Placed)>) {
         let of = |s: SlotId, part: Part| self.part_of(s) == Some(part) && self.is_shown(s);
-        let mut out: Vec<Item> = Vec::new();
-        let whole_item = |slot, row, rows| Item {
-            slot,
-            area: TableArea::whole_rows(row, rows),
-            spans: (1, 1),
+        let mut out = Vec::new();
+        let place = |area, spans| Placed {
+            table,
+            area,
+            spans,
+            columns: 0,
             grid: 0,
+            cell: None,
         };
+        let mut anon = Vec::<Anonymous>::new();
+        let whole_item = |slot, row, n| (slot, place(TableArea::whole_rows(row, n), (1, 1)));
         let mut y = 0u32;
         for &c in children.iter().filter(|&&c| of(c, Part::Caption)) {
             out.push(whole_item(c, y, 1));
@@ -614,7 +584,7 @@ impl CoreLayoutDriver {
         let mut run = Vec::new();
         if self.part_of(table) == Some(Part::Table) {
             for &c in children {
-                if of(c, Part::Row) {
+                if of(c, Part::Row) || of(c, Part::Group) && self.is_plain(c) {
                     run.push(c);
                     continue;
                 }
@@ -655,61 +625,75 @@ impl CoreLayoutDriver {
         }
         let mut columns = 0u32;
         for (group, rows) in head.into_iter().chain(groups).chain(foot) {
+            // Plain boxes next to each other share one anonymous row.
+            let plain = |row: &SlotId| *row != table && self.is_plain(*row);
+            let rows: Vec<_> = rows.chunk_by(|a, b| plain(a) && plain(b)).collect();
             if let Some(g) = group {
                 out.push(whole_item(g, y, rows.len() as u32));
             }
             let mut slots = TableGroup::new(y, rows.len() as u32);
-            for &row in &rows {
-                if row != table {
-                    out.push(whole_item(row, y, 1));
-                }
+            for boxes in rows {
                 slots.start_row();
-                let cells = if row == table {
+                let row = boxes[0];
+                let cells = if plain(&row) {
+                    boxes
+                } else if row == table {
                     children
                 } else {
+                    out.push(whole_item(row, y, 1));
                     self.dom_children_of(row)
                 };
-                for &cell in cells.iter().filter(|&&c| of(c, Part::Cell)) {
-                    let spans = self.cell_spans(cell);
-                    let area = slots.cell(spans.0, spans.1);
-                    columns = columns.max(area.column.saturating_add(area.columns));
-                    out.push(Item {
-                        slot: cell,
-                        area,
-                        spans,
-                        grid: 0,
+                let mut open = None;
+                for &cell in cells
+                    .iter()
+                    .filter(|&&c| self.is_shown(c) && (plain(&row) || of(c, Part::Cell)))
+                {
+                    // One anonymous cell holds all plain boxes next to each other
+                    // (CSS Tables 3 §2.2.1).
+                    let plain = self.is_plain(cell);
+                    let item = open.filter(|_| plain).unwrap_or_else(|| {
+                        let spans = if plain { (1, 1) } else { self.cell_spans(cell) };
+                        let mut item = place(slots.cell(spans.0, spans.1), spans);
+                        if plain {
+                            anon.push(Anonymous {
+                                cell: true,
+                                ..Default::default()
+                            });
+                            item.cell = Some(anon.len() - 1);
+                        }
+                        item
                     });
+                    open = plain.then_some(item);
+                    if let Some(at) = item.cell {
+                        anon[at].parts.push(cell);
+                    }
+                    columns = columns.max(item.area.column.saturating_add(item.area.columns));
+                    out.push((cell, item));
                 }
                 y += 1;
             }
         }
-        let parts = out.iter().map(|i| i.slot).collect();
-        (
-            Formed {
-                columns: columns.min(MAX_TABLE_COLUMNS),
-                context: ctx,
-                parts,
-                anon: Vec::new(),
-                edges: None,
-                nested: false,
-            },
-            out,
-        )
+        let columns = columns.min(MAX_TABLE_COLUMNS);
+        for (_, item) in &mut out {
+            item.columns = columns;
+        }
+        let formed = Formed {
+            columns,
+            context: ctx,
+            parts: out.iter().map(|item| item.0).collect(),
+            anon,
+            ..Default::default()
+        };
+        (formed, out)
     }
 
     /// Rebuild all stale table grids before the next layout pass.
     pub(crate) fn refresh_tables(&mut self) -> Result<(), CoreFault> {
         for _ in 0..4 {
-            let stale: Vec<SlotId> = {
-                let Some(tables) = self.tables.as_deref() else {
-                    return Ok(());
-                };
-                if tables.stale.is_empty() {
-                    return Ok(());
-                }
-                tables.stale.iter().copied().collect()
-            };
-            self.tables_mut().stale.clear();
+            if self.tables.as_deref().is_none_or(|t| t.stale.is_empty()) {
+                return Ok(());
+            }
+            let stale = core::mem::take(&mut self.tables_mut().stale);
             for table in stale {
                 self.make_table(table)?;
             }
@@ -734,12 +718,8 @@ impl CoreLayoutDriver {
         };
         let (mut formed, placed) = self.form(table);
         let laid = formed.context == Some(Context::Table);
-        let table_meta = self.nodes.find(&slot_key(table)).unwrap();
-        let table_kind = table_meta.kind;
-        let table_style = table_meta.style.clone();
-        let table_base = self.box_style(table_kind, &table_style)?;
+        let writing = self.job.tree().style(table_key).writing;
         let spacing = self.spacing();
-        formed.edges = laid.then_some((table_base.padding, table_base.border));
         formed.nested = self.is_nested(table);
 
         let prior_anon: Vec<NodeKey> = self
@@ -748,25 +728,6 @@ impl CoreLayoutDriver {
             .and_then(|t| t.formed.get(&table))
             .map(|f| f.anon.iter().filter_map(|g| g.node).collect())
             .unwrap_or_default();
-        for (i, grid) in formed.anon.iter_mut().enumerate() {
-            let mut anon_style = BoxStyle {
-                writing: table_base.writing,
-                ..Default::default()
-            };
-            set_table_tracks(grid.columns, spacing, &mut anon_style);
-            let node = if let Some(&existing) = prior_anon.get(i) {
-                self.job.txn_set_shared_style(existing, Rc::new(anon_style));
-                existing
-            } else {
-                let node = self
-                    .job
-                    .txn_insert_shared(Some(table_key), Rc::new(anon_style));
-                self.tables_mut().anon_owner.insert(node, table);
-                node
-            };
-            grid.node = Some(node);
-        }
-
         let tables = self.tables_mut();
         let before = tables.formed.remove(&table).unwrap_or_default();
         let mut was = BTreeMap::new();
@@ -775,65 +736,83 @@ impl CoreLayoutDriver {
                 was.insert(slot, tables.placed.remove(&slot).unwrap());
             }
         }
-        for item in placed {
-            let flat = matches!(self.part_of(item.slot), Some(Part::Group | Part::Row));
-            let placement = Placed {
-                table,
-                area: item.area,
-                spans: item.spans,
-                flat,
-                grid: item.grid,
+        tables.placed.extend(placed.iter().copied());
+        for (i, grid) in formed.anon.iter_mut().enumerate() {
+            let mut anon_style = BoxStyle {
+                writing,
+                ..Default::default()
             };
-            self.tables_mut().placed.insert(item.slot, placement);
+            if grid.cell {
+                let first = self.tables_mut().placed[&grid.parts[0]];
+                anon_style.display = Display::Block;
+                anon_style.part = Some(BoxPart::TableCell);
+                anon_style.align_self = AlignSelf::Baseline;
+                first.area.place(first.columns, &mut anon_style);
+            } else {
+                set_table_tracks(grid.columns, spacing, &mut anon_style);
+            }
+            let node = if let Some(&existing) = prior_anon.get(i) {
+                self.job.txn_set_shared_style(existing, Rc::new(anon_style));
+                existing
+            } else {
+                let node = self
+                    .job
+                    .txn_insert_shared(Some(table_key), Rc::new(anon_style));
+                self.tables_mut().anon.insert(node, LayoutPoint::default());
+                node
+            };
+            grid.node = Some(node);
         }
         self.restore_table_parts(before.parts.into_iter())?;
 
-        if !formed.anon.is_empty() {
-            for grid in &formed.anon {
-                let items = self.slot_keys(&grid.parts);
-                self.set_solver_children(grid.node.unwrap(), &items);
+        // The boxes of parts, or the anonymous cells around them.
+        let part_keys = |driver: &Self, parts: &[SlotId]| {
+            let tables = driver.tables.as_deref().unwrap();
+            let around = |slot| formed.anon[tables.placed.get(slot)?.cell?].node;
+            let key = |slot| around(slot).or_else(|| driver.flow_key(*slot));
+            let mut keys: Vec<_> = parts.iter().filter_map(key).collect();
+            keys.dedup();
+            keys
+        };
+        for grid in &formed.anon {
+            let items = if grid.cell {
+                self.slot_keys(&grid.parts)
+            } else {
+                part_keys(self, &grid.parts)
+            };
+            self.set_solver_children(grid.node.unwrap(), &items);
+        }
+        // The table around a part has set its children and its style.
+        let is_part = formed.context.is_none() && self.table_placing(table).is_some();
+        // In document order, but for the parts of a table that is laid out as one grid.
+        for &owner in core::iter::once(&table).chain(&formed.parts) {
+            let own = owner == table;
+            if own && is_part || !own && self.table_context(owner).is_some() {
+                continue;
             }
-            let mut ids = Vec::new();
-            let mut last_grid = None;
-            let dom_kids = self.dom_children_of(table).to_vec();
-            for child in dom_kids {
-                if !self.is_shown(child) {
-                    continue;
-                }
-                if let Some(p) = self
-                    .tables
-                    .as_deref()
-                    .and_then(|t| t.placed.get(&child))
-                    .filter(|p| p.table == table)
-                {
-                    let grid_node = formed.anon[p.grid].node;
-                    if last_grid != grid_node {
-                        ids.push(grid_node.unwrap());
-                        last_grid = grid_node;
+            let mut keys = Vec::new();
+            if own && laid {
+                keys = part_keys(self, &formed.parts);
+            }
+            let mut last = None;
+            for &child in self.dom_children_of(owner) {
+                if let Some(p) = self.tables.as_deref().and_then(|t| t.placed.get(&child)) {
+                    if own && !laid && p.table == table && last != Some(p.grid) {
+                        last = Some(p.grid);
+                        keys.extend(formed.anon[p.grid].node);
                     }
-                } else if let Some(child_key) = self.key_of(child) {
-                    ids.push(child_key);
-                    last_grid = None;
+                } else {
+                    keys.extend(self.flow_key(child));
                 }
             }
-            self.set_solver_children(table_key, &ids);
-        } else if laid {
-            let items = self.slot_keys(&formed.parts);
-            self.set_solver_children(table_key, &items);
-        } else if !self
-            .tables
-            .as_deref()
-            .and_then(|t| t.placed.get(&table))
-            .is_some_and(|p| p.flat)
-        {
-            let kids = self.slot_keys(self.dom_children_of(table));
-            self.set_solver_children(table_key, &kids);
+            if let Some(key) = self.key_of(owner) {
+                self.set_solver_children(key, &keys);
+            }
         }
 
         for anon in prior_anon {
             if !formed.anon.iter().any(|g| g.node == Some(anon)) {
-                self.tables_mut().anon_owner.remove(&anon);
-                self.tables_mut().anon_offsets.remove(&anon);
+                self.tables_mut().anon.remove(&anon);
                 self.remove_anon_grid(anon);
             }
         }
@@ -854,154 +833,74 @@ impl CoreLayoutDriver {
             self.tables_mut().stale.extend(child_contexts);
         }
 
-        let edged = before.edges != formed.edges;
-        let columns = formed.columns;
-
-        // Write the table owner's own style.
-        let mut table_out = table_base;
-        if laid {
-            set_table_tracks(columns, spacing, &mut table_out);
-            table_out.part = formed.nested.then_some(BoxPart::NestedTable);
-            if !table_style.written(StylePropId::BOX_SIZING) {
-                table_out.box_sizing = BoxSizing::BorderBox;
-            }
-        }
-        table_out.overflow = Overflow::computed_pair(table_out.overflow);
-        if self.job.tree().style(table_key) != &table_out {
-            self.job.txn_set_shared_style(table_key, Rc::new(table_out));
-        }
-
-        // Write each placed part's style when newly placed, moved, dirtied, or caption on pad change.
-        for &slot in &formed.parts {
-            let cur_placed = self
-                .tables
-                .as_deref()
-                .and_then(|t| t.placed.get(&slot).copied());
-            let Some(p) = cur_placed else { continue };
-            let moved = was.get(&slot) != Some(&p);
-            let is_caption = self.part_of(slot) == Some(Part::Caption);
-            let dirtied = self.tables_mut().dirty_parts.remove(&slot);
-            let needs_restyle =
-                moved || dirtied || (edged && is_caption) || before.columns != columns;
-            if !needs_restyle {
-                continue;
-            }
-            let Some(key) = self.key_of(slot) else {
-                continue;
-            };
-            let meta = self.nodes.find(&slot_key(slot)).unwrap();
-            let (kind, style) = (meta.kind, meta.style.clone());
-            let mut out = self.box_style(kind, &style)?;
-            let grid_cols = if laid {
-                columns
-            } else {
-                formed.anon.get(p.grid).map_or(0, |g| g.columns)
-            };
-            self.apply_part_style(kind, &style, formed.edges, p.area, grid_cols, &mut out);
-            out.overflow = Overflow::computed_pair(out.overflow);
-            if self.job.tree().style(key) != &out {
-                self.job.txn_set_shared_style(key, Rc::new(out));
-            }
-        }
         if formed.context.is_some() {
             self.tables_mut().formed.insert(table, formed);
         }
-
+        if !is_part {
+            self.restyle_slot(table)?;
+        }
+        for (slot, placement) in placed {
+            if self.tables_mut().dirty_parts.remove(&slot) || was.get(&slot) != Some(&placement) {
+                self.restyle_slot(slot)?;
+            }
+        }
         Ok(())
     }
 
-    fn apply_part_style(
-        &mut self,
+    /// A change of environment or visibility can restyle a box without reforming its grid.
+    pub(super) fn apply_table_style(
+        &self,
+        id: SlotId,
         kind: LayoutKind,
         style: &ComputedStyle,
-        edges: Option<([LengthValue; 4], LayoutSides)>,
-        area: TableArea,
-        grid_cols: u32,
         out: &mut BoxStyle,
     ) {
+        if out.display == Display::None {
+            return;
+        }
+        let tables = self.tables.as_deref().unwrap();
+        if let Some(grid) = tables
+            .formed
+            .get(&id)
+            .filter(|g| g.context == Some(Context::Table))
+        {
+            set_table_tracks(grid.columns, self.spacing(), out);
+            out.part = grid.nested.then_some(BoxPart::NestedTable);
+            if !style.written(StylePropId::BOX_SIZING) {
+                out.box_sizing = BoxSizing::BorderBox;
+            }
+            return;
+        }
+        let Some(p) = tables.placed.get(&id).filter(|p| p.cell.is_none()) else {
+            return;
+        };
         let Some(part) = Part::of(kind) else { return };
         match part {
-            Part::Caption => {
-                out.part = Some(BoxPart::TableCaption);
-                let [across, down] = self.spacing();
-                let (padding, border) = edges.unwrap_or_default();
-                let inset = |side: usize, border: LayoutUnit, spacing: f32| {
-                    let padding = match padding[side] {
-                        LengthValue::Px(px) => px.max(0.),
-                        _ => 0.,
-                    };
-                    f64::from(padding) + border.to_f64() + f64::from(spacing)
+            Part::Caption => out.part = Some(BoxPart::TableCaption),
+            Part::Group | Part::Row | Part::Cell => {
+                let part = match kind {
+                    LayoutKind::TableRow => BoxPart::TableRow,
+                    LayoutKind::TableHead => BoxPart::TableHead,
+                    LayoutKind::TableFoot => BoxPart::TableFoot,
+                    LayoutKind::TableCell => BoxPart::TableCell,
+                    _ => BoxPart::TableBody,
                 };
-                let left = inset(3, border.left, across);
-                let right = inset(1, border.right, across);
-                let top = inset(0, border.top, down);
-                // An unsaid margin is zero; `auto` has no value.
-                let said = |prop: StylePropId, v: LengthValue| {
-                    let sum = v.sum(self.job.tree().calc_table());
-                    if style.written(prop) {
-                        sum.map(|e| (e.percent.fraction() + e.fraction, e.px))
-                    } else {
-                        Some((0., 0.))
-                    }
-                };
-                let sides = [
-                    (StylePropId::MARGIN_LEFT, 3, left),
-                    (StylePropId::MARGIN_RIGHT, 1, right),
-                    (StylePropId::MARGIN_TOP, 0, top),
-                    // The table's border and padding are below the caption.
-                    (StylePropId::MARGIN_BOTTOM, 2, f64::from(down) - top),
-                ];
-                let margins = sides.map(|(prop, side, _)| said(prop, out.margin[side]));
-                for ((_, side, at), m) in sides.into_iter().zip(margins) {
-                    if let Some((p, v)) = m {
-                        let px = v + p * (left + right) - at;
-                        out.margin[side] = if p == 0. {
-                            LengthValue::Px(px as f32)
-                        } else {
-                            LengthValue::Calc(self.job.intern_calc(CalcExpression {
-                                px,
-                                fraction: p,
-                                percent: AuthoredPercentage::default(),
-                            }))
-                        };
-                    }
-                }
-            }
-            Part::Group | Part::Row => {
-                out.padding = [LengthValue::Px(0.); 4];
                 out.margin = [LengthValue::Px(0.); 4];
-                out.border = LayoutSides::default();
-                out.overflow = [Overflow::Visible, Overflow::Visible];
-                set_part_sizes(
-                    match kind {
-                        LayoutKind::TableRow => BoxPart::TableRow,
-                        LayoutKind::TableHead => BoxPart::TableHead,
-                        LayoutKind::TableFoot => BoxPart::TableFoot,
-                        _ => BoxPart::TableBody,
-                    },
-                    out,
-                );
-            }
-            Part::Cell => {
-                out.margin = [LengthValue::Px(0.); 4];
-                set_part_sizes(BoxPart::TableCell, out);
-                if out.display == Display::Block {
+                set_part_sizes(part, self.job.tree().calc_table(), out);
+                if part != BoxPart::TableCell {
+                    out.padding = [LengthValue::Px(0.); 4];
+                    out.border = LayoutSides::default();
+                    out.overflow = [Overflow::Visible; 2];
+                } else if out.display == Display::Block {
                     out.align_content = AlignContent::Center;
                 }
             }
             Part::Table => return,
         }
-        area.place(grid_cols, out);
+        p.area.place(p.columns, out);
     }
 }
 
 fn tracks_dom_children(kind: LayoutKind) -> bool {
-    matches!(
-        kind,
-        LayoutKind::Table
-            | LayoutKind::TableHead
-            | LayoutKind::TableBody
-            | LayoutKind::TableFoot
-            | LayoutKind::TableRow
-    )
+    matches!(Part::of(kind), Some(Part::Table | Part::Group | Part::Row))
 }

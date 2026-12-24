@@ -977,7 +977,7 @@ fn source(
                         literal(name)
                     );
                 };
-                if p.component.slot {
+                if p.component.unnamed_slot {
                     sample(None);
                 }
                 for slot in file.named_slots(&p.component.name) {
@@ -1066,7 +1066,11 @@ fn args(
     let mut taken: Vec<u8> = Vec::new();
     let mut colours = Vec::new();
     let mut out = Vec::new();
-    for p in &c.props {
+    for p in c
+        .props
+        .iter()
+        .filter(|p| p.name != contract_syntax::LOCAL_ID_PATH)
+    {
         let value = match values.iter().find(|(q, _)| *q == p.name) {
             Some((_, v)) if matches!(&p.ty, Some(TypeExpr::Named(t, _)) if t == "bool") => {
                 v.clone()
@@ -1223,7 +1227,7 @@ fn needed(c: &Component, file: &File) -> Vec<String> {
 }
 
 /// `s` as a Contract string literal.
-fn literal(s: &str) -> String {
+pub(crate) fn literal(s: &str) -> String {
     let mut out = String::from('"');
     for c in s.chars() {
         match c {

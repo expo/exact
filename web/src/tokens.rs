@@ -15,7 +15,7 @@ pub(crate) fn retained(flat: bool) -> String {
 
 #[derive(Clone, Default)]
 pub(crate) struct StoredScripts {
-    routes: BTreeMap<String, ([Arc<str>; 5], Option<crate::tab_keys::Script>)>,
+    routes: BTreeMap<String, ([Arc<str>; 6], Option<crate::tab_keys::Script>)>,
     parts: std::collections::BTreeSet<Arc<str>>,
 }
 
@@ -39,7 +39,7 @@ impl EditScripts {
     pub fn route(
         &mut self,
         file: &str,
-        parts: [&str; 5],
+        parts: [&str; 6],
         tab_keys: Option<crate::tab_keys::Script>,
     ) {
         match self {
@@ -922,7 +922,7 @@ fn edit_tokens(
     }
     if original.mode_css != edited.mode_css {
         return Err(format!(
-            "{name}: editing this token changes a live mode rule; rebuild the page"
+            "{name}: editing this token changes a live mode rule or a fragment's accent; rebuild the page"
         ));
     }
     if original.has_omitted_styles != edited.has_omitted_styles {

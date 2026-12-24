@@ -52,6 +52,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     epoch: self.tree.epoch(f.node),
                     run: f.joins.unwrap_or(f.run_serial),
                     joined: f.joins.is_some(),
+                    earlier: f.joins.is_some_and(|run| run <= self.state.txn.run_before),
                     measuring: f.run_serial == 0,
                 })
             })
@@ -96,6 +97,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                 let cached = (!self.state.caches.is_empty())
                     .then(|| self.state.caches.get(&q.node))
                     .flatten()
+                    .filter(|cache| cache.may_answer(epoch))
                     .and_then(|cache| {
                         Some((cache, self.state.arena.lookup_normalized_space(space)?))
                     });
@@ -226,13 +228,13 @@ impl<T: LayoutTree> Asking<'_, T> {
             let save_root_cold = budget.is_none()
                 && work.stack.is_empty()
                 && self.registry.is_default()
-                && self.tx_root_cold_ok(work, q, input)
+                && !work.record_observations
                 && Work::pool_slot(q.solver).is_some();
             if self.registry.is_default() {
                 if let Some(budget) = budget.filter(|b| {
                     b.remaining > 0
                         && (!work.record_observations
-                            || self.state.bookmarks.get(&q.node).is_none()
+                            || !self.state.may_resume(q.node, input)
                             || (q.solver == Solver::Grid
                                 && self.tree.style(q.node).display.is_grid_lanes()))
                 }) {

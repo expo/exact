@@ -32,7 +32,7 @@ struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32 = 1
   var mode: UInt32 = 0
-  var large: UInt32 = 0
+  var title_mode: UInt32 = 0
   var scroll: UInt32 = 0
   var header: UInt32 = 0
   var back: UInt32 = 0
@@ -228,6 +228,12 @@ struct NativeRootScrollProbeMain {
     check(
       sm != nil && modalVC.contentScrollView(for: .top) === sm,
       "modal chrome missed lone native root scroll")
+
+    // A flattened text field can be a sibling even when authored in a layout slot.
+    let editor = UITextView()
+    routeRoot.addSubview(editor)
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last ?? nil === s1, "text editing displaced the page scroller")
 
     // 3. Explicit chrome.scroll wins over nativeRootScrollView.
     let explicit = BarScroll()
