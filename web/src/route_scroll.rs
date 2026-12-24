@@ -437,13 +437,11 @@ pub(crate) fn scroll_session(
     let runtime = select_template(&runtime, "retained-scroll", retained);
     let mut runtime = select_template(&runtime, "direct-scroll", direct);
     runtime.push_if(retained, include_str!("route-retained-scroll.js"));
-    let paths = private
-        .then(|| private_pattern(plan))
-        .flatten()
-        .map(|pattern| {
-            let source = include_str!("route-recorded-paths.js");
-            format!("const pathFields=['focus','focusVisit','focusFrame','scroll'],privateKey={pattern};{source}")
-        });
+    let pattern = private.then(|| private_pattern(plan)).flatten();
+    let paths = pattern.map(|pattern| {
+        let source = include_str!("route-recorded-paths.js");
+        format!("const pathFields=['focus','focusVisit','focusFrame','scroll'],privateKey={pattern};{source}")
+    });
     let runtime = select_template(&runtime, "private-offsets", offsets && paths.is_some());
     let runtime = select_template(&runtime, "public-offsets", offsets && paths.is_none());
     let shell_travel = plan.facts.route_options.client_shell
