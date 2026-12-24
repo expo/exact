@@ -945,7 +945,7 @@ component App:
                 serde_json::json!([{"protocol":protocol,"url":"/open?source=%s"}]);
         }
         fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        let app = super::compile_presented_app(root, None).unwrap();
+        let app = super::compile_presented_app(root, None, false).unwrap();
         for worker in [false, true] {
             let mut config = super::MacosAppConfig::load(root).unwrap();
             config.worker_engine = worker;
