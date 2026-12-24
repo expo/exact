@@ -413,6 +413,72 @@ component App:
         "width=`${size}px`",
     ),
     (
+        "helper-write-leading",
+        r#"fn leading(s: string, small: bool) -> string = small ? `space.${s}` : "calc(2rem + 4px)"
+component App:
+  state height = "26px" persist
+  state shown = false
+  action change:
+    let size = height == "26px" ? "md" : "sm"
+    shown = true
+    height = leading(size, height == "26px" || height == "space.md")
+  view:
+    column font-size=20:
+      button "Go" testId="go" press=change
+      text "A" testId="direct" line-height=height
+      if shown:
+        text "B" testId="mounted" line-height=height
+        text "C" testId="choice" line-height=(height == "space.md" ? "space.lg" : "28px")
+"#,
+        r#"? "md" : "sm""#,
+        r#"? "lg" : "sm""#,
+    ),
+    (
+        "open-write-leading",
+        r#"component App:
+  state height = "33554432px" persist
+  state n = 6
+  action known:
+    height = "1.5"
+  action live:
+    height = `1.${n}`
+  view:
+    column:
+      text "A" testId="letter" line-height=height font-size=20
+      button "Known" testId="known" press=known
+      button "Live" testId="live" press=live
+"#,
+        "33554432px",
+        "20px",
+    ),
+    (
+        "fragment-leading",
+        r#"fn leading(prefix: string, tall: bool) -> string = prefix + (tall ? "md" : "lg")
+component App:
+  state part: string? = none
+  state tall = false
+  state extra: number? = none
+  state height = "20px"
+  action change:
+    let next = match extra { case some(n) => `calc(2rem + ${n}px)`, case none => "calc(2rem + space.md)" }
+    part = some("space.")
+    extra = some(2)
+    height = next
+    tall = !tall
+  derive label = match part { case some(p) => leading(p, tall), case none => "20px" }
+  view:
+    column font-size=20:
+      button "Go" testId="go" press=change
+      text "A" testId="direct" line-height=label
+      text "B" testId="calculated" line-height=height
+      if true:
+        text "C" testId="mounted" line-height=label
+        text "D" testId="row" line-height=height
+"#,
+        "space.",
+        "radius.",
+    ),
+    (
         "metric-leading",
         r#"component App:
   state h = "26px"

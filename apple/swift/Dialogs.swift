@@ -176,9 +176,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
     #endif
 
-    func acknowledge(_ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement)
-      -> Bool
-    {
+    func acknowledge(
+      _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement,
+      beforeModal: (UInt32) -> Bool = { _ in true }
+    ) -> Bool {
       #if DEVELOPMENT
         let witness = argument("--dialog-command-witness")
         let start = CACurrentMediaTime()
@@ -230,6 +231,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           guard presented[node] == nil || controllers[node].map(isRetiring) == true else {
             continue
           }
+          if code == 1 && !beforeModal(node) { return true }
           if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }
         } else {
           removePendingShow(node)
@@ -961,8 +963,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
     return found
   }
-  func returnFocus(_ view: UIView?) { focusSheet("close", view) }
-  private func focusSheet(_ phase: String, _ target: UIView?) {
+  func returnFocus(_ element: NSObject?) { focusSheet("close", element) }
+  private func focusSheet(_ phase: String, _ target: NSObject?) {
     UIAccessibility.post(notification: .screenChanged, argument: target)
     auditDialogFocus(phase, target?.accessibilityLabel.map { [$0] } ?? [])
   }
