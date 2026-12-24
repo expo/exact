@@ -27,11 +27,11 @@ pub enum Input {
 /// A region body's dependencies outside its own row item and position.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct RowDependencies {
-    /// Plan inputs read anywhere in the row's subtree.
+    /// Plan inputs read by the expressions that [`row_dependencies`] visits.
     pub inputs: Vec<Input>,
     /// Enclosing frames, excluding the row itself (bit 63 includes every greater depth).
     pub outer_frames: u64,
-    /// Reads whose inputs cannot be represented by the dependency table.
+    /// A read failed to decode, lacked a frame or depended on page status.
     pub opaque: bool,
 }
 
@@ -53,7 +53,10 @@ fn outer_bit(
     )
 }
 
-/// Collect the inputs and enclosing frames read by a region's row subtree.
+/// Collect reads in row bindings, surface arguments, nested region subjects
+/// and nested row keys. Follow executable derives in their declaring frames.
+/// The scan stops at compiled component calls and skips state initializers
+/// and event handler arguments.
 pub fn row_dependencies(plan: &Plan, region: RegionsId) -> RowDependencies {
     let row = plan.region(region);
     let mut inputs = BTreeSet::new();

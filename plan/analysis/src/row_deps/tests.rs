@@ -126,3 +126,82 @@ fn only_distant_outer_reads_share_the_last_bit() {
         );
     }
 }
+
+#[test]
+fn surface_arguments_read_only_available_frames() {
+    let mut plan = PlanBuilder::new(0, 0);
+    let (_, parent) = each(&mut plan, None, None, 0);
+    let (inner, child) = each(&mut plan, None, Some(parent), 0);
+    let (top, other) = each(&mut plan, None, None, 1);
+    let mut read = Asm::new();
+    read.load_item(1);
+    let expr = plan.code(read);
+    let surface = plan.surface("plot", &[("offset", expr)]);
+    for arm in [child, other] {
+        plan.node(0, None, Some(arm), 0, &[], &[], Some(surface));
+    }
+
+    let plan = plan.finish().unwrap();
+    let deps = row_dependencies(&plan, inner);
+    assert_eq!(deps.outer_frames, 1);
+    assert!(!deps.opaque);
+    assert!(row_dependencies(&plan, top).opaque);
+}
+
+#[test]
+fn a_seen_derive_is_still_out_of_scope_in_a_sibling() {
+    let mut plan = PlanBuilder::new(0, 0);
+    let (outer, parent) = each(&mut plan, None, None, 0);
+    let (left, owner) = each(&mut plan, None, Some(parent), 0);
+    let (_, sibling) = each(&mut plan, None, Some(parent), 1);
+    let ty = plan.primitive(TypeKind::Number);
+    let item = plan.plan().region(left).key;
+    let local = plan.derive("local", ty, item);
+    plan.set_derive_unsettled(local, Some(owner));
+    let mut read = Asm::new();
+    read.load_derive(local);
+    let expr = plan.code(read);
+    bind(&mut plan, owner, expr);
+    bind(&mut plan, sibling, expr);
+
+    let plan = plan.finish().unwrap();
+    assert_eq!(row_dependencies(&plan, left), RowDependencies::default());
+    assert!(row_dependencies(&plan, outer).opaque);
+}
+
+#[test]
+fn page_status_reads_make_the_row_opaque() {
+    use exact_plan::asm::Arg;
+
+    let mut plan = PlanBuilder::new(0, 0);
+    let cursor = plan.primitive(TypeKind::String);
+    let page = plan.option(cursor);
+    let pages = plan.list_with_maximum(page, core::num::NonZeroU32::new(2));
+    let mut param = Asm::new();
+    param.load_param(0);
+    let param = plan.code(param);
+    let feed = plan.resource("feed", "read", &[param], pages, None);
+    let key = plan.constant(&Value::list(vec![]));
+    plan.resource_pages(feed, cursor, key, param, 2);
+
+    let mut rows = Vec::new();
+    for op in [
+        Opcode::HasMoreResource,
+        Opcode::CappedResource,
+        Opcode::PendingMoreResource,
+        Opcode::FailedMoreResource,
+        Opcode::FailureMoreResource,
+    ] {
+        let (row, arm) = each(&mut plan, None, None, rows.len() as u32);
+        let mut read = Asm::new();
+        read.op(op, &[Arg::Idx(feed.0)]);
+        let expr = plan.code(read);
+        bind(&mut plan, arm, expr);
+        rows.push((row, op));
+    }
+
+    let plan = plan.finish().unwrap();
+    for (row, op) in rows {
+        assert!(row_dependencies(&plan, row).opaque, "{op:?}");
+    }
+}
