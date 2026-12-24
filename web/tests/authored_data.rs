@@ -1239,11 +1239,17 @@ fn snapshot_constant_data_preserves_delivery() {
             files
                 .into_iter()
                 .map(|file| {
-                    format!(
-                        "{} {:x}",
-                        file.strip_prefix(&request.out).unwrap().display(),
-                        Sha256::digest(std::fs::read(&file).unwrap())
-                    )
+                    let name = file.strip_prefix(&request.out).unwrap();
+                    let mut bytes = std::fs::read(&file).unwrap();
+                    if name == Path::new("provenance.json") {
+                        // The input digest includes the plan schema. Check it against
+                        // the build receipt and pin every other byte of the source map.
+                        let digest = result.receipt.input["inputs_sha256"].as_str().unwrap();
+                        assert_eq!(digest.len(), 64);
+                        let text = String::from_utf8(bytes).unwrap();
+                        bytes = text.replacen(digest, "", 1).into_bytes();
+                    }
+                    format!("{} {:x}", name.display(), Sha256::digest(bytes))
                 })
                 .collect::<Vec<_>>(),
         );
@@ -1252,7 +1258,7 @@ fn snapshot_constant_data_preserves_delivery() {
     let document = "index.html 5aebbb0d925ab8d07faf6900967ae47bf8431d5cd3360c2045bafe709372d4b3";
     let routes = "routes.json 1705165c75dd510aa390b77336353efa49e02e699055f4b4690d81c93a49af8a";
     let provenance =
-        "provenance.json f96b1cdb4e6ee69d537e10b508b8d62e934685f9f8c51790cd2d2db82f84cab1";
+        "provenance.json a3114e5f64e42e3974e3d2e42a17ca93b6bef169dcf3f325e9cc36f329ae0504";
     assert_eq!(
         observed,
         [
