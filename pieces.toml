@@ -1642,6 +1642,7 @@ grow = [
   [184, "An app with local Swift providers can reuse its iOS simulator executable across compatible Contract edits and see which native input requires a new link."],
   [25, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [235, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [136, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
 ]
 
 [[piece]]
@@ -2559,6 +2560,7 @@ grow = [
   [23, "An app can read the final value of a native macOS alert checkbox on confirmation while an enabled action still runs if the checkbox becomes unavailable."],
   [246, "Android apps follow device and local colours in editable fields, keep valid paint after refused updates and read current motion preferences when reopening a window."],
   [29, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [78, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
 ]
 
 [[piece]]
@@ -5230,6 +5232,7 @@ grow = [
   [12, "Gesture sessions follow the system motion preference so a swipe tracks the finger and reaches its release target immediately when reduced motion is on."],
   [28, "Press a macOS control with the click that activates its window. A click on a button in an inactive window only activated the window, so the button needed a second click."],
   [183, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
+  [1, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
 ]
 
 [[piece]]
