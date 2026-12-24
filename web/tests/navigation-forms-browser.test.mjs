@@ -495,6 +495,8 @@ for (const profile of profiles) describe(profile, () => {
     await page.open('/settings', 'reminders');
     await page.settled();
     await page.ax('frequency', 'combobox', 'Frequency');
+    await page.ax('reminders', 'checkbox', 'Reminders');
+    await page.ax('details', 'link', 'Details');
     const input = page.node('reminders');
     await page.evaluate(`window.changes = 0; ${input}.addEventListener('change', () => window.changes++)`);
     const gap = `(() => {
@@ -508,6 +510,21 @@ for (const profile of profiles) describe(profile, () => {
       await page.settled();
       assert.deepEqual(await page.evaluate(`[window.changes, ${input}.checked]`), [i + 1, i !== 1]);
     }
+    const select = page.node('frequency');
+    await page.evaluate(`(() => {
+      const menu = ${select};
+      menu.value = 'weekly';
+      menu.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await page.settled();
+    assert.equal(await page.evaluate(`${page.node('details')}.querySelectorAll('svg,img').length`), 1);
+    await page.click('details');
+    await page.address('/details');
+    await wait('Details keeps both settings', () => page.evaluate(
+      `[${page.node('status')}?.textContent, ${page.node('interval')}?.textContent]`), ['Reminders on', 'weekly']);
+    await page.click('details-back');
+    await page.address('/settings');
+    assert.deepEqual(await page.evaluate(`[${input}.checked, ${select}.value]`), [true, 'weekly']);
   }), 20000);
 
   test('tab switches retain the editor stack, draft, and pressed preference', () => run(async page => {

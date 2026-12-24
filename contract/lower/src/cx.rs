@@ -33,6 +33,8 @@ pub enum StopMode {
 pub struct LowerOptions {
     /// True only for an explicit Android publication or check.
     pub android_target: bool,
+    /// Choose native UIKit controls for automatic settings.
+    pub ios_target: bool,
     /// Recheck named paths after expansion for opted-in web tables.
     pub reserve_literals: bool,
     /// Declared package views for this compilation, keyed by tag.
@@ -131,6 +133,8 @@ impl LowerReads {
 #[derive(Default)]
 pub(crate) struct LowerCx {
     pub android_target: bool,
+    /// Choose native UIKit controls for automatic settings.
+    pub ios_target: bool,
     pub scene_names: bool,
     pub reserve_literals: bool,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
@@ -195,6 +199,7 @@ impl LowerCx {
     pub(crate) fn from_options(options: LowerOptions) -> Self {
         Self {
             android_target: options.android_target,
+            ios_target: options.ios_target,
             reserve_literals: options.reserve_literals,
             icon_paths: options.observe_icon_paths.then(Vec::new),
             reads: options.record_reads.then(LowerReads::default),

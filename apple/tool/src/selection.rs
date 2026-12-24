@@ -524,6 +524,11 @@ pub fn heading(plan: &Plan) -> bool {
     native_property(plan, &[PropId::AccessibilityRole])
 }
 
+pub fn control_label(plan: &Plan) -> bool {
+    property_values(plan, PropId::SemanticTag)
+        .any(|expr| literal_string(plan, expr) == Some("label"))
+}
+
 /// Whether this UIKit product links `Select.swift`.
 pub(crate) fn select_control(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_link::plan_uses_select(plan))

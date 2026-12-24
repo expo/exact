@@ -221,6 +221,7 @@ pub(super) fn select_opt_in_hosts(
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         slider: selection::slider(plan, canvas, reloadable),
+        control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
         date_picker: selection::DatePickers::select(plan, canvas, reloadable),
@@ -229,6 +230,7 @@ pub(super) fn select_opt_in_hosts(
         uses_transform: selection::uses_box_transforms(plan),
         ..Default::default()
     };
+    sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");

@@ -8,6 +8,25 @@ extension ExactMacAppDelegate {
       return view
     }
     let grouped = control("grouped")
+    let check = host.views[host.nodeByTestId("reminders")!] as! SceneCheckboxView
+    let mirror = host.views[host.nodeByTestId("mirror")!] as! SceneSwitchView
+    precondition(check.button.accessibilityLabel() == "Reminders")
+    precondition(grouped.popup.accessibilityLabel() == "Frequency")
+    let label = check.superview as! MacControlLabel
+    for x in [40.0, label.bounds.midX] {
+      let point = NSPoint(x: x, y: label.bounds.midY)
+      precondition(label.hitTest(label.convert(point, to: label.superview)) === label)
+      let event = NSEvent.mouseEvent(
+        with: .leftMouseUp, location: label.convert(point, to: nil), modifierFlags: [],
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+        clickCount: 1, pressure: 0)!
+      label.mouseUp(with: event)
+      precondition(mirror.toggle.state == (x == 40 ? .on : .off))
+    }
+    let center = NSPoint(x: check.bounds.midX, y: check.bounds.midY)
+    precondition(label.hitTest(check.convert(center, to: label.superview)) === check.button)
+    check.button.performClick(nil)
+    precondition(mirror.toggle.state == .on)
     let plain = control("plain")
     let long = control("long")
     func fits(_ view: SceneSelectView) -> Bool {

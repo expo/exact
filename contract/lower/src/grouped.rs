@@ -893,6 +893,8 @@ fn s_val(value: &str, span: Span) -> Expr {
 /// A grouped list's row: the sheet's rows, without the look of an element
 /// that yields it to the row (`row_look`).
 pub(crate) fn row(node: &Node, separated: bool, swiped: bool, class: ClassRows<'_>) -> Node {
+    let adjusted = actions::setting_row(class.cx, node);
+    let node = adjusted.as_ref().unwrap_or(node);
     match crate::row_look::yielded(node) {
         Some(own) => styled(&own, separated, swiped, class),
         None => styled(node, separated, swiped, class),

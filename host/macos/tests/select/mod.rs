@@ -73,13 +73,20 @@ fn popup_titles_fit_the_available_row() {
         app.path().join("app.contract"),
         r#"component Frequency:
   state period = "Daily"
+  state reminders = false
   view:
     column width="100%" height="100%":
-      list listStyle="inset-grouped" height=240:
+      list listStyle="inset-grouped" height=260:
         section:
-          row:
+          label:
+            text "Reminders"
+            input type="checkbox" bind=reminders testId="reminders"
+          label:
+            text "Mirror"
+            input type="checkbox" switch bind=reminders testId="mirror"
+          label:
             text "Frequency"
-            select bind=period aria-label="Frequency" testId="grouped":
+            select bind=period testId="grouped":
               option "Daily"
               option "Weekly"
               option "Monthly"

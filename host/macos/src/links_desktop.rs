@@ -374,6 +374,7 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 
 fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     if selected.form_controls && selected.native_hints {
+        swift_sources!(swift; selected.control_label => [include_str!("../swift/ControlLabel.swift")]);
         let picker = selected.archive_plan.date_picker;
         swift_sources!(swift; picker => [
             PICKER_VALUE,
@@ -396,8 +397,12 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
         swift_sources! { swift;
             picker => ["    || kind == SceneKind.date.rawValue || kind == SceneKind.time.rawValue\n"];
             true => [r#"}
-@MainActor func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32) -> NSView? {
-  switch kind {
+@MainActor func macFormControlView(_ node: ExactSceneNode, _ old: NSView?, _ scene: Snapshot) -> NSView? {
+  let id = node.node
+  switch node.kind {
+"#];
+            selected.control_label => [r#"  case SceneKind.box.rawValue where (scene.row(id, .formcontrol) as ExactSceneFormControl?) != nil:
+    return old as? MacControlLabel ?? MacControlLabel(nodeId: id, frame: .zero)
 "#];
         }
         for (kind, view) in controls {
@@ -416,7 +421,7 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     } else {
         swift.push_str(
             r#"@inline(__always) func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
-@inline(__always) func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32) -> NSView? { nil }
+@inline(__always) func macFormControlView(_ node: ExactSceneNode, _ old: NSView?, _ scene: Snapshot) -> NSView? { nil }
 @inline(__always) func macFormControlNodeId(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macFocusTargetView(_ view: NSView) -> NSView { (view as? NSScrollView)?.documentView ?? view }
 @inline(__always) func resetRecycledMacFormControl(_ view: NSView, newId: UInt32) {}

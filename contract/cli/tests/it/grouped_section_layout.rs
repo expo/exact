@@ -81,7 +81,7 @@ fn automatic_card_inset_keeps_the_encoded_sheet() {
     // The list owns the closing gap after its last footer (LLP 1245.000 S3).
     assert_eq!(
         contract::plan_digest(&plan.encode()),
-        "d7e02e72b0acb6510ae983b7677c71eb41461481d930330d290a5ad9b09c43d9"
+        "cb700339eb5f4137ec785346b87722b3da01893da6bb33728fc1bc6d0156e6d4"
     );
 }
 
@@ -136,5 +136,31 @@ fn a_setting_names_one_control() {
     ] {
         let err = contract::compile(&label(body)).unwrap_err();
         assert!(err.message.contains("label"), "{err}");
+    }
+}
+
+#[test]
+fn only_standard_destinations_gain_a_disclosure() {
+    for (row, count) in [
+        ("text \"Details\"", 1),
+        ("image \"symbol:star\" alt=\"\"\n      text \"Details\"", 2),
+        (
+            "text \"Details\"\n      image \"symbol:forward-chevron\" alt=\"\"",
+            1,
+        ),
+        ("text \"Details\"\n      text \"More\"", 0),
+    ] {
+        let source = app(
+            "",
+            &format!(
+                "list listStyle=\"grouped\"\n  section\n    link href=\"/details\"\n      {row}"
+            ),
+        );
+        let plan = contract::compile(&source).unwrap();
+        let images = plan
+            .nodes
+            .iter()
+            .filter(|node| node.node_type == exact_kernel_style::NodeType::Image as u8);
+        assert_eq!(images.count(), count, "{row}");
     }
 }

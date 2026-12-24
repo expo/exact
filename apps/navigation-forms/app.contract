@@ -1,7 +1,8 @@
 routes nav:
   tab items "/":
     editor "/items/:id"
-  tab settings "/settings"
+  tab settings "/settings":
+    details "/details"
 
 type Item = {
   id: number,
@@ -66,6 +67,8 @@ component Inventory:
     drafts = []
     saveOf = 0
     nav = select(nav, "items")
+  action navigate(url: string):
+    nav = push(nav, url)
   action open(id: number):
     let live = stack(nav).map(entry => entry.id)
     drafts = drafts.filter(d => live.includes(d.visit) && (d.visit != visit || dirty))
@@ -94,12 +97,7 @@ component Inventory:
     preference = !preference
 
   view:
-    main navigationKey=`${visit}` navigationBack="back" position="absolute" inset=0 display="flex" flex-direction="column":
-      row role="tablist" aria-label="Inventory":
-        button role="tab" aria-controls="panel-items" aria-selected=(nav.tab == "items") press=pick("items") testId="items-tab":
-          text "Items"
-        button role="tab" aria-controls="panel-settings" aria-selected=(nav.tab == "settings") press=pick("settings") testId="settings-tab":
-          text "Settings"
+    main navigate=navigate navigationKey=`${visit}` navigationBack="back" position="absolute" inset=0 display="flex" flex-direction="column":
       column position="relative" flex=1 min-height=0:
         for tab in nav.tabs key=tab.name:
           column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0:
@@ -163,13 +161,27 @@ component Inventory:
                     section:
                       label:
                         text "Reminders" testId="reminders-title"
-                        input type="checkbox" switch bind=reminders testId="reminders"
+                        input type="checkbox" bind=reminders testId="reminders"
                       label:
                         text "Frequency"
                         select bind=frequency testId="frequency":
                           option "Daily" value="daily"
                           option "Weekly" value="weekly"
                           option "Monthly" value="monthly"
+                      link href="/details" testId="details":
+                        text "Details"
+                if entry.name == "details":
+                  header:
+                    if entry.id == visit:
+                      button "Back" id="back" press=leave testId="details-back"
+                    text "Details" role="heading" aria-level=2
+                  text (reminders ? "Reminders on" : "Reminders off") testId="status"
+                  text frequency testId="interval"
+      row role="tablist" aria-label="Inventory" padding-bottom="env(safe-area-inset-bottom)":
+        button role="tab" aria-controls="panel-items" aria-selected=(nav.tab == "items") press=pick("items") testId="items-tab":
+          text "Items"
+        button role="tab" aria-controls="panel-settings" aria-selected=(nav.tab == "settings") press=pick("settings") testId="settings-tab":
+          text "Settings"
       dialog id="discard" role="alertdialog" aria-label="Discard changes?" testId="discard-dialog":
         button commandfor="discard" command="close" testId="keep-editing":
           text "Keep editing"

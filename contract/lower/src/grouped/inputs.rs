@@ -87,3 +87,29 @@ pub(super) fn hidden(node: &Node) -> bool {
     matches!(node, Node::Element { attrs, .. }
         if attrs.iter().rev().find(|a| a.name == "display").is_some_and(|a| matches!(&a.value, Expr::Str(v, _) if v == "none")))
 }
+
+pub(super) fn automatic_switch(parts: &mut [Node]) {
+    for part in parts {
+        let Node::Element {
+            tag,
+            attrs,
+            positional,
+            children,
+            span,
+            ..
+        } = part
+        else {
+            continue;
+        };
+        if tag == "input" {
+            if contract_syntax::input_control(tag, attrs) == Some("checkbox")
+                && positional.is_empty()
+                && !attrs.iter().any(|a| a.name == "role")
+            {
+                positional.push(Expr::Ident("switch".into(), *span));
+            }
+        } else {
+            automatic_switch(children);
+        }
+    }
+}

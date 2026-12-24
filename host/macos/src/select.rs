@@ -259,7 +259,8 @@ selection_flags! {
         textarea: true from selection::textarea(plan),
         editor_padding: true [hint] derived(base.textarea && selection::inset_readers::inset_readers(plan).scroll_credit),
         growing_textarea: true [hint] from selection::growing_textarea(plan),
-        form_controls: true [shown] from plan_uses_form_controls(plan),
+        control_label: true [shown] from selection::control_label(plan),
+        form_controls: true [shown] from plan_uses_form_controls(plan) || selection::control_label(plan),
         tab_strips: true from plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
         radio_strips: true from plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
         choice_states: true from selection::native_property(plan, &[
