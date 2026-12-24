@@ -778,6 +778,7 @@ extension SessionView {
       let title = snapshotDocumentTitle(self, snapshot)
       if !title.isEmpty, window.title != title { window.title = title }
     }
+    syncMacSubtitles(self, snapshot)
     if retiring.count >= 64 { compactSessionTables(floor: 128) }
     if idleTrim != nil || retiring.count >= 32 || !retiredViews.isEmpty { scheduleMacIdleTrim() }
   }
