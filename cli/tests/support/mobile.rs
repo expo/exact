@@ -1064,7 +1064,7 @@ fn seeded_ios_style_coverage_follows_the_release_linker() {
 "#;
     let top = source.replace("24", r#""env(safe-area-inset-top)""#);
     let bottom = top.replace("inset-top", "inset-bottom");
-    let template = source.replace("24", "`calc(10vw + ${count}px)`");
+    let template = source.replace("padding-top=24", "width=`calc(10vw + ${count}px)`");
     let two = top.replace(
         "text (",
         "column padding-top=\"env(safe-area-inset-top)\":\n        text (",
@@ -1099,7 +1099,7 @@ component App:
     for (base, edit, property, missing_bodies, missing_styles) in [
         (source, top.clone(), "padding-top", 2, 1),
         (top.as_str(), bottom, "padding-top", 0, 1),
-        (&template, wider, "padding-top", 0, 1),
+        (&template, wider, "width", 0, 1),
         (&two, moved, "padding-top", 0, 2),
         (&padding, edge, "border-top-width", 0, 1),
         (&scalar, padding.clone(), "padding-top", 0, 1),
