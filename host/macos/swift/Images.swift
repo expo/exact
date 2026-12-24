@@ -465,20 +465,17 @@ final class MacImageLoader {
         throw CocoaError(.fileReadCorruptFile)
       }
       let edge = vectorEdge(natural, pixels: pixels, fit: fit)
-      let width = max(1, Int(ceil(natural.width / longest * edge)))
-      let height = max(1, Int(ceil(natural.height / longest * edge)))
+      let size = CGSize(
+        width: max(1, ceil(natural.width / longest * edge)),
+        height: max(1, ceil(natural.height / longest * edge)))
       guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-        let context = CGContext(
-          data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-          space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        let bitmap = macDrawBitmap(
+          size, 1, space,
+          draw: { _ in
+            image.draw(
+              in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1)
+          })
       else { throw CocoaError(.fileReadCorruptFile) }
-      NSGraphicsContext.saveGraphicsState()
-      defer { NSGraphicsContext.restoreGraphicsState() }
-      NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-      image.draw(
-        in: NSRect(x: 0, y: 0, width: width, height: height), from: .zero, operation: .copy,
-        fraction: 1)
-      guard let bitmap = context.makeImage() else { throw CocoaError(.fileReadCorruptFile) }
       return MacLoadedImage(cgImage: bitmap, natural: natural, vector: true)
     }
   }
