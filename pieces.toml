@@ -2342,6 +2342,7 @@ grow = [
   [35, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
   [57, "The engine decides from the changed rows whether a native navigation, tool or tab bar reads any of them, so that changing one text in an app with bars does not compare the whole scene."],
   [24, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
+  [3, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
 ]
 
 [[piece]]
@@ -3688,6 +3689,7 @@ grow = [
   [18, "Stage Android URL grants and verify both sides of the selected JNI bridge (LLP 1247.000 D2)."],
   [1, "Android content moves with the software keyboard frame by frame."],
   [14, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
+  [60, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
 ]
 
 [[piece]]
