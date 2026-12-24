@@ -973,7 +973,7 @@ final class CanvasHandoffTest {
             canvas.setVideoVisibleCheck$main(id -> ExactVideoHost.Companion.projectVideoGeometry(
                     scene, list, 0, canvas::gestureTransform$main) != null);
             canvas.setVideoPreLayerPunch((c, node, w, h, d, vh, hidden, transform, punch) -> {
-                ExactVideoHost.Companion.punchVideoDescendants(c, scene, node, w, h, d, vh, hidden,
+                VideoGeometryKt.punchMediaDescendants(c, scene, node, w, h, d, vh, hidden,
                         transform, canvas.getVideoAncestorCheck(), punch, 0);
                 return Unit.INSTANCE;
             });
@@ -1284,6 +1284,7 @@ final class CanvasHandoffTest {
     }
 
     static void run() {
+        FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
         new CanvasHandoffTest().sheetPress();
         new CanvasHandoffTest().detachBreaksClickCount();
         rippleHostReportsItsFrames();
