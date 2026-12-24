@@ -1586,6 +1586,7 @@ grow = [
   [21, "An iOS file input keeps its selection and cancellation across redraws and prevents a reused button from receiving a late reply or copy error."],
   [16, "An iOS app can open a picker from full-screen page content or a painted popover on a sheet and receive the result on the originating page."],
   [19, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [7, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
 ]
 
 [[piece]]
@@ -2485,6 +2486,7 @@ grow = [
   [34, "Windows follows component calls and slot fills to find a reachable shortcut button and preserves the first change a screen reader needs to report."],
   [15, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [242, "Apps retain line heights assembled from optional values and shared action writes."],
+  [493, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
 ]
 
 [[piece]]
@@ -5120,6 +5122,7 @@ grow = [
   [155, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [137, "Apps can direct a menu command to the focused pane and keep its target and availability current through worker updates, sheet visits and removal of focused controls."],
   [11, "Photo actions use the final lift in local coordinates to keep zoom centred under the finger while workspace rows can open without a position."],
+  [1, "A virtualized list keeps selection in collection order through scrolling and edits so AppKit gestures, accessibility, resource requests and batch actions use the same keys."],
 ]
 
 [[piece]]
