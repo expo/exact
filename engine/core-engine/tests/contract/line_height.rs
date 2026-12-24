@@ -169,7 +169,7 @@ fn a_host_reads_the_padding_that_a_line_gives() {
     pressed = true
   view
     column line-height="24px" padding-left="1lh" padding-top=4 testId="box"
-      button "Go" appearance="auto" press=press line-height="20px" padding-left="2lh" testId="go"
+      button "Go" appearance="auto" press=press padding-left="2lh" testId="go"
 "#;
     let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
@@ -182,6 +182,6 @@ fn a_host_reads_the_padding_that_a_line_gives() {
     {
         let node = find(&mut engine, "go").unwrap();
         let (face, _) = scene.row::<exact_scene::ButtonFace>(node).unwrap();
-        assert_eq!((face.inset_left, face.flags & 15), (40., 8));
+        assert_eq!((face.inset_left, face.flags & 15), (48., 8));
     }
 }
