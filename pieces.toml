@@ -1669,6 +1669,7 @@ grow = [
   [203, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
   [92, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [13, "An app with a `live` source gets its own Core archive, and other apps keep theirs."],
+  [90, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
 ]
 
 [[piece]]
