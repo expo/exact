@@ -5514,6 +5514,7 @@ grow = [
   [120, "Keeps the line a person is reading in place when a list changes width."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
+  [44, "Keep a row hovered as the pointer crosses nested AppKit controls and deliver each enter and leave in order, even when a sheet covers the row."],
 ]
 
 [[piece]]
