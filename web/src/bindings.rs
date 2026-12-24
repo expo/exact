@@ -1263,6 +1263,17 @@ pub(crate) fn hooks(source: &str, rows: &[(&str, &str)]) -> Result<String, Strin
 const MEMBER_EQUAL: &str = "inputs.length===old.memberInputs.length&&inputs.every((v,i)=>cacheEqual(v,old.memberInputs[i]))";
 const MEMBER_EQUAL_FLAT: &str = "shapeSameInputs(inputs,old.memberInputs)";
 
+fn membership_template(source: &str, locals: bool) -> Result<String, String> {
+    for marker in ["/*locals{*/", "/*}else{*/", "/*}locals*/"] {
+        if source.matches(marker).count() != 3 {
+            return Err(format!(
+                "Restore the three membership alternatives for {marker}"
+            ));
+        }
+    }
+    Ok(select_template(source, "locals", locals))
+}
+
 fn membership_reader(source: &str, flat: bool, narrow: bool) -> Result<String, String> {
     let (version, equal) = match (flat, narrow) {
         (true, true) => (
@@ -1311,7 +1322,7 @@ pub(crate) fn scope_runtime(
     let mut membership = String::new();
     if plan.router.is_some() {
         let narrow = plan.facts.member_version.get();
-        let source = select_template(include_str!("binding-members.js"), "locals", locals);
+        let source = membership_template(include_str!("binding-members.js"), locals)?;
         membership = membership_reader(&source, plan.facts.flat_view.get(), narrow)?;
         if narrow {
             membership.push_str(concat!(

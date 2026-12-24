@@ -35,6 +35,17 @@ fn seeded_viewport_members_refuse_missing_or_duplicate_hook() {
 }
 
 #[test]
+fn seeded_membership_refuses_missing_or_duplicate_local_markers() {
+    let source = include_str!("binding-members.js");
+    for marker in ["/*locals{*/", "/*}else{*/", "/*}locals*/"] {
+        for replacement in [String::new(), marker.repeat(2)] {
+            let damaged = source.replacen(marker, &replacement, 1);
+            assert!(membership_template(&damaged, false).is_err(), "{marker}");
+        }
+    }
+}
+
+#[test]
 fn seeded_membership_hooks_require_one_read_and_comparison() {
     for flat in [false, true] {
         let source = include_str!("binding-members.js");
