@@ -2397,6 +2397,7 @@ grow = [
   [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
   [46, "Android apps include the localized link label only when a control can be a link, even when its role and destination depend on the same state."],
   [38, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [2, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
 ]
 
 [[piece]]
@@ -3752,6 +3753,7 @@ grow = [
   [2, "The package check names the stub that a build without a limit compiles."],
   [6, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
+  [60, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
 ]
 
 [[piece]]
