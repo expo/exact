@@ -165,6 +165,25 @@ pub fn classify_with_manifest(
     Ok((compiled.classification, compiled.manifest))
 }
 
+/// A second session owner could replace the call's play-and-record category.
+pub fn check_call_audio(plan: &Plan) -> Result<(), String> {
+    let recorder = plan.modules.iter().any(|op| {
+        local::provider_interface(plan.str(op.package)) == local::media::PACKAGE_ID
+            && matches!(
+                plan.str(op.declared),
+                local::media::START | local::media::STOP
+            )
+    });
+    let owner = if recorder {
+        local::media::PACKAGE_ID
+    } else if exact_core_link::plan_uses_video(plan) {
+        "UIKit video"
+    } else {
+        return Ok(());
+    };
+    Err(format!("{owner} also configures AVAudioSession. Remove it or the provider that requires device.calls."))
+}
+
 pub(crate) fn classify_and_compile(
     req: &ClassifyRequest<'_>,
 ) -> Result<ClassifiedCompiled, StampError> {
@@ -207,6 +226,11 @@ pub(crate) fn classify_and_compile(
             (c.plan.plan().clone(), c.map, true, account)
         }
     };
+    let invalid = |why| StampError::new("stamp.manifest-invalid", why);
+    if local::ios_calls_requested(&manifest.json).map_err(invalid)? {
+        local::check_ios_calls(req.app_dir, &plan).map_err(invalid)?;
+        check_call_audio(&plan).map_err(invalid)?;
+    }
     if let Err(errors) = contract::check_plan_target(&plan, "ios", Some(&map), &contract_path) {
         for err in errors {
             contract_reason(&mut reasons, "target_unsupported", err.to_string());
@@ -665,7 +689,7 @@ fn module_link(
             Some("/grants" | "/protocol_handlers") => true,
             Some("/apple" | "/packages") => local,
             Some("/host/ios/backgroundModes") => {
-                local::ios_background_audio(manifest, packages.values().copied()) == Ok(true)
+                local::ios_background_audio(manifest, packages.values().copied(), false) == Ok(true)
             }
             _ => false,
         },
@@ -700,11 +724,19 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_video_policy(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_prop(exact_schema::PropId::AudiovisualBackgroundPlaybackPolicy))
+        .then_some((
+            "prop.audiovisualBackgroundPlaybackPolicy",
+            "Remove audiovisualBackgroundPlaybackPolicy or build a standalone iOS app.",
+        ))
+}
+
 pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::native_tables::uses_audio(plan).then_some((
-        "node.Audio",
-        "Omit audio or build a standalone UIKit app for foreground playback.",
-    ))
+    exact_core_plan::native_tables::uses_audio(plan)
+        .then_some(("node.Audio", "Omit audio or build a standalone UIKit app."))
 }
 
 /// A shared host has no session wake reader (LLP 1172.008.001 D2).
@@ -794,6 +826,7 @@ fn classify_plan(
     for (kind, check) in [
         ("delivery_check_unlinked", unlinked_delivery(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
+        ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
