@@ -1972,8 +1972,8 @@ a hold can still be a click. A shortcut without a pointer supplies zero.
 
 Check each press that reads `detail`, including through a component action
 prop. Refuse the read on native alert buttons on both mobile hosts and
-on native navigation bar, toolbar, tab bar and menu items on iOS. Their
-callbacks carry no touch. On iOS, interactive glass backgrounds and
+on iOS switches, navigation bar items, toolbar items, tab bar items and
+menu items. Their callbacks can lack a touch. Interactive glass backgrounds and
 segmented radio groups also forward the action without its touch. Use
 an ordinary button on the page when the action needs a count. Products
 that link the iOS press reader keep live list rows so the button gets
@@ -1984,10 +1984,12 @@ integral modifier bits and a positive integer click count, in that order.
 An ending touch counts as at least one tap, including after a hold.
 Android leaves the coordinates and modifiers at their defaults. UIKit
 and AppKit append the finite local x and y in the handler’s border box.
-The engine subtracts the displayed left and top borders once for both
-presses and double taps. On the web and Apple hosts, `offsetX` and
-`offsetY` give logical pixels from the handler’s padding edge. Undo
-scrolling and transforms on the element and its ancestors. A child hit
+The engine subtracts the displayed left and top borders once for UIKit
+and AppKit presses and for UIKit and Android double taps. Linux passes
+GTK widget coordinates through unchanged on a double tap. On the web
+and Apple hosts, press offsets `offsetX` and `offsetY` give logical pixels
+from the handler’s padding edge. Undo scrolling and transforms on the
+element and its ancestors. A child hit
 keeps the same origin. Refuse reads on other hosts and on the same
 touchless UIKit controls that cannot supply a count. Native AppKit
 toolbar, menu and status items and alert buttons supply the same

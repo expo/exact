@@ -395,6 +395,24 @@ fn press_offsets_require_a_host_that_supplies_the_point() {
         let (out, _) = run(cmd, &[("app.contract", point.as_bytes())]);
         assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
     }
+    let switch = br#"component App:
+  state enabled = true
+  state x = 0
+  action pick(e: MouseEvent):
+    x = e.offsetX + e.offsetY + e.detail
+  view:
+    input type="checkbox" switch bind=enabled press=pick aria-label="Sound"
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", switch)]);
+    for field in ["offsetX", "offsetY", "detail"] {
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(field)
+                && f.message.contains("switch")
+                && f.message.contains("ordinary button")),
+            "{field} {:?}",
+            out.findings
+        );
+    }
 }
 
 #[test]

@@ -2,10 +2,7 @@ import UIKit
 
 extension SessionView {
   @objc func press(_ control: UIControl, forEvent event: UIEvent? = nil) {
-    guard let event,
-      let touch = event.allTouches?.first(where: {
-        $0.phase == .ended && $0.view?.isDescendant(of: control) == true
-      })
+    guard let event, let touch = event.touches(for: control)?.first(where: { $0.phase == .ended })
     else { return controlPress(control, value: "") }
     let p = touch.location(in: control.window)
     let local = touch.location(in: control)

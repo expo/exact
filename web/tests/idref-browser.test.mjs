@@ -190,29 +190,33 @@ test('press uses the transformed padding edge even over a child', async () => {
   expect(await read()).toEqual([0,0,0]);
 });
 
-test('a press before activation uses the original button position', async () => {
-  const source = readFileSync(join(import.meta.dir, 'adoption/request.contract'), 'utf8')
-    .replaceAll(' render=request', '').replace('action revise:', 'action revise(e: MouseEvent):')
-    .replace('pressed = "b"', 'pressed = e.offsetX > 0 && e.offsetY > 0 ? "inside" : "outside"');
-  const out = accepted(await publish('release', source));
-  const release = Promise.withResolvers();
-  delays.set(basename(out), {activation:true, release});
-  try {
-    await open(out, {state:'loading', ready:`!!${query('revise')}`});
-    const point = await evaluate(`(() => {
-      const {x,y,width,height} = ${query('revise')}.getBoundingClientRect();
-      return {x:x+width/2,y:y+height/2};
-    })()`);
-    await pressAt(point);
-    await evaluate(`${query('revise')}.style.translate = '200px 0'`);
-    expect(await evaluate(`${query('presses')}.textContent`)).toBe('0');
-  } finally {
-    delays.delete(basename(out));
-    release.resolve();
-  }
-  await fixtureReady({evaluate}, 'activation', "document.readyState==='complete'");
-  expect(await evaluate(`${query('pressed')}.textContent`)).toBe('inside');
-});
+for (const held of [true, false]) {
+  test(`a press before activation uses the ${held ? 'held' : 'event'} point`, async () => {
+    const source = readFileSync(join(import.meta.dir, 'adoption/request.contract'), 'utf8')
+      .replaceAll(' render=request', '').replace('action revise:', 'action revise(e: MouseEvent):')
+      .replace('pressed = "b"', 'pressed = e.offsetX > 0 && e.offsetY > 0 ? "inside" : "outside"');
+    const out = accepted(await publish('release', source));
+    const release = Promise.withResolvers();
+    delays.set(basename(out), {activation:true, release});
+    try {
+      await open(out, {state:'loading', ready:`!!${query('revise')}`});
+      const point = await evaluate(`(() => {
+        const {x,y,width,height} = ${query('revise')}.getBoundingClientRect();
+        return {x:x+width/2,y:y+height/2};
+      })()`);
+      // Exercise a replay with no saved point after the browser clears currentTarget.
+      if (!held) await evaluate(`${query('revise')}.removeAttribute('data-exact-point')`);
+      await pressAt(point);
+      if (held) await evaluate(`${query('revise')}.style.translate = '200px 0'`);
+      expect(await evaluate(`${query('presses')}.textContent`)).toBe('0');
+    } finally {
+      delays.delete(basename(out));
+      release.resolve();
+    }
+    await fixtureReady({evaluate}, 'activation', "document.readyState==='complete'");
+    expect(await evaluate(`${query('pressed')}.textContent`)).toBe('inside');
+  });
+}
 
 for (const held of [false, true]) {
   test(`a ${held ? 'held' : 'live'} press keeps the handler point while its route loads`, async () => {
@@ -249,7 +253,7 @@ for (const held of [false, true]) {
   }, 30000);
 }
 
-async function firstPressPage(target, {shared = false, record = false, svg = false} = {}) {
+async function firstPressPage(target, {shared = false, record = false, svg = false, nested = false} = {}) {
   // Four routes with the same large view share a deferred script. A menu needs
   // the inline keyboard helper. The other pages fetch their script on demand.
   const each = line => Array.from({length:shared ? 140 : 70}, (_, i) => line(i)).join('\n');
@@ -261,7 +265,9 @@ async function firstPressPage(target, {shared = false, record = false, svg = fal
         ${star}:
           circle cx=22 cy=22 r=20` : `${star} press=hear:
         circle cx=22 cy=22 r=20`;
-  const controls = `      ${svg ? drawing : ''}
+  const card = `column role="button" aria-label="Card" press=hear padding=40 testId="card":
+        ${nested === 'button' ? 'button "Day" press=hear border="3px solid red"' : 'text "Day"'} width=100 height=48 testId="day"`;
+  const controls = `      ${nested ? card : svg ? drawing : ''}
       button "Sort" ${command} press=hear testId="open"
       ${box}:
         button "Name"
@@ -278,7 +284,7 @@ component App:
 ${each(i => `  state n${i} = ${i}`)}
 ${record ? `  state detail = -1
   action hear(e: MouseEvent):
-    detail = e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)` : '  action hear:'}
+    detail = ${nested ? 'round(e.offsetX)' : 'e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)'}` : '  action hear:'}
     heard = heard + 1
   action follow(url: string):
     nav = go(nav, url)
@@ -341,9 +347,34 @@ for (const shared of [false, true]) {
   }
 }
 
-test('inline startup cancels a click if the button becomes unavailable', async () => {
-  const out = await firstPressPage('menu');
-  for (const change of ['button.remove()', 'button.disabled=true', 'button.parentElement.inert=true']) {
+for (const nested of ['text', 'button']) {
+  test(`a held press on nested ${nested} uses the nearest handler`, async () => {
+    const out = await firstPressPage('popover', {record:true, nested});
+    const requested = Promise.withResolvers(), release = Promise.withResolvers();
+    delays.set(basename(out), {requested, release});
+    try {
+      await open(out);
+      const point = await evaluate(`(() => {
+        const {x,y} = ${query('day')}.getBoundingClientRect();
+        return {x:x+16,y:y+20};
+      })()`);
+      await pressAt(point);
+      await requested.promise;
+      await evaluate(`${query('card')}.style.translate = '200px 0'`);
+    } finally {
+      delays.delete(basename(out));
+      release.resolve();
+    }
+    await fixtureReady({evaluate}, 'card activation', active('card'));
+    expect(await evaluate(heard)).toBe('1');
+    expect(await evaluate(`${query('detail')}.textContent`)).toBe(nested === 'button' ? '13' : '56');
+  }, 30000);
+}
+
+test('inline startup keeps the point and cancels unavailable buttons', async () => {
+  const out = await firstPressPage('menu', {record:true});
+  const move = "button.style.translate = '200px 0'";
+  for (const change of [move, 'button.remove()', 'button.disabled=true', 'button.parentElement.inert=true']) {
     await open(out, {ready:`!!${query('open')} && !${query('open')}.onclick`});
     // Change the button as startup retires the early click recorder.
     const result = await evaluate(`(() => {
@@ -356,10 +387,15 @@ test('inline startup cancels a click if the button becomes unavailable', async (
         this.onclick = fn;
         ${change};
       }});
+      if (${change === move}) {
+        const {x,y} = button.getBoundingClientRect();
+        button.dispatchEvent(new MouseEvent('click', {bubbles:true, detail:1, clientX:x+12, clientY:y+12}));
+        return ${query('detail')}.textContent;
+      }
       button.click();
       return [click.defaultPrevented, reached, ${heard}, ${opened('menu')}];
     })()`);
-    expect(result, change).toEqual([true,false,'0',false]);
+    expect(result, change).toEqual(change === move ? '1' : [true,false,'0',false]);
   }
 }, 30000);
 

@@ -277,9 +277,10 @@ extension SessionView {
     if macMouseValues, let mouse {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
       guard let view = views[id] else { return false }
-      let local = view.convert(mouse.locationInWindow, from: nil)
+      let (owner, box) = (view as? SceneLinkTextView)?.inlineBox ?? (view, view.bounds)
+      let local = owner.convert(mouse.locationInWindow, from: nil)
       mouseValue =
-        "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount),\(local.x),\(local.y)"
+        "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }
     if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return true }
     if macosHasHrefs && followAppHref(self, id, snapshot) { return true }

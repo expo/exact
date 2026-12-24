@@ -141,14 +141,27 @@ extension ExactMacAppDelegate {
     until("accessibility clears the mouse record") { text("detail") == "pick/0/0/0" }
 
     let chart = host.views[find("chart")!]!
+    chart.setBoundsOrigin(NSPoint(x: 7, y: 11))
     let centre = midpoint(chart)
     let sample = point(centre.x + 50 * cos(.pi / 6), centre.y + 25)
     precondition(host.contentHit(at: sample) === chart)
     chart.mouseDown(with: edge(.leftMouseDown, at: sample))
     chart.mouseUp(with: edge(.leftMouseUp, at: sample))
-    until("local press inside the border") { text("local") == "134,44,2" }
+    until("local press inside the border") { !text("local").isEmpty }
+    let chartPoint = text("local")
     precondition(host.performAccessiblePress(find("chart")!))
     until("accessible press has no position") { text("local") == "0,0,0" }
+
+    let chapter = host.views[find("chapter")!]!
+    let chapterFrame = window.convertFromScreen(chapter.accessibilityFrame())
+    let inside = NSPoint(x: chapterFrame.minX + 12, y: chapterFrame.maxY - 6)
+    precondition(host.contentHit(at: inside) === chapter)
+    chapter.mouseDown(with: edge(.leftMouseDown, at: inside))
+    chapter.mouseUp(with: edge(.leftMouseUp, at: inside))
+    until("press relative to the inline link") { text("local") != "0,0,0" }
+    guard chartPoint == "134,44,2", text("local") == "12,6,2" else {
+      fatalError("chart \(chartPoint), inline link \(text("local"))")
+    }
 
     let origin = midpoint(thumb)
     let t = floor(ProcessInfo.processInfo.systemUptime)

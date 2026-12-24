@@ -75,6 +75,9 @@ component App:
             text " available"
           text width=75 testId="wrapped":
             text "Messages Today" href="https://example.test/today"
+      text testId="story":
+        text "Read the "
+        text "next chapter" role="link" press=place testId="chapter"
       text(sample, testId="sample")
       text((starts.toString() + "/" + moves.toString() + "/" + ends.toString()), testId="counts")
       text((edges + "/" + clicks.toString()), testId="edges")

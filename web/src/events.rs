@@ -338,7 +338,7 @@ pub(crate) fn arguments(
         // A turn that loads another route can retry after currentTarget clears.
         Carried::Fixed(_) if offsets => &[concat!(
             "[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0,...(e.detail?e._point??=",
-            press_point!("e.currentTarget"),
+            press_point!("e.currentTarget??e.target"),
             ":[0,0])]"
         )],
         Carried::Fixed(values) => values,
@@ -496,7 +496,7 @@ pub(crate) fn hold_point(offsets: bool) -> String {
     optional(offsets, || {
         let point = press_point!("h");
         format!(
-            "if(e.detail){{const h=e.target.closest('[data-exact-point]');if(h)e._point={point};}}"
+            "if(e.detail){{const h=e.target.closest?.('[data-exact-point]');if(h)e._point={point};}}"
         )
     })
 }

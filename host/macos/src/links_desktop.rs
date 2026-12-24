@@ -110,6 +110,9 @@ struct MacInlineRuns: Hashable {
         else r#"struct MacInlineHits {
   @inline(__always) func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }
+extension SceneLinkTextView {
+  var inlineBox: (NSView, NSRect)? { nil }
+}
 "#);
     swift_sources!(swift; selected.text_selection && selected.native_hints => [
         include_str!("../../../apple/selection/ParagraphStorage.swift"),

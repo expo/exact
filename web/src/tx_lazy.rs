@@ -560,6 +560,7 @@ fn build_lazy_door_body(
     // Let the click finish after synchronous startup. A nested click() on the same button
     // would do nothing. Preserve the checkbox value the browser already toggled before capture.
     let controls = crate::projection::nodes::controlled(plan);
+    let point = crate::active::events::hold_point(plan.uses_mouse_offsets());
     let toggle = pick(controls, "if(t.localName==='input')return mk(e);");
     // While starting a session, distinguish live text from a completed edit.
     let text = plan.view_nodes().any(|(_, n)| managed_text(plan, &n));
@@ -582,7 +583,7 @@ on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
 on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}wake();\
+on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}{point}wake();\
 if(!r.contains(t)||t.disabled||t.closest('[inert]'))stop(e);}});\
 on(r,'submit',e=>{{if(!e.target)return;stop(e);q.push([1,e.target]);wake();}});\
 sig.capture=0;if(nv){{\
