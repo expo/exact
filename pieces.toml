@@ -521,6 +521,7 @@ grow = [
   [71, "Send a web command to the page on top. An action can open a page and then focus, scroll or select something on it."],
   [1, "Reserve the web marker of a list section's position. A windowed grouped list on the web marks the wrapper of each section with `data-section-pos`."],
   [152, "Web pages retire hidden component state, refresh copied rows and returning labels, preserve shared drafts and fragment focus, replay early input and close menus when Tab leaves them."],
+  [65, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
 ]
 
 [[piece]]
@@ -2751,6 +2752,7 @@ grow = [
   [42, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
   [72, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
   [13, "Accept hover and focus looks on hosts that show the resting style, and still name a resting row that such a host refuses (LLP 1258.003)."],
+  [85, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
 ]
 
 [[piece]]
