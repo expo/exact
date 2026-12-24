@@ -42,13 +42,18 @@ published('a component that a condition removes starts afresh when it returns',
         Counter()
 
 ${counter}`, '/',
-  async page => {
+  async (page, mode) => {
     await press(page, 'Add');
     expect(await text(page, 'count')).toBe('1');
+    await press(page, 'Add');
+    expect(await text(page, 'count')).toBe('2');
     await press(page, 'Toggle');
     await page.getByTestId('count').waitFor({state: 'detached'});
     await press(page, 'Toggle');
     expect(await text(page, 'count')).toBe('0');
+    if (mode === 'release') {
+      expect(await page.evaluate(() => '_rows' in document.body)).toBe(false);
+    }
   });
 
 published('a text in a grouped list with a changing role follows its state',
