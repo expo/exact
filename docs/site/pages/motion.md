@@ -233,7 +233,7 @@ component Welcome:
 ```
 
 - **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource. Gesture springs ignore it. `when env.reducedMotion:` in a `style` block also works on the web, and the other hosts refuse it with `resources.transient`.
-- **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant. Gesture springs still play.
+- **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant. A swipe follows your finger and jumps to its target on release. Turning on Reduce Motion during a return finishes it immediately.
 - **macOS** always reports `false` from `exactViewport()`. With Reduce motion on, transitions jump to their end and the host skips keyframe and exit playback. A finite animation with `forwards` or `both` fill keeps its final value.
 - **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `scale` and layout transitions jump to their end.
 - **Windows** always reports `false`, and refuses this example for its `keyframes`.

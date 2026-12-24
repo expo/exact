@@ -22,6 +22,11 @@ final class GestureShadow: CALayer {
     weak var sessionView: SessionView?
     let shadow = GestureShadow()
     var raw: GestureInput? { self }
+    var bridges: [UInt64: GestureProbe] = [:]
+    var ticking = false
+    func setDisplayLink(_ active: Bool) { ticking = active }
+    func tickReorder(_ time: Double) -> Bool { false }
+    // Gesture display
     // Gesture transaction
     // Reorder overlay
     func checkLift(in host: SessionView, _ check: (Bool, String) -> Void) {
@@ -55,6 +60,20 @@ final class GestureShadow: CALayer {
         check(pixel() == [255, 0, 0, 255], "the lift missed the nearest paint layer")
         row.backgroundColor = .black
         check(pixel() == [0, 0, 0, 255], "the lift covered the row's own background")
+
+        let card = GestureProbe(host, 3)
+        bridges[3] = card
+        card.active = true
+        card.values = [40, 0, 1, 0, 1, -1]
+        display(at: 1)
+        check(row.transform.tx == 40 && ticking, "the held card stopped tracking")
+        card.active = false
+        for x: Double in [0, 110] {
+            ticking = true
+            card.values[0] = x
+            display(at: 2)
+            check(row.transform.tx == x && !ticking, "the release kept a stale pose or display link")
+        }
     }
 
     func releaseTouches(ownedBy: GestureProbe, cancelAt: Double) {}
@@ -79,11 +98,12 @@ final class GestureShadow: CALayer {
         hostSession.sessionView = host
     }
 
+    var active = false
     var values: [Double] = [0, 0, 2, -45, 0.5, -1]
     func exact_gesture_sample_transform(_ host: GestureInput, _ id: UInt64, _ now: Double,
                                         _ sample: inout [Double]) -> Bool {
         sample = values
-        return false
+        return active
     }
     func syncGestureShadow(_ host: GestureInput, _ id: UInt64, _ pose: CATransform3D) {
         host.shadow.setNeedsDisplay()
@@ -105,6 +125,10 @@ final class GestureShadow: CALayer {
         "  private func ancestorHitChain(",
     );
     input
+        .replace(
+            "// Gesture display",
+            section("  fileprivate func display(at", "  func playHaptic("),
+        )
         .replace("// Gesture transaction", transaction)
         .replace("// Reorder overlay", overlay)
         .replace("// Gesture presenter", presenter)
