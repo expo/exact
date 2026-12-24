@@ -389,6 +389,28 @@ fn an_inert_hatch_preserves_shared_column_script() {
     }
 }
 
+const RANGE: &str = r##"component App:
+  view:
+    input type="range" aria-label="Level" value=42 --progress=42:
+      ::slider-fill:
+        background-color="#336699"
+"##;
+
+#[test]
+fn a_plain_slider_keeps_its_short_variable_names() {
+    let root = tempfile::tempdir().unwrap();
+    let request = prepare(
+        root.path(),
+        &data_manifest(&[], false),
+        &RANGE.replace(" --progress=42", ""),
+        false,
+    );
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{result:?}");
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("--progress:attr(data-exact-range-percent"));
+}
+
 #[test]
 fn literal_custom_properties_need_no_manifest_words_or_script() {
     let root = tempfile::tempdir().unwrap();
@@ -638,12 +660,6 @@ component App:
   view:
     button "Show" press=reveal --window-top=(show ? "var(--exact-safe-area-inset-top, 91px)" : "23px")
 "#;
-    let range = r##"component App:
-  view:
-    input type="range" aria-label="Level" value=42 --progress=42:
-      ::slider-fill:
-        background-color="#336699"
-"##;
     let values = r#"component App:
   state samples = ["hello!", "red!x", "red!important", "red;position:fixed", "a<b", "a}", "f(]", "a[", "/*", "'x", "green", "'ok!;'", "fn(!)", "a\\!"]
   state show = true
@@ -662,7 +678,7 @@ component App:
         ("surface-dev", &surface, true),
         ("recycle", rows, false),
         ("surface-recycle", &recycled, false),
-        ("range", range, false),
+        ("range", RANGE, false),
         ("inset", inset, false),
         ("live-inset", live_inset, false),
         ("values", values, false),
