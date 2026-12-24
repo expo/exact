@@ -152,10 +152,7 @@ fn package(root: &Path, app: &Path, out: &Path, plan: &[u8]) -> Result<exact_op:
         .output()
         .map_err(|e| format!("Cannot run Hello: {e}"))?;
     let admitted = verified_plan(check)?;
-    if input(root, app)? != plan {
-        return Err("app.contract changed while building Hello. Rebuild it.".into());
-    }
-    publish_exe(out, &bytes, plan, &admitted)
+    publish_exe(root, app, out, &bytes, plan, &admitted)
         .map_err(|e| format!("Cannot publish Hello.exe in {}: {e}", out.display()))
 }
 
@@ -173,6 +170,8 @@ pub(super) fn verified_plan(check: std::process::Output) -> Result<Vec<u8>, Stri
 }
 
 pub(super) fn publish_exe(
+    root: &Path,
+    app: &Path,
     out: &Path,
     bytes: &[u8],
     expected: &[u8],
@@ -194,6 +193,11 @@ pub(super) fn publish_exe(
     if fs::read(file.path())? != bytes {
         return Err(std::io::Error::other(
             "Windows package changed during staging",
+        ));
+    }
+    if input(root, app).map_err(std::io::Error::other)? != expected {
+        return Err(std::io::Error::other(
+            "app.contract changed while building Hello. Rebuild it.",
         ));
     }
     file.persist(&dest)?;

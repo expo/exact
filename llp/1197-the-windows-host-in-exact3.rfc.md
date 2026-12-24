@@ -6909,8 +6909,10 @@ For a development build of [Hello](../apps/hello/app.contract), embed
 the compiled plan and Windows compatibility manifest in one executable.
 Both the CLI and the build script use the native compiler’s sRGB palette
 for fixed theme colours. The single-file plan needs no app manifest at launch.
-Before replacing the previous build, ask the executable to admit its plan
-and compare the returned bytes with a fresh compilation of the input.
+Ask the executable to admit its plan and compare the returned bytes
+with the plan from the start of the build. After staging the file,
+compile the input again. Replace the previous build only if all three
+plans agree.
 Report the host's admission error when a compiled plan cannot run.
 A failed compilation, refusal, mismatch or locked destination leaves the
 previous executable in place. On a clean machine, open the executable
