@@ -192,6 +192,7 @@ test('the Markdown checker expects the feedback command of the version a page do
   const check = Bun.spawnSync([process.execPath, 'tools/markdown-check.ts', 'dist'], {
     cwd: dir, env: { ...process.env, SITE_ORIGIN: origin, FORCE_COLOR: '0', NO_COLOR: '1' },
   });
+  expect(check.exitCode).toBe(1);
   expect(check.stderr.toString().trimEnd().split('\n')).toEqual([
     'markdown-check: 2 problems',
     '  /docs/exact3/legacy.md: no policy-aware feedback block naming this page below the H1',
