@@ -1398,9 +1398,10 @@ pub fn check_plan_target(
             return Err(vec![refusal]);
         }
     }
-    SourceMap::check_image_target(plan, target, map)?;
     if let Some(map) = map {
-        map.check_host_support(target)?;
+        map.check_host_support(target, plan)?;
+    } else {
+        SourceMap::check_image_target(plan, target, None)?;
     }
     if map.is_none() && target != "web" && has_mounted_reorder(plan) {
         return Err(vec![
