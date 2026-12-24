@@ -348,7 +348,7 @@ The [WAI-ARIA attributes](https://www.w3.org/TR/wai-aria-1.2/) below accept the 
 | Attribute | Value | Role or element |
 | --- | --- | --- |
 | `aria-multiselectable` | `bool` | `listbox`, `tree`, `grid`, `treegrid`, `tablist` |
-| `aria-readonly` | `bool` | A `select` element or the role `checkbox`, `columnheader`, `combobox`, `grid`, `gridcell`, `listbox`, `radiogroup`, `rowheader`, `searchbox`, `slider`, `spinbutton`, `switch`, `textbox` or `treegrid`. Use `readonly` on `input` and `textarea`. |
+| `aria-readonly` | `bool` | A `select` element or the role `checkbox`, `columnheader`, `combobox`, `grid`, `gridcell`, `listbox`, `radiogroup`, `rowheader`, `searchbox`, `slider`, `spinbutton`, `switch`, `textbox` or `treegrid`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`. |
 | `aria-posinset`, `aria-setsize` | Position, size | `article`, `comment`, `listitem`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`, `radio`, `row`, `tab`, `treeitem` |
 | `aria-rowcount`, `aria-colcount` | Size | `table`, `grid`, `treegrid` |
 | `aria-rowindex`, `aria-colindex` | Position | `row`, `cell`, `gridcell`, `columnheader`, `rowheader` |

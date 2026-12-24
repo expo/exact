@@ -5,17 +5,7 @@ use contract_types::Ty;
 use exact_kernel_style::{PropId, ARIA_ROLES};
 
 pub(crate) fn check(value: &Expr) -> Result<(), LowerError> {
-    match value {
-        Expr::Ternary(_, yes, no, _)
-        | Expr::Match {
-            some: yes,
-            none: no,
-            ..
-        } => {
-            check(yes)?;
-            check(no)
-        }
-        Expr::Let { body, .. } => check(body),
+    results(value).try_for_each(|arm| match arm {
         Expr::Str(text, span) => {
             // An empty role is no role, as in HTML: one arm of a computed role.
             if text.trim().is_empty() || applied(text).is_some() {
@@ -54,7 +44,34 @@ pub(crate) fn check(value: &Expr) -> Result<(), LowerError> {
             )
         }
         _ => Ok(()),
-    }
+    })
+}
+
+fn results(value: &Expr) -> impl Iterator<Item = &Expr> {
+    let mut pending = vec![value];
+    std::iter::from_fn(move || {
+        while let Some(arm) = pending.pop() {
+            match arm {
+                Expr::Ternary(_, yes, no, _)
+                | Expr::Match {
+                    some: yes,
+                    none: no,
+                    ..
+                } => {
+                    pending.push(no);
+                    pending.push(yes);
+                }
+                Expr::EnumMatch { arms, .. } => {
+                    pending.extend(arms.iter().rev().map(|arm| &arm.body))
+                }
+                Expr::Let { body, .. } | Expr::Some(body, _) | Expr::Typed(body, ..) => {
+                    pending.push(body)
+                }
+                _ => return Some(arm),
+            }
+        }
+        None
+    })
 }
 
 /// The role that applies to a written `role` (WAI-ARIA 1.3 §5.4: the first
@@ -82,7 +99,9 @@ fn native_role(tag: &str, element: &crate::tags::Tag) -> Option<&'static str> {
         "tr" => "row",
         "td" => "cell",
         "th" => "columnheader",
-        "input" | "textarea" => "textbox",
+        "input" | "textarea" if element.node_type == exact_kernel_style::NodeType::TextInput => {
+            "textbox"
+        }
         "image" | "svg" => "img",
         "hr" => "separator",
         "nav" => "navigation",
@@ -108,8 +127,8 @@ pub(crate) fn check_widgets(
     for attr in attrs {
         let allowed = match attr.name.as_str() {
             "aria-multiselectable" => "listbox tree grid treegrid tablist",
-            "aria-readonly" if tag == "select" => continue,
-            "aria-readonly" if matches!(tag, "input" | "textarea") => {
+            "aria-readonly" if element.node_type == exact_kernel_style::NodeType::TextInput
+                || matches!(contract_syntax::input_control(tag, attrs), Some("date" | "time" | "datetime-local")) => {
                 return err("lower-attr-tag", format!("Use `readonly` on `{tag}` in place of `aria-readonly`."), attr.span);
             }
             "aria-readonly" => "checkbox columnheader combobox grid gridcell listbox radiogroup rowheader searchbox slider spinbutton switch textbox treegrid",
@@ -123,7 +142,7 @@ pub(crate) fn check_widgets(
             |role: &str| allowed.is_empty() || allowed.split_ascii_whitespace().any(|r| r == role);
         let native = native_role(tag, element);
         let valid = match attrs.iter().rev().find(|a| a.name == "role") {
-            Some(a) => crate::components_frames::style_results(&a.value).any(|arm| match arm {
+            Some(a) => results(&a.value).any(|arm| match arm {
                 Expr::Str(text, _) => applied(text).or(native).is_some_and(accepts),
                 _ => true,
             }),
@@ -153,31 +172,29 @@ pub(crate) fn widget_value<'a>(
     let Some(attr) = prop.widget_aria() else {
         return Ok(ty);
     };
-    let literal = match value {
-        Expr::Some(inner, _) => inner.as_ref(),
-        _ => value,
-    };
-    if let (Some(min), Some(n)) = (attr.min, crate::values::numeric_literal(literal)) {
-        if !attr.accepts_number(n) {
+    for literal in results(value) {
+        if let (Some(min), Some(n)) = (attr.min, crate::values::numeric_literal(literal)) {
+            if !attr.accepts_number(n) {
+                return err(
+                    "lower-attr-value",
+                    format!(
+                        "`{}` takes a whole number from {min} to {}.",
+                        attr.name,
+                        i32::MAX
+                    ),
+                    literal.span(),
+                );
+            }
+        }
+        if prop == PropId::AccessibilityRoleDescription
+            && matches!(literal, Expr::Str(s, _) if s.trim().is_empty())
+        {
             return err(
                 "lower-attr-value",
-                format!(
-                    "`{}` takes a whole number from {min} to {}.",
-                    attr.name,
-                    i32::MAX
-                ),
+                "`aria-roledescription` takes a nonempty string.",
                 literal.span(),
             );
         }
-    }
-    if prop == PropId::AccessibilityRoleDescription
-        && matches!(literal, Expr::Str(s, _) if s.trim().is_empty())
-    {
-        return err(
-            "lower-attr-value",
-            "`aria-roledescription` takes a nonempty string.",
-            literal.span(),
-        );
     }
     Ok(match ty {
         Ty::Option(inner) => inner,

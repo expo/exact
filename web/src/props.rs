@@ -819,14 +819,12 @@ fn expression(
             _ => format!("({value}?{yes}:{no})"),
         }
     } else if let Some(attr) = id.widget_aria() {
-        match attr.min {
-            Some(min) if !value.parse().is_ok_and(|n| attr.accepts_number(n)) => {
-                format!(
-                    "(v=>Number.isInteger(v)&&v>={min}&&v<={}?v:null)({value})",
-                    i32::MAX
-                )
-            }
-            _ if id == PropId::AccessibilityRoleDescription => {
+        match (super::nodes::widget_literal(plan, code), attr.min) {
+            (false, Some(min)) => format!(
+                "(v=>Number.isInteger(v)&&v>={min}&&v<={}?v:null)({value})",
+                i32::MAX
+            ),
+            (false, None) if printer == Printer::String => {
                 format!("(v=>v?.trim()?v:null)({value})")
             }
             _ => value.into(),

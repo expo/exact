@@ -3026,13 +3026,13 @@
  },
  "accessibilityRoleDescription=\"sample\"": {
   "generated": "<div id=\"target\"><div aria-roledescription=\"sample\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-roledescription':(v=>v?.trim()?v:null)(\"sample\")},children:[]}]}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-roledescription':\"sample\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-roledescription=\"sample\"></div></div>",
   "same": true
  },
  "accessibilityRoleDescription=\"a & < b\"": {
   "generated": "<div id=\"target\"><div aria-roledescription=\"a &amp; &lt; b\"></div></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-roledescription':(v=>v?.trim()?v:null)(\"a & \\u003c b\")},children:[]}]}]",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-roledescription':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-roledescription=\"a &amp; &lt; b\"></div></div>",
   "same": true
  }

@@ -87,7 +87,7 @@ column role="listbox" aria-label="Fruits" aria-multiselectable=true aria-readonl
 
 Use `aria-rowcount` and `aria-colcount` for a grid's dimensions and `aria-rowindex` and `aria-colindex` for the row and column. Positions and indices start at 1. A size or count can be 0. Use `-1` for an unknown total. Use `none` to omit a value. A Boolean `false` stays in the HTML.
 
-These attributes describe the widget. Your component still handles selection, editing and keys. On an `input` or `textarea`, use `readonly` to prevent edits. To describe a custom role in the reader's language, write a nonempty string such as `role="region" aria-label="Photos" aria-roledescription="carousel"`.
+These attributes describe the widget. Your component still handles selection, editing and keys. Use `readonly` to prevent edits to text, number, date and time inputs and to `textarea`. On a checkbox, switch, range or `select`, `aria-readonly` describes the state. Your app still controls changes. To describe a custom role in the reader's language, write a nonempty string such as `role="region" aria-label="Photos" aria-roledescription="carousel"`.
 
 Windows and Linux refuse these nine attributes. They are silent on iOS, macOS and Android. Hosts check roles separately. For example, iOS refuses `role="listbox"` and `role="option"`.
 

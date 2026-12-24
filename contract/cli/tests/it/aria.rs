@@ -486,6 +486,30 @@ fn composite_attributes_check_the_role_and_literal_bounds() {
         ))
     };
     for (line, remedy) in [
+        (
+            r#"row role="option" aria-label="Item" aria-posinset=(many ? 0 : 2)"#,
+            "whole number",
+        ),
+        (
+            r#"row role="option" aria-label="Item" aria-setsize=some(many ? 5 : -2)"#,
+            "whole number",
+        ),
+        (
+            r#"row role="option" aria-label="Item" aria-posinset=(match some(1) { case some(n) => n, case none => 0 })"#,
+            "whole number",
+        ),
+        (
+            r#"box role="grid" aria-roledescription=(many ? "  " : "x")"#,
+            "nonempty",
+        ),
+        (
+            r#"select role="group" aria-readonly=true aria-label="Name""#,
+            "combobox",
+        ),
+        (
+            r#"input type="radio" aria-readonly=true aria-label="Choice""#,
+            "radiogroup",
+        ),
         (r#"row role="option" aria-posinset=0"#, "1 to 2147483647"),
         (r#"box role="treeitem" aria-setsize=-2"#, "-1 to 2147483647"),
         (r#"box role="row" aria-rowindex=1.5"#, "whole number"),
@@ -515,8 +539,33 @@ fn composite_attributes_check_the_role_and_literal_bounds() {
         r#"box role="unknown TREEITEM" aria-label="Folder" aria-posinset=2147483647 aria-setsize=0"#,
         r#"button "Next" aria-roledescription="slide control""#,
         r#"table aria-rowcount=0"#,
+        r#"box role="listbox" aria-multiselectable=some("true")"#,
+        r#"select aria-readonly=false aria-label="Name""#,
+        r#"input type="checkbox" aria-label="Choice" aria-readonly=true"#,
+        r#"input type="checkbox" switch aria-label="Toggle" aria-readonly=true"#,
+        r#"input type="range" aria-label="Level" aria-readonly=false"#,
+        r#"input type="radio" aria-label="Choice" aria-posinset=2 aria-setsize=3"#,
         r#"box role="grid" aria-readonly=none aria-rowcount=none aria-roledescription=none"#,
     ] {
         compile(line).unwrap_or_else(|e| panic!("{line}: {e}"));
     }
+}
+
+#[test]
+fn omitted_widget_values_leave_the_snapshot_journal_clear() {
+    let r = boot(
+        r#"component App:
+  state pos = 0
+  view:
+    row role="option" aria-label="Item" aria-posinset=pos aria-setsize=none testId="item"
+"#,
+    );
+    let node = r.kernel().node(view_of(&r, "item")).unwrap();
+    assert!(!node.props.contains(PropId::AccessibilityPosInSet));
+    assert!(!node.props.contains(PropId::AccessibilitySetSize));
+    assert!(
+        r.journal().all(|l| !l.contains("invalid")),
+        "{:?}",
+        r.journal().collect::<Vec<_>>()
+    );
 }

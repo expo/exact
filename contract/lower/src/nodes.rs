@@ -267,7 +267,6 @@ impl Lowerer<'_> {
         let expanded = inherited.as_deref().unwrap_or(expanded);
         decorations::check_field(tag, expanded)?;
         atoms::check_field(tag, expanded)?;
-        crate::roles::check_widgets(tag, &t, expanded)?;
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
@@ -360,6 +359,7 @@ impl Lowerer<'_> {
         controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
         let t = control.map_or(t.clone(), |kind| controls::tag(kind, t.clone()));
+        crate::roles::check_widgets(tag, &t, expanded)?;
         let face = (control == Some("button"))
             .then(|| grouped::unsheet(children))
             .flatten();

@@ -509,12 +509,50 @@ describe('Chrome accessibility tree', () => {
     expect(html).not.toContain('aria-rowcount');
   });
 
+  test('copied list items drop an out-of-range position', async () => {
+    const source = `routes nav:
+  tab home "/" render=build
+  tab away "/away" render=build
+  notfound render=build
+type Viewport = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  state current = 1
+  state rows = [1]
+  action more:
+    rows = [1, 2, 0, 3]
+    current = 2
+  view:
+    column:
+      button "Grow" press=more
+      text viewport.width.toString()
+      column role="list":
+        for i in rows key=i:
+          text i.toString() role="listitem" font-weight=(current == i ? 700 : 400) aria-posinset=i
+`;
+    const product = await publish('positions', source, 'release');
+    expect(product.html).toContain('viewportFill');
+    const fixed = source.replace('aria-posinset=i', 'aria-posinset=3 aria-setsize=-1 aria-roledescription="slide"');
+    const {html} = await publish('fixed', fixed, 'release');
+    expect(html).not.toContain('Number.isInteger(v)');
+    expect(html).not.toContain('v?.trim()');
+    expect(html).not.toContain('if(value===null)node.removeAttribute(name)');
+    await withPage(product, "!!document.querySelector('[role=listitem]')", async ({evaluate, axTree, clickAxNode}) => {
+      await clickAxNode((await axTree()).find('button', 'Grow'), 'Grow');
+      const items = "document.querySelectorAll('[role=listitem]')";
+      await fixtureReady({evaluate}, 'list growth', items + '.length === 4');
+      expect(await evaluate(`Array.from(${items}, e => e.getAttribute('aria-posinset'))`)).toEqual(['1', '2', null, '3']);
+    });
+  }, 60000);
+
   test('composite widgets report positions in the whole set as the window changes', async () => {
     const source = `component App:
   state pos = 3
   state total = 200
   state many: bool? = some(true)
+  state description = "carousel"
   action advance:
+    description = pos == 3 ? "carousel" : ""
     many = pos == 3 ? some(false) : none
     pos = pos == 3 ? 4 : 0
     total = total + 1
@@ -529,7 +567,7 @@ describe('Chrome accessibility tree', () => {
       column role="grid" aria-label="Orders" aria-readonly=(pos == 3) aria-rowcount=total aria-colcount=-1 keydown=keys:
         row role="row" aria-rowindex=pos:
           text "Pear" role="gridcell" aria-colindex=2
-      box role="region" aria-label="Photos" aria-roledescription=(pos > 0 ? "carousel" : "") testId="photos"
+      box role="region" aria-label="Photos" aria-roledescription=description testId="photos"
 `;
     for (const mode of modes) {
       const verify = product => withPage(product, "!!get('photos')", async ({axTree, clickAxNode, send}) => {
