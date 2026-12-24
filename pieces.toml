@@ -2902,6 +2902,7 @@ grow = [
     [19, "Distinguish intact incompatible saves from damaged ones in the Linux provider (LLP 1231.000 D14)."],
     [192, "Freeze a standalone game, verify its baked shaders and package a signed Metal app on macOS (LLP 1183.009 O4)."],
   [7, "A standalone game can be packaged as a signed Mac app whose shaders and first picture were checked, and its development page shows the picture above its canvas and recovers from a failed start."],
+  [14, "When a game refuses an old save, the engine compares the shape in the save with the shape in the build to name the type and the field, so that a developer adds the field in the place that keeps players' saved values."],
 ]
 
 [[piece]]
