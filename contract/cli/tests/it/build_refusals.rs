@@ -121,6 +121,19 @@ fn activity_text_in_a_typescript_app_is_separate_from_its_native_inputs() {
         .replace(
             "  view:\n    text \"App\"",
             "  resource title = heading() as shape string\n  view:\n    text title",
+        )
+        .replace(
+            "component Activity:",
+            "component Activity:\n  fragment badge():\n    text \"Badge\"",
+        )
+        .replace(
+            "text items.join(\",\")",
+            r#"for item in items key=item:
+        text "Train"
+      empty:
+        text "Empty"
+      badge()
+      badge()"#,
         );
     let output = app.0.join("train.plan");
     let run = |text: &str, code| {
@@ -147,7 +160,12 @@ fn activity_text_in_a_typescript_app_is_separate_from_its_native_inputs() {
         (bytes, record["text_template"].as_str().unwrap().to_owned())
     };
     let (plan, template) = build(&source);
-    let (edited, same) = build(&source.replace("Minimal", "Départ retardé"));
+    let (edited, same) = build(
+        &source
+            .replace("Train", "Départ retardé")
+            .replace("Empty", "No trains")
+            .replace("Badge", "Platform"),
+    );
     assert_ne!(plan, edited);
     assert_eq!(same, template);
     assert!(!app.0.join(BUNDLE).exists());

@@ -1204,10 +1204,25 @@ class Products(unittest.TestCase):
             self.assertEqual(tool, "dwarfdump")
             return "UUID: " + ("AA" if "Train" in path.name else "BB") + " (arm64)"
 
-        def build():
+        def build(status=0, template="a" * 64, **changes):
+            def compile_entry(command, cwd, stdout):
+                plan = command[-1]
+                entry = plan.parent / "source/app.contract"
+                self.assertEqual(cwd, worker.ROOT)
+                self.assertEqual(command, ["cargo", "run", "--locked", "--offline", "--quiet",
+                                           "-p", "contract", "--bin", "contract", "--", "build",
+                                           entry, "--target", "ios", "--entry", "train", "-o", plan])
+                data = entry.read_bytes()
+                plan.write_bytes(data)
+                record = dict(role="activity", digest=release.digest(data))
+                if template:
+                    record["text_template"] = template
+                plan.with_suffix(".plan.admission.json").write_bytes(release.encode({**record, **changes}))
+                return SimpleNamespace(returncode=status)
+
             with patch.object(worker, "run", return_value=meta["compiler"]), \
                  patch.object(release, "run", side_effect=tools), \
-                 patch.object(worker, "activity_plan", return_value=(source.read_bytes(), "a" * 64)), \
+                 patch("mobile_worker.subprocess.run", side_effect=compile_entry), \
                  patch("builtins.print") as report:
                 worker.prepare(args)
             return json.loads(report.call_args.args[0])["expect"]
@@ -1216,16 +1231,21 @@ class Products(unittest.TestCase):
             with patch.object(release, "uuid", side_effect=pair), self.assertRaisesRegex(ValueError, "dSYM"):
                 build()
             self.assertFalse(base.exists())
-        for field, value in [("CFBundleIdentifier", "dev.other.train"), ("CFBundleVersion", "2")]:
+        for field, value in [("CFBundleIdentifier", "dev.other.train"), ("CFBundleVersion", "2"),
+                             ("NSExtension", "widget"), ("NSExtension", [])]:
             plist.write_bytes(plistlib.dumps({**plugin, field: value}))
             with self.subTest(field), self.assertRaisesRegex(ValueError, "WidgetKit"):
                 build()
             plist.write_bytes(plistlib.dumps(plugin))
-        signed = extension / "embedded.mobileprovision"
-        signed.touch()
-        with self.assertRaisesRegex(ValueError, "unsigned"):
-            build()
-        signed.unlink()
+        for path, reason in [(extension / "embedded.mobileprovision", "unsigned"),
+                             (app / "hello.plan.admission.json", "admission"),
+                             (extension / "plans/debug.admission.json", "admission")]:
+            args.out = self.root / path.name
+            path.touch()
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, reason):
+                build()
+            path.unlink()
+        args.out = base
         source.write_bytes(b"Stale")
         with self.assertRaisesRegex(ValueError, "plans/train.plan"):
             build()
@@ -1246,6 +1266,12 @@ class Products(unittest.TestCase):
         for name in changed:
             self.assertEqual((args.out / name).read_bytes(), source.read_bytes())
         args.out = self.root / "refused"
+        for change, reason in [(dict(status=1), "build errors"), (dict(role="widget"), "admission"),
+                               (dict(digest="0" * 64), "admission"), (dict(template=None), "plain text"),
+                               (dict(template="b" * 64), "inputs")]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, reason):
+                build(**change)
+            self.assertFalse(args.out.exists())
         with self.assertRaisesRegex(ValueError, "product"):
             release.approve(self.app, base, approval, "ios", "", "")
         args.expect = new

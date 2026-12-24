@@ -212,8 +212,9 @@ cargo run --locked -p contract --bin contract -- build "$app/app.contract" \
   --target ios --entry departure -o "$out/departure.plan"
 ```
 
-Copy just `departure.plan` to `plans/departure.plan` in the app and in
-the extension. Include both dSYMs in the archive. Before signing, run
+Copy `departure.plan` to `plans/departure.plan` in the app and in the
+extension. Keep all `*.admission.json` files outside both bundles.
+Include both dSYMs in the archive. Before signing, run
 the worker with the Exact revision and SHA-256 of `hello.plan` from that
 build. Only use an archive whose production link you control.
 

@@ -295,17 +295,23 @@ def activity_bundles(archive, meta):
     # to the contents of both bundles.
     entries = [name.removeprefix(prefix) for name in release.inventory(app)]
     release.require_simple_app(info, False, entries)
+    check(not any(name.lower().endswith(".admission.json") for name in entries),
+          "Keep private plan admission records outside both bundles.")
     release.nonempty(app / "Assets.car")
     check(isinstance(plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes()), dict),
           "Supply the reviewed privacy manifest.")
     plugin = plistlib.loads((extension / "Info.plist").read_bytes())
+    point = plugin.get("NSExtension") if isinstance(plugin, dict) else None
+    check(isinstance(point, dict)
+          and point.get("NSExtensionPointIdentifier") == "com.apple.widgetkit-extension",
+          "Set NSExtensionPointIdentifier to com.apple.widgetkit-extension in the WidgetKit "
+          "extension's NSExtension dictionary.")
     identifier = plugin["CFBundleIdentifier"]
     check(isinstance(identifier, str) and identifier.startswith(meta["id"] + ".")
           and re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", identifier)
           and plugin["CFBundlePackageType"] == "XPC!"
           and plugin["CFBundleVersion"] == meta["build"]
-          and plugin["CFBundleShortVersionString"] == meta["version"]
-          and plugin["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension",
+          and plugin["CFBundleShortVersionString"] == meta["version"],
           "Rebuild the WidgetKit extension with the app's bundle prefix, version and build.")
     executable = plugin["CFBundleExecutable"]
     check(isinstance(executable, str) and executable and Path(executable).name == executable,
@@ -370,8 +376,6 @@ def ios_repack(args, app, work, dest, meta):
               "Release inputs changed beyond activity text. Make a new release archive.")
     for bundle in bundles:
         path = bundle / "plans" / f"{kind}.plan"
-        check(not path.with_suffix(".plan.admission.json").exists(),
-              "Keep the private plan admission record outside both bundles.")
         check(path.is_file() and release.sha(path) == (previous or meta)["activity"],
               f"Build both bundles with the same plans/{kind}.plan from this app.")
         if previous:
