@@ -1288,7 +1288,7 @@ fn record_gesture(
 #[cfg(exact_scene_admission)]
 pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&PaintInputs<'_>>) {
     use exact_core_plan::paint::ScopeColor;
-    use exact_scene::{ColourScope, ScopeAccent, ScopeScheme};
+    use exact_scene::{ColourScope, ScopeAccent, ScopeCaret, ScopeScheme};
     let Some(scope) = paint.and_then(PaintInputs::colour_scope) else {
         return;
     };
@@ -1298,9 +1298,10 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         None => ScopeScheme::Inherit,
     };
     let resolve = |color| match color {
-        ScopeColor::Auto => (ScopeAccent::Auto, 0, 0),
-        ScopeColor::Pair([l, d]) => (ScopeAccent::Rgba, l, d),
-        ScopeColor::Inherit => (ScopeAccent::Inherit, 0, 0),
+        ScopeColor::Role(id) => (ScopeCaret::Role as u32, id.into(), 0),
+        ScopeColor::Auto => (ScopeAccent::Auto as u32, 0, 0),
+        ScopeColor::Pair([l, d]) => (ScopeAccent::Rgba as u32, l, d),
+        ScopeColor::Inherit => (ScopeAccent::Inherit as u32, 0, 0),
     };
     let (accent, light, dark) = resolve(scope.accent);
     let (caret, caret_light, caret_dark) = resolve(scope.caret);
@@ -1309,10 +1310,10 @@ pub(super) fn record_colour_scope(sides: &mut Sides, node: u32, paint: Option<&P
         ColourScope::new(
             node,
             scheme as u32,
-            accent as u32,
+            accent,
             light,
             dark,
-            caret as u32,
+            caret,
             caret_light,
             caret_dark,
         ),
