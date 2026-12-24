@@ -997,7 +997,9 @@ fn inspect(
                     tok.start,
                     tok.end,
                     origin,
-                    (in_fn || absent_member) && !bare_assign_lhs,
+                    (in_fn || absent_member)
+                        && !bare_assign_lhs
+                        && !(i > 0 && tokens[i - 1].kind == TokKind::Spread),
                     is_shorthand,
                     "foreign host or nondeterministic global",
                 );
