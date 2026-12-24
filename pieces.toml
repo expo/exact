@@ -2378,6 +2378,7 @@ grow = [
   [70, "A macOS message reader reports clicked web links in order while keeping the message visible, retrying a busy worker and discarding links when the document retires."],
   [50, "A macOS workspace can edit the clicked row in either view and match a table row by its reading while preserving the displayed text, accessible name and tab order."],
   [113, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
+  [253, "A product links every length its source writes, whatever condition chooses it, and a check refuses a computed length that the product cannot read, at the property that computes it."],
 ]
 
 [[piece]]
