@@ -34,8 +34,8 @@ pub(crate) use eligibility::{
 use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
-    every_page_lists, one_page, route_candidates, selection, unmatched_name_guard,
-    without_static_pages, NameGuards,
+    beside_documents, every_page_lists, one_page, route_candidates, selection,
+    unmatched_name_guard, NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;

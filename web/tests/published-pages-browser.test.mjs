@@ -1014,29 +1014,45 @@ component App:
   await page.getByText(/^Depth 1 at/).waitFor();
 });
 
-published('a guarded page beside documents with Markdown', 'guard-documents', `routes nav:
+for (const [what, name, home, article] of [
+  ['in a branch of their own', 'guard-documents', 'if top(nav).name == "home"', 'elif top(nav).name == "article"'],
+  ['in the other branch of the live pages', 'guard-documents-else', 'if top(nav).name != "article"', 'else'],
+]) published(`a guarded page beside documents with Markdown ${what}`, name, `routes nav:
   home "/" render=build
   article "/a/:slug" render=build pages=["first", "second"]
+  recipe "/r/:slug" render=build pages=["one"]
   private "/private" render=client
     when allowed else redirect home
 component App:
   state allowed = true
+  state count = 0
   action leave:
     allowed = false
+  action more:
+    count = count + 1
   view:
     column:
-      if top(nav).name == "home":
-        h1 "Home"
-      elif top(nav).name == "article":
-        h1 "Article"
+      ${home}:
+        h1 top(nav).name
+        if top(nav).name == "recipe":
+          button \`Count \${count}\` press=more
+        if top(nav).name == "private":
+          button "Leave" press=leave
+      ${article}:
         text(top(nav).params.slug, markup="markdown")
-      elif top(nav).name == "private":
-        h1 "Private"
-        button "Leave" press=leave
-`, '/private', async page => {
-  await heading(page, 'Private');
+${article === 'else' ? '' : `      else:
+        h1 top(nav).name
+        if top(nav).name == "recipe":
+          button \`Count \${count}\` press=more
+        if top(nav).name == "private":
+          button "Leave" press=leave
+`}`, '/private', async page => {
+  await heading(page, 'private');
   await page.getByRole('button', {name: 'Leave'}).click();
-  await heading(page, 'Home');
+  await heading(page, 'home');
+  await page.goto(new URL('/r/one', page.url()).href);
+  await page.getByRole('button', {name: 'Count 0'}).click();
+  await page.getByRole('button', {name: 'Count 1'}).waitFor();
 });
 
 published('a guard that reads the fragment decides with it', 'guard-fragment', `routes nav:
@@ -1078,10 +1094,12 @@ ${follow}  view:
   expect(new URL(page.url()).pathname).toBe('/login');
 });
 
-for (const [what, history, guard, from, to] of [
-  ['leaves the address around it alone', 'memory', '"no" == "yes"', '/around#part', '/around#part'],
-  ['does not take the fragment around it for its own', 'memory', 'fragment(top(nav)) != ""', '/around#part', '/around#part'],
-  ['changes the address it owns', 'document', '"no" == "yes"', '/private#part', '/login?next=%2Fprivate%23part'],
+for (const [what, history, guard, initial, from, shown, to] of [
+  ['leaves the address around it alone', 'memory', '"no" == "yes"', '/private', '/around#part', 'login', '/around#part'],
+  ['does not take the fragment around it for its own', 'memory', 'fragment(top(nav)) != ""', '/private', '/around#part', 'login', '/around#part'],
+  ['reads the fragment of the address it was given', 'memory', 'fragment(top(nav)) != ""', '/private#part', '/around', 'private', '/around'],
+  ['reads the fragment of its address in the hash', 'hash', 'fragment(top(nav)) != ""', '/', '/around#/private#part', 'private', '/around#/private#part'],
+  ['changes the address it owns', 'document', '"no" == "yes"', '/private', '/private#part', 'login', '/login?next=%2Fprivate%23part'],
 ]) test(`a guard of an embedded app ${what}`, async () => {
   const site = publish('guard-embed', `routes nav:
   home "/"
@@ -1098,12 +1116,12 @@ component App:
     const {pathname} = new URL(request.url);
     return pathname.endsWith('.js') ? new Response(Bun.file(join(site, pathname))) :
       new Response(`<div id="host"></div><script type="module">import {mount} from '/index.js';
-mount(document.getElementById('host'), {initialUrl: '/private'});</script>`, {headers: {'content-type': 'text/html'}});
+mount(document.getElementById('host'), {initialUrl: '${initial}'});</script>`, {headers: {'content-type': 'text/html'}});
   }});
   const page = await browser.newPage();
   try {
     await page.goto(new URL(from, server.url).href);
-    await heading(page, 'login');
+    await heading(page, shown);
     expect(page.url()).toBe(new URL(to, server.url).href);
   } finally {
     await page.close();

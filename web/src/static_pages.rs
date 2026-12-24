@@ -86,12 +86,11 @@ pub(crate) fn live_route_arms(
         return None;
     }
     if !plan.route_guards.is_empty() {
-        // A guard moves the router too, but only to a page without a parameter. Markdown that
-        // differs between the `pages=` documents can stay out of the live view.
+        // A guard moves the router too, but only to a page without a parameter.
         return plan
             .view_nodes()
             .any(|(id, _)| crate::markup::content(plan, id).is_err())
-            .then(|| crate::regions::without_static_pages(plan));
+            .then(|| crate::regions::beside_documents(plan, runner));
     }
     // `regions::selection` evaluates strictly route-name guards (`name_guards`),
     // so per-article data conditions never vary across concrete documents of one route.

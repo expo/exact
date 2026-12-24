@@ -219,18 +219,31 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
     (reads_router && (!split || only_route_names(plan, code, router))).then_some(short_circuit)
 }
 
-/// The arms of a live view that leaves the `pages=` routes to their own documents.
-pub(crate) fn without_static_pages(plan: &Plan) -> BTreeMap<u32, usize> {
+/// The arms of a guarded live page beside documents whose Markdown differs, which no live view can
+/// draw. It leaves out the views of the other `pages=` routes. If such Markdown is still there, it
+/// keeps the view of its own route alone.
+pub(crate) fn beside_documents(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, usize> {
+    let own = route_name(runner).ok();
     let documents: BTreeSet<_> = (plan.routes.iter())
         .filter(|route| crate::static_pages::is_static_pages_route(plan, route))
         .map(|route| plan.str(route.name))
+        .filter(|&name| own.as_deref() != Some(name))
         .collect();
     let names = &name_guards(plan).names;
-    names
+    let arms: BTreeMap<_, _> = names
         .iter()
         .filter(|(_, name)| documents.contains(name.as_str()))
         .map(|(&id, _)| (id, 1))
-        .collect()
+        .collect();
+    let mut view = plan.selection();
+    view.facts.route_arms = Some(arms.clone());
+    let drawn =
+        |(id, node)| !emitted_node(&view, &node) || crate::markup::content(plan, id).is_ok();
+    if plan.view_nodes().all(drawn) {
+        arms
+    } else {
+        selection(plan, runner)
+    }
 }
 
 pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32, usize> {
