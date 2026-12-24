@@ -1325,7 +1325,15 @@ fn entry_back_guarded(
     guarded(node)
         || (entry.modal_group != 0
             && node != outlet
-            && *shared.entry(outlet).or_insert_with(|| guarded(outlet)))
+            && *shared.entry(outlet).or_insert_with(|| {
+                let inert = reader.ancestor(outlet, |id| {
+                    reader
+                        .get(id)
+                        .and_then(|row| row.properties.flag(PropId::Inert as u16))
+                        == Some(true)
+                });
+                inert.is_none() && guarded(outlet)
+            }))
 }
 
 /// An app can remove the empty pane of a split without a route change. The pane is then no

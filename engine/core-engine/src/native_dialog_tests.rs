@@ -689,6 +689,46 @@ component App:
     assert_eq!(commands[0].action, DialogAction::ShowModal);
 }
 
+#[test]
+fn an_inert_ancestor_disables_the_shared_sheet_guard() {
+    let mut host = presented(
+        r#"routes nav:
+  home "/":
+    editor "/editor" modal
+component App:
+  state locked = false
+  action open:
+    nav = push(nav, "/editor")
+  action toggle:
+    locked = !locked
+  view:
+    column inert=locked:
+      main navigationBack="cancel":
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}`:
+            if e.name == "home":
+              button "Edit" press=open testId="open"
+            else:
+              button "Toggle" press=toggle testId="toggle"
+        button "Cancel" id="cancel" commandfor="discard" command="show-modal"
+        dialog id="discard":
+          text "Discard?"
+"#,
+    );
+    for (step, guarded) in [("open", true), ("toggle", false), ("toggle", true)] {
+        assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
+        host.apply(&Op::Present);
+        let (sheet, _) = host
+            .scene
+            .entries()
+            .into_iter()
+            .find(|(entry, _)| entry.modal_group != 0)
+            .unwrap();
+        assert_eq!(host.engine.find_active_back_guard().is_some(), guarded);
+        assert_eq!(sheet.back_guarded(), guarded);
+    }
+}
+
 const CANCEL: &str = r#"routes nav:
   home "/"
   editor "/editor"
