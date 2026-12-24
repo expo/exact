@@ -374,6 +374,9 @@ extension SessionView {
     guard let s = snapshot else { return "" }
     return stringBytes { exact_snapshot_side_text(s.raw, table.rawValue, UInt64(id), $0) }
   }
+  func searchControlSpec(_ id: UInt32) -> (String, String, String) {
+    decodeChromeItemSpec(chromeSideText(.chromeitem, id))
+  }
   func chromeTitle(_ id: UInt32) -> String { chromeSideText(.chrome, id) }
   func chromeRect(_ entry: ExactSceneEntry) -> CGRect {
     guard let c = controllers[entry.visit] else { return bounds }
@@ -568,7 +571,8 @@ extension SessionView {
           for child in s.children(id).reversed() { stack.append((child, enclosing)) }
           continue
         }
-        guard let node = s.node(id), node.kind != SceneKind.field.rawValue else { continue }
+        guard row.flags & 256 == 0, let node = s.node(id), node.kind != SceneKind.field.rawValue
+        else { continue }
         let readout = (row.flags & chromeReadoutFlag) != 0
         if readout && views[id] == nil { continue }
         let raw = chromeSideText(.chromeitem, id)

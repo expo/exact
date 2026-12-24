@@ -1015,7 +1015,12 @@ pub(super) fn keyboard_hints(
         }),
         _ => 0,
     };
-    let flags = explicit | (u32::from(retain) << 1) | (activation << 2) | (u32::from(paste) << 4);
+    let search = crate::native::search_control(carried);
+    let flags = explicit
+        | (u32::from(search) << 5)
+        | (u32::from(retain) << 1)
+        | (activation << 2)
+        | (u32::from(paste) << 4);
     let hints = exact_scene::KeyboardHints::new(node, flags, rank);
     #[cfg(exact_mac_type_select)]
     if let Some(reading) = carried

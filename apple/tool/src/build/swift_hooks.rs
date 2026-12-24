@@ -1059,6 +1059,8 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         if !self.header_search {
             super::captured_inputs::no_header_search(out);
+        } else if !self.owner.search_controls && !self.owner.reloadable {
+            out.push_str("@MainActor @inline(__always) func syncSearchControls(_ host: SessionView, _ bar: UISearchBar, _ scene: Snapshot, _ id: UInt32) {}\n");
         }
         window_hooks::emit_owner_hooks(out, self);
         out.when(self.ibex_carrier && !self.app_http, super::APP_HTTP_STUB);

@@ -24,7 +24,7 @@ func exact_session_set_search_selection(
 ) -> Int32 { 0 }
 
 struct ExactSceneChromeItem {
-  let node: UInt32 = 12
+  var node: UInt32 = 12
   let route: UInt32 = 10
   var flags: UInt32 = 4
   let results: UInt32
@@ -44,7 +44,8 @@ final class Snapshot {
   var presenterLive = true
   var generation: UInt32 = 1
   var fieldGeneration: UInt32 = 1
-  func children(_ id: UInt32) -> [UInt32] { [12] }
+  var scope: UInt32?
+  func children(_ id: UInt32) -> [UInt32] { scope == nil ? [12] : [12, 13] }
   func node(_ id: UInt32) -> ExactContentOwnerId? {
     ExactContentOwnerId(
       node: id, generation: id == 12 ? fieldGeneration : generation,
@@ -53,6 +54,7 @@ final class Snapshot {
   func row<T>(_ id: UInt32, _ table: Table) -> T? {
     if table == .controllermargins { return minimums[id] as? T }
     if table == .chrome { return ExactSceneChrome() as? T }
+    if id == 13, let scope { return ExactSceneChromeItem(node: id, flags: scope, results: 0) as? T }
     return ExactSceneChromeItem(flags: searchFlags, results: target) as? T
   }
 }
@@ -90,6 +92,13 @@ final class SessionView: UIView {
   var editable = true
   var fieldValues = [UInt32: String]()
   var edits = [String]()
+  func searchControlSpec(_ id: UInt32) -> (String, String, String) {
+    ("All decks", "", "Search all decks")
+  }
+  func dispatchPress(_ id: UInt32, generation: UInt32, snapshot: Snapshot) {
+    precondition(id == 13 && generation == snapshot.generation)
+    snapshot.scope! ^= 512
+  }
   weak var selectionSource: UITextField?
   var cancellations = 0
   var snapshot: Snapshot?
@@ -177,6 +186,7 @@ extension SessionView: UITextFieldDelegate {
     editable
   }
   func fieldFace(_ id: UInt32) {}
+  func forgetMarkedRange(_ field: UITextField) {}
   func textInputDidBegin(_ input: UITextField) {}
   func textInputDidEnd(_ input: UITextField) {}
   func textInputDidChangeSelection(_ field: UITextField) {}
@@ -226,6 +236,33 @@ func checkSearchClear() {
       }
     }
   }
+  func refresh() {
+    prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
+  }
+  scene.scope = 256
+  refresh()
+  guard let scope = field.leftView as? UIButton else { fatalError("missing search action") }
+  precondition(scope.accessibilityLabel == "Search all decks" && !scope.isSelected)
+  for all in [true, false] {
+    field.text = ""
+    field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+    if all {
+      scope.sendActions(for: .touchUpInside)
+    } else {
+      precondition(scope.accessibilityActivate())
+    }
+    refresh()
+    precondition(field === bar.searchTextField && scope.isSelected == all)
+    precondition(field.markedTextRange.flatMap { field.text(in: $0) } == "かな")
+    field.insertText("仮名")
+    precondition(field.text == "仮名" && field.markedTextRange == nil)
+  }
+  scene.scope = nil
+  refresh()
+  scope.sendActions(for: .touchUpInside)
+  precondition(field.leftView !== scope)
+  host.edits.removeAll()
+  field.text = ""
   let reference = UISearchController(searchResultsController: nil)
   let native = reference.searchBar.searchTextField
   func apply(_ flags: UInt32, _ keyboard: UIKeyboardType, _ correction: UITextAutocorrectionType) {

@@ -345,6 +345,65 @@ pub(crate) fn compile_loaded_lowered(
     )
 }
 
+fn search_controls(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Attr, Expr, Node};
+    fn word<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
+        match &attrs.iter().rev().find(|a| a.name == name)?.value {
+            Expr::Str(s, _) => Some(s),
+            _ => None,
+        }
+    }
+    for component in &file.components {
+        let root = component.view.as_slice();
+        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+            let mut placed = false;
+            for node in siblings {
+                let Node::Element { tag, attrs, .. } = node else {
+                    continue;
+                };
+                let Some(request) = attrs.iter().find(|a| a.name == "toolbarPlacement") else {
+                    continue;
+                };
+                if word(attrs, "toolbarPlacement") != Some("search") {
+                    continue;
+                }
+                let refuse = |fix: &str| contract_lower::LowerError {
+                    id: "lower-attr-value",
+                    message: format!(r#"toolbarPlacement="search" {fix}"#),
+                    span: request.span,
+                };
+                if !matches!(host, None | Some("ios" | "macos")) {
+                    return Err(refuse("requires iOS or macOS. Omit the placement and put the control beside the field."));
+                }
+                let has = |name| attrs.iter().any(|a| a.name == name);
+                if tag != "button" || !has("aria-pressed") || !has("press") {
+                    return Err(refuse("needs a button with aria-pressed and press."));
+                }
+                let owner = word(attrs, "aria-controls").filter(|id| !id.trim().is_empty());
+                let mut fields = siblings.iter().filter_map(|n| match n {
+                    Node::Element { tag, attrs, .. }
+                        if tag == "input" && word(attrs, "type") == Some("search") =>
+                    {
+                        Some(attrs)
+                    }
+                    _ => None,
+                });
+                if placed
+                    || owner.is_none()
+                    || fields.next().and_then(|a| word(a, "id")) != owner
+                    || fields.next().is_some()
+                {
+                    return Err(refuse(
+                        r#"needs one control beside one input type="search". Set aria-controls to that input's id."#,
+                    ));
+                }
+                placed = true;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compile_loaded_lowered_with_holes(
     cx: &mut CompileCx<'_>,
@@ -357,6 +416,7 @@ fn compile_loaded_lowered_with_holes(
     holes_out: Option<&mut TypedHoles>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    search_controls(&file, host).map_err(|e| vec![sources.resolve(e.into())])?;
     if let Some(target @ ("ios" | "macos" | "android")) = host {
         if file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);

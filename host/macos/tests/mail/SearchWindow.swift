@@ -64,7 +64,21 @@ extension ExactMacAppDelegate {
     check(host.focusMacNodeById(id, notifyEngine: true))
     until("native focus") { text("events") == "FBF" && field.currentEditor() != nil }
     guard let editor = field.currentEditor() as? NSTextView else { fatalError("missing editor") }
-    editor.insertText("fuji", replacementRange: NSRange(location: 0, length: 0))
+    func scope() -> NSButton? {
+      window.toolbar?.items.first { $0.label == "All decks" }?.view as? NSButton
+    }
+    editor.setMarkedText(
+      "かな", selectedRange: NSRange(location: 2, length: 0),
+      replacementRange: NSRange(location: 0, length: 0))
+    let candidate = editor.markedRange()
+    check(candidate.length == 2 && scope()?.state == .off)
+    scope()?.performClick(nil)
+    until("search all decks") { scope()?.state == .on }
+    check(field.currentEditor() === editor && editor.markedRange() == candidate)
+    check(text("searches") == "" && text("events") == "FBF")
+    editor.insertText("仮名", replacementRange: candidate)
+    until("apply converted query once") { text("searches") == "all仮名" }
+    editor.insertText("fuji", replacementRange: NSRange(location: 0, length: 2))
     until("results") { text("echo") == "Query: fuji" }
     let original = host.additionalSafeAreaInsets
     func checkSplit(_ width: Int, _ left: Int, _ right: Int) {

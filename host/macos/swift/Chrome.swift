@@ -15,6 +15,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let nodeId: UInt32
     let enabled: Bool
     let leading: Bool
+    var searchState: Bool?
   }
 
   struct Action: Equatable {
@@ -129,6 +130,11 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     } else {
       let btn = NSButton(title: spec.title, target: self, action: #selector(handleItem(_:)))
       btn.bezelStyle = .texturedRounded
+      if let on = spec.searchState {
+        btn.setButtonType(.pushOnPushOff)
+        btn.state = on ? .on : .off
+        btn.setAccessibilityLabel(spec.title)
+      }
       btn.tag = Int(spec.nodeId)
       btn.isEnabled = spec.enabled
       btn.toolTip = item.toolTip

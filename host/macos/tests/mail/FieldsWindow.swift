@@ -232,7 +232,7 @@ extension ExactMacAppDelegate {
     guard let finish = host.views[find("finish")!] as? SceneControlView,
       [preview, finish].allSatisfy({ $0.acceptsFirstResponder && !$0.needsPanelToBecomeKey })
     else { fatalError("button click would take the editor's focus") }
-    func clickPreview() {
+    func click(_ preview: SceneControlView) {
       window.layoutIfNeeded()
       let point = preview.convert(NSPoint(x: preview.bounds.midX, y: preview.bounds.midY), to: nil)
       precondition(preview.acceptsPointerPress(at: point))
@@ -247,7 +247,7 @@ extension ExactMacAppDelegate {
     }
     let selection = NSRange(location: 0, length: 1)
     editor.setSelectedRange(selection)
-    clickPreview()
+    click(preview)
     until("read single-line draft") { text("preview") != "" }
     guard text("preview") == "x|", field.activeEditor === editor,
       editor.selectedRange() == selection
@@ -256,10 +256,10 @@ extension ExactMacAppDelegate {
     }
     expect("CP")
     precondition(editor.alignment == .center, "focused subject ignored alignment change")
-    clickPreview()
+    click(preview)
     expect("P")
     editor.insertText("block", replacementRange: editor.selectedRange())
-    clickPreview()
+    click(preview)
     until("commit disabled preview") { preview.isDisabled && text("saved-subject") == "block" }
     expect("C")
     editor.insertText("x", replacementRange: NSRange(location: 0, length: 5))
@@ -970,6 +970,35 @@ extension ExactMacAppDelegate {
     guard let label = fresh.subviews.compactMap({ $0 as? NSTextField }).first,
       !label.isHidden, label.stringValue == "New message"
     else { fatalError("missing placeholder after reopening the editor") }
+    guard let search = host.views[find("q")!] as? NSTextField,
+      let scope = host.views[find("scope")!] as? SceneControlView,
+      window.makeFirstResponder(search), let composing = search.currentEditor() as? NSTextView
+    else { fatalError("missing search editor") }
+    var searches = ""
+    for mode in 0..<3 {
+      composing.setMarkedText(
+        "かな", selectedRange: NSRange(location: 2, length: 0),
+        replacementRange: NSRange(location: 0, length: composing.string.utf16.count))
+      let marked = composing.markedRange()
+      precondition(marked.length == 2)
+      switch mode {
+      case 0: press("scope")
+      case 1: click(scope)
+      default: precondition(scope.accessibilityPerformPress())
+      }
+      let all = mode != 1
+      until("scope change") { text("range") == (all ? "All" : "One") }
+      guard search.currentEditor() === composing, composing.markedRange() == marked else {
+        fatalError("scope press \(mode) changed \(marked) to \(composing.markedRange())")
+      }
+      precondition(text("searches") == searches)
+      composing.insertText("仮名", replacementRange: marked)
+      searches += (all ? "all" : "one") + "仮名"
+      until("converted search") { text("searches") == searches }
+      composing.insertText("", replacementRange: NSRange(location: 0, length: 2))
+      searches += all ? "all" : "one"
+      until("cleared search") { text("searches") == searches }
+    }
     host.checkInterruptedEditor()
     print("Checked field transitions and Tab order, worker=\(macCoreOffMain)")
   }

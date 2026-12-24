@@ -393,3 +393,43 @@ fn a_pale_accent_under_a_prominent_button_is_said_once() {
         Vec::<String>::new()
     );
 }
+
+#[test]
+fn search_placement_requires_one_editor_and_an_apple_presenter() {
+    let view = r#"component App:
+  state all = false
+  action toggle:
+    all = !all
+  view:
+    column:
+      input id="q" type="search" aria-label="Find"
+      button "All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=toggle
+"#;
+    let path = app("search", "", "", view);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    for host in ["ios", "macos"] {
+        check(host).unwrap();
+    }
+    let refused = |host| {
+        let errors = check(host).err().expect("unsupported search placement");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("toolbarPlacement") && e.span.line == 8),
+            "{errors:?}"
+        );
+    };
+    for host in ["android", "windows", "linux", "web"] {
+        refused(host);
+    }
+    for invalid in [
+        view.replace("aria-controls=\"q\"", ""),
+        view.replace("id=\"q\"", "id=\"other\""),
+        view.replace("type=\"search\"", "type=\"text\""),
+        view.replace("aria-pressed=all", ""),
+        format!("{view}      input id=\"q\" type=\"search\" aria-label=\"Other\"\n"),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        refused("macos");
+    }
+}

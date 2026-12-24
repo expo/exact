@@ -3,6 +3,10 @@ routes nav:
     page "/page"
 component App:
   state query = ""
+  state all = false
+  state searches = ""
+  action decks:
+    all = !all
   state rows = range(80)
   state blocked = false
   state extra = false
@@ -11,6 +15,7 @@ component App:
   state events = ""
   action changeQuery(value: string):
     query = value
+    searches = searches + (all ? "all" : "one") + value
   action focusSearch:
     events = events + "F"
   action blurSearch:
@@ -36,7 +41,9 @@ component App:
               column height=10
             header inert=blocked:
               h2 "Mail"
-              input type="search" value=query input=changeQuery focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
+              input id="q" type="search" value=query input=changeQuery focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
+              button "All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=decks testId="scope"
+            text searches testId="searches"
             input value="" input=changeQuery blur=move aria-label="Previous" testId="prior"
             button press=disable testId="block":
               text "Block"

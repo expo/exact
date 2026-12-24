@@ -100,6 +100,7 @@ private final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControl
         next.text = editor.text
       }
       bind(next, host, scene)
+      syncSearchControls(host, bar, scene, id)
       applySearchGate(next, scene, node)
       host.fieldFace(id)
       hatchFace(host, id, replacing: editor)
@@ -376,6 +377,7 @@ func prepareHeaderSearch(
       {
         // The header stays covered by native chrome while its route moves
         // behind a detail or becomes interactive again in a separate column.
+        syncSearchControls(host, old.searchBar, scene, id)
         if changed { gates.insert(id) }
         continue
       }
@@ -416,6 +418,7 @@ func prepareHeaderSearch(
     let editor = search.searchBar.searchTextField
     if host.views[id] != nil { host.remove(id) }
     search.events.bind(editor, host, scene)
+    syncSearchControls(host, search.searchBar, scene, id)
     // The initial toolbar placement can finish after this scene application.
     let route = entry.node
     DispatchQueue.main.async { [weak controller, weak search] in
