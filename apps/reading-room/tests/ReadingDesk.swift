@@ -76,8 +76,11 @@ import WebKit
     try pane.command("float", args: [:])
     let panel = page.window as! NSPanel
     precondition(panel.isVisible)
-    try pane.command("focus", args: [:])
-    precondition(panel.isKeyWindow && NSApp.keyWindow === panel, "Focus left the panel inactive")
+    func focusPanel() async throws {
+      try pane.command("focus", args: [:])
+      try await wait("panel focus") { panel.isKeyWindow && NSApp.keyWindow === panel }
+    }
+    try await focusPanel()
     precondition(!shortcut("[", in: window))
     precondition(shortcut("[", in: panel), "The floating page missed Back")
     try await wait("floating shortcut") {
@@ -109,6 +112,7 @@ import WebKit
     precondition(decisions.allSatisfy { $0 == .deny })
 
     if #available(macOS 15.2, *) {
+      try await focusPanel()
       try pane.setProps(["src": base + "/receipt"])
       try await wait("unrequested download") {
         reports.contains("Download declined") || panel.attachedSheet != nil
@@ -116,6 +120,7 @@ import WebKit
       precondition(panel.attachedSheet == nil && page.url?.path == "/second")
       precondition(!reports.contains("Download failed"))
       let before = reports.count
+      try await focusPanel()
       _ = try await page.evaluateJavaScript(
         """
         const save = document.createElement("a")
@@ -145,8 +150,7 @@ import WebKit
       reports.removeAll()
     }
 
-    try pane.command("focus", args: [:])
-    try await wait("panel focus") { panel.isKeyWindow }
+    try await focusPanel()
     _ = try await page.evaluateJavaScript(
       """
       const file = document.createElement("input")
