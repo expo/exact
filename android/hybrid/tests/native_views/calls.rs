@@ -203,7 +203,7 @@ component App:
         &calls[12..],
         "local/counter",
         "read",
-        Value::list(vec![Value::str("empty")]),
+        Value::list(vec![Value::record(vec![Value::str("empty")])]),
     );
     assert_eq!(activation, 0);
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
