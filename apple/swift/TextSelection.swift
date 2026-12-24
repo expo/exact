@@ -274,7 +274,9 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
 
   override func copy(_ sender: Any?) {
     guard let selection, selection.length > 0 else { return }
-    UIPasteboard.general.string = document.substring(with: selection)
+    UIPasteboard.general.string = copiedText(document.substring(with: selection), selection) {
+      parts.map { ($0.source, $0.start) }
+    }
     clear()
   }
 
@@ -444,4 +446,9 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     guard let pos = closestPosition(to: point) else { return nil }
     return characterRange(byExtending: pos, in: index(pos) == document.length ? .left : .right)
   }
+}
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func copiedText<T>(_ text: String, _: NSRange, _: () -> [T]) -> String {
+  text
 }

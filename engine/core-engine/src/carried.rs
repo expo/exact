@@ -1152,6 +1152,8 @@ pub(super) fn pointer_target(
     }
 }
 
+#[cfg(exact_inline_atoms)]
+pub(crate) mod atoms;
 #[cfg(exact_markdown_runs)]
 pub(crate) mod markdown;
 
