@@ -248,11 +248,10 @@ class CanvasProbe : Instrumentation() {
             check(drawn.await(5, TimeUnit.SECONDS)) { "Missing status frame after $label" }
         }
         fun darkIcons() = activity.window.insetsController!!.systemBarsAppearance and mask != 0
+        var dialog: android.app.Dialog? = null
         try {
             frame("launch") {
-                val window = android.app.Dialog(activity).window!!
-                window.applyEdgeToEdge(Color.WHITE)
-                checkThemeBars(window, attached = false)
+                checkThemeBars(android.app.Dialog(activity).window!!, attached = false)
                 checkThemeBars(activity.window, attached = true)
                 view = probeCanvas(activity, scene)
                 // A video suppresses the preview, but Back still owns the icons.
@@ -277,8 +276,32 @@ class CanvasProbe : Instrumentation() {
                 }
                 onMain { check(darkIcons() != wasDark) { "Stale icons after $end" } }
             }
+            var pageDark = false
+            frame("open dialog") {
+                pageDark = darkIcons()
+                val card = SceneNode(2).apply {
+                    flags = FLAG_DIALOG_ROOT
+                    width = 100f
+                    height = 100f
+                }
+                scene.nodes[2] = card
+                scene.readStatus(card, ByteBuffer.wrap(byteArrayOf(if (pageDark) 0x41 else 0x40)))
+                view = probeCanvas(activity, scene).apply { renderRootOverride = card.id }
+                dialog = android.app.Dialog(activity).apply {
+                    setContentView(view)
+                    show()
+                    window!!.insetsController!!.setSystemBarsAppearance(if (pageDark) mask else 0, mask)
+                }
+            }
+            onMain {
+                val flags = dialog!!.window!!.insetsController!!.systemBarsAppearance
+                check((flags and mask != 0) != pageDark && darkIcons() == pageDark)
+            }
         } finally {
-            onMain { activity.finish() }
+            onMain {
+                dialog?.dismiss()
+                activity.finish()
+            }
         }
     }
 
@@ -769,14 +792,20 @@ private fun checkBoxClips(context: Context) {
     expectPixel(214, 10, Color.RED)
     expectPixel(220, 4, Color.TRANSPARENT)
 
-    // The caster is beyond the usual 64 dp scroll margin. Its shadow is in the viewport.
     scene.removeShadow(root)
     root.radiusTL = 0f
     root.radiusTR = 0f
     root.children = intArrayOf(badge.id)
+    root.clipEnabled = false
+    root.opacity = 0.5f
+    drawShadow(0f, x = 40f, y = 28f, box = badge)
+    check(scene.shadowBranch(root)) { "A bounded layer would clip the child shadow" }
+    check(shadowAlpha() in 127..128) { "Translucent parent clipped the child shadow" }
+    root.opacity = 1f
     root.flags = FLAG_SCROLLS
     root.scrollY = 0f
     root.contentHeight = 160f
+    // The caster is beyond the usual 64 dp scroll margin. Its shadow is in the viewport.
     badge.y = 140f
     drawShadow(0f, x = 0f, y = -128f, box = badge)
     expectPixel(32, 16, Color.RED)

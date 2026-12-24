@@ -31,9 +31,12 @@ open class StatusHost : PlacementOwner() {
 internal fun SceneState.applyStatus(view: ExactCanvasView, paint: CanvasPrimitives) {
     if (Build.VERSION.SDK_INT < 30) return
     val controller = view.windowInsetsController ?: return
-    val top = view.rootWindowInsets?.getInsets(WindowInsets.Type.statusBars())?.top ?: return
     val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-    val light = if (icons.isEmpty()) view.isDarkMode else {
+    val light = if (view.renderRootOverride != 0) {
+        // A dialog owns a separate window. Its card can sit below the status band.
+        icons[nodeById(view.renderRootOverride)] ?: view.isDarkMode
+    } else if (icons.isEmpty()) view.isDarkMode else {
+        val top = view.rootWindowInsets?.getInsets(WindowInsets.Type.statusBars())?.top ?: return
         val probe = projection ?: StatusProjection().also { projection = it }
         probe.resolve(this, view, paint, top) ?: view.isDarkMode
     }
