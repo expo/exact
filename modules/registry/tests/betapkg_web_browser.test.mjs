@@ -309,7 +309,7 @@ component App:
   }
 }, 30000);
 
-test("a local provider can retry a stopped recording and discard it", async () => {
+test("after the browser stops recording, a local provider can retry the clip and discard it", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = mkdtempSync(join(tmpdir(), "exact-voice-"));
   const site = join(app, "release");
@@ -385,6 +385,7 @@ export function implementation({storage}) {
           window.chunks = [];
           window.MediaRecorder = class extends MediaRecorder {
             start() {
+              window.capture = this;
               this.addEventListener("dataavailable", e => chunks.push(e.data));
               super.start(100);
             }
@@ -394,6 +395,14 @@ export function implementation({storage}) {
         const click = name => page.getByRole("button", {name}).click({timeout: 5000});
         await click("Record");
         await page.waitForFunction(() => chunks.filter(chunk => chunk.size).length >= 2, null, {timeout: 5000});
+        const input = await page.evaluate(async () => {
+          const rec = window.capture;
+          const ended = new Promise(resolve => rec.addEventListener("stop", resolve, {once: true}));
+          rec.stop();
+          await ended;
+          return rec.stream.getAudioTracks()[0].readyState;
+        });
+        expect(input).toBe("ended");
         await click("Stop");
         await click("Recognize");
         await page.getByText("Retry", {exact: true}).waitFor({timeout: 5000});
@@ -475,7 +484,7 @@ component App:
   }
 }, 30000);
 
-test("the published meter shows 28 bars from one microphone and resets on stop", async () => {
+test("the published meter shows 28 bars and falls to zero on interruption or stop", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = join(ROOT, "modules/packages/media/tests/meter");
   const dir = mkdtempSync(join(tmpdir(), "exact-meter-"));
@@ -491,6 +500,12 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
         await page.addInitScript(() => {
           const devices = navigator.mediaDevices;
           const open = devices.getUserMedia.bind(devices);
+          window.AudioContext = class extends AudioContext {
+            constructor(...options) {
+              super(...options);
+              window.meter = this;
+            }
+          };
           window.opens = 0;
           devices.getUserMedia = async options => {
             window.opens++;
@@ -501,17 +516,26 @@ test("the published meter shows 28 bars from one microphone and resets on stop",
         });
         await page.goto(origin);
         const record = page.getByRole("button", {name: "Record"});
+        const zero = page.getByText("Level 0", {exact: true});
+        const waitForNewestBar = raised => page.waitForFunction(raised => {
+          const bars = document.querySelector('[data-testid="bars"]');
+          return bars?.childElementCount === 28 &&
+            (bars.lastElementChild.getBoundingClientRect().height > 2) === raised;
+        }, raised);
         for (let take = 1; take <= 2; take++) {
           await record.click();
           if (take === 2) await page.waitForFunction(() =>
             document.querySelector('[data-testid="bars"]').children.length < 28);
-          await page.waitForFunction(() => {
-            const bars = document.querySelector('[data-testid="bars"]')?.children;
-            return bars?.length === 28 && [...bars].some(bar => bar.getBoundingClientRect().height > 2);
-          });
+          await waitForNewestBar(true);
+          await page.evaluate(() => window.meter.suspend());
+          await zero.waitFor();
+          await waitForNewestBar(false);
+          expect(await page.evaluate(() => window.track.readyState)).toBe("live");
+          await page.evaluate(() => window.meter.resume());
+          await waitForNewestBar(true);
           expect(await page.evaluate(() => window.opens)).toBe(take);
           await page.getByRole("button", {name: "Stop"}).click();
-          await page.getByText("Level 0", {exact: true}).waitFor();
+          await zero.waitFor();
         }
 
         // Subscribe before the host has a root, then retire just the observer.

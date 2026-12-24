@@ -169,10 +169,10 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
 
     clock.now = 2_750;
     await harness.recorders[0].finish();
+    expect(harness.tracks[0].stopped).toBe(true);
     clock.now = 700_000;
     const output = await audio.stopAudioRecording();
     expect(output).toEqual({ durationMs: 1_750, fragmentedMp4: false, path: "app:/tmp/note" });
-    expect(harness.tracks[0].stopped).toBe(true);
 
     audio.destroy();
     await expect(audio.startAudioRecording()).rejects.toMatchObject({ code: "SESSION_DESTROYED" });
@@ -298,9 +298,14 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     await expect(sA.stopAudioRecording()).rejects.toMatchObject({ code: "DurationExceeded" });
 
     sA.destroy();
+    expect(sB.isDestroyed()).toBe(false);
     clockB.now = 250;
     expect(await sB.stopAudioRecording()).toEqual({ durationMs: 250, fragmentedMp4: false });
+    const photo = await sB.takePhoto();
+    sB.dispose();
     sB.destroy();
+    expect(sB.isDestroyed()).toBe(true);
+    expect(b.revokedUrls).toEqual([photo]);
   });
 
   test("destroy while reading the last recorded bytes rejects the stop", async () => {
@@ -338,6 +343,28 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     session.destroy();
   });
 
+  test("a recorder error or full clip releases the mic before Stop", async () => {
+    for (const code of ["RecordingFailed", "PayloadTooLarge"]) {
+      const clock = { now: 0 };
+      const { env, recorders, tracks } = makeMediaEnv(clock);
+      const session = createAudioMediaSession({ ...env, maxCaptureBytes: 7 });
+      await session.startAudioRecording();
+      const [rec] = recorders;
+      if (code === "RecordingFailed") {
+        // Removing a track errors the recorder while the track is still live.
+        rec.stream.getTracks = () => [];
+        rec.state = "inactive";
+        rec.onerror();
+      } else {
+        rec.ondataavailable({ data: new Blob([boxes("mdat")]) });
+      }
+      expect(tracks[0].stopped).toBe(true);
+      clock.now = 700_000;
+      await expect(session.stopAudioRecording()).rejects.toMatchObject({ code });
+      session.destroy();
+    }
+  });
+
   test("final dataavailable chunk on stop enforces maxCaptureBytes per recorder", async () => {
     const { env } = makeMediaEnv({ now: 0 }, { recorded: [new Uint8Array(256)] });
     const session = createAudioMediaSession({ ...env, maxCaptureBytes: 128 });
@@ -348,66 +375,50 @@ describe("@exact/media web adapters (P9 slices + combined)", () => {
     session.destroy();
   });
 
-  test("regression: destroy mid-stop, synchronous recorder.stop() throw, and onerror settle without hanging", async () => {
-    const clock = { now: 0 };
-    const { env } = makeMediaEnv(clock);
+  test("Stop releases the mic whether the encoder throws or sends an error", async () => {
+    const { env, recorders, tracks } = makeMediaEnv({ now: 0 });
+    const session = createAudioMediaSession(env);
+    await session.startAudioRecording();
+    recorders[0].stop = () => { throw new Error("encoder stalled"); };
+    await expect(session.stopAudioRecording()).rejects.toMatchObject({ code: "RecordingFailed" });
+    expect(tracks[0].stopped).toBe(true);
 
-    // 1. destroy() while stopAudioRecording() is awaiting onstop rejects with SESSION_DESTROYED.
-    class HungStopRecorder extends env.MediaRecorder {
-      stop() {
-        this.state = "inactive";
-        // Never calls onstop.
-      }
-    }
-    const s1 = createAudioMediaSession({ ...env, MediaRecorder: HungStopRecorder });
-    await s1.startAudioRecording();
-    const firstStop = s1.stopAudioRecording().then(() => null, (error) => error.code);
-    await s1.startAudioRecording();
-    const nextStop = s1.stopAudioRecording();
-    s1.destroy();
-    await expect(nextStop).rejects.toMatchObject({ code: "SESSION_DESTROYED" });
-    expect(await Promise.race([firstStop, Promise.resolve("still pending")])).toBe("SESSION_DESTROYED");
+    await session.startAudioRecording();
+    recorders[1].stop = () => {
+      recorders[1].state = "inactive";
+      queueMicrotask(() => recorders[1].onerror());
+    };
+    await expect(session.stopAudioRecording()).rejects.toMatchObject({ code: "RecordingFailed" });
+    expect(tracks[1].stopped).toBe(true);
+    session.destroy();
+  });
 
-    // 2. Synchronous throw from recorder.stop() settles without hanging.
-    class ThrowingStopRecorder extends env.MediaRecorder {
-      stop() {
-        throw new Error("boom on stop");
-      }
+  test("destroy settles every pending Stop even if no recorder sends its stop event", async () => {
+    const { env, recorders, tracks } = makeMediaEnv({ now: 0 });
+    const session = createAudioMediaSession(env);
+    const pending = [];
+    for (let take = 0; take < 2; take++) {
+      await session.startAudioRecording();
+      const rec = recorders[take];
+      rec.stop = () => { rec.state = "inactive"; };
+      pending.push(session.stopAudioRecording().catch(error => error.code));
+      expect(tracks[take].stopped).toBe(true);
     }
-    const s2 = createAudioMediaSession({ ...env, MediaRecorder: ThrowingStopRecorder });
-    await s2.startAudioRecording();
-    clock.now = 50;
-    await expect(s2.stopAudioRecording()).rejects.toMatchObject({ code: "RecordingFailed" });
-    s2.destroy();
-
-    // 3. Recorder firing onerror instead of onstop settles without hanging.
-    let errRec = null;
-    class ErrorRecorder {
-      constructor() {
-        this.state = "inactive";
-        errRec = this;
-      }
-      start() {
-        this.state = "recording";
-      }
-      stop() {
-        this.state = "inactive";
-        queueMicrotask(() => this.onerror?.(new Error("codec error")));
-      }
-    }
-    const s3 = createAudioMediaSession({ ...env, MediaRecorder: ErrorRecorder });
-    await s3.startAudioRecording();
-    await expect(s3.stopAudioRecording()).rejects.toMatchObject({ code: "RecordingFailed" });
-    expect(errRec).not.toBeNull();
-    s3.destroy();
+    await session.startAudioRecording();
+    session.destroy();
+    expect(tracks[2].stopped).toBe(true);
+    expect(await pending[1]).toBe("SESSION_DESTROYED");
+    expect(await Promise.race([pending[0], Promise.resolve("still pending")])).toBe("SESSION_DESTROYED");
   });
 });
 
 test("audioLevel observes one recorder, coalesces peaks and retires old ticks", async () => {
   const {env, recorders} = makeMediaEnv({now: 0});
   const ticks = new Set();
-  let read = 0, closed = 0;
+  let read = 0, closed = 0, audio;
   env.AudioContext = class {
+    state = "running";
+    constructor() { audio = this; }
     createMediaStreamSource(stream) {
       expect(stream).toBe(recorders.at(-1).stream);
       return {connect() {}, disconnect() {}};
@@ -436,17 +447,43 @@ test("audioLevel observes one recorder, coalesces peaks and retires old ticks", 
   read = 2;
   old();
   expect((await reader.next()).value).toBe(1);
+
+  audio.state = "suspended";
+  audio.onstatechange?.();
+  expect(ticks.size).toBe(0);
+  expect((await reader.next()).value).toBe(0);
+  const resumed = reader.next();
+  old();
+  await Promise.resolve();
+  audio.state = "running";
+  audio.onstatechange?.();
+  expect(ticks.size).toBe(1);
+  expect((await resumed).value).toBe(1);
+
   const stopped = session.stopAudioRecording();
   expect((await reader.next()).value).toBe(0);
   expect(ticks.size).toBe(0);
   await session.startAudioRecording();
   await stopped;
+  const [interrupted] = ticks;
+  audio.state = "interrupted";
+  interrupted(); // The timer may fire before the browser delivers statechange.
+  expect(ticks.size).toBe(0);
+  expect((await reader.next()).value).toBe(0);
+  audio.state = "running";
+  audio.onstatechange?.();
+  expect((await reader.next()).value).toBe(1);
   const [current] = ticks;
+  const first = reader.next();
   read = 0.25;
   current();
   read = 1;
   old();
-  expect((await reader.next()).value).toBe(0.25);
+  const secondRead = reader.next();
+  await Promise.race([first, secondRead]);
+  current();
+  expect((await first).value).toBe(0.25);
+  expect((await secondRead).value).toBe(1);
   const abort = new AbortController();
   const second = session.audioLevel({signal: abort.signal});
   await second.next();
@@ -454,7 +491,7 @@ test("audioLevel observes one recorder, coalesces peaks and retires old ticks", 
   await reader.return();
   expect(ticks.size).toBe(1);
   abort.abort();
-  expect(await pending).toEqual({done: true});
+  expect((await pending).done).toBe(true);
   expect(ticks.size).toBe(0);
   expect(closed).toBe(2);
   expect(recorders[1].state).toBe("recording");
@@ -468,7 +505,9 @@ test("audioLevel observes one recorder, coalesces peaks and retires old ticks", 
   const late = session.audioLevel({signal: new AbortController().signal});
   expect((await late.next()).value).toBe(0);
   expect(ticks.size).toBe(0);
+  const waiting = [late.next(), late.next()];
   session.destroy();
+  for (const next of waiting) expect((await next).done).toBe(true);
 });
 
 test("an unavailable analyser fails the meter and leaves the recorder running", async () => {
