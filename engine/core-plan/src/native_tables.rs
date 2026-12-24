@@ -1031,14 +1031,14 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
 
 /// A rectangular workspace page (LLP 1115.002). A scroll keeps the button-list
 /// projection. A table has a fixed header and one keyed row template.
-#[cfg(any(not(exact_core_product), exact_mac_table))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 #[derive(Default)]
 pub struct WorkspaceTable {
     pub columns: alloc::vec::Vec<alloc::string::String>,
     button: Option<NodesId>,
 }
 
-#[cfg(any(not(exact_core_product), exact_mac_table))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 impl WorkspaceTable {
     pub fn unsupported_type_select(&self, p: &Plan, enabled: bool) -> Option<NodesId> {
         p.nodes.iter().enumerate().find_map(|(i, node)| {
@@ -1056,7 +1056,7 @@ impl WorkspaceTable {
     }
 }
 
-#[cfg(any(not(exact_core_product), exact_mac_table))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub fn workspace_table(
     p: &Plan,
     table: NodesId,
