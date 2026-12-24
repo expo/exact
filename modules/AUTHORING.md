@@ -342,6 +342,25 @@ On iOS, store the client in an instance property of the Swift module to
 share it across calls in one session. See the
 [counter example](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
 
+### Keep different kinds of IDs distinct
+
+Use `Id<T>` in `module.contract` when two strings identify different kinds of objects.
+
+```text
+type Moved = { card: Id<Card>, deck: Id<Deck> }
+module:
+  async move(card: Id<Card>, destination: Id<Deck>) -> Moved
+```
+
+In Contract, use `parseId<Card>("01")` to create a card ID. In Swift, use
+`ExactId_Card(rawValue: "01")` and read its `rawValue` to get the original string.
+Both compilers reject a card ID passed as the destination. JSON, Kotlin,
+Rust and TypeScript keep the string `"01"`. Local modules require string IDs.
+
+For a view prop, you can declare a default in `module.contract` with
+`prop card: Id<Card> = "01"`. Omit the prop to use that ID or pass a typed
+value such as `card=parseId<Card>("02")` to override it.
+
 ### Keep 64-bit IDs and revisions exact
 
 An `int` in `module.contract` is an `Int64` in Swift and a `number` in
@@ -501,7 +520,7 @@ import against its own `packages` list in `app.json` and its own
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. The publisher bundles lazy imports into the same content-addressed module. A second output such as an extracted CSS file requires separate packaging. |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. |
-| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number` or `string` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` and needs a view). A view command must use `once` and take only required `bool`, `number` or `string` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
+| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
 
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
@@ -520,6 +539,13 @@ A device build needs a provisioning profile and a signature before installation.
 An Android AAR can supply compiled classes, resources and permissions
 you approve in `app.json` under `android.permissions`. The builder compiles
 resources with `aapt2`. Check resource names for conflicts across packages.
+Files in `res/raw` can also have no extension or end in `.binarypb`.
+
+The builder collects nonempty `third_party_licenses.txt` files from AARs
+in the app’s `ExactNotices.txt` asset. Each distinct text appears once,
+under the name of the first archive that supplies it. To display the
+licenses, read the asset with Android’s `AssetManager.open` method.
+The builder omits the asset when no library supplies license text.
 
 An AAR cannot raise the app's minimum Android API. The default is 29.
 If your library needs Android 11 and you can drop support for Android 10,
@@ -538,8 +564,10 @@ set `host.android.minSdkVersion` to the integer `30` in `app.json`.
 
 Choose an API from 29 through 36 that the installed NDK supports.
 Write an integer without a decimal point. Apps with an embedded game
-world require exactly 33. The target stays at 36. Without NDK metadata,
-`exact check` checks the declaration against these bounds alone.
+world require exactly 33. The app targets API 36 even if an AAR names a
+different target. Omit `android:targetSdkVersion` from your module’s own
+manifest fragment. Without NDK metadata, `exact check` checks the declared
+minimum against the API bounds alone.
 On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
@@ -651,6 +679,7 @@ This costs one extra JSON encode and decode per call.
 Suppose your `Lexicon` package uses SQLiteData and returns this row.
 
 ```swift
+import Foundation
 import SQLiteData
 
 @Table("words")
@@ -658,6 +687,8 @@ public struct WordSummary: Codable, Sendable {
   public let id: String
   public let spelling: String
   public let reading: String?
+  public let due: Date?
+  public let day: String
 }
 ```
 
@@ -678,7 +709,7 @@ Add `"local/words"` to `packages` in `app.json`. Give the reply a distinct
 name in `modules/words/module.contract`.
 
 ```text
-type WordReply = { id: string, spelling: string, reading: string? }
+type WordReply = { id: string, spelling: string, reading: string?, due: number?, day: string }
 
 module:
   async lookup(id: string) -> WordReply
@@ -701,7 +732,9 @@ final class WordsModule: ExactModule {
     context: CallContext, args: LocalWords_LookupArgs
   ) async throws -> WordReply {
     let word = try await Lexicon.lookup(id: args.id)
-    let data = try JSONEncoder().encode(word)
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .millisecondsSince1970
+    let data = try encoder.encode(word)
     return try JSONDecoder().decode(WordReply.self, from: data)
   }
 }
@@ -712,12 +745,70 @@ In `app.ts`, add `import { lookup } from "local/words"` and call
 package's JSON keys and types match the declaration. Swift's decoder
 ignores extra keys.
 
-- For `{"id":"1","spelling":"猫"}`, the decoder reads the absent `reading`
-  as `nil`. Exact's generated encoder sends
-  `{"id":"1","spelling":"猫","reading":null}`.
-- A reading of `"ねこ"` passes through unchanged.
-- Omitting `id` or `spelling` throws `DecodingError.keyNotFound` before
-  the provider can return a reply.
+Use Unix milliseconds for an instant. Foundation’s default encodes midnight
+UTC on 2001-01-01 as `0`. That number decodes successfully but displays
+1970-01-01. With the encoder above, `due` is `978307200000` and
+`formatDate(978307200000, 0, "iso")` returns `"2001-01-01"`. Unwrap
+`due` with `match` before calling `formatDate`. Keep a calendar day such
+as `"2024-02-29"` in `day` as a `YYYY-MM-DD` string so a time zone change
+cannot shift it.
+
+For `{"id":"1","spelling":"猫","day":"2024-02-29"}`, Swift decodes both
+`reading` and `due` as `nil`. Exact sends both keys with `null`. A reading
+of `"ねこ"` passes through unchanged. A missing `id`, `spelling` or `day`
+throws `DecodingError.keyNotFound`.
+
+When saving a `WordReply` back to Swift, set the matching strategy on
+the decoder that constructs the package row.
+
+```swift
+let decoder = JSONDecoder()
+decoder.dateDecodingStrategy = .millisecondsSince1970
+let word = try decoder.decode(WordSummary.self, from: JSONEncoder().encode(reply))
+```
+
+### Rebuild the Swift adapter with the app
+
+On iOS and macOS, a precompiled library can own the query and return
+`Lexicon.WordSummary` through its own interface. Keep references to
+generated types in `modules/words/apple/Words.swift`. The 1.x guarantee for
+generated Swift covers rebuilding that source with the app. Only an
+explicitly versioned external interface can carry a binary guarantee.
+
+For a live list that needs just three fields, use this smaller reply
+in place of the dated one.
+
+```text
+type WordReply = { id: string, spelling: string, reading: string? }
+type LeftResult = { items: WordReply[] }
+```
+
+Put the initializer alongside the provider. Swift checks each property
+access, so renaming `spelling` in the library breaks the build here.
+
+```swift
+extension WordReply {
+  init(_ row: Lexicon.WordSummary) {
+    self.init(id: row.id, spelling: row.spelling, reading: row.reading)
+  }
+}
+
+func page(_ rows: [Lexicon.WordSummary]) -> LeftResult {
+  let items = rows.map(WordReply.init)
+  return LeftResult(items: items)
+}
+```
+
+This skips the intermediate JSON conversion. The generated encoder sends
+`null` for an absent reading and leaves private columns in the library.
+For an `Int64` ID declared as `id: int`, it rejects values outside
+±9,007,199,254,740,991.
+
+If a package schema adds an **omittable** `tag`, the same call to
+`LeftResult(items: items)` rebuilds with `tag` set to `nil`. The initializer
+symbol changes to `init(items:tag:)`. A precompiled caller still needs the
+old symbol. In a local `module.contract`, `tag: string?` is a required field
+with a nullable value. Pass `tag: nil` explicitly there.
 
 ### Keep SQLiteData dependencies inside a static framework
 
@@ -761,7 +852,9 @@ public func lookup<Reply: Decodable & Sendable>(
   id: String, as type: Reply.Type
 ) async throws -> Reply {
   let word = try await Lexicon.lookup(id: id)
-  let data = try JSONEncoder().encode(word)
+  let encoder = JSONEncoder()
+  encoder.dateEncodingStrategy = .millisecondsSince1970
+  let data = try encoder.encode(word)
   return try JSONDecoder().decode(type, from: data)
 }
 ```
@@ -814,6 +907,17 @@ the matching host recipe.
 The pinned release determines available native features. If the required
 host is missing, select a release that includes it. A build plan inspects
 the pin without downloading a host. A build checks the actual native links.
+
+For iOS development builds, `exact build ios` cannot link a local module
+if the app also uses gestures, layout pans, `image` elements or custom
+fonts. This includes `.ttf` and `.otf` files under `assets/fonts`. Listing
+a module in `packages` alone does not link it.
+
+Run `exact build ios --plan --json` for a device or add `--sdk simulator`
+for the Simulator. If both `stampable` and `module_link` are false, check
+`native_reasons` for blockers. To use these features together,
+[build a standalone Simulator app from a clone of Exact](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
+with `exact-apple-tool`.
 
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
