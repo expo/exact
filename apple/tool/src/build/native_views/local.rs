@@ -552,6 +552,12 @@ impl Packages {
             return Ok(None);
         }
         for provider in &self.providers {
+            // Decide for the whole graph before redirecting any source to the snapshot.
+            if !provider.directory.starts_with(app)
+                || provider.sources.iter().any(|path| !path.starts_with(app))
+            {
+                return Ok(None);
+            }
             for dir in ["Frameworks", "Resources"] {
                 let path = provider.directory.join(dir);
                 if path.is_symlink() || path.try_exists()? {

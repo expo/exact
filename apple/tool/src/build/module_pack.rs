@@ -109,13 +109,15 @@ pub struct SimulatorLink {
 
 impl SimulatorLink {
     pub fn link(&self, input: LinkInput<'_>) -> std::result::Result<(), StampError> {
-        link_app(input, Some(self)).map_err(|e| StampError::new("stamp.module-link", e.to_string()))
+        resident::Resident::check_interactive(input.plan)
+            .and_then(|()| link_app(input, Some(self)))
+            .map_err(|e| StampError::new("stamp.module-link", e.to_string()))
     }
 
     fn restore(&self, inputs: &Inputs, executable: &Path) -> Result<bool> {
         let previous = self.previous.borrow();
         let Some((old, bytes)) = previous.as_ref() else {
-            eprintln!("exact dev (iOS): linking Swift modules for the first launch");
+            eprintln!("exact dev (iOS): linking Swift modules without a cached executable");
             return Ok(false);
         };
         let common = inputs.iter().zip(old).take_while(|(a, b)| a == b).count();
@@ -190,8 +192,9 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         has_exact_modules: exact_apple_stamp::clipboard_writer(plan, &manifest.json)?,
     };
     let executable = bundle.join(&plist.executable_name);
+    let reuse = reuse.filter(|_| simulator);
     let mut pending = None;
-    if let Some(cache) = reuse.filter(|_| simulator) {
+    if let Some(cache) = reuse {
         if let Some(mut inputs) = packages.simulator_inputs(app, &work)? {
             let query = |args: &[&str]| {
                 let mut command = strings(&["--sdk", sdk_name]);
@@ -226,9 +229,9 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
                 fs::remove_dir_all(&work)?;
                 return Ok(());
             }
-            pending = Some((cache, inputs));
+            pending = Some(inputs);
         } else {
-            eprintln!("exact dev (iOS): relinking external module dependencies and resources");
+            eprintln!("exact dev (iOS): relinking Swift modules with external inputs");
         }
     }
     let mut args = strings(&[
@@ -274,10 +277,11 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         compile_icon(manifest, app, &ctx, plist)?;
     }
     fs::remove_dir_all(&work)?;
-    if let Some((cache, inputs)) = pending {
-        cache
-            .previous
-            .replace(Some((inputs, fs::read(executable)?)));
+    if let Some(cache) = reuse {
+        cache.previous.replace(match pending {
+            Some(inputs) => Some((inputs, fs::read(executable)?)),
+            None => None,
+        });
     }
     Ok(())
 }

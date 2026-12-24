@@ -9,7 +9,8 @@ impl Resident {
         crate::selection::app_sources(bytes)
     }
     pub fn check(session: &str, app: &Path) -> Result<()> {
-        Self::source_plan(session, app).map(drop)
+        let (manifest, plan, _) = Self::source_plan(session, app)?;
+        check_swift(app, &manifest, &plan)
     }
     pub(super) fn validate(session: &str, app: &Path) -> Result<()> {
         let valid = session
@@ -21,13 +22,15 @@ impl Resident {
         Ok(())
     }
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
-        Self::preflight_plan(session, app).map(|(_, worker)| worker)
+        Self::preflight_plan(session, app, false).map(|(_, worker)| worker)
     }
     /// The interactive simulator host has neither a socket client to answer requests
     /// nor a network transport (LLP 1199 D3).
     pub fn preflight_interactive(session: &str, app: &Path) -> Result<()> {
-        let (plan, worker) = Self::preflight_plan(session, app)?;
-        reject_if!(worker.is_some() =>
+        Self::preflight_plan(session, app, true).map(drop)
+    }
+    pub(super) fn check_interactive(plan: &exact_plan::Plan) -> Result<()> {
+        reject_if!(exact_core_plan::has_app_sources(plan) =>
             Failure::environment("interactive iOS mode does not yet host app-source carriers; run `exact open ios /` for a deterministic carrier session"));
         if let Some(fetch) = plan.fetches.iter().next() {
             let name = plan.str(plan.source(fetch.source).name);
@@ -56,17 +59,24 @@ impl Resident {
             origin::Target::Resident,
             |errors| contract::format_compile_errors(&errors).into(),
         )?;
-        check_swift(app, &manifest, &plan)?;
         Ok((manifest, plan, map))
     }
-    fn preflight_plan(session: &str, app: &Path) -> Result<(exact_plan::Plan, Option<PathBuf>)> {
+    fn preflight_plan(
+        session: &str,
+        app: &Path,
+        interactive: bool,
+    ) -> Result<(exact_plan::Plan, Option<PathBuf>)> {
         let (manifest, plan, map) = Self::source_plan(session, app)?;
+        if interactive {
+            Self::check_interactive(&plan)?;
+        }
+        check_swift(app, &manifest, &plan)?;
         let id = manifest.id;
         haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
         let mut admission = Admission::default();
         let canvas = crate::selection::resident_canvas(&plan, app, None)?;
         inspect(&plan, &map, app, canvas, &mut admission);
-        let names = Self::app_sources(&plan.encode())?;
+        let names = exact_core_plan::app_sources(&plan);
         let worker = if names.is_empty() {
             None
         } else {

@@ -102,3 +102,17 @@ component App:
     fs::create_dir(module.join("ios/Frameworks")).unwrap();
     assert!(inputs("second").1.is_none());
 }
+
+#[test]
+fn toolchain_providers_take_the_full_link_without_copying_into_the_app() {
+    let app = root().join("modules/packages/maps/tests/places");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let mut packages = native_views::local::ios(&plan, &app).unwrap();
+    assert!(packages.can_reuse_host());
+    let work = tempfile::tempdir().unwrap();
+    assert!(packages
+        .simulator_inputs(&app, work.path())
+        .unwrap()
+        .is_none());
+    assert!(!work.path().join("inputs").exists());
+}

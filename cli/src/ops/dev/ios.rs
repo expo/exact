@@ -38,7 +38,7 @@ impl Modules {
     pub fn build(&mut self, app: &Path, out: &Path) -> Result<StampedProduct> {
         let sdk = SdkTarget::Simulator;
         let (pack, commit, pin) = if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
-            release::installed_host_pack(app, sdk)?
+            release::installed_host_pack(app, sdk, |_| {})?
         } else {
             if self.checkout_pack.is_none() {
                 eprintln!("exact dev (iOS): preparing the simulator module SDK from source...");

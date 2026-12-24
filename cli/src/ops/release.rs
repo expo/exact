@@ -245,12 +245,13 @@ fn resolve_host_pack_for_stamp(
             .map_err(|e| e.to_string())?;
         return Ok((request.cwd.join(dir), core_commit, None));
     }
-    installed_host_pack(&request.cwd, sdk)
+    installed_host_pack(&request.cwd, sdk, emit_step_event)
 }
 
 pub(super) fn installed_host_pack(
     app: &Path,
     sdk: SdkTarget,
+    emit: impl Fn(&StepEvent),
 ) -> Result<(PathBuf, Option<String>, Option<HostPartPin>), String> {
     let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT").map(PathBuf::from) else {
         return Err(
@@ -264,7 +265,7 @@ pub(super) fn installed_host_pack(
         SdkTarget::Simulator => exact_toolchain::Use::IosSimStamp,
     };
     let part_name = sdk.part_name();
-    emit_step_event(&StepEvent::start("fetch-host"));
+    emit(&StepEvent::start("fetch-host"));
     let t = Instant::now();
     let installed =
         exact_toolchain::install_core_parts(&root, &core, usage, app).map_err(|e| e.to_string())?;
@@ -276,7 +277,7 @@ pub(super) fn installed_host_pack(
     } else {
         "reused"
     };
-    emit_step_event(&StepEvent::done(
+    emit(&StepEvent::done(
         "fetch-host",
         status,
         t.elapsed().as_millis() as u64,
