@@ -614,6 +614,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
         &mut self,
         cap: Capability,
         value: Value,
+        now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
             return Err(ActionError::MissingRouter);
@@ -628,15 +629,17 @@ impl<const SELECT: u32> Session<true, SELECT> {
         {
             return Err(ActionError::MissingRouter);
         }
-        self.settle_with_reply(
-            &Context::default(),
-            |_, _| Ok(ActionIntents::default()),
-            |_, _| Ok(()),
-            None,
-            false,
-            [],
-            Some((index, value)),
-        )
+        self.sampled(now, ActionError::MissingRouter, |s| {
+            s.settle_with_reply(
+                &Context::default(),
+                |_, _| Ok(ActionIntents::default()),
+                |_, _| Ok(()),
+                None,
+                false,
+                [],
+                Some((index, value)),
+            )
+        })
     }
 
     pub(super) fn settle_reply(
