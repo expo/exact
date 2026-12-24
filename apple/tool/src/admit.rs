@@ -284,15 +284,6 @@ pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
     });
 }
 
-pub(crate) fn standalone_call_refusals(plan: &Plan) -> impl Iterator<Item = (String, String)> + '_ {
-    exact_module_schema::local::standalone_ios_calls(plan).map(|(package, name)| {
-        (
-            format!("{name} from {package} requires a standalone UIKit app"),
-            format!("Use {name} without collections, Canvas drawers or worlds."),
-        )
-    })
-}
-
 /// Run UIKit presentation checks even when shared engine admission already refused the plan.
 /// Return the keys in `apple.permissions` that no selected provider writes to `Info.plist`.
 pub fn check_ios_plan(
@@ -363,13 +354,10 @@ pub fn check_ios_plan(
     if !standalone {
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
-        for (message, guidance) in standalone_call_refusals(plan) {
-            refusals.push(app_error(
-                Some("modules.send".into()),
-                message,
-                Some(guidance),
-            ));
-        }
+        refusals.extend(
+            exact_module_schema::local::standalone_ios_refusals(plan)
+                .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
+        );
     }
     if let Err(message) = audio(plan, &manifest.json, standalone) {
         refusals.push(app_error(

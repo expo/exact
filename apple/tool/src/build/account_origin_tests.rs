@@ -295,16 +295,21 @@ fn account_collection_names_unavailable_movie_calls() {
     else {
         panic!("expected an account collection")
     };
-    let error = origin::admit_ios_collection(&source, compiled)
+    let findings = origin::admit_ios_collection(&source, compiled)
         .err()
         .unwrap()
-        .to_string();
-    for word in calls
-        .iter()
-        .copied()
-        .chain(["standalone", "without collections"])
-    {
-        assert!(error.contains(word), "{error}");
+        .outcome()
+        .findings;
+    assert_eq!(findings.len(), calls.len());
+    for call in calls {
+        assert!(
+            findings.iter().any(|f| f.message.contains(call)
+                && f.message.contains("standalone")
+                && f.expected
+                    .as_deref()
+                    .is_some_and(|hint| hint.contains("without collections"))),
+            "{findings:?}"
+        );
     }
 }
 

@@ -642,15 +642,21 @@ pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
 }
 
-pub fn standalone_ios_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (&str, &str)> {
+/// Calls that need a standalone provider, with the remedy for other iOS products.
+pub fn standalone_ios_refusals(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = (String, String)> + '_ {
     plan.modules.iter().filter_map(|call| {
         let package = provider_interface(plan.str(call.package));
         let name = plan.str(call.declared);
-        match package {
-            browser::PACKAGE_ID => Some((package, name)),
-            media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((package, name)),
-            _ => None,
-        }
+        let standalone = package == browser::PACKAGE_ID
+            || package == media::PACKAGE_ID && media::VIDEO_CALLS.contains(&name);
+        standalone.then(|| {
+            (
+                format!("{name} from {package} requires a standalone UIKit app"),
+                format!("Use {name} without collections, Canvas drawers or worlds."),
+            )
+        })
     })
 }
 
