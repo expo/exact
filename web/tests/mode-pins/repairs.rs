@@ -125,7 +125,7 @@ fn fragment_sheet_publications() {
     let app = temp.path().join("guest");
     fixture(
         &app,
-        &format!("component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column\n{FLIP}      column {PIN} gap=\"space\" testId=\"guest\"\n"),
+        &format!("component App:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column:\n{FLIP}      column {PIN} gap=\"space\" testId=\"guest\"\n"),
     );
     for dev in [false, true] {
         std::fs::write(app.join("app.forma"), DESIGN).unwrap();

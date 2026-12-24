@@ -1382,10 +1382,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         template.after("let node=old.get(row.key);", "const fresh=!node;")?;
         template.patch(ROW_PLACEMENT, FOCUSED_PLACEMENT)?;
     }
-    if census.fragment.is_some() && crate::tint::enabled(plan) {
-        js.push_str(crate::bindings::MODE_SHEET);
-        crate::bindings::skip_sheet(&mut template)?;
-        template.before("node.remove();", "if(node!==modeSheet)")?;
+    if census.fragment.is_some() {
+        crate::bindings::index_rows(&mut template, true, false)?;
     }
     let template = request_mount(&template, plan)?;
     let runtime = crate::bindings::data_resource_patch(plan, &template)?;

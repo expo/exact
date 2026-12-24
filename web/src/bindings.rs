@@ -1136,26 +1136,19 @@ pub(crate) fn cache_runtime(
     Ok(format!("{journal}{runtime}"))
 }
 
-pub(crate) const MODE_SHEET: &str = "const modeSheet=Array.from(r.children).findLast(n=>n.matches('style[data-exact-mode-sheet]'));";
-
-pub(crate) fn skip_sheet(source: &mut String) -> Result<(), String> {
-    source.patch(
-        "for(const row of rows){let node=",
-        "for(const row of rows){if(cursor===modeSheet)cursor=cursor.nextElementSibling;let node=",
-    )
-}
-
-pub(crate) fn dom(
-    source: &str,
-    sheet: bool,
-    pins: &str,
-    scans: bool,
-    placement: &str,
-) -> Result<String, String> {
-    let mut source = source.to_owned();
+// A host may leave a loading placeholder or append a replacement fragment.
+// Keep only the newest direct sheet out of both removal and placement.
+pub(crate) fn index_rows(source: &mut String, sheet: bool, scans: bool) -> Result<(), String> {
     let guard = if sheet {
-        skip_sheet(&mut source)?;
-        "if(n!==modeSheet)"
+        source.insert_str(
+            0,
+            "const sheet=[...r.children].findLast(n=>n.localName==='style');",
+        );
+        source.before(
+            "for(const row of rows){let node=",
+            "if(cursor===sheet)cursor=sheet.nextElementSibling;",
+        )?;
+        "if(n!==sheet)"
     } else {
         ""
     };
@@ -1167,11 +1160,22 @@ pub(crate) fn dom(
     let old = format!(
         "const old=new Map();for(const n of parent.children){open}{guard}old.set(old.has(n.dataset.k)?Symbol():n.dataset.k,n);{close}"
     );
+    source.patch(
+        "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
+        &old,
+    )
+}
+
+pub(crate) fn dom(
+    source: &str,
+    sheet: bool,
+    pins: &str,
+    scans: bool,
+    placement: &str,
+) -> Result<String, String> {
+    let mut source = source.to_owned();
+    index_rows(&mut source, sheet, scans)?;
     source.patch_all(&[
-        (
-            "const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));",
-            old.as_str(),
-        ),
         (
             "function patch(parent,rows){",
             "function patch(parent,rows){if(parent._rows===rows)return;parent._rows=rows;",

@@ -187,16 +187,18 @@ fn mode_sheet_and_viewport_use_the_same_patch_loop() {
         assert!(!census.mode_css.is_empty() && page.viewport_reads.is_some());
         assert_eq!(!page.elements.is_empty(), development);
         assert!(census.refusals.is_empty(), "{:?}", census.refusals);
-        assert!(page.html.contains("if(n!==modeSheet)"));
+        assert!(page.html.contains("if(n!==sheet)"));
         assert_eq!(page.html.contains("$work.domScans++"), development);
         if let Some(out) = std::env::var_os("EXACT_MODE_PINS_OUT") {
             let dir = PathBuf::from(out).join(format!("mode-viewport-{development}"));
             std::fs::create_dir_all(&dir).unwrap();
             let css = census.mode_css.values().cloned().collect::<String>();
-            std::fs::write(dir.join("index.html"), format!(
-                r#"<!doctype html><section id="guest-app"><style data-exact-mode-sheet>@scope (#guest-app){{{css}}}</style>{}</section>"#,
-                page.html
-            )).unwrap();
+            let html = crate::embed_build::fragment_document("guest-app", None, &css, &page.html);
+            std::fs::write(
+                dir.join("index.html"),
+                format!(r#"<!doctype html><section id="guest-app">{html}</section>"#),
+            )
+            .unwrap();
         }
     }
 }
