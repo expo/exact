@@ -129,6 +129,16 @@ fn alpha_shadows_are_uikit_only_and_keep_each_declaration() {
         assert!(exact_core_link::emit_appkit(&plan, false, false, true, false).is_err());
         assert!(exact_core_link::emit_android(&plan).is_err());
     }
+    for shadow in [
+        r#"text-shadow="0 1px red""#,
+        r#"filter="drop-shadow(0 1px red)""#,
+    ] {
+        let caption = format!(
+            r#"text:
+      text "7" {shadow}"#
+        );
+        assert!(emit(&compile(&caption)).is_err(), "{caption}");
+    }
     let shadows = "drop-shadow(0 2px red) ".repeat(8);
     let filter = |chain: &str| compile(&format!(r#"text "7" filter="{chain}""#));
     emit(&filter(&shadows)).unwrap();

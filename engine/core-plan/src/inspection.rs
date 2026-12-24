@@ -1062,7 +1062,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             let rule = rules.by_index(checked.rule_idx).1;
             if matches!(rule, Some(Lower::Paint(fid)) if fid == StyleId::TextShadow as u16)
-                && (!text || !is_leaf(i))
+                && (!text || !is_leaf(i) || !sites::owns_ink(p, index.as_ref(), n))
             {
                 site(NodeBinding(node_id, id), "value.style.text_shadow");
                 a.count_str("value.style.text_shadow", 1, true);
@@ -1078,11 +1078,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 };
                 let drop = styles
                     .is_some_and(|s| sites::drop_filter::<SELECT>(p, &p.binding(id), s.parse));
-                if !drop
-                    && (!is_leaf(i)
-                        || (n.node_type != NodeType::Image as u8
-                            && !(check.label)(p, index.as_ref(), n, &linked)))
-                {
+                let supported = if drop {
+                    sites::owns_ink(p, index.as_ref(), n)
+                } else {
+                    is_leaf(i)
+                        && (n.node_type == NodeType::Image as u8
+                            || (check.label)(p, index.as_ref(), n, &linked))
+                };
+                if !supported {
                     site(NodeBinding(node_id, id), "value.style.filter");
                     a.count_str("value.style.filter", 1, true);
                 }

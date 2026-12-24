@@ -110,7 +110,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     let entry = entries[id] ?? Carriers()
     if entry.paint?.wire != wire {
       guard let decoded = ShadowWire.decode(wire) else { return retire(id) }
-      entry.specs = decoded.reversed()
+      entry.specs = decoded.reversed().filter { !$0.drop }
       entries[id] = entry
     }
     let frame = view.frame
@@ -131,7 +131,6 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     var outer = 0
     var inset = 0
     for spec in entry.specs {
-      if spec.drop { continue }
       let rgba = paint.dark ? spec.darkRgba : spec.lightRgba
       let (dx, dy) = (CGFloat(spec.offsetX), CGFloat(spec.offsetY))
       let (blur, spread) = (CGFloat(spec.blur), CGFloat(spec.spread))

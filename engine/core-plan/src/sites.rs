@@ -277,7 +277,7 @@ impl crate::paint::PaintUnit {
 fn foreground_surface<'p, const COMPONENTS: bool>(
     plan: &'p Plan,
     index: Option<&'p crate::ComponentCache<'p>>,
-    mut node: NodesRow,
+    node: NodesRow,
     opt_out: &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
 ) -> bool {
     use crate::vocab::StyleId as S;
@@ -339,6 +339,14 @@ fn foreground_surface<'p, const COMPONENTS: bool>(
     {
         return false;
     }
+    owns_ink(plan, index.filter(|_| COMPONENTS), node)
+}
+
+pub(super) fn owns_ink<'p>(
+    plan: &'p Plan,
+    index: Option<&'p crate::ComponentCache<'p>>,
+    mut node: NodesRow,
+) -> bool {
     let shares_ink = |n: &NodesRow| {
         matches!(
             NodeType::from_wire(n.node_type),
@@ -358,8 +366,7 @@ fn foreground_surface<'p, const COMPONENTS: bool>(
         plan,
         components: index,
     };
-    COMPONENTS
-        && index.is_some()
+    index.is_some()
         && !mounts
             .ancestors(&node)
             .into_iter()
