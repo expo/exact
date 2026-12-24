@@ -8970,6 +8970,18 @@ component A:
 7:7 [lower-zero-size] `button` has no children and no size, so it has zero area and nothing to press: give it children or a size
 ```
 
+### `lower-picker-accept`
+
+```contract
+component App:
+  view:
+    input type="file" accept=".zip, zip file" aria-label="Import dictionary"
+```
+
+```text
+3:37 [lower-picker-accept] Invalid file filter `zip file`. Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.
+```
+
 ## Imports and blocks
 
 ### `contract-animation-ambiguous`
