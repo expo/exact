@@ -537,3 +537,76 @@ component Field:
 
 const CALLS: &str =
     r#"{"name":"calls","id":"com.example.calls","app":{"id":"com.example.calls","name":"calls"}}"#;
+
+#[test]
+fn seeded_release_badges_share_literals_but_keep_their_own_state() {
+    let calls = "      Badge(title=\"Open the path list\", paths=[\"M0 0L1 1\", \"M2 2L3 3\"])\n"
+        .repeat(12);
+    let source = format!(
+        r#"component App:
+  view:
+    column:
+{calls}      for n in [1, 2] key=n:
+        Editor(seed=n)
+
+component Editor(seed: number):
+  state value = seed
+  action add:
+    value = value + 1
+  view:
+    button `${{value}}` press=add
+
+component Badge(title: string, paths: string[]):
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button title press=toggle
+      if open:
+        for path in paths key=path:
+          text path
+"#
+    );
+    let js = extract_scripts(&crate::expr_tests::build(&source).unwrap());
+    assert_eq!(js.matches("..._c0(").count(), 12);
+    assert!(!js.contains("regionCache") && !js.contains("deriveCache"));
+    assert_eq!(js.matches("M0 0L1 1").count(), 1);
+    assert_eq!(js.matches("Open the path list").count(), 1);
+    assert!(!js.contains("){return []}"));
+    let js = js.replacen(
+        "function routeLocal(",
+        "globalThis.probe={turn,routeLocal};function routeLocal(",
+        1,
+    );
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const {turn,routeLocal} = probe;
+const k='[[0,"1:0"],["u",4],[1,"row:1"]]';
+let reads=0;
+const parse=JSON.parse;
+JSON.parse=(text,...args)=>{if(text===k)reads++;return parse(text,...args)};
+const read=()=>{
+  assert.equal(routeLocal(0,k),routeLocal(0,'[[0,"1:0"]]'));
+  assert.equal(routeLocal(1,k),routeLocal(1,'[[0,"1:0"],["u",4]]'));
+};
+assert.equal(turn(()=>{
+  read();
+  assert.equal(turn(()=>{read();read();throw Error("refuse")}),"CommitRefused");
+  read();
+}),"Accepted");
+assert.equal(reads,2);
+assert.equal(turn(()=>{read();throw Error("refuse")}),"CommitRefused");
+assert.equal(turn(read),"Accepted");
+assert.equal(reads,4);
+JSON.parse=parse;
+buttons(root)[4].onclick(ev());
+const expected = Array(12).fill("Open the path list");
+expected.splice(5,0,"M0 0L1 1","M2 2L3 3");
+expected.push("1","2");
+assert.deepEqual(walk(root),expected);
+"#,
+    );
+}

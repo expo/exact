@@ -74,16 +74,42 @@ pub(crate) fn instances(
         runtime =
             crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()))?;
     }
+    // Four root calls save more bytes than the turn-local path table.
+    // Reentry suspends the enclosing table, even when either turn refuses.
+    let cache = !development
+        && framed_slots
+        && plan.router.is_none()
+        && plan.keyed_fills().is_empty()
+        && plan
+            .component_uses
+            .iter()
+            .filter(|u| plan.caller_arm(u).is_none())
+            .nth(3)
+            .is_some();
+    let uniform = !development
+        && framed_slots
+        && !own
+        && reached
+            .iter()
+            .zip(&depths)
+            .all(|(&id, &depth)| depth < 0 || plan.slots[id as usize].owner.is_none());
     if framed_slots {
-        runtime.patch(
-            "JSON.parse(key||'[]').slice(0,routeDepth[slot])",
-            // The last `u` step is the instance. Rows and shown children add steps after it.
-            if extends_state_key(plan) {
-                "(p=>p.slice(0,routeDepth[slot]<0?p.findLastIndex(s=>s[0]==='u')+1:routeDepth[slot]))(JSON.parse(key||'[]'))"
-            } else {
-                "(routeDepth[slot]<0?JSON.parse(key||'[]'):JSON.parse(key||'[]').slice(0,routeDepth[slot]))"
-            },
-        )?;
+        let path = if cache {
+            head.push_str("let paths;");
+            tail.patch("function turn(body", "function turn(f,r){const p=paths;paths={};try{return runTurn(f,r)}finally{paths=p}}function runTurn(body")?;
+            "((paths||{})[key]??=JSON.parse(key||'[]'))"
+        } else {
+            "JSON.parse(key||'[]')"
+        };
+        // Slice a fresh prefix for each owner. Rows and shown children
+        // extend the path after the last component step.
+        let prefix = match (extends_state_key(plan), uniform) {
+            (false, true) => path.to_owned(),
+            (true, true) => format!("(p=>p.slice(0,p.findLastIndex(s=>s[0]==='u')+1))({path})"),
+            (true, false) => format!("(p=>p.slice(0,routeDepth[slot]<0?p.findLastIndex(s=>s[0]==='u')+1:routeDepth[slot]))({path})"),
+            (false, false) => format!("(p=>routeDepth[slot]<0?p:p.slice(0,routeDepth[slot]))({path})"),
+        };
+        runtime.patch("JSON.parse(key||'[]').slice(0,routeDepth[slot])", &prefix)?;
     }
     if delayed {
         if own {
@@ -114,7 +140,7 @@ pub(crate) fn instances(
         )?;
     }
     let locals = !enabled(plan) || own || slots.ordinary;
-    if snapshot && locals {
+    if snapshot && locals && !uniform {
         head.push_str(&format!("const routeDepth={};", json!(depths)));
     }
     let runtime = select_template(&runtime, "ordinary-local", !own || slots.ordinary);

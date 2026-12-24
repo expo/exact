@@ -1036,6 +1036,7 @@ pub(crate) fn cache_runtime(
     shared: bool,
     scopes: bool,
 ) -> Result<String, String> {
+    plan.facts.binding_only.set(false);
     // A deferred view can supply the caller. Leaf updates also wire the region store.
     if !plan.facts.covered_regions.get()
         && !shared
@@ -1048,7 +1049,20 @@ pub(crate) fn cache_runtime(
                 .ok_or("Expected cache rollback after region")?;
             runtime.replace_range(start..start + length, "");
         }
-        if !scopes {
+        // Retirement and rollback must agree on which caches exist.
+        if scopes
+            && plan.router.is_none()
+            && !plan.component_uses.is_empty()
+            && !plan.facts.cache_journal.get()
+            && plan.facts.derive_functions.borrow().is_empty()
+        {
+            plan.facts.binding_only.set(true);
+            runtime.patch(
+                "if(typeof deriveCache!=='undefined')deriveCache.clear();",
+                "",
+            )?;
+        }
+        if !scopes || plan.facts.binding_only.get() {
             runtime = runtime
                 .replace(",regionCache=new Map()", "")
                 .replace("regionCache.clear();", "");
@@ -1328,6 +1342,12 @@ pub(crate) fn scope_runtime(
 
 fn scope_header(plan: &Plan, locals: bool) -> Result<String, String> {
     let mut retire = include_str!("scope-retire.js").to_owned();
+    if plan.facts.binding_only.get() {
+        retire.patch(
+            "(k[0]==='b'?bindingCache:k[0]==='r'?regionCache:deriveCache)",
+            "bindingCache",
+        )?;
+    }
     if locals && !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
         retire.after(
             "function scopeRetire(old,next){",

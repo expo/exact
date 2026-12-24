@@ -968,3 +968,64 @@ fn a_page_that_reads_its_address_compares_its_first_values() {
         assert!(!takes_markup(file), "{file}");
     }
 }
+
+#[test]
+fn seeded_release_platform_rows_select_one_session_without_a_write_table() {
+    let src = format!(
+        r#"type Device = {{ width: number }}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column:
+{}      text "Ready"
+      text "Set"
+      for n in [1, 1, 2] key=n:
+        text `${{n}} ${{device.width}}`
+"#,
+        paragraphs("Row").replace("        text", "      text")
+    );
+    let html = crate::expr_tests::build(&src).unwrap();
+    assert!(!html.contains("JSON.parse(parentKey"));
+    assert!(!html.contains("mutations["));
+    assert!(!html.contains("JSON.stringify(key("));
+}
+
+#[test]
+fn seeded_release_keys_share_only_the_current_row_projection() {
+    let source = r#"type Row = { id: string }
+component App:
+  state visible = true
+  state rows = [Row(id="a:b"), Row(id="a:b"), Row(id="a\"b")]
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      button "Toggle" press=toggle
+      for row in rows key=row.id:
+        text row.id
+      if visible:
+        for row in rows key=row.id:
+          text row.id
+      for outer in rows key=outer.id:
+        for inner in rows key=outer.id:
+          text inner.id
+"#;
+    let html = crate::expr_tests::build(source).unwrap();
+    let js = crate::component_factories::component_dom::extract_scripts(&html);
+    assert_eq!(js.matches("(v){return v[0]}").count(), 1);
+    assert!(js.contains("return v[0]") && js.contains("JSON.stringify(key("));
+    let js = js.replacen("function each(", "globalThis.loop=each;function each(", 1);
+    crate::component_factories::component_dom::run(
+        &js,
+        r#"
+const assert = require("node:assert/strict");
+const rows = ['a:b','a:b','a"b'];
+assert.deepEqual(loop(rows,v=>v,(_,k)=>[k],[]),rows.map((v,i)=>JSON.stringify(v)+':'+(i===1?1:0)));
+const before=walk(root);
+buttons(root)[0].onclick(ev());
+assert.equal(walk(root).length,before.length-3);
+buttons(root)[0].onclick(ev());
+assert.deepEqual(walk(root),before);
+"#,
+    );
+}

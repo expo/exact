@@ -351,6 +351,7 @@ pub(crate) struct Facts {
     pub(crate) route_blur: Cell<bool>,
     /// View emission found cached rows or mounted scopes that need rollback.
     pub(crate) cache_journal: Cell<bool>,
+    pub(crate) binding_only: Cell<bool>,
     pub(crate) member_collection: Cell<bool>,
     pub(crate) member_version: Cell<bool>,
     pub(crate) visit_resource_inputs: Cell<bool>,

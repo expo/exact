@@ -804,9 +804,9 @@ fn publisher_lint_has_zero_unguarded_href_or_raw_script_or_style_writes() {
     }
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     scan(&src);
-    let resource_rs = std::fs::read_to_string(src.join("resource.rs")).unwrap();
+    let values = std::fs::read_to_string(src.join("js_value.rs")).unwrap();
     assert!(
-        resource_rs.contains("crate::sanitize::escape_inline_script"),
+        values.contains("crate::sanitize::escape_inline_script"),
         "resource::quote must delegate to sanitize::escape_inline_script"
     );
     let shapes_rs = std::fs::read_to_string(src.join("shapes.rs")).unwrap();
