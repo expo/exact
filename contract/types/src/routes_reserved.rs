@@ -183,8 +183,12 @@ pub fn conflict(
             } else {
                 "Choose disjoint patterns.".into()
             };
+            let origin = first
+                .mount
+                .map(|at| format!(" (declared at {} and mounted at {at})", first.span))
+                .unwrap_or_default();
             return Some(format!(
-                "{} and {} both match {url}. {fix}",
+                "{}{origin} and {} both match {url}. {fix}",
                 first.name, row.name
             ));
         }

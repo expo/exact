@@ -519,4 +519,61 @@ fn route_fragments_locate_declarations_and_mounts() {
         assert_eq!(err.span.line, 5, "{bad}: {err}");
         assert!(err.message.contains("8:7"), "{bad}: {err}");
     }
+    let overlap = EDITORS.replace(
+        "  notfound Cards",
+        "  clash \"/cards/7/edit/sentence\" Cards\n  notfound Cards",
+    );
+    let err = contract::compile(&overlap).unwrap_err();
+    assert_eq!(err.id, "route-shadowed");
+    assert!(
+        err.message.contains("4:5") && err.message.contains("8:7"),
+        "{err}"
+    );
+}
+
+#[test]
+fn relative_paths_require_a_child_at_every_use_of_the_caller() {
+    let source = EDITORS.replacen("text id", r#"link "Next" href=path("./sentence")"#, 1);
+    let absolute = r#"path("cardsEdit.sentence", id)"#;
+    for invalid in [
+        source.replace(
+            "      EditorSteps()\n  notfound",
+            "      picker \"/archive/:id/edit/picker\" Picker\n  notfound",
+        ),
+        source.replace("      outlet", "      Editor(id=\"7\")\n      outlet"),
+    ] {
+        let e = contract::compile(&invalid).unwrap_err();
+        assert_eq!(e.id, "route-unknown", "{e}");
+        assert!(e.message.contains("absolute named route"), "{e}");
+        contract::compile(&invalid.replace(r#"path("./sentence")"#, absolute)).unwrap();
+    }
+    for unused in [
+        source
+            .replace("      outlet", "      text \"None\"")
+            .replace("./sentence", "./absent"),
+        source.replace(
+            "component Editor:",
+            "component Editor:\n  derive ignored = path(\"./absent\")",
+        ),
+    ] {
+        let e = contract::compile(&unused).unwrap_err();
+        assert_eq!(e.id, "route-unknown", "{e}");
+        assert!(e.message.contains("absolute named route"), "{e}");
+    }
+    let typed = source
+        .replace(
+            "\"sentence\" Sentence",
+            "\"sentence/:part: uint\" ?draft: bool = false Sentence",
+        )
+        .replace(
+            r#"path("./sentence")"#,
+            r#"path("./sentence", 3, draft=true)"#,
+        );
+    contract::compile(&typed).unwrap();
+    for invalid in [
+        typed.replace(", 3,", ", false,"),
+        typed.replace("draft=true", "draft=3"),
+    ] {
+        assert_eq!(contract::compile(&invalid).unwrap_err().id, "type-argument");
+    }
 }

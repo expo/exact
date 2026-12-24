@@ -15,7 +15,8 @@ pub(super) use guards::check_route_guards;
 pub use guards::{external_conflict, external_link, host_serves, under_prefix};
 #[path = "routes_params.rs"]
 mod params;
-pub(super) use params::{check_params, mistyped_rows, MISTYPED};
+pub use params::expand_absolute_path;
+pub(super) use params::{check_params, check_path, mistyped_rows, MISTYPED};
 #[path = "routes_pages.rs"]
 mod pages;
 pub(super) use pages::pages_source;
@@ -269,9 +270,17 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
     // validation (`LLP 1212.000` D2, `LLP 1212.002` D2).
     let mut split_min_widths: Vec<Option<u32>> = vec![None; routes.rows.len()];
     let mut split_min_panes: Vec<Option<u32>> = vec![None; routes.rows.len()];
+    let has_mounts = routes.rows.iter().any(|r| r.mount.is_some());
     for (row_idx, row) in routes.rows.iter().enumerate() {
         if let Some(comp) = &row.component {
             shapes.route_components.insert(comp.clone());
+            if has_mounts {
+                shapes
+                    .route_mounts
+                    .entry(comp.clone())
+                    .or_default()
+                    .push(row_idx);
+            }
         }
         if !row.notfound && row.tab {
             shapes.route_tabs.insert(row.name.clone());
@@ -1110,30 +1119,15 @@ pub enum PathPart<'a> {
     Query(&'a Expr),
 }
 
-/// Check the declared parameters and return the parts in URL order.
-pub fn expand_path<'a>(
+fn path_parts<'a>(
     args: &'a [Expr],
     span: Span,
     scope: &Scope,
     shapes: &Shapes,
+    table: &exact_route::Table,
+    name: &str,
+    mut inherited: usize,
 ) -> Result<Vec<PathPart<'a>>, TypeError> {
-    let unknown = || {
-        TypeError::new(
-            "route-unknown",
-            "`path()` needs a known route name and its exact parameter count".into(),
-            span,
-        )
-    };
-    let Some(table) = &shapes.routes else {
-        return err("route-unknown", "declare `routes` to use `path()`", span);
-    };
-    let Some(Expr::Str(name, _)) = args.first() else {
-        return err(
-            "route-unknown",
-            "`path()` needs a string-literal route name as its first argument",
-            span,
-        );
-    };
     let mut positional: Vec<&Expr> = Vec::new();
     let mut named: Vec<(&str, &Expr, Span)> = Vec::new();
     for arg in args.iter().skip(1) {
@@ -1160,20 +1154,19 @@ pub fn expand_path<'a>(
     table
         .path(
             name,
-            &positional
-                .iter()
-                .map(|arg| match arg {
+            &std::iter::repeat_n("parameter", inherited)
+                .chain(positional.iter().map(|arg| match arg {
                     Expr::Str(value, _) => value.as_str(),
                     _ => "parameter",
-                })
+                }))
                 .collect::<Vec<_>>(),
         )
         .map_err(|e| TypeError::new("route-unknown", e.message, span))?;
     let route = table
         .routes
         .iter()
-        .find(|r| &r.name == name)
-        .ok_or_else(unknown)?;
+        .find(|r| r.name == name)
+        .expect("Table::path checked the name");
     // Keep a static path as one literal so the runner never joins its segments.
     if args.len() == 1 {
         return Ok(vec![PathPart::Text(route.pattern.clone())]);
@@ -1185,6 +1178,10 @@ pub fn expand_path<'a>(
             parts.push(PathPart::Text("/".into()));
         }
         if let Some(param_name) = segment.strip_prefix(':') {
+            if inherited > 0 {
+                inherited -= 1;
+                continue;
+            }
             let arg = values.next().expect("arity checked");
             let arg_ty = infer(arg, scope, shapes)?;
             let kind = path_kind(shapes, &route.name, param_name);
