@@ -35,29 +35,35 @@ pub(crate) fn covered_inert(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a page that another can cover stands in the flow. An absolute or fixed page takes no
-/// room there.
+/// Whether a page that another can cover, or the tab panel around it, stands in the flow. An
+/// absolute or fixed box takes no room there.
 fn page_in_flow(plan: &Plan) -> bool {
     use exact_kernel_style::{PropId, StyleId};
     let outlet = crate::resource::outlet_key(plan);
-    plan.nodes.iter().any(|node| {
-        let key = crate::plan::first_prop(plan, &node, PropId::NavigationKey);
+    plan.nodes.iter().enumerate().any(|(site, node)| {
+        let page = || {
+            crate::plan::first_prop(plan, &node, PropId::NavigationKey)
+                .is_some_and(|key| Some(key.expr) != outlet)
+        };
         let position = || {
             let style = crate::plan::first_style(plan, &node, StyleId::PositionType)?;
             crate::plan::scalar_literal(plan, style.expr)
         };
-        key.is_some_and(|key| Some(key.expr) != outlet)
+        (page() || is_tabpanel(plan, site))
             && !position().is_some_and(|v| matches!(v.as_str(), Some("absolute" | "fixed")))
     })
 }
 
-// A covered page keeps the size it had, which its own lists and scrollers read. A page that
+// A covered page keeps the size it had, which its own lists and scrollers read. The patch has
+// just written its styles again, so the size goes back before anything is measured. A page that
 // comes back shares the flow with the one on top, so that one is measured first.
-const HOLD_SIZE: &str = "if(inert||node.inert){if(node.inert!==inert)\
+const HOLD_SIZE: &str = "if(inert||node.inert){\
+const hold=()=>{for(const i of [0,1])node.style.setProperty('--exact-page-'+'wh'[i],node._held?.[i]??'')};\
+hold();\
+if(node.inert!==inert){\
 for(const n of inert?[node]:r.querySelectorAll('[data-route-pane]:not([inert])')){\
 const s=getComputedStyle(n);n._held??=[s.width,s.height];}\
-if(!inert)node._held=null;\
-for(const i of [0,1])node.style.setProperty('--exact-page-'+'wh'[i],node._held?.[i]??'');}";
+if(!inert)node._held=null;hold();}}";
 
 // Cancelling an inherited transition can start another one level down.
 // Count descendants only when a second pass is necessary.
@@ -129,7 +135,12 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
         } else {
             r#"[data-route-pane=""][inert]"#
         };
-        let panel = pick(plan_has_tabpanel(plan), r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert]))){pointer-events:none!important}"#);
+        let tabs = plan_has_tabpanel(plan);
+        let inactive = r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert])))"#;
+        let mut panel = String::new();
+        if tabs {
+            panel = format!("{inactive}{{pointer-events:none!important}}");
+        }
         let mut css = format!(
             "@layer{{:where({covered}){{visibility:hidden}}\
              [data-route-pane]{{transition-behavior:normal!important}}\
@@ -145,6 +156,11 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
                  width:var(--exact-page-w,revert-layer)!important;\
                  height:var(--exact-page-h,revert-layer)!important}}}}"
             ));
+            if tabs {
+                css.push_str(&format!(
+                    "@layer{{{inactive}{{position:fixed!important;clip-path:polygon(0 0)!important}}}}"
+                ));
+            }
         }
         css
     })
