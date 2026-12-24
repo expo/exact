@@ -791,6 +791,13 @@ where
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
                 };
+                #[cfg(exact_android_frames)]
+                if node == Some(Kind::WebView)
+                    && kind == NativeEvent::Load
+                    && !self.webview_source_matches(self.view.scene.session(), target, value)
+                {
+                    return Verdict::Dropped;
+                }
                 // An earlier timer can change the source or close a dialog in this turn.
                 #[cfg(exact_android_image_events)]
                 if image

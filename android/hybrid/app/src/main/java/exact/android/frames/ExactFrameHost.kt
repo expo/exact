@@ -1,0 +1,231 @@
+package exact.android
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Path
+import android.graphics.Rect
+import android.net.Uri
+import android.util.Log
+import android.view.MotionEvent
+import android.view.View
+import android.webkit.*
+import android.widget.FrameLayout
+import java.nio.ByteBuffer
+import java.util.Base64
+import java.util.UUID
+import kotlin.math.roundToInt
+
+internal const val WEB_FRAMES = true
+private const val KIND_FRAME = 11
+
+internal class ExactFrameHost(
+    private val root: FrameLayout,
+    private val scene: SceneState,
+    private val canvas: ExactCanvasView,
+    private val loaded: (Long, Int, Int, String) -> Unit,
+) {
+    private val pages = mutableMapOf<Int, FrameDocument>()
+    private val mounts = mutableMapOf<Int, Mount>()
+    private val reloads = mutableListOf<Int>()
+
+    fun read(buf: ByteBuffer) {
+        while (buf.remaining() >= 4) {
+            when (buf.getInt(buf.position())) {
+                0x46575845 -> { // EXWF
+                    buf.int
+                    val id = buf.int
+                    val flags = buf.get().toInt()
+                    pages[id] = FrameDocument(scene.readUtf8(buf), flags)
+                }
+                0x52575845 -> { // EXWR
+                    buf.int
+                    reloads.add(buf.int)
+                }
+                else -> break
+            }
+        }
+    }
+
+    fun clear(hard: Boolean) {
+        pages.clear()
+        reloads.clear()
+        if (hard) {
+            mounts.values.forEach { if (!it.page.gone) it.dispose() }
+            mounts.clear()
+        }
+    }
+
+    fun pause(paused: Boolean) {
+        for (mount in mounts.values) if (!mount.page.gone) {
+            if (paused) mount.web.onPause() else mount.web.onResume()
+        }
+    }
+
+    fun sync() {
+        pages.keys.removeAll { scene.nodes[it]?.kind != KIND_FRAME }
+        mounts.entries.removeAll { (id, mount) ->
+            val keep = mount.current() && pages[id] == mount.page
+            if (!keep && !mount.page.gone) mount.dispose()
+            !keep
+        }
+        for ((id, page) in pages) {
+            val node = scene.nodes[id] ?: continue
+            val mount = mounts.getOrPut(id) { Mount(node, page) }
+            if (mount.page.gone) continue
+            val p = projectMediaGeometry(scene, node, canvas.hiddenReorderRowId(), canvas::gestureTransform)
+            mount.visibility = if (p == null) View.INVISIBLE else View.VISIBLE
+            if (p != null) mount.place(node, p)
+        }
+        for (id in reloads) mounts[id]?.let { if (!it.page.gone) it.web.reload() }
+        reloads.clear()
+    }
+
+    private inner class Mount(node: SceneNode, val page: FrameDocument) : FrameLayout(root.context) {
+        private val idAtMount = node.id
+        private val token = node.inputIdentity()
+        private val corners = Path()
+        private var radii = FloatArray(0)
+        val web = WebView(context)
+
+        init {
+            addView(web)
+            root.addView(this, LayoutParams(1, 1))
+            web.settings.apply {
+                allowFileAccess = false
+                allowContentAccess = false
+                setGeolocationEnabled(false)
+                setSupportMultipleWindows(true)
+                javaScriptEnabled = page.scripts
+            }
+            val client = FrameClient(page, ::dispose) {
+                val target = scene.nodes[idAtMount]
+                if (target != null && current() && mounts[idAtMount] === this) {
+                    loaded(scene.revision, idAtMount, target.generation, page.source)
+                }
+            }
+            web.webViewClient = client
+            if (page.scripts) web.webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                    if (message.message() == BLOCKED) Log.w(TAG, BLOCKED)
+                    return true
+                }
+            }
+            if (page.canLoad) web.loadUrl(client.url) else Log.w(TAG, "Blocked iframe source")
+        }
+
+        fun current() = scene.nodes[idAtMount]?.inputToken === token
+
+        fun dispose() {
+            root.removeView(this)
+            removeView(web)
+            web.destroy()
+        }
+
+        fun place(n: SceneNode, p: VideoProjection) {
+            val d = canvas.density
+            val w = ((p.widthDp - n.borderLeft - n.borderRight) * d).roundToInt().coerceAtLeast(1)
+            val h = ((p.heightDp - n.borderTop - n.borderBottom) * d).roundToInt().coerceAtLeast(1)
+            val resized = layoutParams.width != w || layoutParams.height != h
+            if (resized) layoutParams = LayoutParams(w, h)
+            alpha = p.alpha
+            translationX = (p.leftDp + n.borderLeft) * d
+            translationY = (p.topDp + n.borderTop) * d
+            scaleX = p.scale
+            scaleY = p.scale
+            rotation = p.rotationDeg
+            clipBounds = Rect(
+                ((p.localClipLeftDp - n.borderLeft) * d).roundToInt().coerceIn(0, w),
+                ((p.localClipTopDp - n.borderTop) * d).roundToInt().coerceIn(0, h),
+                ((p.localClipRightDp - n.borderLeft) * d).roundToInt().coerceIn(0, w),
+                ((p.localClipBottomDp - n.borderTop) * d).roundToInt().coerceIn(0, h),
+            )
+            fun radius(r: Float, edge: Float) = (r - edge).coerceAtLeast(0f) * d
+            val next = floatArrayOf(
+                radius(n.radiusTL, n.borderLeft), radius(n.radiusTL, n.borderTop),
+                radius(n.radiusTR, n.borderRight), radius(n.radiusTR, n.borderTop),
+                radius(n.radiusBR, n.borderRight), radius(n.radiusBR, n.borderBottom),
+                radius(n.radiusBL, n.borderLeft), radius(n.radiusBL, n.borderBottom),
+            )
+            if (!resized && radii.contentEquals(next)) return
+            radii = next
+            corners.rewind()
+            corners.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radii, Path.Direction.CW)
+            invalidate()
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            val save = canvas.save()
+            canvas.clipPath(corners)
+            super.dispatchDraw(canvas)
+            canvas.restoreToCount(save)
+        }
+
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN &&
+                clipBounds?.contains(event.x.toInt(), event.y.toInt()) == false) return false
+            return super.dispatchTouchEvent(event)
+        }
+    }
+}
+
+private const val TAG = "ExactFrame"
+private const val BLOCKED = "Blocked iframe link scheme"
+
+private class FrameClient(
+    private val page: FrameDocument,
+    private val dispose: () -> Unit,
+    private val loaded: () -> Unit,
+) : WebViewClient() {
+    val url = if (page.inline) "https://${UUID.randomUUID()}.exact.invalid/" else page.source
+
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        if (!page.inline || !request.isForMainFrame || request.url.toString() != url) return null
+        val source = Uri.decode(page.source.substringAfter(','))
+        val bytes = if (page.source.substringBefore(',').endsWith(";base64", true)) {
+            try {
+                Base64.getDecoder().decode(source)
+            } catch (_: IllegalArgumentException) {
+                return WebResourceResponse("text/html", "UTF-8", 400, "Bad data", emptyMap(), null)
+            }
+        } else source.toByteArray()
+        return WebResourceResponse("text/html", "UTF-8", bytes.inputStream())
+    }
+
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        if (FrameDocument.link(request.url.scheme)) return false
+        Log.w(TAG, BLOCKED)
+        return true
+    }
+
+    override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) = page.start()
+
+    override fun onPageFinished(view: WebView, url: String) {
+        if (view.url != url || !page.finish()) return
+        // WebView executes javascript: links locally, outside the navigation delegate.
+        if (page.scripts) view.evaluateJavascript("""
+            addEventListener("click", event => {
+              const link = event.target.closest("a[href],area[href]");
+              if (link && link.protocol === "javascript:") {
+                event.preventDefault();
+                console.warn("$BLOCKED");
+              }
+            }, true)
+        """, null)
+        if (page.listens) loaded()
+    }
+
+    private fun failed(request: WebResourceRequest, code: Int) {
+        if (request.isForMainFrame && page.finish()) Log.w(TAG, "iframe load failed ($code)")
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
+        failed(request, error.errorCode)
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) =
+        failed(request, response.statusCode)
+
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        Log.w(TAG, "iframe renderer exited")
+        return page.rendererGone(dispose)
+    }
+}

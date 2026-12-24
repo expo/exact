@@ -57,7 +57,12 @@ impl FlightState {
 }
 
 impl Session {
-    #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
+    #[cfg(any(
+        exact_android_open_url,
+        exact_list_reveals,
+        exact_field_commands,
+        exact_android_frames
+    ))]
     fn queue_commands(&mut self, shown: Option<Acknowledgement>) {
         use exact_core_engine::HostCommand::*;
         let commands = match shown {
@@ -75,6 +80,8 @@ impl Session {
             match command {
                 #[cfg(exact_android_open_url)]
                 OpenUrl(url) => self.open_urls.1.push(url),
+                #[cfg(exact_android_frames)]
+                ReloadFrame(_) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
@@ -111,7 +118,7 @@ impl Session {
         if self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty() {
             return true;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
         if !self.host_commands.is_empty() {
             return true;
         }
@@ -181,7 +188,12 @@ impl Session {
             if self.engine.acknowledge(ack) != Verdict::Accepted {
                 return false;
             }
-            #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
+            #[cfg(any(
+                exact_android_open_url,
+                exact_list_reveals,
+                exact_field_commands,
+                exact_android_frames
+            ))]
             self.queue_commands(Some(ack));
         }
         self.flight = FlightState::Idle;
@@ -320,7 +332,12 @@ impl Session {
                     break;
                 }
                 Ok(None) => {
-                    #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
+                    #[cfg(any(
+                        exact_android_open_url,
+                        exact_list_reveals,
+                        exact_field_commands,
+                        exact_android_frames
+                    ))]
                     self.queue_commands(None);
                     break;
                 }
@@ -350,7 +367,7 @@ impl Session {
             self.loan(whole, true);
             return Some(&self.delta_buf);
         };
-        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
         self.engine
             .take_scene_commands(ack, &mut self.host_commands);
         let renewed = self.engine_mut().take_renewed_views();

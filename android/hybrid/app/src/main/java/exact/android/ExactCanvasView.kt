@@ -149,7 +149,7 @@ class ExactCanvasView(
     private var rippleNodeGen = 0
 
     init {
-        if (GESTURE_TRANSFORMS || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED) {
+        if (GESTURE_TRANSFORMS || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED || WEB_FRAMES) {
             gestures.onTransformUpdated = {
                 nativeTransformListener?.invoke()
                 videoTransformListener?.invoke()

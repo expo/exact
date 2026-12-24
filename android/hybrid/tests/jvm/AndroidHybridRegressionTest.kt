@@ -57,6 +57,7 @@ object AndroidHybridRegressionTest {
         }
         require(args.size == 4) { "Expected the R8 rules path and three pan event tags" }
         testKeepRules(java.io.File(args.first()).readText())
+        FrameDocumentTest.main(emptyArray())
         testUnboxedFieldDispatch()
         testFieldResults()
         testOwnerGateCommands()

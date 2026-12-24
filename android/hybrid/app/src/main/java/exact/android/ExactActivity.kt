@@ -22,10 +22,7 @@ import java.nio.ByteOrder
 
 internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(looper)
 
-/**
- * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
- * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
- */
+// Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
 open class ExactActivity : HapticActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
@@ -70,6 +67,7 @@ open class ExactActivity : HapticActivity() {
     private lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
+    private var frames: ExactFrameHost? = null
     private val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
     private var nativeViewHost: NativeViewHostSlot? = null
     private lateinit var dialogHost: ExactDialogHost
@@ -388,8 +386,17 @@ open class ExactActivity : HapticActivity() {
             ),
         )
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
-        scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
-        scene.videoClearHook = { hardReset -> if (hardReset) videoHost.resetAll() else videoHost.clear() }
+        if (WEB_FRAMES) frames = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, src ->
+            dispatchGestureCommitOnOwner(canvasView, rev, id, gen, 21, src)
+        }
+        scene.videoTailHook = { buf ->
+            videoHost.applyTail(buf)
+            if (WEB_FRAMES) frames?.read(buf)
+        }
+        scene.videoClearHook = { hardReset ->
+            if (hardReset) videoHost.resetAll() else videoHost.clear()
+            if (WEB_FRAMES) frames?.clear(hardReset)
+        }
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewHost = createNativeViewHostSlot(
                 context = this,
@@ -462,8 +469,8 @@ open class ExactActivity : HapticActivity() {
                 canvasView.videoLiveSpecCheck = videoHost::hasLiveVideoSpec
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
-            canvasView.setVideoTransformListener { videoHost.sync() }
         }
+        if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView
@@ -669,6 +676,7 @@ open class ExactActivity : HapticActivity() {
         if (::canvasView.isInitialized) canvasView.cancelPredictiveBackImmediate(clearGestureFence = true)
         if (::fieldHost.isInitialized) fieldHost.clearPredictiveBackTransform()
         if (::dialogHost.isInitialized) dialogHost.onPausePredictiveBack()
+        if (WEB_FRAMES) frames?.pause(true)
         if (::videoHost.isInitialized) videoHost.onPause()
         if (EXACT_LOCAL_CALLS) localCalls?.pauseCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onPauseNativeViewHost()
@@ -687,6 +695,7 @@ open class ExactActivity : HapticActivity() {
         if (::canvasView.isInitialized) {
             canvasView.onSurfaceActivityChanged(canvasView.isAnnouncementSurfaceActive())
         }
+        if (WEB_FRAMES) frames?.pause(false)
         if (::videoHost.isInitialized) videoHost.onResume()
         if (EXACT_LOCAL_CALLS) localCalls?.resumeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onResumeNativeViewHost()
@@ -1192,7 +1201,7 @@ open class ExactActivity : HapticActivity() {
                         commitPlacement = { if (LIST_PLACEMENT) scene.placements.commit(scene) },
                         applyAuthoredScroll = { canvasView.applyAuthoredScroll() },
                         syncImages = { syncSceneImages() },
-                        syncVideo = { if (::videoHost.isInitialized) videoHost.sync() },
+                        syncVideo = { syncMedia() },
                         syncGestures = { canvasView.syncGesturesFromScene() },
                         syncDialogs = { if (::dialogHost.isInitialized) dialogHost.sync(darkMode, if (FIELD_COMMANDS) commands else null) },
                         syncFields = {
@@ -1362,14 +1371,16 @@ open class ExactActivity : HapticActivity() {
     private fun syncOverlays() {
         syncNativeFields()
         syncSceneImages()
-        if (::videoHost.isInitialized) videoHost.sync()
+        syncMedia()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
     }
 
-    /**
-     * Synchronize only live editable nodes (`O(#editable * depth)`) via `ExactFieldHost`
-     * (`LLP 1246.000` D4).
-     */
+    private fun syncMedia() {
+        if (::videoHost.isInitialized) videoHost.sync()
+        if (WEB_FRAMES) frames?.sync()
+    }
+
+    // Visit only live editors (LLP 1246.000 D4).
     private fun syncNativeFields() {
         if (::fieldHost.isInitialized) {
             fieldHost.sync(darkMode)
@@ -1393,7 +1404,8 @@ open class ExactActivity : HapticActivity() {
         if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
         if (::videoHost.isInitialized) {
-            if (EXACT_VIDEO_ENABLED) canvasView.setVideoTransformListener(null)
+            if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener(null)
+            if (WEB_FRAMES) frames?.clear(true)
             videoHost.onDestroy()
         }
         worldHost.onDestroy()
