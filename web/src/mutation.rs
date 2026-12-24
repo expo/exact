@@ -552,7 +552,7 @@ pub(crate) fn script(
         adopt_site.push_str("if(row.control)controlRow(node,row,false,true);");
     } else if !controls.ordinary && controls.adopt_discrete {
         crate::control::admission::writer();
-        adopt_site.push_str("if(row.control===1)controlRow(node,row,false);");
+        adopt_site.push_str("if(row.control===1)controlRow(node,row);");
     }
     let offsets = crate::projection::props::offsets(plan);
     if offsets {
@@ -912,7 +912,8 @@ pub(crate) fn script(
             row_hooks.record.push_str(RECORD_EXIT);
         }
     }
-    row_hooks.stable_focus = crate::active::focus_placement(plan) || variable_address;
+    let embedded = census.fragment.is_some() || census.embed.is_some();
+    row_hooks.stable_focus = crate::active::focus_placement(plan, embedded) || variable_address;
     // A managed field stops accepting events at controlDrop. Deliver its blur
     // before retirement when the patch owns focus loss.
     if patch_guard && row_hooks.control_drop && !retire && focus_loss {

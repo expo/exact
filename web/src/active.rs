@@ -1297,8 +1297,14 @@ pub(crate) fn reads_state(plan: &Plan, code: Code) -> bool {
         .any(|id| plan.router != Some(exact_plan::SlotsId(id)))
 }
 
-fn can_hold_focus(plan: &Plan) -> bool {
+/// Whether an update can move an element that can hold focus. Placement compares siblings from
+/// the first, so an element keeps its place while it and its ancestors come before every row.
+/// A fragment has its style sheet before the root, so the first update moves the root.
+fn can_move_focus(plan: &Plan, embedded: bool) -> bool {
     use NodeType::*;
+    let moves = |node: &exact_plan::NodesRow| {
+        node.arm.is_some() || plan.rows_before(node.parent, node.order)
+    };
     // Navigation can give a pane, heading or fragment target a tab index.
     plan.router.is_some()
         || plan
@@ -1307,7 +1313,7 @@ fn can_hold_focus(plan: &Plan) -> bool {
             .enumerate()
             .filter(|(_, n)| crate::regions::emitted_node(plan, n))
             .any(|(site, node)| {
-                matches!(
+                let holds = matches!(
                     NodeType::from_wire(node.node_type),
                     Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
                 ) || crate::plan::bindings(plan, &node).any(|b| {
@@ -1318,13 +1324,20 @@ fn can_hold_focus(plan: &Plan) -> bool {
                             _ => false,
                         }
                 }) || crate::projection::props::dialog(plan, &node)
+                    || crate::press_keys::can_stop(plan, site);
+                holds
+                    && (embedded
+                        || moves(&node)
+                        || exact_core_plan::ancestor_nodes(plan, node.parent, node.arm)
+                            .into_iter()
+                            .any(|id| moves(&plan.node(id))))
             })
         || crate::route_scroll::scrolls(plan)
 }
 
 /// A new key can replace a row even when the list itself is constant.
-pub(crate) fn focus_placement(plan: &Plan) -> bool {
-    if plan.regions.is_empty() || !can_hold_focus(plan) {
+pub(crate) fn focus_placement(plan: &Plan, embedded: bool) -> bool {
+    if plan.regions.is_empty() || !can_move_focus(plan, embedded) {
         return false;
     }
     let mut changes = false;

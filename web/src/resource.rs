@@ -114,6 +114,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
+        || sources::tracks_inputs(plan)
         || !sources::failures(plan).current.is_empty()
         || plan
             .resources
@@ -1373,7 +1374,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     js.push_str(if turned { ";" } else { ")} " });
     js.push_str(&view_fns);
     let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
-    if active::focus_placement(plan) {
+    let embedded = census.fragment.is_some() || census.embed.is_some();
+    if active::focus_placement(plan, embedded) {
         use crate::control_emission::{FOCUSED_CURSOR, FOCUSED_PLACEMENT, ROW_PLACEMENT};
         template.patch("let cursor=parent.firstElementChild;", FOCUSED_CURSOR)?;
         template.after("let node=old.get(row.key);", "const fresh=!node;")?;
