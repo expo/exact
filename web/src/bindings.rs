@@ -216,9 +216,16 @@ pub(crate) fn share_graph(app: &Plan, view: &Plan) {
     let _ = view.facts.binding_instances.set(instances(app));
 }
 
-/// The graph retires a component's local state when its owning arm disappears.
+/// The graph retires state owned by a condition or loop. Shared definitions
+/// already track each instance, so their synthetic arms need no graph.
 pub(crate) fn row_controls_or_local_state(plan: &Plan) -> bool {
-    crate::projection::nodes::discrete_control(plan) || plan.slots.iter().any(|s| s.owner.is_some())
+    let bodies = std::cell::LazyCell::new(|| plan.component_bodies());
+    crate::projection::nodes::discrete_control(plan)
+        || plan
+            .slots
+            .iter()
+            .filter_map(|slot| slot.owner)
+            .any(|arm| !bodies[arm.0 as usize])
 }
 
 pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, bool) {

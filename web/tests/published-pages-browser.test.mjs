@@ -30,13 +30,14 @@ function publish(name, source, dev, flags = []) {
 }
 
 // A null path lets the check mount the published HTML itself.
-function published(title, name, source, path, check, flags) {
+function published(title, name, source, path, check, {flags, shell} = {}) {
   test(title, async () => {
     for (const dev of [false, true]) {
       const {site} = publish(name, source, dev, flags);
       const server = path && Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
         const {pathname} = new URL(request.url);
-        const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : join(pathname, 'index.html')));
+        const document = shell && pathname === path ? shell : join(pathname, 'index.html');
+        const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : document));
         return await file.exists() ? new Response(file) : new Response(null, {status: 404});
       }});
       const context = await browser.newContext(), page = await context.newPage(), errors = [];
@@ -772,6 +773,28 @@ component App:
       document.querySelector('[data-testid=own]').scrollLeft === 0);
   });
 
+const counter = `component Counter:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      text \`\${count}\` testId="count"
+`;
+test('two permanent counters ship without the binding graph', async () => {
+  const {site} = publish('permanent', `component App:
+  view:
+    column:
+      Counter()
+      Counter()
+
+${counter}`, false);
+  const html = await Bun.file(join(site, 'index.html')).bytes();
+  expect(Bun.CryptoHasher.hash('sha256', html, 'hex'))
+    .toBe('d036b0a9c83c3ced1194dade3589188bb8990267719ed2d516d92d7ec8b16a9c');
+});
+
 published('a component that a condition removes starts afresh when it returns',
   'fresh-component', `component App:
   state shown = true
@@ -783,15 +806,7 @@ published('a component that a condition removes starts afresh when it returns',
       if shown:
         Counter()
 
-component Counter:
-  state count = 0
-  action add:
-    count = count + 1
-  view:
-    column:
-      button "Add" press=add
-      text \`\${count}\` testId="count"
-`, '/',
+${counter}`, '/',
   async page => {
     await press(page, 'Add');
     expect(await text(page, 'count')).toBe('1');
@@ -869,8 +884,35 @@ function fragment(title, name, source, check, before) {
       }
       await check(page);
     }
-  }, ['--fragment', 'mount']);
+  }, {flags: ['--fragment', 'mount']});
 }
+
+fragment('a fragment activates adjacent button columns beside a conditional counter',
+  'columns', `component App:
+  state shown = true
+  state title = "Ready"
+  action toggle:
+    shown = !shown
+  action choose(value: string):
+    title = value
+  view:
+    column:
+      column:
+        button press=choose("North") testId="north":
+          text title
+      column:
+        button press=choose("South") testId="south":
+          text title
+      button "Toggle" press=toggle
+      if shown:
+        Counter()
+
+${counter}`, async page => {
+    await page.getByTestId('north').click();
+    expect(await text(page, 'south')).toBe('North');
+    await page.getByTestId('south').click();
+    expect(await text(page, 'north')).toBe('South');
+  });
 
 for (const [kind, field, target] of [
   ['input', 'input aria-label=name', 'input'],
@@ -980,26 +1022,31 @@ for (const [kind, panes] of [
     });
 }
 
-published('typed text in a component that two pages share stays after a link when a page shows its fragment',
-  'shared-entry', requested.replace(' render=request', '') + sections(`      text top(nav).fragment
+const sharedEntry = input => requested.replace(' render=request', '') + sections(`      text top(nav).${input}
       Entry(label="One")
       Entry(label="Two")`, '') + `component Entry(label: string):
   view:
     column:
       text label
       input aria-label=label
-`, '/',
-  async page => {
-    const fields = page.getByRole('textbox');
-    await fields.nth(0).fill('first');
-    await fields.nth(1).fill('second');
-    for (const name of ['Second', 'Home']) {
-      await page.getByRole('link', {name}).click();
-      await heading(page, name);
-      expect(await fields.evaluateAll(nodes => nodes.map(node => node.value)))
-        .toEqual(['first', 'second']);
-    }
-  });
+`;
+const keepDrafts = names => async page => {
+  const fields = page.getByRole('textbox');
+  await fields.nth(0).fill('first');
+  await fields.nth(1).fill('second');
+  for (const name of names) {
+    await page.getByRole('link', {name}).click();
+    await heading(page, name);
+    expect(await fields.evaluateAll(nodes => nodes.map(node => node.value)))
+      .toEqual(['first', 'second']);
+  }
+};
+published('typed text in a component that two pages share stays after a link when a page shows its fragment',
+  'shared-entry', sharedEntry('fragment'), '/', keepDrafts(['Second', 'Home']));
+published('typed text in a component shared with a path parameter page stays after a link',
+  'shared-path', sharedEntry('params.id').replace('"/second"', '"/second/:id"')
+    .replace('href="/second"', 'href="/second/7"'),
+  '/second/7', keepDrafts(['Home', 'Second']), {shell: 'routes/1.html'});
 
 for (const data of [false, true]) {
   const routes = data ? `source names(id: string) -> string[]:
