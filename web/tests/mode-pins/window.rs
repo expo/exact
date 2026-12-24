@@ -19,7 +19,10 @@ fn window_mode_script_bytes() {
         }
         (script.len(), compressed.len())
     }
-    let temp = tempfile::tempdir().unwrap();
+    struct Keep(std::path::PathBuf);
+    impl Keep { fn path(&self) -> &std::path::Path { &self.0 } }
+    let temp = Keep(std::env::var_os("EXACT_MODE_PINS_OUT").unwrap().into());
+    std::fs::create_dir_all(temp.path()).unwrap();
     let app = temp.path().join("app");
     let mut failures = Vec::new();
     for kind in ["static", "controls", "changing-pin"] {
