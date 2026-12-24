@@ -219,6 +219,8 @@ pub(crate) struct OriginArchive {
     pub collection: OriginCollection,
     pub paged_code: bool,
     pub field_defaults: bool,
+    pub live_reads: bool,
+    pub localized: bool,
 }
 
 impl OriginArchive {
@@ -226,7 +228,9 @@ impl OriginArchive {
         let opened = open_collection(envelope)?;
         let paged_code = opened.plan().needs_code_paging();
         Ok(Self {
+            localized: opened.plan().locale.is_some(),
             field_defaults: !opened.plan().declared_defaults().is_empty(),
+            live_reads: opened.plan().has_live_sources(),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
             paged_code,
         })
@@ -400,7 +404,7 @@ mod account_tests;
 #[path = "selection_tests.rs"]
 mod tests;
 
-/// UIKit also reads the accent mask and reports marked text.
+/// UIKit also reads the accent mask, reports marked text and paints field decorations.
 pub fn native_hints(plan: &Plan) -> bool {
     uikit_native_hints(plan, true)
 }
@@ -412,6 +416,10 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || marked_input(plan)
         || composition_end(plan)
         || exact_core_link::plan_paints_accent(plan)
+        || selects_style(plan, |id| {
+            exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
+        })
+        || exact_core_plan::field_decorations(plan)
 }
 
 // MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
@@ -588,7 +596,8 @@ mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
-    date_picker, field_submit, growing_textarea, markdown_editor, search_field, textarea,
+    bare_field, date_picker, field_submit, growing_textarea, markdown_editor, password_field,
+    search_field, textarea,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
@@ -641,6 +650,8 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
 pub(crate) fn has_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(prop))
 }
+
+pub use exact_core_plan::native_tables::plan_uses_alert_default as alert_default;
 
 pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item = Code> + '_ {
     plan.bindings
@@ -831,7 +842,10 @@ pub fn reports(plan: &Plan) -> bool {
         || plan.handlers.iter().any(|handler| {
             matches!(
                 handler.event,
-                EventKind::Scroll | EventKind::Scrollend | EventKind::Scrolldragstart
+                EventKind::Scroll
+                    | EventKind::Scrollend
+                    | EventKind::Scrolldragstart
+                    | EventKind::Intersect
             )
         })
 }
@@ -895,7 +909,9 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
 /// (LLP 1172.023.000 R11). The scene can also infer the link role from
 /// href without a role binding.
 pub fn accessibility(plan: &Plan) -> bool {
-    hrefs(plan) || accessibility_rows(plan, None)
+    hrefs(plan)
+        || accessibility_rows(plan, None)
+        || exact_core_plan::presentation::has_swipe_groups(plan)
 }
 
 pub fn landmarks(plan: &Plan) -> bool {
