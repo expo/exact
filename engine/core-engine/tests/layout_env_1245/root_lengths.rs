@@ -190,6 +190,31 @@ fn intrinsic_bounds_match_chrome_and_follow_state() {
 }
 
 #[test]
+fn intrinsic_maxima_on_automatic_top_layer_boxes() {
+    let plan = compile(
+        r#"component App:
+  view:
+    column:
+      button "Show" popovertarget="panel"
+      column id="panel" popover="manual" max-width="min-content" testId="panel":
+        row flex-wrap="wrap" gap=8:
+          view width=80 height=37
+          view width=120 height=37
+      button "Open" command="show-modal" commandfor="sheet"
+      dialog id="sheet" aria-label="Details" width=200 max-height="min-content" testId="sheet":
+        column height=920
+"#,
+    );
+    let mut engine = grouped::uikit(&plan, host(sample_at(390., 844.).viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let (_, _, w, h) = node_frame(&mut engine, &scene, "panel");
+    let height = node_frame(&mut engine, &scene, "sheet").3;
+    assert_eq!((w, h, height), (120., 82., 920.));
+}
+
+#[test]
 fn intrinsic_bounds_refuse_other_sizing_keywords_with_the_supported_words() {
     for value in ["stretch", "fit-content(10px)", "-webkit-max-content"] {
         let err = contract::compile(&format!(
@@ -197,7 +222,17 @@ fn intrinsic_bounds_refuse_other_sizing_keywords_with_the_supported_words() {
         ))
         .unwrap_err();
         assert_eq!(err.id, "lower-attr-value");
-        for word in ["min-width", "min-content", "max-content", "fit-content"] {
+        for word in [
+            "min-width",
+            "min-content",
+            "max-content",
+            "fit-content",
+            "env(",
+            "calc(",
+            "clamp(",
+            "vw",
+            "cqw",
+        ] {
             assert!(err.message.contains(word), "{err:?}");
         }
     }

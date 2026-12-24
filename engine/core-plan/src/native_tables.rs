@@ -1255,12 +1255,14 @@ pub fn workspace_table(
     })
 }
 
-/// Two specified values among width, height and ratio determine the image box.
+/// An intrinsic bound can need the image ratio even with two definite dimensions.
 #[inline]
 pub fn uses_image_sizes(plan: &Plan) -> bool {
     use crate::Declaration::Set;
-    use exact_core::style_ir::{image_needs_measurement, specifies_image_size};
-    use exact_schema::StyleId::{AspectRatio, Height, Width};
+    use exact_core::style_ir::{image_needs_measurement, specifies_image_size, StyleValue};
+    use exact_schema::StyleId::{
+        AspectRatio, Height, MaxHeight, MaxWidth, MinHeight, MinWidth, Width,
+    };
     plan.nodes.iter().any(|node| {
         let specified = |key| {
             if key == Height {
@@ -1276,7 +1278,18 @@ pub fn uses_image_sizes(plan: &Plan) -> bool {
                     })
             })
         };
+        let intrinsic_bound = |b: BindingsRow| {
+            matches!(
+                b.style_id(),
+                Some(MinWidth | MaxWidth | MinHeight | MaxHeight)
+            ) && crate::may_return_unit(plan, &b, "")
+                && !crate::lists::every_value(plan, &b, |v| {
+                    let parsed = crate::parse_scalar_open(plan, &b, v);
+                    !matches!(parsed, Some(Set(StyleValue::Keyword(_))))
+                })
+        };
         node.node_type == NodeType::Image as u8
-            && image_needs_measurement([Width, Height, AspectRatio].map(specified))
+            && (image_needs_measurement([Width, Height, AspectRatio].map(specified))
+                || node_bindings(plan, &node).any(intrinsic_bound))
     })
 }

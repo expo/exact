@@ -87,6 +87,14 @@ impl IntrinsicSize {
         }
     }
 
+    /// Read a CSS sizing keyword after trimming CSS whitespace.
+    pub fn parse(text: &str) -> Option<Self> {
+        let trimmed = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+        Self::ALL
+            .into_iter()
+            .find(|size| trimmed.eq_ignore_ascii_case(size.name()))
+    }
+
     pub(crate) fn admitted(style: StyleId) -> bool {
         use StyleId::*;
         matches!(
@@ -515,6 +523,17 @@ impl StyleValue<'_> {
         style: StyleId,
         admits_auto: bool,
     ) -> Result<Dimension, StyleValueError> {
+        macro_rules! dimension_forms {
+            ($keywords:literal) => {
+                concat!(
+                    $keywords,
+                    "number, px, rem or em length, viewport length (vw/vh/vmin/vmax/svw/svh/lvw/lvh/dvw/dvh), ",
+                    "container length (cqw/cqh/cqi/cqb/cqmin/cqmax), percent, auto, env(safe-area-inset-*), ",
+                    "env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), ",
+                    "or min()/max()/clamp() of these"
+                )
+            };
+        }
         let is_plain_text = matches!(self, StyleValue::Text(t) if !t.as_bytes().contains(&b'('));
         let value = match self {
             StyleValue::Number(n) if (*n as f32).is_finite() => Ok(Dimension::Points(*n as f32)),
@@ -580,10 +599,7 @@ impl StyleValue<'_> {
                         if !IntrinsicSize::admitted(style) {
                             return None;
                         }
-                        IntrinsicSize::ALL
-                            .into_iter()
-                            .find(|size| trimmed.eq_ignore_ascii_case(size.name()))
-                            .map(Dimension::Intrinsic)
+                        IntrinsicSize::parse(trimmed).map(Dimension::Intrinsic)
                     })
                     .or_else(|| viewport::parse(trimmed))
                     .or_else(|| parse_pixel_length(trimmed).map(Dimension::Points))
@@ -593,11 +609,11 @@ impl StyleValue<'_> {
                     .ok_or_else(|| StyleValueError::WrongKind {
                         style,
                         expected: if matches!(style, StyleId::MaxWidth | StyleId::MaxHeight) {
-                            "a length, a percentage, `none`, `min-content`, `max-content` or `fit-content`"
+                            dimension_forms!("`none`, `min-content`, `max-content`, `fit-content`, ")
                         } else if IntrinsicSize::admitted(style) && style != StyleId::FlexBasis {
-                            "a length, a percentage, `auto`, `min-content`, `max-content` or `fit-content`"
+                            dimension_forms!("`min-content`, `max-content`, `fit-content`, ")
                         } else {
-                            "number, px, rem or em length, viewport length (vw/vh/vmin/vmax/svw/svh/lvw/lvh/dvw/dvh), container length (cqw/cqh/cqi/cqb/cqmin/cqmax), percent, auto, env(safe-area-inset-*), env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), or min()/max()/clamp() of these"
+                            dimension_forms!("")
                         },
                     })
             }
