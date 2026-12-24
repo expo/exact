@@ -1571,16 +1571,19 @@ For 32 text rows that each read a derive and uppercase a short ASCII
 label, the render allocates at most one more time than the same rows
 with literal labels (`one_render_shares_the_stack_across_bindings_and_their_derives`).
 
-Within a render, the first reader of a child derive can keep its result
-for the other readers of the same instance or row. A body that reads
-only root inputs can serve the whole pass. Share only repeatable bodies
-with a call or list callback. Leave geometry measurements and navigation
-refusals with each reader. Each reader subscribes to the inputs the body
-actually read and spends its execution steps. If a limit would be crossed,
-run the body to report the failing instruction. A fixed evaluator with no
-eligible derive omits the cache. Compare two sessions, one that evaluates
-every read and one that shares the value, for equal scenes, deltas and
-subscriptions (`a_child_derive_runs_once_for_its_rows`).
+Within an evaluation pass, the first reader of a child derive can keep
+its result for other readers in the same instance or row. A body that
+reads only root inputs can serve the whole pass. Ordinary bindings and
+a keyed region run in separate passes (`bindings_and_rows_each_share_one_pass`).
+Share only repeatable bodies with a call or list callback. Leave geometry
+measurements and navigation refusals with each reader. Each reader
+subscribes to the inputs the body actually read and spends its execution
+steps. If a limit would be crossed, run the body to report the failing
+instruction. Exclude a lone load in a binding that runs once. Fixed
+evaluators and mobile archives omit the cache when no derive qualifies.
+Compare two sessions, one that evaluates every read and one that shares
+the value, for equal scenes, deltas and subscriptions
+(`a_child_derive_runs_once_for_its_rows`).
 
 A presenter can keep a clipped group of passive boxes at their initial
 solver positions. Require one immutable collection with stable keys,

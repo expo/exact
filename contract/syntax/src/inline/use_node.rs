@@ -808,7 +808,12 @@ fn prepare_use<'a>(
     }
     let shared = shared_props(c, &child_subst, ctx);
     let shared_refs = shared.iter().map(String::as_str).collect();
-    let resolve = |map: &BTreeMap<String, Expr>, view: bool| {
+    let mut charged: BTreeSet<_> = shared
+        .iter()
+        .filter(|name| derives::may_spend_list_steps(&child_subst[*name]))
+        .map(String::as_str)
+        .collect();
+    let mut resolve = |map: &BTreeMap<String, Expr>, view: bool| {
         let mut base = Subst::new(map, records)
             .with_value_only(&value_names)
             .with_resources(&lifted_resources);
@@ -823,6 +828,14 @@ fn prepare_use<'a>(
                 } else {
                     None
                 };
+                if let Some(body) = &bound {
+                    charged.extend(
+                        shared_refs
+                            .iter()
+                            .copied()
+                            .filter(|n| derives::callback_loads(body, n)),
+                    );
+                }
                 (*d, subst_expr(bound.as_ref().unwrap_or(expr), &mut base))
             })
             .collect::<Vec<_>>()
@@ -1037,7 +1050,7 @@ fn prepare_use<'a>(
     } else {
         Cow::Borrowed(c.view.as_slice())
     };
-    if let Err(e) = share_instance_props(c, &mut view, &child_subst, &derives, &shared, ctx) {
+    if let Err(e) = share_instance_props(c, &mut view, &charged, &derives, &shared, ctx) {
         ctx.refuse(e.id, e.message, e.span);
         return None;
     }
@@ -1103,7 +1116,7 @@ fn shared_props(
 fn share_instance_props(
     c: &Component,
     view: &mut Cow<'_, [Node]>,
-    child_subst: &BTreeMap<String, Expr>,
+    charged: &BTreeSet<&str>,
     derives: &[(&Binding, Expr)],
     shared: &BTreeSet<String>,
     ctx: &Ctx<'_>,
@@ -1115,18 +1128,9 @@ fn share_instance_props(
         .iter()
         .map(|(d, e)| (d.name.clone(), e.clone()))
         .collect();
-    let charged: BTreeSet<_> = shared
-        .iter()
-        .filter(|name| {
-            child_subst[*name]
-                .walk()
-                .any(|e| matches!(e, Expr::Call(..)))
-        })
-        .map(String::as_str)
-        .collect();
     let readers = derives
         .iter()
-        .filter_map(|(d, e)| expr_mentions_free(e, &charged).then_some(d.name.as_str()));
+        .filter_map(|(d, e)| expr_mentions_free(e, charged).then_some(d.name.as_str()));
     let readers: BTreeSet<_> = readers.chain(charged.iter().copied()).collect();
     let shared_refs = shared.iter().map(String::as_str).collect();
     let place = |e: &Expr| {
@@ -1142,7 +1146,10 @@ fn share_instance_props(
             .walk()
             .filter(|v| matches!(v, Expr::Ident(n, _) if readers.contains(n.as_str())));
         if derives.is_empty()
-            || uses.nth(1).is_some()
+            || (uses.nth(1).is_some()
+                && bound.walk().any(
+                    |v| matches!(v, Expr::Let { name, .. } if charged.contains(name.as_str())),
+                ))
             || e.walk().any(|v| matches!(v, Expr::Arrow { .. }))
         {
             Ok(bound)

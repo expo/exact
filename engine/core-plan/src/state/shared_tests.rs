@@ -110,6 +110,7 @@ fn a_hundred_readers_share_a_computed_prop() {
             "      Child(low=sortBy(range(1000).filter(k => k >= n), x => x).at(0) ?? 0)",
         );
         let mut pair = Pair::new(&source, tier);
+        assert!(pair.plan.component_uses.is_empty());
         assert_eq!(pair.text("t99"), "102");
         assert_eq!(pair.action("more"), [1, 100], "{tier:?}");
         assert_eq!(pair.text("t99"), "103");
@@ -347,4 +348,79 @@ fn a_window_ignores_a_local_behind_a_closed_guard() {
         pair.turn(add);
         assert_eq!(pair.text("t1"), "7");
     }
+}
+
+#[test]
+fn a_filter_and_its_label_share_both_computed_bounds() {
+    let source = r#"component App:
+  state n = 1
+  state xs = range(40000)
+  view:
+    Child(xs=xs, lo=n + 1, hi=n + 2)
+component Child(xs: number[], lo: number, hi: number):
+  derive count = xs.filter(x => x >= lo && x <= hi).length
+  view:
+    text `${count + lo + hi}` testId="count"
+"#;
+    let pair = Pair::new(source, contract::ComponentTier::Inline);
+    assert_eq!(pair.text("count"), "7");
+}
+
+#[test]
+fn bindings_and_rows_each_share_one_pass() {
+    let source = child(
+        &format!("component Child(n: number):\n  derive low = {LOW}\n  view:\n    column:\n      text `${{low}}` testId=\"header\"\n      for i in range(100) key=i:\n        text `${{low + i}}` testId=`t${{i}}`\n"),
+        "      Child(n=n)",
+    );
+    let mut pair = Pair::new(&source, contract::ComponentTier::Inline);
+    assert_eq!(pair.action("more"), [2, 101]);
+    assert_eq!([pair.text("header"), pair.text("t99")], ["4", "103"]);
+}
+
+#[test]
+fn a_cached_reader_reports_the_inner_load_that_crosses_the_call_limit() {
+    let source = r#"component App:
+  state xs = range(32768)
+  state n = 1
+  view:
+    Child(xs=xs, n=n)
+component Child(xs: number[], n: number):
+  derive next = n + 1
+  derive values = xs.map(x => 1 + next)
+  view:
+    text `${values.length + values.length}`
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut links = crate::DYNAMIC;
+    let [shared, plain] = [links.body.lower, unshared].map(|lower| {
+        links.body.lower = lower;
+        boot_selected(&plan, 1, Default::default(), "/", 0., links)
+            .err()
+            .unwrap()
+    });
+    let pc = plan
+        .derives
+        .iter()
+        .flat_map(|d| exact_plan::bytecode::instructions(plan.code(d.body)))
+        .map(Result::unwrap)
+        .find(|i| i.op == Opcode::LoadDerive)
+        .unwrap()
+        .pc;
+    assert!(pc > 0);
+    assert_eq!(plain, format!("binding 0: CallLimit {{ pc: {pc} }}"));
+    assert_eq!(shared, plain);
+}
+
+#[test]
+fn two_framed_children_keep_separate_lazy_arguments() {
+    // The unshared scalar load counts executions of each argument.
+    let source = child(
+        "component Child(low: number, tag: string):\n  view:\n    column:\n      for i in range(100) key=i:\n        text `${low + i}` testId=`${tag}${i}`\n",
+        "      let size = n + 1000\n      Child(low=sortBy(range(size).filter(k => k >= n), x => x).at(0) ?? 0, tag=\"a\")\n      Child(low=sortBy(range(size).filter(k => k > n), x => x).at(0) ?? 0, tag=\"b\")",
+    );
+    let mut pair = Pair::new(&source, contract::ComponentTier::Frames);
+    assert_eq!(pair.plan.component_uses.len(), 2);
+    assert_eq!([pair.text("a99"), pair.text("b99")], ["102", "103"]);
+    assert_eq!(pair.action("more"), [2, 2]);
+    assert_eq!([pair.text("a99"), pair.text("b99")], ["103", "104"]);
 }

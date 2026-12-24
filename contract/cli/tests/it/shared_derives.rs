@@ -239,20 +239,23 @@ fn transitive_derives_share_without_a_direct_view_read() {
 #[test]
 fn a_row_childs_derive_with_a_computed_prop_has_one_body() {
     let source = "component App:\n  state n = 1\n  view:\n    column:\n      for r in range(3) key=r:\n        Child(n=n + r)\ncomponent Child(n: number):\n  derive low = range(9).filter(k => k >= n).length + n\n  view:\n    column:\n      text `${low}`\n      for i in range(4) key=i:\n        text `${low + i} of ${n}`\n";
-    let plan = contract::compile_at_tier(source, contract::ComponentTier::Inline).unwrap();
-    let filters = |code: &[u8]| {
-        instructions(code)
-            .filter(|ins| ins.as_ref().unwrap().op == Opcode::Filter)
-            .count()
-    };
-    assert_eq!(filters(&plan.code), 1);
-    let low = (plan.derives.iter())
-        .position(|d| d.unsettled && filters(plan.code(d.body)) == 1)
-        .expect("the view reads the derive's own row");
-    let reads = instructions(&plan.code)
-        .map(Result::unwrap)
-        .filter(|ins| ins.op == Opcode::LoadDerive && ins.args[0] as usize == low);
-    assert_eq!(reads.count(), 2);
+    for input in ["n + r", "floor(n + r)"] {
+        let source = source.replace("n + r", input);
+        let plan = contract::compile_at_tier(&source, contract::ComponentTier::Inline).unwrap();
+        let filters = |code: &[u8]| {
+            instructions(code)
+                .filter(|ins| ins.as_ref().unwrap().op == Opcode::Filter)
+                .count()
+        };
+        assert_eq!(filters(&plan.code), 1, "{input}");
+        let low = (plan.derives.iter())
+            .position(|d| d.unsettled && filters(plan.code(d.body)) == 1)
+            .expect("the view reads the derive's own row");
+        let reads = instructions(&plan.code)
+            .map(Result::unwrap)
+            .filter(|ins| ins.op == Opcode::LoadDerive && ins.args[0] as usize == low);
+        assert_eq!(reads.count(), 2);
+    }
 }
 
 #[test]
