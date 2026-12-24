@@ -298,6 +298,8 @@ fn seeded_a_key_starts_at_the_end_of_a_list_that_became_shorter() {
     let end = offset(&display);
     send(&mut display, Stroke("ArrowDown", Default::default(), false));
     assert_eq!(offset(&display), end);
+    send(&mut display, Stroke("ArrowUp", Default::default(), false));
+    assert_eq!((end, offset(&display)), (120., 100.));
 }
 
 #[test]

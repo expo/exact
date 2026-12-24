@@ -508,10 +508,10 @@ mod domain {
 
     /// The literals that can be the result, whatever the conditions between them compute.
     /// A result of any other kind has no such list.
-    pub fn result_literals(p: &Plan, row: &BindingsRow) -> Option<Vec<Value>> {
+    pub fn result_literals(p: &Plan, result: exact_plan::Code) -> Option<Vec<Value>> {
         use Opcode::{DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadDerive, Map, Return};
         let (mut values, mut seen) = (Vec::new(), BTreeSet::new());
-        let mut codes = Vec::from([row.expr]);
+        let mut codes = Vec::from([result]);
         while let Some(code) = codes.pop() {
             let (steps, ret) = decode(&p.code_at(code))?;
             // A place is reached from the step before it and from each jump to it.
