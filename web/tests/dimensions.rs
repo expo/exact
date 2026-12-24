@@ -868,6 +868,15 @@ fn plain_length_publications(source: &str) -> BTreeMap<String, String> {
         let site = dir.path().join("site");
         let result = build(&app, &site, development);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            source.hash(&mut h);
+            let to = std::path::PathBuf::from(std::env::var_os("EXACT_KEEP").unwrap()).join(format!("{:x}", h.finish()));
+            fs::create_dir_all(&to).unwrap();
+            fs::write(to.join("source"), source).unwrap();
+            fs::copy(site.join("index.html"), to.join(format!("{mode}.html"))).unwrap();
+        }
         files_by_mode.extend(published::files(&app, &site, &result).into_iter().map(
             |(name, bytes)| {
                 (
