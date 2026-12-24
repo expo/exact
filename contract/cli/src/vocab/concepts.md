@@ -842,6 +842,12 @@ handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))
 the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
 the caller indents under the use, as `Card` does. Props are read-only.
 
+A `slot:` block can list bindings such as `groupValue = current` and `groupSelect = select`
+for matching `inject:` declarations in the default fill. Write the action parameter types
+in the group. A plain `slot` keeps only the caller's providers. A slot cannot replace a
+provider or a different component's slot binding. Nested uses of the same group read the
+nearest group.
+
 ```contract
 component App
   state chosen = ""
@@ -1256,7 +1262,7 @@ component App
   a child (a `text`, an `image`).
 
 ## glass: Liquid Glass, a material or a blur behind a box
-names: Liquid Glass, liquid-glass, liquidGlass, material, materials, vibrancy, blur, frosted, UIVisualEffectView, UIGlassEffect, BlurView, GlassView, tintColor, glass tint, tinted glass, isInteractive, UIBlurEffect, dark blur, blur tint, blur intensity, intensity
+names: Liquid Glass, liquid-glass, liquidGlass, material, materials, vibrancy, blur, frosted, UIVisualEffectView, UIGlassEffect, BlurView, GlassView, tintColor, glass tint, tinted glass, isInteractive, UIBlurEffect, dark blur, blur tint, blur intensity, intensity, progressive blur, variable blur, fading blur
 
 Bars, tab bars, sheets and menus are the platform's, glass included: leave them unsaid. A
 surface of your own takes `backgroundMaterial`: `"glass"` or `"glass-clear"` is
@@ -1293,6 +1299,14 @@ component App
   box's own `background-color` is no way to do it, as each host differs: iOS paints it under
   the blur, so it colours what is blurred; the Mac's material covers it; the web and Linux
   paint it in place of the material's tint.
+- `backgroundMaterial="progressive-blur"` blurs what is behind the box most at its top edge and
+  not at all at its bottom, with no tint: a header that floats over a scrolling list.
+  `progressiveBlurRadius` is the blur at the top, a length as in `blur(16px)`, from 0 (none) to
+  100, and 16 when unset. iOS, Android 12 and later, and the web draw it; macOS and Linux refuse it, so choose a
+  uniform material there. System glass behind the box shows through it as a flat tint on iOS.
+  On the web the radius is a number or a choice between numbers, and the material goes on a box
+  around a control or image, not on the element itself. iOS and the web refuse it on a box that
+  scrolls: put it on a box around that one or over it.
 - A navigation bar's buttons share one glass capsule on iOS 26; `buttonStyle="glass"` on
   each gives it a capsule of its own (`contract vocab bar-buttons`).
 - `-exact-glass-tint="rgba(10,12,16,0.55)"` tints the glass itself (`UIGlassEffect.tintColor`);
@@ -1419,7 +1433,7 @@ component App
   takes such an announcement (out of flow, `aria-live`, letting taps through) as lying over
   the page by design, so a test may end while it shows.
 - The action the task runs clears the message whatever it reads: a gated task is armed at
-  commits, not by the clock (docs/agent-pitfalls.md, "A gate reads state at commits").
+  commits, not by the clock.
 
 ## titlebar: a row beside the Mac's traffic lights
 names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
@@ -1627,7 +1641,8 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
+See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
+and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css

@@ -1,9 +1,6 @@
 //! Reuse of earlier layouts and chunk-shared incremental patching for `simple_inline` flex.
 use super::solve_simple_flex;
-use super::support::{
-    all_zero_edges, height_sets_width, needs_general_sizing, prebuilt_info, resolve_border_axis,
-    ContainerMetrics, SimpleItem,
-};
+use super::support::{height_sets_width, prebuilt_info, ContainerMetrics, SimpleItem};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -15,6 +12,7 @@ use exact_layout::*;
 #[inline(never)]
 fn earlier_layout(
     it: &mut SimpleItem,
+    info: &NodeInfo<'_>,
     idx: usize,
     child_space: &ConstraintSpace,
     prev: Option<FragmentId>,
@@ -25,15 +23,15 @@ fn earlier_layout(
     if prev.is_none() && !cold.has_cache(ch) {
         return Err(None);
     }
-    let cinfo = ctx.tree.node_info(ch);
     let slot = prev.map(|pf| (pf, idx));
-    let (found, in_slot) = cold.reuse_child(ctx, slot, (ch, &cinfo), child_space)?;
+    let (found, in_slot) = cold.reuse_child(ctx, slot, (ch, info), child_space)?;
     if in_slot {
         it.set_obs_reused_prev(true);
     }
     let taken = !in_slot || cold.prev_holds_taken;
     cold.answers_taken += u32::from(taken);
     it.set_holds_taken_answer(taken);
+    it.set_given(child_space);
     it.obs_serial = 0;
     Ok(found)
 }
@@ -50,18 +48,14 @@ pub(super) fn resolve_flex_child_container(
     prev: Option<FragmentId>,
     again: Option<FragmentId>,
     ctx: &StepContext<'_>,
+    calc: &CalcTable,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
 ) -> Option<FragmentId> {
     let ch = it.node;
-    // Its lines break at its maximum, which does not resolve while its content is measured.
-    let cs = ctx.tree.style(ch);
-    if cs.max_size[1] != LengthValue::Auto
-        && child_space.fixed[1].is_none()
-        && crate::intrinsic::wraps_as_column(cs)
-        && cs.max_size[1].reads_basis(ctx.tree.calc_table())
-    {
+    let info = ctx.tree.node_info(ch);
+    if child_space.fixed[1].is_none() && breaks_by_percentage(ctx.tree, &info, calc) {
         return None;
     }
     it.set_obs_reused_prev(false);
@@ -73,7 +67,7 @@ pub(super) fn resolve_flex_child_container(
     }
     let mut child_prev = again;
     if prev.is_some() || cold.has_caches() {
-        match earlier_layout(it, idx, child_space, prev, ctx, cold) {
+        match earlier_layout(it, &info, idx, child_space, prev, ctx, cold) {
             Ok(id) => return Some(id),
             Err(earlier) => child_prev = again.or(earlier),
         }
@@ -90,7 +84,7 @@ pub(super) fn resolve_flex_child_container(
     cold.prev_of_this_run |= again.is_some();
     let taken = cold.answers_taken;
     let id = solve_child_container(
-        ch,
+        (ch, &info),
         it.child_display,
         child_space,
         ctx,
@@ -104,6 +98,7 @@ pub(super) fn resolve_flex_child_container(
     let id = id?;
     it.set_holds_taken_answer(cold.answers_taken != taken);
     it.obs_serial = if cold.recording_obs() {
+        it.set_given(child_space);
         cold.last_serial()
     } else {
         0
@@ -190,7 +185,8 @@ pub(super) fn auto_min_for_opt_base(
     if height_sets_width(m, ctx, cold, it.node) {
         return None;
     }
-    let min_w = crate::intrinsic::simple_min_content_width(it.node, env, ctx, cold, budget, depth)?;
+    let min_w =
+        crate::intrinsic::simple_content_width(it.node, env, false, ctx, cold, budget, depth)?;
     let bound = it.content_minimum(0, min_w);
     Some((ZERO, (bound > base).then_some(bound)))
 }
@@ -255,7 +251,7 @@ pub(super) fn try_patch_prev_flex(
         sole_flex: None,
         abs_count: 0,
     };
-    let (stands, old_h, old_bl) = ctx.arena.with_space(pf, |f, kept| {
+    let (stands, old_h, old_bl, laid_out) = ctx.arena.with_space(pf, |f, kept| {
         let ok = f.node == node
             && info.style_epoch <= f.key.1
             && f.children.len() == kids.len()
@@ -267,7 +263,7 @@ pub(super) fn try_patch_prev_flex(
             && f.out_of_flow.is_empty()
             && f.overflow == border_box(f.size)
             && kept.answers(space, &info);
-        (ok, f.size.height, f.baselines)
+        (ok, f.size.height, f.baselines, f.key.1)
     });
     if !stands {
         return None;
@@ -278,7 +274,11 @@ pub(super) fn try_patch_prev_flex(
     for (i, &ch) in kids.iter().enumerate() {
         let placed = ctx.arena.prev_child_at(pf, i, ch);
         if !placed.is_some_and(|(id, _)| cold.stands(ctx, ch, id)) {
-            if dirty_len == dirty.len() || (is_row_wrap && dirty_len == 1) {
+            // Its width stays only with its style.
+            if dirty_len == dirty.len()
+                || (is_row_wrap && dirty_len == 1)
+                || tree.style_epoch(ch) > laid_out
+            {
                 return None;
             }
             dirty[dirty_len] = i;
@@ -322,13 +322,6 @@ pub(super) fn try_patch_prev_flex(
     } else {
         patch.wrapped_row(list, dirty[0], cold, budget)
     }
-}
-
-fn padding_of(s: &BoxStyle, basis: Option<U>, calc: &CalcTable) -> Option<[U; 4]> {
-    if all_zero_edges(&s.padding) {
-        return Some([ZERO; 4]);
-    }
-    resolve_nonneg_edges(&s.padding, basis, calc).ok()
 }
 
 /// The padding and border on both sides of each axis.
@@ -413,7 +406,7 @@ impl<'a> FlexPatch<'a, '_> {
             (id, 0)
         } else {
             let id = solve_child_container(
-                ch,
+                (ch, info),
                 cs.display,
                 space,
                 self.ctx,
@@ -451,17 +444,12 @@ impl<'a> FlexPatch<'a, '_> {
             let ch = self.info.children[i];
             let cs = self.ctx.tree.style(ch);
             let parent = (self.m.node, Solver::Flex, serial);
-            let obs = ColdObs::layout(
-                arena,
-                parent,
-                (ch, cs.display.child_solver(), item.run),
-                item.id,
-            );
+            let obs = ColdObs::layout(parent, (ch, cs.display.child_solver(), item.run), item.id);
             // A line can have given the item its width and its height.
             let ineligible = self.m.a == 0
                 && (cs.flex_basis != LengthValue::Auto
                     || cs.size[0] == LengthValue::Auto
-                    || arena.space(obs.space).fixed[1].is_some());
+                    || arena.with_space(item.id, |_, space| space.fixed[1].is_some()));
             cold.record_obs(ColdObs { ineligible, ..obs });
         }
         let placed = PlacedChild {
@@ -554,6 +542,12 @@ impl<'a> FlexPatch<'a, '_> {
             let cs = cinfo.style;
             if !patchable(cs, &cinfo)
                 || cs.has_stretch_size()
+                || cs.uses_intrinsic_keyword(0)
+                || cs.size[0] == LengthValue::Auto
+                    && !matches!(
+                        cs.alignment_in(self.s),
+                        AlignItems::Stretch | AlignItems::Normal
+                    )
                 || cs.flex_basis != LengthValue::Auto
                 || !(cs.min_size[1] == LengthValue::Auto || cs.min_size[1].is_zero_px())
             {
@@ -574,27 +568,6 @@ impl<'a> FlexPatch<'a, '_> {
                 ..Default::default()
             };
             if let Some(fx0) = old_sp.fixed[0] {
-                // Confirm horizontal width/margin didn't change if stretched from container.
-                if cs.size[0] == LengthValue::Auto {
-                    let expect_w = unit(i64::from(m.c_inner[0]?.raw()) - ms0);
-                    let expect_x = m.c_pad[3] + m.c_border.left + cm[3].unwrap_or(ZERO);
-                    if fx0.0 != expect_w || old.offset.x != expect_x {
-                        return None;
-                    }
-                } else {
-                    let pad = padding_of(cs, m.item_basis[0], calc)?;
-                    let [edge0, _] = padding_box_edges(pad, cs.border);
-                    let spec_w = resolve_border_axis(
-                        cs.size[0],
-                        m.item_basis[0],
-                        cs.box_sizing,
-                        edge0,
-                        calc,
-                    )??;
-                    if spec_w != fx0.0 {
-                        return None;
-                    }
-                }
                 child_space.fixed[0] = Some(fx0);
                 child_space.available[0] = Available::Definite(fx0.0);
             } else {
@@ -603,7 +576,7 @@ impl<'a> FlexPatch<'a, '_> {
                     Available::Definite(unit(i64::from(m.c_inner[0]?.raw()) - ms0));
             }
             if cs.size[1] != LengthValue::Auto {
-                let pad = padding_of(cs, m.item_basis[0], calc)?;
+                let pad = resolve_nonneg_edges(&cs.padding, m.item_basis[0], calc).ok()?;
                 let [_, edge1] = padding_box_edges(pad, cs.border);
                 let fixed_h = resolve_border_axis(cs.size[1], None, cs.box_sizing, edge1, calc)??;
                 child_space.fixed[1] = Some((fixed_h, Definite(true)));
@@ -713,9 +686,9 @@ impl<'a> FlexPatch<'a, '_> {
         let old_p = *list.get(di)?;
         let (old_space_id, old_sz) = ctx.arena.with(old_p.fragment, |f| (f.key.0, f.size));
         let old_w = old_sz.width;
-        let pad = padding_of(cs, m.item_basis[0], calc)?;
+        let pad = resolve_nonneg_edges(&cs.padding, m.item_basis[0], calc).ok()?;
         let [edges_x, _] = padding_box_edges(pad, cs.border);
-        // Prove main width cannot have changed (definite basis <= old_w, automatic min <= basis).
+        // Its width stays if it did not shrink and its content does not set its minimum.
         if cs.flex_basis == LengthValue::Auto && cs.size[0] != LengthValue::Auto {
             let spec_w =
                 resolve_border_axis(cs.size[0], m.item_basis[0], cs.box_sizing, edges_x, calc)??;
@@ -732,9 +705,10 @@ impl<'a> FlexPatch<'a, '_> {
                 if height_sets_width(&self.m, ctx, cold, ch) {
                     return None;
                 }
-                let min_w = crate::intrinsic::simple_min_content_width(
+                let min_w = crate::intrinsic::simple_content_width(
                     ch,
                     self.space.env,
+                    false,
                     ctx,
                     cold,
                     budget,
@@ -779,7 +753,7 @@ impl<'a> FlexPatch<'a, '_> {
         for j in line_start..line_end {
             let jp = list.get(j)?;
             let jst = tree.style(kids[j]);
-            if needs_general_sizing(jst)
+            if jst.needs_general_sizing()
                 || jst.margin.iter().any(|mg| *mg == LengthValue::Auto)
                 || !matches!(
                     jst.align_self,
@@ -971,7 +945,7 @@ impl<'a> FlexPatch<'a, '_> {
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_child_container(
-    child: NodeKey,
+    (child, info): (NodeKey, &NodeInfo<'_>),
     display: Display,
     child_space: &ConstraintSpace,
     ctx: &StepContext<'_>,
@@ -992,7 +966,7 @@ pub(super) fn solve_child_container(
                 let saved = core::mem::replace(&mut cold.prev, child_prev);
                 let obs_mark = cold.obs_mark();
                 let res = solve_simple_flex(
-                    child,
+                    (child, info),
                     child_space,
                     None,
                     ctx,
