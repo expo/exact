@@ -143,6 +143,13 @@ pub fn check_plan_target(
     map: Option<&SourceMap>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if plan.check_page_target(target).is_err() {
+        return Err(vec![name_error(
+            "page-platform-target",
+            format!("Rebuild the plan for {target} to read exactPage().platform"),
+            Span::default(),
+        )]);
+    }
     if map.is_none()
         && !matches!(target, "ios" | "macos")
         && exact_core_plan::native_tables::plan_uses_alert_default(plan)
